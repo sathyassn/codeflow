@@ -320,7 +320,7 @@ struct TreeEntry<'a> {
 /// bytes after it.
 fn entry(bytes: &[u8], id_bytes: usize) -> Option<(TreeEntry<'_>, &[u8])> {
     let space = bytes.iter().position(|byte| *byte == b' ')?;
-    let mode = u32::from_str_radix(std::str::from_utf8(&bytes[..space]).ok()?, 8).ok()?;
+    let mode = octal(&bytes[..space])?;
     let bytes = &bytes[space + 1..];
     let end = bytes.iter().position(|byte| *byte == 0)?;
     let (name, bytes) = (&bytes[..end], &bytes[end + 1..]);
@@ -334,6 +334,16 @@ fn entry(bytes: &[u8], id_bytes: usize) -> Option<(TreeEntry<'_>, &[u8])> {
         id,
     };
     Some((entry, after))
+}
+
+fn octal(digits: &[u8]) -> Option<u32> {
+    if digits.is_empty() {
+        return None;
+    }
+    digits.iter().try_fold(0_u32, |mode, digit| match digit {
+        b'0'..=b'7' => mode.checked_mul(8)?.checked_add(u32::from(digit - b'0')),
+        _ => None,
+    })
 }
 
 fn hex(id: &[u8]) -> String {

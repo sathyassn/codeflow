@@ -45,39 +45,57 @@ pub(super) struct Object {
     pub bytes: Vec<u8>,
 }
 
+impl ObjectReader {
+    /// Ask the child for `name`, starting it with `command` when none is
+    /// kept. It is kept only after a whole answer.
+    fn ask(&self, command: impl FnOnce() -> Command, name: &str) -> std::io::Result<Answer> {
+        let mut kept = self.0.borrow_mut();
+        let mut dialogue = match kept.take() {
+            Some(dialogue) => dialogue,
+            None => Dialogue::start(&mut command())?,
+        };
+        let answer = read_answer(dialogue.ask(name)?, name)?;
+        *kept = Some(dialogue);
+        Ok(answer)
+    }
+}
+
 /// One whole answer of `cat-file --batch`.
 enum Answer {
     Found(Object),
     Missing,
 }
 
-/// Read one answer to a request for `name`. `None` means that the answer is
-/// not whole, so the child cannot be asked again.
-fn read_answer(answers: &mut impl std::io::BufRead, name: &str) -> Option<Answer> {
+/// Read one answer to a request for `name`.
+///
+/// # Errors
+///
+/// Returns an error when the answer is not whole, after which the child
+/// cannot be asked again.
+fn read_answer(answers: &mut impl std::io::BufRead, name: &str) -> std::io::Result<Answer> {
+    let not_whole = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut header = Vec::new();
-    answers.read_until(b'\n', &mut header).ok()?;
-    let header = std::str::from_utf8(header.strip_suffix(b"\n")?).ok()?;
+    answers.read_until(b'\n', &mut header)?;
+    let header = header.strip_suffix(b"\n").ok_or_else(not_whole)?;
+    let header = std::str::from_utf8(header).map_err(|_| not_whole())?;
     if header.strip_suffix(" missing") == Some(name) {
-        return Some(Answer::Missing);
+        return Ok(Answer::Missing);
     }
     let fields: Vec<_> = header.split(' ').collect();
     let [id, kind, size] = fields.as_slice() else {
-        return None;
+        return Err(not_whole());
     };
-    let size: u64 = size.parse().ok()?;
+    let size: u64 = size.parse().map_err(|_| not_whole())?;
     if !is_full_id(id) || (is_full_id(name) && *id != name) {
-        return None;
+        return Err(not_whole());
     }
+    let framed = size.checked_add(1).ok_or_else(not_whole)?;
     let mut bytes = Vec::new();
-    answers
-        .by_ref()
-        .take(size.checked_add(1)?)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 != size + 1 || bytes.pop() != Some(b'\n') {
-        return None;
+    answers.by_ref().take(framed).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != framed || bytes.pop() != Some(b'\n') {
+        return Err(not_whole());
     }
-    Some(Answer::Found(Object {
+    Ok(Answer::Found(Object {
         id: (*id).to_string(),
         kind: (*kind).to_string(),
         bytes,
@@ -395,27 +413,16 @@ impl Git {
     /// object, so the caller asks Git again with a command of its own, whose
     /// refusal it reports.
     pub(super) fn object(&self, name: &str) -> Option<Object> {
-        let mut reader = self.objects.0.borrow_mut();
-        if reader.is_none() {
-            *reader = Dialogue::start(&mut self.command(&["cat-file", "--batch"])).ok();
-        }
-        let answer = reader
-            .as_mut()
-            .and_then(|dialogue| dialogue.ask(name).ok())
-            .and_then(|answers| read_answer(answers, name));
-        match answer {
-            Some(Answer::Found(object)) => {
+        let command = || self.command(&["cat-file", "--batch"]);
+        match self.objects.ask(command, name) {
+            Ok(Answer::Found(object)) => {
                 #[cfg(test)]
                 if object.kind == "blob" {
                     self.reads.borrow_mut().blobs.push(object.id.clone());
                 }
                 Some(object)
             }
-            Some(Answer::Missing) => None,
-            None => {
-                *reader = None;
-                None
-            }
+            Ok(Answer::Missing) | Err(_) => None,
         }
     }
 
