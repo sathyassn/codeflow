@@ -103,8 +103,8 @@ pub fn standalone(
     let _judgment = crate::workgraph::history::judgment();
     let mut report = check_with(&git, registry, &mut blobs).map_err(StandaloneError::Check)?;
     if let Some((base, head)) = range {
-        let range = merge_rule_with(&git, base, head, &mut blobs)
-            .map_err(StandaloneError::MergeRule)?;
+        let range =
+            merge_rule_with(&git, base, head, &mut blobs).map_err(StandaloneError::MergeRule)?;
         report.info.extend(range.info);
         report.warns.extend(range.warns);
         report.blocks.extend(range.blocks);
