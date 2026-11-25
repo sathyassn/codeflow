@@ -142,13 +142,26 @@ impl World {
 
 /// A commit whose tree holds `readme`, and TSK-001 when `record` is given.
 fn commit(repo: &Repository, record: Option<&[u8]>, readme: &str, parents: &[Oid]) -> Oid {
+    let record = record.map(|text| ("TSK-001.md", repo.blob(text).unwrap(), 0o100_644));
+    commit_entries(repo, record.as_slice(), readme, parents)
+}
+
+/// A commit whose tree holds `readme`, and the task records `entries`, each a
+/// file name, an object and its mode.
+fn commit_entries(
+    repo: &Repository,
+    entries: &[(&str, Oid, i32)],
+    readme: &str,
+    parents: &[Oid],
+) -> Oid {
     let mut root = repo.treebuilder(None).unwrap();
     let blob = repo.blob(readme.as_bytes()).unwrap();
     root.insert("README.md", blob, 0o100_644).unwrap();
-    if let Some(record) = record {
+    if !entries.is_empty() {
         let mut tasks = repo.treebuilder(None).unwrap();
-        let blob = repo.blob(record).unwrap();
-        tasks.insert("TSK-001.md", blob, 0o100_644).unwrap();
+        for (name, id, mode) in entries {
+            tasks.insert(name, *id, *mode).unwrap();
+        }
         let mut management = repo.treebuilder(None).unwrap();
         let tree = tasks.write().unwrap();
         management.insert("tasks", tree, 0o040_000).unwrap();
@@ -335,6 +348,80 @@ fn an_undecodable_range_record_refuses_with_its_revision_and_path() {
     assert_eq!(world.merge_rule(), not_text(&record));
 }
 
+// ---- A shared read that fails and is read again ---------------------------
+
+const GITLINK: i32 = 0o160_000;
+
+#[cfg(unix)]
+fn wrong_kind(commit: Oid) -> String {
+    format!(
+        "git cat-file: requested blob {commit} is a commit; repair the repository objects, then retry"
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tip_read_again_refuses_a_record_that_is_not_a_blob() {
+    let world = World::new();
+    let linked = commit(&world.repo, None, "linked", &[]);
+    let entries = [("TSK-001.md", linked, GITLINK)];
+    let tip = commit_entries(&world.repo, &entries, "tip", &[world.base]);
+    world.branch("topic-000", tip);
+    // Only the shared child is asked for the tip's tree by this name.
+    for plain in [true, false] {
+        let text = ended_at(&world, &format!("{tip}^{{tree}}"), plain);
+        assert!(text.contains(&wrong_kind(linked)), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_range_read_again_refuses_a_record_that_is_not_a_blob() {
+    let mut world = World::new();
+    let linked = commit(&world.repo, None, "linked", &[]);
+    let entries = [("TSK-001.md", linked, GITLINK)];
+    world.head = commit_entries(&world.repo, &entries, "head", &[world.base]);
+    // Only the shared child is asked for the range's record by its id.
+    let text = ended_at(&world, &linked.to_string(), false);
+    assert!(text.contains(&wrong_kind(linked)), "{text}");
+}
+
+/// The refusal of the read that is made again wins over the kind.
+#[cfg(unix)]
+#[test]
+fn a_tip_read_again_keeps_the_refusal_of_that_read() {
+    let world = World::new();
+    let linked = commit(&world.repo, None, "linked", &[]);
+    let gone = world.blob(GONE);
+    let entries = [
+        ("TSK-001.md", linked, GITLINK),
+        ("TSK-002.md", gone, 0o100_644),
+    ];
+    let tip = commit_entries(&world.repo, &entries, "tip", &[world.base]);
+    world.branch("topic-000", tip);
+    world.remove(gone);
+    for plain in [true, false] {
+        let text = ended_at(&world, &format!("{tip}^{{tree}}"), plain);
+        assert!(text.contains(&missing(gone)), "{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_range_read_again_keeps_the_refusal_of_that_read() {
+    let mut world = World::new();
+    let linked = commit(&world.repo, None, "linked", &[]);
+    let entries = [
+        ("TSK-001.md", linked, GITLINK),
+        ("TSK-002.md", world.blob(BAD), 0o100_644),
+    ];
+    world.head = commit_entries(&world.repo, &entries, "head", &[world.base]);
+    let record = format!("{}:project-management/tasks/TSK-002.md", world.head);
+    let text = ended_at(&world, &linked.to_string(), false);
+    assert!(text.contains(&not_text(&record)), "{text}");
+    assert_eq!(world.merge_rule(), not_text(&record));
+}
+
 // ---- The object store -----------------------------------------------------
 
 #[cfg(unix)]
@@ -431,8 +518,8 @@ fn a_call_from_a_subfolder_gives_the_same_report() {
 
 // ---- The number of children and reads -------------------------------------
 
-/// Not a test of its own: the process that [`measured`] starts, so the Git
-/// programs of `merge_rule` alone are traced.
+/// Not a test of its own: the process that [`judged`] starts, so one judgment
+/// alone runs with the Git programs of a fixture.
 #[cfg(unix)]
 #[test]
 fn judge_the_measured_fixture() {
@@ -440,12 +527,71 @@ fn judge_the_measured_fixture() {
         return;
     };
     let id = |name: &str| Oid::from_str(&std::env::var(name).unwrap()).unwrap();
-    let report = merge_rule(
-        Path::new(&root),
-        id("CODEFLOW_IDS_PARITY_BASE"),
-        id("CODEFLOW_IDS_PARITY_HEAD"),
-    );
+    let root = Path::new(&root);
+    let report = if std::env::var_os("CODEFLOW_IDS_PARITY_CHECK").is_some() {
+        outcome(check::check(&Git::new(root), None))
+    } else {
+        merge_rule(
+            root,
+            id("CODEFLOW_IDS_PARITY_BASE"),
+            id("CODEFLOW_IDS_PARITY_HEAD"),
+        )
+    };
     println!("{report}");
+}
+
+/// What `merge_rule`, or the plain check under `CODEFLOW_IDS_PARITY_CHECK`,
+/// reports in a process of its own. There a `git` program passes on to Git,
+/// and runs `batch` where the last argument is `--batch`.
+#[cfg(unix)]
+fn judged(world: &World, batch: &str, vars: &[(&str, &std::ffi::OsStr)]) -> String {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = tempfile::tempdir().unwrap();
+    let wrapper = place.path().join("git");
+    std::fs::write(
+        &wrapper,
+        format!("#!/bin/sh\nfor last; do :; done\nif [ \"$last\" = --batch ]; then\n{batch}\nelse\n  exec \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"\nfi\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut path = vec![place.path().to_path_buf()];
+    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "judge_the_measured_fixture", "--nocapture"])
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env("CODEFLOW_IDS_PARITY_GIT", which::which("git").unwrap())
+        .env("CODEFLOW_IDS_PARITY_ROOT", world.root())
+        .env("CODEFLOW_IDS_PARITY_BASE", world.base.to_string())
+        .env("CODEFLOW_IDS_PARITY_HEAD", world.head.to_string())
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{text}");
+    text
+}
+
+/// What the plain check or `merge_rule` reports where the batch child that is
+/// asked for `name` ends instead of answering. A child not asked for `name`
+/// answers in full.
+#[cfg(unix)]
+fn ended_at(world: &World, name: &str, plain: bool) -> String {
+    let place = tempfile::tempdir().unwrap();
+    let ended = place.path().join("ended");
+    let mut vars: Vec<(&str, &std::ffi::OsStr)> = vec![
+        ("CODEFLOW_IDS_PARITY_END_AT", name.as_ref()),
+        ("CODEFLOW_IDS_PARITY_ENDED", ended.as_os_str()),
+    ];
+    if plain {
+        vars.push(("CODEFLOW_IDS_PARITY_CHECK", "1".as_ref()));
+    }
+    let text = judged(
+        world,
+        "  while IFS= read -r line; do\n    if [ \"$line\" = \"$CODEFLOW_IDS_PARITY_END_AT\" ]; then\n      : > \"$CODEFLOW_IDS_PARITY_ENDED\"\n      break\n    fi\n    printf '%s\\n' \"$line\"\n  done | \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"",
+        &vars,
+    );
+    assert!(ended.exists(), "no child was asked for {name}: {text}");
+    text
 }
 
 /// Run `merge_rule` in a process of its own over `tips` distinct code-ref
@@ -453,39 +599,22 @@ fn judge_the_measured_fixture() {
 /// the record blobs they were asked to read, in order.
 #[cfg(unix)]
 fn measured(tips: usize) -> (usize, Vec<Oid>) {
-    use std::os::unix::fs::PermissionsExt as _;
     let world = World::new();
     for n in 0..tips {
         world.topic(n, if n % 2 == 0 { OTHER } else { TEXT });
     }
     let place = tempfile::tempdir().unwrap();
-    let programs = place.path().join("bin");
-    std::fs::create_dir(&programs).unwrap();
-    let wrapper = programs.join("git");
-    // Every object request of a batch read goes to a log on its way to Git.
-    std::fs::write(
-        &wrapper,
-        "#!/bin/sh\nfor last; do :; done\nif [ \"$last\" = --batch ]; then\n  tee -a \"$CODEFLOW_IDS_PARITY_REQUESTS\" | \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"\nelse\n  exec \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"\nfi\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut path = vec![programs];
-    path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let trace = place.path().join("trace.json");
     let requests = place.path().join("requests");
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "judge_the_measured_fixture", "--nocapture"])
-        .env("PATH", std::env::join_paths(path).unwrap())
-        .env("GIT_TRACE2_EVENT", &trace)
-        .env("CODEFLOW_IDS_PARITY_GIT", which::which("git").unwrap())
-        .env("CODEFLOW_IDS_PARITY_REQUESTS", &requests)
-        .env("CODEFLOW_IDS_PARITY_ROOT", world.root())
-        .env("CODEFLOW_IDS_PARITY_BASE", world.base.to_string())
-        .env("CODEFLOW_IDS_PARITY_HEAD", world.head.to_string())
-        .output()
-        .unwrap();
-    let text = String::from_utf8(out.stdout).unwrap();
-    assert!(out.status.success(), "{text}");
+    // Every object request of a batch read goes to a log on its way to Git.
+    let text = judged(
+        &world,
+        "  tee -a \"$CODEFLOW_IDS_PARITY_REQUESTS\" | \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"",
+        &[
+            ("GIT_TRACE2_EVENT", trace.as_os_str()),
+            ("CODEFLOW_IDS_PARITY_REQUESTS", requests.as_os_str()),
+        ],
+    );
     assert_eq!(
         text.matches("uniqueness: TSK-001").count(),
         tips.div_ceil(2)

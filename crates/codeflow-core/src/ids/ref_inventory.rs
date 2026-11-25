@@ -3,19 +3,21 @@
 //! Trees and blobs come from the one `cat-file --batch` child of a [`Git`],
 //! so this reader sees the repository and the objects that Git sees. It reads
 //! one tip at a time, when the caller asks for it. Where that child gives no
-//! whole answer for a tip, the tip is read again with the commands of its own
-//! that read every tip before TSK-1517, and their answer stands. A refusal
-//! therefore keeps Git's text and its place in the order. The fixed number of
-//! children does not hold for a tip that those commands can read and the one
-//! child cannot; no object store is known to have one.
+//! whole answer for a tip or for the range's records, they are read again with
+//! commands of their own, which read every tip before TSK-1517, and a refusal
+//! of theirs stands. It therefore keeps Git's text and its place in the order.
+//! Such a retry can add Git children and read an object again. The fixed
+//! number of children therefore does not hold for a tip that those commands
+//! can read and the one child cannot; no object store is known to have one.
+//! A record that is not a blob is refused on either way of reading it.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::str::Utf8Error;
 
 use super::entry::{frontmatter_value, record_id_from_path, RECORD_ROOTS};
-use super::git::{is_full_id, Git};
-use super::inventory::{copies_at, Copy};
+use super::git::{is_full_id, Git, Object};
+use super::inventory::{copies_and_objects, Copy};
 use super::IdsError;
 use crate::git::GitName;
 
@@ -66,8 +68,19 @@ enum Unread {
     Kind(IdsError),
 }
 
+fn require_blob(object: &Object) -> Result<(), IdsError> {
+    if object.kind == "blob" {
+        return Ok(());
+    }
+    Err(IdsError::Git(format!(
+        "git cat-file: requested blob {} is a {}; repair the repository objects, then retry",
+        object.id, object.kind
+    )))
+}
+
 /// The record blobs one invocation has read, by blob id. The caller holds it
-/// and passes it to every judgment it runs, so no record blob is read twice.
+/// and passes it to every judgment it runs, so only a retry reads a record
+/// blob twice.
 #[derive(Debug, Default)]
 pub(super) struct RecordBlobs {
     uids: HashMap<String, Uid>,
@@ -81,12 +94,7 @@ impl RecordBlobs {
             return Ok(());
         }
         let object = git.object(id).ok_or(Unread::NoAnswer)?;
-        if object.kind != "blob" {
-            return Err(Unread::Kind(IdsError::Git(format!(
-                "git cat-file: requested blob {id} is a {}; repair the repository objects, then retry",
-                object.kind
-            ))));
-        }
+        require_blob(&object).map_err(Unread::Kind)?;
         self.uids.insert(id.to_string(), uid_of(&object.bytes));
         Ok(())
     }
@@ -112,25 +120,35 @@ impl RecordBlobs {
             ids.iter().try_for_each(|id| self.fetch(git, id))?;
             Ok(ids)
         });
-        let uids: Vec<Uid> = match read {
-            Ok(ids) => ids.iter().map(|id| self.uid(id)).collect(),
+        match read {
+            Ok(ids) => texts(specs, ids.iter().map(|id| self.uid(id)).collect()),
             Err(why) => {
-                let texts = git.blobs(&specs)?;
+                let objects = git.batch(&specs)?;
+                let uids = specs.iter().map(|spec| uid_of(&objects[spec].bytes));
+                let texts = texts(specs.clone(), uids.collect())?;
                 if let Unread::Kind(error) = why {
                     return Err(error);
                 }
-                specs.iter().map(|spec| uid_of(&texts[spec])).collect()
+                for spec in &specs {
+                    require_blob(&objects[spec])?;
+                }
+                Ok(texts)
             }
-        };
-        specs
-            .into_iter()
-            .zip(uids)
-            .map(|(spec, uid)| match uid {
-                Ok(uid) => Ok((spec, uid)),
-                Err(error) => Err(not_text(&spec, &error)),
-            })
-            .collect()
+        }
     }
+}
+
+/// `uids` by the spec at the same place, or the refusal of the first record
+/// that is not text.
+fn texts(specs: Vec<String>, uids: Vec<Uid>) -> Result<HashMap<String, Option<String>>, IdsError> {
+    specs
+        .into_iter()
+        .zip(uids)
+        .map(|(spec, uid)| match uid {
+            Ok(uid) => Ok((spec, uid)),
+            Err(error) => Err(not_text(&spec, &error)),
+        })
+        .collect()
 }
 
 fn not_text(record: &str, error: &Utf8Error) -> IdsError {
@@ -164,8 +182,8 @@ impl<'a> Tips<'a> {
     ///
     /// # Errors
     ///
-    /// Returns the error that [`copies_at`] gives for this tip, or an error
-    /// for a record that is not a blob.
+    /// Returns the error that [`super::inventory::copies_at`] gives for this
+    /// tip, or an error for a record that is not a blob.
     pub(super) fn copies(&mut self, sha: &str) -> Result<Vec<Copy>, IdsError> {
         if let Some(copies) = self.read.get(sha) {
             return Ok(copies.clone());
@@ -180,10 +198,15 @@ impl<'a> Tips<'a> {
                 }
                 copies
             }
-            Err(Unread::NoAnswer) => copies_at(self.git, sha)?,
-            Err(Unread::Kind(error)) => {
-                copies_at(self.git, sha)?;
-                return Err(error);
+            Err(why) => {
+                let (copies, objects) = copies_and_objects(self.git, sha)?;
+                if let Unread::Kind(error) = why {
+                    return Err(error);
+                }
+                for copy in &copies {
+                    require_blob(&objects[&copy.blob])?;
+                }
+                copies
             }
         };
         self.read.insert(sha.to_string(), copies.clone());
@@ -356,6 +379,7 @@ fn hex(id: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::inventory::copies_at;
     use super::*;
 
     fn treeish_tip_matches_the_legacy_reader(annotated: bool) {

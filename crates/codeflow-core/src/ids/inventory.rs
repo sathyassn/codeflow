@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_ROOTS};
-use super::git::{z_fields, z_records, Git};
+use super::git::{z_fields, z_records, Git, Object};
 use super::ref_inventory::{self, RecordBlobs, Tips};
 use super::{IdsError, REGISTRY_BRANCH};
 
@@ -66,6 +66,14 @@ pub fn code_refs(git: &Git) -> Result<Vec<(String, String)>, IdsError> {
 ///
 /// Returns an error when git fails.
 pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
+    Ok(copies_and_objects(git, rev)?.0)
+}
+
+/// What [`copies_at`] gives, with the object that each copy names.
+pub(super) fn copies_and_objects(
+    git: &Git,
+    rev: &str,
+) -> Result<(Vec<Copy>, HashMap<String, Object>), IdsError> {
     let files = git.tree(rev, &RECORD_ROOTS)?;
     let mut copies: Vec<Copy> = files
         .into_iter()
@@ -79,11 +87,11 @@ pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
         })
         .collect();
     let blobs: Vec<String> = copies.iter().map(|copy| copy.blob.clone()).collect();
-    let texts = git.blobs(&blobs)?;
+    let objects = git.batch(&blobs)?;
     for copy in &mut copies {
-        copy.uid = match texts.get(&copy.blob) {
-            Some(bytes) => {
-                let text = std::str::from_utf8(bytes).map_err(|error| {
+        copy.uid = match objects.get(&copy.blob) {
+            Some(object) => {
+                let text = std::str::from_utf8(&object.bytes).map_err(|error| {
                     IdsError::Git(format!("record {} is not valid UTF-8: {error}", copy.path))
                 })?;
                 frontmatter_value(text, "uid")
@@ -91,7 +99,7 @@ pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
             None => None,
         };
     }
-    Ok(copies)
+    Ok((copies, objects))
 }
 
 /// The records on every code ref, reading each distinct tip once and each

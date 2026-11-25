@@ -353,6 +353,19 @@ impl Git {
     ///
     /// Returns an error when git fails or its output is malformed.
     pub fn blobs(&self, ids: &[String]) -> Result<HashMap<String, Vec<u8>>, IdsError> {
+        let objects = self.batch(ids)?;
+        Ok(objects
+            .into_iter()
+            .map(|(id, object)| (id, object.bytes))
+            .collect())
+    }
+
+    /// The objects that [`Git::blobs`] reads, with the kind of each.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when git fails or its output is malformed.
+    pub(super) fn batch(&self, ids: &[String]) -> Result<HashMap<String, Object>, IdsError> {
         let mut out = HashMap::new();
         if ids.is_empty() {
             return Ok(out);
@@ -399,7 +412,13 @@ impl Git {
             let body = stdout
                 .get(cursor..cursor + size)
                 .ok_or_else(|| IdsError::Git("git cat-file: truncated body".to_string()))?;
-            out.insert(id.clone(), body.to_vec());
+            let mut fields = header.split(' ').map(str::to_string);
+            let object = Object {
+                id: fields.next().unwrap_or_default(),
+                kind: fields.next().unwrap_or_default(),
+                bytes: body.to_vec(),
+            };
+            out.insert(id.clone(), object);
             cursor += size + 1;
         }
         Ok(out)
@@ -680,6 +699,17 @@ mod tests {
             let text = error.to_string();
             assert!(!text.contains("FAKE_REGISTRY_TOKEN"));
             assert_eq!(text.matches("https://***@host.invalid/repo").count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_cut_answer_is_not_whole() {
+        let name = "0123456789abcdef0123456789abcdef01234567";
+        let whole = format!("{name} blob 4\na\nb\n\n").into_bytes();
+        let answer = read_answer(&mut whole.as_slice(), name).unwrap();
+        assert!(matches!(answer, Answer::Found(object) if object.bytes == b"a\nb\n"));
+        for end in 0..whole.len() {
+            assert!(read_answer(&mut &whole[..end], name).is_err(), "{end}");
         }
     }
 
