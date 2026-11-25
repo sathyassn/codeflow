@@ -542,9 +542,10 @@ fn judge_the_measured_fixture() {
 
 /// What `merge_rule`, or the plain check under `CODEFLOW_IDS_PARITY_CHECK`,
 /// reports in a process of its own. There a `git` program passes on to Git,
-/// and runs `batch` where the last argument is `--batch`.
+/// and runs `batch` where the last argument is `--batch`. `prepare` sets what
+/// `batch` reads.
 #[cfg(unix)]
-fn judged(world: &World, batch: &str, vars: &[(&str, &std::ffi::OsStr)]) -> String {
+fn judged(world: &World, batch: &str, prepare: impl FnOnce(&mut std::process::Command)) -> String {
     use std::os::unix::fs::PermissionsExt as _;
     let place = tempfile::tempdir().unwrap();
     let wrapper = place.path().join("git");
@@ -556,16 +557,16 @@ fn judged(world: &World, batch: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Stri
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut path = vec![place.path().to_path_buf()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
         .args(["--exact", "judge_the_measured_fixture", "--nocapture"])
         .env("PATH", std::env::join_paths(path).unwrap())
         .env("CODEFLOW_IDS_PARITY_GIT", which::which("git").unwrap())
         .env("CODEFLOW_IDS_PARITY_ROOT", world.root())
         .env("CODEFLOW_IDS_PARITY_BASE", world.base.to_string())
-        .env("CODEFLOW_IDS_PARITY_HEAD", world.head.to_string())
-        .envs(vars.iter().copied())
-        .output()
-        .unwrap();
+        .env("CODEFLOW_IDS_PARITY_HEAD", world.head.to_string());
+    prepare(&mut command);
+    let out = command.output().unwrap();
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(out.status.success(), "{text}");
     text
@@ -578,17 +579,17 @@ fn judged(world: &World, batch: &str, vars: &[(&str, &std::ffi::OsStr)]) -> Stri
 fn ended_at(world: &World, name: &str, plain: bool) -> String {
     let place = tempfile::tempdir().unwrap();
     let ended = place.path().join("ended");
-    let mut vars: Vec<(&str, &std::ffi::OsStr)> = vec![
-        ("CODEFLOW_IDS_PARITY_END_AT", name.as_ref()),
-        ("CODEFLOW_IDS_PARITY_ENDED", ended.as_os_str()),
-    ];
-    if plain {
-        vars.push(("CODEFLOW_IDS_PARITY_CHECK", "1".as_ref()));
-    }
     let text = judged(
         world,
         "  while IFS= read -r line; do\n    if [ \"$line\" = \"$CODEFLOW_IDS_PARITY_END_AT\" ]; then\n      : > \"$CODEFLOW_IDS_PARITY_ENDED\"\n      break\n    fi\n    printf '%s\\n' \"$line\"\n  done | \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"",
-        &vars,
+        |command| {
+            command
+                .env("CODEFLOW_IDS_PARITY_END_AT", name)
+                .env("CODEFLOW_IDS_PARITY_ENDED", &ended);
+            if plain {
+                command.env("CODEFLOW_IDS_PARITY_CHECK", "1");
+            }
+        },
     );
     assert!(ended.exists(), "no child was asked for {name}: {text}");
     text
@@ -610,10 +611,11 @@ fn measured(tips: usize) -> (usize, Vec<Oid>) {
     let text = judged(
         &world,
         "  tee -a \"$CODEFLOW_IDS_PARITY_REQUESTS\" | \"$CODEFLOW_IDS_PARITY_GIT\" \"$@\"",
-        &[
-            ("GIT_TRACE2_EVENT", trace.as_os_str()),
-            ("CODEFLOW_IDS_PARITY_REQUESTS", requests.as_os_str()),
-        ],
+        |command| {
+            command
+                .env("GIT_TRACE2_EVENT", &trace)
+                .env("CODEFLOW_IDS_PARITY_REQUESTS", &requests);
+        },
     );
     assert_eq!(
         text.matches("uniqueness: TSK-001").count(),
