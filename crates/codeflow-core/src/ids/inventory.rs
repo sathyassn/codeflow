@@ -7,6 +7,7 @@ use std::path::Path;
 
 use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_ROOTS};
 use super::git::{z_fields, z_records, Git};
+use super::ref_inventory::{self, RecordBlobs};
 use super::{IdsError, REGISTRY_BRANCH};
 
 /// One copy of a record in one tree.
@@ -93,29 +94,17 @@ pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
     Ok(copies)
 }
 
-/// The records on every code ref, reading each distinct tip once.
+/// The records on every code ref, reading each distinct tip once and each
+/// blob that `blobs` does not hold yet once.
 ///
 /// # Errors
 ///
 /// Returns an error when git fails.
-pub fn on_every_ref(git: &Git) -> Result<Vec<RefRecords>, IdsError> {
-    let mut cache: HashMap<String, Vec<Copy>> = HashMap::new();
-    let mut out = Vec::new();
-    for (refname, sha) in code_refs(git)? {
-        let copies = if let Some(copies) = cache.get(&sha) {
-            copies.clone()
-        } else {
-            let copies = copies_at(git, &sha)?;
-            cache.insert(sha.clone(), copies.clone());
-            copies
-        };
-        out.push(RefRecords {
-            refname,
-            sha,
-            copies,
-        });
-    }
-    Ok(out)
+pub(super) fn on_every_ref(
+    git: &Git,
+    blobs: &mut RecordBlobs,
+) -> Result<Vec<RefRecords>, IdsError> {
+    ref_inventory::read(git, code_refs(git)?, blobs)
 }
 
 /// The highest canonical sequence of `kind` on any code ref (R-7).
@@ -349,10 +338,9 @@ fn resolve(
         return Ok(first);
     }
     if held.is_none() {
-        let ids = git
-            .tree(rev, &RECORD_ROOTS)?
+        let ids = ref_inventory::list_at(git, rev, &RECORD_ROOTS)?
             .into_iter()
-            .filter_map(|(_, _, path)| record_id_from_path(&path))
+            .map(|copy| copy.id)
             .collect();
         *held = Some(ids);
     }
@@ -373,11 +361,10 @@ fn held_blobs(
     if let Some(blobs) = cache.get(commit) {
         return Ok(blobs.clone());
     }
-    let blobs: BTreeSet<String> = git
-        .tree(commit, paths)?
+    let blobs: BTreeSet<String> = ref_inventory::list_at(git, commit, paths)?
         .into_iter()
-        .filter(|(_, _, path)| record_id_from_path(path).as_ref() == Some(id))
-        .map(|(_, blob, _)| blob)
+        .filter(|copy| &copy.id == id)
+        .map(|copy| copy.blob)
         .collect();
     cache.insert(commit.to_string(), blobs.clone());
     Ok(blobs)

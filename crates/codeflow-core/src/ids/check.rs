@@ -10,6 +10,7 @@ use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_R
 use super::git::{z_fields, Git};
 use super::inventory::{self, branch_name, is_landing_branch};
 use super::ledger::{short, Ledger};
+use super::ref_inventory::RecordBlobs;
 use super::{tracking_ref, IdsError, AUTHORITY, REGISTRY_REF};
 
 /// A judgement: what blocks, what warns, and what was read.
@@ -76,6 +77,9 @@ pub enum StandaloneError {
 /// and shallow file for itself (`history::check_query`), and the graph
 /// identity check still runs on every query.
 ///
+/// Both steps share the record blobs the run has read, so no record blob is
+/// read twice (TSK-1517).
+///
 /// # Errors
 ///
 /// Returns which step could not run.
@@ -94,11 +98,13 @@ pub fn standalone(
         }
     }
     let git = Git::new(root);
+    let mut blobs = RecordBlobs::default();
     // Read only: neither step writes the registry or any ref.
     let _judgment = crate::workgraph::history::judgment();
-    let mut report = check(&git, registry).map_err(StandaloneError::Check)?;
+    let mut report = check_with(&git, registry, &mut blobs).map_err(StandaloneError::Check)?;
     if let Some((base, head)) = range {
-        let range = merge_rule(&git, base, head).map_err(StandaloneError::MergeRule)?;
+        let range = merge_rule_with(&git, base, head, &mut blobs)
+            .map_err(StandaloneError::MergeRule)?;
         report.info.extend(range.info);
         report.warns.extend(range.warns);
         report.blocks.extend(range.blocks);
@@ -113,6 +119,19 @@ pub fn standalone(
 ///
 /// Returns an error when git fails.
 pub fn check(git: &Git, registry: Option<&str>) -> Result<Report, IdsError> {
+    check_with(git, registry, &mut RecordBlobs::default())
+}
+
+/// [`check`], sharing the record blobs the invocation has read.
+///
+/// # Errors
+///
+/// Returns an error when git fails.
+pub(super) fn check_with(
+    git: &Git,
+    registry: Option<&str>,
+    blobs: &mut RecordBlobs,
+) -> Result<Report, IdsError> {
     let mut report = Report::default();
     // Reconciling needs every introduction, and a shallow clone would
     // invent them at its boundary: fail closed instead (R-111).
@@ -176,17 +195,22 @@ pub fn check(git: &Git, registry: Option<&str>) -> Result<Report, IdsError> {
             ));
         }
     }
-    reconcile(git, &ledger, &mut report)?;
+    reconcile(git, &ledger, blobs, &mut report)?;
     Ok(report)
 }
 
 /// Reconcile every ref's records with the registry (R-21).
-fn reconcile(git: &Git, ledger: &Ledger, report: &mut Report) -> Result<(), IdsError> {
+fn reconcile(
+    git: &Git,
+    ledger: &Ledger,
+    blobs: &mut RecordBlobs,
+    report: &mut Report,
+) -> Result<(), IdsError> {
     let mut intro_cache: HashMap<String, BTreeMap<RegId, String>> = HashMap::new();
     let mut landing_cache: HashMap<(RegId, String), Option<String>> = HashMap::new();
     let tips = inventory::landing_tips(git)?;
     let mut unplaced: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for records in inventory::on_every_ref(git)? {
+    for records in inventory::on_every_ref(git, blobs)? {
         let name = branch_name(&records.refname).to_string();
         let landing = is_landing_branch(&name);
         for copy in &records.copies {
@@ -274,31 +298,39 @@ struct Added {
     uid: Option<String>,
 }
 
-/// The record texts a range's merge rule reads, fetched in one
-/// `git cat-file --batch` rather than a process per record.
-struct Texts(HashMap<String, String>);
+/// Range texts by path; their blobs stay in the invocation's `blobs`.
+struct Texts {
+    by_path: HashMap<String, String>,
+}
 
 impl Texts {
-    fn read(git: &Git, wanted: &[(&str, &str)]) -> Result<Texts, IdsError> {
+    fn read(
+        git: &Git,
+        wanted: &[(&str, &str)],
+        blobs: &mut RecordBlobs,
+    ) -> Result<Texts, IdsError> {
         let specs: Vec<String> = wanted
             .iter()
             .map(|(rev, path)| format!("{rev}:{path}"))
             .collect();
-        git.blobs(&specs)?
+        let ids = super::ref_inventory::blob_ids(git, &specs)?;
+        blobs.fetch(git, ids.iter().map(String::as_str))?;
+        let by_path = specs
             .into_iter()
-            .map(|(key, bytes)| {
-                let text = String::from_utf8(bytes).map_err(|error| {
+            .zip(&ids)
+            .map(|(key, oid)| {
+                let text = String::from_utf8(blobs.bytes(oid).to_vec()).map_err(|error| {
                     IdsError::Git(format!("record {key} is not valid UTF-8: {error}"))
                 })?;
                 Ok((key, text))
             })
-            .collect::<Result<HashMap<_, _>, _>>()
-            .map(Texts)
+            .collect::<Result<HashMap<_, _>, IdsError>>()?;
+        Ok(Texts { by_path })
     }
 
     /// The `uid` of the record at `path` in `rev`, if it has one.
     fn uid_at(&self, rev: &str, path: &str) -> Option<String> {
-        let text = self.0.get(&format!("{rev}:{path}"))?;
+        let text = self.by_path.get(&format!("{rev}:{path}"))?;
         frontmatter_value(text, "uid")
     }
 }
@@ -313,6 +345,20 @@ impl Texts {
 ///
 /// Returns an error when git fails.
 pub fn merge_rule(git: &Git, base: &str, head: &str) -> Result<Report, IdsError> {
+    merge_rule_with(git, base, head, &mut RecordBlobs::default())
+}
+
+/// [`merge_rule`], sharing the record blobs the invocation has read.
+///
+/// # Errors
+///
+/// Returns an error when git fails.
+pub(super) fn merge_rule_with(
+    git: &Git,
+    base: &str,
+    head: &str,
+    blobs: &mut RecordBlobs,
+) -> Result<Report, IdsError> {
     let mut report = Report::default();
     let merge_base = git
         .run(&["merge-base", base, head])?
@@ -357,7 +403,7 @@ pub fn merge_rule(git: &Git, base: &str, head: &str) -> Result<Report, IdsError>
     for (_, path) in &modified {
         wanted.extend([(merge_base.as_str(), path.as_str()), (head, path.as_str())]);
     }
-    let texts = Texts::read(git, &wanted)?;
+    let texts = Texts::read(git, &wanted, blobs)?;
     let mut added = Vec::new();
     let mut backfilled = Vec::new();
     for (id, path) in added_paths {
@@ -401,7 +447,7 @@ pub fn merge_rule(git: &Git, base: &str, head: &str) -> Result<Report, IdsError>
         bind(git, &mut intros, head, &judged, &mut report)?;
     }
     if !added.is_empty() {
-        scan(git, &mut intros, head, &added, &mut report)?;
+        scan(git, &mut intros, head, &added, blobs, &mut report)?;
     }
     Ok(report)
 }
@@ -500,6 +546,7 @@ fn scan(
     intros: &mut inventory::Introductions,
     head: &str,
     added: &[Added],
+    blobs: &mut RecordBlobs,
     report: &mut Report,
 ) -> Result<(), IdsError> {
     let head_sha = git.rev(head)?.unwrap_or_default();
@@ -525,23 +572,19 @@ fn scan(
     for record in added {
         ours.push(identity(&head_sha, &record.id, record.uid.as_ref())?);
     }
-    let mut cache: HashMap<String, Vec<inventory::Copy>> = HashMap::new();
-    for (refname, sha) in inventory::code_refs(git)? {
-        if sha == head_sha {
-            continue;
-        }
-        if !cache.contains_key(&sha) {
-            cache.insert(sha.clone(), inventory::copies_at(git, &sha)?);
-        }
-        let copies = cache[&sha].clone();
+    let refs = inventory::code_refs(git)?
+        .into_iter()
+        .filter(|(_, sha)| *sha != head_sha)
+        .collect();
+    for records in super::ref_inventory::read(git, refs, blobs)? {
         for (record, our) in added.iter().zip(&ours) {
-            for copy in copies.iter().filter(|copy| copy.id == record.id) {
-                let theirs = identity(&sha, &copy.id, copy.uid.as_ref())?;
+            for copy in records.copies.iter().filter(|copy| copy.id == record.id) {
+                let theirs = identity(&records.sha, &copy.id, copy.uid.as_ref())?;
                 if theirs.is_none() || theirs != *our {
                     report.blocks.push(format!(
                         "uniqueness: {} also exists on {} as a different record ({}); renumber this one with `codeflow ids retarget {}`",
                         record.id,
-                        branch_name(&refname),
+                        branch_name(&records.refname),
                         copy.path,
                         record.id
                     ));
@@ -555,6 +598,30 @@ fn scan(
 #[cfg(test)]
 mod r21_tests {
     #[test]
+    fn range_paths_share_one_read_of_the_same_blob() {
+        let (dir, repo, _) = super::super::r22_fixture::repository(b"README.md", b"base");
+        let text = super::super::r22_fixture::TEXT;
+        let paths = [
+            "project-management/tasks/TSK-001.md",
+            "project-management/tasks/TSK-002.md",
+        ];
+        crate::git::add_commit(
+            &repo,
+            &[(paths[0].as_bytes(), text), (paths[1].as_bytes(), text)],
+        );
+        let git = super::Git::new(dir.path());
+        let mut blobs = super::RecordBlobs::default();
+        let wanted = [("HEAD", paths[0]), ("HEAD", paths[1])];
+        let texts = super::Texts::read(&git, &wanted, &mut blobs).unwrap();
+        assert_eq!(texts.by_path.len(), 2);
+        assert_eq!(git.reads.borrow().blobs.len(), 1);
+        // A later read of the same range asks for nothing more.
+        let again = super::Texts::read(&git, &wanted, &mut blobs).unwrap();
+        assert_eq!(again.by_path, texts.by_path);
+        assert_eq!(git.reads.borrow().blobs.len(), 1);
+    }
+
+    #[test]
     fn r21_record_uid_cache_refuses_undecodable_text() {
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init(dir.path()).unwrap();
@@ -567,7 +634,8 @@ mod r21_tests {
         );
         assert!(super::Texts::read(
             &super::Git::new(dir.path()),
-            &[("HEAD", "project-management/tasks/TSK-001.md")]
+            &[("HEAD", "project-management/tasks/TSK-001.md")],
+            &mut super::RecordBlobs::default()
         )
         .is_err());
     }
@@ -583,10 +651,10 @@ mod r22_tests {
         let (dir, repo, _) = repository(TASK, b"---\nid: TSK-001\n---\n");
         let git = Git::new(dir.path());
         let path = std::str::from_utf8(TASK).unwrap();
-        let texts = Texts::read(&git, &[("HEAD", path)]).unwrap();
-        assert!(texts.uid_at("HEAD", path).is_none());
+        let read = || Texts::read(&git, &[("HEAD", path)], &mut RecordBlobs::default());
+        assert!(read().unwrap().uid_at("HEAD", path).is_none());
         remove_blob(&repo, b"---\nid: TSK-001\n---\n");
-        assert!(Texts::read(&git, &[("HEAD", path)]).is_err());
+        assert!(read().is_err());
     }
 
     #[test]
@@ -606,11 +674,12 @@ mod r22_tests {
         let git = Git::new(dir.path());
         let ledger = Ledger::read(&git, "HEAD").unwrap();
         crate::git::add_commit(&repo, &[(TASK, TEXT)]);
+        let mut blobs = RecordBlobs::default();
         let mut report = Report::default();
-        reconcile(&git, &ledger, &mut report).unwrap();
+        reconcile(&git, &ledger, &mut blobs, &mut report).unwrap();
         assert!(!report.blocks.is_empty(), "{report:?}");
         let mut absent = Report::default();
-        reconcile(&git, &Ledger::default(), &mut absent).unwrap();
+        reconcile(&git, &Ledger::default(), &mut blobs, &mut absent).unwrap();
         assert!(absent.blocks.is_empty());
         assert!(!absent.warns.is_empty());
     }
