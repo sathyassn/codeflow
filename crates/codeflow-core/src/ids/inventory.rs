@@ -7,7 +7,7 @@ use std::path::Path;
 
 use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_ROOTS};
 use super::git::{z_fields, z_records, Git};
-use super::ref_inventory::{self, RecordBlobs};
+use super::ref_inventory::{self, RecordBlobs, Tips};
 use super::{IdsError, REGISTRY_BRANCH};
 
 /// One copy of a record in one tree.
@@ -104,7 +104,17 @@ pub(super) fn on_every_ref(
     git: &Git,
     blobs: &mut RecordBlobs,
 ) -> Result<Vec<RefRecords>, IdsError> {
-    ref_inventory::read(git, code_refs(git)?, blobs)
+    let mut tips = Tips::new(git, blobs);
+    let mut out = Vec::new();
+    for (refname, sha) in code_refs(git)? {
+        let copies = tips.copies(&sha)?;
+        out.push(RefRecords {
+            refname,
+            sha,
+            copies,
+        });
+    }
+    Ok(out)
 }
 
 /// The highest canonical sequence of `kind` on any code ref (R-7).

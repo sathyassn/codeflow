@@ -3,15 +3,18 @@
 //! `commit-tree`, `update-ref`), so issuing never touches the working tree.
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use super::IdsError;
+use crate::git::stdin::Dialogue;
 
 /// Git in one repository.
 #[derive(Debug, Clone)]
 pub struct Git {
     root: PathBuf,
+    objects: ObjectReader,
     #[cfg(test)]
     pub(super) reads: std::cell::RefCell<ReadCounts>,
 }
@@ -23,12 +26,77 @@ pub(super) struct ReadCounts {
     pub blobs: Vec<String>,
 }
 
+/// The one `cat-file --batch` child a [`Git`] keeps for [`Git::object`],
+/// started at its first object. A clone starts its own.
+#[derive(Debug, Default)]
+struct ObjectReader(std::cell::RefCell<Option<Dialogue>>);
+
+impl Clone for ObjectReader {
+    fn clone(&self) -> ObjectReader {
+        ObjectReader::default()
+    }
+}
+
+/// One object as `cat-file --batch` answered it, in full.
+#[derive(Debug)]
+pub(super) struct Object {
+    pub id: String,
+    pub kind: String,
+    pub bytes: Vec<u8>,
+}
+
+/// One whole answer of `cat-file --batch`.
+enum Answer {
+    Found(Object),
+    Missing,
+}
+
+/// Read one answer to a request for `name`. `None` means that the answer is
+/// not whole, so the child cannot be asked again.
+fn read_answer(answers: &mut impl std::io::BufRead, name: &str) -> Option<Answer> {
+    let mut header = Vec::new();
+    answers.read_until(b'\n', &mut header).ok()?;
+    let header = std::str::from_utf8(header.strip_suffix(b"\n")?).ok()?;
+    if header.strip_suffix(" missing") == Some(name) {
+        return Some(Answer::Missing);
+    }
+    let fields: Vec<_> = header.split(' ').collect();
+    let [id, kind, size] = fields.as_slice() else {
+        return None;
+    };
+    let size: u64 = size.parse().ok()?;
+    if !is_full_id(id) || (is_full_id(name) && *id != name) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    answers
+        .by_ref()
+        .take(size.checked_add(1)?)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 != size + 1 || bytes.pop() != Some(b'\n') {
+        return None;
+    }
+    Some(Answer::Found(Object {
+        id: (*id).to_string(),
+        kind: (*kind).to_string(),
+        bytes,
+    }))
+}
+
+/// Whether `name` is a full object id, which names that one object and never
+/// a ref of the same name.
+pub(super) fn is_full_id(name: &str) -> bool {
+    matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 impl Git {
     /// Git in the repository at `root`.
     #[must_use]
     pub fn new(root: &Path) -> Git {
         Git {
             root: root.to_path_buf(),
+            objects: ObjectReader::default(),
             #[cfg(test)]
             reads: std::cell::RefCell::default(),
         }
@@ -317,6 +385,38 @@ impl Git {
             cursor += size + 1;
         }
         Ok(out)
+    }
+
+    /// Read one object through this value's one `cat-file --batch` child,
+    /// however many objects are read.
+    ///
+    /// `None` means that the child gave no whole answer: the object is
+    /// missing or unreadable, or the child ended. It proves nothing about the
+    /// object, so the caller asks Git again with a command of its own, whose
+    /// refusal it reports.
+    pub(super) fn object(&self, name: &str) -> Option<Object> {
+        let mut reader = self.objects.0.borrow_mut();
+        if reader.is_none() {
+            *reader = Dialogue::start(&mut self.command(&["cat-file", "--batch"])).ok();
+        }
+        let answer = reader
+            .as_mut()
+            .and_then(|dialogue| dialogue.ask(name).ok())
+            .and_then(|answers| read_answer(answers, name));
+        match answer {
+            Some(Answer::Found(object)) => {
+                #[cfg(test)]
+                if object.kind == "blob" {
+                    self.reads.borrow_mut().blobs.push(object.id.clone());
+                }
+                Some(object)
+            }
+            Some(Answer::Missing) => None,
+            None => {
+                *reader = None;
+                None
+            }
+        }
     }
 
     /// `(mode, blob, path)` for every file in `rev`'s tree under `paths`.

@@ -6,11 +6,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_ROOTS};
+use super::entry::{record_id_from_path, Kind, RegId, RECORD_ROOTS};
 use super::git::{z_fields, Git};
 use super::inventory::{self, branch_name, is_landing_branch};
 use super::ledger::{short, Ledger};
-use super::ref_inventory::RecordBlobs;
+use super::ref_inventory::{RecordBlobs, Tips};
 use super::{tracking_ref, IdsError, AUTHORITY, REGISTRY_REF};
 
 /// A judgement: what blocks, what warns, and what was read.
@@ -298,9 +298,10 @@ struct Added {
     uid: Option<String>,
 }
 
-/// Range texts by path; their blobs stay in the invocation's `blobs`.
+/// The `uid`s of the range's records by `rev:path`, each blob read once
+/// through the invocation's `blobs`.
 struct Texts {
-    by_path: HashMap<String, String>,
+    by_path: HashMap<String, Option<String>>,
 }
 
 impl Texts {
@@ -313,25 +314,13 @@ impl Texts {
             .iter()
             .map(|(rev, path)| format!("{rev}:{path}"))
             .collect();
-        let ids = super::ref_inventory::blob_ids(git, &specs)?;
-        blobs.fetch(git, ids.iter().map(String::as_str))?;
-        let by_path = specs
-            .into_iter()
-            .zip(&ids)
-            .map(|(key, oid)| {
-                let text = String::from_utf8(blobs.bytes(oid).to_vec()).map_err(|error| {
-                    IdsError::Git(format!("record {key} is not valid UTF-8: {error}"))
-                })?;
-                Ok((key, text))
-            })
-            .collect::<Result<HashMap<_, _>, IdsError>>()?;
+        let by_path = blobs.range_uids(git, specs)?;
         Ok(Texts { by_path })
     }
 
     /// The `uid` of the record at `path` in `rev`, if it has one.
     fn uid_at(&self, rev: &str, path: &str) -> Option<String> {
-        let text = self.by_path.get(&format!("{rev}:{path}"))?;
-        frontmatter_value(text, "uid")
+        self.by_path.get(&format!("{rev}:{path}"))?.clone()
     }
 }
 
@@ -572,19 +561,21 @@ fn scan(
     for record in added {
         ours.push(identity(&head_sha, &record.id, record.uid.as_ref())?);
     }
-    let refs = inventory::code_refs(git)?
-        .into_iter()
-        .filter(|(_, sha)| *sha != head_sha)
-        .collect();
-    for records in super::ref_inventory::read(git, refs, blobs)? {
+    // Each tip is judged before the next one is read.
+    let mut tips = Tips::new(git, blobs);
+    for (refname, sha) in inventory::code_refs(git)? {
+        if sha == head_sha {
+            continue;
+        }
+        let copies = tips.copies(&sha)?;
         for (record, our) in added.iter().zip(&ours) {
-            for copy in records.copies.iter().filter(|copy| copy.id == record.id) {
-                let theirs = identity(&records.sha, &copy.id, copy.uid.as_ref())?;
+            for copy in copies.iter().filter(|copy| copy.id == record.id) {
+                let theirs = identity(&sha, &copy.id, copy.uid.as_ref())?;
                 if theirs.is_none() || theirs != *our {
                     report.blocks.push(format!(
                         "uniqueness: {} also exists on {} as a different record ({}); renumber this one with `codeflow ids retarget {}`",
                         record.id,
-                        branch_name(&records.refname),
+                        branch_name(&refname),
                         copy.path,
                         record.id
                     ));
