@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use super::entry::{frontmatter_value, record_id_from_path, Kind, RegId, RECORD_ROOTS};
-use super::git::{z_fields, z_records, Git};
+use super::git::{z_fields, z_records, Git, Object};
+use super::ref_inventory::{self, RecordBlobs, Tips};
 use super::{IdsError, REGISTRY_BRANCH};
 
 /// One copy of a record in one tree.
@@ -65,6 +66,14 @@ pub fn code_refs(git: &Git) -> Result<Vec<(String, String)>, IdsError> {
 ///
 /// Returns an error when git fails.
 pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
+    Ok(copies_and_objects(git, rev)?.0)
+}
+
+/// What [`copies_at`] gives, with the object that each copy names.
+pub(super) fn copies_and_objects(
+    git: &Git,
+    rev: &str,
+) -> Result<(Vec<Copy>, HashMap<String, Object>), IdsError> {
     let files = git.tree(rev, &RECORD_ROOTS)?;
     let mut copies: Vec<Copy> = files
         .into_iter()
@@ -78,11 +87,11 @@ pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
         })
         .collect();
     let blobs: Vec<String> = copies.iter().map(|copy| copy.blob.clone()).collect();
-    let texts = git.blobs(&blobs)?;
+    let objects = git.batch(&blobs)?;
     for copy in &mut copies {
-        copy.uid = match texts.get(&copy.blob) {
-            Some(bytes) => {
-                let text = std::str::from_utf8(bytes).map_err(|error| {
+        copy.uid = match objects.get(&copy.blob) {
+            Some(object) => {
+                let text = std::str::from_utf8(&object.bytes).map_err(|error| {
                     IdsError::Git(format!("record {} is not valid UTF-8: {error}", copy.path))
                 })?;
                 frontmatter_value(text, "uid")
@@ -90,25 +99,23 @@ pub fn copies_at(git: &Git, rev: &str) -> Result<Vec<Copy>, IdsError> {
             None => None,
         };
     }
-    Ok(copies)
+    Ok((copies, objects))
 }
 
-/// The records on every code ref, reading each distinct tip once.
+/// The records on every code ref, reading each distinct tip once and each
+/// blob that `blobs` does not hold yet once.
 ///
 /// # Errors
 ///
 /// Returns an error when git fails.
-pub fn on_every_ref(git: &Git) -> Result<Vec<RefRecords>, IdsError> {
-    let mut cache: HashMap<String, Vec<Copy>> = HashMap::new();
+pub(super) fn on_every_ref(
+    git: &Git,
+    blobs: &mut RecordBlobs,
+) -> Result<Vec<RefRecords>, IdsError> {
+    let mut tips = Tips::new(git, blobs);
     let mut out = Vec::new();
     for (refname, sha) in code_refs(git)? {
-        let copies = if let Some(copies) = cache.get(&sha) {
-            copies.clone()
-        } else {
-            let copies = copies_at(git, &sha)?;
-            cache.insert(sha.clone(), copies.clone());
-            copies
-        };
+        let copies = tips.copies(&sha)?;
         out.push(RefRecords {
             refname,
             sha,
@@ -349,10 +356,9 @@ fn resolve(
         return Ok(first);
     }
     if held.is_none() {
-        let ids = git
-            .tree(rev, &RECORD_ROOTS)?
+        let ids = ref_inventory::list_at(git, rev, &RECORD_ROOTS)?
             .into_iter()
-            .filter_map(|(_, _, path)| record_id_from_path(&path))
+            .map(|copy| copy.id)
             .collect();
         *held = Some(ids);
     }
@@ -373,11 +379,10 @@ fn held_blobs(
     if let Some(blobs) = cache.get(commit) {
         return Ok(blobs.clone());
     }
-    let blobs: BTreeSet<String> = git
-        .tree(commit, paths)?
+    let blobs: BTreeSet<String> = ref_inventory::list_at(git, commit, paths)?
         .into_iter()
-        .filter(|(_, _, path)| record_id_from_path(path).as_ref() == Some(id))
-        .map(|(_, blob, _)| blob)
+        .filter(|copy| &copy.id == id)
+        .map(|copy| copy.blob)
         .collect();
     cache.insert(commit.to_string(), blobs.clone());
     Ok(blobs)

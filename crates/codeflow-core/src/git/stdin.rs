@@ -6,11 +6,14 @@
 //! or reads one output stream while another fills, then blocks against the
 //! child for good (issue 71). Every piped stdin therefore goes through this
 //! module: the input is written from its own thread and closed when written.
+//! [`Dialogue`] is the one exception. It writes one request line only after
+//! the caller has read the whole answer to the line before, so the child is
+//! reading and neither side waits on a full pipe.
 //! A source scan (`crates/codeflow-core/tests/stdin_pipe_rule.rs`) fails when
 //! a `.stdin(...)` call that pipes appears anywhere else in the crates.
 
-use std::io::Write as _;
-use std::process::{Child, Command, Output, Stdio};
+use std::io::{BufReader, Write as _};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
 use std::thread::JoinHandle;
 
 /// The thread that writes a child's stdin.
@@ -124,6 +127,64 @@ pub fn output_with_input(command: &mut Command, input: &[u8]) -> std::io::Result
     let output = output?;
     written?;
     Ok(output)
+}
+
+/// A child that answers one request line at a time, such as
+/// `git cat-file --batch`. Dropping it closes the child's pipes and waits for
+/// it to end.
+#[derive(Debug)]
+pub(crate) struct Dialogue {
+    child: Child,
+    pipes: Option<(ChildStdin, BufReader<ChildStdout>)>,
+}
+
+impl Dialogue {
+    /// Start `command` with its stdin and stdout piped. Its stderr is not
+    /// read, so it is discarded and cannot fill a pipe.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error when the child cannot start.
+    pub(crate) fn start(command: &mut Command) -> std::io::Result<Dialogue> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let pipes = child
+            .stdin
+            .take()
+            .zip(child.stdout.take().map(BufReader::new));
+        Ok(Dialogue { child, pipes })
+    }
+
+    /// Send one request line and return the stream that holds its answer. The
+    /// caller reads that whole answer before the next request, and drops the
+    /// dialogue when it could not.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a request that holds a line end, and returns the error when
+    /// the child no longer reads.
+    pub(crate) fn ask(&mut self, request: &str) -> std::io::Result<&mut BufReader<ChildStdout>> {
+        if request.contains('\n') {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        let Some((input, answers)) = &mut self.pipes else {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        };
+        input.write_all(format!("{request}\n").as_bytes())?;
+        Ok(answers)
+    }
+}
+
+impl Drop for Dialogue {
+    fn drop(&mut self) {
+        // Both pipes close first, so the child meets the end of its input, or
+        // a closed output in the middle of an answer, and ends.
+        self.pipes = None;
+        let _ = self.child.wait();
+    }
 }
 
 #[cfg(test)]
