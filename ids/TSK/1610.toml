@@ -1,0 +1,11 @@
+id = "TSK-1610"
+uid = "947c1123-9741-4b2e-872b-90e9dd53fac4"
+kind = "TSK"
+title = "Find why three import check diagnostics name a different commit between runs"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T16:38:27Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
