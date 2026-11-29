@@ -1,0 +1,11 @@
+id = "TSK-1615"
+uid = "21feaac1-6156-45ad-83b9-87dc21fd8eb3"
+kind = "TSK"
+title = "The guard lists the files a by-path git add stages at a cost that follows the named paths"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T17:05:29Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
