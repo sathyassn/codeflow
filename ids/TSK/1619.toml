@@ -1,0 +1,11 @@
+id = "TSK-1619"
+uid = "d7edbbb3-cab9-4b27-8619-1195891a75cb"
+kind = "TSK"
+title = "exec-guard: stricter privilege separator matching"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T22:13:14Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
