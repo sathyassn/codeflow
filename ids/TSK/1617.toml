@@ -1,0 +1,11 @@
+id = "TSK-1617"
+uid = "2e247e1c-6185-4ce5-ad0a-f87064f49041"
+kind = "TSK"
+title = "The exec guard passes eight harmless command forms it refuses today"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T17:05:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
