@@ -1,0 +1,11 @@
+id = "TSK-1611"
+uid = "01e3a88a-3780-49fa-b37a-86645d422c5e"
+kind = "TSK"
+title = "Warn when a repository's scaffold is newer than the running binary"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T16:38:35Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
