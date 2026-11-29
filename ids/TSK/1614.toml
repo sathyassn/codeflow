@@ -1,0 +1,11 @@
+id = "TSK-1614"
+uid = "3d8f8333-3a7e-4819-beb5-d0c8c410ea1b"
+kind = "TSK"
+title = "Network git to a configured remote is not refused as an account action"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T17:05:18Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
