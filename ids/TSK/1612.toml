@@ -1,0 +1,11 @@
+id = "TSK-1612"
+uid = "a1ba4a6b-e401-48c8-89cb-e64af7e8ca0b"
+kind = "TSK"
+title = "Name the coordination ledger's roles lead, developer, reviewer and operator before 4.0.0"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T16:38:42Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
