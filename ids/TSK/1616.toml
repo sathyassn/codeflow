@@ -1,0 +1,11 @@
+id = "TSK-1616"
+uid = "825a4c85-e6f7-436f-8be3-6330758a58c2"
+kind = "TSK"
+title = "PR-form ci parses each record tree once per commit when it judges status history"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-11-29T17:05:40Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
