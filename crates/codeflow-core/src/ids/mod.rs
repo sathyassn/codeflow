@@ -118,6 +118,11 @@ impl Standing {
 }
 
 #[cfg(test)]
+mod ref_batch_tests;
+
+mod ref_inventory;
+
+#[cfg(test)]
 pub(crate) mod judgment_fixture;
 
 #[cfg(test)]
