@@ -1,0 +1,11 @@
+id = "TSK-1620"
+uid = "b5617e30-14e8-449e-8b16-8a0463170b11"
+kind = "TSK"
+title = "Refuse a remote query answer that completes after its deadline"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-01T02:49:19Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
