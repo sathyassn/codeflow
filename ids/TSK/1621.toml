@@ -1,0 +1,11 @@
+id = "TSK-1621"
+uid = "07596040-cba4-466d-8045-b788af8685b8"
+kind = "TSK"
+title = "Guard checks read only parsed commands and paths, never quoted or heredoc text"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-01T07:28:44Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
