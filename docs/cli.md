@@ -89,6 +89,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--diff <FILE>` | Write the report plus each applied change to a file. The export never shows a value, key name or line from the project's files or the recorded baseline: JSON, TOML and YAML list the changed key paths with the shipped value and a marker for the project's side; text shows the shipped lines written and counts the rest; any other format, or a file that does not parse, is withheld. |
 | | `--force` | Replace user-modified managed files instead of merging. |
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
+| | `--portal-only` | Refresh only the adopted documentation portal. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
 | | `<TITLE>` | Epic title. |
@@ -425,6 +426,13 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
+
+Use `codeflow update --portal-only` to refresh an adopted portal's managed
+starter files and pins without running the scaffold update. It requires an
+initialized project, applies the same scaffold version check, and conflicts
+with `--pin`, `--force` and `--diff`. A project with no adopted portal gets
+an explicit message and exit 0. Portal conflicts exit 2. The adopted portal
+must be outside `.claude`, `.codeflow` and `.git` directories.
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and
