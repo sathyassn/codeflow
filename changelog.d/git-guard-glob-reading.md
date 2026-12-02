@@ -1,0 +1,4 @@
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **git-guard no longer refuses two ordinary command forms under `git.hook_integrity`.** A command that holds a quoted regex ending in `$` (for example `grep -v '^\s*$'`) next to a redirect is now read for its real redirect target. Before, the quoted `$'` or `$"` made the guard read every word as a possible target and glob-expand regex fragments such as `^` from the working folder. An in-place `sed` whose script BSD `sed` would read as the backup suffix (`sed -i 's#^x#y#' notes.md`) no longer gets an invented backup name: each grammar's backup suffix now pairs only with that grammar's own files, so a reading that takes the script as the suffix, and has no file left, adds no backup. Writes onto enforcement files stay refused in every spelling, real ANSI-C quoting and BSD backups onto enforcement files included.

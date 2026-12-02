@@ -4284,12 +4284,14 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// command, judged as one, not a redirection.
 ///
 /// Line continuations are joined first, as the shell joins them (TSK-216
-/// round 12). The reader does not read ANSI-C or locale quoting (`$'...'`,
-/// `$"..."`): on a command that holds either and a `>`, every word is kept
-/// in [`Redirects::unread`] and judged by name.
+/// round 12). ANSI-C and locale quoting (`$'...'`, `$"..."`) is decoded
+/// first ([`decode_dollar_quotes`]). On a command with a `>` that still
+/// holds one the decoder did not read, outside quotes ([`unread_dollar_quote`]),
+/// every word is kept in [`Redirects::unread`] and judged by name. A `$'` or
+/// `$"` inside quotes is plain text (`grep -v '^\s*$'`).
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
     let joined = join_continuations(&decode_dollar_quotes(segment));
-    if (joined.contains("$'") || joined.contains("$\"")) && joined.contains('>') {
+    if unread_dollar_quote(&joined) && joined.contains('>') {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
             .collect();
@@ -4362,6 +4364,32 @@ fn decode_dollar_quotes(text: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `text` holds an ANSI-C (`$'`) or locale (`$"`) quote outside
+/// single and double quotes, read with the quote state that
+/// [`decode_dollar_quotes`] keeps: a backslash outside single quotes escapes
+/// the next character, and each quote kind opens and closes only outside
+/// the other. After decoding, one is left only where the decoder did not
+/// read it, such as a `$'` that a line continuation joins (`$\` newline
+/// `'...'`). A `$'` or `$"` inside quotes is plain text.
+fn unread_dollar_quote(text: &str) -> bool {
+    let (mut single, mut double) = (false, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if !single => {
+                chars.next();
+            }
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '$' if !single && !double && matches!(chars.peek(), Some('\'' | '"')) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// `text` with each backslash-newline outside single quotes removed, as the
@@ -14352,7 +14380,9 @@ fn sed_file_command_violation(
 /// harmless, so over-reading never refuses a legitimate script. The backup
 /// an in-place edit writes is a candidate too: the file name plus its
 /// suffix, or a GNU suffix with `*` replaced by the file name
-/// (`-i'dir/*'`).
+/// (`-i'dir/*'`). Each grammar's suffixes pair only with that grammar's own
+/// files: a BSD reading that takes the script as the suffix
+/// (`sed -i 's#a#b#' f.md`) has no file left, so it adds no backup.
 fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |candidate: &str| {
@@ -14367,11 +14397,18 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     }
     let gnu = parse_options(args, &SED_OPTIONS);
     let bsd = parse_options(args, &BSD_SED_OPTIONS);
-    let mut suffixes = gnu.values_of('i', "--in-place");
-    suffixes.extend(bsd.values_of('i', ""));
-    suffixes.extend(bsd.values_of('I', ""));
-    for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
-        for file in sed_file_operands(args) {
+    let mut bsd_suffixes = bsd.values_of('i', "");
+    bsd_suffixes.extend(bsd.values_of('I', ""));
+    let readings = [
+        (gnu.values_of('i', "--in-place"), sed_operands_in(args, &SED_OPTIONS)),
+        (bsd_suffixes, sed_operands_in(args, &BSD_SED_OPTIONS)),
+    ];
+    for (suffixes, files) in &readings {
+        for (suffix, &file) in suffixes
+            .iter()
+            .filter(|s| !s.is_empty())
+            .flat_map(|suffix| files.iter().map(move |file| (suffix, file)))
+        {
             if suffix.contains('*') {
                 let name = Path::new(file)
                     .file_name()
