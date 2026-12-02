@@ -77,7 +77,7 @@ class VerdictTests(unittest.TestCase):
     def verdict(self, results: dict, *, raw=False):
         env = {"PATH": os.environ.get("PATH", ""), "NEEDS": json.dumps(results if raw else needs(**results)),
                "GITHUB_SHA": "a" * 40, "GITHUB_SERVER_URL": "https://github.com",
-               "GITHUB_REPOSITORY": "sathyassn/codeflow"}
+               "GITHUB_REPOSITORY": "example-owner/codeflow"}
         result = subprocess.run(["python3", "-I", "-c", VERDICT_SCRIPT], env=env, capture_output=True, text=True)
         self.assertIn(result.returncode, (0, 1), result.stderr)
         return result.returncode, result.stdout
@@ -184,7 +184,7 @@ class BashVerdict(unittest.TestCase):
             summary = Path(folder) / "summary"
             env = {"PATH": os.environ["PATH"], "HOME": folder, "GITHUB_SHA": "a" * 40,
                    "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_SERVER_URL": "https://github.com",
-                   "GITHUB_REPOSITORY": "sathyassn/codeflow", **values}
+                   "GITHUB_REPOSITORY": "example-owner/codeflow", **values}
             done = subprocess.run([BASH, "--noprofile", "--norc", "-eo", "pipefail", "-c", self.SCRIPT], cwd=folder,
                                   env=env, capture_output=True, text=True)
             return done.returncode, done.stdout + done.stderr
