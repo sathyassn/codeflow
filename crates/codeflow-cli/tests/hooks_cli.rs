@@ -8524,6 +8524,47 @@ fn git_guard_reads_a_sed_script_by_its_grammar() {
     );
 }
 
+/// The glob reading fix, through the hook binary: a quoted `$'` in a regex
+/// near a redirect, and an in-place `sed` whose script BSD would read as the
+/// backup suffix, pass in a project whose root links into `.codeflow`. The
+/// same forms aimed at enforcement files stay refused.
+#[cfg(unix)]
+#[test]
+fn git_guard_allows_quoted_regex_and_sed_backup_forms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    enforced_repo(&root);
+    std::fs::create_dir_all(root.join(".dev/sweep-data")).unwrap();
+    std::fs::write(root.join(".dev/sweep-data/tail.md"), "x\n").unwrap();
+    std::fs::write(root.join("tail.md"), "x\n").unwrap();
+    std::fs::write(root.join("a"), "REMOTE_URL=y\n").unwrap();
+    std::fs::write(root.join("policy.json"), "{}\n").unwrap();
+    std::os::unix::fs::symlink(".codeflow", root.join("cfg")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let new = outside.path().canonicalize().unwrap().join("new");
+    let new = new.to_string_lossy().replace('\\', "/");
+    let case_b = format!("mkdir -p {new} && printf x | grep -v '^\\s*$' > {new}/out.txt");
+    assert_guard(
+        &root,
+        &[
+            "printf x | grep -v '^\\s*$' > .codeflow/policy.json",
+            "printf x > $'.codeflow/\\x70olicy.json'",
+            "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            "sed -i '.codeflow/*' 's/a/b/' policy.json",
+            "sed -i'.codeflow/*' 's/a/b/' pol*",
+        ],
+        &[
+            "printf x | grep -v '^\\s*$' > .dev/out.txt",
+            &case_b,
+            "cp a .dev/k.sh && sed -i 's/^\\(REMOTE_URL\\)=.*/\\1=x/' .dev/k.sh",
+            "sed -i 's#^x#y#' tail.md",
+            "sed -i 's#^x#y#' .dev/sweep-data/tail.md",
+        ],
+        "git.hook_integrity",
+    );
+}
+
 #[test]
 fn first_push_without_declared_target_survives_default_branch_advancing() {
     let (bare, local) = gate_destination(
