@@ -1,0 +1,11 @@
+id = "TSK-1630"
+uid = "182863de-4470-426b-a4ae-07b7bbcef825"
+kind = "TSK"
+title = "Allow gate lock acquisition inside workspace-write sandbox"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:05:08Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
