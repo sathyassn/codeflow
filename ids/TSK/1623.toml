@@ -1,0 +1,11 @@
+id = "TSK-1623"
+uid = "60ecbdcb-1f20-45b9-9587-7a9ef0c1212a"
+kind = "TSK"
+title = "Harden git-guard against script-based bypasses"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:02:28Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
