@@ -1,0 +1,11 @@
+id = "TSK-1622"
+uid = "4f3098b0-6f7a-4ba8-8789-41728d8e965c"
+kind = "TSK"
+title = "Support portal-only updates inside the Claude sandbox"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:02:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
