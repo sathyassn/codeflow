@@ -387,8 +387,8 @@ their existing behavior.
 
 These changes preserve the placement table above. The first full hosted
 proof after the merge is a daily or dispatched full run on main, with its
-exact SHA and every partition's result recorded in TSK-1321. The task stays
-open until that proof passes. Main's relaxation returns only under the
+exact SHA and every partition's result recorded in the pull request's
+after-merge checklist and on EPC-028; whoever merges owes it. Main's relaxation returns only under the
 conditions in the workspace's
 `coordination/coordinators/parallel/notes/ci-relaxations-2026-11-11.md`:
 the backlog, epic C templates and guard fixes must meet the recorded
