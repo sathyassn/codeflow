@@ -1,0 +1,11 @@
+id = "TSK-1634"
+uid = "947b0214-1c5d-4f78-93e7-e81b8f8e070b"
+kind = "TSK"
+title = "Fix work next JSON output and sandbox temporary directory handling"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:06:39Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
