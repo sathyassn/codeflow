@@ -1,0 +1,11 @@
+id = "TSK-1632"
+uid = "d1883b95-e158-4a73-9a86-bd60bfcf1904"
+kind = "TSK"
+title = "Record exact refusal provenance in task-completion checks"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:05:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
