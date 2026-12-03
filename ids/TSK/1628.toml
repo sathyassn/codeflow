@@ -1,0 +1,11 @@
+id = "TSK-1628"
+uid = "bcf36849-c2e6-47d8-8ba4-685ef2e5904d"
+kind = "TSK"
+title = "Make session orientation timeout configurable"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:04:23Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
