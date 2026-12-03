@@ -1,0 +1,11 @@
+id = "TSK-1626"
+uid = "f386ad97-d4d9-4e46-be99-a495d8741547"
+kind = "TSK"
+title = "Omit release host details from Codex hooks config"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:03:38Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
