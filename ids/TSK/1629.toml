@@ -1,0 +1,11 @@
+id = "TSK-1629"
+uid = "9d9158cd-1f34-4c25-a136-6ca930c60e1b"
+kind = "TSK"
+title = "Ensure in-session guards block under Antigravity"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:04:46Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
