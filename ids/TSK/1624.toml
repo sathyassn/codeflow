@@ -1,0 +1,11 @@
+id = "TSK-1624"
+uid = "937ddeae-9044-4e52-b2c2-c833201f35ef"
+kind = "TSK"
+title = "Refuse unpublished scaffold version pins in project config"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:02:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
