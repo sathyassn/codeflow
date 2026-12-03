@@ -1,0 +1,11 @@
+id = "TSK-1627"
+uid = "30886759-22be-4f98-8f20-347ccccfc96a"
+kind = "TSK"
+title = "Make Orca config allowlist configurable"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:04:01Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
