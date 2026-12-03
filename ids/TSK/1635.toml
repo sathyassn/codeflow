@@ -1,0 +1,11 @@
+id = "TSK-1635"
+uid = "cff3c67e-6bc2-460f-94b4-5a3c26201061"
+kind = "TSK"
+title = "A session can write only its own repository's gate evidence"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T22:26:40Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
