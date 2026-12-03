@@ -1,0 +1,11 @@
+id = "TSK-1636"
+uid = "224e92b5-d399-4b3c-b934-08c59a5c99fd"
+kind = "TSK"
+title = "Agents can push their own task branches to the CodeFlow repository"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T23:00:59Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
