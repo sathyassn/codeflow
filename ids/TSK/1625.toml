@@ -1,0 +1,11 @@
+id = "TSK-1625"
+uid = "104ca08c-55c6-4a0f-9253-4c6aff03af6c"
+kind = "TSK"
+title = "Allow work unlock to clear a stale git index lock"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:03:16Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
