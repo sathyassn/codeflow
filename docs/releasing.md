@@ -278,8 +278,7 @@ How the rulings apply:
     `.codeflow/test-config.schema.json`, `scripts/gate-binary.py`,
     `scripts/gate-parity.py`, `scripts/journey-gate.py`,
     `scripts/contract-scans.py`, `scripts/coverage-merge.py`,
-    `scripts/coverage-shards.py`, `scripts/coverage-test-times.json`,
-    `scripts/windows-partitions.py`, `scripts/windows-test-times.json`,
+    `scripts/partition-check.py`,
     `scripts/windows-daily.py`, `scripts/ci-reuse.py`,
     `scripts/policy-admission.py` and `scripts/with-node.py`.
   - Build files: `Cargo.toml`, `Cargo.lock`, each crate's `Cargo.toml`
@@ -394,8 +393,7 @@ conditions in the workspace's
 `coordination/coordinators/parallel/notes/ci-relaxations-2026-11-11.md`:
 the backlog, epic C templates and guard fixes must meet the recorded
 condition and the operator decides. Jobs return before required checks.
-Line pushes never return. The separate daily workflows stay disabled;
-TSK-1321's active-line and admission evidence remain with the Director.
+Line pushes never return. The separate daily workflows stay disabled.
 
 ## Technical
 

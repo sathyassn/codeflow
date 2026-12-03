@@ -243,6 +243,6 @@ and returns main's schedule to weekly, without restoring line-push runs.
 
 Hash placement changes no event selection. TSK-1321 takes its first full
 hosted proof from the first daily or dispatch full run on main after merge.
-Its unchanged admission criteria AC-14 and AC-15 and the active-line scope
-of AC-11 remain owed for Director reconciliation. This note does not enable
-the separate daily dispatcher or decide those outstanding requirements.
+Its former criteria AC-14 and AC-15 and the active-line scope of AC-11 were
+removed on 2026-11-20, each with its reason in the task record. This note
+does not enable the separate daily dispatcher.
