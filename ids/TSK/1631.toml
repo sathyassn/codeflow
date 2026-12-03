@@ -1,0 +1,11 @@
+id = "TSK-1631"
+uid = "30b22e86-00c7-4406-b581-cdd2209244ee"
+kind = "TSK"
+title = "Serve full-gate lock waiters in first-in first-out order"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-03T18:05:30Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
