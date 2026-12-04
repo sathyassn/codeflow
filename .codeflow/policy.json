@@ -10,6 +10,7 @@
     ],
     "root_checkout_commits": "block",
     "root_branch": "",
+    "agent_remote_urls": ["https://github.com/sathyassn/codeflow.git"],
     "work_planning": "block",
     "product_paths": [
       "assets/**",
