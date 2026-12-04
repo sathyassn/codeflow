@@ -2529,6 +2529,36 @@ fn codex_grant(
     }
 }
 
+/// The string filesystem entries of the Codex permissions profile `name` in
+/// `profiles`, with its `extends` chain within the file merged in: an entry
+/// of a profile nearer `name` replaces its parent's.
+fn codex_profile_entries(profiles: &toml::Table, name: &str) -> BTreeMap<String, String> {
+    let mut chain = Vec::new();
+    let mut current = Some(name.to_string());
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(profile) = current.take() {
+        if !seen.insert(profile.clone()) {
+            break;
+        }
+        let table = profiles.get(&profile).and_then(toml::Value::as_table);
+        chain.push(table);
+        current = table
+            .and_then(|table| table.get("extends"))
+            .and_then(toml::Value::as_str)
+            .map(str::to_string);
+    }
+    let mut entries = BTreeMap::new();
+    for table in chain.into_iter().rev().flatten() {
+        let filesystem = table.get("filesystem").and_then(toml::Value::as_table);
+        for (key, value) in filesystem.into_iter().flatten() {
+            if let Some(value) = value.as_str() {
+                entries.insert(key.clone(), value.to_string());
+            }
+        }
+    }
+    entries
+}
+
 /// What the `cf-builder` and `cf-guard` profiles in `.codex/config.toml`
 /// grant on the gate's home folders, following `extends` within the file
 /// (TSK-337 AC-6). `None` when the file is absent or defines neither
@@ -2543,31 +2573,7 @@ fn codex_gate_grants(project: &Path, home: Option<&Path>) -> Option<String> {
     let profiles = config.get("permissions").and_then(toml::Value::as_table)?;
     let grants = |name: &str| -> Option<Vec<CodexGrant>> {
         profiles.get(name)?;
-        // The profile and its `extends` chain; an entry of a profile nearer
-        // `name` replaces its parent's.
-        let mut chain = Vec::new();
-        let mut current = Some(name.to_string());
-        let mut seen = std::collections::BTreeSet::new();
-        while let Some(profile) = current.take() {
-            if !seen.insert(profile.clone()) {
-                break;
-            }
-            let table = profiles.get(&profile).and_then(toml::Value::as_table);
-            chain.push(table);
-            current = table
-                .and_then(|table| table.get("extends"))
-                .and_then(toml::Value::as_str)
-                .map(str::to_string);
-        }
-        let mut entries = BTreeMap::new();
-        for table in chain.into_iter().rev().flatten() {
-            let filesystem = table.get("filesystem").and_then(toml::Value::as_table);
-            for (key, value) in filesystem.into_iter().flatten() {
-                if let Some(value) = value.as_str() {
-                    entries.insert(key.clone(), value.to_string());
-                }
-            }
-        }
+        let entries = codex_profile_entries(profiles, name);
         Some(
             CODEX_GATE_GRANTS
                 .iter()

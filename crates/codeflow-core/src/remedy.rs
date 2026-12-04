@@ -802,6 +802,10 @@ catalog! {
     /// The text rule the exec guard applies (TSK-397, H-6).
     DOCTOR_TEXT_RULE_UNSEEN = Step::Edit(".codeflow/policy.json"),
         "nothing is needed for the strict rule; to relax it, the operator sets `security.text_guard` to `relaxed` in .codeflow/policy.json and lands it on every protected ref the hook reads, accepting that no sandbox is verified";
+    /// A harness write grant on the whole gate evidence folder, which holds
+    /// every repository's run records (TSK-1635).
+    DOCTOR_GATE_EVIDENCE_GRANT = Step::Edit("{path}"),
+        "the operator, in {path}, replaces each write grant named above that covers the whole gate-runs folder with {own}, this repository's own evidence folder, or removes it; the shipped settings grant neither, and only a full gate writes there. Then `codeflow doctor --check sandbox` confirms it";
     /// Git include paths that need operator inspection.
     DOCTOR_GIT_CONFIG_INCLUDES = Step::Git("git config"),
         "The operator inspects git config --show-origin --includes --list and secures or removes its include paths; rerun codeflow doctor --check git-config-includes after repair.";

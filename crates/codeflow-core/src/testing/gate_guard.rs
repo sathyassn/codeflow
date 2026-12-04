@@ -437,6 +437,16 @@ pub const HOME_LOCK_DIR: &str = "locks";
 /// The directory under the `CodeFlow` home that keeps full-run evidence.
 pub const HOME_EVIDENCE_DIR: &str = "gate-runs";
 
+/// The folder under the `CodeFlow` home `home` where a full gate of the
+/// repository at `root` copies its run records: `gate-runs/<id>`, one folder
+/// per repository, shared by its worktrees (ADR-0089). It is the only
+/// evidence folder a sandbox write grant names (TSK-1635): `gate-runs`
+/// itself holds every repository's records on the account.
+#[must_use]
+pub fn repository_evidence_dir(home: &Path, root: &Path) -> PathBuf {
+    home.join(super::delivery::durable_relative(root))
+}
+
 /// Lock directories for a project: the machine-wide one under `home` (when
 /// known) and the repository one under the git common directory (when the
 /// project is in a git repository).
