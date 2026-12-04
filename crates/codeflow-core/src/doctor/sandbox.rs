@@ -269,14 +269,22 @@ fn codex_evidence_grants(host: &Host, folders: &Folders, lines: &mut Vec<String>
         ));
         return Vec::new();
     };
-    let folder = folder.to_string_lossy();
+    // Codex keys are text, so a folder that is not valid text matches none
+    // and is said so, never decoded lossily (issue 79).
+    let Some(folder) = folder.to_str() else {
+        lines.push(format!(
+            "  Codex profiles: not read, since `{}` is not valid UTF-8",
+            folders.all.display()
+        ));
+        return Vec::new();
+    };
     let Some(profiles) = config.get("permissions").and_then(toml::Value::as_table) else {
         return Vec::new();
     };
     let mut found = Vec::new();
     for name in profiles.keys() {
         let entries = super::codex_profile_entries(profiles, name);
-        let words = match super::codex_grant(&entries, &folder, host.home.as_deref()) {
+        let words = match super::codex_grant(&entries, folder, host.home.as_deref()) {
             super::CodexGrant::Write => "writes",
             super::CodexGrant::Unresolved => "has an entry doctor does not resolve that may cover",
             super::CodexGrant::NotWrite => continue,
@@ -333,15 +341,20 @@ fn grok_evidence_grants(host: &Host, folders: &Folders, lines: &mut Vec<String>)
 /// and is not inside the repository's own folder.
 fn reach(grant: &Path, folders: &Folders) -> Option<Reach> {
     let Folders { all, own } = folders;
-    let text = grant.to_string_lossy();
-    if let Some(at) = text.find(['*', '?', '[', '{']) {
-        let literal = &text[..at];
-        let dir = match literal.rfind('/') {
-            Some(0) => "/",
-            Some(slash) => &literal[..slash],
-            None => literal,
-        };
-        let dir = lexical(Path::new(dir));
+    // The literal folder is every component before the first that holds a
+    // pattern character, found in the name's bytes (issue 79).
+    let mut dir = PathBuf::new();
+    let mut pattern = false;
+    for component in grant.components() {
+        let bytes = component.as_os_str().as_encoded_bytes();
+        if bytes.iter().any(|byte| b"*?[{".contains(byte)) {
+            pattern = true;
+            break;
+        }
+        dir.push(component);
+    }
+    if pattern {
+        let dir = lexical(&dir);
         let related = all.starts_with(&dir) || dir.starts_with(all);
         return (related && !dir.starts_with(own)).then_some(Reach::Pattern);
     }
