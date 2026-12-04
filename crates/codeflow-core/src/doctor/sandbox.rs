@@ -530,7 +530,11 @@ mod tests {
         ] {
             let mut settings: serde_json::Value = serde_json::from_str(preset).unwrap();
             crate::security::actions::table().apply_to_claude_preset(&mut settings);
-            std::fs::write(host.root.join(".claude/settings.json"), settings.to_string()).unwrap();
+            std::fs::write(
+                host.root.join(".claude/settings.json"),
+                settings.to_string(),
+            )
+            .unwrap();
             let (status, message) = report(&host, Some(&home), &[]);
             assert!(matches!(status, Status::Note(_)), "{status:?}: {message}");
             assert!(
@@ -565,7 +569,10 @@ mod tests {
             assert!(
                 message.contains(&format!("`{entry}`"))
                     && message.contains(&format!("`{}`", file.display()))
-                    && message.contains(&format!("{how} the whole gate-runs folder `{}`", all.display())),
+                    && message.contains(&format!(
+                        "{how} the whole gate-runs folder `{}`",
+                        all.display()
+                    )),
                 "{message}"
             );
             assert!(
@@ -631,7 +638,11 @@ mod tests {
         .unwrap();
         wide(&grok, &absolute, "grants writes to");
         let glob = format!("{absolute}/*");
-        std::fs::write(&grok, format!("[profiles.seat]\nread_write = [\"{glob}\"]\n")).unwrap();
+        std::fs::write(
+            &grok,
+            format!("[profiles.seat]\nread_write = [\"{glob}\"]\n"),
+        )
+        .unwrap();
         wide(&grok, &glob, "may cover");
         std::fs::write(
             &grok,
