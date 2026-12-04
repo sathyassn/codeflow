@@ -1,0 +1,11 @@
+id = "TSK-1637"
+uid = "6b08637f-65fa-4f89-816a-2a3eac554efd"
+kind = "TSK"
+title = "Integrate's full gate takes a gate slot and writes its record like codeflow test"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-04T06:20:34Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
