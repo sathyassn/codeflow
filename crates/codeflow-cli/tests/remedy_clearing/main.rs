@@ -249,6 +249,9 @@ const ROWS: &[(&str, Proof)] = &[
     ("DOCTOR_GIT_CONFIG_INCLUDES", Excluded(HumanAuthority)),
     // Settings the guard cannot read are the operator's to confirm.
     ("DOCTOR_TEXT_RULE_UNSEEN", Excluded(HumanAuthority)),
+    // A harness sandbox grant is the operator's to narrow; a session may not
+    // edit the settings files that hold it (TSK-1635).
+    ("DOCTOR_GATE_EVIDENCE_GRANT", Excluded(HumanAuthority)),
     ("GUARD_UNCLASSIFIABLE", Runs),
     ("GUARD_UNRESOLVED", Runs),
     ("GUARD_ALIAS", Runs),
