@@ -2459,68 +2459,73 @@ enum CodexGrant {
     Unresolved,
 }
 
+/// Stands for the home folder when it is unknown, so a `~` entry can still
+/// be compared with a folder under the home folder.
+const UNKNOWN_HOME: &str = "/~";
+
 /// What `entries`, a profile's filesystem table with its `extends` chain
-/// merged in, grant on `~/<folder>` (TSK-337). The most specific entry that
-/// covers the folder decides: the folder itself or an ancestor, as a `~`
-/// path or, when `home` is known, an absolute path. An entry that may cover
-/// the folder but that doctor does not resolve (a special `:` path, a
-/// pattern under the folder or an ancestor, or an absolute path when `home`
-/// is unknown) leaves it unresolved. Workspace-relative entries never cover
-/// a home folder.
+/// merged in, grant on `target`: a folder under the home folder when it has
+/// no root, else an absolute folder (TSK-337, TSK-1635). Entries are read
+/// lexically, as in the `sandbox` check ([`sandbox::lexical`]): `/` and `\`
+/// both separate, a drive letter is absolute and `..` is resolved. The most
+/// specific entry that covers the target decides: the target itself or an
+/// ancestor; of two at the same depth, a write wins. An entry that may
+/// cover the target but that doctor does not resolve leaves it unresolved:
+/// a special `:` path; a `$` or `~user` entry; a pattern whose literal
+/// folder is the target, an ancestor or inside it, unless it is inside
+/// `own`; a `..` after a pattern; or, when `home` is unknown, an absolute
+/// entry for a target under the home folder, a `~` entry for an absolute
+/// target, or a `~` entry that climbs out of the home folder.
+/// Workspace-relative entries never cover a folder outside the workspace.
 fn codex_grant(
     entries: &BTreeMap<String, String>,
-    folder: &str,
+    target: &Path,
+    own: Option<&Path>,
     home: Option<&Path>,
 ) -> CodexGrant {
-    let tilde = Path::new("~").join(folder);
-    let absolute = home.map(|home| home.join(folder));
-    // Whether a folder `dir` (a `~` or absolute path) is the target, an
-    // ancestor of it or inside it; `None` when that needs an unknown home.
-    let related = |dir: &Path, below: bool| -> Option<bool> {
-        let target = if dir.starts_with("~") {
-            tilde.as_path()
-        } else {
-            absolute.as_deref()?
-        };
-        Some(target.starts_with(dir) || below && dir.starts_with(target))
-    };
-    let depth_of = |dir: &Path| -> usize {
-        let count = dir.components().count();
-        match (dir.starts_with("~"), home) {
-            (true, Some(home)) => count + home.components().count() - 1,
-            _ => count,
-        }
-    };
+    use sandbox::{Spelling, Split};
+    let unknown = Path::new(UNKNOWN_HOME);
+    let under_home = !target.has_root();
+    let target = sandbox::lexical(&home.unwrap_or(unknown).join(target));
+    let own = own.map(sandbox::lexical);
     let mut best: Option<(usize, bool)> = None;
     for (key, value) in entries {
         if key.starts_with(':') {
             return CodexGrant::Unresolved;
         }
-        if !(key == "~" || key.starts_with("~/") || key.starts_with('/')) {
-            continue;
+        let tilde = match sandbox::spelling(key) {
+            Spelling::Relative => continue,
+            Spelling::Unexpanded => return CodexGrant::Unresolved,
+            Spelling::Home(_) => true,
+            Spelling::Absolute => false,
+        };
+        if home.is_none() && tilde != under_home {
+            return CodexGrant::Unresolved;
         }
-        if let Some(at) = key.find(['*', '?', '[', '{']) {
-            let literal = &key[..at];
-            let dir = match literal.rfind('/') {
-                Some(0) => "/",
-                Some(slash) => &literal[..slash],
-                None => literal,
-            };
-            if related(Path::new(dir), true) != Some(false) {
+        let Ok(path) = sandbox::grant_path(key, Some(home.unwrap_or(unknown))) else {
+            return CodexGrant::Unresolved;
+        };
+        let Some(Split { dir, pattern }) = sandbox::split(&path) else {
+            return CodexGrant::Unresolved;
+        };
+        if home.is_none() && tilde && !dir.starts_with(unknown) {
+            return CodexGrant::Unresolved;
+        }
+        if pattern {
+            let related = target.starts_with(&dir) || dir.starts_with(&target);
+            if related && !own.as_ref().is_some_and(|own| dir.starts_with(own)) {
                 return CodexGrant::Unresolved;
             }
             continue;
         }
-        let dir = Path::new(key.as_str());
-        match related(dir, false) {
-            None => return CodexGrant::Unresolved,
-            Some(false) => {}
-            Some(true) => {
-                let depth = depth_of(dir);
-                if best.is_none_or(|(deepest, _)| depth > deepest) {
-                    best = Some((depth, value == "write"));
-                }
-            }
+        if target.starts_with(&dir) {
+            let depth = dir.components().count();
+            let writes = value == "write";
+            best = match best {
+                Some((deepest, earlier)) if depth == deepest => Some((depth, earlier || writes)),
+                Some((deepest, _)) if depth < deepest => best,
+                _ => Some((depth, writes)),
+            };
         }
     }
     match best {
@@ -2529,10 +2534,55 @@ fn codex_grant(
     }
 }
 
+/// `key` in the one form every spelling of its folder shares, so that a
+/// nearer profile's entry replaces its parent's under any spelling
+/// (TSK-1635): a `~` or absolute entry without a pattern, read lexically
+/// with `home`, and kept as a `~` entry when `home` is unknown. Any other
+/// key, and one that climbs out of an unknown home, is kept as written.
+fn codex_key(key: &str, home: Option<&Path>) -> String {
+    use sandbox::{Spelling, Split};
+    let unknown = Path::new(UNKNOWN_HOME);
+    let tilde = match sandbox::spelling(key) {
+        Spelling::Home(_) => true,
+        Spelling::Absolute => false,
+        Spelling::Unexpanded | Spelling::Relative => return key.to_string(),
+    };
+    let path = sandbox::grant_path(key, Some(home.unwrap_or(unknown)))
+        .ok()
+        .and_then(|path| sandbox::split(&path));
+    let Some(Split {
+        dir,
+        pattern: false,
+    }) = path
+    else {
+        return key.to_string();
+    };
+    let normal = if tilde && home.is_none() {
+        match dir.strip_prefix(unknown) {
+            Ok(rest) => Path::new("~").join(rest),
+            Err(_) => return key.to_string(),
+        }
+    } else {
+        dir
+    };
+    // A home folder that is not text leaves the key as written; it is still
+    // read through its bytes when compared, so no name is lost.
+    match normal.to_str() {
+        Some(text) => text.to_string(),
+        None => key.to_string(),
+    }
+}
+
 /// The string filesystem entries of the Codex permissions profile `name` in
-/// `profiles`, with its `extends` chain within the file merged in: an entry
-/// of a profile nearer `name` replaces its parent's.
-fn codex_profile_entries(profiles: &toml::Table, name: &str) -> BTreeMap<String, String> {
+/// `profiles`, with its `extends` chain within the file merged in, each key
+/// in [`codex_key`] form for the home folder `home`: an entry of a profile
+/// nearer `name` replaces its parent's, and of two spellings of one folder
+/// in one profile, a write wins.
+fn codex_profile_entries(
+    profiles: &toml::Table,
+    name: &str,
+    home: Option<&Path>,
+) -> BTreeMap<String, String> {
     let mut chain = Vec::new();
     let mut current = Some(name.to_string());
     let mut seen = std::collections::BTreeSet::new();
@@ -2550,11 +2600,18 @@ fn codex_profile_entries(profiles: &toml::Table, name: &str) -> BTreeMap<String,
     let mut entries = BTreeMap::new();
     for table in chain.into_iter().rev().flatten() {
         let filesystem = table.get("filesystem").and_then(toml::Value::as_table);
+        let mut own: BTreeMap<String, String> = BTreeMap::new();
         for (key, value) in filesystem.into_iter().flatten() {
             if let Some(value) = value.as_str() {
-                entries.insert(key.clone(), value.to_string());
+                let slot = own
+                    .entry(codex_key(key, home))
+                    .or_insert_with(|| value.to_string());
+                if value == "write" {
+                    *slot = value.to_string();
+                }
             }
         }
+        entries.extend(own);
     }
     entries
 }
@@ -2573,11 +2630,11 @@ fn codex_gate_grants(project: &Path, home: Option<&Path>) -> Option<String> {
     let profiles = config.get("permissions").and_then(toml::Value::as_table)?;
     let grants = |name: &str| -> Option<Vec<CodexGrant>> {
         profiles.get(name)?;
-        let entries = codex_profile_entries(profiles, name);
+        let entries = codex_profile_entries(profiles, name, home);
         Some(
             CODEX_GATE_GRANTS
                 .iter()
-                .map(|folder| codex_grant(&entries, folder, home))
+                .map(|folder| codex_grant(&entries, Path::new(folder), None, home))
                 .collect(),
         )
     };
@@ -6828,7 +6885,7 @@ mod tests {
         };
         let home = Path::new("/home/someone");
         let grant = |pairs: &[(&str, &str)], home: Option<&Path>| {
-            codex_grant(&entries(pairs), ".codeflow/locks", home)
+            codex_grant(&entries(pairs), Path::new(".codeflow/locks"), None, home)
         };
         assert_eq!(grant(&[], Some(home)), CodexGrant::NotWrite);
         assert_eq!(
@@ -6882,6 +6939,151 @@ mod tests {
         assert_eq!(
             grant(&[("/etc/**", "read")], Some(home)),
             CodexGrant::NotWrite
+        );
+    }
+
+    /// TSK-1635 review F-1, F-3, F-5 and F-6: entries are read lexically
+    /// before they are compared, in `~`, absolute and Windows spellings;
+    /// an entry doctor cannot place is unresolved.
+    #[test]
+    fn codex_grants_read_entries_lexically() {
+        let entries = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> {
+            pairs
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect()
+        };
+        let home = Path::new("/home/someone");
+        let grant = |pairs: &[(&str, &str)], home: Option<&Path>| {
+            codex_grant(&entries(pairs), Path::new(".codeflow/locks"), None, home)
+        };
+        for key in [
+            "~/.codeflow/gate-runs/../locks",
+            "~/.codeflow/locks/sub/..",
+            "~/tmp/..",
+            "/home/someone/./.codeflow",
+        ] {
+            assert_eq!(
+                grant(&[(key, "write")], Some(home)),
+                CodexGrant::Write,
+                "{key}"
+            );
+        }
+        for key in ["~/.cache/*/../../.codeflow/locks", "~/.codeflow/x/../*"] {
+            assert_eq!(
+                grant(&[(key, "write")], Some(home)),
+                CodexGrant::Unresolved,
+                "{key}"
+            );
+        }
+        // With the home folder unknown, a `~` entry that climbs out of it
+        // cannot be placed.
+        assert_eq!(grant(&[("~/..", "write")], None), CodexGrant::Unresolved);
+        assert_eq!(
+            grant(&[("~/x/../.codeflow", "write")], None),
+            CodexGrant::Write
+        );
+        for key in ["$HOME/.codeflow", "${HOME}/.codeflow", "~someone/.codeflow"] {
+            assert_eq!(
+                grant(&[(key, "write")], Some(home)),
+                CodexGrant::Unresolved,
+                "{key}"
+            );
+        }
+        // Windows: a drive letter and `\` in the entry and the home folder.
+        let windows = Path::new(r"C:\Users\someone");
+        for key in [
+            r"C:\Users\someone\.codeflow",
+            r"~\.codeflow\locks",
+            "C:/Users/someone",
+            r"C:\Users\someone\.codeflow\gate-runs\..\locks",
+        ] {
+            assert_eq!(
+                grant(&[(key, "write")], Some(windows)),
+                CodexGrant::Write,
+                "{key}"
+            );
+        }
+        assert_eq!(
+            grant(&[(r"C:\Users\someone\.codeflow\*", "deny")], Some(windows)),
+            CodexGrant::Unresolved
+        );
+        assert_eq!(
+            grant(&[(r"D:\Users\someone\.codeflow", "write")], Some(windows)),
+            CodexGrant::NotWrite
+        );
+        // An absolute target with an unknown home: a `~` entry cannot be
+        // placed, and a pattern inside `own` is no finding.
+        let all = Path::new("/state/gate-runs");
+        let own = Path::new("/state/gate-runs/abc");
+        let absolute = |pairs: &[(&str, &str)], home: Option<&Path>| {
+            codex_grant(&entries(pairs), all, Some(own), home)
+        };
+        assert_eq!(
+            absolute(&[("~/.codeflow", "write")], None),
+            CodexGrant::Unresolved
+        );
+        assert_eq!(absolute(&[("/state", "write")], None), CodexGrant::Write);
+        assert_eq!(
+            absolute(&[("/state/gate-runs/abc/*", "write")], Some(home)),
+            CodexGrant::NotWrite
+        );
+        assert_eq!(
+            absolute(&[("/state/gate-runs/abc/*/../..", "write")], Some(home)),
+            CodexGrant::Unresolved
+        );
+        assert_eq!(
+            absolute(&[("/state/gate-runs/other/*", "write")], Some(home)),
+            CodexGrant::Unresolved
+        );
+    }
+
+    /// TSK-1635 review F-3: keys are read lexically before the `extends`
+    /// merge, so a nearer profile's entry replaces its parent's under any
+    /// spelling, and of two spellings in one profile a write wins.
+    #[test]
+    fn codex_profile_keys_merge_in_one_spelling() {
+        let home = Path::new("/home/someone");
+        let profiles: toml::Table = "[base.filesystem]\n'~/.codeflow/locks' = \"write\"\n[seat]\nextends = \"base\"\n[seat.filesystem]\n'/home/someone/.codeflow/locks/' = \"read\"\n[pair.filesystem]\n'~/.codeflow/locks' = \"write\"\n'~/.codeflow/./locks' = \"read\"\n"
+            .parse()
+            .unwrap();
+        let locks = Path::new(".codeflow/locks");
+        // Compared as paths, so `\` on Windows reads the same.
+        let pairs = |entries: &BTreeMap<String, String>| -> Vec<(PathBuf, String)> {
+            entries
+                .iter()
+                .map(|(key, value)| (PathBuf::from(key), value.clone()))
+                .collect()
+        };
+        let seat = codex_profile_entries(&profiles, "seat", Some(home));
+        assert_eq!(
+            pairs(&seat),
+            [(
+                PathBuf::from("/home/someone/.codeflow/locks"),
+                "read".to_string()
+            )]
+        );
+        assert_eq!(
+            codex_grant(&seat, locks, None, Some(home)),
+            CodexGrant::NotWrite
+        );
+        let pair = codex_profile_entries(&profiles, "pair", Some(home));
+        assert_eq!(
+            pairs(&pair),
+            [(
+                PathBuf::from("/home/someone/.codeflow/locks"),
+                "write".to_string()
+            )]
+        );
+        assert_eq!(
+            codex_grant(&pair, locks, None, Some(home)),
+            CodexGrant::Write
+        );
+        // With the home folder unknown, `~` keys merge as `~` keys.
+        let pair = codex_profile_entries(&profiles, "pair", None);
+        assert_eq!(
+            pairs(&pair),
+            [(PathBuf::from("~/.codeflow/locks"), "write".to_string())]
         );
     }
 
