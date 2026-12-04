@@ -95,6 +95,12 @@ decided on 2026-10-30 to drop that grant and add no local recorder
   operator's terminal or as an approved unsandboxed run. Only the primary
   runs full gates. `codeflow doctor --check permissions` reports the
   evidence folder as unwritable by design inside the sandbox.
+- **A grant names one repository's folder.** `gate-runs` holds the run
+  records of every repository on the account. When the operator does
+  grant a session gate evidence, in any harness, the grant names only
+  the repository's own `gate-runs/<id>` folder, which `codeflow doctor
+  --check sandbox` prints. That check warns about a Claude, Codex or Grok
+  grant on the whole folder, naming the file (TSK-1635).
 - **Writable reports earn no credit.** Any process of the user can still
   write `gate-runs`, the candidate's tests included, so no run record
   removes a target from any run (ADR-0089).
