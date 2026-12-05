@@ -220,11 +220,28 @@ fn the_contract_every_tier_ships_states_the_rule() {
 // ---- who is acting --------------------------------------------------------
 
 #[test]
-fn each_harness_marker_alone_marks_an_agent() {
-    for marker in AGENT_MARKERS {
+fn marker_mutation_each_harness_marker_alone_marks_an_agent() {
+    let markers = [
+        "CLAUDECODE",
+        "CLAUDE_CODE_ENTRYPOINT",
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CODEX_CI",
+        "CODEX_SANDBOX",
+        "CODEX_SANDBOX_NETWORK_DISABLED",
+        "GROK_SESSION_ID",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_TRAJECTORY_ID",
+        "GEMINI_CLI",
+    ];
+    for marker in markers {
         let env = env_of(&[(marker, "1")]);
         assert_eq!(actor(&env), Actor::Agent(marker), "{marker}");
+        let empty = env_of(&[(marker, "")]);
+        assert_eq!(actor(&empty), Actor::Unmarked, "{marker}");
     }
+    assert_eq!(AGENT_MARKERS.as_slice(), markers.as_slice());
 }
 
 #[test]

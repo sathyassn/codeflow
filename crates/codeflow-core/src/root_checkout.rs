@@ -45,18 +45,24 @@ pub const WORKTREE_ROUTE: &str = "git worktree add .worktrees/<slug> -b <branch>
 /// Environment variables the harnesses set in the shells their agents run.
 /// A git hook that sees any of them treats the actor as an agent.
 ///
-/// - `CLAUDECODE`: Claude Code, observed in its Bash tool (2.1.281).
-/// - `CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_CI`: Codex CLI
-///   (`openai/codex` `4fd5745`, `core/src/exec_env.rs`,
-///   `core/src/unified_exec/process_manager.rs`).
-/// - `GROK_SESSION_ID`: Grok Build (`xai-grok-build` `f0e3be1`,
-///   `xai-grok-shell/src/session/agent_rebuild.rs`).
-pub const AGENT_MARKERS: [&str; 5] = [
+pub const AGENT_MARKERS: [&str; 12] = [
+    // Claude Code
     "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    // Codex CLI
     "CODEX_SESSION_ID",
     "CODEX_THREAD_ID",
     "CODEX_CI",
+    "CODEX_SANDBOX",
+    "CODEX_SANDBOX_NETWORK_DISABLED",
+    // Grok Build
     "GROK_SESSION_ID",
+    // Antigravity
+    "ANTIGRAVITY_AGENT",
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_TRAJECTORY_ID",
+    // Gemini CLI
+    "GEMINI_CLI",
 ];
 
 /// The default `git.worktree_locations`: `CodeFlow`'s own folder and the

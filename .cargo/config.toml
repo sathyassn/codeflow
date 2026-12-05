@@ -21,10 +21,17 @@ GIT_CONFIG_VALUE_1 = { value = "0", force = true }
 # Legacy injected parameters must not override the settings above.
 GIT_CONFIG_PARAMETERS = { value = "", force = true }
 CLAUDECODE = { value = "", force = true }
+CLAUDE_CODE_ENTRYPOINT = { value = "", force = true }
 CODEX_SESSION_ID = { value = "", force = true }
 CODEX_THREAD_ID = { value = "", force = true }
 CODEX_CI = { value = "", force = true }
+CODEX_SANDBOX = { value = "", force = true }
+CODEX_SANDBOX_NETWORK_DISABLED = { value = "", force = true }
 GROK_SESSION_ID = { value = "", force = true }
+ANTIGRAVITY_AGENT = { value = "", force = true }
+ANTIGRAVITY_CONVERSATION_ID = { value = "", force = true }
+ANTIGRAVITY_TRAJECTORY_ID = { value = "", force = true }
+GEMINI_CLI = { value = "", force = true }
 # Tests run the same on a laptop and in any CI event: `codeflow ci` and the
 # gate read these CI platform variables, so a pull request run would hand the
 # real event (its body, base, head and actor) to every codeflow the tests

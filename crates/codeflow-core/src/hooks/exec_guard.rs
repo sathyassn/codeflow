@@ -19,6 +19,8 @@ use crate::security::{CheckContext, SecurityModule, SecurityPolicy, Verdict};
 use super::policy::{PolicyLevel, SecuritySection};
 use super::Violation;
 
+pub use super::git_guard::agent_marker_mutation;
+
 thread_local! {
     /// Set while a Git runner body is judged: the runner reader already
     /// read every nested body, so a body's own runners are not read again.

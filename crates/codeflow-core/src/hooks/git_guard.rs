@@ -4,9 +4,8 @@
 //! force-push / push / delete against protected branches, hard reset on a
 //! protected branch, checkout-and-commit dodges, raw merges on protected,
 //! and AI attribution or emoji in `gh pr create` and `gh pr edit` bodies
-//! (charter §6.4, AC #13). Every rule reads its level from `policy.json.git` — the guard
-//! gives instant in-session feedback; CI + remote protection stay the hard
-//! line (D19).
+//! (charter §6.4, AC #13). The guard also applies the fixed agent-marker rule
+//! shared with `exec-guard`.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -29,6 +28,8 @@ use super::policy::{GitPolicy, PolicyLevel};
 use super::{standards, Violation, HUMAN_OVERRIDE_ENV, INTEGRATE_TOKEN_ENV};
 use crate::root_checkout::RootCheckout;
 
+mod agent_marker_mutation;
+pub use agent_marker_mutation::agent_marker_mutation;
 pub(crate) mod line_home;
 mod path_writers;
 mod runners;
@@ -15374,6 +15375,12 @@ pub(crate) struct EnvWords<'t> {
     /// The index of the first word after the options and assignments: the
     /// command, or the word after a split option.
     pub(crate) end: usize,
+    /// Whether env starts with an empty environment.
+    clears_environment: bool,
+    /// Each name removed and the index of the word that supplies it.
+    unset: Vec<(&'t str, usize)>,
+    /// Indices of the environment assignments before the command.
+    assignments: Vec<usize>,
 }
 
 /// env's long options, and whether each takes a value: required (`Some(true)`),
@@ -15427,6 +15434,7 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
         }
         if options && a == "-" {
             // A lone `-` is `-i`.
+            words.clears_environment = true;
             idx += 1;
             continue;
         }
@@ -15453,6 +15461,8 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
                     (_, value) => value,
                 };
                 match full {
+                    "ignore-environment" => words.clears_environment = true,
+                    "unset" => words.unset.extend(value.map(|name| (name, idx))),
                     "chdir" => {
                         // env keeps only the last directory option.
                         words.dirs.clear();
@@ -15476,7 +15486,8 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
                 for (i, letter) in letters.char_indices() {
                     let tail = &letters[i + letter.len_utf8()..];
                     match letter {
-                        'i' | '0' | 'v' => {}
+                        'i' => words.clears_environment = true,
+                        '0' | 'v' => {}
                         'u' | 'C' | 'P' | 'a' | 'L' | 'U' | 'S' => {
                             let value = if tail.is_empty() {
                                 idx += 1;
@@ -15490,6 +15501,9 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
                             if letter == 'C' {
                                 words.dirs.clear();
                                 words.dirs.push(value);
+                            }
+                            if letter == 'u' {
+                                words.unset.push((value, idx));
                             }
                             if letter == 'S' {
                                 words.split = Some(at_option);
@@ -15506,6 +15520,7 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
             }
         }
         if assignment(a) {
+            words.assignments.push(idx);
             idx += 1;
             continue;
         }

@@ -398,6 +398,15 @@ fn git_guard(stdin: &str) -> i32 {
     let Some(command) = payload.shell_command() else {
         return 0; // not a supported shell tool call
     };
+    if let Some(violation) = git_guard::agent_marker_mutation(command, &payload.tool_name) {
+        return marker_mutation_answer(
+            &mut std::io::stdout(),
+            &mut std::io::stderr(),
+            stdin,
+            "git-guard",
+            violation,
+        );
+    }
 
     let cwd = payload
         .cwd
@@ -563,6 +572,20 @@ fn grok_deny(
     let _ = out.flush();
 }
 
+fn marker_mutation_answer(
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    stdin: &str,
+    plane: &str,
+    violation: codeflow_core::hooks::Violation,
+) -> i32 {
+    const SOURCE: &str = "the built-in agent marker rule";
+    let violations = [violation];
+    let _ = term_writeln!(err, "policy source: {SOURCE}");
+    grok_deny(out, stdin, plane, &violations, &SOURCE);
+    super::render_outcome_to(err, plane, None, &violations, &[], 2)
+}
+
 /// The refusal for a guard input it could not read. Guards exit with code 2
 /// because an unread payload cannot establish that the operation is allowed.
 fn payload_finding(guard: &str, error: &git_guard::PayloadError) -> codeflow_core::remedy::Finding {
@@ -663,6 +686,9 @@ fn exec_guard_to(stdin: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Err(_) => return 2,
     };
     let command = command.as_str();
+    if let Some(violation) = exec_guard::agent_marker_mutation(command, &payload.tool_name) {
+        return marker_mutation_answer(out, err, stdin, "exec-guard", violation);
+    }
 
     let cwd = payload
         .cwd
