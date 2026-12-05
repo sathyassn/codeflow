@@ -1,0 +1,3074 @@
+//! Release an unlanded task claim branch (`codeflow work release <id>`).
+//!
+//! Verifies the task record is eligible (never `complete`, `in_progress`, or
+//! landed/merged), requires recorded claim provenance
+//! (`refs/codeflow/claims/<branch>`), verifies zero commits were added beyond
+//! the recorded claim base (including on live `origin` under `--remote`),
+//! preserves any dirty linked-worktree changes in a verified no-clobber
+//! recovery bundle under `<commondir>/codeflow/recovery/` before cleaning or
+//! detaching, and deletes the remote branch (first, with `--force-with-lease`,
+//! when `--remote` is set), local direct branch (`update-ref --no-deref -d`),
+//! and finally claim metadata (only when no local or remaining remote branch
+//! exists). Protected branches (`main`, `master`, `integration/*`, and
+//! configured `git.protected_branches`), symbolic refs, the primary/root
+//! checkout, and the invoking checkout can never be released or mutated.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
+
+use base64::Engine as _;
+use git2::{Oid, ReferenceType, Repository};
+use serde::{Deserialize, Serialize};
+
+use crate::absence;
+use crate::contained::Tree;
+use crate::git::remote_query::{self, QueryLimits};
+use crate::git::GitName;
+use crate::hooks::policy::Policy;
+use crate::scaffold::sha256_hex;
+use crate::worktree_inventory::{self, WorktreeWork};
+
+use super::claim_base;
+use super::history;
+use super::readiness;
+use super::work_start::{self, parse_record, records_from_tree, Record, RecordKind};
+
+/// Maximum unmerged commit SHAs named directly in a refusal message.
+const MAX_SHOWN_COMMITS: usize = 20;
+
+/// Schema version for recovery bundle `manifest.json`.
+const RECOVERY_MANIFEST_VERSION: u32 = 1;
+
+/// One verified artifact file persisted inside a recovery bundle.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryArtifact {
+    pub kind: String,
+    pub path: PathBuf,
+    pub sha256: String,
+    pub bytes: usize,
+}
+
+/// Verified recovery bundle written for one dirty worktree before cleanup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryBundle {
+    pub worktree: PathBuf,
+    pub dir: PathBuf,
+    pub manifest_path: PathBuf,
+    pub manifest_sha256: String,
+    pub staged_patch: Option<PathBuf>,
+    pub unstaged_patch: Option<PathBuf>,
+    pub untracked_files: Vec<String>,
+    pub artifacts: Vec<RecoveryArtifact>,
+}
+
+/// Summary of what `work release` performed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ReleaseOutcome {
+    pub task_id: String,
+    pub branch: String,
+    pub target: String,
+    pub local_deleted: bool,
+    pub remote_deleted: bool,
+    pub remote_remaining: bool,
+    pub claim_ref_deleted: bool,
+    pub detached_worktrees: Vec<PathBuf>,
+    pub recovery_bundles: Vec<RecoveryBundle>,
+}
+
+/// Structured error returned by [`release`], always preserving every recovery
+/// bundle persisted prior to failure along with step progress.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseError {
+    pub message: String,
+    pub recovery_bundles: Vec<RecoveryBundle>,
+    pub completed_steps: Vec<String>,
+    pub failed_step: Option<String>,
+}
+
+impl ReleaseError {
+    fn simple(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            recovery_bundles: Vec::new(),
+            completed_steps: Vec::new(),
+            failed_step: None,
+        }
+    }
+
+    fn with_state(
+        message: impl Into<String>,
+        recovery_bundles: Vec<RecoveryBundle>,
+        completed_steps: Vec<String>,
+        failed_step: impl Into<String>,
+    ) -> Self {
+        Self {
+            message: message.into(),
+            recovery_bundles,
+            completed_steps,
+            failed_step: Some(failed_step.into()),
+        }
+    }
+}
+
+impl fmt::Display for ReleaseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ReleaseError {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct PatchRecord {
+    file: String,
+    sha256: String,
+    bytes: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum UntrackedRecord {
+    File {
+        path: String,
+        path_bytes_base64: String,
+        bundle_file: String,
+        mode: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unix_mode: Option<u32>,
+        sha256: String,
+        bytes: usize,
+    },
+    Symlink {
+        path: String,
+        path_bytes_base64: String,
+        target: String,
+        target_bytes_base64: String,
+        target_sha256: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct RecoveryManifest {
+    version: u32,
+    task_id: String,
+    branch: String,
+    commit: String,
+    worktree: String,
+    created: String,
+    status: Vec<String>,
+    staged_patch: Option<PatchRecord>,
+    unstaged_patch: Option<PatchRecord>,
+    untracked: Vec<UntrackedRecord>,
+}
+
+/// Release the claim branch of `task_id`.
+///
+/// # Errors
+///
+/// Refuses protected branches, invalid task ids, symbolic refs, missing or
+/// ambiguous claim branches, `complete` / `in_progress` / missing task records,
+/// missing or mismatched claim provenance, merged or fast-forward landed
+/// branches, branches holding unmerged commits (locally or on live `origin`),
+/// primary/root or invoking checkouts, symlinked or escaping recovery paths,
+/// unsupported special files, failed recovery verification, or failed Git
+/// mutations. Any persisted recovery bundles and their SHA-256 digests are
+/// always returned inside [`ReleaseError`].
+#[allow(clippy::too_many_lines)]
+pub fn release(
+    repo_root: &Path,
+    task_id: &str,
+    delete_remote: bool,
+) -> Result<ReleaseOutcome, ReleaseError> {
+    let (policy, _) = Policy::load_effective(repo_root).map_err(ReleaseError::simple)?;
+
+    if is_protected_branch_floor(repo_root, &policy, task_id) {
+        return Err(ReleaseError::simple(format!(
+            "refusing to release protected branch '{}'",
+            crate::git::display_text(task_id)
+        )));
+    }
+    if !super::is_valid_task_format_id(task_id) {
+        return Err(ReleaseError::simple(format!(
+            "'{}' is not a valid task id (expected TSK-NNN)",
+            crate::git::display_text(task_id)
+        )));
+    }
+
+    let _judgment = history::judgment();
+    let repo = Repository::discover(repo_root)
+        .map_err(|error| ReleaseError::simple(error.to_string()))?;
+    history::check(&repo).map_err(|error| ReleaseError::simple(error.to_string()))?;
+
+    let limits = QueryLimits::from_git(&policy.git);
+    let located = locate_claim_branch(repo_root, &repo, &policy, task_id, delete_remote, limits)
+        .map_err(ReleaseError::simple)?;
+    let branch = located.name.rule_text().map_err(|_| {
+        ReleaseError::simple(format!(
+            "claim branch '{}' is not valid UTF-8 and cannot be released safely",
+            located.name.display()
+        ))
+    })?;
+
+    if is_protected_branch_floor(repo_root, &policy, branch) {
+        return Err(ReleaseError::simple(format!(
+            "refusing to release protected branch '{}'",
+            crate::git::display_text(branch)
+        )));
+    }
+    if !branch.starts_with("task/") {
+        return Err(ReleaseError::simple(format!(
+            "refusing to release non-claim branch '{}' (expected task/{task_id}-*)",
+            crate::git::display_text(branch)
+        )));
+    }
+
+    if delete_remote {
+        if located.local_oid.is_none() && located.live_origin_oid.is_none() {
+            return Err(ReleaseError::simple(format!(
+                "no claim branch '{branch}' exists locally or on origin for {task_id}"
+            )));
+        }
+    } else if located.local_oid.is_none() {
+        return Err(ReleaseError::simple(format!(
+            "no local claim branch '{branch}' for {task_id}; remote branch 'origin/{branch}' exists — pass `--remote` to delete it on origin"
+        )));
+    }
+
+    let target = resolve_release_target(repo_root, &repo, task_id).map_err(ReleaseError::simple)?;
+    verify_task_eligibility(repo_root, &repo, task_id, &target).map_err(ReleaseError::simple)?;
+
+    // Require recorded claim provenance: a bare task/TSK-NNN-* branch name
+    // without refs/codeflow/claims/<branch> cannot prove claim provenance.
+    let recorded_base = claim_base::recorded(repo_root, task_id, branch, &target.declared)
+        .map_err(ReleaseError::simple)?
+        .ok_or_else(|| {
+            ReleaseError::simple(format!(
+                "refusing to release '{branch}': no recorded claim base (refs/codeflow/claims/{branch}) exists to prove claim provenance"
+            ))
+        })?;
+    let base_oid = Oid::from_str(&recorded_base.revision)
+        .map_err(|error| ReleaseError::simple(error.to_string()))?;
+    repo.find_commit(base_oid).map_err(|error| {
+        ReleaseError::simple(format!(
+            "recorded claim base {} is missing from this clone: {error}",
+            recorded_base.revision
+        ))
+    })?;
+
+    // Check whether `origin` is configured so local-only releases retain
+    // claim provenance whenever remote branch absence is not proven.
+    let has_origin_remote = match repo.find_remote("origin") {
+        Ok(_) => true,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+        Err(error) => {
+            return Err(ReleaseError::simple(format!(
+                "cannot inspect remote 'origin': {error}"
+            )));
+        }
+    };
+
+    // Inspect worktrees via worktree_inventory and refuse primary/root or
+    // invoking checkouts BEFORE `--remote` fetches any objects from `origin`.
+    let matching_worktrees =
+        inspect_matching_worktrees(repo_root, &repo, branch).map_err(ReleaseError::simple)?;
+
+    let mut dirty_worktrees = Vec::new();
+    for work in &matching_worktrees {
+        if !work.not_recoverable.is_empty() {
+            return Err(ReleaseError::simple(format!(
+                "worktree '{}' on '{branch}' cannot be inspected safely: {}",
+                crate::git::display_path(&work.path),
+                work.not_recoverable.join("; ")
+            )));
+        }
+        scan_worktree_for_unsupported_entries(&work.path).map_err(ReleaseError::simple)?;
+        if is_worktree_dirty(work).map_err(ReleaseError::simple)? {
+            dirty_worktrees.push(work.path.clone());
+        }
+    }
+
+    if let Some(oid) = located.local_oid {
+        verify_zero_unmerged_commits(
+            &repo,
+            "local branch",
+            branch,
+            oid,
+            target.tip,
+            &target.shown,
+            base_oid,
+        )
+        .map_err(ReleaseError::simple)?;
+    }
+
+    // If `--remote` found a live branch on `origin` whose commit is missing
+    // locally, fetch its objects into the object store (no tracking ref
+    // writes) and reopen the repository so ODB lookups see the fetched commit.
+    let repo = if let Some(live_oid) = located.live_origin_oid {
+        ensure_remote_commit_available(repo_root, &repo, branch, live_oid, limits)
+            .map_err(ReleaseError::simple)?
+    } else {
+        repo
+    };
+
+    let remote_verify_oid = if delete_remote {
+        located.live_origin_oid
+    } else {
+        located.tracking_origin_oid
+    };
+    if let Some(oid) = remote_verify_oid {
+        let remote_shown = format!("origin/{branch}");
+        let label = if delete_remote {
+            "remote branch"
+        } else {
+            "remote-tracking branch"
+        };
+        verify_zero_unmerged_commits(
+            &repo,
+            label,
+            &remote_shown,
+            oid,
+            target.tip,
+            &target.shown,
+            base_oid,
+        )
+        .map_err(ReleaseError::simple)?;
+    }
+
+    // Capture and verify recovery bundles for every dirty worktree BEFORE
+    // any remote delete, worktree reset/clean/detach, or ref deletion.
+    let claim_commit = located
+        .local_oid
+        .or(located.live_origin_oid)
+        .or(located.tracking_origin_oid)
+        .ok_or_else(|| {
+            ReleaseError::simple(format!(
+                "internal error: claim branch '{branch}' resolved with no commit"
+            ))
+        })?;
+    let mut recovery_bundles = Vec::new();
+    let mut captured_snapshots: BTreeMap<PathBuf, WorktreeStateSnapshot> = BTreeMap::new();
+    let mut completed_steps = Vec::new();
+    if !dirty_worktrees.is_empty() {
+        let recovery_tree = prepare_recovery_tree(&repo).map_err(|error| {
+            ReleaseError::with_state(
+                error,
+                recovery_bundles.clone(),
+                completed_steps.clone(),
+                "prepare recovery directory",
+            )
+        })?;
+        for work in &matching_worktrees {
+            if dirty_worktrees.contains(&work.path) {
+                let (bundle, snapshot) = capture_and_verify_recovery_bundle(
+                    &recovery_tree,
+                    task_id,
+                    branch,
+                    claim_commit,
+                    work,
+                )
+                .map_err(|error| {
+                    ReleaseError::with_state(
+                        error,
+                        recovery_bundles.clone(),
+                        completed_steps.clone(),
+                        format!(
+                            "capture recovery bundle for '{}'",
+                            crate::git::display_path(&work.path)
+                        ),
+                    )
+                })?;
+                completed_steps.push(format!(
+                    "captured recovery bundle for '{}'",
+                    crate::git::display_path(&work.path)
+                ));
+                captured_snapshots.insert(work.path.clone(), snapshot);
+                recovery_bundles.push(bundle);
+            }
+        }
+    }
+
+    // Drop the read-only history judgment before performing Git mutations.
+    drop(_judgment);
+
+    // Execute mutations in minimal, resumable order:
+    // 1. Remote lease-CAS delete FIRST (if --remote and live remote ref exists),
+    //    so a rejected remote lease leaves zero local mutation.
+    let mut remote_deleted = false;
+    let mut remote_remaining = false;
+    if delete_remote {
+        if let Some(live_oid) = located.live_origin_oid {
+            git(
+                repo_root,
+                &[
+                    "push",
+                    "--quiet",
+                    &format!("--force-with-lease=refs/heads/{branch}:{live_oid}"),
+                    "origin",
+                    &format!(":refs/heads/{branch}"),
+                ],
+            )
+            .map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("delete remote branch origin/{branch}"),
+                )
+            })?;
+            remote_deleted = true;
+            completed_steps.push(format!("deleted remote branch origin/{branch}"));
+        }
+    } else if located.tracking_origin_oid.is_some() {
+        remote_remaining = true;
+    }
+
+    // 2. Re-verify direct local ref OID, each worktree's HEAD, and its live
+    //    dirty/clean state right before mutating/cleaning/detaching it.
+    let mut detached_worktrees = Vec::new();
+    for work in &matching_worktrees {
+        let expected_local_oid = located.local_oid.ok_or_else(|| {
+            ReleaseError::with_state(
+                format!(
+                    "internal error: worktree '{}' is on '{branch}' without a local branch OID",
+                    crate::git::display_path(&work.path)
+                ),
+                recovery_bundles.clone(),
+                completed_steps.clone(),
+                format!("verify worktree '{}'", crate::git::display_path(&work.path)),
+            )
+        })?;
+        verify_ref_and_worktree_unchanged(repo_root, branch, expected_local_oid, &work.path)
+            .map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("verify worktree '{}'", crate::git::display_path(&work.path)),
+                )
+            })?;
+        let was_dirty = dirty_worktrees.contains(&work.path);
+        if was_dirty {
+            let expected_snapshot = captured_snapshots.get(&work.path).ok_or_else(|| {
+                ReleaseError::with_state(
+                    format!(
+                        "internal error: missing captured snapshot for dirty worktree '{}'",
+                        crate::git::display_path(&work.path)
+                    ),
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!(
+                        "verify captured state for '{}'",
+                        crate::git::display_path(&work.path)
+                    ),
+                )
+            })?;
+            verify_worktree_matches_snapshot(&work.path, expected_snapshot).map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!(
+                        "verify captured state for '{}'",
+                        crate::git::display_path(&work.path)
+                    ),
+                )
+            })?;
+            git(&work.path, &["reset", "--hard", "--quiet", "HEAD"]).map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("reset worktree '{}'", crate::git::display_path(&work.path)),
+                )
+            })?;
+            git(&work.path, &["clean", "-fd", "--quiet"]).map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("clean worktree '{}'", crate::git::display_path(&work.path)),
+                )
+            })?;
+        } else {
+            verify_worktree_still_clean(&work.path).map_err(|error| {
+                ReleaseError::with_state(
+                    error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("recheck worktree '{}'", crate::git::display_path(&work.path)),
+                )
+            })?;
+        }
+        // Detach to the branch's own verified commit (`expected_local_oid`),
+        // not `target.tip`, so zero tracked files move and uncaptured ignored
+        // files can never be overwritten.
+        let detach_target = expected_local_oid.to_string();
+        git(
+            &work.path,
+            &["checkout", "--detach", "--quiet", &detach_target],
+        )
+        .map_err(|error| {
+            ReleaseError::with_state(
+                error,
+                recovery_bundles.clone(),
+                completed_steps.clone(),
+                format!("detach worktree '{}'", crate::git::display_path(&work.path)),
+            )
+        })?;
+        detached_worktrees.push(work.path.clone());
+        completed_steps.push(format!(
+            "detached worktree '{}'",
+            crate::git::display_path(&work.path)
+        ));
+    }
+
+    // 3. Atomic no-deref CAS delete of the local direct branch ref.
+    let mut local_deleted = false;
+    if let Some(oid) = located.local_oid {
+        git(
+            repo_root,
+            &[
+                "update-ref",
+                "--no-deref",
+                "-d",
+                &format!("refs/heads/{branch}"),
+                &oid.to_string(),
+            ],
+        )
+        .map_err(|error| {
+            ReleaseError::with_state(
+                error,
+                recovery_bundles.clone(),
+                completed_steps.clone(),
+                format!("delete local branch {branch}"),
+            )
+        })?;
+        local_deleted = true;
+        completed_steps.push(format!("deleted local branch {branch}"));
+    }
+
+    // 4. Delete claim_base metadata LAST, and ONLY when remote absence is
+    //    established: either no `origin` remote exists, or `--remote` queried
+    //    live `origin` and confirmed the remote branch was deleted or absent.
+    let retain_claim_ref = !delete_remote && has_origin_remote;
+    let claim_ref_deleted = if retain_claim_ref {
+        false
+    } else {
+        claim_base::delete(repo_root, branch).map_err(|error| {
+            ReleaseError::with_state(
+                error,
+                recovery_bundles.clone(),
+                completed_steps.clone(),
+                format!("delete claim metadata refs/codeflow/claims/{branch}"),
+            )
+        })?
+    };
+
+    Ok(ReleaseOutcome {
+        task_id: task_id.to_string(),
+        branch: branch.to_string(),
+        target: target.shown,
+        local_deleted,
+        remote_deleted,
+        remote_remaining,
+        claim_ref_deleted,
+        detached_worktrees,
+        recovery_bundles,
+    })
+}
+
+/// Hardcoded protected-branch floor plus configured policy protection.
+/// `main`, `master`, and `integration/*` can never be released even if
+/// `.codeflow/policy.json` is misconfigured.
+fn is_protected_branch_floor(repo_root: &Path, policy: &Policy, branch: &str) -> bool {
+    let lower = branch.to_ascii_lowercase();
+    let folded = branch.to_uppercase().to_lowercase();
+    let hardcoded = |name: &str| {
+        matches!(name, "main" | "master" | "integration") || name.starts_with("integration/")
+    };
+    hardcoded(branch)
+        || hardcoded(&lower)
+        || hardcoded(&folded)
+        || readiness::is_landing_target(branch)
+        || readiness::is_live_integration_line(repo_root, branch)
+        || policy.git.branch_is_protected_any_case(branch)
+        || policy.git.branch_folds_onto_protected(branch)
+        || policy.git.agent_push_refusal(branch).is_some()
+}
+
+struct LocatedClaim {
+    name: GitName,
+    local_oid: Option<Oid>,
+    tracking_origin_oid: Option<Oid>,
+    live_origin_oid: Option<Oid>,
+}
+
+fn matches_task_prefix(branch: &GitName, prefixes: &[String], task_id: &str) -> bool {
+    let needle = format!("{task_id}-");
+    if let Some(rest) = branch.strip_prefix(b"task/") {
+        if rest.starts_with(needle.as_bytes()) {
+            return true;
+        }
+    }
+    for prefix in prefixes {
+        if let Some(rest) = branch.strip_prefix(prefix.as_bytes()) {
+            if rest.starts_with(needle.as_bytes()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[allow(clippy::too_many_lines)]
+fn locate_claim_branch(
+    repo_root: &Path,
+    repo: &Repository,
+    policy: &Policy,
+    task_id: &str,
+    delete_remote: bool,
+    limits: QueryLimits,
+) -> Result<LocatedClaim, String> {
+    let mut found: BTreeMap<GitName, (Option<Oid>, Option<Oid>, Option<Oid>)> = BTreeMap::new();
+    let references = repo.references().map_err(|error| error.to_string())?;
+    for entry in references {
+        let reference = entry.map_err(|error| error.to_string())?;
+        let raw = reference.name_bytes();
+        if let Some(local_bytes) = raw.strip_prefix(b"refs/heads/") {
+            let name = GitName::from_bytes(local_bytes);
+            if !matches_task_prefix(&name, &policy.git.branch_prefixes, task_id) {
+                continue;
+            }
+            if reference.kind() != Some(ReferenceType::Direct) {
+                return Err(format!(
+                    "refusing to release symbolic local ref 'refs/heads/{}'",
+                    name.display()
+                ));
+            }
+            let oid = reference.target().ok_or_else(|| {
+                format!(
+                    "local ref 'refs/heads/{}' has no direct commit target",
+                    name.display()
+                )
+            })?;
+            repo.find_commit(oid).map_err(|error| {
+                format!(
+                    "local ref 'refs/heads/{}' does not resolve to a commit: {error}",
+                    name.display()
+                )
+            })?;
+            let slot = found.entry(name).or_insert((None, None, None));
+            slot.0 = Some(oid);
+        } else if let Some(remote_bytes) = raw.strip_prefix(b"refs/remotes/origin/") {
+            if remote_bytes == b"HEAD" {
+                continue;
+            }
+            let short = GitName::from_bytes(remote_bytes);
+            if !matches_task_prefix(&short, &policy.git.branch_prefixes, task_id) {
+                continue;
+            }
+            if reference.kind() != Some(ReferenceType::Direct) {
+                return Err(format!(
+                    "refusing to release symbolic remote-tracking ref 'refs/remotes/origin/{}'",
+                    short.display()
+                ));
+            }
+            let oid = reference.target().ok_or_else(|| {
+                format!(
+                    "remote-tracking ref 'refs/remotes/origin/{}' has no direct commit target",
+                    short.display()
+                )
+            })?;
+            repo.find_commit(oid).map_err(|error| {
+                format!(
+                    "remote-tracking ref 'refs/remotes/origin/{}' does not resolve to a commit: {error}",
+                    short.display()
+                )
+            })?;
+            let slot = found.entry(short).or_insert((None, None, None));
+            slot.1 = Some(oid);
+        }
+    }
+
+    if delete_remote {
+        match repo.find_remote("origin") {
+            Ok(_) => {}
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {
+                return Err(
+                    "cannot release remote claim branch: remote 'origin' is not configured"
+                        .to_string(),
+                );
+            }
+            Err(error) => {
+                return Err(format!("cannot inspect remote 'origin': {error}"));
+            }
+        }
+        let live_refs = query_live_origin_task_heads(repo_root, policy, task_id, limits)?;
+        for (short, oid) in live_refs {
+            let slot = found.entry(short).or_insert((None, None, None));
+            slot.2 = Some(oid);
+        }
+    }
+
+    if found.is_empty() {
+        let scope = if delete_remote {
+            " locally or on origin"
+        } else {
+            ""
+        };
+        return Err(format!(
+            "no claim branch found for {task_id}{scope} (expected task/{task_id}-*)"
+        ));
+    }
+    if found.len() > 1 {
+        let names: Vec<String> = found
+            .keys()
+            .map(|name| name.display().to_string())
+            .collect();
+        return Err(format!(
+            "multiple claim branches match {task_id}: {}; refusing ambiguous release",
+            names.join(", ")
+        ));
+    }
+    let (name, (local_oid, tracking_origin_oid, live_origin_oid)) =
+        found.into_iter().next().ok_or_else(|| {
+            format!("no claim branch found for {task_id} (expected task/{task_id}-*)")
+        })?;
+    Ok(LocatedClaim {
+        name,
+        local_oid,
+        tracking_origin_oid,
+        live_origin_oid,
+    })
+}
+
+fn query_live_origin_task_heads(
+    repo_root: &Path,
+    policy: &Policy,
+    task_id: &str,
+    limits: QueryLimits,
+) -> Result<Vec<(GitName, Oid)>, String> {
+    let answer = remote_query::ls_remote(repo_root, &["--heads", "origin"], limits).map_err(
+        |error| format!("cannot query live remote 'origin' for {task_id}: {error}"),
+    )?;
+    let mut matches = Vec::new();
+    for raw_line in answer.split('\n') {
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+        let (oid_hex, ref_name) = line.split_once('\t').ok_or_else(|| {
+            format!(
+                "malformed `git ls-remote` line from origin: '{}'",
+                crate::git::display_text(line)
+            )
+        })?;
+        let Some(short_str) = ref_name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        let short = GitName::from_bytes(short_str.as_bytes());
+        if !matches_task_prefix(&short, &policy.git.branch_prefixes, task_id) {
+            continue;
+        }
+        let oid = Oid::from_str(oid_hex).map_err(|error| {
+            format!(
+                "invalid commit id '{}' for origin branch '{}': {error}",
+                crate::git::display_text(oid_hex),
+                short.display()
+            )
+        })?;
+        matches.push((short, oid));
+    }
+    Ok(matches)
+}
+
+fn ensure_remote_commit_available(
+    repo_root: &Path,
+    repo: &Repository,
+    branch: &str,
+    live_oid: Oid,
+    limits: QueryLimits,
+) -> Result<Repository, String> {
+    match repo.find_commit(live_oid) {
+        Ok(_) => Repository::discover(repo_root).map_err(|error| error.to_string()),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => {
+            let full_ref = format!("refs/heads/{branch}");
+            remote_query::fetch_objects(repo_root, "origin", &[&full_ref], limits).map_err(
+                |err| {
+                    format!(
+                        "cannot fetch remote claim branch 'origin/{branch}' for verification: {err}"
+                    )
+                },
+            )?;
+            let reopened = Repository::discover(repo_root).map_err(|err| err.to_string())?;
+            history::refresh(&reopened);
+            history::check(&reopened).map_err(|err| err.to_string())?;
+            reopened.find_commit(live_oid).map_err(|err| {
+                format!(
+                    "remote claim commit {live_oid} on 'origin/{branch}' is still unavailable after fetch: {err}"
+                )
+            })?;
+            Ok(reopened)
+        }
+        Err(error) => Err(format!(
+            "cannot inspect remote claim commit {live_oid} on 'origin/{branch}': {error}"
+        )),
+    }
+}
+
+struct ReleaseTarget {
+    declared: String,
+    shown: String,
+    tip: Oid,
+}
+
+fn shown_ref(target: &str) -> String {
+    target
+        .strip_prefix("refs/remotes/")
+        .or_else(|| target.strip_prefix("refs/heads/"))
+        .unwrap_or(target)
+        .to_string()
+}
+
+fn resolve_release_target(
+    repo_root: &Path,
+    repo: &Repository,
+    task_id: &str,
+) -> Result<ReleaseTarget, String> {
+    let declared = match super::declared_work_target(repo_root, task_id)
+        .map_err(|error| error.to_string())?
+    {
+        Some(target) => target,
+        None => super::default_work_target(repo_root)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("{task_id} has no declared or default work target"))?,
+    };
+    let resolved = super::resolve_work_target_checked(repo_root, Some(&declared))
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("target '{declared}' does not resolve here"))?;
+    let commit = work_start::target_reference(repo, &resolved.target)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("target '{}' does not resolve to a commit", resolved.target))?;
+    Ok(ReleaseTarget {
+        declared,
+        shown: shown_ref(&resolved.target),
+        tip: commit.id(),
+    })
+}
+
+fn worktree_task_record(repo_root: &Path, task_id: &str) -> Result<Option<Record>, String> {
+    let pm = repo_root.join("project-management");
+    if crate::absence::proven_absent(&pm).map_err(|error| {
+        format!(
+            "cannot inspect {}: {error}",
+            crate::git::display_path(&pm)
+        )
+    })? {
+        return Ok(None);
+    }
+    let expected = format!("{task_id}.md");
+    let files = super::layout::task_record_files(&pm).map_err(|error| error.to_string())?;
+    for path in files {
+        let matches = path
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes() == expected.as_bytes());
+        if !matches {
+            continue;
+        }
+        let content = std::fs::read_to_string(&path).map_err(|error| {
+            format!(
+                "cannot read task record {}: {error}",
+                crate::git::display_path(&path)
+            )
+        })?;
+        let record = parse_record(&content, RecordKind::Task).map_err(|error| {
+            format!(
+                "cannot parse task record {}: {error}",
+                crate::git::display_path(&path)
+            )
+        })?;
+        return Ok(Some(record));
+    }
+    Ok(None)
+}
+
+fn verify_task_eligibility(
+    repo_root: &Path,
+    repo: &Repository,
+    task_id: &str,
+    target: &ReleaseTarget,
+) -> Result<(), String> {
+    let tree = repo
+        .find_commit(target.tip)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| error.to_string())?;
+    let target_records = records_from_tree(repo, &tree).map_err(|error| error.to_string())?;
+    let target_record = target_records.get(task_id);
+    let local_record = worktree_task_record(repo_root, task_id)?;
+
+    if target_record.is_some_and(|record| record.status == "complete") {
+        return Err(format!(
+            "task {task_id} is complete on '{}'; completed tasks cannot be released",
+            target.shown
+        ));
+    }
+    if local_record
+        .as_ref()
+        .is_some_and(|record| record.status == "complete")
+    {
+        return Err(format!(
+            "task {task_id} is marked complete in the working tree; completed tasks cannot be released"
+        ));
+    }
+    if local_record
+        .as_ref()
+        .is_some_and(|record| record.status == "in_progress")
+    {
+        return Err(format!(
+            "task {task_id} has active status 'in_progress' in the working tree; cancel the task before releasing its claim"
+        ));
+    }
+
+    let authoritative = target_record.or(local_record.as_ref()).ok_or_else(|| {
+        format!(
+            "task {task_id} has no visible record on '{}' or in the working tree; cannot verify release eligibility",
+            target.shown
+        )
+    })?;
+
+    match authoritative.status.as_str() {
+        "cancelled" | "abandoned" | "todo" | "blocked" => Ok(()),
+        "in_progress" => Err(format!(
+            "task {task_id} has active status 'in_progress' on '{}'; cancel the task before releasing its claim",
+            target.shown
+        )),
+        other => Err(format!(
+            "task {task_id} has ineligible status '{}' for release",
+            crate::git::display_text(other)
+        )),
+    }
+}
+
+/// Verify that zero commits were added beyond `base_oid`.
+///
+/// Always checks the recorded claim base BEFORE considering target ancestry:
+/// - `claim_oid == base_oid` or `history::descendant_of(repo, base_oid, claim_oid)`
+///   is the ONLY proof that zero commits were added beyond the recorded base.
+/// - If `claim_oid` is strictly descended from `base_oid` (or diverged from
+///   `base_oid`), refuse even if `claim_oid` lies on `target_tip`'s first-parent
+///   line (which detects fast-forward landings past the recorded claim base).
+fn verify_zero_unmerged_commits(
+    repo: &Repository,
+    label: &str,
+    ref_shown: &str,
+    claim_oid: Oid,
+    target_tip: Oid,
+    target_shown: &str,
+    base_oid: Oid,
+) -> Result<(), String> {
+    if claim_oid == base_oid
+        || history::descendant_of(repo, base_oid, claim_oid).map_err(|error| error.to_string())?
+    {
+        return Ok(());
+    }
+
+    let in_target = claim_oid == target_tip
+        || history::descendant_of(repo, target_tip, claim_oid)
+            .map_err(|error| error.to_string())?;
+    let advanced_past_base =
+        history::descendant_of(repo, claim_oid, base_oid).map_err(|error| error.to_string())?;
+
+    if in_target {
+        if advanced_past_base {
+            return Err(format!(
+                "refusing to release {label} '{ref_shown}': branch advanced past recorded claim base {base_oid} and already landed on '{target_shown}'"
+            ));
+        }
+        return Err(format!(
+            "refusing to release {label} '{ref_shown}': branch diverged from recorded claim base {base_oid} and is already landed on '{target_shown}'"
+        ));
+    }
+
+    let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
+    walk.push(claim_oid).map_err(|error| error.to_string())?;
+    walk.hide(target_tip).map_err(|error| error.to_string())?;
+    walk.hide(base_oid).map_err(|error| error.to_string())?;
+
+    let mut total: usize = 0;
+    let mut shown = Vec::new();
+    for entry in walk {
+        let oid = entry.map_err(|error| error.to_string())?;
+        total += 1;
+        if shown.len() < MAX_SHOWN_COMMITS {
+            shown.push(oid.to_string());
+        }
+    }
+    if total == 0 {
+        total = 1;
+        shown.push(claim_oid.to_string());
+    }
+    let noun = if total == 1 { "commit" } else { "commits" };
+    let extra = if total > shown.len() {
+        format!(" (+{} more)", total - shown.len())
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "refusing to release {label} '{ref_shown}': holds {total} unmerged {noun} beyond '{target_shown}': {}{extra}",
+        shown.join(", ")
+    ))
+}
+
+fn primary_worktree_path(repo_root: &Path) -> Result<Option<PathBuf>, String> {
+    let listing = git_bytes(repo_root, &["worktree", "list", "--porcelain", "-z"])?;
+    for record in listing.split(|byte| *byte == 0).collect::<Vec<_>>().split(|slice| slice.is_empty()) {
+        if record.is_empty() {
+            continue;
+        }
+        let mut path = None;
+        let mut bare = false;
+        for field in record {
+            if *field == b"bare" {
+                bare = true;
+            } else if let Some(raw_path) = field.strip_prefix(b"worktree ") {
+                let parsed = GitName::from_bytes(raw_path).os_path().map_err(|error| {
+                    format!(
+                        "cannot represent primary worktree path '{}': {error}",
+                        GitName::from_bytes(raw_path).display()
+                    )
+                })?;
+                path = Some(parsed);
+            }
+        }
+        if bare {
+            return Ok(None);
+        }
+        if path.is_some() {
+            return Ok(path);
+        }
+    }
+    Ok(None)
+}
+
+fn inspect_matching_worktrees(
+    repo_root: &Path,
+    repo: &Repository,
+    branch: &str,
+) -> Result<Vec<WorktreeWork>, String> {
+    let inventory = worktree_inventory::inventory(repo_root)?;
+    let matching: Vec<WorktreeWork> = inventory
+        .into_iter()
+        .filter(|work| work.branch.as_deref() == Some(branch))
+        .collect();
+    if matching.is_empty() {
+        return Ok(matching);
+    }
+
+    let invoking_path = repo.workdir().unwrap_or(repo_root);
+    let invoking_canon = std::fs::canonicalize(invoking_path).map_err(|error| {
+        format!(
+            "cannot canonicalize invoking checkout '{}': {error}",
+            crate::git::display_path(invoking_path)
+        )
+    })?;
+    let primary_canon = match primary_worktree_path(repo_root)? {
+        Some(path) => Some(std::fs::canonicalize(&path).map_err(|error| {
+            format!(
+                "cannot canonicalize primary checkout '{}': {error}",
+                crate::git::display_path(&path)
+            )
+        })?),
+        None => None,
+    };
+
+    for work in &matching {
+        if !work.not_recoverable.is_empty() {
+            continue;
+        }
+        let work_canon = std::fs::canonicalize(&work.path).map_err(|error| {
+            format!(
+                "cannot canonicalize worktree '{}': {error}",
+                crate::git::display_path(&work.path)
+            )
+        })?;
+        if primary_canon.as_ref() == Some(&work_canon) {
+            return Err(format!(
+                "refusing to release '{branch}': checked out in the primary/root checkout '{}'; switch the root checkout to another branch first",
+                crate::git::display_path(&work.path)
+            ));
+        }
+        if work_canon == invoking_canon {
+            return Err(format!(
+                "refusing to release '{branch}': checked out in the invoking checkout '{}'; run `codeflow work release` from another checkout or switch branches first",
+                crate::git::display_path(&work.path)
+            ));
+        }
+    }
+
+    Ok(matching)
+}
+
+fn verify_ref_and_worktree_unchanged(
+    repo_root: &Path,
+    branch: &str,
+    expected_oid: Oid,
+    worktree: &Path,
+) -> Result<(), String> {
+    let expected_ref = format!("refs/heads/{branch}");
+    let fresh_repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
+    let local_ref = fresh_repo.find_reference(&expected_ref).map_err(|error| {
+        format!("refusing cleanup: local branch '{expected_ref}' changed before cleanup: {error}")
+    })?;
+    if local_ref.kind() != Some(ReferenceType::Direct) {
+        return Err(format!(
+            "refusing cleanup: local branch '{expected_ref}' became a symbolic reference"
+        ));
+    }
+    if local_ref.target() != Some(expected_oid) {
+        return Err(format!(
+            "refusing cleanup: local branch '{expected_ref}' moved away from verified commit {expected_oid}"
+        ));
+    }
+
+    let wt_repo = Repository::open(worktree).map_err(|error| {
+        format!(
+            "cannot inspect worktree '{}' before cleanup: {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    let wt_head = wt_repo.find_reference("HEAD").map_err(|error| {
+        format!(
+            "cannot inspect HEAD of worktree '{}': {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    if wt_head.kind() != Some(ReferenceType::Symbolic) {
+        return Err(format!(
+            "refusing cleanup: worktree '{}' is no longer attached to '{branch}'",
+            crate::git::display_path(worktree)
+        ));
+    }
+    let target_bytes = wt_head.symbolic_target_bytes().ok_or_else(|| {
+        format!(
+            "refusing cleanup: worktree '{}' HEAD has no symbolic target",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    if target_bytes != expected_ref.as_bytes() {
+        return Err(format!(
+            "refusing cleanup: worktree '{}' switched away from '{branch}'",
+            crate::git::display_path(worktree)
+        ));
+    }
+    let head_oid = wt_repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map_err(|error| {
+            format!(
+                "cannot resolve HEAD commit of worktree '{}': {error}",
+                crate::git::display_path(worktree)
+            )
+        })?
+        .id();
+    if head_oid != expected_oid {
+        return Err(format!(
+            "refusing cleanup: worktree '{}' HEAD moved from {expected_oid} to {head_oid}",
+            crate::git::display_path(worktree)
+        ));
+    }
+    Ok(())
+}
+
+fn is_worktree_dirty(work: &WorktreeWork) -> Result<bool, String> {
+    if !work.uncommitted.is_empty() {
+        return Ok(true);
+    }
+    let raw = git_bytes(
+        &work.path,
+        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
+    )?;
+    Ok(!raw.is_empty())
+}
+
+/// Walk non-ignored entries of `worktree` without following symlinks and fail
+/// closed on any special file (FIFO, socket, block/char device) or unreadable
+/// directory that `git status` / `git ls-files` would silently skip.
+fn scan_worktree_for_unsupported_entries(worktree: &Path) -> Result<(), String> {
+    let wt_repo = Repository::open(worktree).map_err(|error| {
+        format!(
+            "cannot inspect worktree '{}': {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    scan_dir_for_unsupported_entries(&wt_repo, worktree, worktree)
+}
+
+fn scan_dir_for_unsupported_entries(
+    wt_repo: &Repository,
+    worktree_root: &Path,
+    dir: &Path,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir).map_err(|error| {
+        format!(
+            "cannot read worktree directory '{}': {error}",
+            crate::git::display_path(dir)
+        )
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|error| {
+            format!(
+                "cannot read entry in '{}': {error}",
+                crate::git::display_path(dir)
+            )
+        })?;
+        let name = entry.file_name();
+        if dir == worktree_root && name == OsStr::new(".git") {
+            continue;
+        }
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).map_err(|error| {
+            format!(
+                "cannot inspect worktree entry '{}': {error}",
+                crate::git::display_path(&path)
+            )
+        })?;
+        match classify_entry(&path, &meta)? {
+            EntryKind::Symlink | EntryKind::RegularFile => {}
+            EntryKind::Directory => {
+                let rel = path.strip_prefix(worktree_root).map_err(|error| {
+                    format!(
+                        "cannot compute relative path for '{}': {error}",
+                        crate::git::display_path(&path)
+                    )
+                })?;
+                if wt_repo.is_path_ignored(rel).map_err(|error| {
+                    format!(
+                        "cannot check ignore status for '{}': {error}",
+                        crate::git::display_path(&path)
+                    )
+                })? {
+                    continue;
+                }
+                scan_dir_for_unsupported_entries(wt_repo, worktree_root, &path)?;
+            }
+            EntryKind::Unsupported(kind) => {
+                return Err(format!(
+                    "refusing to release worktree '{}': entry '{}' is an unsupported {kind}",
+                    crate::git::display_path(worktree_root),
+                    crate::git::display_path(&path)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn compact_utc_timestamp(now: SystemTime) -> String {
+    super::rfc3339_at(now)
+        .chars()
+        .filter(|c| *c != '-' && *c != ':')
+        .collect()
+}
+
+fn prepare_recovery_tree(repo: &Repository) -> Result<Tree, String> {
+    let commondir_canon = std::fs::canonicalize(repo.commondir()).map_err(|error| {
+        format!(
+            "cannot canonicalize repository common directory '{}': {error}",
+            crate::git::display_path(repo.commondir())
+        )
+    })?;
+    // Pre-check existing `codeflow` and `codeflow/recovery` components without
+    // following symlinks, so a symlinked ancestor is rejected with an explicit
+    // symlink error before any directory or file is created.
+    let codeflow_path = commondir_canon.join("codeflow");
+    if let Some(meta) = absence::symlink_metadata_optional(&codeflow_path).map_err(|error| {
+        format!(
+            "cannot inspect recovery directory '{}': {error}",
+            crate::git::display_path(&codeflow_path)
+        )
+    })? {
+        match classify_entry(&codeflow_path, &meta)? {
+            EntryKind::Directory => {}
+            EntryKind::Symlink => {
+                return Err(format!(
+                    "refusing to write recovery artifacts through symlinked directory '{}'",
+                    crate::git::display_path(&codeflow_path)
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "refusing to use non-directory recovery path '{}'",
+                    crate::git::display_path(&codeflow_path)
+                ));
+            }
+        }
+    }
+    let recovery_path = codeflow_path.join("recovery");
+    if let Some(meta) = absence::symlink_metadata_optional(&recovery_path).map_err(|error| {
+        format!(
+            "cannot inspect recovery directory '{}': {error}",
+            crate::git::display_path(&recovery_path)
+        )
+    })? {
+        match classify_entry(&recovery_path, &meta)? {
+            EntryKind::Directory => {}
+            EntryKind::Symlink => {
+                return Err(format!(
+                    "refusing to write recovery artifacts through symlinked directory '{}'",
+                    crate::git::display_path(&recovery_path)
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "refusing to use non-directory recovery path '{}'",
+                    crate::git::display_path(&recovery_path)
+                ));
+            }
+        }
+    }
+    Tree::open(&commondir_canon).map_err(|error| {
+        format!(
+            "cannot open confined recovery root '{}': {error}",
+            crate::git::display_path(&commondir_canon)
+        )
+    })
+}
+
+fn pick_noclobber_bundle_rel(
+    recovery_tree: &Tree,
+    task_id: &str,
+    compact_ts: &str,
+) -> Result<String, String> {
+    let base_dir = recovery_tree.path().join("codeflow").join("recovery");
+    for attempt in 0u32..1000 {
+        let dir_name = if attempt == 0 {
+            format!("{task_id}-{compact_ts}")
+        } else {
+            format!("{task_id}-{compact_ts}-{attempt}")
+        };
+        let candidate = base_dir.join(&dir_name);
+        match absence::symlink_metadata_optional(&candidate).map_err(|error| {
+            format!(
+                "cannot inspect recovery bundle target '{}': {error}",
+                crate::git::display_path(&candidate)
+            )
+        })? {
+            Some(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "refusing symlinked recovery bundle target '{}'",
+                    crate::git::display_path(&candidate)
+                ));
+            }
+            Some(_) => continue,
+            None => return Ok(format!("codeflow/recovery/{dir_name}")),
+        }
+    }
+    Err(format!(
+        "exhausted recovery bundle names for {task_id} in '{}'",
+        crate::git::display_path(&base_dir)
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WorktreeStateSnapshot {
+    status_porcelain_sha256: String,
+    staged_diff_sha256: Option<String>,
+    unstaged_diff_sha256: Option<String>,
+    untracked: Vec<UntrackedStateEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UntrackedStateEntry {
+    File {
+        path_bytes: Vec<u8>,
+        mode: &'static str,
+        unix_mode: Option<u32>,
+        sha256: String,
+        bytes: usize,
+    },
+    Symlink {
+        path_bytes: Vec<u8>,
+        target_bytes: Vec<u8>,
+        target_sha256: String,
+    },
+}
+
+struct CapturedUntrackedFile {
+    record: UntrackedRecord,
+    bundle_file: String,
+    bytes: Vec<u8>,
+}
+
+enum CapturedUntracked {
+    File(CapturedUntrackedFile),
+    Symlink(UntrackedRecord),
+}
+
+struct CapturedWorktreePayload {
+    staged_diff: Vec<u8>,
+    unstaged_diff: Vec<u8>,
+    untracked_names: Vec<String>,
+    captured_untracked: Vec<CapturedUntracked>,
+    snapshot: WorktreeStateSnapshot,
+}
+
+#[allow(clippy::too_many_lines)]
+fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, String> {
+    let unmerged = git_bytes(worktree, &["ls-files", "--unmerged", "-z"])?;
+    if !unmerged.is_empty() {
+        return Err(format!(
+            "refusing to clean worktree '{}': unresolved merge conflicts exist in the index",
+            crate::git::display_path(worktree)
+        ));
+    }
+
+    let status_porcelain = git_bytes(
+        worktree,
+        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
+    )?;
+    // Capture index vs HEAD and working tree vs index independently so staged
+    // content is never lost when a file has different or cancelling edits.
+    let staged_diff = git_bytes(worktree, &["diff", "--cached", "--binary"])?;
+    let unstaged_diff = git_bytes(worktree, &["diff", "--binary"])?;
+    let untracked_raw = git_bytes(
+        worktree,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    )?;
+    let untracked_paths: Vec<GitName> = untracked_raw
+        .split(|byte| *byte == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(GitName::from_bytes)
+        .collect();
+
+    if staged_diff.is_empty() && unstaged_diff.is_empty() && untracked_paths.is_empty() {
+        return Err(format!(
+            "refusing to clean dirty worktree '{}': failed to capture uncommitted changes",
+            crate::git::display_path(worktree)
+        ));
+    }
+
+    // Read and validate every untracked entry BEFORE creating the bundle or
+    // writing anything, failing closed on special file types or read errors.
+    let mut captured_untracked = Vec::new();
+    let mut snapshot_untracked = Vec::new();
+    let mut untracked_names = Vec::new();
+    let mut file_seq: usize = 0;
+    for rel_name in &untracked_paths {
+        let path_string = match rel_name.rule_text() {
+            Ok(text) => text.to_string(),
+            Err(_) => rel_name.display().to_string(),
+        };
+        let path_bytes = rel_name.bytes().to_vec();
+        let path_bytes_base64 = base64::engine::general_purpose::STANDARD.encode(&path_bytes);
+        let rel_path = rel_name.os_path().map_err(|error| {
+            format!("cannot represent untracked path '{path_string}': {error}")
+        })?;
+        let full_path = worktree.join(&rel_path);
+        let meta = std::fs::symlink_metadata(&full_path).map_err(|error| {
+            format!(
+                "cannot inspect untracked entry '{}': {error}",
+                crate::git::display_path(&full_path)
+            )
+        })?;
+        untracked_names.push(path_string.clone());
+
+        match classify_entry(&full_path, &meta)? {
+            EntryKind::Symlink => {
+                let target = std::fs::read_link(&full_path).map_err(|error| {
+                    format!(
+                        "cannot read untracked symlink '{}': {error}",
+                        crate::git::display_path(&full_path)
+                    )
+                })?;
+                let target_bytes = os_str_bytes(target.as_os_str());
+                let target_name = GitName::from_bytes(&target_bytes);
+                let target_string = match target_name.rule_text() {
+                    Ok(text) => text.to_string(),
+                    Err(_) => target_name.display().to_string(),
+                };
+                let target_bytes_base64 =
+                    base64::engine::general_purpose::STANDARD.encode(&target_bytes);
+                let target_sha256 = sha256_hex(&target_bytes);
+                snapshot_untracked.push(UntrackedStateEntry::Symlink {
+                    path_bytes,
+                    target_bytes,
+                    target_sha256: target_sha256.clone(),
+                });
+                captured_untracked.push(CapturedUntracked::Symlink(UntrackedRecord::Symlink {
+                    path: path_string,
+                    path_bytes_base64,
+                    target: target_string,
+                    target_bytes_base64,
+                    target_sha256,
+                }));
+            }
+            EntryKind::RegularFile => {
+                let bytes = std::fs::read(&full_path).map_err(|error| {
+                    format!(
+                        "cannot read untracked file '{}': {error}",
+                        crate::git::display_path(&full_path)
+                    )
+                })?;
+                file_seq += 1;
+                let bundle_file = format!("untracked/{file_seq:06}.bin");
+                let mode = file_mode(&meta);
+                let unix_mode = exact_unix_mode(&meta);
+                let sha256 = sha256_hex(&bytes);
+                let byte_len = bytes.len();
+                snapshot_untracked.push(UntrackedStateEntry::File {
+                    path_bytes,
+                    mode,
+                    unix_mode,
+                    sha256: sha256.clone(),
+                    bytes: byte_len,
+                });
+                captured_untracked.push(CapturedUntracked::File(CapturedUntrackedFile {
+                    record: UntrackedRecord::File {
+                        path: path_string,
+                        path_bytes_base64,
+                        bundle_file: bundle_file.clone(),
+                        mode: mode.to_string(),
+                        unix_mode,
+                        sha256,
+                        bytes: byte_len,
+                    },
+                    bundle_file,
+                    bytes,
+                }));
+            }
+            EntryKind::Directory => {
+                return Err(format!(
+                    "refusing to clean worktree '{}': untracked entry '{}' is an unsupported directory or nested repository",
+                    crate::git::display_path(worktree),
+                    crate::git::display_path(&full_path)
+                ));
+            }
+            EntryKind::Unsupported(kind) => {
+                return Err(format!(
+                    "refusing to clean worktree '{}': untracked entry '{}' is an unsupported {kind}",
+                    crate::git::display_path(worktree),
+                    crate::git::display_path(&full_path)
+                ));
+            }
+        }
+    }
+
+    let snapshot = WorktreeStateSnapshot {
+        status_porcelain_sha256: sha256_hex(&status_porcelain),
+        staged_diff_sha256: (!staged_diff.is_empty()).then(|| sha256_hex(&staged_diff)),
+        unstaged_diff_sha256: (!unstaged_diff.is_empty()).then(|| sha256_hex(&unstaged_diff)),
+        untracked: snapshot_untracked,
+    };
+
+    Ok(CapturedWorktreePayload {
+        staged_diff,
+        unstaged_diff,
+        untracked_names,
+        captured_untracked,
+        snapshot,
+    })
+}
+
+fn verify_worktree_matches_snapshot(
+    worktree: &Path,
+    expected: &WorktreeStateSnapshot,
+) -> Result<(), String> {
+    scan_worktree_for_unsupported_entries(worktree)?;
+    let live = capture_worktree_payload(worktree)?;
+    if live.snapshot != *expected {
+        return Err(format!(
+            "refusing to clean worktree '{}': working tree changed after recovery bundle was captured; rerun `codeflow work release` to capture the new edits",
+            crate::git::display_path(worktree)
+        ));
+    }
+    Ok(())
+}
+
+fn verify_worktree_still_clean(worktree: &Path) -> Result<(), String> {
+    scan_worktree_for_unsupported_entries(worktree)?;
+    let unmerged = git_bytes(worktree, &["ls-files", "--unmerged", "-z"])?;
+    if !unmerged.is_empty() {
+        return Err(format!(
+            "refusing to detach worktree '{}': unresolved merge conflicts appeared after inspection",
+            crate::git::display_path(worktree)
+        ));
+    }
+    let status = git_bytes(
+        worktree,
+        &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
+    )?;
+    if !status.is_empty() {
+        return Err(format!(
+            "refusing to detach worktree '{}': uncommitted changes appeared after inspection",
+            crate::git::display_path(worktree)
+        ));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_lines)]
+fn capture_and_verify_recovery_bundle(
+    recovery_tree: &Tree,
+    task_id: &str,
+    branch: &str,
+    claim_commit: Oid,
+    work: &WorktreeWork,
+) -> Result<(RecoveryBundle, WorktreeStateSnapshot), String> {
+    let payload = capture_worktree_payload(&work.path)?;
+    let now = SystemTime::now();
+    let created = super::rfc3339_at(now);
+    let compact_ts = compact_utc_timestamp(now);
+    let bundle_rel = pick_noclobber_bundle_rel(recovery_tree, task_id, &compact_ts)?;
+
+    let mut artifacts = Vec::new();
+    let mut staged_record = None;
+    let mut staged_path_out = None;
+    if !payload.staged_diff.is_empty() {
+        let expected_sha = sha256_hex(&payload.staged_diff);
+        let rel = format!("{bundle_rel}/staged.patch");
+        let target = write_and_verify_contained_file(
+            recovery_tree,
+            &rel,
+            &payload.staged_diff,
+            &expected_sha,
+            true,
+        )?;
+        staged_record = Some(PatchRecord {
+            file: "staged.patch".to_string(),
+            sha256: expected_sha.clone(),
+            bytes: payload.staged_diff.len(),
+        });
+        artifacts.push(RecoveryArtifact {
+            kind: "staged_patch".to_string(),
+            path: target.clone(),
+            sha256: expected_sha,
+            bytes: payload.staged_diff.len(),
+        });
+        staged_path_out = Some(target);
+    }
+
+    let mut unstaged_record = None;
+    let mut unstaged_path_out = None;
+    if !payload.unstaged_diff.is_empty() {
+        let expected_sha = sha256_hex(&payload.unstaged_diff);
+        let rel = format!("{bundle_rel}/unstaged.patch");
+        let target = write_and_verify_contained_file(
+            recovery_tree,
+            &rel,
+            &payload.unstaged_diff,
+            &expected_sha,
+            true,
+        )?;
+        unstaged_record = Some(PatchRecord {
+            file: "unstaged.patch".to_string(),
+            sha256: expected_sha.clone(),
+            bytes: payload.unstaged_diff.len(),
+        });
+        artifacts.push(RecoveryArtifact {
+            kind: "unstaged_patch".to_string(),
+            path: target.clone(),
+            sha256: expected_sha,
+            bytes: payload.unstaged_diff.len(),
+        });
+        unstaged_path_out = Some(target);
+    }
+
+    let mut untracked_records = Vec::with_capacity(payload.captured_untracked.len());
+    for entry in payload.captured_untracked {
+        match entry {
+            CapturedUntracked::File(file) => {
+                let expected_sha = sha256_hex(&file.bytes);
+                let rel = format!("{bundle_rel}/{}", file.bundle_file);
+                let target = write_and_verify_contained_file(
+                    recovery_tree,
+                    &rel,
+                    &file.bytes,
+                    &expected_sha,
+                    false,
+                )?;
+                artifacts.push(RecoveryArtifact {
+                    kind: "untracked_file".to_string(),
+                    path: target,
+                    sha256: expected_sha,
+                    bytes: file.bytes.len(),
+                });
+                untracked_records.push(file.record);
+            }
+            CapturedUntracked::Symlink(record) => {
+                untracked_records.push(record);
+            }
+        }
+    }
+
+    let manifest = RecoveryManifest {
+        version: RECOVERY_MANIFEST_VERSION,
+        task_id: task_id.to_string(),
+        branch: branch.to_string(),
+        commit: claim_commit.to_string(),
+        worktree: crate::git::display_path(&work.path),
+        created,
+        status: work.uncommitted.clone(),
+        staged_patch: staged_record,
+        unstaged_patch: unstaged_record,
+        untracked: untracked_records,
+    };
+    let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)
+        .map_err(|error| format!("cannot serialize recovery manifest: {error}"))?;
+    manifest_bytes.push(b'\n');
+    let expected_manifest_sha = sha256_hex(&manifest_bytes);
+    let manifest_rel = format!("{bundle_rel}/manifest.json");
+    let manifest_path = write_and_verify_contained_file(
+        recovery_tree,
+        &manifest_rel,
+        &manifest_bytes,
+        &expected_manifest_sha,
+        true,
+    )?;
+
+    let bundle_dir = std::fs::canonicalize(recovery_tree.path().join(&bundle_rel)).map_err(
+        |error| {
+            format!(
+                "cannot canonicalize recovery bundle directory '{}': {error}",
+                crate::git::display_path(&recovery_tree.path().join(&bundle_rel))
+            )
+        },
+    )?;
+    if !bundle_dir.starts_with(recovery_tree.path()) || bundle_dir == recovery_tree.path() {
+        return Err(format!(
+            "recovery bundle directory '{}' escapes repository common directory '{}'",
+            crate::git::display_path(&bundle_dir),
+            crate::git::display_path(recovery_tree.path())
+        ));
+    }
+
+    // Re-read and parse manifest.json through the confined tree and re-verify
+    // every artifact digest referenced by it before allowing any cleanup.
+    let reread_limit = u64::try_from(manifest_bytes.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let reread_manifest_bytes = recovery_tree.read(&manifest_rel, reread_limit).map_err(|error| {
+        format!(
+            "failed to re-read recovery manifest '{}': {error}",
+            crate::git::display_path(&manifest_path)
+        )
+    })?;
+    let reread_manifest_sha = sha256_hex(&reread_manifest_bytes);
+    if reread_manifest_sha != expected_manifest_sha {
+        return Err(format!(
+            "recovery manifest '{}' digest mismatch ({reread_manifest_sha} != {expected_manifest_sha}); refusing cleanup",
+            crate::git::display_path(&manifest_path)
+        ));
+    }
+    let parsed_manifest: RecoveryManifest =
+        serde_json::from_slice(&reread_manifest_bytes).map_err(|error| {
+            format!(
+                "recovery manifest '{}' failed JSON verification: {error}",
+                crate::git::display_path(&manifest_path)
+            )
+        })?;
+    verify_manifest_artifacts_in_tree(recovery_tree, Some(&bundle_rel), &parsed_manifest)?;
+
+    Ok((
+        RecoveryBundle {
+            worktree: work.path.clone(),
+            dir: bundle_dir,
+            manifest_path,
+            manifest_sha256: reread_manifest_sha,
+            staged_patch: staged_path_out,
+            unstaged_patch: unstaged_path_out,
+            untracked_files: payload.untracked_names,
+            artifacts,
+        },
+        payload.snapshot,
+    ))
+}
+
+fn bundle_artifact_rel(bundle_rel: Option<&str>, file: &str) -> String {
+    match bundle_rel {
+        Some(prefix) => format!("{prefix}/{file}"),
+        None => file.to_string(),
+    }
+}
+
+fn verify_manifest_artifacts_in_tree(
+    recovery_tree: &Tree,
+    bundle_rel: Option<&str>,
+    manifest: &RecoveryManifest,
+) -> Result<(), String> {
+    if let Some(ref staged) = manifest.staged_patch {
+        let rel = bundle_artifact_rel(bundle_rel, &staged.file);
+        verify_contained_file(recovery_tree, &rel, &staged.sha256, staged.bytes, true)?;
+    }
+    if let Some(ref unstaged) = manifest.unstaged_patch {
+        let rel = bundle_artifact_rel(bundle_rel, &unstaged.file);
+        verify_contained_file(recovery_tree, &rel, &unstaged.sha256, unstaged.bytes, true)?;
+    }
+    for entry in &manifest.untracked {
+        if let UntrackedRecord::File {
+            bundle_file,
+            sha256,
+            bytes,
+            ..
+        } = entry
+        {
+            let rel = bundle_artifact_rel(bundle_rel, bundle_file);
+            verify_contained_file(recovery_tree, &rel, sha256, *bytes, false)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_and_verify_contained_file(
+    recovery_tree: &Tree,
+    relative: &str,
+    bytes: &[u8],
+    expected_sha: &str,
+    require_non_empty: bool,
+) -> Result<PathBuf, String> {
+    // Store every recovery artifact with restricted 0600 permissions on Unix
+    // before writing any bytes so copying private files into the recovery
+    // bundle never widens their permissions on disk.
+    #[cfg(unix)]
+    let permissions = {
+        use std::os::unix::fs::PermissionsExt as _;
+        Some(std::fs::Permissions::from_mode(0o600))
+    };
+    #[cfg(not(unix))]
+    let permissions: Option<std::fs::Permissions> = None;
+
+    recovery_tree
+        .create_new_keeping(relative, bytes, permissions.as_ref())
+        .map_err(|error| {
+            format!(
+                "cannot persist recovery artifact '{}': {error}",
+                crate::git::display_path(&recovery_tree.path().join(relative))
+            )
+        })?;
+
+    verify_contained_file(
+        recovery_tree,
+        relative,
+        expected_sha,
+        bytes.len(),
+        require_non_empty,
+    )?;
+
+    let full = recovery_tree.path().join(relative);
+    let canon = std::fs::canonicalize(&full).map_err(|error| {
+        format!(
+            "cannot canonicalize recovery artifact '{}': {error}",
+            crate::git::display_path(&full)
+        )
+    })?;
+    if !canon.starts_with(recovery_tree.path()) {
+        return Err(format!(
+            "recovery artifact '{}' escapes repository common directory '{}'",
+            crate::git::display_path(&canon),
+            crate::git::display_path(recovery_tree.path())
+        ));
+    }
+    Ok(canon)
+}
+
+fn verify_contained_file(
+    recovery_tree: &Tree,
+    relative: &str,
+    expected_sha: &str,
+    expected_bytes: usize,
+    require_non_empty: bool,
+) -> Result<(), String> {
+    let limit = u64::try_from(expected_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let persisted = recovery_tree.read(relative, limit).map_err(|error| {
+        format!(
+            "failed to verify recovery artifact '{}': {error}",
+            crate::git::display_path(&recovery_tree.path().join(relative))
+        )
+    })?;
+    if require_non_empty && persisted.is_empty() {
+        return Err(format!(
+            "recovery artifact '{}' was written empty; refusing cleanup",
+            crate::git::display_path(&recovery_tree.path().join(relative))
+        ));
+    }
+    if persisted.len() != expected_bytes {
+        return Err(format!(
+            "recovery artifact '{}' size mismatch ({} != {expected_bytes}); refusing cleanup",
+            crate::git::display_path(&recovery_tree.path().join(relative)),
+            persisted.len()
+        ));
+    }
+    let persisted_sha = sha256_hex(&persisted);
+    if persisted_sha != expected_sha {
+        return Err(format!(
+            "recovery artifact '{}' digest mismatch ({persisted_sha} != {expected_sha}); refusing cleanup",
+            crate::git::display_path(&recovery_tree.path().join(relative))
+        ));
+    }
+    Ok(())
+}
+
+enum PreparedUntrackedRestore {
+    File {
+        rel_path: PathBuf,
+        bytes: Vec<u8>,
+        permissions: Option<std::fs::Permissions>,
+    },
+    Symlink {
+        rel_path: PathBuf,
+        target: OsString,
+    },
+}
+
+fn restored_file_permissions(
+    mode: &str,
+    unix_mode: Option<u32>,
+) -> Result<Option<std::fs::Permissions>, String> {
+    if let Some(bits) = unix_mode {
+        if bits > 0o7777 {
+            return Err(format!(
+                "invalid unix_mode {bits:#o} in recovery manifest"
+            ));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let perm = unix_mode.unwrap_or(if mode == "100755" { 0o755 } else { 0o644 });
+        Ok(Some(std::fs::Permissions::from_mode(perm)))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (mode, unix_mode);
+        Ok(None)
+    }
+}
+
+/// Restore a verified recovery bundle into `worktree`, preserving staged
+/// index state, unstaged working-tree edits, untracked regular files (with
+/// exact Unix permission bits), and untracked symlinks.
+///
+/// Anchors both `bundle_dir` and `worktree` through descriptor-relative
+/// no-follow [`Tree`] handles, refuses any symlinked or existing destination
+/// conflict and checks patch applicability before mutating `worktree`.
+///
+/// # Errors
+///
+/// Refuses missing or corrupt manifests, SHA-256 mismatches, path-traversal or
+/// `.git` entries, symlinked or existing destination conflicts, patch
+/// applicability failures, or failed Git/filesystem writes.
+#[allow(clippy::too_many_lines)]
+pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(), String> {
+    let bundle_tree = Tree::open(bundle_dir).map_err(|error| {
+        format!(
+            "cannot open recovery bundle '{}': {error}",
+            crate::git::display_path(bundle_dir)
+        )
+    })?;
+    let manifest_meta = bundle_tree.metadata("manifest.json").map_err(|error| {
+        format!(
+            "cannot inspect recovery manifest '{}': {error}",
+            crate::git::display_path(&bundle_tree.path().join("manifest.json"))
+        )
+    })?;
+    let manifest_limit = manifest_meta.len().saturating_add(1);
+    let manifest_bytes = bundle_tree
+        .read("manifest.json", manifest_limit)
+        .map_err(|error| {
+            format!(
+                "cannot read recovery manifest '{}': {error}",
+                crate::git::display_path(&bundle_tree.path().join("manifest.json"))
+            )
+        })?;
+    let manifest: RecoveryManifest = serde_json::from_slice(&manifest_bytes).map_err(|error| {
+        format!(
+            "cannot parse recovery manifest '{}': {error}",
+            crate::git::display_path(&bundle_tree.path().join("manifest.json"))
+        )
+    })?;
+    if manifest.version != RECOVERY_MANIFEST_VERSION {
+        return Err(format!(
+            "unsupported recovery manifest version {}",
+            manifest.version
+        ));
+    }
+    verify_manifest_artifacts_in_tree(&bundle_tree, None, &manifest)?;
+
+    let worktree_tree = Tree::open(worktree).map_err(|error| {
+        format!(
+            "cannot open destination worktree '{}': {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+
+    // Pre-validate every untracked entry and verify no destination path or
+    // parent component is a symlink or already exists BEFORE mutating anything.
+    let mut seen_paths = BTreeSet::new();
+    let mut prepared_untracked = Vec::with_capacity(manifest.untracked.len());
+    for entry in &manifest.untracked {
+        match entry {
+            UntrackedRecord::File {
+                path_bytes_base64,
+                bundle_file,
+                mode,
+                unix_mode,
+                sha256,
+                bytes: expected_len,
+                ..
+            } => {
+                let rel_path = decode_safe_relative_path(path_bytes_base64)?;
+                record_unique_restore_path(&mut seen_paths, &rel_path)?;
+                worktree_tree.ensure_absent_path(&rel_path).map_err(|error| {
+                    format!(
+                        "refusing to restore '{}': {error}",
+                        crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                    )
+                })?;
+                let permissions = restored_file_permissions(mode, *unix_mode)?;
+                let limit = u64::try_from(*expected_len)
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(1);
+                let blob_bytes = bundle_tree.read(bundle_file, limit).map_err(|error| {
+                    format!(
+                        "cannot read recovery file '{}': {error}",
+                        crate::git::display_path(&bundle_tree.path().join(bundle_file))
+                    )
+                })?;
+                if blob_bytes.len() != *expected_len || sha256_hex(&blob_bytes) != *sha256 {
+                    return Err(format!(
+                        "recovery file '{}' failed integrity check",
+                        crate::git::display_path(&bundle_tree.path().join(bundle_file))
+                    ));
+                }
+                prepared_untracked.push(PreparedUntrackedRestore::File {
+                    rel_path,
+                    bytes: blob_bytes,
+                    permissions,
+                });
+            }
+            UntrackedRecord::Symlink {
+                path_bytes_base64,
+                target_bytes_base64,
+                target_sha256,
+                ..
+            } => {
+                let rel_path = decode_safe_relative_path(path_bytes_base64)?;
+                record_unique_restore_path(&mut seen_paths, &rel_path)?;
+                worktree_tree.ensure_absent_path(&rel_path).map_err(|error| {
+                    format!(
+                        "refusing to restore symlink '{}': {error}",
+                        crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                    )
+                })?;
+                let target_bytes = base64::engine::general_purpose::STANDARD
+                    .decode(target_bytes_base64)
+                    .map_err(|error| format!("invalid symlink target base64: {error}"))?;
+                if sha256_hex(&target_bytes) != *target_sha256 {
+                    return Err("recovery symlink target failed integrity check".to_string());
+                }
+                let target_os = os_string_from_bytes(&target_bytes)?;
+                prepared_untracked.push(PreparedUntrackedRestore::Symlink {
+                    rel_path,
+                    target: target_os,
+                });
+            }
+        }
+    }
+
+    let staged_patch_path = manifest
+        .staged_patch
+        .as_ref()
+        .map(|patch| bundle_tree.path().join(&patch.file));
+    let unstaged_patch_path = manifest
+        .unstaged_patch
+        .as_ref()
+        .map(|patch| bundle_tree.path().join(&patch.file));
+
+    // Pre-check patch applicability before mutating the worktree.
+    if let Some(ref staged_path) = staged_patch_path {
+        git_os(
+            worktree_tree.path(),
+            &[
+                OsStr::new("apply"),
+                OsStr::new("--check"),
+                OsStr::new("--index"),
+                staged_path.as_os_str(),
+            ],
+        )?;
+    } else if let Some(ref unstaged_path) = unstaged_patch_path {
+        git_os(
+            worktree_tree.path(),
+            &[
+                OsStr::new("apply"),
+                OsStr::new("--check"),
+                unstaged_path.as_os_str(),
+            ],
+        )?;
+    }
+
+    if let Some(ref staged_path) = staged_patch_path {
+        git_os(
+            worktree_tree.path(),
+            &[
+                OsStr::new("apply"),
+                OsStr::new("--index"),
+                staged_path.as_os_str(),
+            ],
+        )?;
+    }
+    if let Some(ref unstaged_path) = unstaged_patch_path {
+        if let Some(ref staged_path) = staged_patch_path {
+            if let Err(error) = git_os(
+                worktree_tree.path(),
+                &[
+                    OsStr::new("apply"),
+                    OsStr::new("--check"),
+                    unstaged_path.as_os_str(),
+                ],
+            ) {
+                let _ = git_os(
+                    worktree_tree.path(),
+                    &[
+                        OsStr::new("apply"),
+                        OsStr::new("--reverse"),
+                        OsStr::new("--index"),
+                        staged_path.as_os_str(),
+                    ],
+                );
+                return Err(error);
+            }
+        }
+        git_os(
+            worktree_tree.path(),
+            &[OsStr::new("apply"), unstaged_path.as_os_str()],
+        )?;
+    }
+
+    // Write every untracked entry strictly through the confined no-follow
+    // worktree handle so an existing or racing symlink can never escape.
+    for item in prepared_untracked {
+        match item {
+            PreparedUntrackedRestore::File {
+                rel_path,
+                bytes,
+                permissions,
+            } => {
+                worktree_tree
+                    .create_new_path_keeping(&rel_path, &bytes, permissions.as_ref())
+                    .map_err(|error| {
+                        format!(
+                            "cannot restore file '{}': {error}",
+                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                        )
+                    })?;
+            }
+            PreparedUntrackedRestore::Symlink { rel_path, target } => {
+                worktree_tree
+                    .create_symlink_new_path(&rel_path, &target)
+                    .map_err(|error| {
+                        format!(
+                            "cannot restore symlink '{}': {error}",
+                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                        )
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn record_unique_restore_path(seen: &mut BTreeSet<PathBuf>, rel_path: &Path) -> Result<(), String> {
+    if seen.contains(rel_path) {
+        return Err(format!(
+            "duplicate destination path '{}' in recovery manifest",
+            crate::git::display_path(rel_path)
+        ));
+    }
+    for existing in seen.iter() {
+        if rel_path.starts_with(existing) || existing.starts_with(rel_path) {
+            return Err(format!(
+                "conflicting destination paths '{}' and '{}' in recovery manifest",
+                crate::git::display_path(existing),
+                crate::git::display_path(rel_path)
+            ));
+        }
+    }
+    seen.insert(rel_path.to_path_buf());
+    Ok(())
+}
+
+fn decode_safe_relative_path(encoded: &str) -> Result<PathBuf, String> {
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|error| format!("invalid recovery path base64: {error}"))?;
+    let path = GitName::from_bytes(&raw)
+        .os_path()
+        .map_err(|error| format!("cannot decode recovery relative path: {error}"))?;
+    if path.as_os_str().is_empty() {
+        return Err("recovery entry has an empty relative path".to_string());
+    }
+    for comp in path.components() {
+        let Component::Normal(name) = comp else {
+            return Err(format!(
+                "refusing unsafe relative path '{}' in recovery manifest",
+                crate::git::display_path(&path)
+            ));
+        };
+        if os_str_bytes(name).eq_ignore_ascii_case(b".git") {
+            return Err(format!(
+                "refusing reserved '.git' path '{}' in recovery manifest",
+                crate::git::display_path(&path)
+            ));
+        }
+    }
+    Ok(path)
+}
+
+fn os_str_bytes(value: &OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        value.as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        value.as_encoded_bytes().to_vec()
+    }
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn os_string_from_bytes(bytes: &[u8]) -> Result<OsString, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        Ok(OsStr::from_bytes(bytes).to_os_string())
+    }
+    #[cfg(not(unix))]
+    {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|error| format!("non-UTF-8 symlink target on non-Unix host: {error}"))?;
+        Ok(OsString::from(text))
+    }
+}
+
+enum EntryKind {
+    Symlink,
+    RegularFile,
+    Directory,
+    Unsupported(&'static str),
+}
+
+#[allow(clippy::unnecessary_wraps)]
+fn classify_entry(path: &Path, meta: &std::fs::Metadata) -> Result<EntryKind, String> {
+    if meta.file_type().is_symlink() {
+        return Ok(EntryKind::Symlink);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        const S_IFMT: u32 = 0o170_000;
+        const S_IFREG: u32 = 0o100_000;
+        const S_IFDIR: u32 = 0o040_000;
+        const S_IFIFO: u32 = 0o010_000;
+        const S_IFSOCK: u32 = 0o140_000;
+        const S_IFBLK: u32 = 0o060_000;
+        const S_IFCHR: u32 = 0o020_000;
+        let _ = path;
+        Ok(match meta.mode() & S_IFMT {
+            S_IFREG => EntryKind::RegularFile,
+            S_IFDIR => EntryKind::Directory,
+            S_IFIFO => EntryKind::Unsupported("FIFO/named pipe"),
+            S_IFSOCK => EntryKind::Unsupported("Unix socket"),
+            S_IFBLK => EntryKind::Unsupported("block device"),
+            S_IFCHR => EntryKind::Unsupported("character device"),
+            _ => EntryKind::Unsupported("special file"),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        match absence::is_kind(path, true) {
+            Some(true) => Ok(EntryKind::Directory),
+            Some(false) => match absence::is_kind(path, false) {
+                Some(true) => Ok(EntryKind::RegularFile),
+                Some(false) => Ok(EntryKind::Unsupported("special file")),
+                None => Err(format!(
+                    "cannot classify filesystem entry '{}'",
+                    crate::git::display_path(path)
+                )),
+            },
+            None => Err(format!(
+                "cannot classify filesystem entry '{}'",
+                crate::git::display_path(path)
+            )),
+        }
+    }
+}
+
+fn file_mode(meta: &std::fs::Metadata) -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if meta.permissions().mode() & 0o111 != 0 {
+            return "100755";
+        }
+    }
+    let _ = meta;
+    "100644"
+}
+
+fn exact_unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        Some(meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let out = history::command()
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        let stderr = GitName::from_bytes(&out.stderr).display().to_string();
+        let message = stderr.strip_suffix('\n').unwrap_or(&stderr);
+        Err(crate::git::remote_query::display_urls(message))
+    }
+}
+
+fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
+    let out = history::command()
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let stderr = GitName::from_bytes(&out.stderr).display().to_string();
+        let message = stderr.strip_suffix('\n').unwrap_or(&stderr);
+        Err(crate::git::remote_query::display_urls(message))
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    git_bytes(dir, args).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_git(dir: &Path, args: &[&str]) -> String {
+        let out = crate::git::command()
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    fn write_file(dir: &Path, rel: &str, content: &str) {
+        let path = dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn task_record(id: &str, status: &str) -> String {
+        format!(
+            "---\nid: {id}\nepic_id: null\nstandalone_reason: bounded work\nintegration_target: main\ntitle: sample {id}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-12-02\n---\n\n## Description\nSample.\n"
+        )
+    }
+
+    fn repo_fixture(status: &str) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run_git(root, &["init", "-q", "-b", "main"]);
+        run_git(root, &["config", "user.name", "t"]);
+        run_git(root, &["config", "user.email", "t@example.test"]);
+        write_file(
+            root,
+            "project-management/tasks/TSK-001.md",
+            &task_record("TSK-001", status),
+        );
+        write_file(root, "src/lib.rs", "pub fn v() -> u32 { 1 }\n");
+        run_git(root, &["add", "."]);
+        run_git(root, &["commit", "-qm", "docs: initial fixture"]);
+        dir
+    }
+
+    fn record_claim_base(root: &Path, task: &str, branch: &str, revision: &str) {
+        let base = claim_base::Base {
+            source: "refs/heads/main".to_string(),
+            revision: revision.to_string(),
+            pins: Vec::new(),
+        };
+        claim_base::record(root, task, branch, "main", &base).unwrap();
+    }
+
+    #[test]
+    fn unit_release_clean_cancelled_and_abandoned_claims() {
+        for status in ["cancelled", "abandoned", "todo"] {
+            let dir = repo_fixture(status);
+            let root = dir.path();
+            let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+            run_git(root, &["branch", "task/TSK-001-sample"]);
+            record_claim_base(root, "TSK-001", "task/TSK-001-sample", &base_sha);
+
+            let outcome = release(root, "TSK-001", false).unwrap();
+            assert_eq!(outcome.branch, "task/TSK-001-sample");
+            assert!(outcome.local_deleted);
+            assert!(outcome.claim_ref_deleted);
+            assert!(outcome.recovery_bundles.is_empty());
+            assert!(run_git(root, &["branch", "--list", "task/TSK-001-sample"]).is_empty());
+        }
+    }
+
+    #[test]
+    fn unit_release_refuses_unmerged_commits_with_count_and_sha() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["switch", "-qc", "task/TSK-001-sample"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-sample", &base_sha);
+        write_file(root, "src/extra.rs", "pub fn extra() {}\n");
+        run_git(root, &["add", "."]);
+        run_git(root, &["commit", "-qm", "feat: extra commit"]);
+        let sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["switch", "-q", "main"]);
+
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains("1 unmerged commit"), "{error}");
+        assert!(error.contains(&sha), "{error}");
+        assert_eq!(run_git(root, &["rev-parse", "task/TSK-001-sample"]), sha);
+    }
+
+    #[test]
+    fn unit_release_saves_and_restores_recovery_bundle_for_dirty_linked_worktree() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-sample"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-sample", &base_sha);
+
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-sample",
+            ],
+        );
+        // Different staged vs unstaged versions on src/lib.rs, plus untracked
+        // file with spaces/quotes, binary executable, and symlink.
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        run_git(&wt, &["add", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 99 }\n");
+        write_file(&wt, "notes/my \"quoted\" draft.txt", "unsaved draft\n");
+        let bin_path = wt.join("bin/raw.bin");
+        std::fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
+        let bin_bytes: Vec<u8> = vec![0x00, 0x80, 0xff, 0xfe, 0x42];
+        std::fs::write(&bin_path, &bin_bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::os::unix::fs::symlink("../src/lib.rs", wt.join("lib_link")).unwrap();
+        }
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        assert_eq!(outcome.recovery_bundles.len(), 1);
+        let bundle = &outcome.recovery_bundles[0];
+        assert!(bundle.manifest_path.is_file());
+        assert!(!bundle.dir.starts_with(&wt));
+        let manifest_bytes = std::fs::read(&bundle.manifest_path).unwrap();
+        assert_eq!(sha256_hex(&manifest_bytes), bundle.manifest_sha256);
+        assert!(run_git(&wt, &["status", "--porcelain"]).is_empty());
+        assert!(run_git(root, &["branch", "--list", "task/TSK-001-sample"]).is_empty());
+
+        // Full lossless round-trip restoration via restore_recovery_bundle.
+        restore_recovery_bundle(&bundle.dir, &wt).unwrap();
+        assert_eq!(run_git(&wt, &["show", ":src/lib.rs"]), "pub fn v() -> u32 { 2 }");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 99 }\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/my \"quoted\" draft.txt")).unwrap(),
+            "unsaved draft\n"
+        );
+        assert_eq!(std::fs::read(wt.join("bin/raw.bin")).unwrap(), bin_bytes);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::symlink_metadata(wt.join("bin/raw.bin"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_ne!(mode & 0o111, 0, "executable bit must round-trip");
+            assert_eq!(
+                std::fs::read_link(wt.join("lib_link")).unwrap(),
+                PathBuf::from("../src/lib.rs")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unit_release_f1_refuses_special_fifo_before_cleanup() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-fifo"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-fifo", &base_sha);
+
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked-fifo");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-fifo",
+            ],
+        );
+        let fifo_path = wt.join("pipe.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mkfifo failed");
+
+        let err = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(
+            err.contains("FIFO") || err.contains("unsupported"),
+            "expected unsupported special file refusal, got: {err}"
+        );
+        assert!(std::fs::symlink_metadata(&fifo_path).is_ok());
+        assert_eq!(
+            run_git(root, &["rev-parse", "refs/heads/task/TSK-001-fifo"]),
+            base_sha
+        );
+    }
+
+    #[test]
+    fn unit_release_refuses_complete_and_protected_floor() {
+        let dir = repo_fixture("complete");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-done"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-done", &base_sha);
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains("complete"), "{error}");
+        assert_eq!(
+            run_git(root, &["branch", "--list", "task/TSK-001-done"]),
+            "task/TSK-001-done"
+        );
+
+        let protected_err = release(root, "main", false).unwrap_err().to_string();
+        assert!(protected_err.contains("protected"), "{protected_err}");
+        let integ_err = release(root, "integration/EPC-001-line", false)
+            .unwrap_err()
+            .to_string();
+        assert!(integ_err.contains("protected"), "{integ_err}");
+    }
+
+    #[test]
+    fn unit_release_f2_refuses_symbolic_claim_ref_without_touching_main() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let main_sha = run_git(root, &["rev-parse", "refs/heads/main"]);
+        run_git(
+            root,
+            &[
+                "symbolic-ref",
+                "refs/heads/task/TSK-001-sym",
+                "refs/heads/main",
+            ],
+        );
+        record_claim_base(root, "TSK-001", "task/TSK-001-sym", &main_sha);
+
+        let err = release(root, "TSK-001", false).unwrap_err();
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("symbolic"),
+            "expected symbolic ref refusal, got: {err_text}"
+        );
+        assert_eq!(
+            run_git(root, &["rev-parse", "refs/heads/main"]),
+            main_sha,
+            "refs/heads/main must remain untouched"
+        );
+
+        // Also refuse symbolic remote-tracking ref refs/remotes/origin/task/...
+        let dir2 = repo_fixture("cancelled");
+        let root2 = dir2.path();
+        let main_sha2 = run_git(root2, &["rev-parse", "refs/heads/main"]);
+        run_git(
+            root2,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/task/TSK-001-rsym",
+                "refs/heads/main",
+            ],
+        );
+        let err2 = release(root2, "TSK-001", false).unwrap_err().to_string();
+        assert!(
+            err2.contains("symbolic"),
+            "expected symbolic remote-tracking ref refusal, got: {err2}"
+        );
+        assert_eq!(run_git(root2, &["rev-parse", "refs/heads/main"]), main_sha2);
+    }
+
+    #[test]
+    fn unit_release_f3_refuses_root_invoking_and_symlinked_recovery() {
+        // (a) Claim branch checked out in primary/root checkout must be refused.
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["switch", "-qc", "task/TSK-001-root"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-root", &base_sha);
+        let err = release(root, "TSK-001", false).unwrap_err();
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("root") || err_text.contains("primary") || err_text.contains("invoking"),
+            "expected root/invoking checkout refusal, got: {err_text}"
+        );
+        assert_eq!(
+            run_git(root, &["branch", "--show-current"]),
+            "task/TSK-001-root"
+        );
+
+        // (b) Invoked from inside a linked worktree on the claim branch must be refused.
+        run_git(root, &["switch", "-q", "main"]);
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked-invoking");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-root",
+            ],
+        );
+        let err = release(&wt, "TSK-001", false).unwrap_err();
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("invoking") || err_text.contains("current checkout"),
+            "expected invoking checkout refusal, got: {err_text}"
+        );
+        assert_eq!(
+            run_git(&wt, &["branch", "--show-current"]),
+            "task/TSK-001-root"
+        );
+
+        // (c) Symlinked <commondir>/codeflow/recovery must be refused with zero writes outside commondir.
+        #[cfg(unix)]
+        {
+            write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 77 }\n");
+            let outside = tempfile::tempdir().unwrap();
+            let codeflow_dir = root.join(".git").join("codeflow");
+            std::fs::create_dir_all(&codeflow_dir).unwrap();
+            let recovery_link = codeflow_dir.join("recovery");
+            std::os::unix::fs::symlink(outside.path(), &recovery_link).unwrap();
+
+            let err = release(root, "TSK-001", false).unwrap_err();
+            let err_text = err.to_string();
+            assert!(
+                err_text.contains("symlink"),
+                "expected symlink refusal, got: {err_text}"
+            );
+            let outside_entries: Vec<_> = std::fs::read_dir(outside.path())
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(
+                outside_entries.is_empty(),
+                "must write zero files outside commondir, found: {outside_entries:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_release_f5_refuses_fast_forward_past_base_and_bare_branch() {
+        // (a) Fast-forward landing past recorded claim base must be refused even on main first-parent line.
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["switch", "-qc", "task/TSK-001-ff"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-ff", &base_sha);
+        write_file(root, "src/landed.rs", "pub fn landed() {}\n");
+        run_git(root, &["add", "."]);
+        run_git(root, &["commit", "-qm", "feat: fast-forward work"]);
+        let landed_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["switch", "-q", "main"]);
+        run_git(root, &["merge", "--ff-only", "-q", "task/TSK-001-ff"]);
+
+        let err = release(root, "TSK-001", false).unwrap_err();
+        let err_text = err.to_string();
+        assert!(
+            err_text.contains("landed") || err_text.contains("claim base"),
+            "expected fast-forward landing refusal, got: {err_text}"
+        );
+        assert_eq!(run_git(root, &["rev-parse", "task/TSK-001-ff"]), landed_sha);
+
+        // (b) Bare task/TSK-001-* branch without refs/codeflow/claims/ metadata must be refused.
+        let dir2 = repo_fixture("cancelled");
+        let root2 = dir2.path();
+        run_git(root2, &["branch", "task/TSK-001-bare"]);
+        let err2 = release(root2, "TSK-001", false).unwrap_err();
+        let err2_text = err2.to_string();
+        assert!(
+            err2_text.contains("claim base") || err2_text.contains("provenance"),
+            "expected missing claim provenance refusal, got: {err2_text}"
+        );
+        assert_eq!(
+            run_git(root2, &["branch", "--list", "task/TSK-001-bare"]),
+            "task/TSK-001-bare"
+        );
+    }
+
+    #[test]
+    fn unit_release_r3_item1_preserves_exact_unix_mode_and_ignored_files_on_detach() {
+        // (a) Private 0600 untracked file stays restricted in bundle and restores as 0600.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+
+            let dir = repo_fixture("cancelled");
+            let root = dir.path();
+            let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+            run_git(root, &["branch", "task/TSK-001-mode"]);
+            record_claim_base(root, "TSK-001", "task/TSK-001-mode", &base_sha);
+
+            let wt_holder = tempfile::tempdir().unwrap();
+            let wt = wt_holder.path().join("linked-mode");
+            run_git(
+                root,
+                &[
+                    "worktree",
+                    "add",
+                    "-q",
+                    wt.to_str().unwrap(),
+                    "task/TSK-001-mode",
+                ],
+            );
+            let secret_path = wt.join("secrets/token.key");
+            std::fs::create_dir_all(secret_path.parent().unwrap()).unwrap();
+            std::fs::write(&secret_path, "top-secret-token\n").unwrap();
+            std::fs::set_permissions(&secret_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+            let outcome = release(root, "TSK-001", false).unwrap();
+            assert_eq!(outcome.recovery_bundles.len(), 1);
+            let bundle = &outcome.recovery_bundles[0];
+            let stored_blob = bundle
+                .artifacts
+                .iter()
+                .find(|art| art.kind == "untracked_file")
+                .expect("stored untracked artifact");
+            let stored_mode = std::fs::symlink_metadata(&stored_blob.path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                stored_mode & 0o077,
+                0,
+                "stored recovery blob must not widen permissions: {stored_mode:o}"
+            );
+
+            restore_recovery_bundle(&bundle.dir, &wt).unwrap();
+            let restored_mode = std::fs::symlink_metadata(&secret_path)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777;
+            assert_eq!(
+                restored_mode, 0o600,
+                "restored private file must keep exact 0600 permissions, got {restored_mode:o}"
+            );
+        }
+
+        // (b) Detachment preserves ignored files even when target.tip now tracks that path.
+        let dir2 = repo_fixture("cancelled");
+        let root2 = dir2.path();
+        write_file(root2, ".gitignore", "local.env\n");
+        run_git(root2, &["add", ".gitignore"]);
+        run_git(root2, &["commit", "-qm", "chore: ignore local.env"]);
+        let base_sha2 = run_git(root2, &["rev-parse", "HEAD"]);
+        run_git(root2, &["branch", "task/TSK-001-ignore"]);
+        record_claim_base(root2, "TSK-001", "task/TSK-001-ignore", &base_sha2);
+
+        let wt_holder2 = tempfile::tempdir().unwrap();
+        let wt2 = wt_holder2.path().join("linked-ignore");
+        run_git(
+            root2,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt2.to_str().unwrap(),
+                "task/TSK-001-ignore",
+            ],
+        );
+        write_file(&wt2, "local.env", "LOCAL_ONLY_VALUE=keep\n");
+
+        // Advance main (target.tip) to track local.env with different content.
+        write_file(root2, "local.env", "TRACKED_ON_MAIN=overwrite\n");
+        run_git(root2, &["add", "-f", "local.env"]);
+        run_git(root2, &["commit", "-qm", "chore: track local.env on main"]);
+
+        let outcome2 = release(root2, "TSK-001", false).unwrap();
+        assert_eq!(outcome2.detached_worktrees.len(), 1);
+        assert!(run_git(&wt2, &["branch", "--show-current"]).is_empty());
+        assert!(run_git(&wt2, &["status", "--porcelain"]).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(wt2.join("local.env")).unwrap(),
+            "LOCAL_ONLY_VALUE=keep\n",
+            "detachment must never overwrite uncaptured ignored files"
+        );
+    }
+
+    #[test]
+    fn unit_release_r3_item2_remote_refuses_primary_and_invoking_before_fetch() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let origin = tempfile::tempdir().unwrap();
+        run_git(origin.path(), &["init", "--bare", "-q", "-b", "main"]);
+        run_git(
+            root,
+            &["remote", "add", "origin", origin.path().to_str().unwrap()],
+        );
+        run_git(root, &["push", "-q", "-u", "origin", "main"]);
+
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        let branch = "task/TSK-001-nofetch";
+        run_git(root, &["branch", branch]);
+        record_claim_base(root, "TSK-001", branch, &base_sha);
+        run_git(root, &["push", "-q", "origin", branch]);
+
+        // Push a remote-only commit from a peer clone so root lacks the object.
+        let peer = tempfile::tempdir().unwrap();
+        run_git(peer.path(), &["init", "-q", "-b", "main"]);
+        run_git(peer.path(), &["config", "user.name", "t"]);
+        run_git(peer.path(), &["config", "user.email", "t@example.test"]);
+        run_git(
+            peer.path(),
+            &["remote", "add", "origin", origin.path().to_str().unwrap()],
+        );
+        run_git(peer.path(), &["fetch", "-q", "origin", branch]);
+        run_git(peer.path(), &["checkout", "-q", "-B", branch, "FETCH_HEAD"]);
+        write_file(peer.path(), "remote_only.txt", "only on origin\n");
+        run_git(peer.path(), &["add", "."]);
+        run_git(peer.path(), &["commit", "-qm", "feat: remote only"]);
+        let remote_sha = run_git(peer.path(), &["rev-parse", "HEAD"]);
+        run_git(peer.path(), &["push", "-q", "origin", branch]);
+        let remote_oid = Oid::from_str(&remote_sha).unwrap();
+
+        // Confirm local ODB does not have remote_oid initially.
+        assert!(Repository::open(root).unwrap().find_commit(remote_oid).is_err());
+
+        // (a) Primary/root checkout on claim branch must refuse BEFORE fetching.
+        run_git(root, &["switch", "-q", branch]);
+        let err_primary = release(root, "TSK-001", true).unwrap_err().to_string();
+        assert!(
+            err_primary.contains("primary") || err_primary.contains("root"),
+            "expected primary checkout refusal, got: {err_primary}"
+        );
+        assert!(
+            Repository::open(root).unwrap().find_commit(remote_oid).is_err(),
+            "must fetch zero objects from origin when primary checkout refuses"
+        );
+
+        // (b) Invoking linked worktree on claim branch must refuse BEFORE fetching.
+        run_git(root, &["switch", "-q", "main"]);
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked-nofetch");
+        run_git(root, &["worktree", "add", "-q", wt.to_str().unwrap(), branch]);
+        let err_invoking = release(&wt, "TSK-001", true).unwrap_err().to_string();
+        assert!(
+            err_invoking.contains("invoking"),
+            "expected invoking checkout refusal, got: {err_invoking}"
+        );
+        assert!(
+            Repository::open(root).unwrap().find_commit(remote_oid).is_err(),
+            "must fetch zero objects from origin when invoking checkout refuses"
+        );
+    }
+
+    #[test]
+    fn unit_release_r3_item4_restore_refuses_symlink_escape_and_existing_conflict() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-restore-safe"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-restore-safe", &base_sha);
+
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked-restore-safe");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-restore-safe",
+            ],
+        );
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        run_git(&wt, &["add", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 3 }\n");
+        write_file(&wt, "notes/private.txt", "restored payload\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        let bundle = &outcome.recovery_bundles[0];
+
+        // (a) Symlinked parent directory pointing outside worktree must be refused
+        // BEFORE applying patches and with zero writes outside the worktree.
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::os::unix::fs::symlink(outside.path(), wt.join("notes")).unwrap();
+
+            let err = restore_recovery_bundle(&bundle.dir, &wt).unwrap_err();
+            assert!(
+                err.contains("symlink") || err.contains("symbolic link"),
+                "expected symlink refusal, got: {err}"
+            );
+            assert!(
+                std::fs::read_dir(outside.path()).unwrap().next().is_none(),
+                "must write zero files outside worktree through symlinked parent"
+            );
+            assert_eq!(
+                std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+                "pub fn v() -> u32 { 1 }\n",
+                "must not apply patches when untracked destination conflicts with symlink"
+            );
+            assert_eq!(
+                run_git(&wt, &["show", ":src/lib.rs"]),
+                "pub fn v() -> u32 { 1 }",
+                "staged patch must not be applied on pre-conflict refusal"
+            );
+            std::fs::remove_file(wt.join("notes")).unwrap();
+        }
+
+        // (b) Existing destination untracked path must be refused BEFORE applying patches.
+        write_file(&wt, "notes/private.txt", "preexisting content\n");
+        let err_exists = restore_recovery_bundle(&bundle.dir, &wt).unwrap_err();
+        assert!(
+            err_exists.contains("exists") || err_exists.contains("conflict"),
+            "expected existing-file conflict refusal, got: {err_exists}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/private.txt")).unwrap(),
+            "preexisting content\n",
+            "existing destination file must remain untouched"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 1 }\n",
+            "must not apply patches when destination untracked file already exists"
+        );
+        assert_eq!(
+            run_git(&wt, &["show", ":src/lib.rs"]),
+            "pub fn v() -> u32 { 1 }",
+            "staged patch must not be applied when destination file already exists"
+        );
+    }
+
+    #[test]
+    fn unit_release_r3_item3_preclean_snapshot_verifier_catches_mutations() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-snap"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-snap", &base_sha);
+
+        let wt_holder = tempfile::tempdir().unwrap();
+        let wt = wt_holder.path().join("linked-snap");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-snap",
+            ],
+        );
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        write_file(&wt, "notes/draft.txt", "v1\n");
+
+        let baseline = capture_worktree_payload(&wt).unwrap().snapshot;
+        verify_worktree_matches_snapshot(&wt, &baseline).unwrap();
+
+        // 1. Adding a new untracked file must be caught.
+        write_file(&wt, "notes/late.txt", "new\n");
+        assert!(verify_worktree_matches_snapshot(&wt, &baseline).is_err());
+        std::fs::remove_file(wt.join("notes/late.txt")).unwrap();
+        verify_worktree_matches_snapshot(&wt, &baseline).unwrap();
+
+        // 2. Modifying an existing untracked file must be caught.
+        write_file(&wt, "notes/draft.txt", "v2\n");
+        assert!(verify_worktree_matches_snapshot(&wt, &baseline).is_err());
+        write_file(&wt, "notes/draft.txt", "v1\n");
+        verify_worktree_matches_snapshot(&wt, &baseline).unwrap();
+
+        // 3. Staging a previously unstaged edit must be caught.
+        run_git(&wt, &["add", "src/lib.rs"]);
+        assert!(verify_worktree_matches_snapshot(&wt, &baseline).is_err());
+        run_git(&wt, &["reset", "-q", "HEAD", "--", "src/lib.rs"]);
+        verify_worktree_matches_snapshot(&wt, &baseline).unwrap();
+
+        // 4. Changing permissions on an untracked file must be caught.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let orig = std::fs::symlink_metadata(wt.join("notes/draft.txt"))
+                .unwrap()
+                .permissions();
+            std::fs::set_permissions(
+                wt.join("notes/draft.txt"),
+                std::fs::Permissions::from_mode(0o600),
+            )
+            .unwrap();
+            assert!(verify_worktree_matches_snapshot(&wt, &baseline).is_err());
+            std::fs::set_permissions(wt.join("notes/draft.txt"), orig).unwrap();
+            verify_worktree_matches_snapshot(&wt, &baseline).unwrap();
+        }
+    }
+}

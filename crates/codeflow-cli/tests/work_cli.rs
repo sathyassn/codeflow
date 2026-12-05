@@ -1,6 +1,8 @@
 //! Real CLI coverage of reviewed stacks and standalone claims.
 #[path = "work_cli/live_base.rs"]
 mod live_base;
+#[path = "work_cli/release.rs"]
+mod release;
 use std::path::Path;
 use std::process::{Command, Output};
 

@@ -62,6 +62,19 @@ fn checked(relative: &str) -> io::Result<&Path> {
     Ok(path)
 }
 
+fn checked_path(relative: &Path) -> io::Result<(&Path, &OsStr)> {
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+    {
+        return Err(invalid());
+    }
+    let parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    let leaf = relative.file_name().ok_or_else(invalid)?;
+    Ok((parent, leaf))
+}
+
 /// `path` relative to `root` as the `/`-separated form [`Tree`] takes.
 ///
 /// # Errors
@@ -180,6 +193,23 @@ impl Tree {
         operation: impl FnOnce() -> io::Result<T>,
     ) -> io::Result<T> {
         operation().map_err(|error| match linked_component(&self.path, relative) {
+            Some(link) => io::Error::new(
+                error.kind(),
+                format!(
+                    "{link} is a symbolic link or junction; CodeFlow never reads or writes \
+                     files through one"
+                ),
+            ),
+            None => error,
+        })
+    }
+
+    fn explained_path<T>(
+        &self,
+        relative: &Path,
+        operation: impl FnOnce() -> io::Result<T>,
+    ) -> io::Result<T> {
+        operation().map_err(|error| match linked_component_path(&self.path, relative) {
             Some(link) => io::Error::new(
                 error.kind(),
                 format!(
@@ -391,6 +421,108 @@ impl Tree {
                 let _ = platform::remove(&parent, &name, false);
             }
             result
+        })
+    }
+
+    /// Verify without following symlinks that no ancestor of `relative` is a
+    /// link or non-directory and that the leaf itself does not exist.
+    ///
+    /// # Errors
+    ///
+    /// When an ancestor is a link or non-directory, the leaf already exists,
+    /// the path is not strictly relative normal components, or I/O fails.
+    pub(crate) fn ensure_absent_path(&self, relative: &Path) -> io::Result<()> {
+        self.explained_path(relative, || {
+            let (parent, leaf) = checked_path(relative)?;
+            let mut directory = self.anchor.directory(Path::new(""))?;
+            let mut current = self.path.clone();
+            for component in parent.components() {
+                let Component::Normal(name) = component else {
+                    return Err(invalid());
+                };
+                current.push(name);
+                match crate::absence::symlink_metadata_optional(&current)? {
+                    None => return Ok(()),
+                    Some(meta) if is_link(&meta) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "destination ancestor is a symbolic link",
+                        ));
+                    }
+                    Some(_) => directory.enter(name)?,
+                }
+            }
+            current.push(leaf);
+            match crate::absence::symlink_metadata_optional(&current)? {
+                None => Ok(()),
+                Some(meta) if is_link(&meta) => Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "destination path is a symbolic link",
+                )),
+                Some(_) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "destination path already exists",
+                )),
+            }
+        })
+    }
+
+    /// Like [`Tree::create_new_keeping`], accepting a relative [`Path`] whose
+    /// components may carry platform `OsStr` bytes.
+    ///
+    /// # Errors
+    ///
+    /// When a component is a link, the leaf exists, the path is not strictly
+    /// relative normal components, or I/O fails.
+    pub(crate) fn create_new_path_keeping(
+        &self,
+        relative: &Path,
+        bytes: &[u8],
+        permissions: Option<&std::fs::Permissions>,
+    ) -> io::Result<()> {
+        self.explained_path(relative, || {
+            let (parent, leaf) = checked_path(relative)?;
+            let directory = self.walk(parent, true)?;
+            let mut file = platform::create_file(&directory, leaf, true)?;
+            #[cfg(unix)]
+            let kept = permissions.map_or(Ok(()), |permissions| {
+                file.set_permissions(permissions.clone())
+            });
+            #[cfg(not(unix))]
+            let kept = {
+                let _ = permissions;
+                Ok(())
+            };
+            let written = kept
+                .and_then(|()| file.write_all(bytes))
+                .and_then(|()| file.sync_all());
+            drop(file);
+            let result = written.and_then(|()| platform::sync(&directory));
+            if result.is_err() {
+                let _ = platform::remove(&directory, leaf, false);
+            }
+            result
+        })
+    }
+
+    /// Create a new symbolic link at `relative` pointing to `target`, creating
+    /// missing parent folders through no-follow steps and refusing any existing
+    /// leaf or symlinked ancestor.
+    ///
+    /// # Errors
+    ///
+    /// When a component is a link, the leaf already exists, symlink creation
+    /// is unsupported on the host platform, or I/O fails.
+    pub(crate) fn create_symlink_new_path(
+        &self,
+        relative: &Path,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        self.explained_path(relative, || {
+            let (parent, leaf) = checked_path(relative)?;
+            let directory = self.walk(parent, true)?;
+            platform::create_symlink(&directory, leaf, target)?;
+            platform::sync(&directory)
         })
     }
 
@@ -628,6 +760,23 @@ pub(crate) fn linked_component(root: &Path, relative: &str) -> Option<String> {
     None
 }
 
+fn linked_component_path(root: &Path, relative: &Path) -> Option<String> {
+    let mut path = root.to_path_buf();
+    let mut shown = Vec::new();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        path.push(part);
+        shown.push(crate::git::display_path(Path::new(part)));
+        let metadata = std::fs::symlink_metadata(&path).ok()?;
+        if is_link(&metadata) {
+            return Some(shown.join("/"));
+        }
+    }
+    None
+}
+
 /// Whether `path` itself, read without following, is a link: on Unix a
 /// symbolic link, on Windows any reparse point, a junction included, which
 /// is what [`Tree`] refuses. A name proven absent is no link.
@@ -835,6 +984,19 @@ mod platform {
         let name = name(leaf)?;
         // SAFETY: valid held parent and basename.
         result(unsafe { libc::mkdirat(parent.file.as_raw_fd(), name.as_ptr(), 0o777) })
+    }
+
+    pub(super) fn create_symlink(
+        parent: &ConfinedDirectory,
+        leaf: &OsStr,
+        target: &OsStr,
+    ) -> io::Result<()> {
+        let name = name(leaf)?;
+        let target = std::ffi::CString::new(target.as_bytes()).map_err(|_| invalid())?;
+        // SAFETY: live held directory descriptor and NUL-terminated leaf/target strings.
+        result(unsafe {
+            libc::symlinkat(target.as_ptr(), parent.file.as_raw_fd(), name.as_ptr())
+        })
     }
 
     pub(super) fn rename(
@@ -1071,6 +1233,17 @@ mod platform {
             Some(true),
         )?;
         Ok(())
+    }
+
+    pub(super) fn create_symlink(
+        _parent: &ConfinedDirectory,
+        _leaf: &OsStr,
+        _target: &OsStr,
+    ) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "restoring symlinks is only supported on Unix platforms",
+        ))
     }
 
     pub(super) fn rename(
