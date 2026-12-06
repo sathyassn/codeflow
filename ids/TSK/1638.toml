@@ -1,0 +1,11 @@
+id = "TSK-1638"
+uid = "60b12384-15dc-45ed-b5d4-5aa52424da9f"
+kind = "TSK"
+title = "Every project CodeFlow sets up follows the real-work-first rule"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:04:15Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
