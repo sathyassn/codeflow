@@ -1,0 +1,11 @@
+id = "TSK-1642"
+uid = "f86ae1b7-5d74-4875-975e-36bb922643c5"
+kind = "TSK"
+title = "The EPC-022 line passes its four base checks"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:05:39Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
