@@ -1,0 +1,11 @@
+id = "TSK-1639"
+uid = "85aed1c1-f45b-454d-abed-e1914eced507"
+kind = "TSK"
+title = "main's Windows clippy passes with no Windows-only dead code"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:04:38Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
