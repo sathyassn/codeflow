@@ -1,0 +1,11 @@
+id = "TSK-1646"
+uid = "f4a7c5a1-4ed0-4c7c-9abb-6567c9e5bf73"
+kind = "TSK"
+title = "An agent seat files a task with a pending id when the registry push cannot authenticate"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:07:04Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
