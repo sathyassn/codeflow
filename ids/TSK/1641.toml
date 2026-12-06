@@ -1,0 +1,11 @@
+id = "TSK-1641"
+uid = "0d109223-d35a-4c0d-85a5-9176555200a0"
+kind = "TSK"
+title = "Guard rules read text inside quoted bodies and heredocs as commands"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:05:19Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
