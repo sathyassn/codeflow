@@ -1,0 +1,11 @@
+id = "TSK-1640"
+uid = "4ec8e0a1-1b13-4a1d-b118-28dde34712e1"
+kind = "TSK"
+title = "work next lists no task from a retired line"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:04:58Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
