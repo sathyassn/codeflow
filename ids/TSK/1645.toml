@@ -1,0 +1,11 @@
+id = "TSK-1645"
+uid = "c1056a69-eaa2-45ab-8f38-26a720b9ec53"
+kind = "TSK"
+title = "Merging main brings in main's own enforcement files without a person step"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:06:41Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
