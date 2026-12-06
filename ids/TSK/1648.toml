@@ -1,0 +1,11 @@
+id = "TSK-1648"
+uid = "923ed87b-3fe6-4a1c-ad3a-5230e8f1f72a"
+kind = "TSK"
+title = "The git guard refuses removing an unregistered worktrees entry that holds enforcement files"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:07:44Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
