@@ -1,0 +1,11 @@
+id = "TSK-1643"
+uid = "41a9b516-5fc2-47df-9227-ea12b6fa3fdb"
+kind = "TSK"
+title = "The guard verifies a prefix-form Git include path"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-06T18:06:00Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
