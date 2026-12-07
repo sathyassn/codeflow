@@ -1,0 +1,11 @@
+id = "TSK-1652"
+uid = "b2fb5f03-064c-4eaa-8d8a-250af59a91c2"
+kind = "TSK"
+title = "Work next spins in the read benchmark on the bundle L candidate"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T04:44:07Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
