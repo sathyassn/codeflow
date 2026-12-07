@@ -1,0 +1,11 @@
+id = "TSK-1659"
+uid = "31499537-6098-4b23-97ae-f1049bc5bf39"
+kind = "TSK"
+title = "Reviewers form findings before reading the author's evidence"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T05:01:46Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
