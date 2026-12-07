@@ -1,0 +1,11 @@
+id = "TSK-1661"
+uid = "9cb9a218-d161-43ac-8a46-bc9e37742a01"
+kind = "TSK"
+title = "The chosen test strength is written down, and templates offer stronger tests"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T05:02:39Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
