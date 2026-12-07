@@ -1,0 +1,11 @@
+id = "TSK-1658"
+uid = "bdb2e34d-9293-480d-9f64-cdb8a3bf9712"
+kind = "TSK"
+title = "A unit's review verdict stays in the repository after cleanup"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T05:01:18Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
