@@ -1,0 +1,11 @@
+id = "TSK-1663"
+uid = "0e70be64-035e-4bc2-a271-9aa38d7d457a"
+kind = "TSK"
+title = "git-guard refuses agent force pushes on every ref"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T05:25:21Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
