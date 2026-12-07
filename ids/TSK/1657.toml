@@ -1,0 +1,11 @@
+id = "TSK-1657"
+uid = "46be425c-b8a0-414a-b9ca-8dc43a0dfb5b"
+kind = "TSK"
+title = "The CLI reference matches the binary and stays under its word budget"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T05:00:51Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
