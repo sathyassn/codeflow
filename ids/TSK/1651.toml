@@ -1,0 +1,11 @@
+id = "TSK-1651"
+uid = "cba757de-bd92-4f1b-bbbe-9ec47c0612fc"
+kind = "TSK"
+title = "A branch listing with a pattern is not a branch discard"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-07T04:43:42Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
