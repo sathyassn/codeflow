@@ -1,0 +1,11 @@
+id = "TSK-1665"
+uid = "c901fe71-df35-4dd1-8f1f-819943f53b9c"
+kind = "TSK"
+title = "Pre-push commit-body check skips historical commits or honours reviewed exempt list"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-09T10:25:27Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
