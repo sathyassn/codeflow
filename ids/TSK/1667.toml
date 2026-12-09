@@ -1,0 +1,11 @@
+id = "TSK-1667"
+uid = "5194cbcd-535a-4367-b920-32011651a6fe"
+kind = "TSK"
+title = "Fix git.hook_integrity parser false positives (WQ-1090)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-09T10:45:58Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
