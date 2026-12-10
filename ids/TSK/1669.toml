@@ -1,0 +1,11 @@
+id = "TSK-1669"
+uid = "48150236-df35-4169-a24d-671d774d0c89"
+kind = "TSK"
+title = "Honor done-local predecessors in work next"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T05:54:09Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
