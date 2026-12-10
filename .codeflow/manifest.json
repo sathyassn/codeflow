@@ -101,7 +101,7 @@
     ".agents/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "aed02264386fad0e96ea6aefbfde7558c5d27036ab560352d9802f532350d9af",
+      "sha256": "9440b8450085cb9b285a7472faeca533deb5ec93e5cb3751b48932a077221668",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/SKILL.md": {
@@ -1463,7 +1463,7 @@
     ".claude/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "aed02264386fad0e96ea6aefbfde7558c5d27036ab560352d9802f532350d9af",
+      "sha256": "9440b8450085cb9b285a7472faeca533deb5ec93e5cb3751b48932a077221668",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/SKILL.md": {
@@ -2759,7 +2759,7 @@
     ".codeflow/rules/git-rules.md": {
       "src": "rules/git-rules.md",
       "ownership": "managed",
-      "sha256": "9196408aae3be4c405557bdbc8ce28d75902ea090bdb512d605a3e777795ade7",
+      "sha256": "c5190d004de67bada656ff47f2387c81cb1be7fc8ec5a9f95c84cdfe91d49137",
       "exec": false
     },
     ".codeflow/rules/workflow-discipline.md": {
