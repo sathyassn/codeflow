@@ -101,7 +101,7 @@
     ".agents/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "c24f9bdcbcc14c319d44cb6eaf735906f7e28ff6ec5846553763aa3940e8b6d7",
+      "sha256": "e4ce63fdec719c4d920b8f172e6d6f0516540bae4fbfeda7c54020ea6f56cd09",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/SKILL.md": {
@@ -1463,7 +1463,7 @@
     ".claude/skills/cf-develop/SKILL.md": {
       "src": "agents/skills/cf-develop/SKILL.md",
       "ownership": "managed",
-      "sha256": "c24f9bdcbcc14c319d44cb6eaf735906f7e28ff6ec5846553763aa3940e8b6d7",
+      "sha256": "e4ce63fdec719c4d920b8f172e6d6f0516540bae4fbfeda7c54020ea6f56cd09",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/SKILL.md": {
