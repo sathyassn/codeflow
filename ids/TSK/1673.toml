@@ -1,0 +1,11 @@
+id = "TSK-1673"
+uid = "2214afea-4651-4c0d-8b2a-45d4f6837972"
+kind = "TSK"
+title = "Bump CLAUDE_AUTOCOMPACT_PCT_OVERRIDE default to 40"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T20:53:10Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
