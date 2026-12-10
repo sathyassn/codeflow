@@ -1,0 +1,11 @@
+id = "TSK-1674"
+uid = "c3e07fe4-b7cd-4d27-8e4a-121592482009"
+kind = "TSK"
+title = "Repository baseline as code: codeflow repo baseline apply and audit (gh CLI)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T22:39:48Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
