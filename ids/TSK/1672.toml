@@ -1,0 +1,11 @@
+id = "TSK-1672"
+uid = "c236d554-65da-4041-b8e8-26ce05de868a"
+kind = "TSK"
+title = "Handle quoted BSD sed -i scripts in git.hook_integrity"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T20:01:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
