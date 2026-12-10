@@ -1041,27 +1041,7 @@ fn version_and_promisor_in(root: &Path, explicit_root: bool) -> Result<(String, 
         .map_err(|_| "`git version` printed text that is not UTF-8".to_string())?;
     let version = version.strip_suffix('\n').unwrap_or(version);
     let version = version.strip_suffix('\r').unwrap_or(version).to_string();
-    if explicit_root {
-        let extension = query(&["config", "--get", "extensions.partialclone"])?;
-        match extension.status.code() {
-            Some(0) => return Ok((version, true)),
-            Some(1) => {}
-            _ => return Err("cannot read partial-clone configuration".into()),
-        }
-        let remotes = query(&[
-            "config",
-            "--null",
-            "--bool",
-            "--get-regexp",
-            r"^remote\..*\.promisor$",
-        ])?;
-        return match remotes.status.code() {
-            Some(0) => canonical_promisors(&remotes.stdout).map(|promisor| (version, promisor)),
-            Some(1) => Ok((version, false)),
-            _ => Err("cannot read promisor configuration".into()),
-        };
-    }
-    let config = capability_query(root, &PROMISOR_CONFIG)?;
+    let config = query(&PROMISOR_CONFIG)?;
     match config.status.code() {
         Some(0) => Ok((version, promisor_listed(&config.stdout)?)),
         Some(1) => Ok((version, false)),
@@ -1071,28 +1051,6 @@ fn version_and_promisor_in(root: &Path, explicit_root: bool) -> Result<(String, 
             config.status
         )),
     }
-}
-
-fn canonical_promisors(bytes: &[u8]) -> Result<bool, String> {
-    // Git config --null separates a key and its value with LF and records
-    // with NUL. --bool makes the value canonical; names remain opaque bytes.
-    // Keep the last value per key, as Git does for a boolean setting.
-    let malformed = || "cannot read canonical promisor configuration".to_string();
-    let bytes = bytes.strip_suffix(&[0]).ok_or_else(malformed)?;
-    let mut flags = std::collections::BTreeMap::new();
-    for record in bytes.split(|byte| *byte == 0) {
-        let split = record
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .ok_or_else(malformed)?;
-        let value = match &record[split + 1..] {
-            b"true" => true,
-            b"false" => false,
-            _ => return Err(malformed()),
-        };
-        flags.insert(&record[..split], value);
-    }
-    Ok(flags.values().any(|value| *value))
 }
 
 /// Refuse before any git object read when the repository fetches missing
@@ -1556,16 +1514,28 @@ mod tests {
     }
 
     #[test]
-    fn canonical_promisor_names_and_duplicate_keys_do_not_change_the_value() {
-        assert!(!canonical_promisors(b"remote.origin.promisor\nfalse\0").unwrap());
-        assert!(!canonical_promisors(
-            b"remote.origin.promisor\ntrue\0remote.origin.promisor\nfalse\0"
-        )
-        .unwrap());
-        assert!(!canonical_promisors(b"remote.opaque true\nname.promisor\nfalse\0").unwrap());
-        assert!(canonical_promisors(b"remote.origin.promisor\ntrue\0").unwrap());
-        assert!(canonical_promisors(b"remote.origin.promisor\ntrue").is_err());
-        assert!(canonical_promisors(b"remote.origin.promisor\ninvalid\0").is_err());
+    fn judgment_promisor_detects_partial_clone_filter_and_true_then_false() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("remote.origin.partialCloneFilter", "blob:none")
+            .unwrap();
+        assert!(
+            version_and_promisor_in(dir.path(), true).unwrap().1,
+            "explicit-root query must detect remote.<name>.partialCloneFilter"
+        );
+
+        let dir2 = tempfile::tempdir().unwrap();
+        let _repo2 = git2::Repository::init(dir2.path()).unwrap();
+        let config_path = dir2.path().join(".git/config");
+        let mut text = std::fs::read_to_string(&config_path).unwrap();
+        text.push_str("\n[remote \"origin\"]\n\tpromisor = true\n\tpromisor = false\n");
+        std::fs::write(&config_path, text).unwrap();
+        assert!(
+            version_and_promisor_in(dir2.path(), true).unwrap().1,
+            "explicit-root query must treat true followed by false as promisor"
+        );
     }
 
     #[test]
