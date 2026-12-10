@@ -1358,7 +1358,11 @@ pub fn validate_policy_str(data: &str) -> Result<(), Vec<PolicyError>> {
     // silently default the file away.
     if errors.is_empty() {
         if let Err(e) = serde_json::from_str::<Policy>(data) {
-            errors.push(PolicyError::file(format!("policy.json is invalid: {e}")));
+            errors.push(PolicyError::file(format!(
+                "policy.json is invalid at line {} column {} (parse or type error; value omitted)",
+                e.line(),
+                e.column(),
+            )));
         }
     }
 
@@ -2519,6 +2523,27 @@ mod tests {
             assert!(
                 !err.message.contains(secret_str) && !err.message.contains(secret_obj_val),
                 "rejected value leaked in error message: {}",
+                err.message
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_duplicate_commit_body_exempt_commits_never_echoes_earlier_string() {
+        let earlier_secret = "example_duplicate_key_secret_must_not_be_echoed_54321";
+        let json = format!(
+            r#"{{"schema_version":1,"git":{{"commit_body_exempt_commits":"{earlier_secret}","commit_body_exempt_commits":["0123456789abcdef0123456789abcdef01234567"]}}}}"#
+        );
+        let errs = validate_policy_str(&json).expect_err("duplicate key must fail");
+        assert!(
+            errs.iter()
+                .any(|e| e.message.contains("policy.json is invalid")),
+            "expected redacted fallback parse error: {errs:?}"
+        );
+        for err in &errs {
+            assert!(
+                !err.message.contains(earlier_secret),
+                "earlier duplicate-key string leaked in error message: {}",
                 err.message
             );
         }
