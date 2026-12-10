@@ -419,18 +419,18 @@ mod tests {
 
     const PATH: &str = ".github/workflows/codeflow-policy.yml";
 
-    /// The live list of `sathyassn/codeflow`, read 2026-11-05 21:06Z.
-    const LIVE_LIST: &str = r#"{"total_count":1,"policies":[{"id":11322,"name":"codeflow policy check","target":"actions","source_type":"Repository","source":"sathyassn/codeflow","enforcement":"active","node_id":"MDE0OkFjdGlvbnNSdWxlc2V0MTEzMjI=","_links":{"self":{"href":"https://api.github.com/repos/sathyassn/codeflow/actions/policies/11322"},"html":{"href":"https://github.com/sathyassn/codeflow/settings/actions/rules/11322"}},"created_at":"2026-11-05T14:21:13.202-05:00","updated_at":"2026-11-05T14:21:13.241-05:00"}]}"#;
+    /// The live list of `owner/repo`, read 2026-11-05 21:06Z.
+    const LIVE_LIST: &str = r#"{"total_count":1,"policies":[{"id":11322,"name":"codeflow policy check","target":"actions","source_type":"Repository","source":"owner/repo","enforcement":"active","node_id":"MDE0OkFjdGlvbnNSdWxlc2V0MTEzMjI=","_links":{"self":{"href":"https://api.github.com/repos/owner/repo/actions/policies/11322"},"html":{"href":"https://github.com/owner/repo/settings/actions/rules/11322"}},"created_at":"2026-11-05T14:21:13.202-05:00","updated_at":"2026-11-05T14:21:13.241-05:00"}]}"#;
 
     /// The live policy 11322, read 2026-11-05 21:06Z.
-    const LIVE_POLICY: &str = r#"{"id":11322,"name":"codeflow policy check","target":"actions","source_type":"Repository","source":"sathyassn/codeflow","enforcement":"active","conditions":{"workflow_path":{"exclude":[],"include":[".github/workflows/codeflow-policy.yml"]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target","push","schedule","workflow_dispatch"]}}],"node_id":"MDE0OkFjdGlvbnNSdWxlc2V0MTEzMjI=","created_at":"2026-11-05T14:21:13.202-05:00","updated_at":"2026-11-05T14:21:13.241-05:00","_links":{"self":{"href":"https://api.github.com/repos/sathyassn/codeflow/actions/policies/11322"},"html":{"href":"https://github.com/sathyassn/codeflow/settings/actions/rules/11322"}}}"#;
+    const LIVE_POLICY: &str = r#"{"id":11322,"name":"codeflow policy check","target":"actions","source_type":"Repository","source":"owner/repo","enforcement":"active","conditions":{"workflow_path":{"exclude":[],"include":[".github/workflows/codeflow-policy.yml"]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target","push","schedule","workflow_dispatch"]}}],"node_id":"MDE0OkFjdGlvbnNSdWxlc2V0MTEzMjI=","created_at":"2026-11-05T14:21:13.202-05:00","updated_at":"2026-11-05T14:21:13.241-05:00","_links":{"self":{"href":"https://api.github.com/repos/owner/repo/actions/policies/11322"},"html":{"href":"https://github.com/owner/repo/settings/actions/rules/11322"}}}"#;
 
     /// GitHub's answer to a token without administration rights.
     const FORBIDDEN: &str = "gh: Resource not accessible by integration (HTTP 403)";
 
     fn public() -> Value {
-        serde_json::json!({"id": 1, "name": "codeflow", "visibility": "public",
-            "owner": {"login": "sathyassn", "type": "User"}})
+        serde_json::json!({"id": 1, "name": "repo", "visibility": "public",
+            "owner": {"login": "owner", "type": "User"}})
     }
 
     fn declared(events: &[(&str, &[&str])]) -> Declared {
@@ -499,7 +499,7 @@ mod tests {
         let mut out = Perimeter::default();
         judge(
             &|args| host.gh(args),
-            "sathyassn/codeflow",
+            "owner/repo",
             repo,
             declared,
             &mut out,
@@ -513,7 +513,7 @@ mod tests {
             .map(|p| {
                 let v: Value = serde_json::from_str(p).unwrap();
                 format!(
-                    r#"{{"id":{},"name":{},"source_type":"Repository","source":"sathyassn/codeflow","enforcement":{}}}"#,
+                    r#"{{"id":{},"name":{},"source_type":"Repository","source":"owner/repo","enforcement":{}}}"#,
                     v["id"], v["name"], v["enforcement"]
                 )
             })
@@ -538,11 +538,8 @@ mod tests {
     #[test]
     fn the_live_policy_allows_the_policy_workflow() {
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(LIVE_LIST)),
-            (
-                "repos/sathyassn/codeflow/actions/policies/11322",
-                Ok(LIVE_POLICY),
-            ),
+            ("repos/owner/repo/actions/policies", Ok(LIVE_LIST)),
+            ("repos/owner/repo/actions/policies/11322", Ok(LIVE_POLICY)),
         ]);
         let out = run(&host, &public(), &policy_workflow());
         assert!(out.event_warns.is_empty(), "{:?}", out.event_warns);
@@ -553,7 +550,7 @@ mod tests {
     #[test]
     fn no_policy_on_a_public_repository_warns_with_the_fix() {
         let host = Host::new(&[(
-            "repos/sathyassn/codeflow/actions/policies",
+            "repos/owner/repo/actions/policies",
             Ok(r#"{"total_count":0,"policies":[]}"#),
         )]);
         let out = run(&host, &public(), &policy_workflow());
@@ -569,10 +566,8 @@ mod tests {
             .split("echo '")
             .nth(1)
             .and_then(|rest| {
-                rest.split(
-                    "' | gh api --method POST repos/sathyassn/codeflow/actions/policies --input -",
-                )
-                .next()
+                rest.split("' | gh api --method POST repos/owner/repo/actions/policies --input -")
+                    .next()
             })
             .expect(warn);
         let body: Value = serde_json::from_str(body).expect(body);
@@ -593,10 +588,10 @@ mod tests {
         let blocking = policy(5, "active", ONLY_POLICY, &["push", "workflow_dispatch"]);
         let host = Host::new(&[
             (
-                "repos/sathyassn/codeflow/actions/policies",
+                "repos/owner/repo/actions/policies",
                 Ok(&list_of(&[&blocking])),
             ),
-            ("repos/sathyassn/codeflow/actions/policies/5", Ok(&blocking)),
+            ("repos/owner/repo/actions/policies/5", Ok(&blocking)),
         ]);
         let out = run(&host, &public(), &policy_workflow());
         assert_eq!(out.event_warns.len(), 1, "{:?}", out.event_warns);
@@ -615,14 +610,11 @@ mod tests {
         let all = policy(6, "active", "{}", &["push", "pull_request"]);
         let host = Host::new(&[
             (
-                "repos/sathyassn/codeflow/actions/policies",
+                "repos/owner/repo/actions/policies",
                 Ok(&list_of(&[LIVE_POLICY, &all])),
             ),
-            (
-                "repos/sathyassn/codeflow/actions/policies/11322",
-                Ok(LIVE_POLICY),
-            ),
-            ("repos/sathyassn/codeflow/actions/policies/6", Ok(&all)),
+            ("repos/owner/repo/actions/policies/11322", Ok(LIVE_POLICY)),
+            ("repos/owner/repo/actions/policies/6", Ok(&all)),
         ]);
         let out = run(&host, &public(), &policy_workflow());
         assert_eq!(out.event_warns.len(), 1, "{:?}", out.event_warns);
@@ -635,13 +627,13 @@ mod tests {
 
     #[test]
     fn an_unreadable_policy_list_is_a_note_never_a_pass() {
-        let host = Host::new(&[("repos/sathyassn/codeflow/actions/policies", Err(FORBIDDEN))]);
+        let host = Host::new(&[("repos/owner/repo/actions/policies", Err(FORBIDDEN))]);
         let out = run(&host, &public(), &policy_workflow());
         assert!(out.event_warns.is_empty(), "{:?}", out.event_warns);
         assert_eq!(out.event_unread.len(), 1, "{:?}", out.event_unread);
         let note = &out.event_unread[0];
         assert!(
-            note.contains("the Actions event policies of sathyassn/codeflow are unreadable: needs an administrator's token (gh: Resource not accessible by integration (HTTP 403))"),
+            note.contains("the Actions event policies of owner/repo are unreadable: needs an administrator's token (gh: Resource not accessible by integration (HTTP 403))"),
             "{note}"
         );
         assert!(note.contains("administrator's token"), "{note}");
@@ -650,11 +642,8 @@ mod tests {
     #[test]
     fn an_unreadable_policy_is_a_note_never_a_pass() {
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(LIVE_LIST)),
-            (
-                "repos/sathyassn/codeflow/actions/policies/11322",
-                Err(FORBIDDEN),
-            ),
+            ("repos/owner/repo/actions/policies", Ok(LIVE_LIST)),
+            ("repos/owner/repo/actions/policies/11322", Err(FORBIDDEN)),
         ]);
         let out = run(&host, &public(), &policy_workflow());
         assert!(out.event_warns.is_empty(), "{:?}", out.event_warns);
@@ -669,7 +658,7 @@ mod tests {
     #[test]
     fn a_short_list_is_a_note() {
         let host = Host::new(&[(
-            "repos/sathyassn/codeflow/actions/policies",
+            "repos/owner/repo/actions/policies",
             Ok(r#"{"total_count":3,"policies":[]}"#),
         )]);
         let out = run(&host, &public(), &policy_workflow());
@@ -735,13 +724,10 @@ mod tests {
         );
         let all = [&evaluate, &disabled, &other, &excluded];
         let list = list_of(&all.map(String::as_str));
-        let mut answers = vec![(
-            "repos/sathyassn/codeflow/actions/policies".to_string(),
-            list,
-        )];
+        let mut answers = vec![("repos/owner/repo/actions/policies".to_string(), list)];
         for (id, body) in (1..=4).zip(all) {
             answers.push((
-                format!("repos/sathyassn/codeflow/actions/policies/{id}"),
+                format!("repos/owner/repo/actions/policies/{id}"),
                 body.clone(),
             ));
         }
@@ -779,11 +765,8 @@ mod tests {
                 &["pull_request_target", "pull_request", "push"],
             );
             let host = Host::new(&[
-                (
-                    "repos/sathyassn/codeflow/actions/policies",
-                    Ok(&list_of(&[&wide])),
-                ),
-                ("repos/sathyassn/codeflow/actions/policies/9", Ok(&wide)),
+                ("repos/owner/repo/actions/policies", Ok(&list_of(&[&wide]))),
+                ("repos/owner/repo/actions/policies/9", Ok(&wide)),
             ]);
             let out = run(&host, &public(), &policy_workflow());
             assert_eq!(
@@ -816,11 +799,8 @@ mod tests {
             .to_string();
             let wide = policy(9, "active", &conditions, &["pull_request_target"]);
             let host = Host::new(&[
-                (
-                    "repos/sathyassn/codeflow/actions/policies",
-                    Ok(&list_of(&[&wide])),
-                ),
-                ("repos/sathyassn/codeflow/actions/policies/9", Ok(&wide)),
+                ("repos/owner/repo/actions/policies", Ok(&list_of(&[&wide]))),
+                ("repos/owner/repo/actions/policies/9", Ok(&wide)),
             ]);
             let out = run(&host, &public(), &policy_workflow());
             assert_eq!(out.event_warns.len(), 1, "{other}: {:?}", out.event_warns);
@@ -840,7 +820,7 @@ mod tests {
     #[test]
     fn a_path_or_event_that_is_not_a_plain_word_prints_no_command() {
         let host = Host::new(&[(
-            "repos/sathyassn/codeflow/actions/policies",
+            "repos/owner/repo/actions/policies",
             Ok(r#"{"total_count":0,"policies":[]}"#),
         )]);
         let hostile = ".github/workflows/x'; touch /tmp/pwned; '.yml";
@@ -896,7 +876,7 @@ mod tests {
 
         // The organization's list cannot be read: a note.
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(empty)),
+            ("repos/owner/repo/actions/policies", Ok(empty)),
             ("orgs/acme/actions/policies", Err(FORBIDDEN)),
         ]);
         let out = run(&host, &repo, &policy_workflow());
@@ -910,10 +890,10 @@ mod tests {
 
         // An organization policy that targets this repository by name and
         // allows the event: no warning.
-        let org = r#"{"id":40,"name":"org allow","source_type":"Organization","source":"acme","enforcement":"active","conditions":{"repository_name":{"include":["code*"],"exclude":[]},"workflow_path":{"include":[".github/workflows/codeflow-policy.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}"#;
+        let org = r#"{"id":40,"name":"org allow","source_type":"Organization","source":"acme","enforcement":"active","conditions":{"repository_name":{"include":["rep*"],"exclude":[]},"workflow_path":{"include":[".github/workflows/codeflow-policy.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}"#;
         let org_list = r#"{"total_count":1,"policies":[{"id":40,"name":"org allow","source_type":"Organization","source":"acme","enforcement":"active"}]}"#;
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(empty)),
+            ("repos/owner/repo/actions/policies", Ok(empty)),
             ("orgs/acme/actions/policies", Ok(org_list)),
             ("orgs/acme/actions/policies/40", Ok(org)),
         ]);
@@ -927,11 +907,11 @@ mod tests {
 
         // One that selects repositories by property cannot be judged.
         let by_property = org.replace(
-            r#""repository_name":{"include":["code*"],"exclude":[]}"#,
+            r#""repository_name":{"include":["rep*"],"exclude":[]}"#,
             r#""repository_property":{"include":[{"name":"tier","property_values":["a"]}]}"#,
         );
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(empty)),
+            ("repos/owner/repo/actions/policies", Ok(empty)),
             ("orgs/acme/actions/policies", Ok(org_list)),
             ("orgs/acme/actions/policies/40", Ok(&by_property)),
         ]);
@@ -947,7 +927,7 @@ mod tests {
         // read, so it is a note.
         let unsourced = org_list.replace(r#""source":"acme","#, "");
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(empty)),
+            ("repos/owner/repo/actions/policies", Ok(empty)),
             ("orgs/acme/actions/policies", Ok(&unsourced)),
         ]);
         let out = run(&host, &repo, &policy_workflow());
@@ -961,7 +941,7 @@ mod tests {
         // A repository that reports no name cannot be matched by name, so
         // the name-selected policy is unknown, never "does not apply".
         let host = Host::new(&[
-            ("repos/sathyassn/codeflow/actions/policies", Ok(empty)),
+            ("repos/owner/repo/actions/policies", Ok(empty)),
             ("orgs/acme/actions/policies", Ok(org_list)),
             ("orgs/acme/actions/policies/40", Ok(org)),
         ]);

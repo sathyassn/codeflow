@@ -352,7 +352,7 @@ esac
 
 /// TSK-1347: on a public repository whose default branch runs the shipped
 /// policy workflow on `pull_request_target`, doctor reads the Actions event
-/// policies through `gh`: the live policy of `sathyassn/codeflow` passes, no
+/// policies through `gh`: a matching policy on `owner/repo` passes, no
 /// policy warns with the fix, and a token that cannot read them gets a
 /// note, never a pass. The authority key as a repository secret fails
 /// doctor (AC-9).
