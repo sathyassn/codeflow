@@ -192,7 +192,7 @@ scaffold ships a status line and leaves effort to each person (ADR-0087).
 | Claude `statusLine` | a `jq` line: model name and id, version, output style, folder, branch, context used with a green, yellow or red percentage; without `jq`, folder and branch | `.claude/settings.local.json` |
 | Claude `effortLevel` | none | `~/.claude/settings.json`, `.claude/settings.local.json`, or `--effort` at launch |
 | Codex `model_reasoning_effort` | none | `~/.codex/config.toml`, or `-c model_reasoning_effort=...` at launch |
-| Claude compaction point (`env`) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 1000000 and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` 35: compaction near 350K tokens, a team cost policy that also applies to subagents | `env` in `.claude/settings.local.json` |
+| Claude compaction point (`env`) | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 1000000 and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` 40: compaction near 400K tokens, a team cost policy that also applies to subagents | `env` in `.claude/settings.local.json` |
 
 The compaction point stays in the shared file because it sets the team's
 token cost; `cf-customize`'s `references/claude-context-policy.md` states
