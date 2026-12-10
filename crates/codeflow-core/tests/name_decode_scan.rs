@@ -645,7 +645,7 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Body bytes come from strict parse_frontmatter; acceptance evidence/checkbox parsing therefore consumes already validated UTF-8, never lossy record identities.
     (
         "codeflow-core/src/validate/mod.rs",
-        "validate_task",
+        "validate_task_frontmatter",
         "from_utf8_lossy",
         1,
         "format-contract",
@@ -653,7 +653,7 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Body bytes come from strict parse_frontmatter; the Outcome and Deliverables sections are read from already validated UTF-8, never lossy record identities.
     (
         "codeflow-core/src/validate/mod.rs",
-        "validate_epic",
+        "validate_epic_frontmatter",
         "from_utf8_lossy",
         1,
         "format-contract",
@@ -2863,6 +2863,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // Every variable Git reads, and PATH, has an ASCII name, so a removed variable whose name is not UTF-8 cannot change what the reading child reads and needs no entry (TSK-1456).
+    (
+        "crates/codeflow-core/src/hooks/git_guard/runners.rs",
+        "removed_variables",
+        "obtain-absent:into_string",
+        1,
+        "ascii-marker",
+    ),
     // Space, tab and newline are idempotent shell separators between command segments; no quote or path framing is removed.
     (
         "crates/codeflow-core/src/hooks/git_guard.rs",
@@ -4649,16 +4657,16 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Blank required integration_target or standalone_reason is rejected; nonblank integration targets are validated in their original exact form.
     (
         "crates/codeflow-core/src/validate/mod.rs",
-        "validate_task",
+        "validate_task_frontmatter",
         "trim",
         3,
         "schema-reject-only",
     ),
-    // This duplicate-ID prepass skips unreadable bytes, but the same path is always passed to validate_epic/validate_task/validate_spec immediately afterwards; their read Err adds a ValidationReport issue, which rejects the check.
+    // TSK-1516: a record that is not UTF-8 gets no ledger-citation finding, as the separate pass's read_to_string skipped it; the same read's parse_frontmatter rejects it and lint_adrs, lint_epics or parse_task_graph_record reports it.
     (
-        "crates/codeflow-core/src/validate/mod.rs",
-        "validate_workgraph",
-        "obtain-absent:read",
+        "crates/codeflow-core/src/validate/docs.rs",
+        "ledger_citation_issue",
+        "obtain-absent:from_utf8",
         1,
         "unproven",
     ),
@@ -4954,7 +4962,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "crates/codeflow-core/src/validate/portal/lookups.rs",
         "hook_stage_names",
         "lines",
-        1,
+        2,
         "framing:validate-portal-lookups-hook-stage-names-records",
     ),
     // Extracts hook stage labels from an authored Markdown table; table-cell and code-span padding define these displayed lookup labels.
@@ -5036,6 +5044,22 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         11,
         "display",
+    ),
+    // Drops the line ending YAML adds when a refused `main_landing` value is rendered for the refusal message; the value is only shown, and the marker is judged on the parsed value.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance/landed_review.rs",
+        "marked",
+        "trim_end_matches",
+        1,
+        "display",
+    ),
+    // Removes ASCII spaces, tabs and quotes around the reviewer a review field names in prose; the text only selects lineage words and is shown in a refusal, never used as an identity.
+    (
+        "crates/codeflow-core/src/workgraph/acceptance/landed_review.rs",
+        "reviewer",
+        "trim_matches",
+        1,
+        "prose",
     ),
     // Normalizes human-authored standalone explanation and rejects an empty narrative; task identity and integration target are separate exact fields.
     (
@@ -6400,7 +6424,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // TSK-422: Free text a person wrote (titles, criteria, link and evidence text); the split only matches or bounds words, never a shell or git name.
     (
         "crates/codeflow-core/src/validate/docs.rs",
-        "lint_ledger_citations",
+        "ledger_citation_issue",
         "lines",
         1,
         "prose",
@@ -6511,6 +6535,71 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "crates/codeflow-core/src/workgraph/readiness.rs",
         "completion_bound",
         "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
+    // TSK-1479: the agent fetch and push admission. Each read below returns
+    // None from repository_allows, so admits is false and exec-guard keeps
+    // the account finding on the helper body, which refuses the line: a
+    // configuration value, URL, mapping, helper key or Git output that is
+    // not UTF-8, a configuration read that fails, and a HEAD that cannot be
+    // read never admit a fetch or push.
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "config_allows",
+        "obtain-absent:from_utf8",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "current_branch",
+        "obtain-absent:head",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "effective_helpers",
+        "obtain-absent:from_utf8",
+        2,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "repository_allows",
+        "obtain-absent:from_utf8",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "repository_allows",
+        "obtain-absent:read",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "source_allowed",
+        "obtain-absent:head",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "unrewritten",
+        "obtain-absent:from_utf8",
+        1,
+        "unproven",
+    ),
+    // TSK-1479: git2's NotFound for refs/tags/<name> is the ref store's own
+    // answer that no such tag exists, so the name is not shared with a tag;
+    // every other error returns None and withholds the admission.
+    (
+        "crates/codeflow-core/src/hooks/agent_transport.rs",
+        "tag_exists",
+        "obtain-absent:find_reference",
         1,
         "unproven",
     ),
@@ -7382,7 +7471,7 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/workgraph/layout.rs", "bounded_record_files", "is_file", 2, "Type checks on entry.file_type() (errors mapped to Unreadable) and on symlink_metadata already obtained."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "checked_directory_entries", "ErrorKind::NotFound", 1, "Callers probe project-management under the discovered repository root, then children of directories verified real, so a leaf not found is proven absence."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "checked_directory_entries", "is_dir", 1, "Type check on symlink_metadata already obtained; other errors return Unreadable."),
-    ("crates/codeflow-core/src/workgraph/layout.rs", "direct_markdown_files", "is_file", 1, "Type check on entry.file_type() with its error propagated."),
+    ("crates/codeflow-core/src/workgraph/layout.rs", "unsorted_markdown_files", "is_file", 1, "Type check on entry.file_type() with its error propagated."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "epic_record_files", "ErrorKind::NotFound", 1, "The nested leaf is in an entry shown to be a real directory by its file type, so not found is proven absence."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "epic_record_files", "is_dir", 1, "Type check on entry.file_type() with its error propagated."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "epic_record_files", "is_file", 1, "Type check on symlink_metadata already obtained; other errors return."),

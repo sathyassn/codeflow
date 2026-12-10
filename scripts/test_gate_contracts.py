@@ -207,13 +207,8 @@ class GateContracts(unittest.TestCase):
         jobs = dict(zip(parts[1::2], parts[2::2]))
         windows = {key: text for key, text in jobs.items() if key.startswith('windows')}
         gated = ('windows', 'windows-build', 'windows-tests', 'windows-journeys', 'windows-release-journey')
-        self.assertEqual(set(windows), {*gated, 'windows-verdict', 'windows-image', 'windows-tier', 'windows-tier-journeys'})
+        self.assertEqual(set(windows), {*gated, 'windows-verdict', 'windows-image'})
         checks = json.loads(read('.release/config.json'))['required_publication_checks']
-        # TSK-1242: the tier only applies to pull requests. Neither job is a
-        # publication check; `scripts/gate-parity.py` pins their text.
-        for key in ('windows-tier', 'windows-tier-journeys'):
-            self.assertNotIn(windows[key].split('name: ', 1)[1].split('\n', 1)[0], checks)
-        self.assertIn("    if: github.event_name == 'pull_request'\n", windows['windows-tier'])
         # TSK-359: `windows-image` only reads the push's Windows runner image
         # for the reuse decision. It runs on pushes alone and is no gate.
         image = windows['windows-image']
@@ -233,7 +228,8 @@ class GateContracts(unittest.TestCase):
         # journeys run in a job that starts with the run.
         journeys = windows['windows-journeys']
         self.assertIn('journey-gate.py --results target/nextest/partitions --skip-benchmark --part results', journeys)
-        self.assertIn('windows-partitions.py check --list', journeys)
+        self.assertIn('partition-check.py check --count 16 --prefix windows-junit --margin-minutes 24 '
+                      '--setup-minutes 2 --list', journeys)
         self.assertNotIn('test_release.py', journeys)
         self.assertIn('needs: windows-tests', journeys)
         self.assertIn('pattern: windows-junit-*', journeys)
@@ -253,21 +249,28 @@ class GateContracts(unittest.TestCase):
         # `codeflow gates` is: one accepted body, so no edit can add another
         # way for it to pass.
         self.assertEqual(PARITY.windows_verdict_problems(workflow), [])
-        # Two ways to pass: the reduced tier (TSK-1242) and a reused or full run.
-        self.assertEqual(windows['windows-verdict'].count('exit 0'), 2)
+        # Missing dependency data and failed results each have a refusal;
+        # neither path can leave early with a passing verdict (TSK-1321).
+        self.assertEqual(windows['windows-verdict'].count('sys.exit('), 2)
+        self.assertEqual(windows['windows-verdict'].count('sys.exit(1)'), 2)
         self.assertEqual([check for check in checks if 'windows' in check], ['windows'])
 
     def test_an_extra_way_for_the_windows_verdict_to_pass_is_refused(self):
         workflow = read('.github/workflows/codeflow-ci.yml')
-        guard = '          if [ "$CHECKS" != success ] || [ "$BUILD" != success ]'
-        self.assertEqual(workflow.count(guard), 1)
+        guard = '          if errors:\n'
+        self.assertEqual(workflow.count(guard), 2)
         controls = {
-            'an inserted exit 0': workflow.replace(guard, '          if [ "$TESTS" = failure ]; then\n'
-                                                          '            exit 0\n          fi\n' + guard),
-            'reuse without skipped jobs': workflow.replace(
-                '[ "$REUSE" = success ] && [ "$CHECKS $BUILD $TESTS $JOURNEYS $RELEASE" = '
-                '"skipped skipped skipped skipped skipped" ]', '[ "$REUSE" = success ]'),
-            'a dropped job result': workflow.replace(' || [ "$RELEASE" != success ]', ''),
+            'an inserted exit 0': workflow.replace(guard, '          if result("windows-tests") == "failure":\n'
+                                                          '              sys.exit(0)\n' + guard),
+            'reuse without a named run': workflow.replace(
+                'mode = "reuse" if result("reuse") == "success" and re.fullmatch(r"[0-9]+", reused) else "full"',
+                'mode = "reuse" if result("reuse") == "success" else "full"'),
+            'a dropped job result': workflow.replace(
+                'jobs = sorted(job for job in needs if job != "reuse")',
+                'jobs = sorted(job for job in needs if job not in ("reuse", "windows-release-journey"))'),
+            'a pass with no job run': workflow.replace(
+                'if mode == "full" and all(result(job) == "skipped" for job in jobs):',
+                'if False:'),
             'continue-on-error': workflow.replace('    name: windows\n', '    name: windows\n    continue-on-error: true\n'),
         }
         for label, changed in controls.items():
@@ -290,13 +293,13 @@ class GateContracts(unittest.TestCase):
         self.assertIn('    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n', reuse)
         self.assertNotIn(': write', workflow)
         self.assertIn('python3 -I scripts/ci-reuse.py', reuse)
-        for key in ('gates', 'windows', 'windows-release-journey'):
+        self.assertIn("    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (", jobs['gates'])
+        self.assertIn('    needs: [reuse, gates-build]\n', jobs['gates'])
+        # TSK-1321: the coverage and Windows jobs follow the reuse decision.
+        for key in ('gates-coverage', 'windows-build', 'windows', 'windows-release-journey'):
             with self.subTest(job=key):
                 self.assertIn("    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (", jobs[key])
-                self.assertIn('    needs: [reuse, gates-build]\n' if key == 'gates' else '    needs: reuse\n', jobs[key])
-        # TSK-1242: the build also follows the tier, and still follows the reuse decision.
-        self.assertIn("    if: ${{ !cancelled() && needs.windows-tier.outputs.tier != 'reduced' && needs.reuse.outputs.run == '' && (", jobs['windows-build'])
-        self.assertIn('    needs: [reuse, windows-tier]\n', jobs['windows-build'])
+                self.assertIn('    needs: reuse\n', jobs[key])
         self.assertIn("needs.windows-build.result == 'success'", jobs['windows-tests'])
         self.assertIn("needs.windows-tests.result != 'skipped'", jobs['windows-journeys'])
 
@@ -379,7 +382,13 @@ class GateContracts(unittest.TestCase):
         self.assertIn('python3 -I scripts/policy-admission.py admit --repo "$REPOSITORY" --head "$HEAD_SHA" --pull "$PR_NUMBER"', step)
         self.assertIn('          PR_NUMBER: ${{ github.event.pull_request.number }}\n', step)
         self.assertIn('          BASE_REF: ${{ github.event.pull_request.base.ref }}\n', step)
-        self.assertIn('--base "$BASE_REF" --workflow .github/workflows/codeflow-ci.yml --require "codeflow gates" --require windows', step)
+        # Rulings of 2026-11-11: no pull request runs the verdicts (into a
+        # line until the line gate ships, the Director's; into main while main
+        # is relaxed, the operator's), so every base is admitted on the two
+        # security jobs, which run on every pull request.
+        self.assertIn('--base "$BASE_REF" --workflow .github/workflows/codeflow-ci.yml --require "secret scan" --require "security review"\n', step)
+        self.assertNotIn('--require "codeflow gates"', step)
+        self.assertEqual(step.count('python3 -I scripts/policy-admission.py admit '), 1)
         self.assertIn('          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n', step)
         self.assertNotIn('pull_request.head.ref', step)
         for polling in ('--wait', 'wait=', 'sleep', 'ci-reuse.py admit'):
@@ -469,7 +478,9 @@ class GateContracts(unittest.TestCase):
         self.assertEqual(named('gates-release'), set(release_targets))
         condition = re.search(r'^    if: (.+)$', jobs['gates-release'], re.M).group(1)
         self.assertNotIn('integration/', condition)
-        self.assertIn("contains(fromJSON('[\"main\",\"master\"]'), github.event.pull_request.base.ref)", condition)
+        # Temporary relaxation (operator decision, 2026-11-11): the release
+        # parts run only on the daily schedule and a manual dispatch.
+        self.assertNotIn('pull_request', condition)
         for event in ("github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(event, condition)
         self.assertIn('    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n',
@@ -543,23 +554,21 @@ class GateContracts(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request' && github.ref || github.run_id", workflow)
         self.assertIn('cargo build --release --locked -p codeflow-cli', workflow)
 
-    # TSK-1313: a newer first-attempt push to an integration line cancels the
-    # older push run on that line, because no check requires a superseded line
-    # commit's verdict. Pull request runs, reruns included, keep one group per
-    # ref and cancel. Main and master pushes, schedule and dispatch runs are
-    # never cancelled in progress and cancel nothing. The event is in the
-    # group, so a dispatch on a line shares no group with that line's pushes.
-    # A push rerun (run_attempt above 1) gets a group of its own run id and
-    # attempt and cancels nothing. The exact text is pinned so a later edit
-    # cannot widen what cancels, and each case is evaluated from the
-    # workflow's own text with GitHub's rules for the subset it uses.
+    # Pull request runs, reruns included, keep one group per ref and cancel.
+    # Main and master pushes, schedule and dispatch runs are never cancelled
+    # in progress and cancel nothing. A push to an integration line starts no
+    # run (permanent placement, operator ruling 2026-11-11), so no push is
+    # cancelled. The event is in the group. A push rerun (run_attempt above
+    # 1) gets a group of its own run id and attempt and cancels nothing. The
+    # exact text is pinned so a later edit cannot widen what cancels, and
+    # each case is evaluated from the workflow's own text with GitHub's rules
+    # for the subset it uses.
     CI_CONCURRENCY = (
         "\nconcurrency:\n"
         "  group: ${{ (github.event_name != 'push' || github.run_attempt == 1) && "
         "format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) || "
         "format('{0}-push-rerun-{1}-{2}', github.workflow, github.run_id, github.run_attempt) }}\n"
-        "  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && "
-        "github.run_attempt == 1 && startsWith(github.ref, 'refs/heads/integration/')) }}\n\n"
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n\n"
     )
     LINE = 'refs/heads/integration/EPC-001-a-line'
 
@@ -600,15 +609,13 @@ class GateContracts(unittest.TestCase):
             with self.subTest(outside=outside), self.assertRaises(AssertionError):
                 evaluate(outside, context)
 
-    def test_ci_cancels_only_pull_request_runs_and_superseded_line_pushes(self):
+    def test_ci_cancels_only_pull_request_runs(self):
         cases = (
-            ('push', self.LINE, True),
-            ('push', 'refs/heads/integration/EPC-002-another-line', True),
             ('pull_request', 'refs/pull/7/merge', True),
             ('push', 'refs/heads/main', False),
             ('push', 'refs/heads/master', False),
-            ('push', 'refs/heads/integration', False),
-            ('push', 'refs/heads/integration-not-a-line', False),
+            # The trigger runs no line push; were one to run, it would not cancel.
+            ('push', self.LINE, False),
             ('schedule', 'refs/heads/main', False),
             ('workflow_dispatch', 'refs/heads/main', False),
             ('workflow_dispatch', self.LINE, False),
@@ -623,13 +630,18 @@ class GateContracts(unittest.TestCase):
                 # these cases can replace each other's runs.
                 self.assertNotIn(group.casefold(), groups)
                 groups[group.casefold()] = (event, ref)
-        # Two first-attempt pushes to one line share its group, and the newer cancels.
-        older, newer = self.ci_concurrency('push', self.LINE, '1'), self.ci_concurrency('push', self.LINE, '2')
-        self.assertEqual(older[0], newer[0])
-        self.assertIs(newer[1], True)
+
+    def test_ci_concurrency_names_no_integration_line(self):
+        workflow = read('.github/workflows/codeflow-ci.yml')
+        head, tail = workflow.split('\nconcurrency:\n', 1)
+        block = head.rsplit('\n\n', 1)[1] + tail.split('\n\n', 1)[0]
+        self.assertNotIn('integration', block.lower())
+        push = re.search(r'^  push:\n    branches: \[(.*)\]$', workflow, re.M)
+        self.assertIsNotNone(push, 'the push trigger lists its branches on one line')
+        self.assertEqual(push.group(1), 'main, master')
 
     def test_a_push_rerun_runs_alone_and_cancels_nothing(self):
-        for ref in (self.LINE, 'refs/heads/main'):
+        for ref in ('refs/heads/main', 'refs/heads/master'):
             newest = self.ci_concurrency('push', ref, '9', '1')
             for attempt in ('2', '3'):
                 with self.subTest(ref=ref, attempt=attempt):
@@ -646,35 +658,12 @@ class GateContracts(unittest.TestCase):
         self.assertEqual(self.ci_concurrency('workflow_dispatch', self.LINE, '5', '2'),
                          (f'codeflow-ci-workflow_dispatch-{self.LINE}', False))
 
-    def test_integration_line_names_never_differ_only_in_case(self):
-        # GitHub compares group names without regard to case, and no function
-        # available to a top-level concurrency group can keep case, so two
-        # lines whose names differ only in case would cancel each other's
-        # runs. `codeflow epic new --integration` names a line
-        # `integration/EPC-NNN-<lower-case slug>`, so two lines it makes
-        # never form such a pair. This checks the lines the records name.
-        lower = 'refs/heads/integration/epc-001-a-line'
-        self.assertNotEqual(self.ci_concurrency('push', lower)[0], self.ci_concurrency('push', self.LINE)[0])
-        self.assertEqual(self.ci_concurrency('push', lower)[0].casefold(),
-                         self.ci_concurrency('push', self.LINE)[0].casefold(), 'GitHub treats them as one group')
-        lines = set()
-        for path in sorted((ROOT / 'project-management').rglob('*.md')):
-            lines.update(re.findall(r'(?m)^(?:integration_target|parent_line):\s*"?(integration/[^"\s#]+)',
-                                    path.read_text()))
-        self.assertIn('integration/EPC-022-the-3-2-0-milestone-fixes', lines, 'the scan must find the records')
-        by_folded = {}
-        for line in sorted(lines):
-            by_folded.setdefault(line.casefold(), []).append(line)
-        self.assertEqual([names for names in by_folded.values() if len(names) > 1], [],
-                         'integration lines that differ only in case share a concurrency group')
-
-    def test_the_ci_concurrency_comment_states_the_rule_and_its_limits(self):
+    def test_the_ci_concurrency_comment_states_the_rule(self):
         workflow = read('.github/workflows/codeflow-ci.yml')
         block = workflow.split('\nconcurrency:\n', 1)[0].rsplit('\n\n', 1)[1]
         comment = ' '.join(line.removeprefix('#').strip() for line in block.splitlines())
-        for needle in ('newer push to an integration line', 'push rerun', 'run_attempt',
-                       'does not promise that runs start in push order', "Recovery: rerun the newest tip's run",
-                       'without regard to case', 'must not form such a pair', 'never a reuse source'):
+        for needle in ('Pull request runs, reruns included', 'No other run is cancelled in progress',
+                       'push rerun', 'run_attempt', 'never a reuse source'):
             with self.subTest(needle=needle):
                 self.assertIn(needle, comment)
 
