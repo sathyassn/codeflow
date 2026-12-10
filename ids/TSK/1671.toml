@@ -1,0 +1,11 @@
+id = "TSK-1671"
+uid = "722a152c-13c4-4b10-bc0b-6405effc7f19"
+kind = "TSK"
+title = "RFC: visual proof and redacted network-trace evidence in PRs"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T19:32:54Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
