@@ -163,7 +163,7 @@ const LEVEL_VALID: &str = "off | warn | allow | block";
 /// The complete key schema: every leaf key the [`Policy`] structs deserialize,
 /// in file order (top-level, then `git`, `security` and `guidance`). A drift-guard test
 /// pins this table to the serde fields in both directions.
-pub const SCHEMA: [KeySpec; 85] = [
+pub const SCHEMA: [KeySpec; 86] = [
     // ---- top-level -------------------------------------------------------
     KeySpec {
         path: "schema_version",
@@ -571,6 +571,16 @@ pub const SCHEMA: [KeySpec; 85] = [
         valid: "a non-negative integer (character count, including the `- ` marker)",
         purpose: "Max length of a single commit-body bullet line.",
         notes: "Enforced under commit_body.",
+    },
+    KeySpec {
+        path: "git.commit_body_exempt_commits",
+        kind: KeyKind::StringList,
+        valid: "an array of 40 lowercase hex commit SHAs; absent by default",
+        purpose: "Reviewed historical commit SHAs exempt from the commit_body check in pre-push and `codeflow ci` (TSK-1665).",
+        notes: "Read from the policy authority (the destination's default branch tip), \
+                never from a pushed head. Never applies to pending new commits at \
+                commit-msg. Every other commit rule still runs on exempt commits. \
+                The shipped policy file does not list it, so an older binary never meets the key.",
     },
     KeySpec {
         path: "git.commit_footer_tokens",
@@ -1341,6 +1351,7 @@ pub fn validate_policy_str(data: &str) -> Result<(), Vec<PolicyError>> {
 
     release_pattern_errors(obj, &mut errors);
     settled_before_errors(obj, &mut errors);
+    commit_body_exempt_commits_errors(obj, &mut errors);
 
     // Backstop: catch anything the schema walk did not model (a structural
     // error, or a registry gap) rather than let the enforcement loader
@@ -1409,6 +1420,33 @@ fn settled_before_errors(obj: &serde_json::Map<String, Value>, errors: &mut Vec<
                 "invalid value '{sha}' for git.import_authority_settled_before; expected 40 lowercase hex digits"
             ),
         });
+    }
+}
+
+/// Refuse any `git.commit_body_exempt_commits` entry that is not an exact
+/// 40 lowercase hex commit SHA (TSK-1665).
+fn commit_body_exempt_commits_errors(
+    obj: &serde_json::Map<String, Value>,
+    errors: &mut Vec<PolicyError>,
+) {
+    let Some(entries) = obj
+        .get("git")
+        .and_then(Value::as_object)
+        .and_then(|git| git.get("commit_body_exempt_commits"))
+        .and_then(Value::as_array)
+    else {
+        return;
+    };
+    for sha in entries.iter().filter_map(Value::as_str) {
+        let valid = sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        if !valid {
+            errors.push(PolicyError {
+                key: "git.commit_body_exempt_commits".to_string(),
+                message: format!(
+                    "invalid value '{sha}' in git.commit_body_exempt_commits; expected 40 lowercase hex digits"
+                ),
+            });
+        }
     }
 }
 
@@ -1911,7 +1949,7 @@ mod tests {
     fn test_schema_covers_every_policy_leaf_both_ways() {
         // Keys that are absent by default serialize nothing; they are still
         // schema keys the file may carry.
-        const OPTIONAL: [&str; 13] = [
+        const OPTIONAL: [&str; 14] = [
             "security.text_guard",
             "git.pr_section_mapping",
             "git.ignored_files",
@@ -1919,6 +1957,7 @@ mod tests {
             "git.release_branch_pattern",
             "git.clean_regenerable",
             "git.import_authority_settled_before",
+            "git.commit_body_exempt_commits",
             "security.interpreter_scan",
             "security.enforcement_baseline",
             "security.workflow_pushes",
@@ -2410,5 +2449,32 @@ mod tests {
             "commit_ticket_keys":["Refs"],"commit_ticket_required":"block",
             "commit_ticket_pattern":"^PROJ-\\d+$"}}"#;
         assert!(validate_policy_str(json).is_ok());
+    }
+
+    #[test]
+    fn test_validate_commit_body_exempt_commits() {
+        let valid = r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["0123456789abcdef0123456789abcdef01234567"]}}"#;
+        assert!(
+            validate_policy_str(valid).is_ok(),
+            "valid 40-hex exempt SHA must validate: {:?}",
+            validate_policy_str(valid)
+        );
+
+        let empty = r#"{"schema_version":1,"git":{"commit_body_exempt_commits":[]}}"#;
+        assert!(validate_policy_str(empty).is_ok());
+
+        for bad in [
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["short"]}}"#,
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["0123456789ABCDEF0123456789abcdef01234567"]}}"#,
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["0123456789abcdef0123456789abcdef0123456g"]}}"#,
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":[""]}}"#,
+        ] {
+            let errs = validate_policy_str(bad).expect_err(bad);
+            assert!(
+                errs.iter()
+                    .any(|e| e.key == "git.commit_body_exempt_commits"),
+                "{bad}: {errs:?}"
+            );
+        }
     }
 }
