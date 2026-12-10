@@ -3,15 +3,109 @@
 //! `commit-tree`, `update-ref`), so issuing never touches the working tree.
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use super::IdsError;
+use crate::git::stdin::Dialogue;
 
 /// Git in one repository.
 #[derive(Debug, Clone)]
 pub struct Git {
     root: PathBuf,
+    objects: ObjectReader,
+    #[cfg(test)]
+    pub(super) reads: std::cell::RefCell<ReadCounts>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, Default)]
+pub(super) struct ReadCounts {
+    pub children: Vec<String>,
+    pub blobs: Vec<String>,
+}
+
+/// The one `cat-file --batch` child a [`Git`] keeps for [`Git::object`],
+/// started at its first object. A clone starts its own.
+#[derive(Debug, Default)]
+struct ObjectReader(std::cell::RefCell<Option<Dialogue>>);
+
+impl Clone for ObjectReader {
+    fn clone(&self) -> ObjectReader {
+        ObjectReader::default()
+    }
+}
+
+/// One object as `cat-file --batch` answered it, in full.
+#[derive(Debug)]
+pub(super) struct Object {
+    pub id: String,
+    pub kind: String,
+    pub bytes: Vec<u8>,
+}
+
+impl ObjectReader {
+    /// Ask the child for `name`, starting it with `command` when none is
+    /// kept. It is kept only after a whole answer.
+    fn ask(&self, command: impl FnOnce() -> Command, name: &str) -> std::io::Result<Answer> {
+        let mut kept = self.0.borrow_mut();
+        let mut dialogue = match kept.take() {
+            Some(dialogue) => dialogue,
+            None => Dialogue::start(&mut command())?,
+        };
+        let answer = read_answer(dialogue.ask(name)?, name)?;
+        *kept = Some(dialogue);
+        Ok(answer)
+    }
+}
+
+/// One whole answer of `cat-file --batch`.
+enum Answer {
+    Found(Object),
+    Missing,
+}
+
+/// Read one answer to a request for `name`.
+///
+/// # Errors
+///
+/// Returns an error when the answer is not whole, after which the child
+/// cannot be asked again.
+fn read_answer(answers: &mut impl std::io::BufRead, name: &str) -> std::io::Result<Answer> {
+    let not_whole = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let mut header = Vec::new();
+    answers.read_until(b'\n', &mut header)?;
+    let header = header.strip_suffix(b"\n").ok_or_else(not_whole)?;
+    let header = std::str::from_utf8(header).map_err(|_| not_whole())?;
+    if header.strip_suffix(" missing") == Some(name) {
+        return Ok(Answer::Missing);
+    }
+    let fields: Vec<_> = header.split(' ').collect();
+    let [id, kind, size] = fields.as_slice() else {
+        return Err(not_whole());
+    };
+    let size: u64 = size.parse().map_err(|_| not_whole())?;
+    if !is_full_id(id) || (is_full_id(name) && *id != name) {
+        return Err(not_whole());
+    }
+    let framed = size.checked_add(1).ok_or_else(not_whole)?;
+    let mut bytes = Vec::new();
+    answers.by_ref().take(framed).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != framed || bytes.pop() != Some(b'\n') {
+        return Err(not_whole());
+    }
+    Ok(Answer::Found(Object {
+        id: (*id).to_string(),
+        kind: (*kind).to_string(),
+        bytes,
+    }))
+}
+
+/// Whether `name` is a full object id, which names that one object and never
+/// a ref of the same name.
+pub(super) fn is_full_id(name: &str) -> bool {
+    matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 impl Git {
@@ -20,6 +114,9 @@ impl Git {
     pub fn new(root: &Path) -> Git {
         Git {
             root: root.to_path_buf(),
+            objects: ObjectReader::default(),
+            #[cfg(test)]
+            reads: std::cell::RefCell::default(),
         }
     }
 
@@ -30,6 +127,8 @@ impl Git {
     }
 
     fn command(&self, args: &[&str]) -> Command {
+        #[cfg(test)]
+        self.reads.borrow_mut().children.push(args.join(" "));
         let mut command = crate::workgraph::history::command();
         command
             .arg("-C")
@@ -46,7 +145,7 @@ impl Git {
             args.first(),
             Some(&"log" | &"rev-list" | &"merge-base" | &"cherry" | &"diff-tree")
         ) {
-            crate::workgraph::history::check_command(&self.root)
+            crate::workgraph::history::check_query(&self.root)
                 .map_err(|error| IdsError::Git(format!("git {}: {error}", args[0])))?;
         }
         Ok(())
@@ -254,6 +353,19 @@ impl Git {
     ///
     /// Returns an error when git fails or its output is malformed.
     pub fn blobs(&self, ids: &[String]) -> Result<HashMap<String, Vec<u8>>, IdsError> {
+        let objects = self.batch(ids)?;
+        Ok(objects
+            .into_iter()
+            .map(|(id, object)| (id, object.bytes))
+            .collect())
+    }
+
+    /// The objects that [`Git::blobs`] reads, with the kind of each.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when git fails or its output is malformed.
+    pub(super) fn batch(&self, ids: &[String]) -> Result<HashMap<String, Object>, IdsError> {
         let mut out = HashMap::new();
         if ids.is_empty() {
             return Ok(out);
@@ -287,6 +399,11 @@ impl Git {
                     "git cat-file: requested blob {id} is missing; repair the repository objects, then retry"
                 )));
             }
+            #[cfg(test)]
+            self.reads
+                .borrow_mut()
+                .blobs
+                .push(header.split(' ').next().unwrap_or_default().to_string());
             let size: usize = header
                 .rsplit(' ')
                 .next()
@@ -295,10 +412,37 @@ impl Git {
             let body = stdout
                 .get(cursor..cursor + size)
                 .ok_or_else(|| IdsError::Git("git cat-file: truncated body".to_string()))?;
-            out.insert(id.clone(), body.to_vec());
+            let mut fields = header.split(' ').map(str::to_string);
+            let object = Object {
+                id: fields.next().unwrap_or_default(),
+                kind: fields.next().unwrap_or_default(),
+                bytes: body.to_vec(),
+            };
+            out.insert(id.clone(), object);
             cursor += size + 1;
         }
         Ok(out)
+    }
+
+    /// Read one object through this value's one `cat-file --batch` child,
+    /// however many objects are read.
+    ///
+    /// `None` means that the child gave no whole answer: the object is
+    /// missing or unreadable, or the child ended. It proves nothing about the
+    /// object, so the caller asks Git again with a command of its own, whose
+    /// refusal it reports.
+    pub(super) fn object(&self, name: &str) -> Option<Object> {
+        let command = || self.command(&["cat-file", "--batch"]);
+        match self.objects.ask(command, name) {
+            Ok(Answer::Found(object)) => {
+                #[cfg(test)]
+                if object.kind == "blob" {
+                    self.reads.borrow_mut().blobs.push(object.id.clone());
+                }
+                Some(object)
+            }
+            Ok(Answer::Missing) | Err(_) => None,
+        }
     }
 
     /// `(mode, blob, path)` for every file in `rev`'s tree under `paths`.
@@ -555,6 +699,17 @@ mod tests {
             let text = error.to_string();
             assert!(!text.contains("FAKE_REGISTRY_TOKEN"));
             assert_eq!(text.matches("https://***@host.invalid/repo").count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_cut_answer_is_not_whole() {
+        let name = "0123456789abcdef0123456789abcdef01234567";
+        let whole = format!("{name} blob 4\na\nb\n\n").into_bytes();
+        let answer = read_answer(&mut whole.as_slice(), name).unwrap();
+        assert!(matches!(answer, Answer::Found(object) if object.bytes == b"a\nb\n"));
+        for end in 0..whole.len() {
+            assert!(read_answer(&mut &whole[..end], name).is_err(), "{end}");
         }
     }
 

@@ -90,7 +90,8 @@ Merge:
 
 - PR CI checks the actual proposed merge tree, which is more than the absence
   of conflicts.
-- Main-push and integration-line CI repeat the state check without writing.
+- Main-push CI repeats the state check without writing. A push to an
+  integration line starts no run ("Where CI suites run").
 - These release jobs live in `codeflow-release.yml`, outside the managed
   `codeflow-ci.yml` that every adopter receives. No scaffold installs them.
 - A PR check tests the merge with `main` as it was when the run started, so
@@ -130,11 +131,16 @@ Local-artifact authority job:
     coverage shards and their report, which applies the line floor.
   - `windows` is the one verdict over the Windows build, checks, test
     partitions and journeys.
-  - On a push to main or to an integration line whose merge commit has
+  - On a push to main whose merge commit has
     exactly the tree of a pull request head whose `codeflow-ci` run passed
     every job, both verdicts pass by naming that run and the gate and
-    Windows jobs are skipped (`scripts/ci-reuse.py`, TSK-265, TSK-359). The
-    run must be the one for the merged pull request into that line, and its
+    Windows jobs are skipped (`scripts/ci-reuse.py`, TSK-265, TSK-359). A
+    line push starts no run, so this applies to main only. This is the
+    reuse the workflows run today; after TSK-1452's restore, ruling 2 of
+    "Where CI suites run" widens it to every check, the security, policy
+    and admission jobs included, and a run that ran only the short checks
+    gives the push no heavy result to reuse. The
+    run must be the one for the merged pull request into main, and its
     own recorded provenance (pull request number, base line, head, merge
     tree, workflow file and Ubuntu and Windows runner images) must equal the
     push's, with a recorded base the line already held. Every job the push
@@ -233,8 +239,75 @@ runs only the short checks below (Director ruling, 2026-11-11). While
 `main` runs the same short checks, and the full Linux and Windows suites
 run only on the daily run of `main`'s tip and on a manual dispatch.
 [ADR-0097](decisions/ADR-0097-ci-suite-placement-by-event.md) records the
-placement by event and its dated history. Changing where a suite runs is
-an operator decision; agents and Coordinators never rule on it.
+placement by event and its dated history, and
+[ADR-0102](decisions/ADR-0102-a-marked-epic-reaches-main-once-and-complete-and.md)
+records the rulings that replace parts of it. Changing where a suite runs
+is an operator decision; agents and Coordinators never rule on it.
+
+Sathya ruled on the target placement on 2026-11-26. It replaces the
+earlier target of every Linux gate and every Windows job on every pull
+request into `main` (ADR-0102, 2026-11-11), and applies once `main`'s
+relaxed checks are restored (TSK-1452):
+
+1. The heavy suites (the full Linux gate and the Windows jobs) run nightly
+   on `main`, skipped when `main`'s tip already has a green full run. An
+   epic's pull request into `main` runs them only when it touches gate,
+   build or workflow files. Every pull request into `main` runs the short
+   checks.
+2. A push to `main` reuses every check of its pull request's run, the
+   security, policy and admission jobs included, only when the tree is
+   strictly equal; anything else runs in full.
+3. Before a task lands on its line: its targeted tests, the quick gate
+   (`codeflow test --mode quick`) and a cross-family review. Before the
+   epic's pull request into `main`: one local full gate on the line tip,
+   with its result in the pull request body. No full gate runs per task
+   landing.
+4. The bar is zero failing tests, not zero new failing tests. A
+   records-only pull request runs the short checks only. There is no merge
+   queue and no hosted trigger on a line.
+
+How the rulings apply:
+
+- **Gate, build or workflow files** (ruling 1) are exactly these paths. A
+  pull request into `main` that touches any of them runs the heavy suites;
+  one that touches none runs the short checks only. TSK-1445 builds this
+  list into the workflow's path filter and its parity check, and changing
+  the list is an operator decision.
+  - Workflow files: every file under `.github/workflows/`.
+  - Gate files: `.codeflow/test-config.json`,
+    `.codeflow/test-config.schema.json`, `scripts/gate-binary.py`,
+    `scripts/gate-parity.py`, `scripts/journey-gate.py`,
+    `scripts/contract-scans.py`, `scripts/coverage-merge.py`,
+    `scripts/partition-check.py`,
+    `scripts/windows-daily.py`, `scripts/ci-reuse.py`,
+    `scripts/policy-admission.py` and `scripts/with-node.py`.
+  - Build files: `Cargo.toml`, `Cargo.lock`, each crate's `Cargo.toml`
+    under `crates/`, `rust-toolchain.toml`, `.cargo/config.toml` and
+    `dist-workspace.toml`.
+- **Reuse** (ruling 2) means the same tree and the same workflow files,
+  with trust inputs read from the trusted base, never from the pushed
+  tree. On a reuse miss the job runs in full. A pull request run that ran
+  only the short checks has no heavy result to reuse; the nightly run
+  covers it.
+- **A skipped heavy job is never proof**, on a pull request, on a push or
+  on the nightly run. A skipped nightly run names the green full run it
+  relies on.
+- **The daily records sync pull request** into `main`, which brings the
+  lines' landed records to `main`, runs the short checks only. It never
+  counts as a proof pull request, and it is never the "first pull request
+  after switch-on" that a proof of the restored checks needs.
+
+| Event, after the restore | Short checks | Linux gates and Windows jobs |
+|---|---|---|
+| Push to an integration line | no run | no run |
+| Pull request into `main`, records only, the daily records sync included | yes | no; never a proof |
+| Pull request into `main` that touches a gate, build or workflow file above | yes | yes |
+| Any other pull request into `main` | yes | no |
+| Push to `main` | reused from the pull request's run under strict equality, else run | when the pull request's run had them, reused under strict equality, else run; when it did not, the nightly run covers them |
+| Nightly run, `main`'s tip | as the daily run below | yes, skipped when the tip already has a green full run |
+| Manual dispatch | as the daily run below | yes |
+
+The table below is what the workflows run today, while `main` is relaxed.
 
 | Event | Short checks | Linux build, lint, tests and coverage | Windows checks, journeys and partitions | Release gates |
 |---|---|---|---|---|
@@ -257,18 +330,21 @@ an operator decision; agents and Coordinators never rule on it.
   required check, since GitHub treats a skipped required check as a
   success. So a required list names only checks that run on every ready
   pull request into that branch: `commit standards`, `release impact`,
-  `secret scan` and `security review`. `codeflow gates` and `windows`
-  return to `main`'s list only after their jobs run on pull requests into
-  `main` again.
-- A line has no hosted run of its own. A landing on a line is proven by the
-  local evidence on the landing candidate (quick and targeted tests and the
-  security scans, run locally and recorded in the pull request body)
-  together with the pull request checks of each member. The full gate runs
-  locally, alone, on `main`'s tip after each landed group. Windows proof
-  comes from the daily run or a manual dispatch on `main`.
-- Verdict reuse applies only to a push, and while `main` is relaxed a push
-  runs no suite, so nothing is reused for now. The daily run and a manual
-  dispatch run the suites.
+  `secret scan` and `security review`. Under ruling 1, `codeflow gates`
+  and `windows` run only on some pull requests into `main`, so they do not
+  return to `main`'s required list while that holds.
+- A line has no hosted run of its own. A task lands on its line on its
+  targeted tests, the quick gate and a cross-family review (ruling 3). One
+  local full gate runs on the line tip before the epic's pull request into
+  `main`, and its result goes in that pull request's body. The bar is zero
+  failing tests. Windows proof comes from the nightly (today, daily) run or
+  a manual dispatch on `main`, and from any pull request into `main` that
+  touches gate, build or workflow files.
+- Verdict reuse applies only to a push to `main`. While `main` is relaxed a
+  push runs no suite, so nothing is reused for now; the daily run and a
+  manual dispatch run the suites. After the restore, the push reuses every
+  check its pull request's run passed, the security, policy and admission
+  jobs included, only under strict equality (ruling 2).
 - A push to an integration line starts no run (permanent placement,
   operator ruling 2026-11-11), so no line push run is cancelled. A newer
   pull request run on a ref cancels the older one (the `concurrency` block
@@ -285,7 +361,7 @@ The workflows apply the table as follows:
 - While `main` is relaxed, every Linux gate job, every full-suite Windows
   job (the test build, the partitions, the checks and the journeys) and
   both verdict jobs in `codeflow-ci.yml` run only on `schedule` and
-  `workflow_dispatch`, and the reduced Windows tier is off. The image, tier
+  `workflow_dispatch`. The reduced Windows tier is removed. The image
   and provenance helper jobs keep their other events. The workflow's
   header lists what restoring `main`'s checks adds back; the restore adds
   no clause for a line push or a line pull request.
@@ -294,6 +370,30 @@ The workflows apply the table as follows:
   workflows (`windows-daily.yml`, `windows-daily-verdict.yml`) are switched
   off by the operator while `main` is relaxed, so no line has a scheduled
   run.
+
+### Hash placement of hosted tests
+
+Windows builds one nextest archive and runs it in sixteen `hash:M/16`
+partitions. Linux coverage uses three `hash:M/3` shards. Neither reads a
+measured timing plan. New tests need no plan refresh.
+
+`scripts/partition-check.py check` compares the test listing with every
+JUnit report. A listed test must execute once in its hash partition; a
+missing report, skipped owed test, duplicate, wrong partition or unlisted
+test fails the check. Test time plus setup must stay within 24 minutes:
+2 minutes of setup for Windows, 6 for coverage. A hung Windows test ends
+after 12 minutes under the `windows-hosted` profile; local profiles keep
+their existing behavior.
+
+These changes preserve the placement table above. The first full hosted
+proof after the merge is a daily or dispatched full run on main, with its
+exact SHA and every partition's result recorded in the pull request's
+after-merge checklist and on EPC-028; whoever merges owes it. Main's relaxation returns only under the
+conditions in the workspace's
+`coordination/coordinators/parallel/notes/ci-relaxations-2026-11-11.md`:
+the backlog, epic C templates and guard fixes must meet the recorded
+condition and the operator decides. Jobs return before required checks.
+Line pushes never return. The separate daily workflows stay disabled.
 
 ## Technical
 
@@ -487,7 +587,7 @@ Three planes check release state, from cheapest to authoritative:
 |---|---|---|
 | Pre-push | `release.py preflight` for each pushed branch | only a push that breaks a release tree its base kept valid |
 | `codeflow integrate` | `release.py check-state --structural` in the test stage | an invalid tree |
-| CI, `codeflow-release.yml` | `release impact` (full `check-pr`) on pull requests; `release state` on pushes to `main` and `integration/**` | yes |
+| CI, `codeflow-release.yml` | `release impact` (full `check-pr`) on pull requests; `release state` on pushes to `main`; a line push starts no run | yes |
 
 The first two planes are the local planes:
 
@@ -663,7 +763,7 @@ ADR-0013, ADR-0014 and the parity section of
 | Duo contract and interactive lanes | The host-neutral duo contract test passes. Both native interactive lanes complete a scoped canary with the task's required Model Context Protocol (MCP) tools: Claude Code to Codex through the interactive Codex CLI in a Herdr tab (the plugin only as a recorded fallback), and Codex to Claude through task-scoped Herdr (tmux as the last fallback) with the qualified tracked Stop/StopFailure lifecycle, as `cf-model-orchestrator/resources/routing/transport.md` states. Record versions, effort, exact commands, observed tool access and graceful degradation. Auth status output never replaces a working interactive session |
 | Ensemble and model bindings | The current ensemble record, selectors and effort and worker policy name only bindings qualified for this release. Every `capability-supported` harness catalog entry still proves the full capability contract, and catalog support is never taken as concrete binding qualification. Any changed concrete binding has an approved full native result, not only a diagnostic pack. `codeflow doctor --check model-bindings` passes for each retained local promotion record, or the exact non-probeable native canary needed is recorded; requested and observed identity, harness version and declared settings drift are resolved. The repository's project selection is absent or empty, or resolves atomically to exact stable-role binding IDs; a diagnostic pack or parseable harness name is not promotion evidence |
 | CodeQL | Before the repository is public, no committed CodeQL workflow has entered the portable scaffold and the CodeQL state stays pending. After it is public, enable GitHub CodeQL default setup for Rust with `security-extended`, and confirm tool status shows the intended files analyzed with zero extraction or configuration errors. Treat it as advisory until five consecutive applicable PR runs are healthy, then decide separately whether branch protection should require it. Roll back branch-protection requirements before disabling the setup |
-| Coverage | The one instrumented run, `cargo llvm-cov nextest --workspace --no-fail-fast --fail-under-lines 90 --profile codeflow` (the `rust-coverage` target of the full gate), passes locally. CI runs the same command as two shards and applies the same floor to their merged count. CI billing or availability never substitutes for this evidence |
+| Coverage | The one instrumented run, `cargo llvm-cov nextest --workspace --no-fail-fast --fail-under-lines 90 --profile codeflow` (the `rust-coverage` target of the full gate), passes locally. CI runs the same command as three hash shards and applies the same floor to their merged count. CI billing or availability never substitutes for this evidence |
 | Distribution plan | `cargo dist plan --output-format=json` lists all four archives, both installers and the native runner rows |
 | Source archive | `source.tar.gz` comes from `git archive`, so it leaves out `docs/verification/` (`export-ignore` in `.gitattributes`). A contract test compares the real archive with the tracked files |
 | Installers | Canary the shell installer on each macOS and Linux architecture and the PowerShell installer on Windows. Confirm WSL2 selects the Linux archive and native Windows installs `codeflow.exe` |
