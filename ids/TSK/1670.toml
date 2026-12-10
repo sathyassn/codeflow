@@ -1,0 +1,11 @@
+id = "TSK-1670"
+uid = "c45ba3b2-2d6f-4481-a002-42d9cb2682a9"
+kind = "TSK"
+title = "Bump serde_json and css-what for osv-scanner"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T14:00:37Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
