@@ -1,0 +1,11 @@
+id = "TSK-1676"
+uid = "64c02b31-f416-48d1-b484-e20d37255dcf"
+kind = "TSK"
+title = "Ensure pre-push setsid process-group teardown"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T23:52:40Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
