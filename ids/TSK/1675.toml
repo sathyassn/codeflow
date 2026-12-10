@@ -1,0 +1,11 @@
+id = "TSK-1675"
+uid = "322ca948-e0c9-4653-b492-fd7d8457cf7f"
+kind = "TSK"
+title = "Preserve custom hooks in codeflow update"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-10T23:52:10Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
