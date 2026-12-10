@@ -1424,7 +1424,8 @@ fn settled_before_errors(obj: &serde_json::Map<String, Value>, errors: &mut Vec<
 }
 
 /// Refuse any `git.commit_body_exempt_commits` entry that is not an exact
-/// 40 lowercase hex commit SHA (TSK-1665).
+/// 40 lowercase hex commit SHA (TSK-1665). Never echo the submitted value in
+/// the error message, in case a secret or arbitrary text was placed there.
 fn commit_body_exempt_commits_errors(
     obj: &serde_json::Map<String, Value>,
     errors: &mut Vec<PolicyError>,
@@ -1437,13 +1438,22 @@ fn commit_body_exempt_commits_errors(
     else {
         return;
     };
-    for sha in entries.iter().filter_map(Value::as_str) {
+    for (index, entry) in entries.iter().enumerate() {
+        let Some(sha) = entry.as_str() else {
+            errors.push(PolicyError {
+                key: "git.commit_body_exempt_commits".to_string(),
+                message: format!(
+                    "invalid entry at index {index} in git.commit_body_exempt_commits; expected a 40-lowercase-hex string"
+                ),
+            });
+            continue;
+        };
         let valid = sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
         if !valid {
             errors.push(PolicyError {
                 key: "git.commit_body_exempt_commits".to_string(),
                 message: format!(
-                    "invalid value '{sha}' in git.commit_body_exempt_commits; expected 40 lowercase hex digits"
+                    "invalid entry at index {index} in git.commit_body_exempt_commits; expected 40 lowercase hex digits"
                 ),
             });
         }
@@ -1614,7 +1624,14 @@ fn validate_leaf(path: &str, value: &Value, errors: &mut Vec<PolicyError>) {
             }
         }
         KeyKind::StringList => {
-            if !value
+            if path == "git.commit_body_exempt_commits" {
+                if !value.is_array() {
+                    errors.push(PolicyError {
+                        key: path.to_string(),
+                        message: "invalid value for git.commit_body_exempt_commits; expected an array of 40-lowercase-hex strings".to_string(),
+                    });
+                }
+            } else if !value
                 .as_array()
                 .is_some_and(|a| a.iter().all(Value::is_string))
             {
@@ -2468,12 +2485,41 @@ mod tests {
             r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["0123456789ABCDEF0123456789abcdef01234567"]}}"#,
             r#"{"schema_version":1,"git":{"commit_body_exempt_commits":["0123456789abcdef0123456789abcdef0123456g"]}}"#,
             r#"{"schema_version":1,"git":{"commit_body_exempt_commits":[""]}}"#,
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":[42]}}"#,
+            r#"{"schema_version":1,"git":{"commit_body_exempt_commits":"not-an-array"}}"#,
         ] {
             let errs = validate_policy_str(bad).expect_err(bad);
             assert!(
                 errs.iter()
                     .any(|e| e.key == "git.commit_body_exempt_commits"),
                 "{bad}: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_validate_commit_body_exempt_commits_never_echoes_rejected_values() {
+        let secret_str = "example_secret_token_must_not_be_echoed_98765";
+        let secret_obj_val = "example_secret_obj_value_must_not_be_echoed";
+        let json = format!(
+            r#"{{"schema_version":1,"git":{{"commit_body_exempt_commits":["{secret_str}",{{"token":"{secret_obj_val}"}}]}}}}"#
+        );
+        let errs = validate_policy_str(&json).expect_err("invalid entries must fail");
+        assert!(
+            errs.iter().any(|e| e.key == "git.commit_body_exempt_commits"
+                && e.message.contains("index 0")),
+            "expected index 0 error: {errs:?}"
+        );
+        assert!(
+            errs.iter().any(|e| e.key == "git.commit_body_exempt_commits"
+                && e.message.contains("index 1")),
+            "expected index 1 error: {errs:?}"
+        );
+        for err in &errs {
+            assert!(
+                !err.message.contains(secret_str) && !err.message.contains(secret_obj_val),
+                "rejected value leaked in error message: {}",
+                err.message
             );
         }
     }
