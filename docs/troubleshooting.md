@@ -306,6 +306,30 @@ task branch, commit the record, and run `codeflow work start TSK-NNN`;
 `codeflow ci` then judges the task as `todo` and shows the removed Blocker.
 An open `depends_on` predecessor still refuses the task.
 
+## A task waits on an open dependency
+
+`work.stable_planning_anchor: task TSK-NNN depends on TSK-MMM, whose
+anchored status is ... not complete` means the target still records the
+edge and its predecessor is open. Admission reads the edges from the
+merge-base, so committing the task's record again on the task branch does
+not change the result. One of these routes clears it:
+
+- Wait until the predecessor is complete on the target, merge the target
+  into the task branch, then run `codeflow work start TSK-NNN`.
+- Stack on the predecessor's reviewed head with `--on TSK-MMM@SHA`.
+- Remove or narrow the edge first. For a standalone task, open a pull
+  request whose only change is the task's own record, and within it only
+  `depends_on`: drop an edge, turn a code edge into a `research` or
+  `decision` edge with a `pin`, or add the missing `pin` of such an edge.
+  `codeflow ci` admits that range without requiring the edges it changes
+  to be met, since it starts no work. Once it lands, merge the target into
+  the task branch and run `codeflow work start TSK-NNN`. An epic task
+  changes its edges through the epic's planning amendment.
+
+A range that changes the edges and anything else, code or another file or
+another field of the record, is judged against the target's edges and
+stays refused.
+
 `work.records: status ... is refused at commit ...` names the one commit
 whose status step is illegal; change status with `codeflow task status`,
 one legal step per commit. `status history cannot be read` names its cause

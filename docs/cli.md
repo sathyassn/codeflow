@@ -504,6 +504,13 @@ without changing its mode may name one existing epic or
 task for the [secret-scan exemption class](policy-reference.md#secret-scan-exemption-pull-requests).
 It skips dependency readiness while retaining other checks and repository
 approval requirements.
+A range whose only change is one standalone task's own record, and there
+only its `depends_on` edges, removing an edge or narrowing a code edge to
+a pinned `research` or `decision` edge, starts no work: `codeflow ci`
+admits it without requiring the edges it changes to be met, and keeps
+every other admission check. Code work on the task is still judged
+against the edges the target holds
+([troubleshooting](troubleshooting.md#a-task-waits-on-an-open-dependency)).
 A pull request's `Task:` line may list several epics, `Task: EPC-001,
 EPC-002`, only for a planning amendment; `codeflow ci` then prints one
 `work.planning_amendment` note per change, grouped by epic, and refuses a

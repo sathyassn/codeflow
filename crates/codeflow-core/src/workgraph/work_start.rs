@@ -182,11 +182,20 @@ pub enum NotReady {
 impl WorkStartError {
     /// The catalogued step that clears this refusal of a task's admission:
     /// a task blocked on the target is unblocked in its own pull request
-    /// (TSK-1036); any other refusal reconciles the planning anchor.
+    /// (TSK-1036); an unmet dependency is met, stacked on or narrowed, and
+    /// never sent to commit a record the merge-base already holds; any
+    /// other refusal reconciles the planning anchor.
     #[must_use]
     pub fn admission_remedy(&self, target: &str, task_id: &str) -> crate::remedy::Remedy {
         match self {
             Self::Blocked { .. } => crate::remedy::WORK_START_UNBLOCK.with(&[("id", task_id)]),
+            Self::DependencyIncomplete { .. }
+            | Self::DependencyOnOtherLine { .. }
+            | Self::DependencyLineUnknown { .. }
+            | Self::DependencyUnpinned { .. }
+            | Self::DependencyPin { .. } => {
+                crate::remedy::WORK_START_DEPENDENCY.with(&[("target", target), ("id", task_id)])
+            }
             _ => crate::remedy::WORK_START_MERGE_PLANNING
                 .with(&[("target", target), ("id", task_id)]),
         }
@@ -2667,6 +2676,19 @@ fn check_task_anchor(
         pins,
     )
     .map_err(WorkStartError::Repository)?;
+    // A range that changes only this standalone task's record, and there
+    // only removes or narrows its edges, starts no work, so the edges the
+    // target still holds need not be met for it to land. Code work is
+    // judged against the target's edges until the narrowed record is there.
+    let narrows_edges = admission == Admission::Work
+        && at_base
+        && head.is_some()
+        && super::edge_narrowing::only_narrows_edges(
+            &repo,
+            Oid::from_str(&merge_base).map_err(|e| WorkStartError::Repository(e.to_string()))?,
+            head_id,
+            task_id,
+        );
     let anchored = validate_task_structure(
         &repo,
         &records,
@@ -2674,7 +2696,7 @@ fn check_task_anchor(
         target,
         pins,
         &mut None,
-        admission != Admission::SecretScanExemption,
+        admission != Admission::SecretScanExemption && !narrows_edges,
     )?;
     // The start gate judges the record as the merge base has it, with a
     // reopen or an unblock in this range projected above: a task complete
