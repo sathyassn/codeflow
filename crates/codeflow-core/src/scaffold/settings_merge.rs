@@ -1395,7 +1395,7 @@ mod tests {
     }
 
     /// The compaction keys as releases before 3.2.0 shipped them; the
-    /// presets now carry 35 (`ENV_PRESET_NEXT`).
+    /// presets moved to 35 (`ENV_PRESET_35`) and now carry 40 (`ENV_PRESET_NEXT`).
     const ENV_PRESET: &str = r#"{
         "env": {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
@@ -1517,11 +1517,19 @@ mod tests {
         assert_eq!(report.len(), 2, "{report:?}");
     }
 
-    /// The compaction keys after the shipped percentage moved (TSK-1029).
-    const ENV_PRESET_NEXT: &str = r#"{
+    /// The compaction keys as 3.2.0 shipped them (TSK-1029).
+    const ENV_PRESET_35: &str = r#"{
         "env": {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
             "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35"
+        }
+    }"#;
+
+    /// The compaction keys after the shipped percentage moved to 40.
+    const ENV_PRESET_NEXT: &str = r#"{
+        "env": {
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
+            "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
         }
     }"#;
 
@@ -1530,44 +1538,54 @@ mod tests {
     /// unchanged key and the project's own keys stay as they are.
     #[test]
     fn an_env_value_still_at_the_recorded_default_moves_to_the_new_one() {
-        let user = r#"{
-            "env": {
-                "KEEP_PROJECT_VALUE": "opaque-secret",
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-                "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"
-            }
-        }"#;
-        let mut report = vec![];
-        let merged =
-            merge_settings_from_baseline(user, Some(ENV_PRESET), ENV_PRESET_NEXT, &mut report)
-                .unwrap();
-        assert_eq!(
-            env_of(&merged),
-            serde_json::json!({
-                "KEEP_PROJECT_VALUE": "opaque-secret",
-                "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-                "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35"
-            })
-        );
-        assert_eq!(
-            report,
-            vec![
-                "settings: updated env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE to the new shipped default"
-                    .to_string()
-            ]
-        );
-        assert_no_values(&report, &["\"50\"", "\"35\"", "opaque-secret"]);
+        for (earlier_val, earlier_preset) in [("50", ENV_PRESET), ("35", ENV_PRESET_35)] {
+            let user = format!(
+                r#"{{
+                    "env": {{
+                        "KEEP_PROJECT_VALUE": "opaque-secret",
+                        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
+                        "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "{earlier_val}"
+                    }}
+                }}"#
+            );
+            let mut report = vec![];
+            let merged = merge_settings_from_baseline(
+                &user,
+                Some(earlier_preset),
+                ENV_PRESET_NEXT,
+                &mut report,
+            )
+            .unwrap();
+            assert_eq!(
+                env_of(&merged),
+                serde_json::json!({
+                    "KEEP_PROJECT_VALUE": "opaque-secret",
+                    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
+                    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+                }),
+                "from {earlier_val}"
+            );
+            assert_eq!(
+                report,
+                vec![
+                    "settings: updated env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE to the new shipped default"
+                        .to_string()
+                ],
+                "from {earlier_val}"
+            );
+            assert_no_values(&report, &["\"50\"", "\"35\"", "\"40\"", "opaque-secret"]);
 
-        let mut again = vec![];
-        let twice = merge_settings_from_baseline(
-            &merged,
-            Some(ENV_PRESET_NEXT),
-            ENV_PRESET_NEXT,
-            &mut again,
-        )
-        .unwrap();
-        assert_eq!(merged, twice);
-        assert!(again.is_empty(), "{again:?}");
+            let mut again = vec![];
+            let twice = merge_settings_from_baseline(
+                &merged,
+                Some(ENV_PRESET_NEXT),
+                ENV_PRESET_NEXT,
+                &mut again,
+            )
+            .unwrap();
+            assert_eq!(merged, twice);
+            assert!(again.is_empty(), "{again:?}");
+        }
     }
 
     /// TSK-1029 AC-1: a value the project chose stays when the shipped
@@ -1575,45 +1593,56 @@ mod tests {
     /// cannot tell a shipped value from the project's own, so it keeps both.
     #[test]
     fn an_env_value_the_project_chose_stays_when_the_default_moves() {
-        let chosen = r#"{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40",
+        let chosen = r#"{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "45",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}"#;
-        let mut report = vec![];
-        let merged =
-            merge_settings_from_baseline(chosen, Some(ENV_PRESET), ENV_PRESET_NEXT, &mut report)
-                .unwrap();
-        assert_eq!(env_of(&merged)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "40");
         let kept = "settings: kept the project's \"env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\"; \
                     the shipped default changed";
-        assert!(report.iter().any(|line| line == kept), "{report:?}");
-        assert!(is_standing_note(kept));
-        // Once the baseline records the new default, the value is just the
-        // project's own and the note is no longer standing.
-        let mut next = vec![];
-        merge_settings_from_baseline(&merged, Some(ENV_PRESET_NEXT), ENV_PRESET_NEXT, &mut next)
+        for earlier_preset in [ENV_PRESET, ENV_PRESET_35] {
+            let mut report = vec![];
+            let merged = merge_settings_from_baseline(
+                chosen,
+                Some(earlier_preset),
+                ENV_PRESET_NEXT,
+                &mut report,
+            )
             .unwrap();
-        assert!(next.iter().all(|line| !is_standing_note(line)), "{next:?}");
-        assert_no_values(&report, &["\"40\"", "\"35\"", "\"50\""]);
+            assert_eq!(env_of(&merged)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "45");
+            assert!(report.iter().any(|line| line == kept), "{report:?}");
+            assert!(is_standing_note(kept));
+            // Once the baseline records the new default, the value is just the
+            // project's own and the note is no longer standing.
+            let mut next = vec![];
+            merge_settings_from_baseline(
+                &merged,
+                Some(ENV_PRESET_NEXT),
+                ENV_PRESET_NEXT,
+                &mut next,
+            )
+            .unwrap();
+            assert!(next.iter().all(|line| !is_standing_note(line)), "{next:?}");
+            assert_no_values(&report, &["\"45\"", "\"40\"", "\"35\"", "\"50\""]);
+        }
 
-        let shipped_before = r#"{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50",
+        let shipped_before = r#"{"env": {"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}"#;
         let mut unrecorded = vec![];
         let kept = merge_settings(shipped_before, ENV_PRESET_NEXT, &mut unrecorded).unwrap();
-        assert_eq!(env_of(&kept)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "50");
+        assert_eq!(env_of(&kept)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "35");
         let mut prior = vec![];
         let kept = merge_settings_from_prior_release(
             shipped_before,
-            ENV_PRESET,
+            ENV_PRESET_35,
             ENV_PRESET_NEXT,
             &mut prior,
         )
         .unwrap();
-        assert_eq!(env_of(&kept)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "50");
+        assert_eq!(env_of(&kept)["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "35");
 
         // A key the project deleted stays deleted when its default moves.
         let deleted = r#"{"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}"#;
         let mut gone = vec![];
         let merged =
-            merge_settings_from_baseline(deleted, Some(ENV_PRESET), ENV_PRESET_NEXT, &mut gone)
+            merge_settings_from_baseline(deleted, Some(ENV_PRESET_35), ENV_PRESET_NEXT, &mut gone)
                 .unwrap();
         assert!(env_of(&merged)
             .get("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE")

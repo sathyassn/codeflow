@@ -17,7 +17,7 @@
     ".agents/skills/cf-customize/references/claude-context-policy.md": {
       "src": "agents/skills/cf-customize/references/claude-context-policy.md",
       "ownership": "managed",
-      "sha256": "917ed4232ec65a43a81677f4c1d95662017dd774d60327c51cfe9c48ee72be76",
+      "sha256": "2fe69145e8cc9127408ac16c8860c608581f6511059b5e5d59bf0e344f36db65",
       "exec": false
     },
     ".agents/skills/cf-customize/references/personal-settings.md": {
@@ -1361,7 +1361,7 @@
     ".claude/settings.json": {
       "src": "settings/default.json",
       "ownership": "managed-region",
-      "sha256": "79f3a5d6d20644aae09671369fe9f1607271831149f14ae709b1451b3db7557a",
+      "sha256": "6ead6e3e0d4957269a5f2430f3f82c4716c269eb81daca18896224246b8dd2e1",
       "exec": false
     },
     ".claude/skills/cf-consult/SKILL.md": {
@@ -1379,7 +1379,7 @@
     ".claude/skills/cf-customize/references/claude-context-policy.md": {
       "src": "agents/skills/cf-customize/references/claude-context-policy.md",
       "ownership": "managed",
-      "sha256": "917ed4232ec65a43a81677f4c1d95662017dd774d60327c51cfe9c48ee72be76",
+      "sha256": "2fe69145e8cc9127408ac16c8860c608581f6511059b5e5d59bf0e344f36db65",
       "exec": false
     },
     ".claude/skills/cf-customize/references/personal-settings.md": {
