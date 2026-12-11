@@ -1,0 +1,11 @@
+id = "TSK-1677"
+uid = "87360932-b4a0-4245-84f6-f09ab185a8f2"
+kind = "TSK"
+title = "Fix git-guard redirect_writes quote-state parser"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-11T14:21:00Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
