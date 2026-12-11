@@ -1,0 +1,11 @@
+id = "TSK-1678"
+uid = "3ef2f1b7-b638-43a4-be68-74a17d46f9a4"
+kind = "TSK"
+title = "Reconcile EPC-022 record blockers (SPC-016, second spec transition, TSK-1014 import_authority)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-11T14:22:14Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
