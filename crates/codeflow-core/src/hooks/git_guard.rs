@@ -8395,6 +8395,7 @@ pub(crate) fn git_runner_bodies(command: &str, cwd: &Path) -> Result<Vec<GitRunn
             command: body.command,
             directory: body.directory,
             helper: body.helper,
+            verb: body.verb,
         })
         .collect())
 }
@@ -8421,6 +8422,9 @@ pub(crate) struct GitRunnerBody {
     /// Whether the command is a credential-helper value, and how Git runs
     /// it.
     pub helper: HelperKind,
+    /// The Git subcommand whose run starts the command, when the reader
+    /// knows it.
+    pub verb: Option<String>,
 }
 
 /// The environment variables whose value is a program Git runs, as the

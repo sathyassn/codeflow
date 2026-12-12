@@ -1039,7 +1039,7 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075).",
-        notes: "Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under \"Agent fetch and push\" (TSK-1479).",
+        notes: "Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under \"Agent fetch and push\" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680).",
     },
     KeySpec {
         path: "security.interpreter_scan",
