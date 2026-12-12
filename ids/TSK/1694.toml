@@ -1,0 +1,11 @@
+id = "TSK-1694"
+uid = "d9e0913d-4783-4c5a-bd57-a6291aa8613a"
+kind = "TSK"
+title = "Guard names a sibling checkout removed between reading a registration and opening its checkout"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T13:23:08Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
