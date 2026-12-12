@@ -1,0 +1,11 @@
+id = "TSK-1688"
+uid = "f9ddd95a-fbe9-4c9a-b418-abf7d852430c"
+kind = "TSK"
+title = "The fetch guard refuses one-letter option prefixes, one-shot config, default submodule recursion and global prefixes"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T09:22:41Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
