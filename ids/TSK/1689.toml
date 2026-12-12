@@ -1,0 +1,11 @@
+id = "TSK-1689"
+uid = "9f3c78b4-89e6-40b3-8fb3-17bd83cbe240"
+kind = "TSK"
+title = "A new task takes its number from the id registry even where the checkout has no task records"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T10:43:33Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
