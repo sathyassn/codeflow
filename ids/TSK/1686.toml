@@ -1,0 +1,11 @@
+id = "TSK-1686"
+uid = "742b3c19-e998-40ac-8d4d-fa87c584397d"
+kind = "TSK"
+title = "Every agent fetch and pull carries --no-tags, and the fetch guard's low findings close"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T09:11:22Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
