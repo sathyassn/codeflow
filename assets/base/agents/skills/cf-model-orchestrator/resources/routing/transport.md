@@ -86,14 +86,17 @@ pushes.
 
 Every Codex seat, builder or reviewer, starts with `TMPDIR` set to a
 folder of its own on disk, outside `/tmp` and outside any checkout:
-`$HOME/.cache/codeflow/seat-tmp/<seat>`, named after the seat and set to
-mode 700 with `chmod 700` before the seat starts, which also fixes a
-folder left by an earlier seat. `cf-guard`, and so `cf-builder`,
+`$HOME/.cache/codeflow/seat-tmp/<seat>`, named after the seat. Before
+the seat starts, the launcher creates the folder if it is missing
+(`mkdir -p -m 700`) and then sets it to mode 700 (`chmod 700`), which
+also fixes a folder left by an earlier seat. `cf-guard`, and so `cf-builder`,
 makes `/tmp` read only: as a writable root, `/tmp` made Codex mount
 `--tmpfs /tmp/.git` on Linux, which leaves an empty `/tmp/.git` on the
 host that other tools then take for a repository (TSK-1690). The seat
 writes its temporary files to its `TMPDIR` folder instead, which Codex
-makes writable. With `TMPDIR` unset, tools fall back to `/tmp`, which the
+makes writable. On Linux, Codex can still mount an empty `.git` inside
+that `TMPDIR` folder, because the folder is a writable root; it stays
+inside the folder and never reaches `/tmp`. With `TMPDIR` unset, tools fall back to `/tmp`, which the
 seat cannot write; with `TMPDIR` under `/tmp`, that folder is a writable
 root again and can bring the mount back. So the launcher always sets it.
 The caller removes the folder when it closes the seat's tab.

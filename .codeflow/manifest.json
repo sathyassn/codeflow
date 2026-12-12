@@ -653,7 +653,7 @@
     ".agents/skills/cf-herdr/SKILL.md": {
       "src": "agents/skills/cf-herdr/SKILL.md",
       "ownership": "managed",
-      "sha256": "7d9f6d420c719e4b2d9048f9cace3b45fd9c7c35ba5fa088b02a8bf478c2b89f",
+      "sha256": "78289bda9b336663efad2a8bcb4e6c063c2a0fa9062e07ac2f3b58aa75c81d82",
       "exec": false
     },
     ".agents/skills/cf-herdr/references/review-and-harvest.md": {
@@ -899,7 +899,7 @@
     ".agents/skills/cf-model-orchestrator/resources/routing/transport.md": {
       "src": "agents/skills/cf-model-orchestrator/resources/routing/transport.md",
       "ownership": "managed",
-      "sha256": "f9db34a06477154b33a362084da286600175690373ca509fba41549607ec64e8",
+      "sha256": "7b554757717690ce36b792980ecf610fd67dba538cda6bd87a85027843ec3497",
       "exec": false
     },
     ".agents/skills/cf-model-orchestrator/resources/task-graph.md": {
@@ -2015,7 +2015,7 @@
     ".claude/skills/cf-herdr/SKILL.md": {
       "src": "agents/skills/cf-herdr/SKILL.md",
       "ownership": "managed",
-      "sha256": "7d9f6d420c719e4b2d9048f9cace3b45fd9c7c35ba5fa088b02a8bf478c2b89f",
+      "sha256": "78289bda9b336663efad2a8bcb4e6c063c2a0fa9062e07ac2f3b58aa75c81d82",
       "exec": false
     },
     ".claude/skills/cf-herdr/references/review-and-harvest.md": {
@@ -2261,7 +2261,7 @@
     ".claude/skills/cf-model-orchestrator/resources/routing/transport.md": {
       "src": "agents/skills/cf-model-orchestrator/resources/routing/transport.md",
       "ownership": "managed",
-      "sha256": "f9db34a06477154b33a362084da286600175690373ca509fba41549607ec64e8",
+      "sha256": "7b554757717690ce36b792980ecf610fd67dba538cda6bd87a85027843ec3497",
       "exec": false
     },
     ".claude/skills/cf-model-orchestrator/resources/task-graph.md": {
