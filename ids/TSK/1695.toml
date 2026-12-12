@@ -1,0 +1,11 @@
+id = "TSK-1695"
+uid = "84486cc7-9c58-498d-b39e-acbd916dc13f"
+kind = "TSK"
+title = "The guard names a sibling checkout removed while it checks the registration"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T13:24:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
