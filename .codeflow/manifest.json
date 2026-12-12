@@ -653,7 +653,7 @@
     ".agents/skills/cf-herdr/SKILL.md": {
       "src": "agents/skills/cf-herdr/SKILL.md",
       "ownership": "managed",
-      "sha256": "baa234db639d786cf48f2f626a444beb2f94ccd41dfcc45e2048af0bfff3745c",
+      "sha256": "7d9f6d420c719e4b2d9048f9cace3b45fd9c7c35ba5fa088b02a8bf478c2b89f",
       "exec": false
     },
     ".agents/skills/cf-herdr/references/review-and-harvest.md": {
@@ -899,7 +899,7 @@
     ".agents/skills/cf-model-orchestrator/resources/routing/transport.md": {
       "src": "agents/skills/cf-model-orchestrator/resources/routing/transport.md",
       "ownership": "managed",
-      "sha256": "125dbe3c404338ca93577359a4ddfb1ac3d4bfa12daf8b6ab6b4ad349eb36f06",
+      "sha256": "f9db34a06477154b33a362084da286600175690373ca509fba41549607ec64e8",
       "exec": false
     },
     ".agents/skills/cf-model-orchestrator/resources/task-graph.md": {
@@ -2015,7 +2015,7 @@
     ".claude/skills/cf-herdr/SKILL.md": {
       "src": "agents/skills/cf-herdr/SKILL.md",
       "ownership": "managed",
-      "sha256": "baa234db639d786cf48f2f626a444beb2f94ccd41dfcc45e2048af0bfff3745c",
+      "sha256": "7d9f6d420c719e4b2d9048f9cace3b45fd9c7c35ba5fa088b02a8bf478c2b89f",
       "exec": false
     },
     ".claude/skills/cf-herdr/references/review-and-harvest.md": {
@@ -2261,7 +2261,7 @@
     ".claude/skills/cf-model-orchestrator/resources/routing/transport.md": {
       "src": "agents/skills/cf-model-orchestrator/resources/routing/transport.md",
       "ownership": "managed",
-      "sha256": "125dbe3c404338ca93577359a4ddfb1ac3d4bfa12daf8b6ab6b4ad349eb36f06",
+      "sha256": "f9db34a06477154b33a362084da286600175690373ca509fba41549607ec64e8",
       "exec": false
     },
     ".claude/skills/cf-model-orchestrator/resources/task-graph.md": {
@@ -2819,7 +2819,7 @@
     ".codex/config.toml": {
       "src": "codex/config.toml",
       "ownership": "managed",
-      "sha256": "466c751c613ac39f33e91975a8c938cb1c445ad2419ffe4b50a11934b95087f5",
+      "sha256": "b30bb5b559f5424ba486e448ea1c716bdffbf89c59a4ff6ea9cc818765a68664",
       "exec": false
     },
     ".codex/hooks.json": {

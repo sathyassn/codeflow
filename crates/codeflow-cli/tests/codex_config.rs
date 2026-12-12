@@ -239,7 +239,7 @@ fn codex_launch_sets_tmpdir_outside_slash_tmp() {
     let seat = "cf-<repo>-<work>-<k><nn>";
     assert!(
         herdr.contains(&format!(
-            "mkdir -p -m 700 \"{folder}{seat}\" && export TMPDIR=\"{folder}{seat}\""
+            "mkdir -p \"{folder}{seat}\" && chmod 700 \"{folder}{seat}\" && export TMPDIR=\"{folder}{seat}\""
         )),
         "the Herdr launch runbook does not set the Codex seat's TMPDIR"
     );

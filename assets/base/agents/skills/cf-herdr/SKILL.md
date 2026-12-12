@@ -94,7 +94,7 @@ pane_id=$(printf '%s' "$created" | python3 -c \
 # Tracked Claude only: set after shell init in its dedicated pane; verify `1`.
 herdr pane run "$pane_id" 'export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1; echo $CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'
 # Codex only: its own temporary folder on disk, outside /tmp; verify the path.
-herdr pane run "$pane_id" 'mkdir -p -m 700 "$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>" && export TMPDIR="$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>"; echo $TMPDIR'
+herdr pane run "$pane_id" 'mkdir -p "$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>" && chmod 700 "$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>" && export TMPDIR="$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>"; echo $TMPDIR'
 herdr agent start "cf-<repo>-<work>-<k><nn>" --kind <claude|codex|grok> \
   --pane "$pane_id" -- <native-args>
 ```

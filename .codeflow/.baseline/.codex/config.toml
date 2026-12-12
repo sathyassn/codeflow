@@ -95,10 +95,12 @@ glob_scan_max_depth = 6
 # writable root, and Codex protects `.git` under every writable root: on
 # Linux, bubblewrap mounts `--tmpfs /tmp/.git`, which creates an empty
 # `/tmp/.git` on the host, and git and Python tools that walk up from `/tmp`
-# then take `/tmp` for a repository. With `/tmp` read only there is no such
-# root and no mount. A seat's own temporary files go to the folder its
-# launcher names in `TMPDIR`, outside `/tmp` (transport.md, "Launch
-# postures"). `cf-builder` inherits this entry.
+# then take `/tmp` for a repository. With `/tmp` read only, `/tmp` is no
+# longer a writable root, so Codex mounts nothing under it. `:tmpdir` stays a
+# writable root from `:workspace`: a seat's own temporary files go to the
+# folder its launcher names in `TMPDIR`, outside `/tmp` (transport.md,
+# "Launch postures"), and on Linux Codex can still mount an empty `.git`
+# inside that folder. `cf-builder` inherits this entry.
 ":slash_tmp" = "read"
 "~/.ssh/**" = "deny"
 "~/.aws/**" = "deny"

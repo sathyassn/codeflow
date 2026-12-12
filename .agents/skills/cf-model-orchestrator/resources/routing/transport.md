@@ -86,8 +86,9 @@ pushes.
 
 Every Codex seat, builder or reviewer, starts with `TMPDIR` set to a
 folder of its own on disk, outside `/tmp` and outside any checkout:
-`$HOME/.cache/codeflow/seat-tmp/<seat>`, created with mode 700 before the
-seat starts and named after the seat. `cf-guard`, and so `cf-builder`,
+`$HOME/.cache/codeflow/seat-tmp/<seat>`, named after the seat and set to
+mode 700 with `chmod 700` before the seat starts, which also fixes a
+folder left by an earlier seat. `cf-guard`, and so `cf-builder`,
 makes `/tmp` read only: as a writable root, `/tmp` made Codex mount
 `--tmpfs /tmp/.git` on Linux, which leaves an empty `/tmp/.git` on the
 host that other tools then take for a repository (TSK-1690). The seat
