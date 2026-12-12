@@ -459,6 +459,15 @@ pub struct GitPolicy {
     /// Max length of a single commit-body bullet line, including the `- ` marker.
     /// Integer characters; default 72 (ADR-0020).
     pub commit_body_bullet_max_len: u32,
+    /// Reviewed 40-lowercase-hex commit SHAs exempt from the `git.commit_body`
+    /// check when evaluated as already-committed history (pre-push and
+    /// `codeflow ci`). Default empty (absent from serialized defaults).
+    ///
+    /// Read from the policy authority (the destination's default branch tip in
+    /// pre-push and CI), never from a pushed head, so a branch cannot exempt
+    /// its own commits. Never applies to pending new commits at `commit-msg`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commit_body_exempt_commits: Vec<String>,
     /// Extra footer-trailer tokens ALLOWED (optional) in the body beyond the
     /// always-allowed `BREAKING CHANGE:` footer (ADR-0020 footer/ticket
     /// amendment). Default empty — the strict baseline is bullets plus
@@ -768,6 +777,7 @@ impl Default for GitPolicy {
             commit_body: PolicyLevel::Block,
             commit_body_max_bullets: 3,
             commit_body_bullet_max_len: 72,
+            commit_body_exempt_commits: Vec::new(),
             // Strict baseline: no extra footer tokens are allowed by default —
             // only `- ` bullets and the `BREAKING CHANGE:` footer. Every opt-in
             // list is empty and ticket enforcement is off; a project turns on
@@ -973,6 +983,18 @@ impl GitPolicy {
             }
         }
         tokens
+    }
+
+    /// `true` when `sha` is an exact 40-lowercase-hex commit SHA listed in
+    /// `git.commit_body_exempt_commits`.
+    #[must_use]
+    pub fn commit_body_is_exempt(&self, sha: &str) -> bool {
+        sha.len() == 40
+            && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            && self
+                .commit_body_exempt_commits
+                .iter()
+                .any(|exempt| exempt == sha)
     }
 
     /// The first non-glob protected branch — used as the default integration
