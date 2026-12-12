@@ -1,0 +1,11 @@
+id = "TSK-1698"
+uid = "d158a2a8-5145-4c26-9f2d-214c7554db17"
+kind = "TSK"
+title = "A sandboxed seat's zsh heredocs write to its own temp folder"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T20:42:45Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
