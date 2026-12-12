@@ -1576,9 +1576,18 @@ runs no program (TSK-1680).
     `pruneTags`, or a set `fetch.recurseSubmodules` or `submodule.recurse`.
 - **Still allowed:** `-p`, `-q`, `--no-tags`, `--no-recurse-submodules`
   and the plain fetch of the configured mapping.
-- **Not covered:** Git's default tag following still stores a tag that
-  points into fetched history, so a fetch without `--no-tags` can write
-  `refs/tags/*`.
+- **Not covered yet:**
+  - Git's default tag following still stores a tag that points into
+    fetched history, so a fetch without `--no-tags` can write
+    `refs/tags/*` (TSK-1686).
+  - Git's default on-demand submodule recursion, which applies when no
+    recursion key is set, and `submodule.<name>.fetchRecurseSubmodules`
+    (TSK-1688).
+  - The configuration check reads stored configuration only, so a
+    setting given on the line with `-c` or `--config-env` is not applied
+    to it (TSK-1688).
+  - An option abbreviation the guard does not expand: `--t` for `--tags`,
+    and a prefix of `--shallow-file` such as `--shallow-fil` (TSK-1688).
 
 ### Branches agents never push
 
