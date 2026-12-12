@@ -1,0 +1,11 @@
+id = "TSK-1696"
+uid = "1cce8b0e-6816-4588-a870-9c0f80e0efec"
+kind = "TSK"
+title = "The guard reads git's %(prefix) include paths instead of refusing them"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T14:12:46Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
