@@ -1,0 +1,11 @@
+id = "TSK-1684"
+uid = "ab6dd198-533a-4aa3-82ad-4bf6f550c1fa"
+kind = "TSK"
+title = "The guard reads a quoted word holding a pattern character as the literal name it is"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T05:54:41Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
