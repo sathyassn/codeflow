@@ -440,8 +440,25 @@ pub enum MessageSource {
     /// The live commit-msg hook's message file, with the cleanup Git will
     /// still apply to it.
     Pending(GitCleanup),
-    /// A message already recorded in history, as `codeflow ci` reads it.
+    /// A message already recorded in history without a known commit identity.
     Committed,
+    /// A message already recorded in history at the given 40-hex commit SHA,
+    /// as `codeflow ci` and pre-push read it. Allows `git.commit_body` to
+    /// honour `git.commit_body_exempt_commits` without weakening new pending
+    /// commits.
+    CommittedSha(String),
+}
+
+impl MessageSource {
+    /// The committed SHA if this message came from a known historical commit;
+    /// `None` for pending commits or anonymous committed messages.
+    #[must_use]
+    pub fn committed_sha(&self) -> Option<&str> {
+        match self {
+            Self::CommittedSha(sha) => Some(sha.as_str()),
+            Self::Pending(_) | Self::Committed => None,
+        }
+    }
 }
 
 /// The live hook's best-effort model of Git's commit-message cleanup, for
@@ -583,7 +600,11 @@ pub fn commit_msg_from(
         push_format_violations(policy, subject, &cleaned, &mut report);
     }
 
-    if policy.commit_body.is_active() {
+    let body_exempt = source
+        .committed_sha()
+        .is_some_and(|sha| policy.commit_body_is_exempt(sha));
+
+    if policy.commit_body.is_active() && !body_exempt {
         if let Some(reason) = standards::check_commit_body(
             subject,
             &cleaned,
@@ -678,7 +699,9 @@ pub fn policy_characters_in_message(
         MessageSource::Pending(cleanup) => {
             policy_character_violation(policy, &cleanup.retained(message))
         }
-        MessageSource::Committed => policy_character_violation(policy, message),
+        MessageSource::Committed | MessageSource::CommittedSha(_) => {
+            policy_character_violation(policy, message)
+        }
     }
 }
 
@@ -2467,6 +2490,92 @@ mod tests {
         let msg = "feat: add a thing\n\n- wire the new path\n- cover it with a test\n\nBREAKING CHANGE: the old path is gone\n";
         let report = commit_msg(&GitPolicy::default(), msg, false);
         assert!(report.violations.is_empty(), "{:?}", report.violations);
+    }
+
+    #[test]
+    fn test_commit_msg_exempt_committed_sha_skips_commit_body_only() {
+        let sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        let policy = GitPolicy {
+            commit_body_exempt_commits: vec![sha.into()],
+            commit_required_footers: vec!["Signed-off-by".into()],
+            ..GitPolicy::default()
+        };
+        let prose = "feat: add a thing\n\nThis historical commit has a prose paragraph body.\n";
+        let report = commit_msg_from(
+            &policy,
+            prose,
+            false,
+            &MessageSource::CommittedSha(sha.into()),
+        );
+        assert!(
+            report.violations.is_empty(),
+            "exempt historical commit must skip commit_body: {:?}",
+            report.violations
+        );
+
+        // Other rules still run on an exempt commit.
+        let bad_other = "Bad subject \u{1F680}\n\nProse body.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n";
+        let other_report = commit_msg_from(
+            &policy,
+            bad_other,
+            false,
+            &MessageSource::CommittedSha(sha.into()),
+        );
+        let rules: Vec<&str> = other_report
+            .violations
+            .iter()
+            .map(|v| v.rule.as_str())
+            .collect();
+        assert!(!rules.contains(&"git.commit_body"), "{rules:?}");
+        assert!(rules.contains(&"git.commit_format"), "{rules:?}");
+        assert!(rules.contains(&"git.commit_emoji"), "{rules:?}");
+        assert!(rules.contains(&"git.ai_attribution"), "{rules:?}");
+    }
+
+    #[test]
+    fn test_commit_msg_pending_and_non_exempt_commits_still_block_commit_body() {
+        let exempt_sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678";
+        let other_sha = "ffffffffffffffffffffffffffffffffffffffff";
+        let policy = GitPolicy {
+            commit_body_exempt_commits: vec![exempt_sha.into()],
+            ..GitPolicy::default()
+        };
+        let prose = "feat: add a thing\n\nThis new commit has a prose paragraph body.\n";
+
+        // New pending commit at commit-msg is never exempt.
+        let pending = commit_msg(&policy, prose, false);
+        assert!(
+            pending
+                .violations
+                .iter()
+                .any(|v| v.rule == "git.commit_body"),
+            "pending commit must still block commit_body"
+        );
+
+        // Unlisted committed SHA still blocks.
+        let unlisted = commit_msg_from(
+            &policy,
+            prose,
+            false,
+            &MessageSource::CommittedSha(other_sha.into()),
+        );
+        assert!(
+            unlisted
+                .violations
+                .iter()
+                .any(|v| v.rule == "git.commit_body"),
+            "non-exempt committed SHA must still block commit_body"
+        );
+
+        // Anonymous Committed source still blocks.
+        let anonymous = commit_msg_from(&policy, prose, false, &MessageSource::Committed);
+        assert!(
+            anonymous
+                .violations
+                .iter()
+                .any(|v| v.rule == "git.commit_body"),
+            "anonymous committed message must still block commit_body"
+        );
     }
 
     // -- footer trailers + ticket enforcement (ADR-0020 amendment) --
