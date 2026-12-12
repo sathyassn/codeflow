@@ -2001,3 +2001,161 @@ fn a_malformed_list_reads_as_the_default() {
     }
     report(&wrong);
 }
+
+/// TSK-1680: a project whose only remote, `origin`, is a local bare
+/// repository the test makes beside it, with `config` appended to the
+/// project's configuration and no `git.agent_remote_urls` in the landed
+/// policy. Nothing reaches a network and nothing runs a fetch.
+///
+/// The fixture's folder must lie outside the repository this test is
+/// built from. A Git command run in a folder inside it, but outside the
+/// fixture's own repository, finds that repository and can change its
+/// configuration; a temporary folder inside it caused TSK-1683.
+fn bare_origin(config: &str) -> Fixture {
+    let f = Fixture::landed(&landed_urls(None), config, |repo, root| {
+        let bare = root.parent().unwrap().join("origin.git");
+        git2::Repository::init_bare(&bare).unwrap();
+        repo.remote_set_url("origin", &crate::portable_path::slashed(&bare))
+            .unwrap();
+    });
+    let codeflow = git2::Repository::discover(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let codeflow =
+        crate::portable_path::canonicalize(codeflow.commondir().parent().unwrap()).unwrap();
+    assert!(
+        !f.parent.starts_with(&codeflow),
+        "the fixture folder {} lies inside the CodeFlow repository {}; set TMPDIR outside it",
+        f.parent.display(),
+        codeflow.display()
+    );
+    let remotes = git2::Repository::open(&f.root).unwrap().remotes().unwrap();
+    assert_eq!(remotes.iter_bytes().collect::<Vec<_>>(), [b"origin"]);
+    f
+}
+
+/// Each row is refused by git-guard under `git.policy_authority`.
+fn expect_git_guard_refuses(cwd: &Path, rows: &[String], wrong: &mut Vec<String>) {
+    for row in rows {
+        let found = git_guard_verdict(cwd, row);
+        if !found.iter().any(|finding| {
+            finding.rule == "git.policy_authority" && finding.level == PolicyLevel::Block
+        }) {
+            wrong.push(format!(
+                "git-guard should refuse under git.policy_authority: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+}
+
+/// TSK-1680 AC-1: a fetch of one branch from a local bare `origin`, with no
+/// credential helper, draws no finding from either guard, without any
+/// `git.agent_remote_urls`. This pins designed behaviour: it held before
+/// TSK-1680, which changed no guard.
+#[test]
+fn a_fetch_from_a_local_bare_origin_passes() {
+    if !isolated("a_fetch_from_a_local_bare_origin_passes") {
+        return;
+    }
+    let f = bare_origin("");
+    let lines = rows(&[
+        "git fetch origin codeflow/registry",
+        "git fetch origin main",
+        "git fetch origin",
+    ]);
+    let mut wrong = Vec::new();
+    expect_pass(&f.root, &lines, &mut wrong);
+    for row in &lines {
+        let found = git_guard_verdict(&f.root, row);
+        if !found.is_empty() {
+            wrong.push(format!("git-guard should pass: {row}: {}", shown(&found)));
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680 AC-6: the same fixture with the GitHub CLI credential helper,
+/// and no `git.agent_remote_urls` in the landed policy, keeps the account
+/// finding (Atlas ruling of 2026-12-11: the list is not widened).
+#[test]
+fn a_github_cli_helper_without_a_landed_url_keeps_the_account_rule() {
+    if !isolated("a_github_cli_helper_without_a_landed_url_keeps_the_account_rule") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for helper in [PLAIN_HELPER, GH_HELPER] {
+        let f = bare_origin(helper);
+        let before = wrong.len();
+        expect_account(
+            &f.root,
+            &rows(&[
+                "git fetch origin codeflow/registry",
+                "git fetch origin main",
+                "git fetch origin",
+                "git fetch",
+            ]),
+            &mut wrong,
+        );
+        for entry in &mut wrong[before..] {
+            write!(entry, " [helper {}]", helper.trim_end()).unwrap();
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680 AC-2, on the no-helper local bare fixture, where no account
+/// finding refuses for them. A helper URL and a substituted or variable
+/// operand stop the program reader. An `--upload-pack`, `-c` or ssh
+/// command override carries a program the guard judges as a command of its
+/// own, so one that reads the GitHub credential refuses. An explicit fetch
+/// destination, a protected local branch included, is refused by
+/// git-guard. On the helper fixture the same forms are covered by
+/// `refused_fetch_forms_keep_the_account_rule`,
+/// `line_overrides_and_program_spellings_withhold_the_admission` and
+/// `unaccounted_transports_withhold_the_admission`.
+#[test]
+fn fetch_forms_that_run_programs_or_retarget_still_refuse() {
+    if !isolated("fetch_forms_that_run_programs_or_retarget_still_refuse") {
+        return;
+    }
+    let f = bare_origin("");
+    let mut wrong = Vec::new();
+    expect_refused(
+        &f.root,
+        &rows(&[
+            // Helper URLs.
+            "git fetch ext::sh",
+            "git fetch 'ext::sh -c touch% x' main",
+            "git fetch origin --upload-pack=ext::sh",
+            // A substituted or variable URL or refspec.
+            "git fetch \"$URL\" main",
+            "git fetch $URL main",
+            "git fetch origin \"$REF\"",
+            "git fetch $(echo origin) main",
+            "git fetch origin `cat ref`",
+        ]),
+        &mut wrong,
+    );
+    expect_account(
+        &f.root,
+        &rows(&[
+            "git fetch --upload-pack='gh auth token' origin",
+            "git fetch --upload-pack 'gh auth token' origin",
+            "git -c core.sshCommand='gh auth token' fetch origin",
+            "git -c core.fsmonitor='gh auth token' fetch origin",
+            "GIT_SSH_COMMAND='gh auth token' git fetch origin",
+        ]),
+        &mut wrong,
+    );
+    expect_git_guard_refuses(
+        &f.root,
+        &rows(&[
+            "git fetch origin main:main",
+            "git fetch origin main:refs/heads/main",
+            "git fetch origin +refs/heads/x:refs/heads/main",
+            "git fetch origin main:refs/heads/master",
+            "git fetch origin main:refs/heads/task/held-x",
+        ]),
+        &mut wrong,
+    );
+    report(&wrong);
+}
