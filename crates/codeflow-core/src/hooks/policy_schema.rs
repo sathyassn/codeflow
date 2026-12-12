@@ -976,7 +976,14 @@ pub const SCHEMA: [KeySpec; 86] = [
         valid: LEVEL_VALID,
         purpose: "Commands in an agent session that discard locally unique uncommitted work (ADR-0075).",
         notes: "Default block. The in-session guard judges it; a human \
-                terminal and the git hooks are unaffected.",
+                terminal and the git hooks are unaffected. A `git branch` \
+                listing runs with quoted patterns and with quoted generated \
+                values for its filters, `--sort` and `--format` (`git branch \
+                -a --list '*344*'`, `git branch --contains \"$(git rev-parse \
+                HEAD)\"`). A force delete still needs branch names the guard \
+                can resolve, and an unquoted brace group in a discard command \
+                refuses, since the shell can expand it into an option such as \
+                `-D`.",
     },
     KeySpec {
         path: "git.clean_regenerable",

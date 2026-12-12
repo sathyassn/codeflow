@@ -1201,7 +1201,8 @@ fn evaluate_report_with_runners(
         }
         match program_kind(program) {
             ProgramKind::Git => {
-                let moved = line.moves_for(&shell, top_level, &tokens);
+                let mut moved = line.moves_for(&shell, top_level, &tokens);
+                moved.marked = Some(marks.clone());
                 check_git(
                     args,
                     &mut branches,
@@ -10452,6 +10453,7 @@ impl LineFacts {
             git_config_var: self.mentions.git_config_var,
             narrows: tracked,
             tokens,
+            marked: None,
         }
     }
 }
@@ -10479,6 +10481,22 @@ struct Moves<'r> {
     narrows: bool,
     /// The op's full token list (its leading assignments and launchers).
     tokens: &'r [String],
+    /// The program's words as written ([`ShellWord::marked`]), with their
+    /// quoting, when the segment loop has them; `None` for words the guard
+    /// built itself.
+    marked: Option<Vec<String>>,
+}
+
+/// The words the segment loop marked for this op ([`Moves::marked`]) that
+/// are `words`: the last `words.len()` marks, each reading back as its
+/// word. Words an alias expansion produced have none.
+fn marked_tail<'m>(moved: &'m Moves<'_>, words: &[String]) -> Option<&'m [String]> {
+    let marked = moved.marked.as_deref()?;
+    let tail = marked.get(marked.len().checked_sub(words.len())?..)?;
+    tail.iter()
+        .zip(words)
+        .all(|(mark, word)| unmarked(mark) == *word)
+        .then_some(tail)
 }
 
 fn check_authority(
@@ -10669,6 +10687,14 @@ fn check_git(
         branches.head_may_move = true;
         return;
     };
+    // A quoted substitution in a listing's filter or format value only
+    // chooses what is listed.
+    if sub == "branch"
+        && matches!(unclassified, Some(Unclassified::Arguments(_)))
+        && marked_tail(moved, rest).is_some_and(branch_is_listing)
+    {
+        unclassified = None;
+    }
     let head_moved_before = branches.head_may_move;
     if sub == "worktree"
         && rest.first().is_some_and(|arg| arg == "repair")
@@ -20899,6 +20925,7 @@ mod tests {
                 git_config_var: mentions,
                 narrows: false,
                 tokens,
+                marked: None,
             };
             format!(
                 "{:?}|{:?}|{:?}",
@@ -25366,6 +25393,120 @@ pub struct DiscardQuery<'a> {
 pub type DiscardLookup<'a> =
     Option<&'a dyn Fn(&DiscardQuery<'_>) -> Result<Option<String>, String>>;
 
+/// Whether a marked word ([`ShellWord::marked`]) reaches the program as one
+/// word: no unquoted expansion, which the shell splits into words, and no
+/// unquoted pattern, brace group or leading `~`, which it replaces. A
+/// quoted expansion stays one word, whatever text it produces.
+fn stays_one_word(word: &str) -> bool {
+    !word.contains(['$', '`', SUBSTITUTED_BARE, '{']) && !has_glob(word) && !word.starts_with('~')
+}
+
+/// Whether the shell fills in part of a marked word ([`ShellWord::marked`])
+/// when the command runs. A substitution cut out inside double quotes is
+/// marked as quoted text, so its placeholder is read from the word's text.
+fn generated(word: &str) -> bool {
+    expands_marked(word) || has_substitution(&unmarked(word))
+}
+
+/// What a `git branch` long option does in a listing (git-branch(1)):
+/// whether it takes the next word as its value and whether it puts the
+/// command in list mode. `None` for an option that can create, delete,
+/// rename, copy or configure a branch, or that a listing does not need.
+fn branch_listing_option(name: &str) -> Option<(bool, bool)> {
+    match name {
+        "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at" => {
+            Some((true, true))
+        }
+        "--sort" | "--format" => Some((true, false)),
+        "--list" => Some((false, true)),
+        "--all" | "--remotes" | "--verbose" | "--quiet" | "--ignore-case" | "--color"
+        | "--no-color" | "--column" | "--no-column" | "--abbrev" | "--no-abbrev"
+        | "--omit-empty" => Some((false, false)),
+        _ => None,
+    }
+}
+
+/// Whether `git branch`, read from its words as written (`marked`, see
+/// [`ShellWord::marked`]), only lists branches, so its patterns and
+/// revisions change nothing and need no resolving.
+///
+/// Every word before the end of options must be a listing option, a value
+/// one of them takes, or a literal pattern: a word the guard cannot read,
+/// such as `"$OPT"`, could be `-D`. A generated word is allowed only as the
+/// value of a filter, `--sort` or `--format`, separate (`--contains
+/// "$(git rev-parse HEAD)"`) or attached to a literal name
+/// (`--contains="$REV"`); Git reads such a value as that value even when it
+/// starts with `-`, and quoting keeps it one word. The command must be in
+/// list mode, from `--list`, a filter or the absence of any name, since
+/// `git branch <name>` creates a branch. An unknown or ambiguous option is
+/// not proven, so the full reading judges the command.
+fn branch_is_listing(marked: &[String]) -> bool {
+    let spec = &GIT_BRANCH_OPTIONS;
+    let (mut listing, mut names) = (false, false);
+    let mut words = marked.iter();
+    while let Some(word) = words.next() {
+        if !stays_one_word(word) {
+            return false;
+        }
+        let takes_value = if generated(word) {
+            // Only `--name=<generated>`, with a literal name that takes a value.
+            let read = |c: char| marked_char(c).map_or(c, |(c, _)| c);
+            let Some((at, _)) = word.char_indices().find(|&(_, c)| read(c) == '=') else {
+                return false;
+            };
+            let written = unmarked(&word[..at]);
+            if generated(&word[..at]) || !written.starts_with("--") {
+                return false;
+            }
+            match spec.resolve_long(&written).and_then(branch_listing_option) {
+                Some((true, implies_list)) => listing |= implies_list,
+                _ => return false,
+            }
+            false
+        } else {
+            let text = unmarked(word);
+            if text == "--" || text == END_OF_OPTIONS {
+                names |= words.len() > 0;
+                break;
+            }
+            if let Some(long) = text.strip_prefix("--") {
+                let (written, attached) = match long.split_once('=') {
+                    Some((name, _)) => (format!("--{name}"), true),
+                    None => (text.clone(), false),
+                };
+                let Some(name) = spec.resolve_long(&written) else {
+                    return false;
+                };
+                let Some((takes_value, implies_list)) = branch_listing_option(name) else {
+                    return false;
+                };
+                if attached && matches!(spec.long_arity(name), Arity::Flag) {
+                    return false;
+                }
+                listing |= implies_list;
+                takes_value && !attached
+            } else if let Some(cluster) = text.strip_prefix('-').filter(|c| !c.is_empty()) {
+                // `-l` list, `-a` all, `-r` remotes, `-v` verbose, `-q`
+                // quiet, `-i` ignore case; any other letter is not a listing.
+                if !cluster.chars().all(|letter| "larvqi".contains(letter)) {
+                    return false;
+                }
+                listing |= cluster.contains('l');
+                false
+            } else {
+                names = true;
+                false
+            }
+        };
+        // Git takes the next word as the value whatever it looks like; it
+        // must still reach Git as that one word.
+        if takes_value && words.next().is_some_and(|value| !stays_one_word(value)) {
+            return false;
+        }
+    }
+    listing || !names
+}
+
 /// Normalize the destructive forms with the same option parser as other rules.
 #[allow(clippy::too_many_lines)] // One explicit arm per supported Git discard operation.
 fn discard_intent(
@@ -25387,6 +25528,22 @@ fn discard_intent(
             | "update-ref"
     ) {
         return Ok(None);
+    }
+    if let Some(marked) = marked_tail(moved, rest) {
+        // A listing names no branch to discard, so its patterns and
+        // revisions need no resolving.
+        if sub == "branch" && branch_is_listing(marked) {
+            return Ok(None);
+        }
+        // The shell expands an unquoted brace group into several words, so
+        // `{-D,name}` adds an option and `{a,b}` adds a name the written
+        // words do not show.
+        if marked
+            .iter()
+            .any(|word| brace_expand(word).is_none_or(|words| words != [word.as_str()]))
+        {
+            return Err("a brace expansion can change what would be discarded".into());
+        }
     }
     let no_vars = HashMap::new();
     let vars = moved.vars.unwrap_or(&no_vars);
@@ -25839,6 +25996,87 @@ mod discard_integration_tests {
         assert!(discard_only("git reset --hard", &ctx)[0]
             .message
             .contains("status failed"));
+    }
+    /// The verdicts of the rules a `git branch` or discard command can
+    /// break, so a refusal under any of them counts and a read of the
+    /// host's own Git configuration does not.
+    fn branch_refusals(command: &str, ctx: &GuardContext<'_>) -> Vec<Violation> {
+        evaluate(command, ctx)
+            .into_iter()
+            .filter(|v| {
+                matches!(
+                    v.rule.as_str(),
+                    "git.discard_uncommitted" | "git.delete_protected" | "git.local_ref_protection"
+                )
+            })
+            .collect()
+    }
+    #[test]
+    fn a_branch_listing_with_a_quoted_pattern_or_generated_revision_runs() {
+        let policy = GitPolicy::default();
+        let dirty = |_: &DiscardQuery<'_>| Ok(Some("fixture local work".into()));
+        let ctx = context(&policy, Some(&dirty));
+        for command in [
+            "git branch -a --list '*344*'",
+            "git branch --list \"task/*\" -v",
+            "git branch -l -- *344*",
+            "git branch --contains \"$(git rev-parse HEAD)\"",
+            "git branch -a --no-contains \"$(git rev-parse HEAD)\"",
+            "git branch --merged \"$(git rev-parse HEAD)\" 'task/*'",
+            "git branch --no-merged \"$SHA\"",
+            "git branch --points-at \"$(git rev-parse HEAD)\"",
+            "git branch --contains=\"$(git rev-parse HEAD)\"",
+            "git branch --cont \"$(git rev-parse HEAD)\" --list 'task/*'",
+            "git branch --format \"$(printf '%s' '%(refname)')\" --sort=-committerdate",
+            "git branch --contains -D",
+            "bash -lc 'git branch -a --list \"*344*\"'",
+        ] {
+            let found = branch_refusals(command, &ctx);
+            assert!(found.is_empty(), "{command}: {found:?}");
+        }
+    }
+    #[test]
+    fn a_branch_force_delete_or_a_word_that_can_become_one_still_refuses() {
+        let policy = GitPolicy::default();
+        let dirty = |_: &DiscardQuery<'_>| Ok(Some("fixture local work".into()));
+        let ctx = context(&policy, Some(&dirty));
+        // A force delete still needs resolved names under the discard rule.
+        for command in [
+            "git branch -D \"$(git rev-parse --abbrev-ref HEAD)\"",
+            "git branch -D $X",
+            "git branch -D '*old*'",
+            "git branch --delete --force \"$(git rev-parse --abbrev-ref HEAD)\"",
+            "git branch --del --for \"$NAME\"",
+            "git branch -df \"$NAME\"",
+            "git branch --list -D \"$NAME\"",
+            "git branch -D task/old --contains \"$(git rev-parse HEAD)\"",
+            "git branch -D -- {task/old,task/new}",
+        ] {
+            assert!(!discard_only(command, &ctx).is_empty(), "{command}");
+        }
+        // A generated, pattern or brace word outside a listing's value can
+        // become `-D` or a branch name when the shell runs it.
+        for command in [
+            "git branch \"$(printf -- -D)\" task/old",
+            "git branch \"$OPT\" task/old",
+            "git branch $(printf -- -D) task/old",
+            "git branch --list \"$(printf -- -D)\" task/old",
+            "git branch --contains $(printf -- '-D task/old')",
+            "git branch --contains $REV task/old",
+            "git branch --list *pat*",
+            "git branch {-D,task/old}",
+            "bash -lc 'git branch {-D,task/old}'",
+            "git branch --list {-D,task/old}",
+            "git branch --contains={x,-D} task/old",
+            "git branch --contains=$(printf -- 'x -D') task/old",
+            "git branch -u\"$(printf -- -D)\" task/old",
+            "git branch --c \"$(git rev-parse HEAD)\" task/old",
+            "git branch --sort \"$(printf x)\" -f task/old",
+            "git branch --set-upstream-to \"$(printf -- -D)\" task/old",
+            "git reset {--hard,HEAD}",
+        ] {
+            assert!(!branch_refusals(command, &ctx).is_empty(), "{command}");
+        }
     }
     #[test]
     fn an_earlier_mutation_invalidates_clean_snapshot_proof() {
