@@ -1,0 +1,11 @@
+id = "TSK-1691"
+uid = "ec32c254-65af-432a-92d3-a29e9620e08f"
+kind = "TSK"
+title = "Record origin/HEAD when CodeFlow sets up a checkout"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T12:05:54Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
