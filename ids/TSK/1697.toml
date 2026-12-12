@@ -1,0 +1,11 @@
+id = "TSK-1697"
+uid = "b922c6e4-d48e-49ee-9562-801b8e8657e2"
+kind = "TSK"
+title = "Count a task with a closed anchored record as not active, whatever branches remain"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T15:46:58Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
