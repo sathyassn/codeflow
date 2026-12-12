@@ -97,7 +97,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
 | `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The shipped policy file does not list it, so an older binary never meets the key. |
-| `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). |
+| `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses ([what any agent fetch may do](#what-any-agent-fetch-may-do), TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
 | `security.enforcement_baseline` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
@@ -1550,6 +1550,35 @@ protected branch on its own rule. Other calls that contact a remote, such as
 `git maintenance`, start the helper too and keep the finding. The identity
 the helper serves is the operator's setup; see
 [Mode A setup (operator)](#mode-a-setup-operator).
+
+### What any agent fetch may do
+
+Whatever the remote and its credential, an agent's `git fetch` or
+`git pull` writes only the configured mapping's remote-tracking refs and
+runs no program (TSK-1680).
+
+- **exec-guard** refuses a fetch or pull that would start a program,
+  under `security.outward_actions`. The program can come from an option
+  (`--upload-pack`), a `-c` setting, configuration (a credential helper,
+  `core.fsmonitor`, `remote.<name>.uploadpack`) or a variable on the line
+  such as `GIT_SSH_COMMAND` or `GIT_ASKPASS`. A program refuses even when
+  it would be harmless run on its own. The one exception is the GitHub
+  CLI helper on the closed fetch form above.
+- **git-guard** refuses, under `git.policy_authority`:
+  - a fetch or pull that writes or deletes tags (`--tags`, `-t`,
+    `--prune-tags`, `-P`, the `tag <name>` keyword);
+  - one that recurses into submodules (`--recurse-submodules`, except
+    `=no`);
+  - one that names `--shallow-file`;
+  - one whose configuration writes outside the remote-tracking refs: a
+    fetch mapping of any remote whose destination is not under
+    `refs/remotes/<remote>/`, a `tagOpt` other than `--no-tags`, a set
+    `pruneTags`, or a set `fetch.recurseSubmodules` or `submodule.recurse`.
+- **Still allowed:** `-p`, `-q`, `--no-tags`, `--no-recurse-submodules`
+  and the plain fetch of the configured mapping.
+- **Not covered:** Git's default tag following still stores a tag that
+  points into fetched history, so a fetch without `--no-tags` can write
+  `refs/tags/*`.
 
 ### Branches agents never push
 

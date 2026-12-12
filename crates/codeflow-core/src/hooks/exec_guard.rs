@@ -464,6 +464,19 @@ fn runner_violations(
             // finding on it stands.
             let admitted = super::agent_transport::admits(command, cwd, &bodies);
             let _body = RunnerBody::enter();
+            // TSK-1680 (Grok AC-5 review): a fetch or pull the admission
+            // does not admit runs no program, so a carried, configured or
+            // helper program refuses even when it is harmless as a command.
+            let fetch_program = (!admitted && levels.outward_actions.is_active())
+                .then(|| {
+                    bodies.iter().find(|body| {
+                        body.verb
+                            .as_deref()
+                            .is_some_and(|verb| matches!(verb, "fetch" | "pull"))
+                    })
+                })
+                .flatten()
+                .map(|body| fetch_program_violation(levels.outward_actions, &body.command));
             bodies
                 .iter()
                 .flat_map(|body| {
@@ -482,6 +495,8 @@ fn runner_violations(
                     }
                     findings
                 })
+                .chain(fetch_program)
+                .chain(fetch_environment_violation(command, cwd, levels))
                 .collect()
         }
         Err(why) if integrity.is_active() => {
@@ -500,6 +515,68 @@ fn runner_violations(
             crate::remedy::SECRET_SELECTION.remedy(),
         )],
     }
+}
+
+/// The refusal of a program a fetch or pull would start (TSK-1680).
+fn fetch_program_violation(level: PolicyLevel, program: &str) -> Violation {
+    Violation::new(
+        "security.outward_actions",
+        level,
+        format!(
+            "fetch program: a fetch or pull would run `{program}`; outside the admitted GitHub CLI \
+             credential helper, a fetch or pull runs no program, so remove the option, setting or \
+             variable that names it"
+        ),
+        crate::remedy::OUTWARD_ACTION.remedy(),
+    )
+}
+
+/// TSK-1680 (Grok AC-5 review): a program value the line assigns
+/// (`GIT_SSH_COMMAND`, `GIT_SSH`, `GIT_ASKPASS` and the rest the preflight
+/// reads) reaches a fetch or pull on the line, which runs no program, so it
+/// refuses. An assignment the preflight cannot read is refused there.
+fn fetch_environment_violation(
+    command: &str,
+    cwd: &std::path::Path,
+    levels: &SecuritySection,
+) -> Option<Violation> {
+    if !levels.outward_actions.is_active() {
+        return None;
+    }
+    let values = crate::security::git_preflight::program_values(command).ok()?;
+    let first = values.first()?;
+    runs_fetch(command, cwd).then(|| fetch_program_violation(levels.outward_actions, first))
+}
+
+/// Whether the line runs `git fetch` or `git pull`, its Git calls read and
+/// their aliases expanded as the program preflight reads them. A call whose
+/// alias cannot be expanded counts.
+fn runs_fetch(command: &str, cwd: &std::path::Path) -> bool {
+    let homes = std::iter::once(crate::portable_path::user_home())
+        .chain(super::git_guard::line_home::assigned().map(Some));
+    for home in homes {
+        for call in crate::security::outward::unwrapped_commands(command, cwd, home.as_deref()) {
+            let Some((program, rest)) = call.args.split_first() else {
+                continue;
+            };
+            if super::git_guard::git_arguments(program, rest).is_none() {
+                continue;
+            }
+            let Ok(call) = crate::security::interpreter::git_alias_expanded(call, command) else {
+                return true;
+            };
+            let Some((program, rest)) = call.args.split_first() else {
+                continue;
+            };
+            if super::git_guard::git_arguments(program, rest).is_some_and(|args| {
+                super::git_guard::git_subcommand(&args)
+                    .is_some_and(|(verb, _)| matches!(verb, "fetch" | "pull"))
+            }) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn merge_strongest(violations: &mut Vec<Violation>, finding: Violation) {
