@@ -1,0 +1,11 @@
+id = "TSK-1687"
+uid = "d1c30bf7-1d6c-44f5-8949-92a81a4f2858"
+kind = "TSK"
+title = "The guard judges a plain sed substitution without walking the folder"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T09:12:10Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
