@@ -91,6 +91,15 @@ extends = ":workspace"
 # their own configuration.
 [permissions.cf-guard.filesystem]
 glob_scan_max_depth = 6
+# `/tmp` is read only (TSK-1690, issue 929). `:workspace` makes `/tmp` a
+# writable root, and Codex protects `.git` under every writable root: on
+# Linux, bubblewrap mounts `--tmpfs /tmp/.git`, which creates an empty
+# `/tmp/.git` on the host, and git and Python tools that walk up from `/tmp`
+# then take `/tmp` for a repository. With `/tmp` read only there is no such
+# root and no mount. A seat's own temporary files go to the folder its
+# launcher names in `TMPDIR`, outside `/tmp` (transport.md, "Launch
+# postures"). `cf-builder` inherits this entry.
+":slash_tmp" = "read"
 "~/.ssh/**" = "deny"
 "~/.aws/**" = "deny"
 "~/.gnupg/**" = "deny"
@@ -154,6 +163,11 @@ glob_scan_max_depth = 6
 "~/.screenrc" = "read"
 "~/.config/direnv" = "read"
 "~/.local/share/direnv" = "read"
+"~/.claude/session-env" = "read"
+"~/.claude/shell-snapshots" = "read"
+"~/.codex/shell_snapshots" = "read"
+"~/.config/herdr-core/templates" = "read"
+"~/AppData/Roaming/herdr-core/templates" = "read"
 "/etc/profile" = "read"
 "/etc/profile.d" = "read"
 "/etc/bash.bashrc" = "read"

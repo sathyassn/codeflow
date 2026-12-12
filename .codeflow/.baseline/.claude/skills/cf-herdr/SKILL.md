@@ -93,6 +93,8 @@ pane_id=$(printf '%s' "$created" | python3 -c \
   'import json,sys; print(json.load(sys.stdin)["result"]["root_pane"]["pane_id"])')
 # Tracked Claude only: set after shell init in its dedicated pane; verify `1`.
 herdr pane run "$pane_id" 'export CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1; echo $CLAUDE_CODE_DISABLE_BACKGROUND_TASKS'
+# Codex only: its own temporary folder on disk, outside /tmp; verify the path.
+herdr pane run "$pane_id" 'mkdir -p -m 700 "$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>" && export TMPDIR="$HOME/.cache/codeflow/seat-tmp/cf-<repo>-<work>-<k><nn>"; echo $TMPDIR'
 herdr agent start "cf-<repo>-<work>-<k><nn>" --kind <claude|codex|grok> \
   --pane "$pane_id" -- <native-args>
 ```
@@ -103,7 +105,9 @@ Close the dedicated tracked-Claude pane after its lifecycle ends.
 
 - Claude: `--model <selector> --effort <effort> <posture flags>`
 - Codex: `--model <selector> -c model_reasoning_effort="<effort>" <posture flags>`
-  (`codex app-server daemon start` first if the daemon is not running)
+  (`codex app-server daemon start` first if the daemon is not running),
+  started in the pane whose `TMPDIR` the line above set; Cleanup removes
+  that folder with the tab
 - Grok: `--model <selector> --reasoning-effort <effort> <posture flags>`
 
 Herdr is not an external sandbox. The posture table is the boundary. When
@@ -189,7 +193,8 @@ pane for another turn of the same work. A **new topic** gets a new tab.
 
 After harvest, when that work is fully done and no follow-up is planned (for
 a review seat, once its unit lands): record any native resume id, then close
-**only** the tab this run created. Leave
+**only** the tab this run created, and remove that Codex seat's
+`$HOME/.cache/codeflow/seat-tmp/<agent name>` folder. Leave
 blocked or working agents. Never close the caller tab.
 
 Before removing a worktree, check `herdr agent list`: keep a worktree that a
