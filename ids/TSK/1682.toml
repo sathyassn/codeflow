@@ -1,0 +1,11 @@
+id = "TSK-1682"
+uid = "02899b77-9aab-459b-a4b2-991aeee8e5c8"
+kind = "TSK"
+title = "Work claim accepts a task from its unmerged epic planning branch"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T03:59:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"

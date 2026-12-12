@@ -1,0 +1,11 @@
+id = "TSK-1680"
+uid = "9d6f9d15-f484-4a56-b87b-dbf70b47dfc9"
+kind = "TSK"
+title = "Exec-guard lets a plain fetch of the id registry run"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T03:58:51Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"

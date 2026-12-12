@@ -1,0 +1,11 @@
+id = "TSK-1681"
+uid = "8149fbec-990d-4dbe-b3ab-66a1014bdd68"
+kind = "TSK"
+title = "The policy authority test passes when GIT_SSH_COMMAND is set"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T03:59:23Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
