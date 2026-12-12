@@ -1,0 +1,11 @@
+id = "TSK-1699"
+uid = "afe8e542-8905-4118-9c84-4b6d28a684d4"
+kind = "TSK"
+title = "A Codex builder launched in a linked worktree is told to start from the main checkout root"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T20:43:17Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
