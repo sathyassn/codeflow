@@ -1,0 +1,11 @@
+id = "TSK-1683"
+uid = "37894f45-5b16-4e7b-a5a6-3c29c7bcd1ff"
+kind = "TSK"
+title = "Tests never write to a repository that encloses their temp folder"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T04:46:20Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
