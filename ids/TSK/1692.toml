@@ -1,0 +1,11 @@
+id = "TSK-1692"
+uid = "7de5c567-83d9-47af-ba4d-eb97dac1cf63"
+kind = "TSK"
+title = "Word the generated hook install hint without an account name"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T12:25:11Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
