@@ -1,0 +1,11 @@
+id = "TSK-1685"
+uid = "35e853e2-beca-4889-b12a-fc98896d6028"
+kind = "TSK"
+title = "Give a records-only planning change a class in a repository with no epics"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T06:12:45Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
