@@ -1,0 +1,11 @@
+id = "TSK-1679"
+uid = "95838b80-8bdf-4926-83c9-aecb0373da11"
+kind = "TSK"
+title = "Git guard lets read-only branch listings run"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T03:38:20Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
