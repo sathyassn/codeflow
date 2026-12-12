@@ -1,0 +1,11 @@
+id = "TSK-1690"
+uid = "14c796ac-aa2c-42a5-8a68-acdb0818ce29"
+kind = "TSK"
+title = "Stop Codex guard seats creating /tmp/.git on the host"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-12T12:05:09Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
