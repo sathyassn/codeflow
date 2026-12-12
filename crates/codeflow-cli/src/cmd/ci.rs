@@ -2285,7 +2285,7 @@ fn evaluate_commits(git: &GitPolicy, commits: &[CommitRecord]) -> Vec<TaggedViol
                 &c.message,
                 &c.files,
                 false,
-                &git_hook::MessageSource::Committed,
+                &git_hook::MessageSource::CommittedSha(c.sha.clone()),
             )
             .violations
         };
@@ -4149,6 +4149,32 @@ mod tests {
         let v = evaluate_commits(&git(), &[commit("ffff8888", &long)]);
         assert!(v.iter().any(|t| t.violation.rule == "git.commit_format"
             && t.violation.message.contains("description")));
+    }
+
+    #[test]
+    fn exempt_committed_sha_skips_commit_body_while_new_commit_blocks() {
+        let exempt_sha = "0123456789abcdef0123456789abcdef01234567";
+        let new_sha = "fedcba9876543210fedcba9876543210fedcba98";
+        let story = "feat: add a thing\n\nA prose paragraph explaining the whole story here.";
+        let policy = GitPolicy {
+            commit_body_exempt_commits: vec![exempt_sha.into()],
+            ..git()
+        };
+
+        let exempt_violations = evaluate_commits(&policy, &[commit(exempt_sha, story)]);
+        assert!(
+            exempt_violations.is_empty(),
+            "reviewed exempt commit must pass commit_body in CI/pre-push: {exempt_violations:?}",
+            exempt_violations = exempt_violations.len()
+        );
+
+        let mixed = evaluate_commits(
+            &policy,
+            &[commit(exempt_sha, story), commit(new_sha, story)],
+        );
+        assert_eq!(mixed.len(), 1, "only the non-exempt commit should fail");
+        assert_eq!(mixed[0].sha.as_deref(), Some(new_sha));
+        assert_eq!(mixed[0].violation.rule, "git.commit_body");
     }
 
     #[test]
