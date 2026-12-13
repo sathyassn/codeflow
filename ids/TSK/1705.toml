@@ -1,0 +1,11 @@
+id = "TSK-1705"
+uid = "92590d5c-c022-4f52-9322-b432678bd449"
+kind = "TSK"
+title = "git-guard: inspect per-process GIT_CONFIG env vars inside scripts"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T22:45:23Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
