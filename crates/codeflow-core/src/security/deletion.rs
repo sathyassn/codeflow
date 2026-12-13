@@ -8056,7 +8056,7 @@ fn command_may_delete_inner(argv: &[String], ctx: &mut MayDeleteCtx<'_>, depth: 
                 return true;
             }
             if nested.command.is_empty() {
-                return false;
+                return ctx.appends_input;
             }
             let saved_replace = ctx.replace_token.clone();
             let saved_appends = ctx.appends_input;
@@ -10732,6 +10732,9 @@ mod tests {
             "cat list | xargs -P 4 nohup",
             "cat list | xargs -P 4 timeout 5",
             "cat list | xargs -P 4 command",
+            "cat list | xargs -P 4 xargs",
+            "cat list | xargs -n 1 xargs -I{}",
+            "cat list | xargs -0 -P 4 xargs -r",
             "cat list | xargs -P 4 find /x",
             "cat list | xargs -P 4 rm -rf",
             "cat list | xargs -P 4 git",
