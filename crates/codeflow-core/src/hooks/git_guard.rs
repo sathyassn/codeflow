@@ -32,6 +32,7 @@ use crate::root_checkout::RootCheckout;
 pub(crate) mod line_home;
 mod path_writers;
 mod runners;
+mod script_env;
 
 /// Resolves a `gh pr merge <target>` argument (a PR number, URL, or branch;
 /// empty means the current branch's PR) to its base branch name, when it can
@@ -1196,6 +1197,7 @@ fn evaluate_report_with_runners(
         let Some((program, args)) = launched else {
             continue;
         };
+        let script_cwd = line.moves_for(&shell, top_level, &tokens).cwd;
         if top_level {
             shell.observe(program, args);
         }
@@ -1246,7 +1248,18 @@ fn evaluate_report_with_runners(
                     &(from, unread_program_hint(&[program.to_string()])),
                 );
             }
-            ProgramKind::Other => {}
+            ProgramKind::Other => {
+                script_env::check_segment(
+                    segment,
+                    &words,
+                    program,
+                    args,
+                    &script_cwd,
+                    cwd,
+                    ctx.policy,
+                    violations,
+                );
+            }
         }
         // After a launcher option the guard does not read, any later word
         // may start the command: each Git or GitHub CLI call that may start
@@ -1274,7 +1287,18 @@ fn evaluate_report_with_runners(
                     );
                 }
                 ProgramKind::Gh => check_gh(args, ctx, violations),
-                ProgramKind::Other => {}
+                ProgramKind::Other => {
+                    script_env::check_segment(
+                        segment,
+                        &words,
+                        program,
+                        args,
+                        &script_cwd,
+                        cwd,
+                        ctx.policy,
+                        violations,
+                    );
+                }
             }
         }
     }
