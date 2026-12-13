@@ -5554,6 +5554,10 @@ fn sed_text_violation(
                 None => unresolved_word(arg),
             }
     });
+    // `unread()` + `enforcement_text` above (and `sed_integrity_violation`
+    // before `sed_text_violation`) have already judged every argument, so
+    // `drop_scripts` only omits quoted, non-expanding single-grammar script
+    // text from `line_names`.
     let any_scripts = sed_any_script_flags(args);
     let drop_scripts: Vec<bool> = scripts
         .iter()
@@ -26895,9 +26899,10 @@ mod sed_grammar_tests {
         );
     }
 
-    /// TSK-1703 R1 M1/M2: backup-suffix grammar pairing (GNU `-i.bak`,
+    /// TSK-1703 R1/R2 M1/M2: backup-suffix grammar pairing (GNU `-i.bak`,
     /// `--in-place=SUF`, BSD `-i SUF`/`-I SUF`, `*` suffix) and single-grammar
-    /// script with unresolved `"$f"`.
+    /// scripts naming an enforcement path (both alone with an ordinary file
+    /// operand and alongside unresolved `"$f"`).
     #[test]
     fn sed_backup_suffixes_and_single_grammar_scripts_remain_refused() {
         let (_dir, root) = project();
@@ -26933,6 +26938,120 @@ mod sed_grammar_tests {
             ],
             &root,
         );
+
+        // M2 discriminating controls: with an ordinary file operand and a
+        // benign single-grammar suffix or `s|||` script, these shapes are
+        // allowed.
+        assert_allowed(
+            &[
+                "sed -i '.bak' 's/a/b/' views/app.js",
+                "sed -I '.bak' 's/a/b/' views/app.js",
+                "sed -i '' 's|foo|x|' views/app.js",
+                "sed -I '' 's|foo|x|' views/app.js",
+            ],
+            &root,
+        );
+
+        // M2 discriminating cases (no "$f"): a single-grammar `s|||` script
+        // naming an enforcement path passes `sed_integrity_violation` (no `w`
+        // or `e` flag, ordinary file operand `views/app.js`), so the
+        // enforcement text is the ONLY reason to refuse, caught by
+        // `sed_text_violation`'s earlier `unread()` + `enforcement_text` stage
+        // before `drop_scripts` / `line_names` runs.
+        for (cmd, args, expected_path) in [
+            (
+                "sed -i '' 's|.codeflow/policy.json|x|' views/app.js",
+                vec!["-i", "", "s|.codeflow/policy.json|x|", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '' 's|.codeflow/policy.json|x|' views/app.js",
+                vec!["-I", "", "s|.codeflow/policy.json|x|", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+        ] {
+            let args_owned: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(
+                sed_integrity_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                    .is_none(),
+                "expected sed_integrity_violation to pass so enforcement_text is the sole refusal for {cmd}"
+            );
+            let violations = judged(cmd, &root);
+            assert!(
+                violations.iter().any(|v| {
+                    v.level == PolicyLevel::Block
+                        && v.rule == "git.hook_integrity"
+                        && v.message.contains("names the enforcement path")
+                        && v.message.contains(expected_path)
+                }),
+                "{cmd} should refuse via enforcement_text citing `{expected_path}`, got: {violations:?}"
+            );
+            let text_v = sed_text_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                .unwrap_or_else(|| {
+                    panic!("sed_text_violation should catch `{expected_path}` in {cmd}")
+                });
+            assert!(
+                text_v.message.contains("names the enforcement path")
+                    && text_v.message.contains(expected_path),
+                "sed_text_violation for {cmd} should cite `{expected_path}`, got: {}",
+                text_v.message
+            );
+        }
+
+        // M2 direct-stage proof for enforcement text in single-grammar script
+        // position (both with ordinary `views/app.js` and with `"$f"`): both
+        // `sed_integrity_violation` and `sed_text_violation`'s earlier
+        // `unread()` + `enforcement_text` stage independently refuse before
+        // `drop_scripts` / `line_names` ever runs.
+        for (cmd, args, expected_path) in [
+            (
+                "sed -i '.codeflow/policy.json' 's/a/b/' views/app.js",
+                vec!["-i", ".codeflow/policy.json", "s/a/b/", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '.codeflow/policy.json' 's/a/b/' views/app.js",
+                vec!["-I", ".codeflow/policy.json", "s/a/b/", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -i '.git/hooks/pre-commit' 's/a/b/' views/app.js",
+                vec!["-i", ".git/hooks/pre-commit", "s/a/b/", "views/app.js"],
+                ".git/hooks",
+            ),
+            (
+                "sed -I '.git/hooks/pre-commit' 's/a/b/' views/app.js",
+                vec!["-I", ".git/hooks/pre-commit", "s/a/b/", "views/app.js"],
+                ".git/hooks",
+            ),
+            (
+                "sed -i '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                vec!["-i", ".codeflow/policy.json", "s/a/b/", "$f"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                vec!["-I", ".codeflow/policy.json", "s/a/b/", "$f"],
+                ".codeflow/policy.json",
+            ),
+        ] {
+            let args_owned: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(
+                sed_integrity_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                    .is_some(),
+                "sed_integrity_violation should refuse {cmd}"
+            );
+            let text_v = sed_text_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                .unwrap_or_else(|| {
+                    panic!("sed_text_violation should catch `{expected_path}` in {cmd}")
+                });
+            assert!(
+                text_v.message.contains("names the enforcement path")
+                    && text_v.message.contains(expected_path),
+                "sed_text_violation for {cmd} should cite `{expected_path}`, got: {}",
+                text_v.message
+            );
+        }
     }
 
     /// TSK-1703 R1 M3: shell-expansion edge cases (double-quoted `$`, real
