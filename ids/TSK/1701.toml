@@ -1,0 +1,11 @@
+id = "TSK-1701"
+uid = "bf45732f-c869-468b-bba2-b259f506a225"
+kind = "TSK"
+title = "The repair-advice test fails without the fix, and the advice check is tested directly"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T08:43:10Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
