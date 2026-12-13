@@ -1,0 +1,11 @@
+id = "TSK-1703"
+uid = "df224e9f-c925-460e-bb13-c764f05653b3"
+kind = "TSK"
+title = "git.hook_integrity: do not misparse sed regex addresses as filesystem paths"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T21:04:07Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
