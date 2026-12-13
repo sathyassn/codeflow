@@ -5444,10 +5444,9 @@ fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
 /// The largest `sed -f` script the guard reads; a larger one is refused.
 const SED_SCRIPT_LIMIT: u64 = 1 << 24;
 
-/// Whether the shell fills in part of each argument of the `sed` command on
-/// `line` that has these arguments: `None` when the command cannot be
-/// found in one place on the line.
-fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
+/// The parsed shell words of the `sed` command's arguments on `line`:
+/// `None` when the command cannot be found in one place on the line.
+fn sed_args_words(line: &str, args: &[String]) -> Option<Vec<ShellWord>> {
     let mut own = None;
     for segment in &line_expansion(line).segments {
         let words = shell_words(segment);
@@ -5462,11 +5461,18 @@ fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
             own = Some(words);
         }
     }
-    let words = own?;
+    let mut words = own?;
     let start = words.len().checked_sub(args.len())?;
+    Some(words.split_off(start))
+}
+
+/// Whether the shell fills in part of each argument of the `sed` command on
+/// `line` that has these arguments: `None` when the command cannot be
+/// found in one place on the line.
+fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
     Some(
-        words[start..]
-            .iter()
+        sed_args_words(line, args)?
+            .into_iter()
             .map(|word| word.expands || has_substitution(&word.text))
             .collect(),
     )
@@ -5524,19 +5530,46 @@ fn sed_text_violation(
         ));
     }
     // A script the shell leaves alone is data: it is neither a word the
-    // shell fills in nor text to read as paths (issue 147).
-    let filled = args
+    // shell fills in nor text to read as paths (issue 147). Likewise, an
+    // argument the shell leaves alone (such as a single-quoted regex address
+    // containing `$` under `sed -i '/^import ...$/d' file`) is not filled in
+    // by the shell (TSK-1703).
+    let words = sed_args_words(line, args);
+    let fills: Option<Vec<bool>> = words.as_ref().map(|words| {
+        words
+            .iter()
+            .map(|word| word.expands || has_substitution(&word.text))
+            .collect()
+    });
+    let has_filled = args.iter().enumerate().any(|(at, arg)| {
+        !reads[at]
+            && !scripts[at]
+            && match &fills {
+                Some(fills) => fills[at],
+                None => unresolved_word(arg),
+            }
+    });
+    let any_scripts = sed_any_script_flags(args);
+    let drop_scripts: Vec<bool> = scripts
         .iter()
-        .zip(&reads)
-        .zip(&scripts)
-        .filter(|((_, read), script)| !**read && !**script)
-        .map(|((arg, _), _)| arg);
-    let without_scripts = line_without_reads(line, "sed", args, &scripts);
-    if let Some(p) = unresolved_names_enforcement(filled, &without_scripts, cwd, payload_cwd) {
-        return Some(hook_integrity_violation(
-            level,
-            format!("`sed` takes a word the shell fills in, and the command line names the enforcement path `{p}`"),
-        ));
+        .enumerate()
+        .map(|(at, both)| {
+            *both
+                || (any_scripts[at]
+                    && words.as_ref().is_some_and(|words| {
+                        let w = &words[at];
+                        !w.pattern && !w.expands && !has_substitution(&w.text)
+                    }))
+        })
+        .collect();
+    let without_scripts = line_without_reads(line, "sed", args, &drop_scripts);
+    if has_filled {
+        if let Some(p) = line_names(&without_scripts, cwd, payload_cwd) {
+            return Some(hook_integrity_violation(
+                level,
+                format!("`sed` takes a word the shell fills in, and the command line names the enforcement path `{p}`"),
+            ));
+        }
     }
     // The rest of the line, without the files this `sed` only reads and the
     // scripts it runs.
@@ -7115,7 +7148,7 @@ fn direct_write_violation(
         }
     }
     if cmd == "sed" {
-        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd) {
+        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd, line) {
             return Some(v);
         }
     }
@@ -7135,12 +7168,25 @@ fn sed_integrity_violation(
     level: PolicyLevel,
     cwd: &Path,
     payload_cwd: &Path,
+    line: &str,
 ) -> Option<Violation> {
     if requests_in_place(args) {
-        if let Some(p) = sed_file_operands(args)
-            .into_iter()
-            .find_map(|file| token_integrity_path(file, cwd, payload_cwd))
-        {
+        let words = sed_args_words(line, args);
+        if let Some(p) = sed_file_operands(args).into_iter().find_map(|file| {
+            let literal = words.as_ref().is_some_and(|words| {
+                args.iter()
+                    .position(|arg| {
+                        std::ptr::eq(arg.as_ptr(), file.as_ptr()) && arg.len() == file.len()
+                    })
+                    .and_then(|at| words.get(at))
+                    .is_some_and(|w| !w.pattern && !w.expands && !has_substitution(&w.text))
+            });
+            if literal {
+                token_integrity_path_literal(file, cwd, payload_cwd)
+            } else {
+                token_integrity_path(file, cwd, payload_cwd)
+            }
+        }) {
             return Some(hook_integrity_violation(
                 level,
                 format!("`sed -i` edits the integrity path `{p}`"),
@@ -14540,6 +14586,17 @@ fn sed_script_pieces<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<SedPiece<
 /// never a path, wherever the two readings agree on it. A script one
 /// grammar reads as a file or a backup suffix stays a word to judge.
 fn sed_script_flags(args: &[String]) -> Vec<bool> {
+    sed_script_flags_mode(args, true)
+}
+
+/// The arguments that are script text in either `sed` grammar (GNU or BSD).
+/// Used only to omit quoted, non-expanding script text from `line_names` after
+/// `enforcement_text` and `sed_integrity_violation` have judged every argument.
+fn sed_any_script_flags(args: &[String]) -> Vec<bool> {
+    sed_script_flags_mode(args, false)
+}
+
+fn sed_script_flags_mode(args: &[String], require_both: bool) -> Vec<bool> {
     let texts = |spec: &OptionSpec| -> Vec<&str> {
         sed_script_pieces(args, spec)
             .into_iter()
@@ -14557,7 +14614,13 @@ fn sed_script_flags(args: &[String]) -> Vec<bool> {
             .any(|text| std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len())
     };
     args.iter()
-        .map(|arg| is_arg(&gnu, arg) && is_arg(&bsd, arg))
+        .map(|arg| {
+            if require_both {
+                is_arg(&gnu, arg) && is_arg(&bsd, arg)
+            } else {
+                is_arg(&gnu, arg) || is_arg(&bsd, arg)
+            }
+        })
         .collect()
 }
 
@@ -14731,26 +14794,31 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     }
     let gnu = parse_options(args, &SED_OPTIONS);
     let bsd = parse_options(args, &BSD_SED_OPTIONS);
-    let mut suffixes = gnu.values_of('i', "--in-place");
-    suffixes.extend(bsd.values_of('i', ""));
-    suffixes.extend(bsd.values_of('I', ""));
-    for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
-        for file in sed_file_operands(args) {
-            if suffix.contains('*') {
-                let name = Path::new(file)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(file);
-                let backup = suffix.replace('*', name);
-                add(&backup);
-                if let Some(dir) = Path::new(file)
-                    .parent()
-                    .filter(|d| !d.as_os_str().is_empty())
-                {
-                    add(&crate::portable_path::slashed(&dir.join(&backup)));
+    let gnu_suffixes = gnu.values_of('i', "--in-place");
+    let mut bsd_suffixes = bsd.values_of('i', "");
+    bsd_suffixes.extend(bsd.values_of('I', ""));
+    for (spec, suffixes) in [
+        (&SED_OPTIONS, gnu_suffixes),
+        (&BSD_SED_OPTIONS, bsd_suffixes),
+    ] {
+        for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
+            for file in sed_operands_in(args, spec) {
+                if suffix.contains('*') {
+                    let name = Path::new(file)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(file);
+                    let backup = suffix.replace('*', name);
+                    add(&backup);
+                    if let Some(dir) = Path::new(file)
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                    {
+                        add(&crate::portable_path::slashed(&dir.join(&backup)));
+                    }
+                } else {
+                    add(&format!("{file}{suffix}"));
                 }
-            } else {
-                add(&format!("{file}{suffix}"));
             }
         }
     }
@@ -26733,6 +26801,67 @@ mod sed_grammar_tests {
             &[
                 "sed -i.json 's/a/b/' .codeflow/policy",
                 "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1703: a `sed` regex address starting with `/` (such as `/^import ...$/d`)
+    /// is script data, never a filesystem path or glob candidate, across GNU and
+    /// BSD `-i` forms, `-e`, and range addresses. Real enforcement targets and
+    /// dynamic operands remain refused.
+    #[test]
+    fn sed_regex_address_starting_with_slash_is_not_a_path_candidate() {
+        let (_dir, root) = project();
+        let src = root.join("src/views/studio/structure");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("account.js"),
+            "import { later } from \"../../../components/gated-press/gated-press.js\";\n",
+        )
+        .unwrap();
+        let exact_sf3 = format!(
+            "cd {} && sed -i '/^import {{ later }} from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' views/studio/structure/account.js && sed -n 1,20p views/studio/structure/account.js",
+            root.join("src").display()
+        );
+        assert_allowed(
+            &[
+                &exact_sf3,
+                "sed -i '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i \"\" '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i.bak '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^import/d' src/views/studio/structure/account.js",
+                "sed -i \"\" '/^import/d' src/views/studio/structure/account.js",
+                "sed -e '/^import/d' src/views/studio/structure/account.js",
+                "sed -i -e '/^import/d' src/views/studio/structure/account.js",
+                "sed -i '/^a/,/^b/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^a/,/^b/d' src/views/studio/structure/account.js",
+                "sed -i '/^import.*foo/d' src/views/studio/structure/account.js",
+                "f=src/views/studio/structure/account.js; sed -i '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' \"$f\"",
+                "f=src/views/studio/structure/account.js; sed -i '' '/^import/d' \"$f\"",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "sed -i '/^import/d' .codeflow/policy.json",
+                "sed -i '' '/^import/d' .codeflow/policy.json",
+                "sed -i \"\" '/^import/d' .codeflow/policy.json",
+                "sed -i.bak '/^import/d' .codeflow/policy.json",
+                "sed -i '/^import/d' .git/hooks/pre-commit",
+                "sed -i '' '/^import/d' .git/hooks/pre-commit",
+                "sed -n '/^import/w .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/W .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/r .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/R .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n 's/^import/x/w .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -i '' '.codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -i '' .codeflow/pol* src/views/studio/structure/account.js",
+                "sed -i '/^import/d' \"$file\"",
+                "sed -i '' '/^import/d' \"$file\"",
+                "p=.codeflow/policy.json; sed -i '/^import/d' \"$p\"",
+                "p=.codeflow/policy.json; sed -i '' '/^import/d' \"$p\"",
             ],
             &root,
         );
