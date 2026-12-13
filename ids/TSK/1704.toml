@@ -1,0 +1,11 @@
+id = "TSK-1704"
+uid = "3170e209-55dc-486a-ab4a-96862fa66b7c"
+kind = "TSK"
+title = "exec-guard: do not misclassify non-destructive xargs/bash -c as recursive deletion"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T21:24:13Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
