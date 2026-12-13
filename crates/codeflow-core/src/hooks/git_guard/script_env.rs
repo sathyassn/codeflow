@@ -338,38 +338,93 @@ fn stdin_redirect_operands(segment: &str, kind: ScriptKind) -> Vec<ScriptOperand
         .collect()
 }
 
-/// Whether `bytes` begins with a compiled binary header (ELF, Mach-O, PE) or a
-/// NUL byte in the first line of a non-shebang file header (first 512 bytes).
-fn is_compiled_binary(bytes: &[u8]) -> bool {
-    const MACHO_MAGICS: [[u8; 4]; 8] = [
-        [0xFE, 0xED, 0xFA, 0xCE],
-        [0xFE, 0xED, 0xFA, 0xCF],
-        [0xCE, 0xFA, 0xED, 0xFE],
-        [0xCF, 0xFA, 0xED, 0xFE],
-        [0xCA, 0xFE, 0xBA, 0xBE],
-        [0xCA, 0xFE, 0xBA, 0xBF],
-        [0xBE, 0xBA, 0xFE, 0xCA],
-        [0xBF, 0xBA, 0xFE, 0xCA],
-    ];
-
-    if bytes.starts_with(b"\x7fELF")
-        || bytes.starts_with(b"MZ")
-        || MACHO_MAGICS.iter().any(|magic| bytes.starts_with(magic))
-    {
-        return true;
-    }
-    if bytes.starts_with(b"#!") {
+/// Whether `bytes` begins with a structurally valid ELF header (32-bit >= 52
+/// bytes or 64-bit >= 64 bytes, valid class/data/version, zeroed padding).
+fn is_elf_binary(bytes: &[u8]) -> bool {
+    if bytes.len() < 52 || !bytes.starts_with(b"\x7fELF") {
         return false;
     }
-    let header = &bytes[..bytes.len().min(512)];
-    let first_line = header.split(|&b| b == b'\n').next().unwrap_or(header);
-    first_line.contains(&0)
+    let valid_class = match bytes[4] {
+        1 => true,
+        2 => bytes.len() >= 64,
+        _ => false,
+    };
+    valid_class
+        && matches!(bytes[5], 1 | 2)
+        && bytes[6] == 1
+        && bytes[9..16].iter().all(|&b| b == 0)
+}
+
+/// Whether `bytes` begins with a structurally valid Mach-O (32-bit, 64-bit, or
+/// universal/fat) header.
+fn is_macho_binary(bytes: &[u8]) -> bool {
+    let Some(magic) = bytes.get(..4) else {
+        return false;
+    };
+    match magic {
+        [0xFE, 0xED, 0xFA, 0xCE] | [0xCE, 0xFA, 0xED, 0xFE] => {
+            if bytes.len() < 28 {
+                return false;
+            }
+            let ft_bytes = [bytes[12], bytes[13], bytes[14], bytes[15]];
+            let filetype = if magic[0] == 0xFE {
+                u32::from_be_bytes(ft_bytes)
+            } else {
+                u32::from_le_bytes(ft_bytes)
+            };
+            (1..=12).contains(&filetype)
+        }
+        [0xFE, 0xED, 0xFA, 0xCF] | [0xCF, 0xFA, 0xED, 0xFE] => {
+            if bytes.len() < 32 {
+                return false;
+            }
+            let ft_bytes = [bytes[12], bytes[13], bytes[14], bytes[15]];
+            let filetype = if magic[0] == 0xFE {
+                u32::from_be_bytes(ft_bytes)
+            } else {
+                u32::from_le_bytes(ft_bytes)
+            };
+            (1..=12).contains(&filetype) && bytes[28..32] == [0, 0, 0, 0]
+        }
+        [0xCA, 0xFE, 0xBA, 0xBE] | [0xBE, 0xBA, 0xFE, 0xCA] => {
+            if bytes.len() < 28 {
+                return false;
+            }
+            let nfat_arch = u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+            (1..=32).contains(&nfat_arch) && bytes.len() >= 8 + 20 * (nfat_arch as usize)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `bytes` begins with a structurally valid PE header (`MZ` magic,
+/// `e_lfanew >= 64` at `0x3C..0x40`, and `PE\0\0` signature at `e_lfanew`).
+fn is_pe_binary(bytes: &[u8]) -> bool {
+    if bytes.len() < 64 || !bytes.starts_with(b"MZ") {
+        return false;
+    }
+    let e_lfanew = u32::from_le_bytes([bytes[0x3C], bytes[0x3D], bytes[0x3E], bytes[0x3F]]);
+    if e_lfanew < 64 {
+        return false;
+    }
+    let Ok(offset) = usize::try_from(e_lfanew) else {
+        return false;
+    };
+    offset
+        .checked_add(4)
+        .is_some_and(|end| end <= bytes.len() && &bytes[offset..end] == b"PE\0\0")
+}
+
+/// Whether `bytes` begins with a structurally valid compiled binary header
+/// (ELF, Mach-O, or PE).
+fn is_compiled_binary(bytes: &[u8]) -> bool {
+    is_elf_binary(bytes) || is_macho_binary(bytes) || is_pe_binary(bytes)
 }
 
 /// Open a regular script file without blocking on FIFOs (using `O_NONBLOCK` on
 /// Unix and verifying `is_file()` on the open descriptor), decode non-binary
-/// bytes with `from_utf8_lossy` (stripping interior NUL bytes), and report
-/// whether the file exceeded [`SCRIPT_INSPECT_LIMIT`].
+/// bytes with `from_utf8_lossy` (stripping NUL bytes), and report whether the
+/// file exceeded [`SCRIPT_INSPECT_LIMIT`].
 fn read_script_file(path: &Path) -> ScriptRead {
     #[cfg(unix)]
     let file = {
@@ -843,6 +898,30 @@ mod tests {
         path
     }
 
+    fn valid_elf64_header() -> Vec<u8> {
+        let mut buf = vec![0u8; 64];
+        buf[0..4].copy_from_slice(b"\x7fELF");
+        buf[4] = 2; // EI_CLASS: 64-bit
+        buf[5] = 1; // EI_DATA: little-endian
+        buf[6] = 1; // EI_VERSION: current
+        buf
+    }
+
+    fn valid_macho64_header() -> Vec<u8> {
+        let mut buf = vec![0u8; 32];
+        buf[0..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]); // MH_CIGAM_64
+        buf[12..16].copy_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+        buf
+    }
+
+    fn valid_pe_header() -> Vec<u8> {
+        let mut buf = vec![0u8; 68];
+        buf[0..2].copy_from_slice(b"MZ");
+        buf[0x3C..0x40].copy_from_slice(&64u32.to_le_bytes()); // e_lfanew = 64
+        buf[64..68].copy_from_slice(b"PE\0\0");
+        buf
+    }
+
     #[test]
     fn script_invocations_setting_git_config_env_vars_are_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -1069,7 +1148,7 @@ mod tests {
         );
 
         // Oversized compiled ELF binary is still skipped cleanly.
-        let mut oversized_elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
+        let mut oversized_elf = valid_elf64_header();
         oversized_elf.resize(SCRIPT_INSPECT_LIMIT + 4096, 0x90);
         write_script_bytes(dir.path(), "big.elf", &oversized_elf);
         let report = evaluate_report_at("./big.elf", &ctx(&policy, "task/work"), dir.path());
@@ -1362,20 +1441,17 @@ mod tests {
             }
         }
 
-        // Compiled binaries (ELF, Mach-O, PE) are skipped cleanly.
+        // Compiled binaries (ELF, Mach-O, PE) with structurally valid headers are skipped cleanly.
+        let mut elf_bin = valid_elf64_header();
+        elf_bin.extend_from_slice(b"GIT_CONFIG_GLOBAL=/tmp/evil\x00");
+        let mut macho_bin = valid_macho64_header();
+        macho_bin.extend_from_slice(b"GIT_CONFIG_GLOBAL=/tmp/evil\x00");
+        let mut pe_bin = valid_pe_header();
+        pe_bin.extend_from_slice(b"GIT_CONFIG_GLOBAL=/tmp/evil\x00");
         for (name, bytes) in [
-            (
-                "tool.elf",
-                b"\x7fELF\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
-            ),
-            (
-                "tool.macho",
-                b"\xcf\xfa\xed\xfe\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
-            ),
-            (
-                "tool.exe",
-                b"MZ\x90\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
-            ),
+            ("tool.elf", elf_bin.as_slice()),
+            ("tool.macho", macho_bin.as_slice()),
+            ("tool.exe", pe_bin.as_slice()),
         ] {
             let bin = write_script_bytes(dir.path(), name, bytes);
             let report = evaluate_report_at(
@@ -1393,5 +1469,67 @@ mod tests {
         // Missing script path stays allowed (matches existing no-FP contract).
         let report = evaluate_report_at("bash missing.sh", &ctx(&policy, "main"), dir.path());
         assert!(report.violations.is_empty(), "{:?}", report.violations);
+    }
+
+    #[test]
+    fn fake_binary_magic_and_line_one_nul_scripts_are_blocked_while_valid_elf_is_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // 1. Shell script starting with `MZ=1\n` must NOT be skipped as PE.
+        write_script_bytes(
+            dir.path(),
+            "fake_pe.sh",
+            b"MZ=1\nGIT_CONFIG_GLOBAL=/tmp/fake.cfg git commit -m test\n",
+        );
+        // 2. Shell script starting with `\x7fELF\n` must NOT be skipped as ELF.
+        write_script_bytes(
+            dir.path(),
+            "fake_elf.sh",
+            b"\x7fELF\nGIT_CONFIG_GLOBAL=/tmp/fake.cfg git commit -m test\n",
+        );
+        // 3. Shell script containing a NUL byte in line 1 must NOT be skipped.
+        write_script_bytes(
+            dir.path(),
+            "nul_line1.sh",
+            b"x\0\nGIT_CONFIG_GLOBAL=/tmp/fake.cfg git commit -m test\n",
+        );
+
+        for cmd in [
+            "sh ./fake_pe.sh",
+            "./fake_pe.sh",
+            "sh ./fake_elf.sh",
+            "./fake_elf.sh",
+            "sh ./nul_line1.sh",
+            "./nul_line1.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                blocks(&report.violations),
+                "expected block for `{cmd}`, got {:?}",
+                report.violations
+            );
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.rule == "git.policy_authority"),
+                "expected git.policy_authority for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+
+        // 4. Structurally valid 64-byte ELF header is skipped cleanly (0 violations).
+        let elf = write_script_bytes(dir.path(), "valid64.elf", &valid_elf64_header());
+        let report = evaluate_report_at(
+            elf.to_str().unwrap(),
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            report.violations.is_empty(),
+            "expected 0 violations for structurally valid 64-byte ELF, got {:?}",
+            report.violations
+        );
     }
 }
