@@ -1,0 +1,11 @@
+id = "TSK-1700"
+uid = "8cfaecd9-4307-4fd8-84c3-5c8d0501dfb5"
+kind = "TSK"
+title = "Main's quick gate passes again after the saved shell state change"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T08:22:44Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
