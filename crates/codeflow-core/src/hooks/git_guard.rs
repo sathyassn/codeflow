@@ -5431,14 +5431,22 @@ fn wrapped_violation(
     integrity_write_violation(tokens, &Redirects::default(), level, cwd, payload_cwd, line)
 }
 
-/// The arguments of `sed` that a grammar reads as input files.
-fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
+/// The argument indices of `sed` that a grammar reads as input files.
+fn sed_operand_indices_in(args: &[String], spec: &OptionSpec) -> Vec<usize> {
     let parsed = parse_options(args, spec);
     let scripted = parsed.has_short(&['e', 'f'])
         || parsed.has_long("--expression")
         || parsed.has_long("--file");
     let skip = usize::from(!scripted);
-    parsed.operands.into_iter().skip(skip).collect()
+    parsed.operand_indices.into_iter().skip(skip).collect()
+}
+
+/// The arguments of `sed` that a grammar reads as input files.
+fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
+    sed_operand_indices_in(args, spec)
+        .into_iter()
+        .map(|at| args[at].as_str())
+        .collect()
 }
 
 /// The largest `sed -f` script the guard reads; a larger one is refused.
@@ -5473,7 +5481,7 @@ fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
     Some(
         sed_args_words(line, args)?
             .into_iter()
-            .map(|word| word.expands || has_substitution(&word.text))
+            .map(|word| word.fills())
             .collect(),
     )
 }
@@ -5535,12 +5543,9 @@ fn sed_text_violation(
     // containing `$` under `sed -i '/^import ...$/d' file`) is not filled in
     // by the shell (TSK-1703).
     let words = sed_args_words(line, args);
-    let fills: Option<Vec<bool>> = words.as_ref().map(|words| {
-        words
-            .iter()
-            .map(|word| word.expands || has_substitution(&word.text))
-            .collect()
-    });
+    let fills: Option<Vec<bool>> = words
+        .as_ref()
+        .map(|words| words.iter().map(ShellWord::fills).collect());
     let has_filled = args.iter().enumerate().any(|(at, arg)| {
         !reads[at]
             && !scripts[at]
@@ -5558,7 +5563,7 @@ fn sed_text_violation(
                 || (any_scripts[at]
                     && words.as_ref().is_some_and(|words| {
                         let w = &words[at];
-                        !w.pattern && !w.expands && !has_substitution(&w.text)
+                        !w.pattern && !w.fills()
                     }))
         })
         .collect();
@@ -7172,15 +7177,12 @@ fn sed_integrity_violation(
 ) -> Option<Violation> {
     if requests_in_place(args) {
         let words = sed_args_words(line, args);
-        if let Some(p) = sed_file_operands(args).into_iter().find_map(|file| {
-            let literal = words.as_ref().is_some_and(|words| {
-                args.iter()
-                    .position(|arg| {
-                        std::ptr::eq(arg.as_ptr(), file.as_ptr()) && arg.len() == file.len()
-                    })
-                    .and_then(|at| words.get(at))
-                    .is_some_and(|w| !w.pattern && !w.expands && !has_substitution(&w.text))
-            });
+        if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
+            let file = args[at].as_str();
+            let literal = words
+                .as_ref()
+                .and_then(|words| words.get(at))
+                .is_some_and(|w| !w.pattern && !w.fills());
             if literal {
                 token_integrity_path_literal(file, cwd, payload_cwd)
             } else {
@@ -14487,15 +14489,29 @@ fn requests_in_place(args: &[String]) -> bool {
     gnu.has_short(&['i']) || gnu.has_long("--in-place") || bsd.has_short(&['i', 'I'])
 }
 
+/// The argument indices of the files an in-place `sed` may write, in either
+/// grammar. The script operand, the backup suffix and the option values are
+/// never files.
+fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for spec in SED_GRAMMARS {
+        for at in sed_operand_indices_in(args, spec) {
+            if !indices.contains(&at) {
+                indices.push(at);
+            }
+        }
+    }
+    indices
+}
+
 /// The files an in-place `sed` may write, in either grammar. The script
 /// operand, the backup suffix and the option values are never files.
 fn sed_file_operands(args: &[String]) -> Vec<&str> {
     let mut files = Vec::new();
-    for spec in SED_GRAMMARS {
-        for operand in sed_operands_in(args, spec) {
-            if !files.contains(&operand) {
-                files.push(operand);
-            }
+    for at in sed_file_operand_indices(args) {
+        let operand = args[at].as_str();
+        if !files.contains(&operand) {
+            files.push(operand);
         }
     }
     files
@@ -14859,6 +14875,7 @@ struct ParsedOptions<'a> {
     long: Vec<(&'a str, Option<&'a str>)>,
     sequence: Vec<Seen<'a>>,
     operands: Vec<&'a str>,
+    operand_indices: Vec<usize>,
     /// The value each value-taking option was given, attached or from the
     /// next token, in encounter order.
     values: Vec<(Seen<'a>, &'a str)>,
@@ -14911,6 +14928,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
         long: Vec::new(),
         sequence: Vec::new(),
         operands: Vec::new(),
+        operand_indices: Vec::new(),
         values: Vec::new(),
     };
     let mut index = 0;
@@ -14924,6 +14942,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
                 parsed
                     .operands
                     .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.operand_indices.extend(index..args.len());
                 return parsed;
             }
             let (name, attached) = match body.split_once('=') {
@@ -14937,6 +14956,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
                 parsed
                     .operands
                     .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.operand_indices.extend(index..args.len());
                 return parsed;
             }
             if canonical.is_none() {
@@ -14960,10 +14980,12 @@ fn parse_options_mode<'a, S: AsRef<str>>(
         }
         let Some(cluster) = token.strip_prefix('-').filter(|rest| !rest.is_empty()) else {
             parsed.operands.push(token);
+            parsed.operand_indices.push(index - 1);
             if stop_at_operand {
                 parsed
                     .operands
                     .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.operand_indices.extend(index..args.len());
                 return parsed;
             }
             continue;
@@ -15250,6 +15272,12 @@ fn requote_words(words: &[String]) -> String {
 }
 
 impl ShellWord {
+    /// Whether the shell fills in part of this word (`$` or backtick outside
+    /// single quotes, or a lifted substitution).
+    fn fills(&self) -> bool {
+        self.expands || has_substitution(&self.text)
+    }
+
     /// Whether the shell passes this word as one argument holding exactly
     /// the text written ([`command_argv_literal`]).
     fn literal(&self) -> bool {
@@ -26862,6 +26890,122 @@ mod sed_grammar_tests {
                 "sed -i '' '/^import/d' \"$file\"",
                 "p=.codeflow/policy.json; sed -i '/^import/d' \"$p\"",
                 "p=.codeflow/policy.json; sed -i '' '/^import/d' \"$p\"",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1703 R1 M1/M2: backup-suffix grammar pairing (GNU `-i.bak`,
+    /// `--in-place=SUF`, BSD `-i SUF`/`-I SUF`, `*` suffix) and single-grammar
+    /// script with unresolved `"$f"`.
+    #[test]
+    fn sed_backup_suffixes_and_single_grammar_scripts_remain_refused() {
+        let (_dir, root) = project();
+        assert_refused(
+            &[
+                // GNU attached -i.bak / --in-place=SUF
+                "sed -i.json 's/a/b/' .codeflow/policy",
+                "sed -i.codeflow/policy.json 's/a/b/' file.txt",
+                "sed --in-place=.json 's/a/b/' .codeflow/policy",
+                "sed --in-place=.codeflow/policy.json 's/a/b/' file.txt",
+                // BSD -i SUF and -I SUF
+                "sed -i .json 's/a/b/' .codeflow/policy",
+                "sed -I .json 's/a/b/' .codeflow/policy",
+                "sed -i '.codeflow/policy.json' 's/a/b/' file.txt",
+                "sed -I '.codeflow/policy.json' 's/a/b/' file.txt",
+                // `*` backup suffix (GNU attached, --in-place=, BSD -i/-I)
+                "sed -i'*.json' 's/a/b/' .codeflow/policy",
+                "sed --in-place='*.json' 's/a/b/' .codeflow/policy",
+                "sed -i '*.json' 's/a/b/' .codeflow/policy",
+                "sed -I '*.json' 's/a/b/' .codeflow/policy",
+                "sed -i'.codeflow/*' 's/a/b/' policy.json",
+                "sed --in-place='.codeflow/*' 's/a/b/' policy.json",
+                "sed -i '.codeflow/*' 's/a/b/' policy.json",
+                "sed -I '.codeflow/*' 's/a/b/' policy.json",
+                // File operand swapped between GNU and BSD grammars
+                "sed -i 's/a/b/' .codeflow/policy.json",
+                "sed -i '' '.codeflow/policy.json' file.txt",
+                "sed -I '' 's/a/b/' .codeflow/policy.json",
+                "sed -i '/policy.json' 's/a/b/' .codeflow",
+                // M2: single-grammar script naming enforcement path + unresolved "$f"
+                "sed -i '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                "sed -I '.codeflow/policy.json' 's/a/b/' \"$f\"",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1703 R1 M3: shell-expansion edge cases (double-quoted `$`, real
+    /// variables, `$(...)`, backticks, brace expansion, `~`, `$'...'`) and
+    /// `sed` flag variants (`-f`, `--expression=`, `-s`, `-ni`, `-i -e`).
+    #[test]
+    fn sed_shell_expansions_and_flag_edge_cases() {
+        let (_dir, root) = project();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("f.txt"), "foo\nbar\n").unwrap();
+        std::fs::write(root.join("safe.sed"), "/^foo$/d\n").unwrap();
+        std::fs::write(root.join("evil.sed"), "w .codeflow/policy.json\n").unwrap();
+        assert_allowed(
+            &[
+                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file
+                "sed -i \"/a\\/foo$/d\" src/f.txt",
+                "sed -i '' \"/a\\/foo$/d\" src/f.txt",
+                // Flag variants on an ordinary file
+                "sed -i -f safe.sed src/f.txt",
+                "sed -i --expression='/^foo/d' src/f.txt",
+                "sed -s -i '/^foo/d' src/f.txt",
+                "sed -ni '/^foo/p' src/f.txt",
+                "sed -i -e '/^foo/d' src/f.txt",
+                "sed -e '/^foo/d' -i src/f.txt",
+            ],
+            &root,
+        );
+        // `git.hook_integrity` allows `/foo$/d` (whether single- or double-quoted);
+        // note that `security.shell_startup` in `startup.rs` separately judges
+        // top-level `/...$/...` words whose parent directory is `/`.
+        for cmd in [
+            "sed -i \"/foo$/d\" src/f.txt",
+            "sed -i '' \"/foo$/d\" src/f.txt",
+            "sed -i '/^foo$/d' src/f.txt",
+        ] {
+            assert!(
+                !refused(cmd, &root),
+                "git.hook_integrity should allow {cmd}: {:?}",
+                judged(cmd, &root)
+            );
+        }
+        assert_refused(
+            &[
+                // Double-quoted script with a real variable is refused in a filesystem writer
+                "sed -i \"s/$x/y/\" src/f.txt",
+                "x=.codeflow/policy.json; sed -i \"s/$x/y/\" src/f.txt",
+                "p='w .codeflow/policy.json'; sed -i \"$p\" src/f.txt",
+                // Double-quoted `$` when operand names an enforcement path
+                "sed -i \"/foo$/d\" .codeflow/policy.json",
+                // `$(...)` and backticks in script or operand
+                "sed -i \"s/$(echo .codeflow/policy.json)/y/\" src/f.txt",
+                "sed -i \"s/`echo .codeflow/policy.json`/y/\" src/f.txt",
+                "sed -i 's/a/b/' \"$(echo .codeflow/policy.json)\"",
+                "sed -i 's/a/b/' `echo .codeflow/policy.json`",
+                "sed -i 's/a/b/' \"$(cat .codeflow/policy.json)\"",
+                "sed -i 's/a/b/' `cat target`",
+                // Brace expansion, `~`, and `$'...'` on file operands
+                "sed -i '/^foo$/d' .codeflow/policy.{json,x}",
+                "sed -i '' '/^foo$/d' .codeflow/policy.{json,x}",
+                "sed -i '/^foo$/d' ~/.gitconfig",
+                "sed -i '/^foo$/d' ~user/.codeflow/policy.json",
+                "sed -i '/^foo$/d' $'.codeflow/policy.json'",
+                "sed -i '/^foo$/d' $'\\x2ecodeflow/policy.json'",
+                "sed -i '' '/^foo$/d' $'\\x2ecodeflow/policy.json'",
+                // Flag variants targeting an enforcement path
+                "sed -f evil.sed src/f.txt",
+                "sed -i -f safe.sed .codeflow/policy.json",
+                "sed -i --expression='/^foo$/d' .codeflow/policy.json",
+                "sed -s -i '/^foo$/d' .codeflow/policy.json",
+                "sed -ni '/^foo$/p' .codeflow/policy.json",
+                "sed -i -e '/^foo$/d' .codeflow/policy.json",
+                "sed -e '/^foo$/d' -i .codeflow/policy.json",
             ],
             &root,
         );
