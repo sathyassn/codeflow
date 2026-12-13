@@ -1,0 +1,11 @@
+id = "TSK-1702"
+uid = "04b3a935-9338-4d35-9126-d9897a33dc0c"
+kind = "TSK"
+title = "A refusal for a removed worktree registration keeps the error that started it"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-13T08:43:42Z"
+target = "integration/EPC-022-the-3-2-0-milestone-fixes"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
