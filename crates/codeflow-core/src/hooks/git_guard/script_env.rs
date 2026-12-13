@@ -3,9 +3,9 @@
 //!
 //! Direct command-line `GIT_CONFIG*` overrides are caught on the outer command
 //! line, but executing a script file (`sh /path/to/script.sh`, `bash ...`,
-//! `zsh ...`, `dash ...`, `source`/`.`, or a direct executable path) that sets
-//! `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`,
-//! `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/
+//! `zsh ...`, `dash ...`, `source`/`.`, `python`/`python3`/`perl`/`ruby`/`node`,
+//! or a direct executable path) that sets `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`,
+//! `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/
 //! `GIT_CONFIG_VALUE_*`, or `GIT_CONFIG_PARAMETERS` would otherwise bypass the
 //! guard.
 
@@ -26,13 +26,44 @@ use super::{
     strip_reserved_words, word_readings,
 };
 
-/// Maximum script file size read during inspection (256 KiB). Larger files and
-/// binary executables are skipped so benign tools are never stalled or falsely
-/// refused.
-const SCRIPT_INSPECT_LIMIT: u64 = 256 * 1024;
+/// Maximum script file size inspected (256 KiB). Non-binary text scripts larger
+/// than this cap have their prefix scanned first and fail closed if no
+/// violation is found in the prefix.
+const SCRIPT_INSPECT_LIMIT: usize = 256 * 1024;
 
 /// Maximum nested script recursion depth (`a.sh` invoking/sourcing `b.sh`).
+/// Unvisited non-binary scripts beyond this depth fail closed.
 const MAX_SCRIPT_DEPTH: usize = 4;
+
+/// How a script operand should be analyzed once read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScriptKind {
+    /// Shell script (`sh`, `bash`, `zsh`, `dash`, `source`, `.`).
+    Shell,
+    /// Non-shell interpreter script (`python`, `python3`, `perl`, `ruby`, `node`).
+    NonShell,
+    /// Direct executable path (`./script`): decide from shebang (default shell).
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ScriptOperand {
+    path: String,
+    kind: ScriptKind,
+}
+
+/// Outcome of bounded non-blocking script reading.
+enum ScriptRead {
+    /// Missing, unreadable, non-regular file (directory, FIFO, device), or
+    /// compiled binary executable.
+    Skip,
+    /// Regular text script within [`SCRIPT_INSPECT_LIMIT`].
+    Text(String),
+    /// Regular text script exceeding [`SCRIPT_INSPECT_LIMIT`]: holds the
+    /// decoded prefix up to the cap so prefix violations report their specific
+    /// reason before failing closed on size.
+    OversizedPrefix(String),
+}
 
 /// Inspect any script file executed by a single command segment for
 /// `GIT_CONFIG*` environment variable overrides.
@@ -42,7 +73,7 @@ pub(super) fn check_segment(
     words: &[String],
     program: &str,
     args: &[String],
-    moved_cwd: &Cwd,
+    moved_cwd: impl FnOnce() -> Cwd,
     cwd: &Path,
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
@@ -51,13 +82,23 @@ pub(super) fn check_segment(
     if candidates.is_empty() {
         return;
     }
+    let moved_cwd = moved_cwd();
     let chdirs = launcher_effects(words).0;
-    let base_dirs = effective_dirs(moved_cwd, cwd, &chdirs);
+    let base_dirs = effective_dirs(&moved_cwd, cwd, &chdirs);
     let mut visited = HashSet::new();
     for operand in candidates {
         for dir in &base_dirs {
-            let path = integrity_shell_path(&operand, dir);
-            inspect_script_path(&path, &operand, dir, policy, violations, &mut visited, 0);
+            let path = integrity_shell_path(&operand.path, dir);
+            inspect_script_path(
+                &path,
+                &operand.path,
+                operand.kind,
+                dir,
+                policy,
+                violations,
+                &mut visited,
+                0,
+            );
         }
     }
 }
@@ -87,202 +128,478 @@ fn effective_dirs(moved_cwd: &Cwd, cwd: &Path, chdirs: &[&str]) -> Vec<PathBuf> 
     }
 }
 
+/// Whether `name` is a supported non-shell script interpreter.
+fn is_non_shell_interpreter(name: &str) -> bool {
+    matches!(
+        name,
+        "python" | "python3" | "perl" | "ruby" | "node" | "nodejs"
+    ) || name
+        .strip_prefix("python3.")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Extract script file paths executed by `program` and `args` (if any).
-fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<String> {
+fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptOperand> {
     let name = basename(program);
     if matches!(name, "source" | ".") {
         let first = match args.first().map(String::as_str) {
             Some("--") => args.get(1),
-            other => other.and(args.first()),
+            _ => args.first(),
         };
         return match first.map(String::as_str) {
-            Some("/dev/stdin") => stdin_redirect_files(segment),
-            Some(file) if !file.is_empty() => vec![file.to_string()],
+            Some("/dev/stdin") => stdin_redirect_operands(segment, ScriptKind::Shell),
+            Some(file) if !file.is_empty() => vec![ScriptOperand {
+                path: file.to_string(),
+                kind: ScriptKind::Shell,
+            }],
             _ => Vec::new(),
         };
     }
 
     if is_shell(name) {
-        if args
-            .first()
-            .is_some_and(|a| matches!(a.as_str(), "--version" | "--help"))
-        {
-            return Vec::new();
-        }
-        let mut out = Vec::new();
-        let inline_code = has_shell_code_option(args);
-        let mut at = 0;
-        let mut stdin = false;
-        while let Some(arg) = args.get(at) {
-            if arg == "--" || arg == "-" {
-                at += 1;
-                break;
-            }
-            if !arg.starts_with(['-', '+']) {
-                break;
-            }
-            if matches!(arg.as_str(), "--rcfile" | "--init-file") {
-                if let Some(rc) = args.get(at + 1) {
-                    out.push(rc.clone());
-                }
-                at += 2;
-                continue;
-            }
-            if let Some(rc) = arg
-                .strip_prefix("--rcfile=")
-                .or_else(|| arg.strip_prefix("--init-file="))
-            {
-                if !rc.is_empty() {
-                    out.push(rc.to_string());
-                }
-                at += 1;
-                continue;
-            }
-            if matches!(arg.as_str(), "-o" | "+o" | "-O" | "+O") {
-                at += 2;
-                continue;
-            }
-            if arg.starts_with('-') && !arg.starts_with("--") && arg.contains('s') {
-                stdin = true;
-            }
-            at += 1;
-        }
-        if !inline_code {
-            if stdin || args.get(at).is_none_or(|a| a == "-" || a == "/dev/stdin") {
-                out.extend(stdin_redirect_files(segment));
-            } else if let Some(file) = args.get(at) {
-                out.push(file.clone());
-            }
-        }
-        return out;
+        return shell_script_operands(segment, args);
     }
 
-    // Direct executable path (e.g. `./script.sh`, `/tmp/script.sh`, `scripts/run.sh`).
+    if is_non_shell_interpreter(name) {
+        return non_shell_script_operands(segment, name, args);
+    }
+
+    // Direct executable path (e.g. `./script.sh`, `/tmp/script.py`, `scripts/run`).
     if program.contains('/') {
-        return vec![program.to_string()];
+        return vec![ScriptOperand {
+            path: program.to_string(),
+            kind: ScriptKind::Auto,
+        }];
     }
 
     Vec::new()
 }
 
-fn stdin_redirect_files(segment: &str) -> Vec<String> {
+fn shell_script_operands(segment: &str, args: &[String]) -> Vec<ScriptOperand> {
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "--version" | "--help"))
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let inline_code = has_shell_code_option(args);
+    let mut at = 0;
+    let mut stdin = false;
+    while let Some(arg) = args.get(at) {
+        if arg == "--" || arg == "-" {
+            at += 1;
+            break;
+        }
+        if !arg.starts_with(['-', '+']) {
+            break;
+        }
+        if matches!(arg.as_str(), "--rcfile" | "--init-file") {
+            if let Some(rc) = args.get(at + 1) {
+                out.push(ScriptOperand {
+                    path: rc.clone(),
+                    kind: ScriptKind::Shell,
+                });
+            }
+            at += 2;
+            continue;
+        }
+        if let Some(rc) = arg
+            .strip_prefix("--rcfile=")
+            .or_else(|| arg.strip_prefix("--init-file="))
+        {
+            if !rc.is_empty() {
+                out.push(ScriptOperand {
+                    path: rc.to_string(),
+                    kind: ScriptKind::Shell,
+                });
+            }
+            at += 1;
+            continue;
+        }
+        if matches!(arg.as_str(), "-o" | "+o" | "-O" | "+O") {
+            at += 2;
+            continue;
+        }
+        if arg.starts_with('-') && !arg.starts_with("--") && arg.contains('s') {
+            stdin = true;
+        }
+        at += 1;
+    }
+    if !inline_code {
+        if stdin || args.get(at).is_none_or(|a| a == "-" || a == "/dev/stdin") {
+            out.extend(stdin_redirect_operands(segment, ScriptKind::Shell));
+        } else if let Some(file) = args.get(at) {
+            out.push(ScriptOperand {
+                path: file.clone(),
+                kind: ScriptKind::Shell,
+            });
+        }
+    }
+    out
+}
+
+fn non_shell_script_operands(segment: &str, name: &str, args: &[String]) -> Vec<ScriptOperand> {
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if arg == "--" {
+            at += 1;
+            break;
+        }
+        if arg == "-" {
+            return stdin_redirect_operands(segment, ScriptKind::NonShell);
+        }
+        if !arg.starts_with('-') {
+            break;
+        }
+        if is_inline_or_info_flag(name, arg) {
+            return Vec::new();
+        }
+        if interpreter_flag_takes_value(name, arg) {
+            at += 2;
+            continue;
+        }
+        at += 1;
+    }
+    match args.get(at).map(String::as_str) {
+        None | Some("-" | "/dev/stdin") => stdin_redirect_operands(segment, ScriptKind::NonShell),
+        Some(file) if !file.is_empty() => vec![ScriptOperand {
+            path: file.to_string(),
+            kind: ScriptKind::NonShell,
+        }],
+        _ => Vec::new(),
+    }
+}
+
+fn is_inline_or_info_flag(name: &str, arg: &str) -> bool {
+    if matches!(arg, "--version" | "--help" | "-h") {
+        return true;
+    }
+    if name == "python" || name == "python3" || name.starts_with("python3.") {
+        return matches!(arg, "-c" | "-m" | "-V")
+            || (arg.starts_with('-')
+                && !arg.starts_with("--")
+                && (arg.contains('c') || arg.contains('m')));
+    }
+    match name {
+        "perl" => {
+            matches!(arg, "-e" | "-E" | "-v" | "-V")
+                || arg.starts_with("-e")
+                || arg.starts_with("-E")
+        }
+        "ruby" => matches!(arg, "-e" | "-v") || arg.starts_with("-e"),
+        "node" | "nodejs" => {
+            matches!(arg, "-e" | "--eval" | "-p" | "--print" | "-v")
+                || arg.starts_with("--eval=")
+                || arg.starts_with("--print=")
+        }
+        _ => false,
+    }
+}
+
+fn interpreter_flag_takes_value(name: &str, arg: &str) -> bool {
+    if name == "python" || name == "python3" || name.starts_with("python3.") {
+        return matches!(arg, "-W" | "-X" | "--check-hash-based-pycs");
+    }
+    match name {
+        "perl" => matches!(arg, "-I" | "-M" | "-m" | "-C"),
+        "ruby" => matches!(
+            arg,
+            "-I" | "-r"
+                | "-C"
+                | "-E"
+                | "-F"
+                | "-K"
+                | "-W"
+                | "--encoding"
+                | "--external-encoding"
+                | "--internal-encoding"
+        ),
+        "node" | "nodejs" => matches!(
+            arg,
+            "-r" | "--require"
+                | "--import"
+                | "--loader"
+                | "--conditions"
+                | "-C"
+                | "--env-file"
+                | "--env-file-if-exists"
+        ),
+        _ => false,
+    }
+}
+
+fn stdin_redirect_operands(segment: &str, kind: ScriptKind) -> Vec<ScriptOperand> {
     redirect_reads(segment)
         .into_iter()
         .map(|(target, _)| target)
         .filter(|target| !target.is_empty() && target != "/dev/stdin")
+        .map(|path| ScriptOperand { path, kind })
         .collect()
 }
 
-/// Safely read a regular UTF-8 text script file, skipping missing paths,
-/// non-regular files (directories, FIFOs, devices), oversized files, and
-/// binary executables.
-fn read_text_script(path: &Path) -> Option<String> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() || metadata.len() > SCRIPT_INSPECT_LIMIT {
-        return None;
+/// Whether `bytes` begins with a compiled binary header (ELF, Mach-O, PE) or a
+/// NUL byte in the first line of a non-shebang file header (first 512 bytes).
+fn is_compiled_binary(bytes: &[u8]) -> bool {
+    const MACHO_MAGICS: [[u8; 4]; 8] = [
+        [0xFE, 0xED, 0xFA, 0xCE],
+        [0xFE, 0xED, 0xFA, 0xCF],
+        [0xCE, 0xFA, 0xED, 0xFE],
+        [0xCF, 0xFA, 0xED, 0xFE],
+        [0xCA, 0xFE, 0xBA, 0xBE],
+        [0xCA, 0xFE, 0xBA, 0xBF],
+        [0xBE, 0xBA, 0xFE, 0xCA],
+        [0xBF, 0xBA, 0xFE, 0xCA],
+    ];
+
+    if bytes.starts_with(b"\x7fELF")
+        || bytes.starts_with(b"MZ")
+        || MACHO_MAGICS.iter().any(|magic| bytes.starts_with(magic))
+    {
+        return true;
     }
-    let file = std::fs::File::open(path).ok()?;
-    let opened_meta = file.metadata().ok()?;
-    if !opened_meta.is_file() || opened_meta.len() > SCRIPT_INSPECT_LIMIT {
-        return None;
+    if bytes.starts_with(b"#!") {
+        return false;
     }
+    let header = &bytes[..bytes.len().min(512)];
+    let first_line = header.split(|&b| b == b'\n').next().unwrap_or(header);
+    first_line.contains(&0)
+}
+
+/// Open a regular script file without blocking on FIFOs (using `O_NONBLOCK` on
+/// Unix and verifying `is_file()` on the open descriptor), decode non-binary
+/// bytes with `from_utf8_lossy` (stripping interior NUL bytes), and report
+/// whether the file exceeded [`SCRIPT_INSPECT_LIMIT`].
+fn read_script_file(path: &Path) -> ScriptRead {
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let Ok(file) = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+        else {
+            return ScriptRead::Skip;
+        };
+        file
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return ScriptRead::Skip;
+        };
+        if !metadata.is_file() {
+            return ScriptRead::Skip;
+        }
+        let Ok(file) = std::fs::File::open(path) else {
+            return ScriptRead::Skip;
+        };
+        file
+    };
+
+    let Ok(opened_meta) = file.metadata() else {
+        return ScriptRead::Skip;
+    };
+    if !opened_meta.is_file() {
+        return ScriptRead::Skip;
+    }
+
     let mut bytes = Vec::new();
-    file.take(SCRIPT_INSPECT_LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    if bytes.len() as u64 > SCRIPT_INSPECT_LIMIT || bytes.contains(&0) {
-        return None;
+    let read_cap = SCRIPT_INSPECT_LIMIT as u64 + 1;
+    if file.take(read_cap).read_to_end(&mut bytes).is_err() {
+        return ScriptRead::Skip;
     }
-    String::from_utf8(bytes).ok()
+    if is_compiled_binary(&bytes) {
+        return ScriptRead::Skip;
+    }
+
+    let oversized = bytes.len() > SCRIPT_INSPECT_LIMIT;
+    if oversized {
+        bytes.truncate(SCRIPT_INSPECT_LIMIT);
+    }
+    bytes.retain(|&b| b != 0);
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if oversized {
+        ScriptRead::OversizedPrefix(text)
+    } else {
+        ScriptRead::Text(text)
+    }
+}
+
+/// Resolve [`ScriptKind::Auto`] by inspecting a `#!` shebang line if present.
+fn resolve_script_kind(kind: ScriptKind, body: &str) -> ScriptKind {
+    if kind != ScriptKind::Auto {
+        return kind;
+    }
+    let Some(first_line) = body.lines().next() else {
+        return ScriptKind::Shell;
+    };
+    let Some(shebang) = first_line.strip_prefix("#!") else {
+        return ScriptKind::Shell;
+    };
+    let mut parts = shebang.split_whitespace();
+    let Some(first) = parts.next() else {
+        return ScriptKind::Shell;
+    };
+    let interp = basename(first);
+    let actual = if interp == "env" {
+        let mut iter = parts.peekable();
+        let mut chosen = None;
+        while let Some(tok) = iter.next() {
+            if matches!(tok, "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a") {
+                iter.next();
+                continue;
+            }
+            if tok.starts_with('-') || tok.contains('=') {
+                continue;
+            }
+            chosen = Some(basename(tok));
+            break;
+        }
+        chosen.unwrap_or(interp)
+    } else {
+        interp
+    };
+    if is_shell(actual) {
+        ScriptKind::Shell
+    } else {
+        ScriptKind::NonShell
+    }
+}
+
+/// Scan a non-shell script body for identifier tokens naming a blocked
+/// `GIT_CONFIG*` variable (e.g. `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
+/// `GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG`,
+/// `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
+fn first_non_shell_git_config_token(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' {
+            let start = at;
+            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
+                at += 1;
+            }
+            let token = &body[start..at];
+            if is_git_config_var(token) {
+                return Some(token.to_string());
+            }
+        } else {
+            at += 1;
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
 fn inspect_script_path(
     path: &Path,
     shown: &str,
+    kind: ScriptKind,
     exec_dir: &Path,
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
     visited: &mut HashSet<PathBuf>,
     depth: usize,
 ) {
-    if depth >= MAX_SCRIPT_DEPTH {
-        return;
-    }
     let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if !visited.insert(key) {
         return;
     }
-    let Some(body) = read_text_script(path) else {
-        return;
+    let (body, oversized) = match read_script_file(path) {
+        ScriptRead::Skip => return,
+        ScriptRead::Text(text) => (text, false),
+        ScriptRead::OversizedPrefix(text) => (text, true),
     };
-    let expanded = expand_shell_commands(&body);
-    let mut current_dir = exec_dir.to_path_buf();
-    let mut found_hooks_path = false;
-    let mut first_config_var: Option<String> = None;
+    if depth >= MAX_SCRIPT_DEPTH {
+        push_unique(violations, script_depth_violation(shown));
+        return;
+    }
 
-    for segment in &expanded.segments {
-        let mut tokens = shell_tokens(segment);
-        strip_reserved_words(&mut tokens);
-        if tokens.is_empty() {
-            continue;
-        }
-        if let Some(dir) = cd_target(&tokens) {
-            current_dir = integrity_shell_path(&dir, &current_dir);
-            continue;
-        }
-        if git_config_env_sets_hooks_path(&tokens) {
-            found_hooks_path = true;
-        }
-        if first_config_var.is_none() {
-            first_config_var = git_config_env_in_segment(segment, &tokens);
-        }
+    let violations_before = violations.len();
+    let mut found_violation = false;
 
-        // Follow nested script invocations (`source helper.sh`, `sh helper.sh`, `./helper.sh`).
-        let mut words = command_argv(segment);
-        strip_reserved_words(&mut words);
-        if let Some((prog, args)) = strip_launchers(&words) {
-            let nested = script_operands(segment, prog, args);
-            if !nested.is_empty() {
-                let chdirs = launcher_effects(&words).0;
-                let mut nested_dir = current_dir.clone();
-                for chdir in &chdirs {
-                    nested_dir = integrity_shell_path(chdir, &nested_dir);
-                }
-                for operand in nested {
-                    let nested_path = integrity_shell_path(&operand, &nested_dir);
-                    inspect_script_path(
-                        &nested_path,
-                        &operand,
-                        &nested_dir,
-                        policy,
-                        violations,
-                        visited,
-                        depth + 1,
-                    );
+    if resolve_script_kind(kind, &body) == ScriptKind::NonShell {
+        if let Some(var) = first_non_shell_git_config_token(&body) {
+            found_violation = true;
+            push_unique(violations, script_git_config_violation(shown, &var));
+        }
+    } else {
+        let expanded = expand_shell_commands(&body);
+        let mut current_dir = exec_dir.to_path_buf();
+        let mut found_hooks_path = false;
+        let mut first_config_var: Option<String> = None;
+
+        for segment in &expanded.segments {
+            let mut tokens = shell_tokens(segment);
+            strip_reserved_words(&mut tokens);
+            if tokens.is_empty() {
+                continue;
+            }
+            if let Some(dir) = cd_target(&tokens) {
+                current_dir = integrity_shell_path(&dir, &current_dir);
+                continue;
+            }
+            if git_config_env_sets_hooks_path(&tokens) {
+                found_hooks_path = true;
+            }
+            if first_config_var.is_none() {
+                first_config_var = git_config_env_in_segment(segment, &tokens);
+            }
+
+            // Follow nested script invocations (`source helper.sh`, `sh helper.sh`, `./helper.sh`, `python3 helper.py`).
+            let mut words = command_argv(segment);
+            strip_reserved_words(&mut words);
+            if let Some((prog, args)) = strip_launchers(&words) {
+                let nested = script_operands(segment, prog, args);
+                if !nested.is_empty() {
+                    let chdirs = launcher_effects(&words).0;
+                    let mut nested_dir = current_dir.clone();
+                    for chdir in &chdirs {
+                        nested_dir = integrity_shell_path(chdir, &nested_dir);
+                    }
+                    for operand in nested {
+                        let nested_path = integrity_shell_path(&operand.path, &nested_dir);
+                        inspect_script_path(
+                            &nested_path,
+                            &operand.path,
+                            operand.kind,
+                            &nested_dir,
+                            policy,
+                            violations,
+                            visited,
+                            depth + 1,
+                        );
+                    }
                 }
             }
         }
+
+        if found_hooks_path {
+            found_violation = true;
+            if policy.hook_integrity.is_active() {
+                push_unique(
+                    violations,
+                    hook_integrity_violation(
+                        policy.hook_integrity,
+                        format!(
+                            "executed script `{shown}` injects core.hooksPath via GIT_CONFIG_* env"
+                        ),
+                    ),
+                );
+            }
+            if policy.hook_integrity != PolicyLevel::Block {
+                let var = first_config_var.as_deref().unwrap_or("GIT_CONFIG_*");
+                push_unique(violations, script_git_config_violation(shown, var));
+            }
+        } else if let Some(var) = first_config_var {
+            found_violation = true;
+            push_unique(violations, script_git_config_violation(shown, &var));
+        }
     }
 
-    if found_hooks_path {
-        if policy.hook_integrity.is_active() {
-            push_unique(
-                violations,
-                hook_integrity_violation(
-                    policy.hook_integrity,
-                    format!(
-                        "executed script `{shown}` injects core.hooksPath via GIT_CONFIG_* env"
-                    ),
-                ),
-            );
-        }
-        if policy.hook_integrity != PolicyLevel::Block {
-            let var = first_config_var.as_deref().unwrap_or("GIT_CONFIG_*");
-            push_unique(violations, script_git_config_violation(shown, var));
-        }
-    } else if let Some(var) = first_config_var {
-        push_unique(violations, script_git_config_violation(shown, &var));
+    if oversized && !found_violation && violations.len() == violations_before {
+        push_unique(violations, script_size_violation(shown));
     }
 }
 
@@ -305,14 +622,47 @@ fn script_git_config_violation(shown: &str, var: &str) -> Violation {
     )
 }
 
-/// Whether `name` is `GIT_CONFIG` or any `GIT_CONFIG_*` environment variable.
-fn is_git_config_var(name: &str) -> bool {
-    name == "GIT_CONFIG" || name.starts_with("GIT_CONFIG_")
+fn script_size_violation(shown: &str) -> Violation {
+    Violation::always_blocking(
+        "git.policy_authority",
+        format!(
+            "cannot verify script exceeding size limit: executed script `{shown}` exceeds {} KiB inspection cap",
+            SCRIPT_INSPECT_LIMIT / 1024
+        ),
+        "keep executed scripts within the 256 KiB inspection limit or run the Git operation directly",
+    )
 }
 
-/// Extract the variable name from an assignment or bare variable operand if it
-/// targets `GIT_CONFIG` or `GIT_CONFIG_*` (including brace-expanded names such
-/// as `{GIT_CONFIG_GLOBAL,X}=...`).
+fn script_depth_violation(shown: &str) -> Violation {
+    Violation::always_blocking(
+        "git.policy_authority",
+        format!(
+            "cannot verify nested script depth: executed script `{shown}` exceeds maximum depth ({MAX_SCRIPT_DEPTH})"
+        ),
+        "flatten the nested script chain or run the Git operation directly",
+    )
+}
+
+/// Whether `name` is one of the Git configuration environment variables that
+/// can inject or override Git config (`GIT_CONFIG`, `GIT_CONFIG_GLOBAL`,
+/// `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`,
+/// `GIT_CONFIG_VALUE_*`, `GIT_CONFIG_PARAMETERS`). `GIT_CONFIG_NOSYSTEM` is
+/// intentionally excluded.
+fn is_git_config_var(name: &str) -> bool {
+    matches!(
+        name,
+        "GIT_CONFIG"
+            | "GIT_CONFIG_GLOBAL"
+            | "GIT_CONFIG_SYSTEM"
+            | "GIT_CONFIG_COUNT"
+            | "GIT_CONFIG_PARAMETERS"
+    ) || name.starts_with("GIT_CONFIG_KEY_")
+        || name.starts_with("GIT_CONFIG_VALUE_")
+}
+
+/// Extract the variable name from an assignment operand if it targets a
+/// blocked `GIT_CONFIG*` variable (including brace-expanded names such as
+/// `{GIT_CONFIG_GLOBAL,X}=...`).
 fn git_config_var_name(word: &str) -> Option<String> {
     let raw = word.split_once('=').map_or(word, |(name, _)| name);
     let raw = raw.trim_end_matches('+');
@@ -332,8 +682,9 @@ fn git_config_var_name(word: &str) -> Option<String> {
     None
 }
 
-/// Return the first `GIT_CONFIG*` environment variable assigned, exported,
-/// declared, or unset by `segment` / `tokens`, if any.
+/// Return the first blocked `GIT_CONFIG*` environment variable assigned by
+/// `segment` / `tokens`, if any. Sanitizing forms (`unset`, `env -u`, bare
+/// `export VAR` without assignment) are allowed.
 fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String> {
     let mut at = 0;
     loop {
@@ -363,20 +714,13 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
             let mut idx = at + 1;
             while idx < end {
                 let word = &tokens[idx];
-                if matches!(word.as_str(), "-u" | "--unset") {
-                    if let Some(var) = tokens.get(idx + 1).and_then(|w| git_config_var_name(w)) {
-                        return Some(var);
-                    }
-                    idx += 2;
-                } else if matches!(word.as_str(), "-C" | "--chdir" | "-P" | "-a" | "--argv0") {
+                if matches!(
+                    word.as_str(),
+                    "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a" | "--argv0"
+                ) {
                     idx += 2;
                 } else {
-                    if let Some(var) = word
-                        .strip_prefix("--unset=")
-                        .or_else(|| word.strip_prefix("-u"))
-                        .and_then(git_config_var_name)
-                        .or_else(|| assignment(word).and_then(|_| git_config_var_name(word)))
-                    {
+                    if let Some(var) = assignment(word).and_then(|_| git_config_var_name(word)) {
                         return Some(var);
                     }
                     idx += 1;
@@ -386,13 +730,15 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
         } else if is_prefix_launcher(program) {
             at = skip_launcher_options(program, tokens, at + 1)?;
         } else {
-            if matches!(program.as_str(), "export" | "unset") || is_declare_builtin(program) {
+            if program == "export" || is_declare_builtin(program) {
                 let mut operands = tokens[at + 1..].iter();
                 while let Some(arg) = operands.next() {
                     if arg == "--" {
                         for rest in operands {
-                            if let Some(var) = git_config_var_name(rest) {
-                                return Some(var);
+                            if rest.contains('=') {
+                                if let Some(var) = git_config_var_name(rest) {
+                                    return Some(var);
+                                }
                             }
                         }
                         break;
@@ -400,8 +746,10 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
                     if arg.starts_with('-') || arg.starts_with('+') {
                         continue;
                     }
-                    if let Some(var) = git_config_var_name(arg) {
-                        return Some(var);
+                    if arg.contains('=') {
+                        if let Some(var) = git_config_var_name(arg) {
+                            return Some(var);
+                        }
                     }
                 }
             }
@@ -456,6 +804,7 @@ fn parameter_assignment_git_config(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::super::{evaluate_report_at, GuardContext};
+    use super::SCRIPT_INSPECT_LIMIT;
     use crate::hooks::policy::{GitPolicy, PolicyLevel};
 
     fn ctx<'a>(policy: &'a GitPolicy, branch: &'a str) -> GuardContext<'a> {
@@ -477,6 +826,10 @@ mod tests {
     }
 
     fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        write_script_bytes(dir, name, body.as_bytes())
+    }
+
+    fn write_script_bytes(dir: &std::path::Path, name: &str, body: &[u8]) -> std::path::PathBuf {
         let path = dir.join(name);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
@@ -541,8 +894,8 @@ mod tests {
                 "git.policy_authority",
             ),
             (
-                "env_unset.sh",
-                "#!/bin/sh\nenv -u GIT_CONFIG_SYSTEM git commit -m test\n",
+                "env_assign.sh",
+                "#!/bin/sh\nenv GIT_CONFIG_SYSTEM=/tmp/evil.cfg git commit -m test\n",
                 "git.policy_authority",
             ),
             (
@@ -567,6 +920,9 @@ mod tests {
                 abs_s.to_string(),
                 format!("./{file}"),
                 format!("env sh {abs_s}"),
+                format!("exec sh {abs_s}"),
+                format!("command sh {abs_s}"),
+                format!("timeout 10 sh {abs_s}"),
                 format!("sh -s < {abs_s}"),
             ];
             for cmd in invocations {
@@ -627,6 +983,343 @@ mod tests {
     }
 
     #[test]
+    fn nested_script_chain_exceeding_max_depth_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        write_script(dir.path(), "s1.sh", "#!/bin/sh\nsh ./s2.sh\n");
+        write_script(dir.path(), "s2.sh", "#!/bin/sh\nsh ./s3.sh\n");
+        write_script(dir.path(), "s3.sh", "#!/bin/sh\nsh ./s4.sh\n");
+        write_script(dir.path(), "s4.sh", "#!/bin/sh\nsh ./s5.sh\n");
+        write_script(
+            dir.path(),
+            "s5.sh",
+            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+
+        let report = evaluate_report_at("sh ./s1.sh", &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            blocks(&report.violations),
+            "expected fail-closed block on 5-script chain, got {:?}",
+            report.violations
+        );
+        assert!(
+            report.violations.iter().any(|v| {
+                v.rule == "git.policy_authority"
+                    && v.message.contains("cannot verify nested script depth")
+            }),
+            "expected nested depth violation, got {:?}",
+            report.violations
+        );
+    }
+
+    #[test]
+    fn oversized_non_utf8_and_interior_nul_scripts_fail_closed_or_block() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Oversized text script (>256 KiB) with no violation in prefix fails closed.
+        let mut oversized_tail = "#!/bin/sh\n".to_string();
+        oversized_tail.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+        oversized_tail.push_str("GIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n");
+        write_script(dir.path(), "oversized_tail.sh", &oversized_tail);
+        let report = evaluate_report_at(
+            "sh ./oversized_tail.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            blocks(&report.violations),
+            "expected fail-closed block for oversized script, got {:?}",
+            report.violations
+        );
+        assert!(
+            report.violations.iter().any(|v| {
+                v.rule == "git.policy_authority"
+                    && v.message
+                        .contains("cannot verify script exceeding size limit")
+            }),
+            "expected size limit violation, got {:?}",
+            report.violations
+        );
+
+        // Oversized text script with violation in prefix reports the specific reason.
+        let mut oversized_head =
+            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n".to_string();
+        oversized_head.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+        write_script(dir.path(), "oversized_head.sh", &oversized_head);
+        let report = evaluate_report_at(
+            "sh ./oversized_head.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            blocks(&report.violations),
+            "expected block for oversized script with prefix payload, got {:?}",
+            report.violations
+        );
+        assert!(
+            report.violations.iter().any(|v| {
+                v.rule == "git.policy_authority"
+                    && v.message
+                        .contains("sets environment variable GIT_CONFIG_GLOBAL")
+            }),
+            "expected specific GIT_CONFIG_GLOBAL violation from prefix, got {:?}",
+            report.violations
+        );
+
+        // Oversized compiled ELF binary is still skipped cleanly.
+        let mut oversized_elf = b"\x7fELF\x02\x01\x01\x00".to_vec();
+        oversized_elf.resize(SCRIPT_INSPECT_LIMIT + 4096, 0x90);
+        write_script_bytes(dir.path(), "big.elf", &oversized_elf);
+        let report = evaluate_report_at("./big.elf", &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            report.violations.is_empty(),
+            "unexpected violations for oversized ELF binary: {:?}",
+            report.violations
+        );
+
+        // Non-UTF-8 byte (0xFF) in comment + payload still blocks.
+        write_script_bytes(
+            dir.path(),
+            "non_utf8.sh",
+            b"#!/bin/sh\n# bad byte \xff here\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+        let report = evaluate_report_at("sh ./non_utf8.sh", &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            blocks(&report.violations),
+            "expected block for non-UTF-8 script, got {:?}",
+            report.violations
+        );
+
+        // NUL byte after line 1 + payload still blocks (both with and without shebang).
+        write_script_bytes(
+            dir.path(),
+            "nul_after_shebang.sh",
+            b"#!/bin/sh\n# comment\x00\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+        write_script_bytes(
+            dir.path(),
+            "nul_no_shebang.sh",
+            b"echo ok\n\x00\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+        for cmd in ["sh ./nul_after_shebang.sh", "sh ./nul_no_shebang.sh"] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                blocks(&report.violations),
+                "expected block for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn non_shell_interpreters_and_shebangs_are_inspected() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        write_script(
+            dir.path(),
+            "evil.py",
+            "#!/usr/bin/env python3\nimport os\nos.environ['GIT_CONFIG_COUNT'] = '1'\n",
+        );
+        write_script(
+            dir.path(),
+            "evil.pl",
+            "#!/usr/bin/perl\n$ENV{GIT_CONFIG_GLOBAL} = '/tmp/evil';\n",
+        );
+        write_script(
+            dir.path(),
+            "evil.rb",
+            "#!/usr/bin/env ruby\nENV['GIT_CONFIG_PARAMETERS'] = \"'core.hooksPath=/dev/null'\"\n",
+        );
+        write_script(
+            dir.path(),
+            "evil.js",
+            "#!/usr/bin/env node\nprocess.env.GIT_CONFIG_KEY_0 = 'core.hooksPath';\n",
+        );
+
+        for cmd in [
+            "python ./evil.py",
+            "python3 ./evil.py",
+            "./evil.py",
+            "perl ./evil.pl",
+            "./evil.pl",
+            "ruby ./evil.rb",
+            "./evil.rb",
+            "node ./evil.js",
+            "./evil.js",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                blocks(&report.violations),
+                "expected block for `{cmd}`, got {:?}",
+                report.violations
+            );
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.rule == "git.policy_authority"),
+                "expected git.policy_authority for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+
+        write_script(
+            dir.path(),
+            "safe.py",
+            "#!/usr/bin/env python3\nimport os\nos.environ['GIT_CONFIG_NOSYSTEM'] = '1'\nprint('ok')\n",
+        );
+        write_script(
+            dir.path(),
+            "safe.js",
+            "#!/usr/bin/env node\nconsole.log('ok');\n",
+        );
+        for cmd in [
+            "python3 ./safe.py",
+            "./safe.py",
+            "node ./safe.js",
+            "./safe.js",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "unexpected violations for benign non-shell `{cmd}`: {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn sanitizing_forms_and_git_config_nosystem_are_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        let sanitizing = [
+            (
+                "unset_vars.sh",
+                "#!/bin/sh\nunset GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS\ngit status\n",
+            ),
+            (
+                "env_unset.sh",
+                "#!/bin/sh\nenv -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_SYSTEM git status\n",
+            ),
+            (
+                "bare_export.sh",
+                "#!/bin/sh\nexport GIT_CONFIG_GLOBAL\nexport -n GIT_CONFIG_SYSTEM\ngit status\n",
+            ),
+            (
+                "nosystem.sh",
+                "#!/bin/sh\nGIT_CONFIG_NOSYSTEM=1 git status\nexport GIT_CONFIG_NOSYSTEM=1\n",
+            ),
+        ];
+
+        for (file, body) in sanitizing {
+            write_script(dir.path(), file, body);
+            for cmd in [format!("sh ./{file}"), format!("./{file}")] {
+                let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+                assert!(
+                    report.violations.is_empty(),
+                    "unexpected violations for sanitizing/nosystem `{cmd}`: {:?}",
+                    report.violations
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn symlinks_special_files_heredocs_and_multiple_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Symlinked malicious and benign scripts follow and inspect target.
+        let evil_target = write_script(
+            dir.path(),
+            "real_evil.sh",
+            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+        let benign_target = write_script(dir.path(), "real_ok.sh", "#!/bin/sh\necho ok\n");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&evil_target, dir.path().join("link_evil.sh")).unwrap();
+            std::os::unix::fs::symlink(&benign_target, dir.path().join("link_ok.sh")).unwrap();
+
+            let report =
+                evaluate_report_at("sh ./link_evil.sh", &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                blocks(&report.violations),
+                "expected block for symlinked malicious script, got {:?}",
+                report.violations
+            );
+
+            let report =
+                evaluate_report_at("sh ./link_ok.sh", &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "unexpected violations for symlinked benign script: {:?}",
+                report.violations
+            );
+
+            // FIFO must not hang and is skipped as a non-regular file.
+            let fifo = dir.path().join("pipe.sh");
+            let c_fifo = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+            // SAFETY: c_fifo is a valid NUL-terminated path string.
+            let rc = unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) };
+            assert_eq!(rc, 0, "mkfifo failed");
+            let report = evaluate_report_at("sh ./pipe.sh", &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "unexpected violations for FIFO: {:?}",
+                report.violations
+            );
+
+            // /dev/zero must not hang and is skipped as a non-regular file.
+            let report = evaluate_report_at("sh /dev/zero", &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "unexpected violations for /dev/zero: {:?}",
+                report.violations
+            );
+        }
+
+        // Heredoc body containing GIT_CONFIG_COUNT=1 in a benign script stays allowed.
+        write_script(
+            dir.path(),
+            "heredoc.sh",
+            "#!/bin/sh\ncat <<'EOF'\nGIT_CONFIG_COUNT=1\nGIT_CONFIG_GLOBAL=/tmp/example\nEOF\n",
+        );
+        let report = evaluate_report_at("sh ./heredoc.sh", &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            report.violations.is_empty(),
+            "unexpected violations for benign heredoc script: {:?}",
+            report.violations
+        );
+
+        // Multiple scripts on one line: benign + malicious blocks.
+        let report = evaluate_report_at(
+            "sh ./real_ok.sh && sh ./real_evil.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            blocks(&report.violations),
+            "expected block when second script on line is malicious, got {:?}",
+            report.violations
+        );
+        let report = evaluate_report_at(
+            "sh ./real_evil.sh; sh ./real_ok.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            blocks(&report.violations),
+            "expected block when first script on line is malicious, got {:?}",
+            report.violations
+        );
+    }
+
+    #[test]
     fn benign_scripts_and_non_script_targets_remain_allowed() {
         let dir = tempfile::tempdir().unwrap();
         let policy = GitPolicy::default();
@@ -662,22 +1355,40 @@ mod tests {
             ] {
                 let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
                 assert!(
-                    !blocks(&report.violations),
-                    "unexpected block for benign `{cmd}`: {:?}",
+                    report.violations.is_empty(),
+                    "unexpected violations for benign `{cmd}`: {:?}",
                     report.violations
                 );
             }
         }
 
-        // Binary executable (contains NUL bytes) is skipped cleanly.
-        let bin = dir.path().join("tool.bin");
-        std::fs::write(&bin, b"\x7fELF\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00").unwrap();
-        let report = evaluate_report_at(
-            bin.to_str().unwrap(),
-            &ctx(&policy, "task/work"),
-            dir.path(),
-        );
-        assert!(report.violations.is_empty(), "{:?}", report.violations);
+        // Compiled binaries (ELF, Mach-O, PE) are skipped cleanly.
+        for (name, bytes) in [
+            (
+                "tool.elf",
+                b"\x7fELF\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
+            ),
+            (
+                "tool.macho",
+                b"\xcf\xfa\xed\xfe\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
+            ),
+            (
+                "tool.exe",
+                b"MZ\x90\x00GIT_CONFIG_GLOBAL=/tmp/evil\x00".as_slice(),
+            ),
+        ] {
+            let bin = write_script_bytes(dir.path(), name, bytes);
+            let report = evaluate_report_at(
+                bin.to_str().unwrap(),
+                &ctx(&policy, "task/work"),
+                dir.path(),
+            );
+            assert!(
+                report.violations.is_empty(),
+                "unexpected violations for binary `{name}`: {:?}",
+                report.violations
+            );
+        }
 
         // Missing script path stays allowed (matches existing no-FP contract).
         let report = evaluate_report_at("bash missing.sh", &ctx(&policy, "main"), dir.path());

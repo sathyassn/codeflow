@@ -75,6 +75,9 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
             format!(". {abs_s}"),
             abs_s.to_string(),
             format!("./{name}"),
+            format!("exec sh {abs_s}"),
+            format!("command sh {abs_s}"),
+            format!("timeout 10 sh {abs_s}"),
         ];
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
@@ -89,6 +92,26 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
                 "expected `{expected_rule}` in stderr for `{command}` ({name}):\n{stderr}"
             );
         }
+    }
+
+    let py = write_script(
+        dir.path(),
+        "evil.py",
+        "#!/usr/bin/env python3\nimport os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil.cfg'\n",
+    );
+    let py_s = py.to_str().unwrap();
+    for command in [format!("python3 {py_s}"), "./evil.py".to_string()] {
+        let out = run_git_guard(dir.path(), &command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for `{command}`, stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("git.policy_authority"),
+            "expected `git.policy_authority` in stderr for `{command}`:\n{stderr}"
+        );
     }
 }
 
@@ -107,6 +130,10 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
             "comments_only.sh",
             "#!/bin/sh\n# GIT_CONFIG_GLOBAL=/tmp/evil.cfg\necho 'no git config overrides here'\n",
         ),
+        (
+            "sanitize_and_nosystem.sh",
+            "#!/bin/sh\nunset GIT_CONFIG_GLOBAL\nenv -u GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM=1 git status\n",
+        ),
     ];
 
     for (name, body) in benign {
@@ -121,6 +148,9 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
             format!(". {abs_s}"),
             abs_s.to_string(),
             format!("./{name}"),
+            format!("exec sh {abs_s}"),
+            format!("command sh {abs_s}"),
+            format!("timeout 10 sh {abs_s}"),
         ];
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
@@ -131,5 +161,21 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
                 "expected exit 0 for benign `{command}` ({name}), stderr:\n{stderr}"
             );
         }
+    }
+
+    let py = write_script(
+        dir.path(),
+        "safe.py",
+        "#!/usr/bin/env python3\nprint('ok')\n",
+    );
+    let py_s = py.to_str().unwrap();
+    for command in [format!("python3 {py_s}"), "./safe.py".to_string()] {
+        let out = run_git_guard(dir.path(), &command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for benign `{command}`, stderr:\n{stderr}"
+        );
     }
 }

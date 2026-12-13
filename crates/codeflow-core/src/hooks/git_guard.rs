@@ -1197,7 +1197,6 @@ fn evaluate_report_with_runners(
         let Some((program, args)) = launched else {
             continue;
         };
-        let script_cwd = line.moves_for(&shell, top_level, &tokens).cwd;
         if top_level {
             shell.observe(program, args);
         }
@@ -1254,7 +1253,7 @@ fn evaluate_report_with_runners(
                     &words,
                     program,
                     args,
-                    &script_cwd,
+                    || line.moves_for(&shell, top_level, &tokens).cwd,
                     cwd,
                     ctx.policy,
                     violations,
@@ -1293,7 +1292,7 @@ fn evaluate_report_with_runners(
                         &words,
                         program,
                         args,
-                        &script_cwd,
+                        || line.moves_for(&shell, top_level, &tokens).cwd,
                         cwd,
                         ctx.policy,
                         violations,
