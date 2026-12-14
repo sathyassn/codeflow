@@ -2,8 +2,9 @@
 //!
 //! Pattern-based scan of *added* lines in a unified diff, plus the
 //! staged-.env check. Tuned for the pre-commit hot path: a fixed set of
-//! high-signal credential shapes with a placeholder filter to keep false
-//! positives out of the developer's way.
+//! high-signal credential shapes, with placeholder, message-key and UI-copy
+//! filters on the generic assignment to keep false positives out of the
+//! developer's way.
 
 use std::sync::OnceLock;
 
@@ -103,6 +104,38 @@ fn is_placeholder_value(value: &str) -> bool {
     .any(|p| core.starts_with(p))
 }
 
+/// A value that is a key into a message catalog, such as the i18n key
+/// `landing.ask.a.password` a `password` form field shows its label from: a
+/// lowercase first segment, then two or more dot-separated segments that each
+/// start with a letter. A generated credential does not take this shape: a
+/// JSON Web Token's first segment holds capitals and has its own pattern,
+/// and random tokens rarely hold dots at all.
+fn is_message_key(value: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^[a-z][a-z0-9_-]*(?:\.[a-z][A-Za-z0-9_-]*){2,}$").expect("valid")
+    })
+    .is_match(value)
+}
+
+/// A value that is UI copy a reader sees, such as `Accessible routes` or
+/// `Enter your password.`: two or more words of letters, the first
+/// capitalised, each word allowed hyphens or a typographic apostrophe and
+/// one closing punctuation mark. A word with a digit or another symbol is not
+/// plain text, so a spaced password with either is still a finding. The
+/// residual gap is a sentence-case passphrase of plain words; the gitleaks
+/// rules, which read values without spaces, do not catch one either. Words
+/// split at ASCII whitespace only, so a value joined by any other separator
+/// is one word and fails the word shape.
+fn is_ui_copy(value: &str) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    let word = WORD.get_or_init(|| Regex::new(r"^[A-Za-z][A-Za-z’-]*[.,:;!?]?$").expect("valid"));
+    let words: Vec<&str> = value.split_ascii_whitespace().collect();
+    words.len() >= 2
+        && words[0].starts_with(|c: char| c.is_ascii_uppercase())
+        && words.iter().all(|w| word.is_match(w))
+}
+
 /// Every quoted value assigned in a `key = "value"` credential line (a line can
 /// carry more than one, e.g. flow-style JSON/YAML).
 fn assigned_values(line: &str) -> Vec<&str> {
@@ -132,13 +165,18 @@ pub fn scan_line(line: &str) -> Option<&'static str> {
         .iter()
         .find(|(re, _)| re.is_match(line))
         .map(|(_, name)| *name)?;
-    // The generic assignment defers to the placeholder filter — but only on the
-    // assigned VALUE(s), and it suppresses only when EVERY value is a
-    // placeholder, so a placeholder assignment cannot shield a live one that
-    // follows on the same line. Specific token shapes (AKIA…, ghp_…) always count.
+    // The generic assignment defers to the placeholder, message-key and UI-copy
+    // filters, but only on the assigned VALUE(s), and it suppresses only when
+    // EVERY value passes one, so an exempt assignment cannot shield a live one
+    // that follows on the same line. Specific token shapes (AKIA…, ghp_…)
+    // always count, since they come first in the pattern list.
     if hit == "credential assignment" {
         let values = assigned_values(line);
-        if !values.is_empty() && values.iter().all(|v| is_placeholder_value(v)) {
+        if !values.is_empty()
+            && values
+                .iter()
+                .all(|v| is_placeholder_value(v) || is_message_key(v) || is_ui_copy(v))
+        {
             return None;
         }
     }
@@ -342,6 +380,83 @@ mod tests {
         assert_eq!(scan_line(r#"api_key = "your-api-key-here-now""#), None);
         assert_eq!(scan_line(r#"password = "<insert-password-here>""#), None);
         assert_eq!(scan_line(r#"secret_key = "${SECRET_FROM_ENV_VAR}""#), None);
+    }
+
+    /// `<key><sep><quote><value><quote>`, built at run time so this source
+    /// holds no literal assignment for an older built-in scan to refuse.
+    fn assignment(key: &str, sep: &str, value: &str) -> String {
+        format!("{key}{sep}\"{value}\"")
+    }
+
+    // DPM item 1511: a field named like a credential whose value is a key into
+    // a message catalog is a label lookup, not a credential.
+    #[test]
+    fn test_message_catalog_key_is_not_a_credential() {
+        for (key, sep, value) in [
+            ("  password", ": ", "landing.ask.a.password"),
+            ("auth_token", ": ", "account.security.token_hint"),
+            ("access_token", " = ", "settings.api.accessToken"),
+            ("password", ": ", "signup.step2.choose-password"),
+        ] {
+            let line = format!("{},", assignment(key, sep, value));
+            assert_eq!(scan_line(&line), None, "message key flagged: {line}");
+            let single = line.replace('"', "'");
+            assert_eq!(scan_line(&single), None, "message key flagged: {single}");
+        }
+    }
+
+    // DPM item 1511: a field named like a credential whose value is UI copy, a
+    // sentence-case run of plain words, is text a reader sees.
+    #[test]
+    fn test_ui_copy_is_not_a_credential() {
+        for (key, sep, value) in [
+            ("access_token", ": ", "Accessible routes"),
+            ("password", ": ", "Enter your password."),
+            ("auth_token", " = ", "Sign-in token expired"),
+            ("access_token", ": ", "Accessible routes for keyboard users"),
+        ] {
+            let line = assignment(key, sep, value);
+            assert_eq!(scan_line(&line), None, "UI copy flagged: {line}");
+        }
+    }
+
+    // The exemptions above stay narrow: a value outside the catalog-key or
+    // plain-words shape, or one live value beside an exempt one, is still a
+    // finding.
+    #[test]
+    fn test_catalog_and_copy_exemptions_stay_narrow() {
+        let secret = format!("R3al{}", "LiveSecretValue99");
+        for value in [
+            // Too few segments for a catalog key.
+            format!("{}.{}", "s3cr3tValue", "42x"),
+            // A catalog key starts with a lowercase segment.
+            format!("{}.{}.{}", "Ab3xQ", "Zy9wP", "Kq1vR"),
+            // Words with digits or symbols are not plain words.
+            format!("my p4ss {} 2024!", "w0rd"),
+            // Copy is sentence case; a lowercase run of words is not exempt.
+            format!("{} horse battery staple", "correct"),
+            // A single word is not copy.
+            format!("Accessible{}", "RoutesToken"),
+            // Only ASCII whitespace separates words.
+            format!("Accessible\u{2003}routes\u{a0}{}", "together"),
+            secret.clone(),
+        ] {
+            let line = assignment("password", ": ", &value);
+            assert_eq!(
+                scan_line(&line),
+                Some("credential assignment"),
+                "must flag: {line}"
+            );
+        }
+        let key = assignment("password", ": ", "landing.ask.a.password");
+        let copy = assignment("access_token", ": ", "Accessible routes");
+        let mixed = format!("{{ {key}, {} }}", assignment("api_key", ": ", &secret));
+        assert_eq!(scan_line(&mixed), Some("credential assignment"));
+        let copy_then_live = format!("{copy} {}", assignment("password", ": ", &secret));
+        assert_eq!(scan_line(&copy_then_live), Some("credential assignment"));
+        // A token shape is caught whatever the assignment around it holds.
+        let aws = format!("{key} key = AKIA{}", "IOSFODNN7EXAMPLF");
+        assert_eq!(scan_line(&aws), Some("AWS access key id"));
     }
 
     #[test]

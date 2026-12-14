@@ -1188,6 +1188,35 @@ file and 50 candidate fingerprints, with a five-second time budget. A
 limit warning asks for manual review of the remainder. These limits apply
 only to diagnostics; gitleaks still reads the complete trusted ignore file.
 
+## The built-in secret patterns
+
+`git.secret_scan` always runs CodeFlow's built-in patterns over the staged
+diff's added lines, under either engine. They look for fixed token shapes
+(a private key block, AWS, GitHub, Slack, `sk-` and Google keys, JSON Web
+Tokens) and for a generic credential assignment: a field named `password`,
+`api_key`, `secret_key`, `client_secret`, `auth_token` or `access_token`
+given a quoted value of 12 or more characters.
+
+The generic assignment is not a finding when every quoted value on the line
+is one of these:
+
+- **A placeholder**, such as a value starting `your-`, `changeme` or
+  `example`, or one holding `<`, `${` or `$(`.
+- **A message-catalog key**: a lowercase first segment and two or more
+  further dot-separated segments that each start with a letter, such as the
+  i18n key `landing.ask.a.password` a `password` field shows its label from.
+- **UI copy**: two or more plain words, the first capitalised, such as
+  `Accessible routes` or `Enter your password.` A word may hold hyphens and
+  end in one punctuation mark; a digit or another symbol makes the value a
+  finding again.
+
+One live value on the same line is still a finding, and a token shape is a
+finding whatever the line holds. A passphrase written as sentence-case plain
+words is the gap these filters leave; the gitleaks rules, which do not read
+values with spaces, leave it too. For gitleaks' own false positives on such
+lines, see [narrow gitleaks
+allowlists](troubleshooting.md#narrow-gitleaks-allowlists).
+
 ## The commit-time gitleaks engine
 
 `git.secret_scan_engine: gitleaks` adds the gitleaks release the managed CI
