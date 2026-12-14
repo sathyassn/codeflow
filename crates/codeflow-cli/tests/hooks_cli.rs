@@ -8550,6 +8550,7 @@ fn git_guard_allows_quoted_regex_and_sed_backup_forms() {
         &[
             "printf x | grep -v '^\\s*$' > .codeflow/policy.json",
             "printf x > $'.codeflow/\\x70olicy.json'",
+            "printf x > $\\\n'\\x2ecodeflow/\\x70olicy.json'",
             "sed -i '*.json' 's/a/b/' .codeflow/policy",
             "sed -i '.codeflow/*' 's/a/b/' policy.json",
             "sed -i'.codeflow/*' 's/a/b/' pol*",

@@ -4283,14 +4283,16 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// target for writing. A process substitution (`>(...)`, `<(...)`) is a
 /// command, judged as one, not a redirection.
 ///
-/// Line continuations are joined first, as the shell joins them (TSK-216
-/// round 12). ANSI-C and locale quoting (`$'...'`, `$"..."`) is decoded
-/// first ([`decode_dollar_quotes`]). On a command with a `>` that still
-/// holds one the decoder did not read, outside quotes ([`unread_dollar_quote`]),
-/// every word is kept in [`Redirects::unread`] and judged by name. A `$'` or
-/// `$"` inside quotes is plain text (`grep -v '^\s*$'`).
+/// Line continuations are joined as the shell joins them (TSK-216 round 12),
+/// and ANSI-C and locale quoting (`$'...'`, `$"..."`) is decoded before and
+/// after joining ([`decode_dollar_quotes`]) so escapes inside a quote formed
+/// across a line continuation (`$\` newline `'\x2e...'`) still resolve to
+/// their real path. On a command with a `>` that still holds an unquoted `$'`
+/// or `$"` the decoder did not read ([`unread_dollar_quote`]), every word is
+/// kept in [`Redirects::unread`] and judged by name. A `$'` or `$"` inside
+/// quotes is plain text (`grep -v '^\s*$'`).
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
-    let joined = join_continuations(&decode_dollar_quotes(segment));
+    let joined = decode_dollar_quotes(&join_continuations(&decode_dollar_quotes(segment)));
     if unread_dollar_quote(&joined) && joined.contains('>') {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
@@ -4370,9 +4372,9 @@ fn decode_dollar_quotes(text: &str) -> String {
 /// single and double quotes, read with the quote state that
 /// [`decode_dollar_quotes`] keeps: a backslash outside single quotes escapes
 /// the next character, and each quote kind opens and closes only outside
-/// the other. After decoding, one is left only where the decoder did not
-/// read it, such as a `$'` that a line continuation joins (`$\` newline
-/// `'...'`). A `$'` or `$"` inside quotes is plain text.
+/// the other. After decoding before and after line-continuation joining, one
+/// is left only where the decoder could not eliminate it (such as `$$'`
+/// producing a `$'`). A `$'` or `$"` inside quotes is plain text.
 fn unread_dollar_quote(text: &str) -> bool {
     let (mut single, mut double) = (false, false);
     let mut chars = text.chars().peekable();
@@ -14400,7 +14402,10 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     let mut bsd_suffixes = bsd.values_of('i', "");
     bsd_suffixes.extend(bsd.values_of('I', ""));
     let readings = [
-        (gnu.values_of('i', "--in-place"), sed_operands_in(args, &SED_OPTIONS)),
+        (
+            gnu.values_of('i', "--in-place"),
+            sed_operands_in(args, &SED_OPTIONS),
+        ),
         (bsd_suffixes, sed_operands_in(args, &BSD_SED_OPTIONS)),
     ];
     for (suffixes, files) in &readings {
@@ -15145,7 +15150,7 @@ pub(crate) fn command_argv(segment: &str) -> Vec<String> {
 /// File sources of input redirections, excluding here-documents, here-strings
 /// and descriptor duplication. Use the same quote provenance as command argv.
 pub(crate) fn redirect_reads(segment: &str) -> Vec<(String, bool)> {
-    let decoded = join_continuations(&decode_dollar_quotes(segment));
+    let decoded = decode_dollar_quotes(&join_continuations(&decode_dollar_quotes(segment)));
     let chars: Vec<char> = decoded.chars().collect();
     let mut sources = Vec::new();
     let (mut single, mut double) = (false, false);
@@ -21562,9 +21567,24 @@ mod tests {
         ];
         // (folder, file, the folder through a planted link, ANSI-C text)
         let targets = [
-            (".codeflow", "policy.json", "cfg", ".codeflow/\\x70olicy.json"),
-            (".git/hooks", "pre-commit", "g/hooks", ".git/hooks/pre-\\x63ommit"),
-            (".claude", "settings.json", "cl", ".claude/\\x73ettings.json"),
+            (
+                ".codeflow",
+                "policy.json",
+                "cfg",
+                ".codeflow/\\x70olicy.json",
+            ),
+            (
+                ".git/hooks",
+                "pre-commit",
+                "g/hooks",
+                ".git/hooks/pre-\\x63ommit",
+            ),
+            (
+                ".claude",
+                "settings.json",
+                "cl",
+                ".claude/\\x73ettings.json",
+            ),
         ];
         let mut commands = Vec::new();
         for (dir, file, link, ansi) in targets {
@@ -21592,6 +21612,9 @@ mod tests {
             // Backups from a file outside onto an enforcement file (R2).
             "sed -i '.codeflow/*' 's/a/b/' policy.json",
             "sed -i'.codeflow/*' 's/a/b/' policy.json",
+            "sed -I '.codeflow/*' 's/a/b/' policy.json",
+            "sed -i '.codeflow/*' -e 's/a/b/' policy.json",
+            "sed -i'.codeflow/*' -e 's/a/b/' policy.json",
             "sed -i '.git/hooks/*' 's/a/b/' pre-commit",
             // The shell expands an unquoted file operand before sed builds
             // the backup name from it: `pol*` becomes the root's
@@ -21601,9 +21624,11 @@ mod tests {
             // Substitution bodies are judged as their own commands (R1).
             "echo \"$(printf x > $'\\x2ecodeflow/policy.json')\"",
             "echo `printf x > $'\\x2ecodeflow/policy.json'`",
-            // An ANSI-C string made only by joining a line continuation
-            // stays on the by-name fallback (R1).
+            // ANSI-C and locale strings made by joining a line continuation
+            // decode to their target path, escapes included (R1).
             "printf x > $\\\n'.codeflow/policy.json'",
+            "printf x > $\\\n'\\x2ecodeflow/\\x70olicy.json'",
+            "printf x > $\\\n\".codeflow/policy.json\"",
             // A quote inside a comment does not hide a later line (R1).
             "echo x # it's\nprintf y > $'\\x2ecodeflow/policy.json'",
             "printf y > $'\\x2ecodeflow/policy.json' # it's",
