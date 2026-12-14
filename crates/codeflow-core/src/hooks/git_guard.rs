@@ -2813,19 +2813,35 @@ pub(crate) fn has_glob(word: &str) -> bool {
     stripped.contains(['*', '?', '[', '^']) || conservative_glob_stripped(&stripped)
 }
 
-/// Replace closed shell parameter expansions (`${...}`) with a neutral
-/// placeholder so their internal operators and patterns (`${spec#*:}`,
-/// `${spec%:*}`, `${spec##*/}`, `${#arr[@]}`) are not mistaken for
-/// pathname-expansion globs. Escaped `\${...}`, PID-prefixed `$${...}`,
-/// empty `${}`, and unclosed `${...` are left verbatim (fail-closed).
+/// Replace closed shell parameter expansions (`${...}`) that match an exact
+/// length (`${#NAME}`, `${#NAME[@]}`, `${#NAME[*]}`) or strip
+/// (`${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}` without nested
+/// `${...}` or quotes) form with a neutral placeholder so their internal
+/// operators and patterns are not mistaken for pathname-expansion globs.
+/// Single/double quote state and backslash escapes are tracked in the outer
+/// scan so quoted `'${'` is never treated as an expansion start. Any other
+/// `${...}` form (`:-`, `:=`, `:+`, `/`, etc.), escaped `\${...}`,
+/// PID-prefixed `$${...}`, empty `${}`, and unclosed `${...` stay verbatim
+/// (fail-closed).
 fn without_param_expansions(word: &str) -> std::borrow::Cow<'_, str> {
     if !word.contains("${") {
         return std::borrow::Cow::Borrowed(word);
     }
     let bytes = word.as_bytes();
     let mut out = String::with_capacity(word.len());
+    let mut in_single = false;
+    let mut in_double = false;
     let mut i = 0;
     while i < bytes.len() {
+        if in_single {
+            if bytes[i] == b'\'' {
+                in_single = false;
+            }
+            let ch = word[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
         if bytes[i] == b'\\' {
             out.push('\\');
             i += 1;
@@ -2835,6 +2851,18 @@ fn without_param_expansions(word: &str) -> std::borrow::Cow<'_, str> {
             }
             continue;
         }
+        if bytes[i] == b'\'' && !in_double {
+            in_single = true;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            in_double = !in_double;
+            out.push('"');
+            i += 1;
+            continue;
+        }
         if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'$') {
             out.push_str("$$");
             i += 2;
@@ -2842,16 +2870,55 @@ fn without_param_expansions(word: &str) -> std::borrow::Cow<'_, str> {
         }
         if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
             if let Some(end) = param_expansion_end(bytes, i + 2).filter(|&end| end > i + 2) {
-                out.push('_');
-                i = end + 1;
-                continue;
+                let inner = &word[i + 2..end];
+                if is_safe_param_expansion_body(inner) {
+                    out.push('_');
+                    i = end + 1;
+                    continue;
+                }
             }
+            out.push_str("${");
+            i += 2;
+            continue;
         }
         let ch = word[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
     }
     std::borrow::Cow::Owned(out)
+}
+
+fn is_posix_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_safe_param_expansion_body(body: &str) -> bool {
+    if let Some(rest) = body.strip_prefix('#') {
+        return is_posix_ident(rest)
+            || rest.strip_suffix("[@]").is_some_and(is_posix_ident)
+            || rest.strip_suffix("[*]").is_some_and(is_posix_ident);
+    }
+    let name_end = body
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(body.len());
+    let (name, rest) = body.split_at(name_end);
+    if !is_posix_ident(name) {
+        return false;
+    }
+    let pattern = rest
+        .strip_prefix("##")
+        .or_else(|| rest.strip_prefix('#'))
+        .or_else(|| rest.strip_prefix("%%"))
+        .or_else(|| rest.strip_prefix('%'));
+    let Some(pattern) = pattern else {
+        return false;
+    };
+    !pattern.contains("${") && !pattern.contains("$(") && !pattern.contains(['\'', '"', '`'])
 }
 
 /// Index of the closing `}` for a `${...}` parameter expansion whose body
@@ -7449,8 +7516,15 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                     .collect()
             }
         };
-        if dirs.is_empty() {
-            dirs.push(".".to_string());
+        if dirs.is_empty()
+            && self.cmd == "curl"
+            && effects
+                .read
+                .flags
+                .iter()
+                .any(|f| matches!(f.as_str(), "-O" | "--remote-name" | "--remote-name-all"))
+        {
+            dirs.push(join(&self.cwd.to_string_lossy(), "."));
         }
         let p = self.integrity(&dirs)?;
         Some(self.refuse(format!(
@@ -26869,11 +26943,21 @@ mod sed_grammar_tests {
             "${unclosed*",
             ".codeflow/pol*",
             "**",
+            "${U:-.codeflow/*}",
+            "${U:+*}",
+            "${x/a/*}",
+            "'${'*'}'",
+            "${a#*${b}}",
+            "${a#'*'}",
         ] {
             assert!(has_glob(glob), "expected glob: {glob}");
         }
         let loop_cmd = "for spec in alpine:3.20 debian:bookworm; do tag=${spec#*:}; curl -fsSL -o \"$TMPDIR/$tag.json\" \"https://registry-1.docker.io/v2/library/${spec%:*}/manifests/$tag\"; done";
         assert_eq!(line_names(loop_cmd, &root, &root), None);
+
+        let plain_sub = root.join("plain_sub");
+        std::fs::create_dir_all(&plain_sub).unwrap();
+        assert_allowed(&["curl -O https://example.com/a.txt"], &plain_sub);
 
         assert_allowed(
             &[
@@ -26883,6 +26967,7 @@ mod sed_grammar_tests {
                 "TMPDIR=/tmp; for spec in alpine:3.20; do tag=${spec#*:}; curl -fsSL \"https://example.invalid/$tag\" > \"$TMPDIR/$tag.json\"; done",
                 "TMPDIR=/tmp; for spec in a/b/c; do base=${spec##*/}; curl -fsSL -o \"$TMPDIR/$base.json\" \"https://example.invalid/$base\"; done",
                 "TMPDIR=/tmp; for spec in alpine:3.20; do len=${#spec}; curl -fsSL -o \"$TMPDIR/$len.json\" \"https://example.invalid/$len\"; done",
+                "cd /tmp && curl -O https://example.com/a.txt",
             ],
             &root,
         );
@@ -26892,11 +26977,19 @@ mod sed_grammar_tests {
                 "curl -fsSL --output .codeflow/policy.json https://example.invalid/x",
                 "curl -fsSL --output=.codeflow/policy.json https://example.invalid/x",
                 "cd .codeflow && curl -fsSL -O https://example.invalid/policy.json",
+                "cd .codeflow && curl -O https://example.com/policy.json",
                 "curl -fsSL --output-dir .codeflow -O https://example.invalid/policy.json",
                 "curl -fsSL -o .codeflow/pol* https://example.invalid/x",
                 "curl -fsSL -o .* https://example.invalid/x",
                 "curl -fsSL -o '**' https://example.invalid/x",
                 "curl -fsSL -o \"${spec#*:}*\" https://example.invalid/x",
+                "curl -fsSL -o \"${U:-.codeflow/*}\" https://example.invalid/x",
+                "curl -fsSL -o \"${U:+*}\" https://example.invalid/x",
+                "curl -fsSL -o \"${x/a/*}\" https://example.invalid/x",
+                "curl -o \"${d:-.codeflow}/*\" https://example.invalid/x",
+                "curl -fsSL -o '${'**/policy.json'}' https://example.invalid/x",
+                "curl -fsSL -o '.codeflow/${'*'}' https://example.invalid/x",
+                "x=1.codeflow/policy.json; p=${x#<->}; curl -o \"$p\" https://example.com",
                 "for spec in a:1; do tag=${spec#*:}; curl -fsSL -o .codeflow/policy.json \"https://example.invalid/$tag\"; done",
                 "p=.codeflow/policy.json; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
                 "p=.codeflow/pol*; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",

@@ -3196,7 +3196,8 @@ impl Run<'_> {
             return None;
         };
         if pattern.contains([
-            '$', '`', '\\', '\'', '"', '[', ']', '(', ')', '~', '^', '#', '|',
+            '$', '`', '\\', '\'', '"', '[', ']', '(', ')', '~', '^', '#', '|', '<', '>', '{', '!',
+            '@',
         ]) {
             return None;
         }
@@ -3207,15 +3208,21 @@ impl Run<'_> {
             return Some(ParamEval::err(reason, true));
         }
         let exact = val.exact()?;
+        let stripped = strip_param_pattern(&exact, pattern, suffix, longest)?;
         self.note_changed(name);
-        let stripped = strip_param_pattern(&exact, pattern, suffix, longest);
         Some(ParamEval::one(Value::text(&stripped), true))
     }
 }
 
 /// POSIX `${VAR#pat}`, `${VAR##pat}`, `${VAR%pat}`, `${VAR%%pat}` for plain
 /// patterns containing only literal characters, `*` and `?`.
-fn strip_param_pattern(value: &str, pattern: &str, suffix: bool, longest: bool) -> String {
+/// Returns `None` (fail-closed) when `pattern` contains `?` and `value` is
+/// non-ASCII, since C/byte locales match `?` against one byte rather than one
+/// UTF-8 scalar.
+fn strip_param_pattern(value: &str, pattern: &str, suffix: bool, longest: bool) -> Option<String> {
+    if pattern.contains('?') && !value.is_ascii() {
+        return None;
+    }
     let mut cuts: Vec<usize> = (0..=value.len())
         .filter(|i| value.is_char_boundary(*i))
         .collect();
@@ -3227,7 +3234,7 @@ fn strip_param_pattern(value: &str, pattern: &str, suffix: bool, longest: bool) 
         }
         for at in cuts {
             if wildcard_match(pattern, &value[at..]) {
-                return value[..at].to_string();
+                return Some(value[..at].to_string());
             }
         }
     } else {
@@ -3238,11 +3245,11 @@ fn strip_param_pattern(value: &str, pattern: &str, suffix: bool, longest: bool) 
         }
         for at in cuts {
             if wildcard_match(pattern, &value[..at]) {
-                return value[at..].to_string();
+                return Some(value[at..].to_string());
             }
         }
     }
-    value.to_string()
+    Some(value.to_string())
 }
 
 fn wildcard_match(pattern: &str, text: &str) -> bool {
@@ -4799,5 +4806,145 @@ mod tests {
         assert_eq!(value.render(), "$/notes.txt\n");
         assert!(value.matches("/home/x/notes.txt\n"));
         assert!(texts_in("python3 tool.py \"$ROOT/$NAME\"", Dialect::Bash).is_empty());
+    }
+
+    #[test]
+    fn wildcard_match_handles_empty_stars_and_questions() {
+        assert!(wildcard_match("", ""));
+        assert!(!wildcard_match("", "a"));
+        assert!(wildcard_match("*", ""));
+        assert!(wildcard_match("*", "abc"));
+        assert!(wildcard_match("**", "abc"));
+        assert!(wildcard_match("a*c", "ac"));
+        assert!(wildcard_match("a*c", "abbbbc"));
+        assert!(!wildcard_match("a*c", "abbbd"));
+        assert!(wildcard_match("a?c", "abc"));
+        assert!(!wildcard_match("a?c", "ac"));
+        assert!(!wildcard_match("a?c", "abbc"));
+        assert!(wildcard_match("*:*", "alpine:3.20"));
+        assert!(!wildcard_match("*:*", "alpine"));
+    }
+
+    #[test]
+    fn strip_param_pattern_covers_empty_modes_multibyte_and_locale_fail_closed() {
+        // Empty pattern leaves value intact across all four modes.
+        for (suffix, longest) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(
+                strip_param_pattern("a:b:c", "", suffix, longest).as_deref(),
+                Some("a:b:c")
+            );
+        }
+        // `%` (shortest suffix) vs `%%` (longest suffix).
+        assert_eq!(
+            strip_param_pattern("a:b:c", ":*", true, false).as_deref(),
+            Some("a:b")
+        );
+        assert_eq!(
+            strip_param_pattern("a:b:c", ":*", true, true).as_deref(),
+            Some("a")
+        );
+        // `#` (shortest prefix) vs `##` (longest prefix).
+        assert_eq!(
+            strip_param_pattern("a/b/c", "*/", false, false).as_deref(),
+            Some("b/c")
+        );
+        assert_eq!(
+            strip_param_pattern("a/b/c", "*/", false, true).as_deref(),
+            Some("c")
+        );
+        // No match leaves value intact.
+        assert_eq!(
+            strip_param_pattern("plain", ":*", true, false).as_deref(),
+            Some("plain")
+        );
+        assert_eq!(
+            strip_param_pattern("plain", "*/", false, true).as_deref(),
+            Some("plain")
+        );
+        // Multi-byte value succeeds with literal/`*` patterns, fails closed with `?`.
+        assert_eq!(
+            strip_param_pattern("café:bar", "*:", false, false).as_deref(),
+            Some("bar")
+        );
+        assert_eq!(
+            strip_param_pattern("café:bar", ":*", true, false).as_deref(),
+            Some("café")
+        );
+        assert_eq!(strip_param_pattern("éa", "?", false, false), None);
+        assert_eq!(strip_param_pattern("café", "caf?", true, false), None);
+    }
+
+    #[test]
+    fn param_length_and_strip_operator_edges() {
+        for d in [Dialect::Bash, Dialect::Zsh] {
+            // Exact ASCII length.
+            assert_eq!(
+                out("v=alpine:3.20; printf '%s' \"${#v}\"", d).as_deref(),
+                Some("11")
+            );
+            // Non-ASCII `${#v}` fails closed (locale byte vs char count).
+            assert!(
+                matches!(
+                    final_output("v=é; printf '%s' \"${#v}\"", d),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: non-ASCII length should fail closed"
+            );
+            // Unset variable stays open (unknown outside value).
+            let Some(Composed::Resolved(unset)) = final_output("printf '%s' \"${#unset_var}\"", d)
+            else {
+                panic!("{d:?}: unset length should resolve as open");
+            };
+            assert_eq!(unset.pieces(), &[Piece::Open]);
+            // Array variable fails closed.
+            assert!(
+                matches!(
+                    final_output("arr=(a b); printf '%s' \"${#arr}\"", d),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: array length should fail closed"
+            );
+            // `world` set via unreadable nameref fails closed for both `${#v}` and strip.
+            assert!(
+                matches!(
+                    final_output("v=abc; declare -n r=\"$UNKNOWN\"; printf '%s' \"${#v}\"", d),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: length with world set should fail closed"
+            );
+            assert!(
+                matches!(
+                    final_output(
+                        "v=a:b; declare -n r=\"$UNKNOWN\"; printf '%s' \"${v#*:}\"",
+                        d
+                    ),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: strip with world set should fail closed"
+            );
+            // Zsh numeric range `<->` and `?` on non-ASCII fail closed.
+            assert!(
+                matches!(
+                    final_output(
+                        "x=1.codeflow/policy.json; p=${x#<->}; printf '%s' \"$p\"",
+                        d
+                    ),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: numeric range strip should fail closed"
+            );
+            assert!(
+                matches!(
+                    final_output("x=éa; p=${x#?}; printf '%s' \"$p\"", d),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: non-ASCII ? strip should fail closed"
+            );
+        }
+        // `world` set via POSIX-rejected shell option in Sh dialect.
+        assert!(matches!(
+            final_output("v=abc; set -o pipefail; printf '%s' \"${#v}\"", Dialect::Sh),
+            Some(Composed::Unresolved(_))
+        ));
     }
 }
