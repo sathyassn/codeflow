@@ -1014,6 +1014,101 @@ mod tests {
         );
     }
 
+    /// TSK-1678 (R1 M1): a corrupt or unreadable integration line tracking
+    /// ref refuses instead of silently falling back to `origin/main`.
+    #[test]
+    fn a_corrupt_integration_line_ref_refuses_without_falling_back() {
+        let (dir, _) = dangling_head("integration/EPC-001-corrupt", &["main"]);
+        let target_path = dir
+            .path()
+            .join(".git/refs/remotes/origin/integration/EPC-001-corrupt");
+        std::fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+        std::fs::write(&target_path, b"not-a-valid-oid\n").unwrap();
+        let error = load(dir.path()).err().expect("the read is refused");
+        assert!(
+            error.contains(
+                "cannot read policy source refs/remotes/origin/integration/EPC-001-corrupt:"
+            ),
+            "{error}"
+        );
+        assert!(error.contains("run git fetch origin"), "{error}");
+        assert!(!error.contains("fallback"), "{error}");
+    }
+
+    /// TSK-1678 (R1 M1): an integration line tracking ref whose OID is not a
+    /// readable commit (a blob OID or a missing object) refuses instead of
+    /// silently falling back to `origin/main`.
+    #[test]
+    fn an_integration_line_ref_with_non_commit_oid_refuses_without_falling_back() {
+        for use_blob in [true, false] {
+            let (dir, _) = dangling_head("integration/EPC-001-bad-oid", &["main"]);
+            let repo = Repository::open(dir.path()).unwrap();
+            let oid = if use_blob {
+                repo.blob(b"not a commit").unwrap()
+            } else {
+                git2::Oid::from_str("0123456789abcdef0123456789abcdef01234567").unwrap()
+            };
+            let target_path = dir
+                .path()
+                .join(".git/refs/remotes/origin/integration/EPC-001-bad-oid");
+            std::fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+            std::fs::write(&target_path, format!("{oid}\n")).unwrap();
+            let error = load(dir.path()).err().expect("the read is refused");
+            assert!(
+                error.contains(&format!(
+                    "cannot read policy source refs/remotes/origin/integration/EPC-001-bad-oid at {oid}:"
+                )),
+                "use_blob={use_blob}: {error}"
+            );
+            assert!(
+                error.contains("run git fetch origin"),
+                "use_blob={use_blob}: {error}"
+            );
+            assert!(!error.contains("fallback"), "use_blob={use_blob}: {error}");
+        }
+    }
+
+    /// TSK-1678 (R1 M1): a corrupt or unreadable fallback `origin/main` ref
+    /// refuses and names the fallback error.
+    #[test]
+    fn a_corrupt_fallback_main_refuses() {
+        let (dir, _) = dangling_head("integration/EPC-001-gone", &[]);
+        let main_path = dir.path().join(".git/refs/remotes/origin/main");
+        std::fs::create_dir_all(main_path.parent().unwrap()).unwrap();
+        std::fs::write(&main_path, b"not-a-valid-oid\n").unwrap();
+        let error = load(dir.path()).err().expect("the read is refused");
+        assert!(
+            error.contains("the fallback refs/remotes/origin/main cannot be read either:"),
+            "{error}"
+        );
+    }
+
+    /// TSK-1678 (R1 M1): a fallback `origin/main` ref whose OID is not a
+    /// readable commit (a blob OID or a missing object) refuses and names the
+    /// fallback OID error.
+    #[test]
+    fn a_fallback_main_with_non_commit_oid_refuses() {
+        for use_blob in [true, false] {
+            let (dir, _) = dangling_head("integration/EPC-001-gone", &[]);
+            let repo = Repository::open(dir.path()).unwrap();
+            let oid = if use_blob {
+                repo.blob(b"not a commit").unwrap()
+            } else {
+                git2::Oid::from_str("0123456789abcdef0123456789abcdef01234567").unwrap()
+            };
+            let main_path = dir.path().join(".git/refs/remotes/origin/main");
+            std::fs::create_dir_all(main_path.parent().unwrap()).unwrap();
+            std::fs::write(&main_path, format!("{oid}\n")).unwrap();
+            let error = load(dir.path()).err().expect("the read is refused");
+            assert!(
+                error.contains(&format!(
+                    "the fallback refs/remotes/origin/main at {oid} cannot be read:"
+                )),
+                "use_blob={use_blob}: {error}"
+            );
+        }
+    }
+
     /// TSK-1678: a policy at `main` that sets `security.text_guard:
     /// relaxed` is read through the fallback but not honoured, because the
     /// fallback is not the remote's stated default branch.
