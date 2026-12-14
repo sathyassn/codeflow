@@ -366,8 +366,16 @@ pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
             // A path that reads as temp space but leads elsewhere (a link
             // under `/tmp`) is judged where it lands. Other paths keep their
             // lexical reading: `/home` resolves below `/System` on macOS.
-            protected_path(&norm)
-                .or_else(|| reads_as_temp.then(|| protected_path(&canonical)).flatten())
+            let target = protected_path(&norm)
+                .or_else(|| reads_as_temp.then(|| protected_path(&canonical)).flatten());
+            if target == Some("system directory")
+                && !op.contains(['*', '?', '['])
+                && is_user_owned_scratch_below_system_dir(&canonical)
+            {
+                None
+            } else {
+                target
+            }
         }
     }
 }
@@ -422,6 +430,70 @@ fn protected_path(norm: &str) -> Option<&'static str> {
         return Some("home directory");
     }
     None
+}
+
+/// How many components a canonical path lies strictly below a system
+/// directory: `Some(0)` for the system directory itself (including macOS
+/// `/private/etc`, `/private/var`), `Some(n)` for `n >= 1` components below
+/// it, and `None` when not under any system directory.
+fn system_dir_depth(canonical: &str) -> Option<usize> {
+    let rest = canonical.strip_prefix('/')?;
+    let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    let (&first, tail) = parts.split_first()?;
+    if !SYSTEM_DIRS.contains(&first) {
+        return None;
+    }
+    if first == "private" {
+        if let Some((&second, deeper)) = tail.split_first() {
+            if SYSTEM_DIRS.contains(&second) {
+                return Some(deeper.len());
+            }
+        }
+    }
+    Some(tail.len())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_OWNED_SCRATCH: std::cell::RefCell<Option<std::collections::HashSet<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `canonical` is a resolved removal root that exists, is a directory
+/// owned by the current effective user, and lies strictly below a system
+/// directory (TSK-1621 AC-18). Owning an ancestor is not enough: the root
+/// itself must exist and be owned by the current user; anything unresolvable
+/// or whose owner cannot be established fails closed (`false`).
+fn is_user_owned_scratch_below_system_dir(canonical: &str) -> bool {
+    if system_dir_depth(canonical).is_none_or(|depth| depth < 1) {
+        return false;
+    }
+    #[cfg(test)]
+    if let Some(owned) =
+        TEST_OWNED_SCRATCH.with(|cell| cell.borrow().as_ref().map(|set| set.contains(canonical)))
+    {
+        return owned;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = std::fs::symlink_metadata(canonical) else {
+            return false;
+        };
+        if !meta.is_dir() {
+            return false;
+        }
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let euid = unsafe { libc::geteuid() };
+        if euid == 0 {
+            return false;
+        }
+        meta.uid() == euid
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 /// The shared temp roots in canonical form: macOS keeps them below
@@ -673,12 +745,11 @@ fn fork_bomb_dot_re() -> &'static Regex {
 
 pub struct DangerousModule;
 
-impl SecurityModule for DangerousModule {
-    fn name(&self) -> &'static str {
-        "dangerous-commands"
-    }
-
-    fn check(&self, ctx: &CheckContext<'_>) -> Option<Verdict> {
+impl DangerousModule {
+    /// Like [`SecurityModule::check`], resolving relative removal operands
+    /// against `cwd` when supplied (TSK-1621 AC-18).
+    #[must_use]
+    pub fn check_at(&self, ctx: &CheckContext<'_>, cwd: Option<&Path>) -> Option<Verdict> {
         let cmd = ctx.command;
 
         // Substring pattern checks.
@@ -696,7 +767,11 @@ impl SecurityModule for DangerousModule {
         if let Some(v) = check_recursive_delete(cmd) {
             return Some(v);
         }
-        if let Some(found) = super::deletion::composed_deletion(cmd) {
+        let found = match cwd {
+            Some(dir) => super::deletion::composed_deletion_in(cmd, Some(dir)),
+            None => super::deletion::composed_deletion(cmd),
+        };
+        if let Some(found) = found {
             return Some(composed_verdict(&found));
         }
 
@@ -716,6 +791,16 @@ impl SecurityModule for DangerousModule {
         }
 
         None
+    }
+}
+
+impl SecurityModule for DangerousModule {
+    fn name(&self) -> &'static str {
+        "dangerous-commands"
+    }
+
+    fn check(&self, ctx: &CheckContext<'_>) -> Option<Verdict> {
+        self.check_at(ctx, None)
     }
 }
 
@@ -1724,5 +1809,73 @@ mod tests {
         assert!(DangerousModule
             .check(&ctx("chmod 755 ./script.sh"))
             .is_none());
+    }
+
+    /// TSK-1621 AC-18: each operand of a recursive removal is judged by its
+    /// resolved removal root; a user-owned scratch folder strictly below a
+    /// system directory is allowed, while system directories themselves,
+    /// wildcards over them, unowned or absent roots (even under an owned
+    /// ancestor), and mixed allowed+refused operands stay refused.
+    #[test]
+    fn tsk_1621_ac18_user_owned_scratch_below_system_dir() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_OWNED_SCRATCH.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        if cfg!(windows) {
+            return;
+        }
+        let _reset = Reset;
+        TEST_OWNED_SCRATCH.with(|cell| {
+            let mut set = std::collections::HashSet::new();
+            set.insert("/srv/fleet/merge/rehearsal/runs".to_string());
+            // Owning an ancestor is not enough for an unowned child below it.
+            set.insert("/srv/fleet/merge/rehearsal".to_string());
+            *cell.borrow_mut() = Some(set);
+        });
+
+        let rehearsal = Path::new("/srv/fleet/merge/rehearsal");
+        // Allowed: relative scratch folder owned by user strictly below /srv.
+        assert!(
+            DangerousModule
+                .check_at(&ctx("rm -rf runs"), Some(rehearsal))
+                .is_none(),
+            "AC-18 should allow user-owned relative scratch folder below /srv"
+        );
+        // Allowed: absolute user-owned scratch folder strictly below /srv.
+        assert!(
+            DangerousModule
+                .check_at(
+                    &ctx("rm -rf /srv/fleet/merge/rehearsal/runs"),
+                    Some(rehearsal)
+                )
+                .is_none(),
+            "AC-18 should allow user-owned absolute scratch folder below /srv"
+        );
+
+        // Controls: all must stay refused.
+        for (cmd, cwd) in [
+            ("rm -rf /srv", rehearsal),
+            ("rm -rf /srv/", rehearsal),
+            ("rm -rf /srv/*", rehearsal),
+            ("rm -rf srv", Path::new("/")),
+            // Unowned removal root below /srv (even though ancestor is owned).
+            ("rm -rf unowned-child", rehearsal),
+            ("rm -rf /srv/fleet/merge/rehearsal/unowned-child", rehearsal),
+            // Wildcard over user-owned ancestor cannot prove ownership of every matched root.
+            ("rm -rf /srv/fleet/merge/rehearsal/*", rehearsal),
+            ("rm -rf *", rehearsal),
+            // Mixed allowed operand + refused operand.
+            ("rm -rf runs /srv", rehearsal),
+            ("rm -rf runs unowned-child", rehearsal),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), Some(cwd)).is_some(),
+                "AC-18 control must refuse `{cmd}` from `{}`",
+                cwd.display()
+            );
+        }
     }
 }

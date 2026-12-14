@@ -11,6 +11,161 @@ use crate::hooks::policy::SecuritySection;
 use crate::hooks::Violation;
 use std::path::{Path, PathBuf};
 
+/// Whether the heredoc delimiter on `header` (the line containing `<<`) is
+/// quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, with optional `<<-`), so the shell
+/// performs no `$` expansion inside the heredoc body.
+fn heredoc_is_quoted(header: &str) -> bool {
+    let Some((_, after)) = header.split_once("<<") else {
+        return false;
+    };
+    let after = after.strip_prefix('-').unwrap_or(after);
+    let delim = after.trim_start_matches([' ', '\t']);
+    delim.starts_with(['\'', '"', '\\'])
+}
+
+/// Identifier tokens indicating process, shell, or dynamic-evaluation
+/// primitives in non-shell interpreter source (TSK-1621 AC-8, AC-16).
+const INTERPRETER_EXEC_IDENTIFIERS: &[&str] = &[
+    "subprocess",
+    "popen",
+    "popen2",
+    "popen3",
+    "popen4",
+    "system",
+    "exec",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "execl",
+    "execle",
+    "execlp",
+    "execlpe",
+    "fexecve",
+    "spawn",
+    "spawnl",
+    "spawnle",
+    "spawnlp",
+    "spawnlpe",
+    "spawnv",
+    "spawnve",
+    "spawnvp",
+    "spawnvpe",
+    "posix_spawn",
+    "posix_spawnp",
+    "spawnsync",
+    "execsync",
+    "execfile",
+    "fork",
+    "forkpty",
+    "vfork",
+    "eval",
+    "compile",
+    "__import__",
+    "importlib",
+    "runpy",
+    "pty",
+    "ctypes",
+    "cffi",
+    "builtins",
+    "__builtins__",
+    "getattr",
+    "globals",
+    "locals",
+    "child_process",
+    "open3",
+    "processbuilder",
+    "getruntime",
+    "shell_exec",
+    "passthru",
+    "proc_open",
+    "startfile",
+    "create_subprocess_exec",
+    "create_subprocess_shell",
+    "subprocess_exec",
+    "subprocess_shell",
+    "plumbum",
+    "pexpect",
+    "kernel",
+    "dlopen",
+    "syscall",
+    "check_call",
+    "check_output",
+];
+
+/// Syntax substrings indicating process or shell execution in non-shell
+/// interpreter source (TSK-1621 AC-8, AC-16).
+const INTERPRETER_EXEC_SUBSTRINGS: &[&str] = &[
+    "deno.command",
+    "bun.spawn",
+    "commands.get",
+    "process.binding",
+    "new function",
+    "import sh",
+    "from sh ",
+    "sh -c",
+    "bash -c",
+    "zsh -c",
+    "dash -c",
+    "cmd /c",
+    "powershell",
+    "\"-|",
+    "'-|",
+    "\"|-",
+    "'|-",
+];
+
+/// Whether non-shell interpreter source code is proven to execute no external
+/// process, shell command, or dynamic code/import primitive (TSK-1621 AC-8,
+/// AC-16). Checks both exact identifier tokens (catching whitespace before
+/// `(` and function-object aliases such as `f = os.system`) and language
+/// execution syntax (Ruby `%x`, Perl `qx` / pipe `open`, shell invocations).
+/// Returns `false` (fail-closed) whenever any primitive appears.
+fn interpreter_code_proves_no_process_execution(code: &str) -> bool {
+    if code.is_empty() || code.contains("__unresolved_shell_code") {
+        return false;
+    }
+    // Fail closed on backticks (Ruby/Perl command execution) or shell
+    // command substitutions.
+    if code.contains('`') || code.contains("$(") {
+        return false;
+    }
+    let lower = code.to_ascii_lowercase();
+    if INTERPRETER_EXEC_SUBSTRINGS
+        .iter()
+        .any(|needle| lower.contains(needle))
+    {
+        return false;
+    }
+    // Ruby `%x<delim>` and Perl `qx<delim>` command execution operators.
+    let bytes = lower.as_bytes();
+    for i in 0..bytes.len() {
+        if bytes[i..].starts_with(b"%x")
+            && bytes
+                .get(i + 2)
+                .is_some_and(|b| b.is_ascii_punctuation() || b.is_ascii_whitespace())
+        {
+            return false;
+        }
+        if bytes[i..].starts_with(b"qx")
+            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
+            && bytes
+                .get(i + 2)
+                .is_some_and(|b| b.is_ascii_punctuation() || b.is_ascii_whitespace())
+        {
+            return false;
+        }
+    }
+    // Check every identifier token (exact match, immune to spaces/newlines before `(`
+    // or aliasing like `f = os.system`).
+    for ident in lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+        if !ident.is_empty() && INTERPRETER_EXEC_IDENTIFIERS.contains(&ident) {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 pub(crate) fn evaluate(command: &str, levels: &SecuritySection) -> Vec<Violation> {
     evaluate_at(command, levels, None)
@@ -24,10 +179,18 @@ pub(crate) fn evaluate_at(
     let mut parsed = Parsed::default();
     visit(command, cwd, 0, &mut parsed);
     let mut embedded = Parsed::default();
-    for code in &parsed.code {
+    for (idx, code) in parsed.code.iter().enumerate() {
+        let passive_interpreter = parsed.interpreter_code_indices.contains(&idx)
+            && interpreter_code_proves_no_process_execution(code);
+        let mut body_embedded = Parsed::default();
         let words = literal_words(code);
         for at in 0..words.len() {
-            argv(&words[at..], None, cwd, 0, &mut embedded);
+            argv(&words[at..], None, cwd, 0, &mut body_embedded);
+        }
+        embedded.families.extend(body_embedded.families);
+        embedded.config_reasons.extend(body_embedded.config_reasons);
+        if !passive_interpreter {
+            embedded.unreadable.extend(body_embedded.unreadable);
         }
     }
     let mut families = parsed.families;
@@ -136,6 +299,11 @@ struct Parsed {
     unreadable: Vec<String>,
     families: Vec<(&'static str, Option<PathBuf>)>,
     code: Vec<String>,
+    /// Indices into `code` that come from a non-shell interpreter (e.g.
+    /// Python/Node/Ruby/Perl `-c`/`-e` or stdin heredoc), where bare text
+    /// cannot execute `git` unless the program invokes a process/shell
+    /// primitive (TSK-1621 AC-8, AC-16).
+    interpreter_code_indices: std::collections::HashSet<usize>,
     stdin_interpreter: usize,
     commands: Vec<Unwrapped>,
     /// Literal stdin at the current command position, scoped across recursion.
@@ -722,8 +890,14 @@ fn visit_literal(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Pars
             );
         }
         if out.stdin_interpreter > before && command.contains("<<") {
-            if let Some((_, body)) = command.split_once('\n') {
+            if let Some((header, body)) = command.split_once('\n') {
+                let idx = out.code.len();
                 out.code.push(body.to_string());
+                // An unquoted heredoc holding `$` expands shell variables into
+                // code at runtime, so it cannot be proven passive.
+                if heredoc_is_quoted(header) || !body.contains('$') {
+                    out.interpreter_code_indices.insert(idx);
+                }
             }
         }
         if args.first().is_some_and(|s| s == "cd") {
@@ -2844,6 +3018,8 @@ fn record_interpreter(
             }
             found = true;
         }
+        out.interpreter_code_indices
+            .extend(code_from..out.code.len());
         if !found {
             out.stdin_interpreter += 1;
         }

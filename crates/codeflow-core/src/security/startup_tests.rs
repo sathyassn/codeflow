@@ -2520,3 +2520,65 @@ fn a_long_chain_reads_the_ripgrep_config_name_once() {
     assert!(short >= 1, "the search path was not reached");
     assert_eq!(long, short, "reads grew with the segment count");
 }
+
+/// TSK-1621 AC-13: `patch -p1 --dry-run` on a scratch copy outside every shell
+/// startup file is allowed even when its path lies below `$HOME`, while any
+/// `patch` that writes a shell startup file or omits `--dry-run` into a
+/// placement directory stays refused.
+#[test]
+fn tsk_1621_ac13_patch_dry_run_outside_startup_files_allowed() {
+    let f = Fixture::new();
+    let scratch_copy = f.home.join("scratch/copy");
+    let scratch_diff = f.home.join("scratch/fix.diff");
+    std::fs::create_dir_all(&scratch_copy).unwrap();
+    std::fs::write(&scratch_diff, "").unwrap();
+
+    for allowed in [
+        format!(
+            "patch -p1 --dry-run -d {} -i {}",
+            scratch_copy.display(),
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run -i {} {}/app.rs",
+            scratch_diff.display(),
+            scratch_copy.display()
+        ),
+    ] {
+        let found = f.judge(&allowed);
+        assert!(!refused(&found), "AC-13 should allow: {allowed}: {found:?}");
+    }
+
+    for blocked in [
+        format!("patch -p1 --dry-run ~/.zshrc < {}", scratch_diff.display()),
+        format!(
+            "patch -p1 --dry-run -o ~/.zshrc -i {}",
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run -r ~/.zshrc -i {}",
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run --out=~/.zshrc -i {}",
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run --rej=~/.zshrc -i {}",
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run --global-reject-file=~/.zshrc -i {}",
+            scratch_diff.display()
+        ),
+        format!(
+            "patch -p1 --dry-run \"$flag\" -d ~ -i {}",
+            scratch_diff.display()
+        ),
+        format!("patch -p1 -d ~ -i {}", scratch_diff.display()),
+        format!("patch -p1 ~/.zshrc < {}", scratch_diff.display()),
+    ] {
+        let found = f.judge(&blocked);
+        assert!(refused(&found), "AC-13 control must refuse: {blocked}");
+    }
+}

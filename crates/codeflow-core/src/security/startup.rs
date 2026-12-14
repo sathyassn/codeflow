@@ -2262,6 +2262,7 @@ pub(crate) fn reader_program(program: &str, args: &[String]) -> bool {
         "source" | "." | "eval" | "exec" | "git" => false,
         "sed" | "gsed" => sed_filter_reads(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk_reads(args),
+        "date" => !args.iter().any(|a| a == "-s" || a.starts_with("--set")),
         "sort" => !args.iter().any(|a| {
             a.starts_with("--output")
                 || a.starts_with("--compress-program")
@@ -3462,6 +3463,94 @@ fn attached_values(word: &str) -> Vec<&str> {
 /// so do tar's mode, curl's remote name and wget's named output (review
 /// round 20). `Err` marks a placing program with no table entry, whose
 /// options the guard does not read.
+/// Whether `args` is a proven `patch --dry-run` invocation that writes no
+/// output or reject file and has no unresolved option words (TSK-1621 AC-13).
+/// Uses a strict allowlist for long options so GNU getopt abbreviations
+/// (`--out=`, `--rej=`) and `--global-reject-file` fail closed.
+fn patch_dry_run(args: &[String]) -> bool {
+    const SAFE_LONG_FLAGS: &[&str] = &[
+        "--dry-run",
+        "--forward",
+        "--reverse",
+        "--silent",
+        "--quiet",
+        "--verbose",
+        "--unified",
+        "--context",
+        "--normal",
+        "--ed",
+        "--force",
+        "--batch",
+        "--no-backup-if-mismatch",
+        "--backup-if-mismatch",
+        "--posix",
+        "--ignore-whitespace",
+        "--merge",
+        "--remove-empty-files",
+        "--set-time",
+        "--set-utc",
+        "--binary",
+        "--backup",
+    ];
+    const SAFE_LONG_VALUED: &[&str] = &[
+        "--directory",
+        "--input",
+        "--strip",
+        "--fuzz",
+        "--prefix",
+        "--basename-prefix",
+        "--suffix",
+        "--version-control",
+        "--read-only",
+        "--quoting-style",
+    ];
+    let mut dry_run = false;
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == "--" {
+            break;
+        }
+        if arg.contains(['$', '`', '\u{1}', '\u{2}']) {
+            return false;
+        }
+        if arg.starts_with("--") {
+            let (name, has_eq) = match arg.split_once('=') {
+                Some((n, _)) => (n, true),
+                None => (arg.as_str(), false),
+            };
+            if name == "--dry-run" && !has_eq {
+                dry_run = true;
+            } else if SAFE_LONG_FLAGS.contains(&name) && !has_eq {
+                // Safe no-value flag.
+            } else if SAFE_LONG_VALUED.contains(&name) {
+                if !has_eq {
+                    skip_next = true;
+                }
+            } else {
+                return false;
+            }
+        } else if let Some(cluster) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
+            let mut chars = cluster.chars();
+            while let Some(ch) = chars.next() {
+                if matches!(ch, 'o' | 'r') {
+                    return false;
+                }
+                if matches!(ch, 'd' | 'i' | 'p' | 'F' | 'B' | 'Y' | 'z' | 'V') {
+                    if chars.as_str().is_empty() {
+                        skip_next = true;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    dry_run && !skip_next
+}
+
 fn placing_dirs(name: &str, args: &[String]) -> Result<Option<Vec<String>>, ()> {
     Ok(match name {
         "git" => {
@@ -3470,6 +3559,7 @@ fn placing_dirs(name: &str, args: &[String]) -> Result<Option<Vec<String>>, ()> 
             }
             Some(git_dirs(args).into_iter().map(str::to_string).collect())
         }
+        "patch" if patch_dry_run(args) => return Ok(None),
         // A placing program with no writer entry: its options are not read.
         _ if PLACING.contains(&name) => return Err(()),
         // `find`, `xargs` and `parallel` place in the working directory.
