@@ -265,6 +265,8 @@ reasons.
   it never covers a staged finding ([policy
   reference](policy-reference.md#the-commit-time-gitleaks-engine)).
   An inline `gitleaks:allow` comment on a staged line does not exempt it.
+  For a value inside a file that also needs scanning, allowlist the field
+  rather than the path; see [Narrow gitleaks allowlists](#narrow-gitleaks-allowlists).
 - **`git.secret_scan`: the staged secret scan is incomplete.** gitleaks
   failed or wrote an error, a git it ran did not exit with 0, the scan's
   private folder or git's trace was replaced while it ran, its report could not be read, a
@@ -277,6 +279,50 @@ A merge Git concludes itself is scanned in `commit-msg`, since Git runs no
 `pre-commit` for it. The refusal then appears while `git merge` runs; fix the
 merge driver or resolve the merge by hand, and the hand-concluded commit is
 scanned in `pre-commit`.
+
+### Narrow gitleaks allowlists
+
+gitleaks' `generic-api-key` rule fires when a field name holds a keyword
+such as `access`, `api` or `key` and the value looks random. Three common
+false positives, and the narrowest allowlist for each:
+
+| Shape | Example | What the allowlist matches |
+|---|---|---|
+| A keyword inside an ordinary word in UI copy | `Accessible routes: …` | A match that starts with the word `Accessible` or `Accessibility` |
+| An API operation id field | `"apiOp": "…"` | A match that starts with the field name `apiOp` |
+| The `key` field of a generated index | `"key": "…"` in `reference-index.json` | A match that starts with `key`, in that file only |
+
+```toml
+[[allowlists]]
+description = "UI copy: the rule keyword access inside the word Accessible"
+regexTarget = "match"
+regexes = ['''(?i)^accessib(?:le|ility)\b''']
+
+[[allowlists]]
+description = "API operation ids: an apiOp field names an operation"
+regexTarget = "match"
+regexes = ['''^apiOp["']?\s*[:=]''']
+
+[[allowlists]]
+description = "Generated reference index: its key field is an entry id"
+condition = "AND"
+paths = ['''(?:^|/)reference-index\.json$''']
+regexTarget = "match"
+regexes = ['''^key["']?\s*:''']
+```
+
+Each block matches the start of gitleaks' matched text, so a credential
+field beside it is still a finding: `accessible_token = …`, `"apiKey": …`
+and `"sessionKey": …` in the same file, and `"key": …` in any other file.
+Add only the blocks your project needs, with the file name of your own
+index, to `.gitleaks.toml` under its `[extend]` section. The hook reads the
+working tree's copy at once. The managed CI scan reads the copy on the
+target branch, so land the allowlist change before the change it exempts.
+
+The built-in patterns need no allowlist for dotted message-catalog keys: a
+quoted value under a credential-named field is not a finding when it is a
+message-catalog key such as `landing.ask.a.password` under `password`
+([policy reference](policy-reference.md#the-built-in-secret-patterns)).
 
 ## A cancelled standalone task has no planning anchor
 
