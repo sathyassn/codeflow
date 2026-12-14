@@ -89,19 +89,32 @@ pub(super) fn arguments(program: &str, args: &[String]) -> Option<Vec<String>> {
 
 /// Align the caller's marked argument words (`arg_marks`) with the `args`
 /// returned by [`arguments`] (or `unread_alias`): `git-<verb>` prepends the
-/// literal `<verb>` subcommand ahead of the caller's words.
-pub(super) fn align_marks(program: &str, args: &[String], arg_marks: &[String]) -> Vec<String> {
+/// literal `<verb>` subcommand ahead of the caller's words. Returns `None`
+/// (failing closed) if the lengths do not align.
+pub(super) fn align_marks(
+    program: &str,
+    args: &[String],
+    arg_marks: &[String],
+) -> Option<Vec<String>> {
     if args.len() == arg_marks.len() {
-        arg_marks.to_vec()
+        Some(arg_marks.to_vec())
     } else if args.len() == arg_marks.len() + 1 {
         let verb = basename(program);
         let verb = verb.strip_suffix(".exe").unwrap_or(verb);
         let prefix = verb.strip_prefix("git-").unwrap_or(&args[0]);
-        std::iter::once(literal_word(prefix))
-            .chain(arg_marks.iter().cloned())
-            .collect()
+        Some(
+            std::iter::once(literal_word(prefix))
+                .chain(arg_marks.iter().cloned())
+                .collect(),
+        )
     } else {
-        args.iter().map(|word| literal_word(word)).collect()
+        debug_assert!(
+            false,
+            "align_marks length mismatch: args={} arg_marks={}",
+            args.len(),
+            arg_marks.len()
+        );
+        None
     }
 }
 
@@ -1094,14 +1107,21 @@ fn external_body(
     let path = name
         .rule_text()
         .map_err(|_| "external Git program path is not UTF-8")?;
-    let rest_marks = marks
+    let Some(rest_marks) = marks
         .get(args.len() - rest.len()..)
-        .filter(|m| m.len() == rest.len());
+        .filter(|m| m.len() == rest.len())
+    else {
+        debug_assert!(
+            false,
+            "external_body mark mismatch: args={} marks={} rest={}",
+            args.len(),
+            marks.len(),
+            rest.len()
+        );
+        return Err("external Git program provenance did not align with parsed arguments".into());
+    };
     let word_marks: Vec<String> = std::iter::once(literal_word(path))
-        .chain(match rest_marks {
-            Some(m) => m.to_vec(),
-            None => rest.iter().map(|w| literal_word(w)).collect(),
-        })
+        .chain(rest_marks.iter().cloned())
         .collect();
     Ok(Some(Body {
         command: requote_words(&word_marks),
@@ -2858,7 +2878,9 @@ fn collect_segments(
                 || !keeps_checkouts(program, args);
             continue;
         };
-        let marks = align_marks(program, &args, arg_marks);
+        let Some(marks) = align_marks(program, &args, arg_marks) else {
+            return Err("runner argument provenance did not align with parsed arguments".into());
+        };
         let (args, marks) = home_globals(args, marks);
         if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-v") {
             continue;

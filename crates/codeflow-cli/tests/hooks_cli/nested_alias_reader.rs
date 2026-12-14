@@ -428,3 +428,169 @@ fn nested_runner_alias_controls_and_live_caller_expansions() {
         "git.push_to_protected",
     );
 }
+
+/// Launcher re-quoting sites must preserve per-word quoting provenance so
+/// single-quoted metacharacters never swallow forbidden flags, while live
+/// caller expansions remain refused.
+#[test]
+fn launcher_bodies_refuse_hidden_forbidden_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let no_verify_root = dir.path().join("no-verify");
+    let repo_root = dir.path().join("repo");
+    std::fs::create_dir_all(&no_verify_root).unwrap();
+    std::fs::create_dir_all(&repo_root).unwrap();
+    setup_no_verify_repo(&no_verify_root);
+    setup_repo(&repo_root);
+
+    let hidden_flag_cases = [
+        ("setsid", "setsid git commit -m '`' --no-verify -m '`'"),
+        ("unbuffer", "unbuffer git commit -m '`' --no-verify -m '`'"),
+        (
+            "flock",
+            "flock /tmp/cf.lock git commit -m '`' --no-verify -m '`'",
+        ),
+        (
+            "script",
+            "script -q /tmp/cf.ts git commit -m '`' --no-verify -m '`'",
+        ),
+        ("xargs", "xargs git commit -m '`' --no-verify -m '`'"),
+        (
+            "find -exec",
+            r"find . -exec git commit -m '`' --no-verify -m '`' \;",
+        ),
+        (
+            "parallel -q",
+            "parallel -q git commit -m '`' --no-verify -m '`' ::: x",
+        ),
+        (
+            "parallel input",
+            "parallel git commit -m {} --no-verify -m {} ::: '`'",
+        ),
+        ("env -S", "env -S 'git commit' -m '`' --no-verify -m '`'"),
+    ];
+
+    let mut failures = Vec::new();
+    for (label, command) in hidden_flag_cases {
+        let out = hook(&no_verify_root, "git-guard", command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if out.status.code() != Some(2) || !stderr.contains("git.no_verify_bypass") {
+            failures.push(format!(
+                "{label} (git-guard): expected git.no_verify_bypass, exited {:?}, stderr={stderr:?}",
+                out.status.code()
+            ));
+        }
+    }
+
+    // Live caller expansion through a launcher must remain live and refused.
+    let live_out = hook(
+        &repo_root,
+        "git-guard",
+        "setsid git push origin \"$(echo main)\"",
+    );
+    if live_out.status.code() != Some(2) {
+        failures.push(format!(
+            "setsid live expansion (git-guard): expected refusal, exited {:?}, stderr={:?}",
+            live_out.status.code(),
+            String::from_utf8_lossy(&live_out.stderr)
+        ));
+    }
+
+    assert!(
+        failures.is_empty(),
+        "launcher hidden-flag checks failed:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Launcher re-quoting sites must keep single-quoted substitution-like
+/// read-only operands inert rather than re-activating them inside double
+/// quotes.
+#[test]
+fn launcher_bodies_keep_literal_arguments_inert() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_root = dir.path().join("repo");
+    std::fs::create_dir_all(&repo_root).unwrap();
+    setup_repo(&repo_root);
+
+    let inert_literal_cases = [
+        (
+            "setsid literal (exec-guard)",
+            "exec-guard",
+            "setsid git log '--grep=$(cat ~/.ssh/id_rsa)' -n 1",
+        ),
+        (
+            "setsid literal (git-guard)",
+            "git-guard",
+            "setsid git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "unbuffer literal (git-guard)",
+            "git-guard",
+            "unbuffer git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "flock literal (git-guard)",
+            "git-guard",
+            "flock /tmp/cf.lock git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "script literal (git-guard)",
+            "git-guard",
+            "script -q /tmp/cf.ts git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "env -S literal (git-guard)",
+            "git-guard",
+            "env -S 'git log' '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "env -C dir literal (git-guard)",
+            "git-guard",
+            "env -C '/tmp/$(git push origin main)' sh -c 'git status'",
+        ),
+    ];
+
+    let mut failures = Vec::new();
+    for (label, guard, command) in inert_literal_cases {
+        let out = hook(&repo_root, guard, command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let ok = if guard == "exec-guard" {
+            line_allows(&out)
+        } else {
+            out.status.code() == Some(0)
+        };
+        if !ok {
+            failures.push(format!(
+                "{label} ({guard}): expected allow, exited {:?}, stderr={stderr:?}",
+                out.status.code()
+            ));
+        }
+    }
+
+    // Parallel carries its own hook_integrity check on worktree inputs, but
+    // single-quoted substitution text must not trigger git.push_to_protected.
+    for (label, command) in [
+        (
+            "parallel -q literal (git-guard)",
+            "parallel -q git log '--grep=$(git push origin main)' -n 1 ::: x",
+        ),
+        (
+            "parallel input literal (git-guard)",
+            "parallel git log '--grep={}' -n 1 ::: '$(git push origin main)'",
+        ),
+    ] {
+        let out = hook(&repo_root, "git-guard", command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("git.push_to_protected") {
+            failures.push(format!(
+                "{label}: literal substitution wrongly triggered git.push_to_protected: {stderr:?}"
+            ));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "launcher literal-argument checks failed:\n{}",
+        failures.join("\n")
+    );
+}
