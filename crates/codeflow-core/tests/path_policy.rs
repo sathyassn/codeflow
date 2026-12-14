@@ -343,7 +343,7 @@ fn all_gate_inputs_remain_exempt_under_hostile_policy() {
         ".gitignore",
         "deep/.gitignore",
     ] {
-        f.stage(&name.to_uppercase(), 0o100_644, b"public");
+        f.stage(name, 0o100_644, b"public");
     }
     assert!(path_policy::staged(&f.repo, &p)
         .unwrap()
@@ -351,6 +351,12 @@ fn all_gate_inputs_remain_exempt_under_hostile_policy() {
         .is_empty());
     let head = f.commit(&[base]);
     assert!(f.range(base, head, &p).violations.is_empty());
+    // TSK-1534: an ASCII case variant of a gate input is no longer exempt.
+    f.stage(".CODEFLOW/POLICY.JSON", 0o100_644, b"public");
+    assert!(!path_policy::staged(&f.repo, &p)
+        .unwrap()
+        .violations
+        .is_empty());
 }
 
 /// TSK-1077: a line a landed task record declares contributes neither
@@ -587,11 +593,17 @@ fn links_and_gitlinks_at_gate_inputs_refuse_while_files_stay_exempt() {
             expect(format!("{path} {what}"), reports, true);
         }
         for (name, p) in [("default", &default), ("hostile", &hostile)] {
-            let upper = path.to_uppercase();
-            let reports = judge_one(&upper, 0o100_644, Some(b"public"), p);
-            expect(format!("{upper} file, {name} policy"), reports, false);
+            let reports = judge_one(path, 0o100_644, Some(b"public"), p);
+            expect(format!("{path} file, {name} policy"), reports, false);
             let reports = judge_one(path, 0o100_755, Some(b"#!/bin/sh\n"), p);
             expect(format!("{path} executable, {name} policy"), reports, false);
+            let upper = path.to_uppercase();
+            let reports = judge_one(&upper, 0o100_644, Some(b"public"), p);
+            expect(
+                format!("{upper} file, {name} policy"),
+                reports,
+                name == "hostile",
+            );
         }
         // A safe in-tree link is judged by its target, which here is ordinary.
         let reports = judge_one(path, 0o120_000, Some(b"ordinary"), &default);
