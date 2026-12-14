@@ -13,6 +13,7 @@ pub mod amendment;
 pub mod claim_base;
 pub mod classify;
 pub mod deps;
+mod edge_narrowing;
 mod format_id;
 pub mod history;
 mod history_graph;

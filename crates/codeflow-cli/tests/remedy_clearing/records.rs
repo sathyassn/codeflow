@@ -704,6 +704,49 @@ fn clears_work_start_unblock() {
     );
 }
 
+/// A standalone task waiting on an open predecessor. Committing its record
+/// again cannot help, since the target already holds it; the printed route
+/// that removes the edge is a pull request changing only that record, which
+/// `codeflow ci` admits and which lands before the work.
+#[test]
+fn clears_work_start_dependency() {
+    const MORE: &str = "project-management/tasks/TSK-002.md";
+    let finding = "depends on TSK-001";
+    let hosted = registered();
+    let root = &hosted.root;
+    let out = issue_task(&hosted, "plan/more", "more work");
+    assert!(out.contains("TSK-002"), "{out}");
+    let task = read(root, MORE).replacen("- AC-1\n", CRITERION, 1);
+    write(root, MORE, &task);
+    state_outcome(root, MORE);
+    set_field(root, MORE, "depends_on", "[TSK-001]");
+    commit_all(root, "docs: more work waits on the work");
+    hosted.land("plan/more");
+    hosted.branch("task/TSK-002-more");
+    commit(root, "x.txt", "feat: add x");
+    prove(
+        "WORK_START_DEPENDENCY",
+        finding,
+        || hosted.ci("task/TSK-002-more", &[]),
+        |printed| {
+            assert!(
+                !printed.contains("commit its record on this branch"),
+                "{printed}"
+            );
+            hosted.branch("task/TSK-002-edges");
+            set_field(root, MORE, "depends_on", "[]");
+            commit_all(root, "docs(records): more work no longer waits");
+            let edges = hosted.ci("task/TSK-002-edges", &[]);
+            assert!(!edges.contains(finding), "{edges}");
+            hosted.land("task/TSK-002-edges");
+            git(root, &["switch", "-q", "task/TSK-002-more"]);
+            git(root, &["merge", "-q", "--no-edit", &hosted.upstream()]);
+            let step = printed_command(printed, "WORK_START_DEPENDENCY", None);
+            run_printed(root, &step, &[], &[]);
+        },
+    );
+}
+
 #[test]
 fn clears_task_record_missing() {
     // A task on the target turns durable-work tracking on, and a
