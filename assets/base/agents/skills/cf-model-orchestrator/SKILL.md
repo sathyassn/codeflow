@@ -259,9 +259,9 @@ Use only checks a sandboxed Codex seat can run: `codeflow orient`,
 `codeflow doctor --preflight` (and `codeflow doctor --builder-write-probe`
 inside a Codex seat), `command -v`, vendor version commands, effective
 config and environment reads, and the authenticated interactive canary. If
-the sandbox refuses a seat-start probe or process check, record that
+the sandbox refuses a process-inventory or liveness probe, record that
 observation as `unknown` and continue the start steps until the seat is
-ready to take work.
+ready to take work; `unknown` never counts as readiness being established.
 
 1. Before choosing a landing route, read `PLAN.md` and the landing policy
    in the project README when present, alongside the project operating

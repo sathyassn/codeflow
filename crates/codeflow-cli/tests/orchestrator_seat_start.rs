@@ -1,7 +1,9 @@
 //! TSK-1546: seat-start steps must complete inside a sandbox that refuses
 //! process inventory commands (`ps`, `pgrep`, `pkill`, `lsof`, `pidof`),
 //! and `cf-model-orchestrator/SKILL.md` must name only sandbox-safe checks
-//! and instruct seats to treat a sandbox refusal as `unknown` and continue.
+//! and instruct seats to treat a sandbox refusal on a process-inventory or
+//! liveness probe as `unknown` without treating `unknown` as established
+//! readiness.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,8 +38,8 @@ const SEAT_START_CLAUSES: &[SeatStartClause] = &[
         reversed: "Check readiness with `ps -ef` and `pgrep codex` before running `codeflow doctor --preflight`.",
     },
     SeatStartClause {
-        clause: "If the sandbox refuses a seat-start probe or process check, record that observation as `unknown` and continue the start steps until the seat is ready to take work.",
-        reversed: "If the sandbox refuses a seat-start probe or process check, stop the seat immediately.",
+        clause: "If the sandbox refuses a process-inventory or liveness probe, record that observation as `unknown` and continue the start steps until the seat is ready to take work; `unknown` never counts as readiness being established.",
+        reversed: "If the sandbox refuses a process-inventory or liveness probe, stop the seat immediately or treat `unknown` as established readiness.",
     },
 ];
 
