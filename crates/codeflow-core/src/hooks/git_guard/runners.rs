@@ -7,8 +7,7 @@ use super::{
     redirect_writes, run_dirs, same_path, shown_word, split_alias, strip_launchers,
     strip_reserved_words, unread_program_hint, unread_words, unresolved_word, Arity, Literals,
     OptionSpec, ParsedOptions, Reading, Seen, Violation, GIT_BUILTINS, GIT_LOCATION_VARS,
-    GIT_PUSH_OPTIONS, GIT_REBASE_OPTIONS, MAX_ALIAS_DEPTH, NESTING_LIMIT, NESTING_UNREAD,
-    RUN_DIR_LIMIT,
+    GIT_PUSH_OPTIONS, GIT_REBASE_OPTIONS, MAX_ALIAS_DEPTH, NESTING_LIMIT, RUN_DIR_LIMIT,
 };
 use std::path::{Path, PathBuf};
 
@@ -20,6 +19,15 @@ pub(super) struct Body {
     /// (a leading `!` or an absolute path) or as `git credential-<name>`
     /// (TSK-1479).
     pub helper: super::HelperKind,
+    /// The Git subcommand whose run starts the command, when the reader
+    /// knows it (TSK-1680: exec-guard refuses a program a fetch or pull
+    /// starts).
+    pub verb: Option<String>,
+}
+
+/// The Git subcommand `args` run, for [`Body::verb`].
+fn verb_of(args: &[String]) -> Option<String> {
+    git_subcommand(args).map(|(verb, _)| verb.to_string())
 }
 
 #[derive(Default)]
@@ -1020,6 +1028,7 @@ fn external_body(
         command: quote_words(&words),
         directory: at,
         helper: super::HelperKind::NotHelper,
+        verb: Some(verb.to_string()),
     }))
 }
 
@@ -1902,6 +1911,7 @@ fn descend(
                     command: (*command).clone(),
                     directory: dir.clone(),
                     helper: *helper,
+                    verb: verb_of(args),
                 });
             }
         }
@@ -2433,8 +2443,15 @@ fn launched(tokens: &[String]) -> Result<Launched, String> {
         };
         let name = super::launcher_name(word);
         if super::is_prefix_launcher(word) {
-            let Some(next) = super::skip_launcher_options(word, tokens, index + 1) else {
-                return Ok(launched);
+            // A launcher the walk cannot read is an error, never the
+            // guessed program's environment (TSK-1490).
+            let next = match super::prefix_launch(word, tokens, index + 1) {
+                super::Launch::Runs(next) => next,
+                super::Launch::Nothing => return Ok(launched),
+                super::Launch::Unread(why) => return Err(why),
+                super::Launch::Shell => {
+                    return Err(format!("`{name}` with no command, which runs a shell"))
+                }
             };
             launcher_options(
                 name,
@@ -2454,7 +2471,7 @@ fn launched(tokens: &[String]) -> Result<Launched, String> {
 }
 
 /// Apply the option words `words` of the prefix launcher `name`, as
-/// [`super::skip_launcher_options`] bounds them: `exec -c` empties the
+/// [`super::prefix_launch`] bounds them: `exec -c` empties the
 /// environment, and an option's value is never read as an option (`exec
 /// -a NAME`, a name attached as in `-aNAME`, which ends the cluster);
 /// `arch -e NAME=VALUE` assigns and `arch -d NAME` removes. The other
@@ -2700,7 +2717,7 @@ fn collect_segments(
             || expanded
                 .segments
                 .iter()
-                .any(|segment| segment == NESTING_UNREAD))
+                .any(|segment| super::unread_marker(segment)))
     {
         return Err("a Git runner body contains an unread command word".into());
     }
@@ -2794,6 +2811,7 @@ fn collect_segments(
                     command: normalized_command(&args, &env),
                     directory: at.clone(),
                     helper: super::HelperKind::NotHelper,
+                    verb: verb_of(&args),
                 });
             }
             bodies.extend(external_body(&args, &at, &env)?);
@@ -2933,5 +2951,33 @@ mod tests {
         );
         assert_eq!(written("restore", "--source HEAD~1 a.txt"), vec!["a.txt"]);
         assert_eq!(written("restore", "--staged a.txt"), none);
+    }
+
+    /// The environment a launcher leaves its program is read past each
+    /// launcher by its grammar; a launcher the walk cannot read is an error,
+    /// never the environment of a guessed program (TSK-1490).
+    #[test]
+    fn launcher_environment_fails_closed_on_an_unread_launcher() {
+        let words =
+            |line: &str| -> Vec<String> { line.split_whitespace().map(str::to_string).collect() };
+        for line in [
+            "nice --unknown value git status",
+            "time -Z out git status",
+            "timeout --bogus-option=1 5 git status",
+            "A=1 exec -Q name git status",
+        ] {
+            assert!(launched(&words(line)).is_err(), "{line}");
+        }
+        for line in [
+            "nice -n 5 git status",
+            "time -o out git status",
+            "exec -a name git status",
+            "timeout -s KILL 5 git status",
+            "command -v git",
+        ] {
+            assert!(launched(&words(line)).is_ok(), "{line}");
+        }
+        let cleared = launched(&words("exec -c git status")).unwrap();
+        assert!(cleared.cleared, "exec -c");
     }
 }

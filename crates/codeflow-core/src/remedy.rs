@@ -484,6 +484,12 @@ catalog! {
     /// enforcement path (TSK-302).
     INTERPRETER_ARGUMENT = Step::Codeflow("codeflow update"),
         "an interpreter can write any file its arguments name, so the guard refuses one given an enforcement path, or a value it cannot read on a line that names one: read an enforcement file with `cat`, `jq` or `grep`, or redirect it into the interpreter's stdin (`python3 tool.py < file`); give ordinary files as literal paths; hooks and policy change through a human or `codeflow update` (ADR-0009)";
+    /// An option value the guard does not read as a command: an editor's
+    /// commands, a program Cargo runs, an option spelling the reader does
+    /// not parse, a startup setting nested in another, or a carried command
+    /// run in a directory the guard cannot establish (TSK-1490).
+    OPTION_LANGUAGE = Step::Edit(".cargo/config.toml"),
+        "the guard cannot judge that value as a command, so it refuses it: edit files with the harness's file tool instead of an editor's command options, set a program Cargo runs in the project's committed `.cargo/config.toml` instead of on the command line, write a program's option by its full documented name, give each startup setting in its own option instead of inside another, and give the directory a carried command runs in as a literal path";
     /// A recursive delete of a registered worktree or a directory holding one.
     WORKTREE_DELETE = Step::Git("git worktree remove"),
         "commit or save the worktree's work, then remove it with `git worktree remove <path>`, which refuses while it holds uncommitted changes; remove a directory that holds worktrees only after each of them is removed";
@@ -586,7 +592,7 @@ catalog! {
         "fetch the base branch (`git fetch`), or name the range: `codeflow ci --base <ref> --head <ref>`";
     /// A base git itself refuses to resolve, naming git's own cause.
     CI_BASE_REFUSED = Step::Codeflow("codeflow ci"),
-        "fix the cause git names, such as a replace ref it cannot follow or a `GIT_REPLACE_REF_BASE` without a trailing slash, which git 2.55 and later refuse; then rerun `codeflow ci --base <ref> --head <ref>`";
+        "fix the cause git names, such as a corrupt base object; then rerun `codeflow ci --base <ref> --head <ref>`";
     /// A named range base differs from the branch's declared acceptance target.
     CI_BASE_TARGET_DIFFER = Step::Codeflow("codeflow ci"),
         "name both choices explicitly: `codeflow ci --base <ref> --into <target>` uses the base for the range and the target for acceptance binding";
@@ -798,7 +804,7 @@ catalog! {
         "replace the template placeholders in {path} with this project's context (the /cf-customize skill checks it against the project)";
     /// Harness settings without the shell startup class (TSK-242).
     DOCTOR_STARTUP_PRESETS = Step::Codeflow("codeflow update"),
-        "run `codeflow update` so .claude/settings.json and .codex/config.toml carry the shell startup class, resolving any `.new` file it writes";
+        "run `codeflow update` so .claude/settings.json and .codex/config.toml carry the shell startup class and the Claude edit-guard hook, resolving any `.new` file it writes";
     /// The text rule the exec guard applies (TSK-397, H-6).
     DOCTOR_TEXT_RULE_UNSEEN = Step::Edit(".codeflow/policy.json"),
         "nothing is needed for the strict rule; to relax it, the operator sets `security.text_guard` to `relaxed` in .codeflow/policy.json and lands it on every protected ref the hook reads, accepting that no sandbox is verified";
@@ -808,10 +814,11 @@ catalog! {
     /// Files the home's startup files source from outside the class.
     DOCTOR_STARTUP_SOURCED = Step::Edit("{path}"),
         "the operator, in {path}, moves what each named line sources into a protected startup path (such as ~/.zsh/, ~/.bashrc.d/ or ~/.config/fish/conf.d/) or inlines it, so the guards and sandboxes protect it; an agent session may not edit a startup file";
-    /// `ZDOTDIR` or `XDG_CONFIG_HOME` moved away from where the denies point.
-    /// Only the operator changes them: they are set in a startup file.
+    /// `ZDOTDIR`, `XDG_CONFIG_HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or
+    /// `APPDATA` moved away from where the denies point. Only the operator
+    /// changes them or the settings: they are set in a startup file.
     DOCTOR_STARTUP_RELOCATED = Step::Edit("~/.zshenv"),
-        "the operator sets ZDOTDIR and XDG_CONFIG_HOME back to their defaults in ~/.zshenv or wherever they are exported, since an agent session may not edit a startup file; until then the generated rules cover only the default locations, and the operator can add `Edit` denies and `sandbox.filesystem.denyWrite` entries for the moved files to .claude/settings.json and read entries to the Codex profile";
+        "the operator either sets ZDOTDIR, XDG_CONFIG_HOME, CLAUDE_CONFIG_DIR, CODEX_HOME and APPDATA back to their defaults in ~/.zshenv or wherever they are exported, or adds `Edit` denies and `sandbox.filesystem.denyWrite` entries for the moved files to .claude/settings.json and read entries to the Codex profile; an agent session may not edit a startup file or the settings, and until then the generated rules cover only the default locations";
     /// An instruction chain over Codex's limit.
     DOCTOR_INSTRUCTIONS = Step::Edit("AGENTS.md"),
         "move project detail out of the project section of AGENTS.md into files it points at";
