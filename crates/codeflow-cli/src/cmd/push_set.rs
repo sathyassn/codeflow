@@ -1824,15 +1824,17 @@ fn existing_base(
 
 /// The exclusive base of `local_sha` against the `known` commits the
 /// destination holds: the boundary of what is new, or the pushed sha itself
-/// when nothing is. When several commits bound it, the newest of those on
-/// the pushed task's own integration line (`line`, its advertised tip) is
-/// the base: what the branch took from its line by a merge is the line's,
-/// already judged there, not the task's, so the range is the one its pull
-/// request into the line is judged on. Without such a line, [`narrowest`]
-/// picks among the boundaries, where `own` (the branch's own advertised
-/// sha) is not another ref. The base is always a commit the destination
-/// holds, so nothing new is left out. `None` means no boundary exists
-/// (no shared history); Git obtaining errors propagate to the push refusal.
+/// when nothing is. When `line` (the advertised tip of the pushed task's
+/// preferred integration line) is in `known` and shares history with
+/// `local_sha`, their merge-base is the base: what the branch took from its
+/// line is already judged there, not the task's, so the range is the one its
+/// pull request into the line is judged on, even when another advertised ref
+/// hides the line tip from `rev-list --boundary`. Without such a line,
+/// [`narrowest`] picks among the boundaries, where `own` (the branch's own
+/// advertised sha) is not another ref. The base is always a commit the
+/// destination holds, so nothing new is left out. `None` means no boundary
+/// exists (no shared history); Git obtaining errors propagate to the push
+/// refusal.
 fn bounded_by<'a>(
     root: &Path,
     local_sha: &str,
@@ -1856,29 +1858,6 @@ fn bounded_by<'a>(
         .collect();
     if let Some(line) = line {
         if !bounds.is_empty() && known.iter().any(|sha| sha.as_str() == line) {
-            if bounds.len() >= 2 {
-                let mut on_line = Vec::new();
-                for &bound in &bounds {
-                    if git(root, &["merge-base", "--is-ancestor", bound, line])?.is_some() {
-                        on_line.push(bound);
-                    }
-                }
-                if !on_line.is_empty() {
-                    let mut args = vec!["merge-base", "--independent"];
-                    args.extend(&on_line);
-                    if let Some(newest) = git(root, &args)? {
-                        if let [only] = newest
-                            .strip_suffix('\n')
-                            .unwrap_or(&newest)
-                            .split('\n')
-                            .collect::<Vec<_>>()
-                            .as_slice()
-                        {
-                            return Ok(Some((*only).to_string()));
-                        }
-                    }
-                }
-            }
             if let Some(line_base) = git(root, &["merge-base", local_sha, line])? {
                 let line_base = line_base.strip_suffix('\n').unwrap_or(&line_base);
                 if !line_base.is_empty() {
