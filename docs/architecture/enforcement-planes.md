@@ -144,7 +144,7 @@ default branch at one commit, and nothing else (ADR-0091).
   `refs/remotes/<remote>/HEAD` names (a tracking branch of that remote).
   Line or task records add nothing, and local commits cannot relax them.
 - An unset remote HEAD, or one not naming a tracking branch, refuses;
-  `main` or `master` is never guessed.
+  a missing line reads `main`.
 - An empty tracking namespace refuses unless the remote, when asked,
   advertises no refs: initialization, judged by `HEAD`. No remote is local
   only, judged the same way. A proven absent policy file selects shipped

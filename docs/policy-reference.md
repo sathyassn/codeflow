@@ -2796,7 +2796,9 @@ written by hand.
 
 When the policy authority cannot be resolved (for example `refs/remotes/origin/HEAD`
 is unset), the agent guards refuse every Bash call and every edit, because no
-policy can be read. One exception holds so an agent can still look at the
+policy can be read. A remote HEAD that names a missing `integration/` line is
+not this state while `refs/remotes/origin/main` names a commit: the guards
+read `main` and label the source as a fallback (TSK-1678). One exception holds so an agent can still look at the
 repository (TSK-1104): git-guard and exec-guard pass a line made only of the
 commands below. The refusal names the ref and the clearing step
 (`git remote set-head origin -a` or `git fetch`) and says read-only git stays
