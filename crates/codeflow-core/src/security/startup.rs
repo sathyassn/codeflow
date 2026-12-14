@@ -130,20 +130,40 @@ impl StartupEnv {
     /// read from `base`.
     #[must_use]
     pub fn with_home_at(home: &Path, base: &Path) -> Self {
-        let process = Self::from_process_at(base);
-        let other_homes = process
+        Self::from_process_at(base).with_home(home)
+    }
+
+    fn with_home(self, home: &Path) -> Self {
+        let other_homes = self
             .home
             .iter()
-            .chain(&process.other_homes)
-            .filter(|other| key(&lexical(other)) != key(&lexical(home)))
+            .chain(&self.other_homes)
+            .filter(|other| !same_home(other, home))
             .cloned()
             .collect();
         Self {
             home: Some(home.to_path_buf()),
             other_homes,
-            ..process
+            ..self
         }
     }
+}
+
+/// Whether two home directories name the same location on this host.
+/// Windows deduplicates homes case-insensitively without verbatim prefixes or
+/// drives; non-Windows hosts preserve case so `/home/Alice` and `/home/alice`
+/// stay distinct.
+#[cfg(windows)]
+fn same_home(a: &Path, b: &Path) -> bool {
+    key(&lexical(a)) == key(&lexical(b))
+}
+
+/// Whether two home directories name the same location on this host.
+/// Non-Windows hosts preserve case so `/home/Alice` and `/home/alice` stay
+/// distinct.
+#[cfg(not(windows))]
+fn same_home(a: &Path, b: &Path) -> bool {
+    lexical(a) == lexical(b)
 }
 
 /// Folder names of the standard Unix-like shell installs on Windows: Git
