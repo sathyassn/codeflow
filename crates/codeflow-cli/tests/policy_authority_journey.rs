@@ -109,6 +109,16 @@ impl Adopter {
         self.codeflow(&["hook", "git-guard"], &payload.to_string())
     }
 
+    /// The exec-guard as the harness wires it, with `--contract 3`.
+    fn exec_guard(&self, command: &str) -> Output {
+        let payload =
+            json!({"tool_name":"Bash","cwd":self.work(),"tool_input":{"command":command}});
+        self.codeflow(
+            &["hook", "exec-guard", "--contract", "3"],
+            &payload.to_string(),
+        )
+    }
+
     fn doctor(&self) -> String {
         said(&self.codeflow(&["doctor", "--check", "policy-source"], ""))
     }
@@ -269,6 +279,67 @@ fn the_bootstrap_states_refuse_or_are_labelled() {
     let text = a.doctor();
     println!("no remote:\n{text}");
     assert!(text.contains("local only: no remote"), "{text}");
+}
+
+/// TSK-1678: the remote `HEAD` names the task's declared integration line,
+/// and that line is then missing from the tracking refs (deleted after it
+/// landed). The guards read the policy at `origin/main` and say it is a
+/// fallback, instead of refusing every Bash command with exit 2. The
+/// catastrophic floor still refuses, and a missing branch that is not a
+/// line still refuses as before.
+#[test]
+fn a_missing_declared_line_at_the_remote_head_falls_back_to_main() {
+    let (a, main) = Adopter::with_line();
+    a.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/integration/line",
+    ]);
+    a.git(&["update-ref", "-d", "refs/remotes/origin/integration/line"]);
+
+    let plain = a.exec_guard("ls");
+    let text = said(&plain);
+    println!("exec-guard ls:\n{text}");
+    assert_eq!(plain.status.code(), Some(0), "{text}");
+
+    let floor = a.exec_guard("rm -rf /");
+    let text = said(&floor);
+    println!("exec-guard rm -rf /:\n{text}");
+    assert_eq!(floor.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("policy source: refs/remotes/origin/main (fallback: refs/remotes/origin/HEAD names refs/remotes/origin/integration/line, which is missing here"),
+        "{text}"
+    );
+
+    // The git-guard judges with main's policy: main allows this force push
+    // of the task branch, and the missing line's stricter level is not read.
+    let push = a.guard("git push --force-with-lease origin task/TSK-007-cert");
+    let text = said(&push);
+    println!("git-guard force push of the task branch:\n{text}");
+    assert_eq!(push.status.code(), Some(0), "{text}");
+
+    let text = a.doctor();
+    println!("doctor:\n{text}");
+    assert!(
+        text.contains("refs/remotes/origin/main (fallback: "),
+        "{text}"
+    );
+    assert!(text.contains(&main), "{text}");
+
+    // A missing branch that is not an integration line keeps the refusal.
+    a.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ]);
+    let refused = a.exec_guard("ls");
+    let text = said(&refused);
+    println!("exec-guard ls, remote HEAD names a missing trunk:\n{text}");
+    assert_eq!(refused.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("cannot read policy source refs/remotes/origin/trunk"),
+        "{text}"
+    );
 }
 
 /// Review round 02 F4: an inherited `GIT_NAMESPACE` would make a local

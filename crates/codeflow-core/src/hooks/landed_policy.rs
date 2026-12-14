@@ -133,19 +133,27 @@ fn load_raw(root: &Path, ask: bool) -> Result<LandedPolicy, String> {
             )),
         };
     }
-    let authority = default_branch(&repo, remote)?;
+    let (authority, fallback) = default_branch(&repo, remote)?;
     let oid = git2::Oid::from_str(&authority.sha).map_err(|e| e.to_string())?;
     // The remote names its default branch: the source is shown escaped.
     let shown = crate::git::display_text(&authority.reference);
     let (policy, project) = at_commit(&repo, oid, &shown)?;
-    let mut landed = finish(root, policy, project, shown)?;
+    let source = match &fallback {
+        Some(reason) => format!(
+            "{shown} (fallback: {reason}; run git fetch {remote}, and if {remote} no longer has that line the operator runs git remote set-head {remote} -a)"
+        ),
+        None => shown,
+    };
+    let mut landed = finish(root, policy, project, source)?;
     // The agent push floor includes the default branch (TSK-1479 AC-15).
     landed.policy.git.landed_default_branch = authority
         .reference
         .strip_prefix(&format!("refs/remotes/{remote}/"))
         .filter(|name| !name.is_empty())
         .map(str::to_string);
-    landed.tracking_doubt = ref_file_doubt(&repo, remote, &authority);
+    // A fallback is never the remote's stated default, so it is never taken
+    // as remote-tracked: `relaxed` and the transport admission stay off.
+    landed.tracking_doubt = fallback.or_else(|| ref_file_doubt(&repo, remote, &authority));
     landed.remote_tracked = landed.tracking_doubt.is_none();
     landed.authority = Some(authority);
     landed.commit = Some(oid);
@@ -188,8 +196,11 @@ fn advertises_refs(repo: &Repository, root: &Path, remote: &str) -> Result<bool,
 }
 
 /// `refs/remotes/<remote>/HEAD`, which must name a tracking branch of the
-/// remote, and the commit that branch names now.
-fn default_branch(repo: &Repository, remote: &str) -> Result<Authority, String> {
+/// remote, and the commit that branch names now. The second value is
+/// `Some` with its reason when the remote `HEAD` names an integration line
+/// that is missing here and [`fallback_branch`] read
+/// `refs/remotes/<remote>/main` in its place (TSK-1678).
+fn default_branch(repo: &Repository, remote: &str) -> Result<(Authority, Option<String>), String> {
     let head = format!("refs/remotes/{remote}/HEAD");
     let set_head = format!(
         "the operator runs git remote set-head {remote} -a (git fetch {remote} records it too, on git 2.48 or later); no other branch is taken as the default"
@@ -232,9 +243,19 @@ fn default_branch(repo: &Repository, remote: &str) -> Result<Authority, String> 
         )));
     }
     let shown = crate::git::display_text(&target);
-    let branch = repo.find_reference(&target).map_err(|error| {
-        format!("cannot read policy source {shown}: {error}; run git fetch {remote}")
-    })?;
+    let branch = match repo.find_reference(&target) {
+        Ok(branch) => branch,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => {
+            let missing =
+                format!("cannot read policy source {shown}: {error}; run git fetch {remote}");
+            return fallback_branch(repo, remote, &target, &head, missing);
+        }
+        Err(error) => {
+            return Err(format!(
+                "cannot read policy source {shown}: {error}; run git fetch {remote}"
+            ))
+        }
+    };
     let Some(oid) = branch.target() else {
         return Err(not_branch(&format!(
             "names {shown}, which is itself symbolic"
@@ -243,10 +264,67 @@ fn default_branch(repo: &Repository, remote: &str) -> Result<Authority, String> 
     let commit = repo.find_commit(oid).map_err(|error| {
         format!("cannot read policy source {shown} at {oid}: {error}; run git fetch {remote}")
     })?;
-    Ok(Authority {
-        reference: target,
-        sha: commit.id().to_string(),
-    })
+    Ok((
+        Authority {
+            reference: target,
+            sha: commit.id().to_string(),
+        },
+        None,
+    ))
+}
+
+/// The branch read when the remote `HEAD` names an integration line that is
+/// missing here, such as an epic line deleted after it landed (TSK-1678).
+const FALLBACK_BRANCH: &str = "main";
+
+/// `refs/remotes/<remote>/main` in place of `target`, the tracking branch
+/// the remote `HEAD` names, which is missing here. Only a missing
+/// `integration/` line falls back, and only to a `main` tracking ref that
+/// names a commit directly; every other case returns `missing`, the
+/// refusal the guards gave before. The caller labels the source and keeps
+/// the read out of the remote-tracked state, so `security.text_guard:
+/// relaxed` is not honoured while the fallback holds.
+fn fallback_branch(
+    repo: &Repository,
+    remote: &str,
+    target: &str,
+    head: &str,
+    missing: String,
+) -> Result<(Authority, Option<String>), String> {
+    let prefix = format!("refs/remotes/{remote}/");
+    let is_line = target
+        .strip_prefix(&prefix)
+        .is_some_and(|branch| branch.starts_with(super::policy::INTEGRATION_BRANCH_PREFIX));
+    if !is_line {
+        return Err(missing);
+    }
+    let fallback = format!("{prefix}{FALLBACK_BRANCH}");
+    let reference = match repo.find_reference(&fallback) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Err(missing),
+        Err(error) => {
+            return Err(format!(
+                "{missing}; the fallback {fallback} cannot be read either: {error}"
+            ))
+        }
+    };
+    let Some(oid) = reference.target() else {
+        return Err(format!("{missing}; the fallback {fallback} is symbolic"));
+    };
+    let commit = repo.find_commit(oid).map_err(|error| {
+        format!("{missing}; the fallback {fallback} at {oid} cannot be read: {error}")
+    })?;
+    let reason = format!(
+        "{head} names {}, which is missing here, so the policy is read from {fallback}",
+        crate::git::display_text(target)
+    );
+    Ok((
+        Authority {
+            reference: fallback,
+            sha: commit.id().to_string(),
+        },
+        Some(reason),
+    ))
 }
 
 /// Why the default branch's refs are not taken as the remote's state, or
@@ -829,6 +907,150 @@ mod tests {
                 "{printed:?}"
             );
         }
+    }
+
+    /// A repository whose remote `HEAD` names `target`, a tracking branch
+    /// that is missing, beside the tracking branches in `present`.
+    fn dangling_head(target: &str, present: &[&str]) -> (tempfile::TempDir, git2::Oid) {
+        let (dir, commit) = repository(b"");
+        let repo = Repository::open(dir.path()).unwrap();
+        for name in present {
+            repo.reference(&format!("refs/remotes/origin/{name}"), commit, true, "test")
+                .unwrap();
+        }
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            &format!("refs/remotes/origin/{target}"),
+            true,
+            "test",
+        )
+        .unwrap();
+        (dir, commit)
+    }
+
+    /// TSK-1678: a remote `HEAD` that names an integration line missing
+    /// here, such as an epic line deleted after it landed, reads the policy
+    /// at `origin/main` instead of refusing every command. The source says
+    /// it is a fallback, and the read is not remote-tracked, so `relaxed`
+    /// and the transport admission stay off.
+    #[test]
+    fn a_missing_integration_line_at_the_remote_head_falls_back_to_main() {
+        let (dir, commit) = dangling_head("integration/EPC-001-gone", &["main"]);
+        let landed = load(dir.path()).expect("the fallback is read");
+        assert_eq!(
+            landed.authority,
+            Some(Authority {
+                reference: "refs/remotes/origin/main".into(),
+                sha: commit.to_string()
+            })
+        );
+        assert_eq!(landed.commit, Some(commit));
+        assert!(
+            landed
+                .source
+                .starts_with("refs/remotes/origin/main (fallback: "),
+            "{}",
+            landed.source
+        );
+        assert!(
+            landed
+                .source
+                .contains("refs/remotes/origin/integration/EPC-001-gone, which is missing here"),
+            "{}",
+            landed.source
+        );
+        assert!(!landed.remote_tracked);
+        let doubt = landed.tracking_doubt.expect("the fallback is a doubt");
+        assert!(
+            doubt.contains("is read from refs/remotes/origin/main"),
+            "{doubt}"
+        );
+        assert_eq!(
+            landed.policy.git.landed_default_branch.as_deref(),
+            Some("main")
+        );
+    }
+
+    /// TSK-1678: only a missing integration line falls back. A missing
+    /// branch of any other name, or a missing `main`, still refuses with
+    /// the fetch route, as ADR-0091 states.
+    #[test]
+    fn a_missing_branch_that_is_not_a_line_or_without_main_still_refuses() {
+        for (target, present) in [
+            ("trunk", &["main"][..]),
+            ("feat/x", &["main"][..]),
+            ("main", &["integration/EPC-001-a"][..]),
+            ("integration/EPC-001-gone", &["trunk"][..]),
+        ] {
+            let (dir, _) = dangling_head(target, present);
+            let error = load(dir.path()).err().expect("the read is refused");
+            assert!(
+                error.contains(&format!(
+                    "cannot read policy source refs/remotes/origin/{target}"
+                )),
+                "{target}: {error}"
+            );
+            assert!(error.contains("run git fetch origin"), "{target}: {error}");
+        }
+    }
+
+    /// TSK-1678: a `main` tracking ref that is itself symbolic is not a
+    /// fallback; the read refuses and says why.
+    #[test]
+    fn a_symbolic_main_is_not_a_fallback() {
+        let (dir, _) = dangling_head("integration/EPC-001-gone", &["trunk"]);
+        let repo = Repository::open(dir.path()).unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/main",
+            "refs/remotes/origin/trunk",
+            true,
+            "test",
+        )
+        .unwrap();
+        let error = load(dir.path()).err().expect("the read is refused");
+        assert!(
+            error.contains("the fallback refs/remotes/origin/main is symbolic"),
+            "{error}"
+        );
+    }
+
+    /// TSK-1678: a policy at `main` that sets `security.text_guard:
+    /// relaxed` is read through the fallback but not honoured, because the
+    /// fallback is not the remote's stated default branch.
+    #[test]
+    fn a_fallback_never_honours_a_relaxed_text_guard() {
+        let (dir, _) = repository(b"");
+        let repo = Repository::open(dir.path()).unwrap();
+        let policy = "{\"schema_version\": 1, \"security\": {\"text_guard\": \"relaxed\"}}\n";
+        let blob = repo.blob(policy.as_bytes()).unwrap();
+        let mut inner = repo.treebuilder(None).unwrap();
+        inner.insert("policy.json", blob, 0o100_644).unwrap();
+        let inner = inner.write().unwrap();
+        let mut outer = repo.treebuilder(None).unwrap();
+        outer.insert(".codeflow", inner, 0o040_000).unwrap();
+        let tree = repo.find_tree(outer.write().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+        let commit = repo
+            .commit(None, &sig, &sig, "chore: relaxed policy", &tree, &[])
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", commit, true, "test")
+            .unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/integration/EPC-001-gone",
+            true,
+            "test",
+        )
+        .unwrap();
+        let landed = load(dir.path()).expect("the fallback is read");
+        assert_eq!(
+            landed.policy.security.text_guard,
+            super::super::policy::TextGuard::Relaxed
+        );
+        let reason = super::super::sandbox_state::policy_reason(&landed, "the project policy")
+            .expect("relaxed is not honoured");
+        assert!(reason.contains("so it is not honoured"), "{reason}");
+        assert!(reason.contains("missing here"), "{reason}");
     }
 
     /// A remote URL git could read as an option is never passed to it.
