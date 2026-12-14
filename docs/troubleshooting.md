@@ -319,11 +319,9 @@ index, to `.gitleaks.toml` under its `[extend]` section. The hook reads the
 working tree's copy at once. The managed CI scan reads the copy on the
 target branch, so land the allowlist change before the change it exempts.
 
-The built-in patterns need no allowlist for the matching cases. A quoted
-value under a credential-named field is not a finding when it is a
-message-catalog key, such as `landing.ask.a.password` under `password`, or
-sentence-case UI copy of plain words, such as `Accessible routes` under
-`access_token`
+The built-in patterns need no allowlist for dotted message-catalog keys: a
+quoted value under a credential-named field is not a finding when it is a
+message-catalog key such as `landing.ask.a.password` under `password`
 ([policy reference](policy-reference.md#the-built-in-secret-patterns)).
 
 ## A cancelled standalone task has no planning anchor

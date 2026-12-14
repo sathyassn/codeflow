@@ -2024,12 +2024,12 @@ mod tests {
         assert!(report.violations[0].message.contains("AWS access key id"));
     }
 
-    /// DPM item 1511: an i18n message key and UI copy under credential-named
-    /// fields pass the staged scan, and a live value beside them is still
-    /// refused. The lines are built at run time, so this source holds no
-    /// literal assignment for an older built-in scan to refuse.
+    /// DPM item 1511: an i18n message key under a credential-named field passes
+    /// the staged scan, while a live value or sentence-case passphrase beside
+    /// it is still refused. The lines are built at run time, so this source
+    /// holds no literal assignment for an older built-in scan to refuse.
     #[test]
-    fn test_pre_commit_passes_message_keys_and_ui_copy() {
+    fn test_pre_commit_passes_message_keys() {
         let field = |key: &str, value: &str| format!("  {key}: '{value}',\n");
         let dir = tempfile::tempdir().unwrap();
         init_repo(dir.path(), "feat/x");
@@ -2040,14 +2040,6 @@ mod tests {
                 "export const labels = {{\n{}{}}};\n",
                 field("password", "landing.ask.a.password"),
                 field("auth_token", "account.security.token_hint"),
-            ),
-        );
-        stage(
-            dir.path(),
-            "src/routes/copy.ts",
-            &format!(
-                "export const copy = {{\n{}}};\n",
-                field("access_token", "Accessible routes")
             ),
         );
         let report = pre_commit(dir.path(), &scan_policy(), false, false).unwrap();
@@ -2080,6 +2072,27 @@ mod tests {
         assert_eq!(
             findings[0].message,
             "possible secret (credential assignment) staged at src/i18n/form.ts:3"
+        );
+
+        let passphrase = format!("{} horse battery staple", "Correct");
+        stage(
+            dir.path(),
+            "src/i18n/form.ts",
+            &format!(
+                "export const labels = {{\n{}}};\n",
+                field("password", &passphrase),
+            ),
+        );
+        let report = pre_commit(dir.path(), &scan_policy(), false, false).unwrap();
+        let findings: Vec<_> = report
+            .violations
+            .iter()
+            .filter(|v| v.rule == "git.secret_scan")
+            .collect();
+        assert_eq!(findings.len(), 1, "{:?}", report.violations);
+        assert_eq!(
+            findings[0].message,
+            "possible secret (credential assignment) staged at src/i18n/form.ts:2"
         );
     }
 

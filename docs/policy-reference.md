@@ -1205,16 +1205,10 @@ is one of these:
 - **A message-catalog key**: a lowercase first segment and two or more
   further dot-separated segments that each start with a letter, such as the
   i18n key `landing.ask.a.password` a `password` field shows its label from.
-- **UI copy**: two or more plain words, the first capitalised, such as
-  `Accessible routes` or `Enter your password.` A word may hold hyphens and
-  end in one punctuation mark; a digit or another symbol makes the value a
-  finding again.
 
 One live value on the same line is still a finding, and a token shape is a
-finding whatever the line holds. A passphrase written as sentence-case plain
-words is the gap these filters leave; the gitleaks rules, which do not read
-values with spaces, leave it too. For gitleaks' own false positives on such
-lines, see [narrow gitleaks
+finding whatever the line holds. For gitleaks' own false positives on
+ordinary UI copy or non-secret fields, see [narrow gitleaks
 allowlists](troubleshooting.md#narrow-gitleaks-allowlists).
 
 ## The commit-time gitleaks engine
