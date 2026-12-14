@@ -14533,6 +14533,9 @@ fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
 
 /// The files an in-place `sed` may write, in either grammar. The script
 /// operand, the backup suffix and the option values are never files.
+/// Only the tests read the deduplicated list; the guard walks
+/// `sed_file_operand_indices` directly.
+#[cfg(test)]
 fn sed_file_operands(args: &[String]) -> Vec<&str> {
     let mut files = Vec::new();
     for at in sed_file_operand_indices(args) {
@@ -14929,6 +14932,58 @@ impl<'a> ParsedOptions<'a> {
     fn has_long(&self, name: &str) -> bool {
         self.long.iter().any(|(written, _)| *written == name)
     }
+
+    /// Take every argument from `from` on as an operand.
+    fn take_rest_as_operands<S: AsRef<str>>(&mut self, args: &'a [S], from: usize) {
+        self.operands.extend(args[from..].iter().map(AsRef::as_ref));
+        self.operand_indices.extend(from..args.len());
+    }
+
+    /// Read one short-option cluster such as `-xvf`, whose body after the
+    /// `-` is `cluster`; `index` is the next unread argument. A letter that
+    /// takes a value ends the cluster, taking the rest of it or, when that
+    /// is empty, the next argument. Returns the next unread argument.
+    fn read_short_cluster<S: AsRef<str>>(
+        &mut self,
+        token: &'a str,
+        cluster: &'a str,
+        args: &'a [S],
+        mut index: usize,
+        spec: &OptionSpec,
+    ) -> usize {
+        for (offset, letter) in cluster.char_indices() {
+            if !spec.short.iter().any(|(known, _)| *known == letter) {
+                self.unread.push(token);
+            }
+            self.short.push(letter);
+            self.sequence.push(Seen::Short(letter));
+            let rest = &cluster[offset + letter.len_utf8()..];
+            match spec.short_arity(letter) {
+                Arity::Flag => {}
+                Arity::AttachedValue => {
+                    if !rest.is_empty() {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+                Arity::Value => {
+                    if rest.is_empty() {
+                        if let Some(value) = args.get(index) {
+                            self.values.push((Seen::Short(letter), value.as_ref()));
+                        } else {
+                            self.unread.push(token);
+                            self.missing.push(token);
+                        }
+                        index += 1;
+                    } else {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+            }
+        }
+        index
+    }
 }
 
 /// Walk the arguments once, in order, the way the command's own parser does.
@@ -14966,10 +15021,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             if body.is_empty() {
                 parsed.ended = true;
                 parsed.separated = Some(parsed.operands.len());
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             let (name, attached) = match body.split_once('=') {
@@ -14980,10 +15032,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             let canonical = spec.resolve_long(written);
             if canonical == Some(END_OF_OPTIONS) {
                 parsed.ended = true;
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             if canonical.is_none() {
@@ -15009,45 +15058,12 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             parsed.operands.push(token);
             parsed.operand_indices.push(index - 1);
             if stop_at_operand {
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             continue;
         };
-        for (offset, letter) in cluster.char_indices() {
-            if !spec.short.iter().any(|(known, _)| *known == letter) {
-                parsed.unread.push(token);
-            }
-            parsed.short.push(letter);
-            parsed.sequence.push(Seen::Short(letter));
-            let rest = &cluster[offset + letter.len_utf8()..];
-            match spec.short_arity(letter) {
-                Arity::Flag => {}
-                Arity::AttachedValue => {
-                    if !rest.is_empty() {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-                Arity::Value => {
-                    if rest.is_empty() {
-                        if let Some(value) = args.get(index) {
-                            parsed.values.push((Seen::Short(letter), value.as_ref()));
-                        } else {
-                            parsed.unread.push(token);
-                            parsed.missing.push(token);
-                        }
-                        index += 1;
-                    } else {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-            }
-        }
+        index = parsed.read_short_cluster(token, cluster, args, index, spec);
     }
     parsed
 }

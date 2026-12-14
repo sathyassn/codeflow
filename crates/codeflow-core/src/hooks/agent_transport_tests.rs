@@ -1595,7 +1595,8 @@ fn ordinary_launcher_commands_stay_allowed() {
         }
     }
     // exec-guard's deletion reader does not model `xargs -n`, so it fails
-    // closed there; the launcher grammar adds no refusal of its own.
+    // closed there when the built command may delete (TSK-1704); the
+    // launcher grammar adds no refusal of its own.
     for row in crate::security::guard_forms::XARGS_COUNT_DELETION_UNPROVEN {
         let git = git_guard_verdict(&f.root, row);
         if blocked(&git) {
