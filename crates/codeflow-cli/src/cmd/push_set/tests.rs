@@ -1335,35 +1335,84 @@ fn push_set_main_based_epic_task_ignores_stale_integration_line_behind_main() {
 }
 
 #[test]
-fn push_set_main_based_epic_task_ignores_diverged_stale_integration_line() {
+fn push_set_active_diverged_epic_line_keeps_declared_target() {
     let h = History::new();
     let fork = h.git(&["rev-parse", "main"]);
-    // Simulate a squash-merged or abandoned epic line that diverged from an older main.
+    // An active diverged epic line has its own commits not yet in main.
     h.git(&["checkout", "-q", "-b", "integration/EPC-001-line", &fork]);
-    let stale_diverged = h.commit("stale.txt", "stale", "feat: stale epic commit");
-    h.advertise(&stale_diverged, "integration/EPC-001-line");
-    // Advance main past the fork point.
+    let diverged_tip = h.commit("epic.txt", "epic", "feat: active epic commit");
+    h.advertise(&diverged_tip, "integration/EPC-001-line");
+    // Advance main past the fork point without merging the epic line.
     h.git(&["checkout", "-q", "main"]);
     h.commit("main-1.txt", "1", "feat: landed on main 1");
     let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
     h.advertise(&main_tip, "main");
-    // Branch a task from current main.
+    // Branch a task from current main whose record names the active diverged epic line.
     h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &main_tip]);
     h.task("integration/EPC-001-line");
-    let head = h.commit("work.txt", "work", "feat: task work on main");
+    let head = h.commit("work.txt", "work", "feat: task work");
 
     let range = h.range("task/TSK-001-change", &head, NEW);
     assert_eq!(
-        range.base, main_tip,
-        "must select main rather than old fork {fork}"
+        range.base, fork,
+        "active diverged epic line with unmerged commits must keep its declared target"
     );
     assert!(
         range
             .notices
             .iter()
-            .any(|text| text.contains("uses advertised target 'main'")),
+            .any(|text| text.contains("uses advertised target 'integration/EPC-001-line'")),
         "{:?}",
         range.notices
+    );
+
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let judged = Judged::Target {
+        target: "main".into(),
+        tip: main_tip,
+        policy: Box::default(),
+        defaults: false,
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let mut report = StageReport::default();
+    let target = ci_target(
+        h.local.path(),
+        &pushed,
+        "task/TSK-001-change",
+        &judged,
+        &destination,
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(
+        target.as_deref(),
+        Some("integration/EPC-001-line"),
+        "{:?}",
+        report.status
     );
 }
 
@@ -1572,4 +1621,65 @@ fn push_set_run_ci_ranges_passes_main_base_and_into_when_epic_line_is_stale() {
         "{args:?}"
     );
     assert!(args.iter().any(|arg| arg == "--into=main"), "{args:?}");
+}
+
+#[test]
+fn push_set_bounded_by_prefers_default_tip_over_advertised_predecessor() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-001-line");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    // Advertise a predecessor branch descended from main.
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "task/TSK-003-predecessor",
+        &main_tip,
+    ]);
+    let pred_tip = h.commit("pred.txt", "pred", "feat: predecessor work");
+    h.advertise(&pred_tip, "task/TSK-003-predecessor");
+    // Stack the task on top of the advertised predecessor.
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &pred_tip]);
+    h.task("integration/EPC-001-line");
+    let head = h.commit("succ.txt", "succ", "feat: successor work");
+
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head.clone(),
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+
+    // own_line_tip preserves the destination default tip when superseding a stale line.
+    let line = own_line_tip(h.local.path(), &pushed, &destination).unwrap();
+    assert_eq!(line.as_deref(), Some(main_tip.as_str()));
+
+    // bounded_by selects main_tip even when pred_tip (descended from main) hides main_tip
+    // from rev-list --boundary.
+    let known = [stale_line, main_tip.clone(), pred_tip];
+    let selected = bounded_by(h.local.path(), &head, known.iter(), None, line.as_deref()).unwrap();
+    assert_eq!(selected.as_deref(), Some(main_tip.as_str()));
 }

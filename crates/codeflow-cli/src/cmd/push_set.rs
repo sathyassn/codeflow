@@ -1523,19 +1523,25 @@ fn declared_bounds(root: &Path, destination: &Destination<'_>, target: &str) -> 
         .is_some_and(|(_, tip)| tips.branches.get(target) == Some(&tip.to_string())))
 }
 
-/// Whether the destination's default branch is strictly closer to `local_sha`
-/// than the declared target `target` is: `target_base` (`merge-base(local_sha,
-/// target_tip)`) is a strict ancestor of `merge-base(local_sha, default_tip)`.
+/// Whether the destination's default branch supersedes the declared target
+/// `target` for `local_sha`: the declared target's advertised tip `target_tip`
+/// is an ancestor of `default_tip` (every commit on the declared integration
+/// line is already reachable from the destination default branch) and
+/// `target_base` (`merge-base(local_sha, target_tip)`) is a strict ancestor of
+/// `merge-base(local_sha, default_tip)`.
 ///
 /// This occurs when a task branch (or stacked chain) is based on the
 /// destination's default branch while the epic's advertised integration line
-/// is stale (behind the default branch or diverged from an older commit).
-/// Falling back to the destination's default branch excludes only commits
-/// already on that default branch and keeps every commit the push adds to it.
+/// is strictly behind or already merged into the default branch. Active
+/// diverged integration lines with commits not yet in the default branch are
+/// never superseded. Falling back to the destination's default branch excludes
+/// only commits already on that default branch and keeps every commit the push
+/// adds to it.
 fn default_supersedes_base(
     root: &Path,
     local_sha: &str,
     target: &str,
+    target_tip: &str,
     target_base: &str,
     destination: &Destination<'_>,
 ) -> Result<Option<(String, String)>, String> {
@@ -1554,6 +1560,14 @@ fn default_supersedes_base(
         Advertised::Failed(_) => false,
     };
     if !default_available && !is_commit(root, &default_tip)? {
+        return Ok(None);
+    }
+    if git(
+        root,
+        &["merge-base", "--is-ancestor", target_tip, &default_tip],
+    )?
+    .is_none()
+    {
         return Ok(None);
     }
     let Some(default_base) = git(root, &["merge-base", local_sha, &default_tip])? else {
@@ -1595,7 +1609,14 @@ fn default_supersedes_target(
         return Ok(None);
     };
     let target_base = target_base.strip_suffix('\n').unwrap_or(&target_base);
-    default_supersedes_base(root, local_sha, target, target_base, destination)
+    default_supersedes_base(
+        root,
+        local_sha,
+        target,
+        target_tip,
+        target_base,
+        destination,
+    )
 }
 
 fn declared_target_base(
@@ -1654,7 +1675,7 @@ fn declared_target_base(
     };
     let base = base.strip_suffix('\n').unwrap_or(&base);
     if let Some((default_name, default_base)) =
-        default_supersedes_base(root, &r.local_sha, target, base, destination)?
+        default_supersedes_base(root, &r.local_sha, target, tip, base, destination)?
     {
         notices.push(format!(
             "declared target '{}' is behind destination default '{}' for '{shown_branch}'; using '{}'",
@@ -1833,25 +1854,35 @@ fn bounded_by<'a>(
         .split_terminator('\n')
         .filter_map(|l| l.strip_prefix('-'))
         .collect();
-    if let (Some(line), [_, _, ..]) = (line, bounds.as_slice()) {
-        let mut on_line = Vec::new();
-        for &bound in &bounds {
-            if git(root, &["merge-base", "--is-ancestor", bound, line])?.is_some() {
-                on_line.push(bound);
+    if let Some(line) = line {
+        if !bounds.is_empty() && known.iter().any(|sha| sha.as_str() == line) {
+            if bounds.len() >= 2 {
+                let mut on_line = Vec::new();
+                for &bound in &bounds {
+                    if git(root, &["merge-base", "--is-ancestor", bound, line])?.is_some() {
+                        on_line.push(bound);
+                    }
+                }
+                if !on_line.is_empty() {
+                    let mut args = vec!["merge-base", "--independent"];
+                    args.extend(&on_line);
+                    if let Some(newest) = git(root, &args)? {
+                        if let [only] = newest
+                            .strip_suffix('\n')
+                            .unwrap_or(&newest)
+                            .split('\n')
+                            .collect::<Vec<_>>()
+                            .as_slice()
+                        {
+                            return Ok(Some((*only).to_string()));
+                        }
+                    }
+                }
             }
-        }
-        if !on_line.is_empty() {
-            let mut args = vec!["merge-base", "--independent"];
-            args.extend(&on_line);
-            if let Some(newest) = git(root, &args)? {
-                if let [only] = newest
-                    .strip_suffix('\n')
-                    .unwrap_or(&newest)
-                    .split('\n')
-                    .collect::<Vec<_>>()
-                    .as_slice()
-                {
-                    return Ok(Some((*only).to_string()));
+            if let Some(line_base) = git(root, &["merge-base", local_sha, line])? {
+                let line_base = line_base.strip_suffix('\n').unwrap_or(&line_base);
+                if !line_base.is_empty() {
+                    return Ok(Some(line_base.to_string()));
                 }
             }
         }
@@ -1911,7 +1942,8 @@ fn narrowest<'b>(
 
 /// The advertised tip of the integration line the pushed branch's task
 /// declares, when the branch carries a task and the destination has that
-/// line.
+/// line (or the destination default's advertised tip when the default branch
+/// supersedes a stale declared line).
 fn own_line_tip(
     root: &Path,
     r: &PushRef,
@@ -1927,14 +1959,14 @@ fn own_line_tip(
     let Some(target) = declared_work_target(root, &id).map_err(|error| error.to_string())? else {
         return Ok(None);
     };
-    if default_supersedes_target(root, &r.local_sha, &target, destination)?.is_some() {
-        return Ok(None);
-    }
     let asked = destination
         .answer(root)
         .map_err(str::to_string)?
         .as_ref()
         .map_err(Clone::clone)?;
+    if default_supersedes_target(root, &r.local_sha, &target, destination)?.is_some() {
+        return Ok(asked.default.as_ref().map(|(_, tip)| tip.to_string()));
+    }
     Ok(asked
         .heads
         .iter()
