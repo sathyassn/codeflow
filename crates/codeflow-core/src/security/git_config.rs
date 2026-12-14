@@ -602,6 +602,33 @@ mod tests {
         (dir, environment)
     }
 
+    /// The include whose condition is `condition`, `None` for a plain
+    /// `include.path`.
+    fn include_with<'c>(config: &'c EffectiveConfig, condition: Option<&str>) -> &'c Include {
+        config
+            .includes
+            .iter()
+            .find(|inc| inc.condition.as_deref() == condition)
+            .unwrap()
+    }
+
+    /// The repository's absolute Git directory as Git reports it, escaped
+    /// for a quoted `includeIf "gitdir:..."` subsection name.
+    #[cfg(unix)]
+    fn quoted_git_dir(dir: &Path) -> String {
+        let output = crate::git::judging_command()
+            .current_dir(dir)
+            .args(["rev-parse", "--absolute-git-dir"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+    }
+
     #[test]
     fn lookup_matches_git_key_case_rules() {
         let (dir, env) = fixture();
@@ -970,21 +997,13 @@ mod tests {
         let config = read(dir.path(), &[], &env).unwrap();
         assert_eq!(config.get("alias.st").unwrap(), Some("status"));
         assert_eq!(config.includes.len(), 2);
-        let unconditional = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.is_none())
-            .unwrap();
+        let unconditional = include_with(&config, None);
         assert!(unconditional.missing);
         assert_eq!(
             unconditional.logical,
             prefix.join("tsk1696-nonexistent-include")
         );
-        let conditional = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.as_deref() == Some("gitdir:/nowhere/work/"))
-            .unwrap();
+        let conditional = include_with(&config, Some("gitdir:/nowhere/work/"));
         assert!(conditional.missing);
         assert_eq!(conditional.logical, prefix.join("tsk1696-inactive-include"));
 
@@ -1033,17 +1052,7 @@ mod tests {
             let up = "../".repeat(depth);
             let rel_included = included.strip_prefix("/").unwrap().to_str().unwrap();
             let rel_cond = cond_included.strip_prefix("/").unwrap().to_str().unwrap();
-            let output = crate::git::judging_command()
-                .current_dir(dir.path())
-                .args(["rev-parse", "--absolute-git-dir"])
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            let git_dir = String::from_utf8(output.stdout).unwrap();
-            let git_dir = git_dir
-                .trim_end()
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"");
+            let git_dir = quoted_git_dir(dir.path());
             std::fs::write(
                 &global,
                 format!(
@@ -1056,18 +1065,10 @@ mod tests {
             assert_eq!(config.get("alias.fromprefix").unwrap(), Some("log"));
             assert!(config.boolean("push.followtags").unwrap());
             assert_eq!(config.includes.len(), 2);
-            let uncond = config
-                .includes
-                .iter()
-                .find(|inc| inc.condition.is_none())
-                .unwrap();
+            let uncond = include_with(&config, None);
             assert!(!uncond.missing);
             assert_eq!(uncond.path, included.canonicalize().unwrap());
-            let cond = config
-                .includes
-                .iter()
-                .find(|inc| inc.condition.is_some())
-                .unwrap();
+            let cond = include_with(&config, Some(&format!("gitdir:{git_dir}")));
             assert!(!cond.missing);
             assert_eq!(cond.path, cond_included.canonicalize().unwrap());
         }
@@ -1139,18 +1140,7 @@ mod tests {
         let cond_abs_target = dir.path().join("cond-abs-target.config");
         std::fs::write(&abs_target, "[alias]\n absprefix = status\n").unwrap();
         std::fs::write(&cond_abs_target, "[push]\n followTags = true\n").unwrap();
-
-        let output = crate::git::judging_command()
-            .current_dir(dir.path())
-            .args(["rev-parse", "--absolute-git-dir"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        let git_dir = String::from_utf8(output.stdout).unwrap();
-        let git_dir = git_dir
-            .trim_end()
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"");
+        let git_dir = quoted_git_dir(dir.path());
 
         // Git's `system_path(rest)` returns `rest` directly when it is absolute,
         // so `%(prefix)//abs/path` loads `/abs/path` in both [include] and
@@ -1172,27 +1162,15 @@ mod tests {
         assert_eq!(config.get("alias.absprefix").unwrap(), Some("status"));
         assert!(config.boolean("push.followtags").unwrap());
         assert_eq!(config.includes.len(), 3);
-        let uncond = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.is_none())
-            .unwrap();
+        let uncond = include_with(&config, None);
         assert!(!uncond.missing);
         assert_eq!(uncond.logical, abs_target);
         assert_eq!(uncond.path, abs_target.canonicalize().unwrap());
-        let active_cond = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.as_deref() == Some(format!("gitdir:{git_dir}").as_str()))
-            .unwrap();
+        let active_cond = include_with(&config, Some(&format!("gitdir:{git_dir}")));
         assert!(!active_cond.missing);
         assert_eq!(active_cond.logical, cond_abs_target);
         assert_eq!(active_cond.path, cond_abs_target.canonicalize().unwrap());
-        let inactive_cond = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.as_deref() == Some("gitdir:/nowhere/work/"))
-            .unwrap();
+        let inactive_cond = include_with(&config, Some("gitdir:/nowhere/work/"));
         assert!(inactive_cond.missing);
         assert_eq!(inactive_cond.logical, inactive_abs);
 
@@ -1218,11 +1196,7 @@ mod tests {
         assert_eq!(config.get("alias.fromhome").unwrap(), Some("log"));
         assert_eq!(config.get("alias.absprefix").unwrap(), None);
         assert_eq!(config.includes.len(), 2);
-        let uncond_tilde = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.is_none())
-            .unwrap();
+        let uncond_tilde = include_with(&config, None);
         assert!(!uncond_tilde.missing);
         assert!(
             uncond_tilde.logical.starts_with(&fake_home),
@@ -1231,11 +1205,7 @@ mod tests {
         );
         assert_ne!(uncond_tilde.logical, abs_target);
         assert_eq!(uncond_tilde.path, under_home.canonicalize().unwrap());
-        let cond_tilde = config
-            .includes
-            .iter()
-            .find(|inc| inc.condition.as_deref() == Some("gitdir:/nowhere/work/"))
-            .unwrap();
+        let cond_tilde = include_with(&config, Some("gitdir:/nowhere/work/"));
         assert!(cond_tilde.missing);
         assert!(
             cond_tilde.logical.starts_with(&fake_home),
