@@ -687,8 +687,32 @@ fn powershell_value_is_unsafe(marker: &str, value: &str, marked_value: &str) -> 
     expands_marked(marked_value)
 }
 
+/// The characters the tokenizer of `PowerShell` skips between tokens: its
+/// whitespace (tab, vertical tab, form feed, space, NBSP, NEL and every
+/// Unicode space, line or paragraph separator) and its newlines (CR, LF).
+fn powershell_blank(c: char) -> bool {
+    let spaces = '\u{2000}'..='\u{200a}';
+    spaces.contains(&c)
+        || matches!(
+            c,
+            '\t' | '\n'
+                | '\u{b}'
+                | '\u{c}'
+                | '\r'
+                | ' '
+                | '\u{85}'
+                | '\u{a0}'
+                | '\u{1680}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+        )
+}
+
 fn powershell_set_environment_variable(segment: &str) -> bool {
-    let trimmed = segment.trim_start();
+    let trimmed = segment.trim_start_matches(powershell_blank);
     if !trimmed.starts_with('[') {
         return false;
     }
@@ -697,12 +721,12 @@ fn powershell_set_environment_variable(segment: &str) -> bool {
     let Some(pos) = lower.find(needle) else {
         return false;
     };
-    let after = trimmed[pos + needle.len()..].trim_start();
+    let after = trimmed[pos + needle.len()..].trim_start_matches(powershell_blank);
     let Some(inside) = after.strip_prefix('(') else {
         return true;
     };
     let args = split_powershell_call_args(inside);
-    let Some(first) = args.first().map(|s| s.trim()) else {
+    let Some(first) = args.first().map(|s| s.trim_matches(powershell_blank)) else {
         return true;
     };
     let targets_marker = match unquote_powershell_literal(first) {
@@ -714,7 +738,7 @@ fn powershell_set_environment_variable(segment: &str) -> bool {
     if !targets_marker {
         return false;
     }
-    let Some(second) = args.get(1).map(|s| s.trim()) else {
+    let Some(second) = args.get(1).map(|s| s.trim_matches(powershell_blank)) else {
         return true;
     };
     unquote_powershell_literal(second).is_none_or(str::is_empty)
@@ -821,5 +845,40 @@ mod tests {
             "Bash"
         )
         .is_some());
+    }
+
+    #[test]
+    fn powershell_blanks_are_the_tokenizer_separators() {
+        for c in [
+            '\t', '\n', '\u{b}', '\u{c}', '\r', ' ', '\u{85}', '\u{a0}', '\u{1680}', '\u{2000}',
+            '\u{200a}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}',
+        ] {
+            assert!(powershell_blank(c), "{c:?} separates PowerShell tokens");
+        }
+        // Format characters and ordinary name characters are not separators.
+        for c in ['\u{200b}', '\u{feff}', '\u{0}', '_', 'a', '`', '\''] {
+            assert!(!powershell_blank(c), "{c:?} is not a PowerShell separator");
+        }
+    }
+
+    #[test]
+    fn powershell_set_environment_variable_skips_powershell_separators() {
+        for blank in ["\u{a0}", "\u{3000}", "\t", "\r\n"] {
+            let call = format!(
+                "{blank}[Environment]::SetEnvironmentVariable{blank}({blank}'CLAUDECODE'{blank},{blank}$null{blank})"
+            );
+            assert!(
+                powershell_set_environment_variable(&call),
+                "{blank:?} around the call still reads as a marker removal"
+            );
+        }
+        assert!(!powershell_set_environment_variable(
+            "\u{a0}[Environment]::SetEnvironmentVariable(\u{a0}'CLAUDECODE',\u{a0}'1')"
+        ));
+        // A character that is not a separator leaves the value unread, which
+        // counts as a removal.
+        assert!(powershell_set_environment_variable(
+            "[Environment]::SetEnvironmentVariable('CLAUDECODE', \u{200b}'1')"
+        ));
     }
 }

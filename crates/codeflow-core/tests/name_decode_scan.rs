@@ -2831,6 +2831,36 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "ascii-marker",
     ),
+    // Leading `/` and `\` after the `Env:` drive are PowerShell provider path separators, which the provider ignores before an item name; whitespace and quotes stay in the name.
+    (
+        "crates/codeflow-core/src/hooks/git_guard/agent_marker_mutation.rs",
+        "powershell_env_target",
+        "trim_start_matches",
+        1,
+        "grammar:powershell-provider-path",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/agent_marker_mutation.rs",
+        "powershell_env_var_marker",
+        "trim_start_matches",
+        1,
+        "grammar:powershell-provider-path",
+    ),
+    // powershell_blank is PowerShell's tokenizer separator set, spelled out (its whitespace and CR/LF), so a call PowerShell runs after any separator is still read; an argument left unread refuses.
+    (
+        "crates/codeflow-core/src/hooks/git_guard/agent_marker_mutation.rs",
+        "powershell_set_environment_variable",
+        "trim_start_matches",
+        2,
+        "grammar:powershell",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/agent_marker_mutation.rs",
+        "powershell_set_environment_variable",
+        "trim_matches",
+        2,
+        "grammar:powershell",
+    ),
     // Space, tab and newline are idempotent shell separators between command segments; no quote or path framing is removed.
     (
         "crates/codeflow-core/src/hooks/git_guard.rs",
