@@ -1237,21 +1237,25 @@ fn evaluate_report_with_runners(
         match runners::read(command, cwd) {
             Ok(bodies) => {
                 for body in bodies {
-                    let Some(directory) = body.directory.to_str() else {
-                        violations.push(Violation::always_blocking(
-                            "git.policy_authority",
-                            "cannot represent the Git runner directory without losing path bytes"
-                                .to_string(),
-                            "use a checkout path the command reader can represent exactly",
-                        ));
-                        continue;
+                    let judged = if body.directory == cwd {
+                        evaluate_report_with_runners(&body.command, ctx, cwd, false)
+                    } else {
+                        let Some(directory) = body.directory.to_str() else {
+                            violations.push(Violation::always_blocking(
+                                "git.policy_authority",
+                                "cannot represent the Git runner directory without losing path bytes"
+                                    .to_string(),
+                                "use a checkout path the command reader can represent exactly",
+                            ));
+                            continue;
+                        };
+                        let nested = format!(
+                            "cd {} && {}",
+                            requote(&literal_word(directory)),
+                            body.command
+                        );
+                        evaluate_report_with_runners(&nested, ctx, cwd, false)
                     };
-                    let nested = format!(
-                        "cd {} && {}",
-                        quote_words(&[directory.to_string()]),
-                        body.command
-                    );
-                    let judged = evaluate_report_with_runners(&nested, ctx, cwd, false);
                     violations.extend(judged.violations);
                     notes.extend(judged.notes);
                 }
@@ -7546,7 +7550,7 @@ fn expand_segments(
         let carried = if !git_bodies && carries_git {
             Vec::new()
         } else {
-            carried_commands(&toks)
+            carried_commands_marked(&toks, Some(&marks))
         };
         let mut bodies: Vec<String> = carried.iter().map(|body| literals.fill(body)).collect();
         bodies.extend(crate::security::composed::paths::literal_input_script(&seg));
@@ -8152,15 +8156,23 @@ pub(crate) fn reads_shell_stdin(words: &[String]) -> bool {
 /// The command texts a simple command carries: env -S, shell -c, eval,
 /// launcher strings, runner bodies, and commands supplied to xargs or find.
 fn carried_commands(toks: &[String]) -> Vec<String> {
+    carried_commands_marked(toks, None)
+}
+
+fn carried_commands_marked(toks: &[String], marks: Option<&[String]>) -> Vec<String> {
     let mut words = toks.to_vec();
+    let before = words.len();
     strip_reserved_words(&mut words);
+    let dropped = before - words.len();
     let toks = words.as_slice();
+    let trimmed_marks = marks.filter(|m| m.len() == before).map(|m| &m[dropped..]);
     if let Some(command) = env_split_command(toks) {
         return vec![command];
     }
     let Some((prog, args)) = strip_launchers(toks) else {
         return Vec::new();
     };
+    let arg_marks = trimmed_marks.map(|m| &m[toks.len() - args.len()..]);
     let name = launcher_name(prog);
     if is_shell(name)
         || (name != "eval" && script_reader(toks).is_some() && shell_c_argument(args).is_some())
@@ -8181,7 +8193,8 @@ fn carried_commands(toks: &[String]) -> Vec<String> {
     } else if let Some(args) = runners::arguments(prog, args) {
         // Active integrity checks use the fallible reader; other security
         // readers still inspect every command the option table can read.
-        runners::carried(&args)
+        let carried_marks = arg_marks.map(|m| runners::align_marks(prog, &args, m));
+        runners::carried(&args, carried_marks.as_deref())
     } else if name == "sed" {
         sed_run_commands(args)
     } else {
@@ -14800,8 +14813,14 @@ pub(crate) fn assumed_marks(words: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A word whose entire text is literal data (never expanded by a shell), as a
+/// marked word ([`ShellWord::marked`]).
+pub(super) fn literal_word(word: &str) -> String {
+    word.chars().map(literal_mark).collect()
+}
+
 /// Marked words ([`ShellWord::marked`]) as shell text ([`requote`]).
-fn requote_words(words: &[String]) -> String {
+pub(super) fn requote_words(words: &[String]) -> String {
     words
         .iter()
         .map(|word| requote(word))
