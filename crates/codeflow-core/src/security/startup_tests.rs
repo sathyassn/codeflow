@@ -2525,3 +2525,34 @@ fn a_long_chain_reads_the_ripgrep_config_name_once() {
     assert!(short >= 1, "the search path was not reached");
     assert_eq!(long, short, "reads grew with the segment count");
 }
+
+#[cfg(not(windows))]
+#[test]
+fn with_home_keeps_case_distinct_home_and_lists_both_startup_sets() {
+    let process = StartupEnv::from_vars(
+        &|name| (name == "HOME").then(|| OsString::from("/home/alice")),
+        Path::new("/"),
+    );
+    let env = process.with_home(Path::new("/home/Alice"));
+    assert_eq!(env.home.as_deref(), Some(Path::new("/home/Alice")));
+    assert_eq!(env.other_homes, vec![PathBuf::from("/home/alice")]);
+
+    let class = Class::new(&env);
+    let bashrc_entries = class
+        .entries
+        .iter()
+        .filter(|entry| matches!(entry, Entry::At { label, .. } if label == "~/.bashrc"))
+        .count();
+    assert_eq!(
+        bashrc_entries, 2,
+        "startup class must list startup files for both /home/Alice and /home/alice"
+    );
+
+    // Identical home (even with redundant `.` or trailing `/`) is still deduplicated.
+    let same = StartupEnv::from_vars(
+        &|name| (name == "HOME").then(|| OsString::from("/home/Alice")),
+        Path::new("/"),
+    )
+    .with_home(Path::new("/home/./Alice/"));
+    assert!(same.other_homes.is_empty());
+}
