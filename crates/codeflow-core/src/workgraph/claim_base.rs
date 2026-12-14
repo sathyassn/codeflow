@@ -484,7 +484,14 @@ mod tests {
         let tree_id = repo.index().unwrap().write_tree().unwrap();
         let tree = repo.find_tree(tree_id).unwrap();
         let oid = repo
-            .commit(Some("refs/heads/main"), &sig, &sig, "docs: init", &tree, &[])
+            .commit(
+                Some("refs/heads/main"),
+                &sig,
+                &sig,
+                "docs: init",
+                &tree,
+                &[],
+            )
             .unwrap();
         repo.set_head("refs/heads/main").unwrap();
         (dir, oid)

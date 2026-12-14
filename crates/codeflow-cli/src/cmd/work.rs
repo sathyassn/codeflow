@@ -170,10 +170,7 @@ fn release(task_id: &str, remote: bool) -> i32 {
             0
         }
         Err(error) => {
-            eprintln!(
-                "work release: error: {}",
-                crate::cmd::shown(&error.message)
-            );
+            eprintln!("work release: error: {}", crate::cmd::shown(&error.message));
             if let Some(step) = &error.failed_step {
                 eprintln!("  failed step: {}", crate::cmd::shown(step));
             }

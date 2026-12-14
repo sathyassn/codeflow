@@ -123,17 +123,29 @@ fn release_preserves_dirty_linked_worktree_with_verified_patch() {
         .unwrap_or_else(|| panic!("missing recovery sha256 in stdout:\n{stdout}"));
     let bundle_dir = PathBuf::from(&bundle_dir_str);
     let manifest_path = PathBuf::from(&manifest_path_str);
-    assert!(bundle_dir.is_dir(), "recovery bundle missing: {bundle_dir_str}");
-    assert!(manifest_path.is_file(), "recovery manifest missing: {manifest_path_str}");
+    assert!(
+        bundle_dir.is_dir(),
+        "recovery bundle missing: {bundle_dir_str}"
+    );
+    assert!(
+        manifest_path.is_file(),
+        "recovery manifest missing: {manifest_path_str}"
+    );
     assert!(
         !bundle_dir.starts_with(&wt),
         "recovery bundle must live outside the cleaned worktree"
     );
 
     let manifest_bytes = std::fs::read(&manifest_path).unwrap();
-    assert!(!manifest_bytes.is_empty(), "recovery manifest must be non-empty");
+    assert!(
+        !manifest_bytes.is_empty(),
+        "recovery manifest must be non-empty"
+    );
     let actual_sha = codeflow_core::scaffold::sha256_hex(&manifest_bytes);
-    assert_eq!(actual_sha, printed_sha, "printed sha256 must match manifest file");
+    assert_eq!(
+        actual_sha, printed_sha,
+        "printed sha256 must match manifest file"
+    );
 
     // Branch is deleted and linked worktree is detached and clean.
     assert!(claim_branch(root, "TSK-001").is_empty());
@@ -267,7 +279,10 @@ fn release_handles_remote_claim_and_ambiguous_branches() {
     let ambig = cli(root, &["work", "release", "TSK-001"], None);
     assert!(!ambig.status.success(), "must refuse ambiguous branches");
     let stderr = String::from_utf8_lossy(&ambig.stderr);
-    assert!(stderr.contains("multiple") || stderr.contains("ambiguous"), "{stderr}");
+    assert!(
+        stderr.contains("multiple") || stderr.contains("ambiguous"),
+        "{stderr}"
+    );
     assert_eq!(
         git(root, &["branch", "--list", "task/TSK-001-first"]),
         "task/TSK-001-first"
@@ -384,7 +399,10 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
     let bundle_dir = PathBuf::from(&bundle_dir_str);
     let manifest_path = PathBuf::from(&manifest_path_str);
     assert!(bundle_dir.is_dir(), "bundle dir missing: {bundle_dir_str}");
-    assert!(manifest_path.is_file(), "manifest missing: {manifest_path_str}");
+    assert!(
+        manifest_path.is_file(),
+        "manifest missing: {manifest_path_str}"
+    );
     assert!(!bundle_dir.starts_with(&wt));
 
     let manifest_bytes = std::fs::read(&manifest_path).unwrap();
@@ -402,9 +420,15 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
     git(&wt, &["apply", "--index", staged_file.to_str().unwrap()]);
     git(&wt, &["apply", unstaged_file.to_str().unwrap()]);
     assert_eq!(git(&wt, &["show", ":src/both.rs"]), "staged v2");
-    assert_eq!(std::fs::read_to_string(wt.join("src/both.rs")).unwrap(), "unstaged v3\n");
+    assert_eq!(
+        std::fs::read_to_string(wt.join("src/both.rs")).unwrap(),
+        "unstaged v3\n"
+    );
     assert_eq!(git(&wt, &["show", ":src/cancel.rs"]), "staged cancel");
-    assert_eq!(std::fs::read_to_string(wt.join("src/cancel.rs")).unwrap(), "same\n");
+    assert_eq!(
+        std::fs::read_to_string(wt.join("src/cancel.rs")).unwrap(),
+        "same\n"
+    );
 
     // Round-trip untracked entries from manifest.json.
     let untracked = manifest["untracked"].as_array().unwrap();
@@ -448,8 +472,14 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
             }
         }
     }
-    assert!(restored_quoted, "quoted untracked text file must round-trip");
-    assert!(restored_binary, "binary executable untracked file must round-trip");
+    assert!(
+        restored_quoted,
+        "quoted untracked text file must round-trip"
+    );
+    assert!(
+        restored_binary,
+        "binary executable untracked file must round-trip"
+    );
     #[cfg(unix)]
     assert!(restored_symlink, "untracked symlink must round-trip");
 }
@@ -461,7 +491,11 @@ fn release_f2_refuses_symbolic_claim_ref() {
     let main_sha = git(root, &["rev-parse", "refs/heads/main"]);
     git(
         root,
-        &["symbolic-ref", "refs/heads/task/TSK-001-sym", "refs/heads/main"],
+        &[
+            "symbolic-ref",
+            "refs/heads/task/TSK-001-sym",
+            "refs/heads/main",
+        ],
     );
 
     let out = cli(root, &["work", "release", "TSK-001"], None);
@@ -493,7 +527,10 @@ fn release_f3_refuses_root_and_invoking_checkout_and_symlink_recovery() {
         &["worktree", "add", "-q", wt.to_str().unwrap(), &branch],
     );
     let out_wt = cli(&wt, &["work", "release", "TSK-001"], None);
-    assert!(!out_wt.status.success(), "must refuse invoking linked worktree");
+    assert!(
+        !out_wt.status.success(),
+        "must refuse invoking linked worktree"
+    );
     assert_eq!(git(&wt, &["branch", "--show-current"]), branch);
 
     // (c) Symlinked recovery dir refused with zero writes outside commondir.
@@ -505,7 +542,10 @@ fn release_f3_refuses_root_and_invoking_checkout_and_symlink_recovery() {
         std::fs::create_dir_all(&codeflow_dir).unwrap();
         std::os::unix::fs::symlink(outside.path(), codeflow_dir.join("recovery")).unwrap();
         let out_sym = cli(root, &["work", "release", "TSK-001"], None);
-        assert!(!out_sym.status.success(), "must refuse symlinked recovery dir");
+        assert!(
+            !out_sym.status.success(),
+            "must refuse symlinked recovery dir"
+        );
         let stderr = String::from_utf8_lossy(&out_sym.stderr);
         assert!(stderr.contains("symlink"), "{stderr}");
         assert!(std::fs::read_dir(outside.path()).unwrap().next().is_none());
@@ -537,18 +577,21 @@ fn release_f4_failed_remote_lease_prints_recovery_on_stderr_and_keeps_local_inta
     // Prepare a separate commit in the bare origin object store so our git wrapper
     // can advance origin's ref right before `git push --force-with-lease`.
     let other_clone = tempfile::tempdir().unwrap();
+    git(other_clone.path(), &["init", "-q", "-b", "main"]);
+    git(other_clone.path(), &["config", "user.name", "t"]);
     git(
         other_clone.path(),
-        &["init", "-q", "-b", "main"],
+        &["config", "user.email", "t@example.test"],
     );
-    git(other_clone.path(), &["config", "user.name", "t"]);
-    git(other_clone.path(), &["config", "user.email", "t@example.test"]);
     git(
         other_clone.path(),
         &["remote", "add", "origin", origin.path().to_str().unwrap()],
     );
     git(other_clone.path(), &["fetch", "-q", "origin", &branch]);
-    git(other_clone.path(), &["checkout", "-q", "-B", &branch, "FETCH_HEAD"]);
+    git(
+        other_clone.path(),
+        &["checkout", "-q", "-B", &branch, "FETCH_HEAD"],
+    );
     write(other_clone.path(), "race.txt", "concurrent remote push\n");
     commit(other_clone.path(), "feat: concurrent remote commit");
     let race_sha = git(other_clone.path(), &["rev-parse", "HEAD"]);
@@ -570,11 +613,21 @@ fn release_f4_failed_remote_lease_prints_recovery_on_stderr_and_keeps_local_inta
         "#!/bin/sh\nfor arg do\n if [ \"$arg\" = push ]; then\n  '{real_git}' -C '{origin_path}' update-ref 'refs/heads/{branch}' '{race_sha}'\n  break\n fi\ndone\nexec '{real_git}' \"$@\"\n"
     );
     write(bin.path(), "git", &script);
-    std::fs::set_permissions(bin.path().join("git"), std::fs::Permissions::from_mode(0o755))
-        .unwrap();
+    std::fs::set_permissions(
+        bin.path().join("git"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
 
-    let out = cli(root, &["work", "release", "TSK-001", "--remote"], Some(bin.path()));
-    assert!(!out.status.success(), "must fail when remote lease is rejected");
+    let out = cli(
+        root,
+        &["work", "release", "TSK-001", "--remote"],
+        Some(bin.path()),
+    );
+    assert!(
+        !out.status.success(),
+        "must fail when remote lease is rejected"
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
 
     // Recovery bundle path and matching SHA-256 MUST be printed on stderr.
@@ -612,7 +665,10 @@ fn release_f5_fast_forward_bare_branch_and_live_origin_without_tracking_ref() {
     git(root, &["merge", "--ff-only", "-q", &branch]);
 
     let ff_out = cli(root, &["work", "release", "TSK-001"], None);
-    assert!(!ff_out.status.success(), "must refuse fast-forward landing past claim base");
+    assert!(
+        !ff_out.status.success(),
+        "must refuse fast-forward landing past claim base"
+    );
     assert_eq!(claim_branch(root, "TSK-001"), branch);
 
     // (b) Bare task/TSK-001-* branch without claim metadata must be refused.
@@ -620,7 +676,10 @@ fn release_f5_fast_forward_bare_branch_and_live_origin_without_tracking_ref() {
     let root2 = dir2.path();
     git(root2, &["branch", "task/TSK-001-bare"]);
     let bare_out = cli(root2, &["work", "release", "TSK-001"], None);
-    assert!(!bare_out.status.success(), "must refuse bare branch without claim metadata");
+    assert!(
+        !bare_out.status.success(),
+        "must refuse bare branch without claim metadata"
+    );
     assert_eq!(claim_branch(root2, "TSK-001"), "task/TSK-001-bare");
 
     // (c1) --remote with absent tracking ref detects unmerged commit on live origin and refuses.
@@ -640,7 +699,10 @@ fn release_f5_fast_forward_bare_branch_and_live_origin_without_tracking_ref() {
         &["remote", "add", "origin", origin3.path().to_str().unwrap()],
     );
     git(peer.path(), &["fetch", "-q", "origin", &branch3]);
-    git(peer.path(), &["checkout", "-q", "-B", &branch3, "FETCH_HEAD"]);
+    git(
+        peer.path(),
+        &["checkout", "-q", "-B", &branch3, "FETCH_HEAD"],
+    );
     write(peer.path(), "remote_only.rs", "pub fn remote_only() {}\n");
     commit(peer.path(), "feat: remote-only unmerged commit");
     git(peer.path(), &["push", "-q", "origin", &branch3]);
@@ -648,7 +710,11 @@ fn release_f5_fast_forward_bare_branch_and_live_origin_without_tracking_ref() {
     // Delete local remote-tracking ref so r1 would not know origin holds the branch.
     git(
         root3,
-        &["update-ref", "-d", &format!("refs/remotes/origin/{branch3}")],
+        &[
+            "update-ref",
+            "-d",
+            &format!("refs/remotes/origin/{branch3}"),
+        ],
     );
 
     let out_c1 = cli(root3, &["work", "release", "TSK-001", "--remote"], None);
@@ -667,7 +733,11 @@ fn release_f5_fast_forward_bare_branch_and_live_origin_without_tracking_ref() {
     let branch4 = claim_branch(root4, "TSK-001");
     git(
         root4,
-        &["update-ref", "-d", &format!("refs/remotes/origin/{branch4}")],
+        &[
+            "update-ref",
+            "-d",
+            &format!("refs/remotes/origin/{branch4}"),
+        ],
     );
 
     let out_c2 = cli(root4, &["work", "release", "TSK-001", "--remote"], None);
@@ -756,10 +826,17 @@ fn release_r3_item3_retains_claim_base_without_tracking_ref_and_refuses_post_cap
             "#!/bin/sh\nfor arg do\n if [ \"$arg\" = push ]; then\n  printf 'late edit after capture\\n' > '{wt_str}/late_edit.txt'\n  break\n fi\ndone\nexec '{real_git}' \"$@\"\n"
         );
         write(bin.path(), "git", &script);
-        std::fs::set_permissions(bin.path().join("git"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
+        std::fs::set_permissions(
+            bin.path().join("git"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
 
-        let out = cli(root2, &["work", "release", "TSK-001", "--remote"], Some(bin.path()));
+        let out = cli(
+            root2,
+            &["work", "release", "TSK-001", "--remote"],
+            Some(bin.path()),
+        );
         assert!(
             !out.status.success(),
             "must refuse cleanup when worktree changes after recovery capture"

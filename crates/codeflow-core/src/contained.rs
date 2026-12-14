@@ -994,9 +994,7 @@ mod platform {
         let name = name(leaf)?;
         let target = std::ffi::CString::new(target.as_bytes()).map_err(|_| invalid())?;
         // SAFETY: live held directory descriptor and NUL-terminated leaf/target strings.
-        result(unsafe {
-            libc::symlinkat(target.as_ptr(), parent.file.as_raw_fd(), name.as_ptr())
-        })
+        result(unsafe { libc::symlinkat(target.as_ptr(), parent.file.as_raw_fd(), name.as_ptr()) })
     }
 
     pub(super) fn rename(

@@ -200,9 +200,9 @@ pub fn release(
         )));
     }
 
-    let _judgment = history::judgment();
-    let repo = Repository::discover(repo_root)
-        .map_err(|error| ReleaseError::simple(error.to_string()))?;
+    let judgment = history::judgment();
+    let repo =
+        Repository::discover(repo_root).map_err(|error| ReleaseError::simple(error.to_string()))?;
     history::check(&repo).map_err(|error| ReleaseError::simple(error.to_string()))?;
 
     let limits = QueryLimits::from_git(&policy.git);
@@ -394,7 +394,7 @@ pub fn release(
     }
 
     // Drop the read-only history judgment before performing Git mutations.
-    drop(_judgment);
+    drop(judgment);
 
     // Execute mutations in minimal, resumable order:
     // 1. Remote lease-CAS delete FIRST (if --remote and live remote ref exists),
@@ -501,7 +501,10 @@ pub fn release(
                     error,
                     recovery_bundles.clone(),
                     completed_steps.clone(),
-                    format!("recheck worktree '{}'", crate::git::display_path(&work.path)),
+                    format!(
+                        "recheck worktree '{}'",
+                        crate::git::display_path(&work.path)
+                    ),
                 )
             })?;
         }
@@ -626,6 +629,13 @@ fn matches_task_prefix(branch: &GitName, prefixes: &[String], task_id: &str) -> 
     false
 }
 
+#[derive(Default)]
+struct LocatedRefSlot {
+    local: Option<Oid>,
+    tracking: Option<Oid>,
+    live: Option<Oid>,
+}
+
 #[allow(clippy::too_many_lines)]
 fn locate_claim_branch(
     repo_root: &Path,
@@ -635,7 +645,7 @@ fn locate_claim_branch(
     delete_remote: bool,
     limits: QueryLimits,
 ) -> Result<LocatedClaim, String> {
-    let mut found: BTreeMap<GitName, (Option<Oid>, Option<Oid>, Option<Oid>)> = BTreeMap::new();
+    let mut found: BTreeMap<GitName, LocatedRefSlot> = BTreeMap::new();
     let references = repo.references().map_err(|error| error.to_string())?;
     for entry in references {
         let reference = entry.map_err(|error| error.to_string())?;
@@ -663,8 +673,8 @@ fn locate_claim_branch(
                     name.display()
                 )
             })?;
-            let slot = found.entry(name).or_insert((None, None, None));
-            slot.0 = Some(oid);
+            let slot = found.entry(name).or_default();
+            slot.local = Some(oid);
         } else if let Some(remote_bytes) = raw.strip_prefix(b"refs/remotes/origin/") {
             if remote_bytes == b"HEAD" {
                 continue;
@@ -691,8 +701,8 @@ fn locate_claim_branch(
                     short.display()
                 )
             })?;
-            let slot = found.entry(short).or_insert((None, None, None));
-            slot.1 = Some(oid);
+            let slot = found.entry(short).or_default();
+            slot.tracking = Some(oid);
         }
     }
 
@@ -711,8 +721,8 @@ fn locate_claim_branch(
         }
         let live_refs = query_live_origin_task_heads(repo_root, policy, task_id, limits)?;
         for (short, oid) in live_refs {
-            let slot = found.entry(short).or_insert((None, None, None));
-            slot.2 = Some(oid);
+            let slot = found.entry(short).or_default();
+            slot.live = Some(oid);
         }
     }
 
@@ -736,15 +746,14 @@ fn locate_claim_branch(
             names.join(", ")
         ));
     }
-    let (name, (local_oid, tracking_origin_oid, live_origin_oid)) =
-        found.into_iter().next().ok_or_else(|| {
-            format!("no claim branch found for {task_id} (expected task/{task_id}-*)")
-        })?;
+    let (name, slot) = found.into_iter().next().ok_or_else(|| {
+        format!("no claim branch found for {task_id} (expected task/{task_id}-*)")
+    })?;
     Ok(LocatedClaim {
         name,
-        local_oid,
-        tracking_origin_oid,
-        live_origin_oid,
+        local_oid: slot.local,
+        tracking_origin_oid: slot.tracking,
+        live_origin_oid: slot.live,
     })
 }
 
@@ -754,9 +763,8 @@ fn query_live_origin_task_heads(
     task_id: &str,
     limits: QueryLimits,
 ) -> Result<Vec<(GitName, Oid)>, String> {
-    let answer = remote_query::ls_remote(repo_root, &["--heads", "origin"], limits).map_err(
-        |error| format!("cannot query live remote 'origin' for {task_id}: {error}"),
-    )?;
+    let answer = remote_query::ls_remote(repo_root, &["--heads", "origin"], limits)
+        .map_err(|error| format!("cannot query live remote 'origin' for {task_id}: {error}"))?;
     let mut matches = Vec::new();
     for raw_line in answer.split('\n') {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
@@ -841,14 +849,13 @@ fn resolve_release_target(
     repo: &Repository,
     task_id: &str,
 ) -> Result<ReleaseTarget, String> {
-    let declared = match super::declared_work_target(repo_root, task_id)
-        .map_err(|error| error.to_string())?
-    {
-        Some(target) => target,
-        None => super::default_work_target(repo_root)
-            .map_err(|error| error.to_string())?
-            .ok_or_else(|| format!("{task_id} has no declared or default work target"))?,
-    };
+    let declared =
+        match super::declared_work_target(repo_root, task_id).map_err(|error| error.to_string())? {
+            Some(target) => target,
+            None => super::default_work_target(repo_root)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("{task_id} has no declared or default work target"))?,
+        };
     let resolved = super::resolve_work_target_checked(repo_root, Some(&declared))
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("target '{declared}' does not resolve here"))?;
@@ -864,12 +871,9 @@ fn resolve_release_target(
 
 fn worktree_task_record(repo_root: &Path, task_id: &str) -> Result<Option<Record>, String> {
     let pm = repo_root.join("project-management");
-    if crate::absence::proven_absent(&pm).map_err(|error| {
-        format!(
-            "cannot inspect {}: {error}",
-            crate::git::display_path(&pm)
-        )
-    })? {
+    if crate::absence::proven_absent(&pm)
+        .map_err(|error| format!("cannot inspect {}: {error}", crate::git::display_path(&pm)))?
+    {
         return Ok(None);
     }
     let expected = format!("{task_id}.md");
@@ -1027,7 +1031,11 @@ fn verify_zero_unmerged_commits(
 
 fn primary_worktree_path(repo_root: &Path) -> Result<Option<PathBuf>, String> {
     let listing = git_bytes(repo_root, &["worktree", "list", "--porcelain", "-z"])?;
-    for record in listing.split(|byte| *byte == 0).collect::<Vec<_>>().split(|slice| slice.is_empty()) {
+    for record in listing
+        .split(|byte| *byte == 0)
+        .collect::<Vec<_>>()
+        .split(|slice| slice.is_empty())
+    {
         if record.is_empty() {
             continue;
         }
@@ -1365,7 +1373,7 @@ fn pick_noclobber_bundle_rel(
                     crate::git::display_path(&candidate)
                 ));
             }
-            Some(_) => continue,
+            Some(_) => {}
             None => return Ok(format!("codeflow/recovery/{dir_name}")),
         }
     }
@@ -1466,9 +1474,9 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         };
         let path_bytes = rel_name.bytes().to_vec();
         let path_bytes_base64 = base64::engine::general_purpose::STANDARD.encode(&path_bytes);
-        let rel_path = rel_name.os_path().map_err(|error| {
-            format!("cannot represent untracked path '{path_string}': {error}")
-        })?;
+        let rel_path = rel_name
+            .os_path()
+            .map_err(|error| format!("cannot represent untracked path '{path_string}': {error}"))?;
         let full_path = worktree.join(&rel_path);
         let meta = std::fs::symlink_metadata(&full_path).map_err(|error| {
             format!(
@@ -1731,14 +1739,13 @@ fn capture_and_verify_recovery_bundle(
         true,
     )?;
 
-    let bundle_dir = std::fs::canonicalize(recovery_tree.path().join(&bundle_rel)).map_err(
-        |error| {
+    let bundle_dir =
+        std::fs::canonicalize(recovery_tree.path().join(&bundle_rel)).map_err(|error| {
             format!(
                 "cannot canonicalize recovery bundle directory '{}': {error}",
                 crate::git::display_path(&recovery_tree.path().join(&bundle_rel))
             )
-        },
-    )?;
+        })?;
     if !bundle_dir.starts_with(recovery_tree.path()) || bundle_dir == recovery_tree.path() {
         return Err(format!(
             "recovery bundle directory '{}' escapes repository common directory '{}'",
@@ -1752,12 +1759,15 @@ fn capture_and_verify_recovery_bundle(
     let reread_limit = u64::try_from(manifest_bytes.len())
         .unwrap_or(u64::MAX)
         .saturating_add(1);
-    let reread_manifest_bytes = recovery_tree.read(&manifest_rel, reread_limit).map_err(|error| {
-        format!(
-            "failed to re-read recovery manifest '{}': {error}",
-            crate::git::display_path(&manifest_path)
-        )
-    })?;
+    let reread_manifest_bytes =
+        recovery_tree
+            .read(&manifest_rel, reread_limit)
+            .map_err(|error| {
+                format!(
+                    "failed to re-read recovery manifest '{}': {error}",
+                    crate::git::display_path(&manifest_path)
+                )
+            })?;
     let reread_manifest_sha = sha256_hex(&reread_manifest_bytes);
     if reread_manifest_sha != expected_manifest_sha {
         return Err(format!(
@@ -1765,8 +1775,8 @@ fn capture_and_verify_recovery_bundle(
             crate::git::display_path(&manifest_path)
         ));
     }
-    let parsed_manifest: RecoveryManifest =
-        serde_json::from_slice(&reread_manifest_bytes).map_err(|error| {
+    let parsed_manifest: RecoveryManifest = serde_json::from_slice(&reread_manifest_bytes)
+        .map_err(|error| {
             format!(
                 "recovery manifest '{}' failed JSON verification: {error}",
                 crate::git::display_path(&manifest_path)
@@ -1933,9 +1943,7 @@ fn restored_file_permissions(
 ) -> Result<Option<std::fs::Permissions>, String> {
     if let Some(bits) = unix_mode {
         if bits > 0o7777 {
-            return Err(format!(
-                "invalid unix_mode {bits:#o} in recovery manifest"
-            ));
+            return Err(format!("invalid unix_mode {bits:#o} in recovery manifest"));
         }
     }
     #[cfg(unix)]
@@ -1956,7 +1964,7 @@ fn restored_file_permissions(
 /// exact Unix permission bits), and untracked symlinks.
 ///
 /// Anchors both `bundle_dir` and `worktree` through descriptor-relative
-/// no-follow [`Tree`] handles, refuses any symlinked or existing destination
+/// no-follow `Tree` handles, refuses any symlinked or existing destination
 /// conflict and checks patch applicability before mutating `worktree`.
 ///
 /// # Errors
@@ -2025,12 +2033,14 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree.ensure_absent_path(&rel_path).map_err(|error| {
-                    format!(
-                        "refusing to restore '{}': {error}",
-                        crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                    )
-                })?;
+                worktree_tree
+                    .ensure_absent_path(&rel_path)
+                    .map_err(|error| {
+                        format!(
+                            "refusing to restore '{}': {error}",
+                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                        )
+                    })?;
                 let permissions = restored_file_permissions(mode, *unix_mode)?;
                 let limit = u64::try_from(*expected_len)
                     .unwrap_or(u64::MAX)
@@ -2061,12 +2071,14 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree.ensure_absent_path(&rel_path).map_err(|error| {
-                    format!(
-                        "refusing to restore symlink '{}': {error}",
-                        crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                    )
-                })?;
+                worktree_tree
+                    .ensure_absent_path(&rel_path)
+                    .map_err(|error| {
+                        format!(
+                            "refusing to restore symlink '{}': {error}",
+                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                        )
+                    })?;
                 let target_bytes = base64::engine::general_purpose::STANDARD
                     .decode(target_bytes_base64)
                     .map_err(|error| format!("invalid symlink target base64: {error}"))?;
@@ -2323,6 +2335,7 @@ fn file_mode(meta: &std::fs::Metadata) -> &'static str {
     "100644"
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn exact_unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
     #[cfg(unix)]
     {
@@ -2517,7 +2530,10 @@ mod tests {
 
         // Full lossless round-trip restoration via restore_recovery_bundle.
         restore_recovery_bundle(&bundle.dir, &wt).unwrap();
-        assert_eq!(run_git(&wt, &["show", ":src/lib.rs"]), "pub fn v() -> u32 { 2 }");
+        assert_eq!(
+            run_git(&wt, &["show", ":src/lib.rs"]),
+            "pub fn v() -> u32 { 2 }"
+        );
         assert_eq!(
             std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
             "pub fn v() -> u32 { 99 }\n"
@@ -2662,7 +2678,9 @@ mod tests {
         let err = release(root, "TSK-001", false).unwrap_err();
         let err_text = err.to_string();
         assert!(
-            err_text.contains("root") || err_text.contains("primary") || err_text.contains("invoking"),
+            err_text.contains("root")
+                || err_text.contains("primary")
+                || err_text.contains("invoking"),
             "expected root/invoking checkout refusal, got: {err_text}"
         );
         assert_eq!(
@@ -2749,11 +2767,11 @@ mod tests {
         let dir2 = repo_fixture("cancelled");
         let root2 = dir2.path();
         run_git(root2, &["branch", "task/TSK-001-bare"]);
-        let err2 = release(root2, "TSK-001", false).unwrap_err();
-        let err2_text = err2.to_string();
+        let bare_err = release(root2, "TSK-001", false).unwrap_err();
+        let bare_err_text = bare_err.to_string();
         assert!(
-            err2_text.contains("claim base") || err2_text.contains("provenance"),
-            "expected missing claim provenance refusal, got: {err2_text}"
+            bare_err_text.contains("claim base") || bare_err_text.contains("provenance"),
+            "expected missing claim provenance refusal, got: {bare_err_text}"
         );
         assert_eq!(
             run_git(root2, &["branch", "--list", "task/TSK-001-bare"]),
@@ -2899,7 +2917,10 @@ mod tests {
         let remote_oid = Oid::from_str(&remote_sha).unwrap();
 
         // Confirm local ODB does not have remote_oid initially.
-        assert!(Repository::open(root).unwrap().find_commit(remote_oid).is_err());
+        assert!(Repository::open(root)
+            .unwrap()
+            .find_commit(remote_oid)
+            .is_err());
 
         // (a) Primary/root checkout on claim branch must refuse BEFORE fetching.
         run_git(root, &["switch", "-q", branch]);
@@ -2909,7 +2930,10 @@ mod tests {
             "expected primary checkout refusal, got: {err_primary}"
         );
         assert!(
-            Repository::open(root).unwrap().find_commit(remote_oid).is_err(),
+            Repository::open(root)
+                .unwrap()
+                .find_commit(remote_oid)
+                .is_err(),
             "must fetch zero objects from origin when primary checkout refuses"
         );
 
@@ -2917,14 +2941,20 @@ mod tests {
         run_git(root, &["switch", "-q", "main"]);
         let wt_holder = tempfile::tempdir().unwrap();
         let wt = wt_holder.path().join("linked-nofetch");
-        run_git(root, &["worktree", "add", "-q", wt.to_str().unwrap(), branch]);
+        run_git(
+            root,
+            &["worktree", "add", "-q", wt.to_str().unwrap(), branch],
+        );
         let err_invoking = release(&wt, "TSK-001", true).unwrap_err().to_string();
         assert!(
             err_invoking.contains("invoking"),
             "expected invoking checkout refusal, got: {err_invoking}"
         );
         assert!(
-            Repository::open(root).unwrap().find_commit(remote_oid).is_err(),
+            Repository::open(root)
+                .unwrap()
+                .find_commit(remote_oid)
+                .is_err(),
             "must fetch zero objects from origin when invoking checkout refuses"
         );
     }
