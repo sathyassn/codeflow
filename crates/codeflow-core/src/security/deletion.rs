@@ -5134,7 +5134,7 @@ impl Reader<'_> {
         let Some(run) = unwrap(argv) else {
             return;
         };
-        if run.unfinished {
+        if run.unfinished || run.unparseable {
             self.unfinished(why::WRAPPERS);
             return;
         }
@@ -5273,48 +5273,104 @@ impl Reader<'_> {
     /// place of its `-I` token, and the command alone.
     fn judge_xargs(&mut self, args: &[String], st: &State, input: Option<&Fed>, ambiguous: bool) {
         let options = after_xargs_options(args);
-        if self.input_options_unproven(&options, ambiguous) || options.command.is_empty() {
+        if options.command.is_empty() || self.input_options_unproven(&options, st, false, ambiguous)
+        {
             return;
         }
         let inner = options.command;
+        let appends_input = options.replace.is_none();
         self.exec(inner, st, None, false, ambiguous);
         for item in items(input, options.delimiter) {
             let line: Vec<String> = match &options.replace {
-                Some(token) => inner
-                    .iter()
-                    .map(|word| {
-                        if word == token {
-                            item.value.clone()
-                        } else {
-                            word.clone()
-                        }
-                    })
-                    .collect(),
+                Some(token) => substitute_replace_token(inner, token, &item.value),
                 None => inner.iter().cloned().chain([item.value.clone()]).collect(),
             };
             self.exec(&line, st, None, item.tree, ambiguous);
+            if !self.done() {
+                if let Some(reason) = unproven(&item.value) {
+                    if command_may_delete(
+                        inner,
+                        st,
+                        options.replace.as_deref(),
+                        false,
+                        appends_input,
+                    ) {
+                        self.report(
+                            Judged::Unproven(Unproven {
+                                reason: reason.to_string(),
+                                cwd: false,
+                            }),
+                            ambiguous,
+                        );
+                    }
+                }
+            }
+        }
+        if !self.done()
+            && input.is_some_and(|fed| !fed.complete)
+            && command_may_delete(inner, st, options.replace.as_deref(), false, appends_input)
+        {
+            self.report(
+                Judged::Unproven(Unproven {
+                    reason: "input from an unmodelled command".into(),
+                    cwd: false,
+                }),
+                ambiguous,
+            );
         }
     }
 
-    /// Refuse unknown input transformations before interpreting any operands.
-    fn input_options_unproven(&mut self, options: &InputOptions<'_>, ambiguous: bool) -> bool {
-        let reason = if !options.unmodelled.is_empty() {
-            Some(format!(
-                "input options the guard does not model: {}",
-                options.unmodelled.join(", ")
-            ))
-        } else if options.replace.as_ref().is_some_and(|token| {
-            token.is_empty()
-                || options
-                    .command
-                    .iter()
-                    .any(|word| word.contains(token) && word != token)
-        }) {
-            Some("replacement within an argument, which the guard cannot model exactly".into())
+    /// Refuse unknown input transformations before interpreting any operands,
+    /// unless the target command is proven not to invoke any deletion verb,
+    /// wrapper, shell, or interpreter that can delete through its inputs.
+    fn input_options_unproven(
+        &mut self,
+        options: &InputOptions<'_>,
+        st: &State,
+        parallel: bool,
+        ambiguous: bool,
+    ) -> bool {
+        let replace_token = if parallel {
+            Some(options.replace.as_deref().unwrap_or("{}"))
         } else {
-            None
+            options.replace.as_deref()
+        };
+        let (reason, can_gate) = if !options.unmodelled.is_empty() {
+            (
+                Some(format!(
+                    "input options the guard does not model: {}",
+                    options.unmodelled.join(", ")
+                )),
+                !options.unknown_arity,
+            )
+        } else if replace_token.is_some_and(|token| {
+            token.is_empty()
+                || options.command.iter().any(|word| {
+                    (word.contains(token) && word != token)
+                        || (parallel && word.contains('{') && word != token)
+                })
+        }) {
+            (
+                Some("replacement within an argument, which the guard cannot model exactly".into()),
+                replace_token.is_some_and(|token| !token.is_empty()),
+            )
+        } else {
+            (None, false)
         };
         if let Some(reason) = reason {
+            let appends_input = if parallel {
+                !options.command.iter().any(|word| {
+                    word.contains('{')
+                        || replace_token.is_some_and(|tok| !tok.is_empty() && word.contains(tok))
+                })
+            } else {
+                options.replace.is_none()
+            };
+            if can_gate
+                && !command_may_delete(options.command, st, replace_token, parallel, appends_input)
+            {
+                return false;
+            }
             self.report(Judged::Unproven(Unproven { reason, cwd: false }), ambiguous);
             true
         } else {
@@ -5338,7 +5394,7 @@ impl Reader<'_> {
             .unwrap_or(rest.len());
         let (command, sources) = rest.split_at(split);
         options.command = command;
-        if self.input_options_unproven(&options, ambiguous) || command.is_empty() {
+        if command.is_empty() || self.input_options_unproven(&options, st, true, ambiguous) {
             return;
         }
         let mut entries: Vec<Input> = sources
@@ -5352,20 +5408,13 @@ impl Reader<'_> {
         if sources.is_empty() {
             entries.extend(items(input, options.delimiter));
         }
+        let token = options.replace.as_deref().unwrap_or("{}");
+        let has_token = !token.is_empty() && command.iter().any(|word| word.contains(token));
+        let appends_input = !has_token && !command.iter().any(|word| word.contains('{'));
         self.exec(command, st, None, false, ambiguous);
         for item in entries {
-            let token = options.replace.as_deref().unwrap_or("{}");
-            let line: Vec<String> = if command.iter().any(|word| word == token) {
-                command
-                    .iter()
-                    .map(|word| {
-                        if word == token {
-                            item.value.clone()
-                        } else {
-                            word.clone()
-                        }
-                    })
-                    .collect()
+            let line: Vec<String> = if has_token {
+                substitute_replace_token(command, token, &item.value)
             } else {
                 command
                     .iter()
@@ -5374,6 +5423,32 @@ impl Reader<'_> {
                     .collect()
             };
             self.exec(&line, st, None, item.tree, ambiguous);
+            if !self.done() {
+                if let Some(reason) = unproven(&item.value) {
+                    if command_may_delete(command, st, Some(token), true, appends_input) {
+                        self.report(
+                            Judged::Unproven(Unproven {
+                                reason: reason.to_string(),
+                                cwd: false,
+                            }),
+                            ambiguous,
+                        );
+                    }
+                }
+            }
+        }
+        if !self.done()
+            && sources.is_empty()
+            && input.is_some_and(|fed| !fed.complete)
+            && command_may_delete(command, st, Some(token), true, appends_input)
+        {
+            self.report(
+                Judged::Unproven(Unproven {
+                    reason: "input from an unmodelled command".into(),
+                    cwd: false,
+                }),
+                ambiguous,
+            );
         }
     }
 
@@ -7341,18 +7416,24 @@ struct Unwrapped {
     argv: Vec<String>,
     env: Vec<(String, String)>,
     cwd: Option<String>,
-    /// Set when `argv` still starts with a wrapper, so the command it runs
-    /// is unread.
+    /// Set when `argv` still starts with a wrapper after the unwrap round
+    /// limit, so the command it runs is unread.
     unfinished: bool,
+    /// Set when a wrapper carried an option this unwrapper does not model
+    /// (for example, an unrecognized `env` option), so the inner command
+    /// cannot be trusted.
+    unparseable: bool,
 }
 
 /// Remove launch wrappers (`env`, `command`, `sudo`, `nice`, `timeout`,
-/// `nohup`, …); `None` when the command only prints (`command -v`).
+/// `nohup`, …); returns `None` only when the command is a query-only form
+/// that executes nothing (`command -v` / `command -V`).
 fn unwrap(argv: &[String]) -> Option<Unwrapped> {
     let mut argv = argv.to_vec();
     let mut env = Vec::new();
     let mut cwd = None;
     let mut unfinished = false;
+    let mut unparseable = false;
     for round in 0..=8 {
         while let Some((name, value)) = argv
             .first()
@@ -7367,7 +7448,7 @@ fn unwrap(argv: &[String]) -> Option<Unwrapped> {
         };
         let rest = &argv[1..];
         let next: Vec<String> = match program_name(first).as_str() {
-            "env" => unwrap_env(rest, &mut env, &mut cwd),
+            "env" => unwrap_env(rest, &mut env, &mut cwd, &mut unparseable),
             "command" => {
                 if rest
                     .iter()
@@ -7400,6 +7481,10 @@ fn unwrap(argv: &[String]) -> Option<Unwrapped> {
             "sudo" | "doas" | "pkexec" | "gsudo" => unwrap_privilege(rest, &mut cwd),
             _ => break,
         };
+        if unparseable {
+            argv = Vec::new();
+            break;
+        }
         if round == 8 {
             unfinished = true;
             break;
@@ -7411,17 +7496,19 @@ fn unwrap(argv: &[String]) -> Option<Unwrapped> {
         env,
         cwd,
         unfinished,
+        unparseable,
     })
 }
 
 /// `env`'s own options and assignments, up to the command it runs. A short
 /// option's value may be attached (`-S'…'`, `-C/`) or in the next word,
 /// and options may be clustered (`-iS…`); `-S` splits its string into the
-/// command. An option `env` does not know makes it fail, running nothing.
+/// command. An unrecognized option sets `unparseable` so callers fail closed.
 fn unwrap_env(
     rest: &[String],
     env: &mut Vec<(String, String)>,
     cwd: &mut Option<String>,
+    unparseable: &mut bool,
 ) -> Vec<String> {
     let mut at = 0;
     let mut split: Option<Vec<String>> = None;
@@ -7462,7 +7549,10 @@ fn unwrap_env(
                 | "block-signal"
                 | "default-signal"
                 | "ignore-signal" => {}
-                _ => return Vec::new(),
+                _ => {
+                    *unparseable = true;
+                    return Vec::new();
+                }
             }
             continue;
         }
@@ -7490,7 +7580,10 @@ fn unwrap_env(
                     }
                     break;
                 }
-                _ => return Vec::new(),
+                _ => {
+                    *unparseable = true;
+                    return Vec::new();
+                }
             }
         }
         if split.is_some() {
@@ -7658,6 +7751,9 @@ struct InputOptions<'a> {
     replace: Option<String>,
     delimiter: Delimiter,
     unmodelled: Vec<String>,
+    /// True when an unrecognized flag was seen whose argument arity is unknown,
+    /// so `command` may not begin at the real program name.
+    unknown_arity: bool,
 }
 
 fn after_xargs_options(args: &[String]) -> InputOptions<'_> {
@@ -7676,6 +7772,7 @@ fn input_options(args: &[String], parallel: bool) -> InputOptions<'_> {
             Delimiter::Blanks
         },
         unmodelled: Vec::new(),
+        unknown_arity: false,
     };
     let mut explicit_delimiter = false;
     let mut at = 0;
@@ -7720,7 +7817,12 @@ fn input_options(args: &[String], parallel: bool) -> InputOptions<'_> {
                         _ => options.unmodelled.push(arg.clone()),
                     }
                 }
-                _ => options.unmodelled.push(arg.clone()),
+                _ => {
+                    options.unmodelled.push(arg.clone());
+                    if attached.is_none() {
+                        options.unknown_arity = true;
+                    }
+                }
             }
             continue;
         }
@@ -7767,7 +7869,10 @@ fn input_options(args: &[String], parallel: bool) -> InputOptions<'_> {
                     explicit_delimiter = true;
                 }
                 't' | 'r' => {}
-                _ => options.unmodelled.push(format!("-{flag}")),
+                _ => {
+                    options.unmodelled.push(format!("-{flag}"));
+                    options.unknown_arity = true;
+                }
             }
         }
     }
@@ -7802,21 +7907,356 @@ fn exec_bodies(expression: &[String]) -> Vec<Vec<String>> {
     bodies
 }
 
+/// Substitute `token` (exact or within-argument) across `command` with `value`.
+fn substitute_replace_token(command: &[String], token: &str, value: &str) -> Vec<String> {
+    command
+        .iter()
+        .map(|word| {
+            if word == token {
+                value.to_string()
+            } else if !token.is_empty() && word.contains(token) {
+                word.replace(token, value)
+            } else {
+                word.clone()
+            }
+        })
+        .collect()
+}
+
+/// Direct file-removal verbs shared by [`may_delete`], [`runs_remover`], and
+/// [`command_may_delete`].
+const REMOVER_VERBS: &[&str] = &["rm", "rmdir", "unlink", "shred", "srm"];
+
+/// Interpreters and multi-tools whose appended or dynamic/eval arguments can
+/// introduce file deletion.
+const INTERPRETER_OR_MULTITOOL: &[&str] = &[
+    "git",
+    "busybox",
+    "perl",
+    "python",
+    "python3",
+    "ruby",
+    "node",
+    "deno",
+    "bun",
+    "pwsh",
+    "powershell",
+    "osascript",
+];
+
+/// Work budget for [`command_may_delete`] AST and function-body traversal;
+/// exhausting the budget fails closed to `true`.
+const MAX_MAY_DELETE_VISITS: usize = 256;
+
 /// Whether a word names a program the reader judges for what it deletes.
 fn may_delete(word: &str) -> bool {
     let name = program_name(word);
-    matches!(
-        name.as_str(),
-        "rm" | "rmdir"
-            | "unlink"
-            | "shred"
-            | "srm"
-            | "find"
-            | "xargs"
-            | "parallel"
-            | "rsync"
-            | "eval"
-    ) || crate::hooks::git_guard::is_shell(&name)
+    REMOVER_VERBS.contains(&name.as_str())
+        || matches!(
+            name.as_str(),
+            "find" | "xargs" | "parallel" | "rsync" | "eval"
+        )
+        || crate::hooks::git_guard::is_shell(&name)
+}
+
+/// Traversal state for [`command_may_delete`], bounding work and tracking
+/// active/safe function calls so a function-call DAG or cycle cannot blow up.
+struct MayDeleteCtx<'a> {
+    st: &'a State,
+    replace_token: Option<String>,
+    parallel: bool,
+    appends_input: bool,
+    budget: usize,
+    active_funcs: BTreeSet<String>,
+    safe_funcs: BTreeSet<String>,
+}
+
+impl MayDeleteCtx<'_> {
+    fn tick(&mut self) -> bool {
+        if self.budget == 0 {
+            return false;
+        }
+        self.budget -= 1;
+        true
+    }
+
+    fn has_replace_token(&self, word: &str) -> bool {
+        (self.parallel && word.contains('{'))
+            || self
+                .replace_token
+                .as_deref()
+                .is_some_and(|tok| !tok.is_empty() && word.contains(tok))
+    }
+}
+
+/// Whether `argv` may invoke a deletion verb directly, through a wrapper,
+/// nested shell, `xargs`, `find`, interpreter/multi-tool, or a defined shell
+/// function in `st`. Fails closed on depth/budget bounds, unparseable or
+/// unfinished wrappers, empty inner commands when input is appended, dynamic
+/// or replacement-bearing command names, `eval`, `source`, `rsync`, `parallel`,
+/// recursive functions, and unparseable or command-running shell syntax.
+fn command_may_delete(
+    argv: &[String],
+    st: &State,
+    replace_token: Option<&str>,
+    parallel: bool,
+    appends_input: bool,
+) -> bool {
+    let mut ctx = MayDeleteCtx {
+        st,
+        replace_token: replace_token.map(str::to_string),
+        parallel,
+        appends_input,
+        budget: MAX_MAY_DELETE_VISITS,
+        active_funcs: BTreeSet::new(),
+        safe_funcs: BTreeSet::new(),
+    };
+    command_may_delete_inner(argv, &mut ctx, 0)
+}
+
+fn command_may_delete_inner(argv: &[String], ctx: &mut MayDeleteCtx<'_>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || !ctx.tick() {
+        return true;
+    }
+    // `unwrap` returns `None` only for query-only `command -v`/`-V`.
+    let Some(run) = unwrap(argv) else {
+        return false;
+    };
+    if run.unfinished || run.unparseable {
+        return true;
+    }
+    let Some(first) = run.argv.first() else {
+        // A wrapper with no inner command (e.g. `xargs env`, `xargs sudo`,
+        // `xargs timeout 5`) executes the appended input item as its program.
+        return ctx.appends_input && !argv.is_empty();
+    };
+    if unproven(first).is_some()
+        || (spelled(first) && !first.contains('/'))
+        || ctx.has_replace_token(first)
+    {
+        return true;
+    }
+    let name = program_name(first);
+    match name.as_str() {
+        "find" => {
+            if ctx.appends_input {
+                return true;
+            }
+            let find_args = &run.argv[1..];
+            find_args
+                .iter()
+                .any(|a| a == "-delete" || unproven(a).is_some() || ctx.has_replace_token(a))
+                || exec_bodies(find_args)
+                    .iter()
+                    .any(|body| command_may_delete_inner(body, ctx, depth + 1))
+        }
+        "xargs" => {
+            let nested = after_xargs_options(&run.argv[1..]);
+            if nested.unknown_arity {
+                return true;
+            }
+            if nested.command.is_empty() {
+                return ctx.appends_input;
+            }
+            let saved_replace = ctx.replace_token.clone();
+            let saved_appends = ctx.appends_input;
+            let saved_parallel = ctx.parallel;
+            ctx.replace_token = nested.replace.or_else(|| saved_replace.clone());
+            ctx.appends_input = ctx.replace_token.is_none();
+            ctx.parallel = false;
+            let result = command_may_delete_inner(nested.command, ctx, depth + 1);
+            ctx.replace_token = saved_replace;
+            ctx.appends_input = saved_appends;
+            ctx.parallel = saved_parallel;
+            result
+        }
+        name if crate::hooks::git_guard::is_shell(name) => {
+            let Some((script, _rest)) = shell_script(&run.argv[1..]) else {
+                return true;
+            };
+            let node = Parser::parse(script);
+            node_may_delete(&node, ctx, depth + 1)
+        }
+        name if may_delete(name) || matches!(name, "source" | "." | "trap") => true,
+        name if INTERPRETER_OR_MULTITOOL.contains(&name) => {
+            interpreter_may_delete(name, &run.argv[1..], ctx)
+        }
+        _ => false,
+    }
+}
+
+/// Whether an interpreter or multi-tool invocation can introduce deletion via
+/// eval flags, dynamic/replacement arguments, or appended input items.
+fn interpreter_may_delete(name: &str, args: &[String], ctx: &MayDeleteCtx<'_>) -> bool {
+    let has_eval_flag = args.iter().any(|a| {
+        matches!(
+            a.as_str(),
+            "-c" | "-e"
+                | "-E"
+                | "-p"
+                | "-r"
+                | "--eval"
+                | "--print"
+                | "--require"
+                | "--import"
+                | "-Command"
+                | "-command"
+                | "-EncodedCommand"
+                | "-encodedcommand"
+                | "-enc"
+        ) || a.starts_with("--eval=")
+            || a.starts_with("--require=")
+            || a.starts_with("--import=")
+    });
+    if has_eval_flag {
+        return true;
+    }
+    // `node --test` runs the Node test runner rather than evaluating code or
+    // taking a subcommand; allow it unless an eval flag or unproven arg appears.
+    if name == "node" && args.first().map(String::as_str) == Some("--test") {
+        return args.iter().any(|a| unproven(a).is_some());
+    }
+    ctx.appends_input
+        || args
+            .iter()
+            .any(|a| unproven(a).is_some() || ctx.has_replace_token(a))
+}
+
+fn node_may_delete(node: &Node, ctx: &mut MayDeleteCtx<'_>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || !ctx.tick() {
+        return true;
+    }
+    match node {
+        Node::Unknown(..) | Node::Arith(_) => true,
+        Node::Simple(words, redirs) => {
+            if words_may_delete(words, ctx, depth) || redirs_may_delete(redirs, ctx, depth) {
+                return true;
+            }
+            let cmd_words: &[Word] = words
+                .iter()
+                .position(|w| w.assignment().is_none())
+                .map_or(&[], |i| &words[i..]);
+            let Some(first_word) = cmd_words.first() else {
+                return false;
+            };
+            if !first_word
+                .parts
+                .iter()
+                .all(|p| matches!(p, Part::Lit { .. }))
+            {
+                return true;
+            }
+            let argv: Vec<String> = cmd_words.iter().map(word_text).collect();
+            let first = &argv[0];
+            if ctx.has_replace_token(first) {
+                return true;
+            }
+            if let Some(bodies) = ctx.st.funcs.get(first) {
+                if ctx.active_funcs.contains(first) {
+                    return true;
+                }
+                if !ctx.safe_funcs.contains(first) {
+                    ctx.active_funcs.insert(first.clone());
+                    let saved_appends = ctx.appends_input;
+                    ctx.appends_input = false;
+                    let may = bodies.iter().any(|body| {
+                        body.as_ref()
+                            .is_some_and(|b| node_may_delete(b, ctx, depth + 1))
+                    });
+                    ctx.appends_input = saved_appends;
+                    ctx.active_funcs.remove(first);
+                    if may {
+                        return true;
+                    }
+                    ctx.safe_funcs.insert(first.clone());
+                }
+            }
+            let saved_appends = ctx.appends_input;
+            ctx.appends_input = false;
+            let result = command_may_delete_inner(&argv, ctx, depth);
+            ctx.appends_input = saved_appends;
+            result
+        }
+        Node::Sub(body) | Node::Not(body) | Node::Func(_, body) | Node::Coproc(_, body) => {
+            node_may_delete(body, ctx, depth)
+        }
+        Node::For(_, words, body) | Node::Select(_, words, body) => {
+            words
+                .as_deref()
+                .is_some_and(|ws| words_may_delete(ws, ctx, depth))
+                || node_may_delete(body, ctx, depth)
+        }
+        Node::Anon(body, words) => {
+            words_may_delete(words, ctx, depth) || node_may_delete(body, ctx, depth)
+        }
+        Node::Redirected(body, redirs) => {
+            redirs_may_delete(redirs, ctx, depth) || node_may_delete(body, ctx, depth)
+        }
+        Node::Seq(items) | Node::AndOr(items, _) | Node::Pipe(items) | Node::Readings(items) => {
+            items.iter().any(|item| node_may_delete(item, ctx, depth))
+        }
+        Node::Case(words, arms) => {
+            words_may_delete(words, ctx, depth)
+                || arms.iter().any(|arm| node_may_delete(arm, ctx, depth))
+        }
+        Node::If(arms, otherwise) => {
+            arms.iter().any(|(cond, body)| {
+                node_may_delete(cond, ctx, depth) || node_may_delete(body, ctx, depth)
+            }) || otherwise
+                .as_deref()
+                .is_some_and(|b| node_may_delete(b, ctx, depth))
+        }
+        Node::Loop(cond, body) => {
+            node_may_delete(cond, ctx, depth) || node_may_delete(body, ctx, depth)
+        }
+        Node::Cond(words) => words_may_delete(words, ctx, depth),
+    }
+}
+
+fn words_may_delete(words: &[Word], ctx: &mut MayDeleteCtx<'_>, depth: usize) -> bool {
+    words.iter().any(|w| parts_may_delete(&w.parts, ctx, depth))
+}
+
+fn parts_may_delete(parts: &[Part], ctx: &mut MayDeleteCtx<'_>, depth: usize) -> bool {
+    if depth > MAX_DEPTH || !ctx.tick() {
+        return true;
+    }
+    parts.iter().any(|part| match part {
+        Part::Subst { script, .. } => node_may_delete(&Parser::parse(script), ctx, depth + 1),
+        Part::Arith { .. } | Part::Opaque { .. } => true,
+        Part::Param { op, index, .. } => {
+            if index.is_some() {
+                return true;
+            }
+            match op {
+                Some(ParamOp::Default { word, .. } | ParamOp::Alternate(word)) => {
+                    parts_may_delete(word, ctx, depth + 1)
+                }
+                Some(ParamOp::Strip { pattern, .. }) => {
+                    if pattern.contains(['$', '`']) {
+                        return true;
+                    }
+                    let mut lexer = Lexer::new(pattern);
+                    let mut w = Word::default();
+                    while lexer.peek(0).is_some() {
+                        lexer.word_char(&mut w, false);
+                    }
+                    parts_may_delete(&w.parts, ctx, depth + 1)
+                }
+                Some(ParamOp::Required) | None => false,
+            }
+        }
+        Part::Array(words) => words_may_delete(words, ctx, depth + 1),
+        Part::Lit { .. } | Part::Tilde(_) => false,
+    })
+}
+
+fn redirs_may_delete(redirs: &[Redir], ctx: &mut MayDeleteCtx<'_>, depth: usize) -> bool {
+    redirs.iter().any(|r| {
+        r.target
+            .as_ref()
+            .is_some_and(|w| parts_may_delete(&w.parts, ctx, depth))
+    })
 }
 
 /// Whether a command removes files: a remover, possibly behind launchers,
@@ -7829,14 +8269,14 @@ fn runs_remover(argv: &[String], depth: usize) -> bool {
     let Some(run) = unwrap(argv) else {
         return false;
     };
-    if run.unfinished {
+    if run.unfinished || run.unparseable {
         return true;
     }
     let Some(first) = run.argv.first() else {
         return false;
     };
     match program_name(first).as_str() {
-        "rm" | "rmdir" | "unlink" | "shred" | "srm" => true,
+        name if REMOVER_VERBS.contains(&name) => true,
         "xargs" => runs_remover(after_xargs_options(&run.argv[1..]).command, depth + 1),
         name if name == "eval" || crate::hooks::git_guard::is_shell(name) => {
             let script = if program_name(first) == "eval" {
@@ -10226,6 +10666,196 @@ mod tests {
         let odd = std::path::Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9/x"));
         assert!(super::real_prefix(odd).is_none());
         assert!(super::real_prefix(std::path::Path::new("/tmp/cafe/x")).is_some());
+    }
+
+    /// TSK-1704: non-destructive `xargs` / `bash -c` invocations (including
+    /// `export -f` + `xargs -P 4 -I{} bash -c 'run1 {}'` and `node --test`)
+    /// with zero deletion verbs must not be misclassified as recursive deletion.
+    #[test]
+    fn tsk1704_non_destructive_xargs_bash_c_is_allowed() {
+        for command in [
+            "run1() { node --test \"$1\"; }; export -f run1; printf 'a.test.js\\nb.test.js\\n' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "run1() { local f=\"$1\"; echo \"RUN $f\"; node --test \"$f\"; }; export -f run1; find test -name '*.test.js' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "export -f run1; printf 'a.test.js\\n' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "printf 'a.test.js\\nb.test.js\\n' | xargs -P 4 -I{} bash -c 'node --test \"{}\"'",
+            "printf 'a.test.js\\nb.test.js\\n' | xargs -P 4 -n 1 node --test",
+            "printf 'a.test.js\\n' | xargs -I{} echo 'item:{}'",
+            "printf 'a.test.js\\n' | xargs -n 1",
+        ] {
+            assert!(
+                verdict(command).is_none(),
+                "non-destructive xargs command should be allowed: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704: destructive recursive deletions via `xargs`, `bash -c`,
+    /// exported functions, `find -delete`, or unresolved targets must remain
+    /// blocked fail-closed.
+    #[test]
+    fn tsk1704_destructive_xargs_and_bash_c_remain_blocked() {
+        for command in [
+            "printf '/\\n' | xargs -P 4 -I{} bash -c 'rm -rf {}'",
+            "printf 'build\\n' | xargs -I{} bash -c 'rm -rf {}'",
+            "printf '/\\n' | xargs -n 1 rm -rf",
+            "printf 'ordinary\\n' | xargs -n 1 rm -rf",
+            "run1() { rm -rf \"$1\"; }; export -f run1; printf '/\\n' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "run1() { rm -rf \"$1\"; }; export -f run1; printf 'build\\n' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "printf 'rm\\n' | xargs -I{} bash -c '{} -rf /'",
+            "printf 'rm -rf /\\n' | xargs -I{} bash -c '{}'",
+            "run1() { node --test \"$1\"; }; export -f run1; printf 'a; rm -rf /\\n' | xargs -P 4 -I{} bash -c 'run1 {}'",
+            "printf 'a\\n' | xargs -I{} bash -c 'echo $(rm -rf {})'",
+            "bash -c 'rm -rf \"${x:-/}\"'",
+            "bash -c 'read x; rm -rf \"$x\"'",
+            "source ./env.sh; bash -c 'rm -rf \"$x\"'",
+            "x=/; bash -c 'rm -rf \"$x\"'",
+            "find / -delete",
+            "printf '/\\n' | xargs -I{} bash -c 'find {} -delete'",
+            "printf '/\\n' | xargs --unknown-flag foo rm -rf",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "destructive command must remain blocked: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704 (H1/M2): when `xargs` or `parallel` appends items from a
+    /// non-literal producer to a wrapper with no inner command, `find`, a
+    /// remover, or an interpreter/multi-tool, it must remain blocked fail-closed.
+    #[test]
+    fn tsk1704_appended_input_non_literal_producers_remain_blocked() {
+        for command in [
+            "cat list | xargs -P 4 env",
+            "cat list | xargs -P 4 sudo",
+            "cat list | xargs -P 4 nice",
+            "cat list | xargs -P 4 nohup",
+            "cat list | xargs -P 4 timeout 5",
+            "cat list | xargs -P 4 command",
+            "cat list | xargs -P 4 xargs",
+            "cat list | xargs -n 1 xargs -I{}",
+            "cat list | xargs -0 -P 4 xargs -r",
+            "cat list | xargs -P 4 find /x",
+            "cat list | xargs -P 4 rm -rf",
+            "cat list | xargs -P 4 git",
+            "cat list | xargs -P 4 busybox",
+            "cat list | xargs -P 4 perl",
+            "cat list | xargs -P 4 python",
+            "cat list | xargs -P 4 python3",
+            "cat list | xargs -P 4 ruby",
+            "cat list | xargs -P 4 node",
+            "cat list | xargs -P 4 deno",
+            "cat list | xargs -P 4 bun",
+            "cat list | xargs -P 4 pwsh",
+            "cat list | xargs -P 4 powershell",
+            "cat list | xargs -P 4 osascript",
+            "cat list | xargs -n 1 env",
+            "cat list | xargs -n 1 find /x",
+            "cat list | xargs -n 1 git",
+            "cat list | xargs -n 1 python3",
+            "cat list | xargs -I{} python3 -c '{}'",
+            "cat list | xargs -I{} node -e '{}'",
+            "cat list | xargs -I{} perl -e '{}'",
+            "cat list | xargs -I{} ruby -e '{}'",
+            "cat list | parallel -j4 env",
+            "cat list | parallel -j4 python3",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "non-literal appended/interpreter command must remain blocked: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704 (H2): an unparseable launch wrapper (such as `env` with an
+    /// unrecognized option) must fail closed rather than looking like an empty command.
+    #[test]
+    fn tsk1704_unparseable_wrapper_fails_closed() {
+        for command in [
+            "cat list | xargs -P 4 -I{} env --weird-opt rm -rf {}",
+            "printf '/\\n' | xargs -P 4 -I{} env --weird-opt rm -rf {}",
+            "cat list | xargs -n 1 env --weird-opt rm -rf",
+            "cat list | xargs -P 4 -I{} env -Z rm -rf {}",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "unparseable wrapper must remain blocked: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704 (H3): `parallel` default `{}` and brace replacement forms
+    /// (`{.}`, `{/}`, `{1}`, `{= =}`) in program position must fail closed.
+    #[test]
+    fn tsk1704_parallel_brace_forms_remain_blocked() {
+        for command in [
+            "parallel -j4 {} -rf / ::: rm",
+            "parallel -j4 {.} -rf / ::: rm",
+            "parallel -j4 {/} -rf / ::: /bin/rm",
+            "parallel -j4 {1} -rf / ::: rm",
+            "parallel -j4 {= s/x/rm/ =} -rf / ::: x",
+            "parallel -j4 bash -c '{.} -rf /' ::: rm",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "parallel brace-form command must remain blocked: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704 (H4): command-running shell constructs (`Part::Opaque`,
+    /// `ParamOp::Strip`, array subscripts in `Part::Param`, `Node::Arith`,
+    /// `Part::Arith`) must fail closed inside `command_may_delete`.
+    #[test]
+    fn tsk1704_command_running_constructs_fail_closed() {
+        for command in [
+            "cat list | xargs -P 4 -I{} bash -c 'echo \"{}\" \"${x/a/$(rm -rf /)}\"'",
+            "cat list | xargs -P 4 -I{} bash -c 'echo \"{}\" \"${x#$(rm -rf /)}\"'",
+            "cat list | xargs -P 4 -I{} bash -c 'echo \"{}\" \"${a[$(rm -rf /)]}\"'",
+            "cat list | xargs -P 4 -I{} bash -c 'echo \"{}\"; (( a[$(rm -rf /)] ))'",
+            "cat list | xargs -P 4 -I{} bash -c 'echo \"{}\" \"$(( a[$(rm -rf /)] ))\"'",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "command-running construct must remain blocked: {command}"
+            );
+        }
+    }
+
+    /// TSK-1704 (M4/M6): negative coverage for `sh -c`, `zsh -c`, `env`,
+    /// `sudo`, `eval`, `xargs -0`, `xargs -a`, `find -exec`/`-execdir ... +`,
+    /// variable-held command names, `bash script.sh`, and recursive/DAG functions.
+    #[test]
+    fn tsk1704_shells_wrappers_find_xargs_and_func_dag_blocked() {
+        for command in [
+            "cat list | xargs -P 4 -I{} sh -c 'rm -rf {}'",
+            "cat list | xargs -P 4 -I{} zsh -c 'rm -rf {}'",
+            "cat list | xargs -P 4 -I{} env rm -rf {}",
+            "cat list | xargs -P 4 -I{} sudo rm -rf {}",
+            "cat list | xargs -P 4 -I{} bash -c 'eval \"$1\"' _ {}",
+            "cat list | xargs -P 4 -I{} eval 'rm -rf {}'",
+            "cat list | xargs -0 -n 1 rm -rf",
+            "cat list | xargs -0 -P 4 env",
+            "xargs -a list -P 4 rm -rf",
+            "xargs -a list -P 4 env",
+            "cat list | xargs -P 4 -I{} bash -c 'find {} -exec rm -rf {} +'",
+            "cat list | xargs -P 4 -I{} bash -c 'find {} -execdir rm -rf {} +'",
+            "cat list | xargs -P 4 -I{} bash -c '$CMD -rf /'",
+            "cat list | xargs -P 4 -I{} bash script.sh {}",
+            "f() { f \"$1\"; }; export -f f; cat list | xargs -P 4 -I{} bash -c 'f {}'",
+            "f3() { rm -rf \"$1\"; }; f2() { f3 \"$1\"; f3 \"$1\"; }; f1() { f2 \"$1\"; f2 \"$1\"; }; export -f f1 f2 f3; cat list | xargs -P 4 -I{} bash -c 'f1 {}'",
+        ] {
+            assert!(
+                verdict(command).is_some(),
+                "negative security case must remain blocked: {command}"
+            );
+        }
+        // Benign function-call DAG must complete cleanly without exponential blowup.
+        let benign_dag = "f4() { echo \"$1\"; }; f3() { f4 \"$1\"; f4 \"$1\"; }; f2() { f3 \"$1\"; f3 \"$1\"; }; f1() { f2 \"$1\"; f2 \"$1\"; }; export -f f1 f2 f3 f4; printf 'a\\n' | xargs -P 4 -I{} bash -c 'f1 {}'";
+        assert!(
+            verdict(benign_dag).is_none(),
+            "benign function DAG should be allowed without blowup"
+        );
     }
 }
 

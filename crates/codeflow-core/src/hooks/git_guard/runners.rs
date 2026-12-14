@@ -19,6 +19,15 @@ pub(super) struct Body {
     /// (a leading `!` or an absolute path) or as `git credential-<name>`
     /// (TSK-1479).
     pub helper: super::HelperKind,
+    /// The Git subcommand whose run starts the command, when the reader
+    /// knows it (TSK-1680: exec-guard refuses a program a fetch or pull
+    /// starts).
+    pub verb: Option<String>,
+}
+
+/// The Git subcommand `args` run, for [`Body::verb`].
+fn verb_of(args: &[String]) -> Option<String> {
+    git_subcommand(args).map(|(verb, _)| verb.to_string())
 }
 
 #[derive(Default)]
@@ -1019,6 +1028,7 @@ fn external_body(
         command: quote_words(&words),
         directory: at,
         helper: super::HelperKind::NotHelper,
+        verb: Some(verb.to_string()),
     }))
 }
 
@@ -1901,6 +1911,7 @@ fn descend(
                     command: (*command).clone(),
                     directory: dir.clone(),
                     helper: *helper,
+                    verb: verb_of(args),
                 });
             }
         }
@@ -2800,6 +2811,7 @@ fn collect_segments(
                     command: normalized_command(&args, &env),
                     directory: at.clone(),
                     helper: super::HelperKind::NotHelper,
+                    verb: verb_of(&args),
                 });
             }
             bodies.extend(external_body(&args, &at, &env)?);
