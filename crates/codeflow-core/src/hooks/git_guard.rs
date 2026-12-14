@@ -4402,7 +4402,7 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// in [`Redirects::unread`] and judged by name.
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
     let joined = join_continuations(&decode_dollar_quotes(segment));
-    if (joined.contains("$'") || joined.contains("$\"")) && joined.contains('>') {
+    if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
             .collect();
@@ -4418,6 +4418,39 @@ pub(crate) fn redirect_writes(segment: &str) -> Redirects {
         patterns,
         unread: Vec::new(),
     }
+}
+
+/// Whether `text` holds both an unquoted ANSI-C/locale quote prefix (`$'` or
+/// `$"`) and an unquoted `>` outside single and double quotes. Quoted `$'` /
+/// `$"` endings (such as `grep -c '^<<<<<<<\|^>>>>>>>\|^=======$'`) and
+/// quoted `>` characters are ordinary text, never shell redirections.
+fn has_unquoted_dollar_quote_and_redirect(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let (mut single, mut double) = (false, false);
+    let (mut dollar_quote, mut redirect) = (false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '\\' if !single => i += 1,
+            '\'' if !double => single = !single,
+            '"' if !single => double = !double,
+            '$' if !single && !double => {
+                if matches!(chars.get(i), Some('\'' | '"')) {
+                    dollar_quote = true;
+                }
+            }
+            '>' if !single && !double && chars.get(i) != Some(&'(') => {
+                redirect = true;
+            }
+            _ => {}
+        }
+        if dollar_quote && redirect {
+            return true;
+        }
+    }
+    false
 }
 
 /// What the redirections of one command can write ([`redirect_writes`]).
@@ -4901,15 +4934,48 @@ pub(crate) fn line_path_words(line: &str) -> Vec<String> {
     .to_vec()
 }
 
-fn read_line_path_words(line: &str) -> Vec<String> {
-    let tokens: Vec<String> = line_expansion(line)
-        .segments
-        .iter()
-        .flat_map(|segment| shell_tokens(segment))
+/// Words of `segment` excluding inline script code arguments of an interpreter
+/// (`python3 -c CODE`, `node -e CODE`, etc.), while preserving its other
+/// arguments and any redirection targets. Returns `None` when `segment` is not
+/// an interpreter invocation carrying inline code.
+fn non_code_interpreter_words(segment: &str) -> Option<Vec<(String, bool)>> {
+    let (mut words, mut patterns) = command_argv_patterns(segment);
+    let raw_len = words.len();
+    strip_reserved_words(&mut words);
+    patterns.drain(..raw_len - words.len());
+    let (program, rest) = strip_launchers(&words)?;
+    let family = crate::security::outward::interpreter_family(basename(program))?;
+    let code_positions = crate::security::outward::interpreter_code_positions(family, rest);
+    if code_positions.is_empty() {
+        return None;
+    }
+    let rest_start = words.len() - rest.len();
+    let mut kept: Vec<(String, bool)> = words
+        .into_iter()
+        .zip(patterns)
+        .enumerate()
+        .filter(|(idx, _)| *idx < rest_start || !code_positions.contains(&(idx - rest_start)))
+        .map(|(_, pair)| pair)
         .collect();
-    line_words(line)
-        .map(str::to_string)
-        .chain(tokens)
+    let redirects = redirect_writes(segment);
+    kept.extend(redirects.targets.into_iter().zip(redirects.patterns));
+    kept.extend(redirects.unread.into_iter().map(|w| (w, true)));
+    kept.extend(redirect_reads(segment));
+    Some(kept)
+}
+
+fn read_line_path_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for segment in &line_expansion(line).segments {
+        if let Some(kept) = non_code_interpreter_words(segment) {
+            words.extend(kept.into_iter().map(|(word, _)| word));
+        } else {
+            words.extend(line_words(segment).map(str::to_string));
+            words.extend(shell_tokens(segment));
+        }
+    }
+    words
+        .into_iter()
         .flat_map(|word| {
             let value = word
                 .split_once('=')
@@ -4935,15 +5001,21 @@ pub(crate) fn line_path_readings(line: &str) -> Vec<(String, bool)> {
 }
 
 fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
-    let tokens = line_expansion(line)
-        .segments
-        .iter()
-        .flat_map(|segment| shell_words(segment))
-        .map(|word| (word.text, word.pattern))
-        .collect::<Vec<_>>();
-    line_words(line)
-        .map(|word| (word.to_string(), false))
-        .chain(tokens)
+    let mut words = Vec::new();
+    for segment in &line_expansion(line).segments {
+        if let Some(kept) = non_code_interpreter_words(segment) {
+            words.extend(kept);
+        } else {
+            words.extend(line_words(segment).map(|word| (word.to_string(), false)));
+            words.extend(
+                shell_words(segment)
+                    .into_iter()
+                    .map(|word| (word.text, word.pattern)),
+            );
+        }
+    }
+    words
+        .into_iter()
         .flat_map(|(word, pattern)| {
             let value = word
                 .split_once('=')
@@ -26733,6 +26805,88 @@ mod sed_grammar_tests {
             &[
                 "sed -i.json 's/a/b/' .codeflow/policy",
                 "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_quoted_redirect_tokens_in_grep_regex_are_not_redirects() {
+        let (_dir, root) = project();
+        for cmd in [
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md",
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' .codeflow/policy.json",
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" README.md"#,
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" .codeflow/policy.json"#,
+        ] {
+            let writes = super::redirect_writes(cmd);
+            assert!(
+                writes.targets.is_empty() && writes.unread.is_empty(),
+                "quoted redirect tokens must not parse as redirects: {cmd}: targets={:?}, unread={:?}",
+                writes.targets,
+                writes.unread
+            );
+            let findings = judged(cmd, &root);
+            assert!(
+                findings.is_empty(),
+                "read-only grep with quoted conflict-marker regex must be allowed: {cmd}: {findings:?}"
+            );
+        }
+
+        // Real redirects overwriting enforcement paths must still refuse.
+        assert_refused(
+            &[
+                r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md > .codeflow/policy.json",
+                r#"echo "foo$" > .codeflow/policy.json"#,
+                r"printf x > $'.codeflow/\x70olicy.json'",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_inline_python_regex_literal_is_not_curl_output_target() {
+        let (_dir, root) = project();
+        let compound_unresolved = r#"curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#;
+        assert!(
+            super::line_names(compound_unresolved, &root, &root).is_none(),
+            "inline python3 -c regex literal r'\\n##' must not trigger line_names"
+        );
+
+        let curl_tokens = super::shell_tokens(r#"curl -sS -o "$OUT" https://example.com"#);
+        let curl_violation = super::integrity_write_violation(
+            &curl_tokens,
+            &super::Redirects::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+            compound_unresolved,
+        );
+        assert!(
+            curl_violation.is_none(),
+            "curl must not misread inline python3 -c regex literal as output target: {curl_violation:?}"
+        );
+
+        for allowed in [
+            r#"curl -sS -o /tmp/page.md https://example.com && python3 -c "import re; re.split(r'\n##', open('/tmp/page.md').read())""#,
+            r#"curl -sS https://example.com | python3 -c "import re, sys; re.split(r'\n##', sys.stdin.read())""#,
+            r#"OUT=/tmp/page.md; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#,
+            r#"HOME=/tmp/h; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#,
+        ] {
+            let findings = judged(allowed, &root);
+            assert!(
+                findings.is_empty(),
+                "compound curl + python3 -c with r'\\n##' must be allowed: {allowed}: {findings:?}"
+            );
+        }
+
+        // Real curl/redirect writes to enforcement paths must still refuse.
+        assert_refused(
+            &[
+                r#"curl -sS -o .codeflow/policy.json https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"curl -sS --output .git/hooks/pre-commit https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"OUT=.codeflow/policy.json; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"python3 -c "import re; re.split(r'\n##', 'x')" > .codeflow/policy.json"#,
             ],
             &root,
         );
