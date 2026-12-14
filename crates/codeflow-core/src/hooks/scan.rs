@@ -265,12 +265,16 @@ mod tests {
     // built at runtime so the source carries no literal credential assignment.
     #[test]
     fn test_midvalue_placeholder_word_still_flagged() {
-        let mid_example = format!("a1{}9Z8yLiveKey24", "examp".to_string() + "le");
-        let mid_xxxx = format!("p4ss{}liveSecret77", "XX".to_string() + "XX");
-        let mid_dummy = format!("real{}LookingButLive9", "dum".to_string() + "my");
-        for val in [mid_example, mid_xxxx, mid_dummy] {
+        const CASES: [&str; 3] = ["mid-example", "mid-xxxx", "mid-dummy"];
+        let values = [
+            format!("a1{}9Z8yLiveKey24", "examp".to_string() + "le"),
+            format!("p4ss{}liveSecret77", "XX".to_string() + "XX"),
+            format!("real{}LookingButLive9", "dum".to_string() + "my"),
+        ];
+        for (idx, val) in values.iter().enumerate() {
             let line = format!(r#"api_key = "{val}""#);
-            assert!(scan_line(&line).is_some(), "must flag live value: {line}");
+            let case = CASES[idx];
+            assert!(scan_line(&line).is_some(), "must flag live value ({case})");
         }
     }
 
@@ -374,16 +378,24 @@ mod tests {
     // a message catalog is a label lookup, not a credential.
     #[test]
     fn test_message_catalog_key_is_not_a_credential() {
-        for (key, sep, value) in [
+        for (field, sep, id) in [
             ("  password", ": ", "landing.ask.a.password"),
             ("auth_token", ": ", "account.security.token_hint"),
             ("access_token", " = ", "settings.api.accessToken"),
             ("password", ": ", "signup.step2.choose-password"),
         ] {
-            let line = format!("{},", assignment(key, sep, value));
-            assert_eq!(scan_line(&line), None, "message key flagged: {line}");
+            let line = format!("{},", assignment(field, sep, id));
+            assert_eq!(
+                scan_line(&line),
+                None,
+                "message catalog id flagged ({id}, double-quoted)"
+            );
             let single = line.replace('"', "'");
-            assert_eq!(scan_line(&single), None, "message key flagged: {single}");
+            assert_eq!(
+                scan_line(&single),
+                None,
+                "message catalog id flagged ({id}, single-quoted)"
+            );
         }
     }
 
@@ -396,13 +408,13 @@ mod tests {
         assert_eq!(
             scan_line(&line),
             Some("credential assignment"),
-            "must flag sentence-case passphrase: {line}"
+            "must flag sentence-case passphrase (colon syntax)"
         );
         let eq_line = assignment("password", " = ", &passphrase);
         assert_eq!(
             scan_line(&eq_line),
             Some("credential assignment"),
-            "must flag sentence-case passphrase: {eq_line}"
+            "must flag sentence-case passphrase (equals syntax)"
         );
     }
 
@@ -410,8 +422,17 @@ mod tests {
     // shape, or one live value beside an exempt key, is still a finding.
     #[test]
     fn test_message_key_exemption_stays_narrow() {
+        const CASES: [&str; 7] = [
+            "too few segments",
+            "uppercase leading segment",
+            "words with digits or symbols",
+            "lowercase passphrase",
+            "sentence-case passphrase",
+            "single word",
+            "live credential",
+        ];
         let secret = format!("R3al{}", "LiveSecretValue99");
-        for value in [
+        let values = [
             // Too few segments for a catalog key.
             format!("{}.{}", "s3cr3tValue", "42x"),
             // A catalog key starts with a lowercase segment.
@@ -424,12 +445,14 @@ mod tests {
             // A single word is not a catalog key.
             format!("Accessible{}", "RoutesToken"),
             secret.clone(),
-        ] {
-            let line = assignment("password", ": ", &value);
+        ];
+        for (idx, value) in values.iter().enumerate() {
+            let line = assignment("password", ": ", value);
+            let case = CASES[idx];
             assert_eq!(
                 scan_line(&line),
                 Some("credential assignment"),
-                "must flag: {line}"
+                "must flag non-catalog case: {case}"
             );
         }
         let key = assignment("password", ": ", "landing.ask.a.password");
@@ -475,6 +498,44 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file, "b.txt");
         assert_eq!(hits[0].pattern, "Slack token");
+    }
+
+    #[test]
+    fn test_scan_diff_output_never_contains_secret_value() {
+        let secret = format!("R3al{}", "LiveSecretValue99");
+        let passphrase = format!("{} horse battery staple", "Correct");
+        let token = format!("ghp_{}", "A".repeat(36));
+        let diff = format!(
+            "+++ b/src/auth.rs\n@@ -0,0 +1,3 @@\n+{}\n+{}\n+token: {token}\n",
+            assignment("api_key", " = ", &secret),
+            assignment("password", ": ", &passphrase),
+        );
+        let hits = scan_diff(&diff);
+        assert_eq!(hits.len(), 3);
+        assert!(hits[0].file == "src/auth.rs");
+        assert_eq!(hits[0].line, 1);
+        assert_eq!(hits[0].pattern, "credential assignment");
+        assert!(hits[1].file == "src/auth.rs");
+        assert_eq!(hits[1].line, 2);
+        assert_eq!(hits[1].pattern, "credential assignment");
+        assert!(hits[2].file == "src/auth.rs");
+        assert_eq!(hits[2].line, 3);
+        assert_eq!(hits[2].pattern, "GitHub token");
+        for hit in &hits {
+            let rendered = format!("{hit:?}");
+            assert!(
+                !rendered.contains(&secret),
+                "hit diagnostic must not contain raw secret value"
+            );
+            assert!(
+                !rendered.contains(&passphrase),
+                "hit diagnostic must not contain raw passphrase"
+            );
+            assert!(
+                !rendered.contains(&token),
+                "hit diagnostic must not contain raw token"
+            );
+        }
     }
 
     #[test]
