@@ -2601,7 +2601,7 @@ fn named_targets(
     let mut names = Vec::new();
     for commit in commits {
         for record in store.records_at(commit, task)? {
-            if let Some(target) = record.integration_target {
+            if let Some(target) = record.integration_target.clone() {
                 if !names.contains(&target) {
                     names.push(target);
                 }
