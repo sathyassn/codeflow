@@ -2262,7 +2262,9 @@ pub(crate) fn reader_program(program: &str, args: &[String]) -> bool {
         "source" | "." | "eval" | "exec" | "git" => false,
         "sed" | "gsed" => sed_filter_reads(args),
         "awk" | "gawk" | "mawk" | "nawk" => awk_reads(args),
-        "date" => !args.iter().any(|a| a == "-s" || a.starts_with("--set")),
+        "date" => !args
+            .iter()
+            .any(|a| a.starts_with("--s") || cluster_has(a, 's', "")),
         "sort" => !args.iter().any(|a| {
             a.starts_with("--output")
                 || a.starts_with("--compress-program")
@@ -3478,7 +3480,6 @@ fn patch_dry_run(args: &[String]) -> bool {
         "--unified",
         "--context",
         "--normal",
-        "--ed",
         "--force",
         "--batch",
         "--no-backup-if-mismatch",
@@ -3536,7 +3537,7 @@ fn patch_dry_run(args: &[String]) -> bool {
         } else if let Some(cluster) = arg.strip_prefix('-').filter(|s| !s.is_empty()) {
             let mut chars = cluster.chars();
             while let Some(ch) = chars.next() {
-                if matches!(ch, 'o' | 'r') {
+                if matches!(ch, 'o' | 'r' | 'e') {
                     return false;
                 }
                 if matches!(ch, 'd' | 'i' | 'p' | 'F' | 'B' | 'Y' | 'z' | 'V') {

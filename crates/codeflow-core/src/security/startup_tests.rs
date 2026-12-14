@@ -2577,8 +2577,34 @@ fn tsk_1621_ac13_patch_dry_run_outside_startup_files_allowed() {
         ),
         format!("patch -p1 -d ~ -i {}", scratch_diff.display()),
         format!("patch -p1 ~/.zshrc < {}", scratch_diff.display()),
+        // R1 L3 controls: ed-style patches (`--ed`, `-e`, clustered `-pe`) fail closed.
+        format!(
+            "patch -p1 --dry-run --ed -d ~ -i {}",
+            scratch_diff.display()
+        ),
+        format!("patch -p1 --dry-run -e -d ~ -i {}", scratch_diff.display()),
+        format!("patch -ep1 --dry-run -d ~ -i {}", scratch_diff.display()),
     ] {
         let found = f.judge(&blocked);
         assert!(refused(&found), "AC-13 control must refuse: {blocked}");
+    }
+}
+
+/// R1 L2: `date` with clustered `-s` (`-us`) or GNU `--s*` abbreviations (`--s`, `--se`, `--set`)
+/// must not be classified as a read-only utility.
+#[test]
+fn tsk_1621_r1_date_set_flags_not_reader() {
+    assert!(reader_program("date", &["-u".into(), "+%Y-%m-%d".into()]));
+    for setting in [
+        vec!["-s".into(), "2026-01-01".into()],
+        vec!["-us".into(), "2026-01-01".into()],
+        vec!["--set=2026-01-01".into()],
+        vec!["--se".into(), "2026-01-01".into()],
+        vec!["--s".into(), "2026-01-01".into()],
+    ] {
+        assert!(
+            !reader_program("date", &setting),
+            "date {setting:?} must not be treated as a read-only reader"
+        );
     }
 }

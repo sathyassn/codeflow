@@ -5441,12 +5441,6 @@ fn literal_sed_scripts(line: &str, args: &[String]) -> Vec<bool> {
         .collect()
 }
 
-/// The text floor for `sed`: any argument that names an enforcement path
-/// refuses, script and option values included, so a `w`, `W` or GNU `e`
-/// command and a comment alike count. The one clearance is a plain read:
-/// without `-i`, a name that both grammars read as an input file. A `-f`
-/// script is read and judged the same way; one read from the input is
-/// judged by the rest of the command line.
 /// Whether a literal `sed` file operand resolves outside every repository and
 /// outside every enforcement path (TSK-1621 AC-19). Fails closed (`false`)
 /// for unresolved words, globs, parent traversal in absent tails, or paths
@@ -5506,6 +5500,12 @@ fn is_sed_script_arg_in(args: &[String], arg: &str, spec: &OptionSpec) -> bool {
     })
 }
 
+/// The text floor for `sed`: any argument that names an enforcement path
+/// refuses, script and option values included, so a `w`, `W` or GNU `e`
+/// command and a comment alike count. The one clearance is a plain read:
+/// without `-i`, a name that both grammars read as an input file. A `-f`
+/// script is read and judged the same way; one read from the input is
+/// judged by the rest of the command line.
 fn sed_text_violation(
     args: &[String],
     level: PolicyLevel,
@@ -23705,8 +23705,6 @@ pub struct DiscardQuery<'a> {
 pub type DiscardLookup<'a> =
     Option<&'a dyn Fn(&DiscardQuery<'_>) -> Result<Option<String>, String>>;
 
-/// Normalize the destructive forms with the same option parser as other rules.
-#[allow(clippy::too_many_lines)] // One explicit arm per supported Git discard operation.
 /// Whether `rest` is a proven `git branch --list` invocation whose every
 /// argument is a literal listing flag (`--list`, `-a`, `-v`) or a passive
 /// pattern operand, with nothing generated, unresolved, or brace-expanded
@@ -23735,7 +23733,8 @@ fn is_proven_branch_listing(rest: &[String]) -> bool {
     has_list
 }
 
-#[allow(clippy::too_many_lines)]
+/// Normalize the destructive forms with the same option parser as other rules.
+#[allow(clippy::too_many_lines)] // One explicit arm per supported Git discard operation.
 fn discard_intent(
     sub: &str,
     rest: &[String],
@@ -24939,6 +24938,10 @@ mod sed_grammar_tests {
                 "echo x > ./.git/hooks/x",
                 "cp install-kit.sh .codeflow/pol*",
                 "p=.codeflow/policy.json; cp install-kit.sh \"$p\"",
+                // R1 L4 controls: quoted glob inside nested shell strings must stay refused.
+                "bash -c 'cp install-kit.sh .codeflow/pol*'",
+                "eval \"cp install-kit.sh .codeflow/pol*\"",
+                "echo a | xargs sh -c 'cp install-kit.sh .codeflow/pol*'",
             ],
             &root,
         );
@@ -25051,6 +25054,22 @@ mod sed_grammar_tests {
             "perl -e 'qx[git -C path push]'".to_string(),
             format!(
                 "CMD='import os; os.system(\"git -C path push\")'; python3 -I - {} <<PYEOF\n$CMD\nprint('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            // R1 M1 controls: obfuscated process execution across Perl, Ruby, Python, Node
+            // must fail closed under the allowlist (never rely on a denylist).
+            "perl -e 'readpipe(\"git -C path push\")'".to_string(),
+            "perl -e 'open(F, \"git -C path push |\")'".to_string(),
+            "ruby -e 'IO.read(\"|git -C path push\")'".to_string(),
+            "ruby -e 'Kernel.open(\"|git -C path push\")'".to_string(),
+            "python3 -c \"import os; vars(os)['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os; os.__dict__['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os, operator; operator.attrgetter('sys'+'tem')(os)('git -C path push')\"".to_string(),
+            "node -e \"require('child_'+'process').execSync('git -C path push')\"".to_string(),
+            // R1 M2 control: two-heredoc line with first quoted (`<<'A'`) and second unquoted
+            // (`<<B`) feeding the interpreter must fail closed.
+            format!(
+                "X='import os; os.system(\"git -C path push\")'; cat <<'A' >/dev/null; python3 -I - {} <<B\nhello\nA\n$X\nprint('git -C path push')\nB",
                 draft.display()
             ),
         ] {

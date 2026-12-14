@@ -11,159 +11,238 @@ use crate::hooks::policy::SecuritySection;
 use crate::hooks::Violation;
 use std::path::{Path, PathBuf};
 
-/// Whether the heredoc delimiter on `header` (the line containing `<<`) is
-/// quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, with optional `<<-`), so the shell
-/// performs no `$` expansion inside the heredoc body.
-fn heredoc_is_quoted(header: &str) -> bool {
-    let Some((_, after)) = header.split_once("<<") else {
-        return false;
-    };
-    let after = after.strip_prefix('-').unwrap_or(after);
-    let delim = after.trim_start_matches([' ', '\t']);
-    delim.starts_with(['\'', '"', '\\'])
+/// Extract every `<<` heredoc marker on `header` (skipping `<<<` here-strings)
+/// as `(delimiter, quoted, strip_tabs)`. A marker is `quoted` only when its
+/// delimiter starts with `'`, `"`, or `\` and is non-empty.
+fn heredoc_markers(header: &str) -> Vec<(String, bool, bool)> {
+    let mut markers = Vec::new();
+    let bytes = header.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+            // Skip `<<<` (here-string, not a heredoc).
+            if bytes.get(i + 2) == Some(&b'<') {
+                while i < bytes.len() && bytes[i] == b'<' {
+                    i += 1;
+                }
+                continue;
+            }
+            i += 2;
+            let strip_tabs = if bytes.get(i) == Some(&b'-') {
+                i += 1;
+                true
+            } else {
+                false
+            };
+            while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+                i += 1;
+            }
+            let rest = &header[i..];
+            let (delim, quoted, consumed) = if let Some(after) = rest.strip_prefix('\'') {
+                match after.find('\'') {
+                    Some(end) if end > 0 => (after[..end].to_string(), true, end + 2),
+                    _ => (String::new(), false, 1),
+                }
+            } else if let Some(after) = rest.strip_prefix('"') {
+                match after.find('"') {
+                    Some(end) if end > 0 => (after[..end].to_string(), true, end + 2),
+                    _ => (String::new(), false, 1),
+                }
+            } else if let Some(after) = rest.strip_prefix('\\') {
+                let end = after
+                    .find(|c: char| {
+                        c.is_ascii_whitespace()
+                            || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
+                    })
+                    .unwrap_or(after.len());
+                if end > 0 {
+                    (after[..end].to_string(), true, end + 1)
+                } else {
+                    (String::new(), false, 1)
+                }
+            } else {
+                let end = rest
+                    .find(|c: char| {
+                        c.is_ascii_whitespace()
+                            || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')')
+                    })
+                    .unwrap_or(rest.len());
+                (rest[..end].to_string(), false, end)
+            };
+            markers.push((delim, quoted, strip_tabs));
+            i += consumed;
+        } else {
+            i += 1;
+        }
+    }
+    markers
 }
 
-/// Identifier tokens indicating process, shell, or dynamic-evaluation
-/// primitives in non-shell interpreter source (TSK-1621 AC-8, AC-16).
-const INTERPRETER_EXEC_IDENTIFIERS: &[&str] = &[
-    "subprocess",
-    "popen",
-    "popen2",
-    "popen3",
-    "popen4",
-    "system",
-    "exec",
-    "execv",
-    "execve",
-    "execvp",
-    "execvpe",
-    "execl",
-    "execle",
-    "execlp",
-    "execlpe",
-    "fexecve",
-    "spawn",
-    "spawnl",
-    "spawnle",
-    "spawnlp",
-    "spawnlpe",
-    "spawnv",
-    "spawnve",
-    "spawnvp",
-    "spawnvpe",
-    "posix_spawn",
-    "posix_spawnp",
-    "spawnsync",
-    "execsync",
-    "execfile",
-    "fork",
-    "forkpty",
-    "vfork",
-    "eval",
-    "compile",
-    "__import__",
-    "importlib",
-    "runpy",
-    "pty",
-    "ctypes",
-    "cffi",
-    "builtins",
-    "__builtins__",
-    "getattr",
-    "globals",
-    "locals",
-    "child_process",
-    "open3",
-    "processbuilder",
-    "getruntime",
-    "shell_exec",
-    "passthru",
-    "proc_open",
-    "startfile",
-    "create_subprocess_exec",
-    "create_subprocess_shell",
-    "subprocess_exec",
-    "subprocess_shell",
-    "plumbum",
-    "pexpect",
-    "kernel",
-    "dlopen",
-    "syscall",
-    "check_call",
-    "check_output",
-];
+/// Whether every heredoc delimiter on `header` (the line containing `<<`) is
+/// quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, with optional `<<-`), so the shell
+/// performs no `$` expansion inside any heredoc body (TSK-1621 AC-16).
+/// Fails closed (`false`) when no heredoc marker is present or any marker on
+/// the line is unquoted.
+fn heredoc_is_quoted(header: &str) -> bool {
+    let markers = heredoc_markers(header);
+    !markers.is_empty() && markers.iter().all(|(_, quoted, _)| *quoted)
+}
 
-/// Syntax substrings indicating process or shell execution in non-shell
-/// interpreter source (TSK-1621 AC-8, AC-16).
-const INTERPRETER_EXEC_SUBSTRINGS: &[&str] = &[
-    "deno.command",
-    "bun.spawn",
-    "commands.get",
-    "process.binding",
-    "new function",
-    "import sh",
-    "from sh ",
-    "sh -c",
-    "bash -c",
-    "zsh -c",
-    "dash -c",
-    "cmd /c",
-    "powershell",
-    "\"-|",
-    "'-|",
-    "\"|-",
-    "'|-",
-];
+/// Parse a single plain string literal (`'...'` or `"..."`) at the start of `s`.
+/// Rejects string prefixes (such as Python `f'...'`), backtick templates, and
+/// double-quoted interpolation syntax (`$`, `` ` ``, `#{`, `@{`) so the parsed
+/// literal is proven to perform no runtime evaluation in Python, Ruby, Perl, or
+/// JS.
+fn parse_plain_string_literal(s: &str) -> Option<(String, &str)> {
+    let mut chars = s.char_indices();
+    let (_, quote) = chars.next()?;
+    if quote != '\'' && quote != '"' {
+        return None;
+    }
+    let mut value = String::new();
+    let mut escaped = false;
+    let mut prev = '\0';
+    for (idx, ch) in chars {
+        if escaped {
+            value.push(ch);
+            escaped = false;
+            prev = '\0';
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == quote {
+            return Some((value, &s[idx + ch.len_utf8()..]));
+        }
+        if quote == '"' && (ch == '$' || ch == '`' || (ch == '{' && matches!(prev, '#' | '@'))) {
+            return None;
+        }
+        value.push(ch);
+        prev = ch;
+    }
+    None
+}
+
+/// Whether a single source line is proven to be passive output or plain-file
+/// write of string literals only (allowlist; fails closed on everything else).
+fn is_passive_interpreter_statement(line: &str) -> bool {
+    let s = line.trim();
+    if s.is_empty() || s.starts_with('#') || s.starts_with("//") {
+        return true;
+    }
+    for prefix in ["print", "puts", "console.log"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            let rest = rest.trim_start_matches([' ', '\t']);
+            let Some(mut rest) = rest.strip_prefix('(') else {
+                return false;
+            };
+            rest = rest.trim_start_matches([' ', '\t']);
+            if !rest.starts_with(')') {
+                loop {
+                    let Some((_, after)) = parse_plain_string_literal(rest) else {
+                        return false;
+                    };
+                    rest = after.trim_start_matches([' ', '\t']);
+                    if let Some(next) = rest.strip_prefix(',') {
+                        rest = next.trim_start_matches([' ', '\t']);
+                    } else {
+                        break;
+                    }
+                }
+            }
+            let Some(rest) = rest.strip_prefix(')') else {
+                return false;
+            };
+            let rest = rest.trim_start_matches([' ', '\t']);
+            let rest = rest.strip_suffix(';').unwrap_or(rest).trim();
+            return rest.is_empty();
+        }
+    }
+    if let Some(rest) = s.strip_prefix("open") {
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let Some(rest) = rest.strip_prefix('(') else {
+            return false;
+        };
+        let Some((path, rest)) = parse_plain_string_literal(rest.trim_start_matches([' ', '\t']))
+        else {
+            return false;
+        };
+        if path.is_empty() || path.contains('|') {
+            return false;
+        }
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix(',') else {
+            return false;
+        };
+        let Some((mode, rest)) = parse_plain_string_literal(rest.trim_start_matches([' ', '\t']))
+        else {
+            return false;
+        };
+        if !matches!(mode.as_str(), "w" | "a" | "x" | "wt" | "at" | "xt") {
+            return false;
+        }
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix(')') else {
+            return false;
+        };
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix('.') else {
+            return false;
+        };
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix("write") else {
+            return false;
+        };
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix('(') else {
+            return false;
+        };
+        let Some((_, rest)) = parse_plain_string_literal(rest.trim_start_matches([' ', '\t']))
+        else {
+            return false;
+        };
+        let Some(rest) = rest.trim_start_matches([' ', '\t']).strip_prefix(')') else {
+            return false;
+        };
+        let rest = rest.trim_start_matches([' ', '\t']);
+        let rest = rest.strip_suffix(';').unwrap_or(rest).trim();
+        return rest.is_empty();
+    }
+    false
+}
 
 /// Whether non-shell interpreter source code is proven to execute no external
-/// process, shell command, or dynamic code/import primitive (TSK-1621 AC-8,
-/// AC-16). Checks both exact identifier tokens (catching whitespace before
-/// `(` and function-object aliases such as `f = os.system`) and language
-/// execution syntax (Ruby `%x`, Perl `qx` / pipe `open`, shell invocations).
-/// Returns `false` (fail-closed) whenever any primitive appears.
-fn interpreter_code_proves_no_process_execution(code: &str) -> bool {
+/// process, shell command, or dynamic evaluation primitive (TSK-1621 AC-8,
+/// AC-16). Uses a strict allowlist: every statement must be a recognized
+/// passive print or plain-file write of string literals. Everything else fails
+/// closed (`false`).
+fn interpreter_code_proves_no_process_execution(
+    code: &str,
+    heredoc_closing: Option<&(String, bool)>,
+) -> bool {
     if code.is_empty() || code.contains("__unresolved_shell_code") {
         return false;
     }
-    // Fail closed on backticks (Ruby/Perl command execution) or shell
-    // command substitutions.
-    if code.contains('`') || code.contains("$(") {
-        return false;
-    }
-    let lower = code.to_ascii_lowercase();
-    if INTERPRETER_EXEC_SUBSTRINGS
-        .iter()
-        .any(|needle| lower.contains(needle))
-    {
-        return false;
-    }
-    // Ruby `%x<delim>` and Perl `qx<delim>` command execution operators.
-    let bytes = lower.as_bytes();
-    for i in 0..bytes.len() {
-        if bytes[i..].starts_with(b"%x")
-            && bytes
-                .get(i + 2)
-                .is_some_and(|b| b.is_ascii_punctuation() || b.is_ascii_whitespace())
-        {
+    let mut lines: Vec<&str> = code.lines().collect();
+    if let Some((delim, strip_tabs)) = heredoc_closing {
+        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+            lines.pop();
+        }
+        let Some(last) = lines.last().copied() else {
+            return false;
+        };
+        let trimmed = last.trim_end_matches('\r');
+        let candidate = if *strip_tabs {
+            trimmed.trim_start_matches('\t')
+        } else {
+            trimmed
+        };
+        if candidate != delim {
             return false;
         }
-        if bytes[i..].starts_with(b"qx")
-            && (i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_'))
-            && bytes
-                .get(i + 2)
-                .is_some_and(|b| b.is_ascii_punctuation() || b.is_ascii_whitespace())
-        {
-            return false;
-        }
+        lines.pop();
     }
-    // Check every identifier token (exact match, immune to spaces/newlines before `(`
-    // or aliasing like `f = os.system`).
-    for ident in lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-        if !ident.is_empty() && INTERPRETER_EXEC_IDENTIFIERS.contains(&ident) {
-            return false;
-        }
-    }
-    true
+    !lines.is_empty()
+        && lines
+            .iter()
+            .all(|line| is_passive_interpreter_statement(line))
 }
 
 #[cfg(test)]
@@ -180,8 +259,13 @@ pub(crate) fn evaluate_at(
     visit(command, cwd, 0, &mut parsed);
     let mut embedded = Parsed::default();
     for (idx, code) in parsed.code.iter().enumerate() {
-        let passive_interpreter = parsed.interpreter_code_indices.contains(&idx)
-            && interpreter_code_proves_no_process_execution(code);
+        let passive_interpreter =
+            parsed
+                .interpreter_code_indices
+                .get(&idx)
+                .is_some_and(|closing| {
+                    interpreter_code_proves_no_process_execution(code, closing.as_ref())
+                });
         let mut body_embedded = Parsed::default();
         let words = literal_words(code);
         for at in 0..words.len() {
@@ -300,10 +384,10 @@ struct Parsed {
     families: Vec<(&'static str, Option<PathBuf>)>,
     code: Vec<String>,
     /// Indices into `code` that come from a non-shell interpreter (e.g.
-    /// Python/Node/Ruby/Perl `-c`/`-e` or stdin heredoc), where bare text
-    /// cannot execute `git` unless the program invokes a process/shell
-    /// primitive (TSK-1621 AC-8, AC-16).
-    interpreter_code_indices: std::collections::HashSet<usize>,
+    /// Python/Node/Ruby/Perl `-c`/`-e` or single-heredoc stdin), mapped to
+    /// `Some((closing_delim, strip_tabs))` for a stdin heredoc or `None` for
+    /// inline `-c`/`-e` code (TSK-1621 AC-8, AC-16).
+    interpreter_code_indices: std::collections::HashMap<usize, Option<(String, bool)>>,
     stdin_interpreter: usize,
     commands: Vec<Unwrapped>,
     /// Literal stdin at the current command position, scoped across recursion.
@@ -893,10 +977,18 @@ fn visit_literal(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Pars
             if let Some((header, body)) = command.split_once('\n') {
                 let idx = out.code.len();
                 out.code.push(body.to_string());
-                // An unquoted heredoc holding `$` expands shell variables into
-                // code at runtime, so it cannot be proven passive.
-                if heredoc_is_quoted(header) || !body.contains('$') {
-                    out.interpreter_code_indices.insert(idx);
+                let markers = heredoc_markers(header);
+                // Only a single-heredoc header whose delimiter is quoted (or
+                // whose body holds no `$` for shell expansion) can be proven
+                // passive; multi-heredoc headers and unquoted `$` bodies fail
+                // closed.
+                if markers.len() == 1
+                    && !markers[0].0.is_empty()
+                    && (heredoc_is_quoted(header) || !body.contains('$'))
+                {
+                    let (delim, _, strip_tabs) = &markers[0];
+                    out.interpreter_code_indices
+                        .insert(idx, Some((delim.clone(), *strip_tabs)));
                 }
             }
         }
@@ -3018,8 +3110,9 @@ fn record_interpreter(
             }
             found = true;
         }
-        out.interpreter_code_indices
-            .extend(code_from..out.code.len());
+        for idx in code_from..out.code.len() {
+            out.interpreter_code_indices.insert(idx, None);
+        }
         if !found {
             out.stdin_interpreter += 1;
         }
@@ -5156,6 +5249,48 @@ mod r22_tests {
         }
         if !skipped.is_empty() {
             eprintln!("skipped, launcher not installed or not this shell's: {skipped:?}");
+        }
+    }
+
+    #[test]
+    fn tsk_1621_r1_heredoc_is_quoted_checks_all_markers() {
+        assert!(heredoc_is_quoted("python3 -I - draft.md <<'PYEOF'"));
+        assert!(heredoc_is_quoted("python3 -I - draft.md <<-\"PYEOF\""));
+        assert!(heredoc_is_quoted("python3 -I - draft.md <<\\PYEOF"));
+        assert!(heredoc_is_quoted("cat <<'A' >/dev/null; python3 - <<'B'"));
+        assert!(!heredoc_is_quoted("python3 -I - draft.md <<PYEOF"));
+        assert!(!heredoc_is_quoted("cat <<'A' >/dev/null; python3 - <<B"));
+        assert!(!heredoc_is_quoted("cat <<A >/dev/null; python3 - <<'B'"));
+        assert!(!heredoc_is_quoted("python3 - <<<'not a heredoc'"));
+    }
+
+    #[test]
+    fn tsk_1621_r1_passive_interpreter_allowlist_fails_closed() {
+        assert!(interpreter_code_proves_no_process_execution(
+            "print('git -C path push')\nPYEOF",
+            Some(&("PYEOF".to_string(), false))
+        ));
+        assert!(interpreter_code_proves_no_process_execution(
+            "open('/tmp/check.py', 'w').write('git -C /nonexistent/repo push')",
+            None
+        ));
+        // Obfuscated process execution forms must fail closed.
+        for code in [
+            "readpipe(\"git -C path push\")",
+            "open(F, \"git -C path push |\")",
+            "IO.read(\"|git -C path push\")",
+            "Kernel.open(\"|git -C path push\")",
+            "import os; vars(os)['sys'+'tem']('git -C path push')",
+            "import os; os.__dict__['sys'+'tem']('git -C path push')",
+            "import os, operator; operator.attrgetter('sys'+'tem')(os)('git -C path push')",
+            "require('child_'+'process').execSync('git -C path push')",
+            "print(\"#{`git -C path push`}\")",
+            "open('|git -C path push', 'w').write('x')",
+        ] {
+            assert!(
+                !interpreter_code_proves_no_process_execution(code, None),
+                "allowlist must reject `{code}`"
+            );
         }
     }
 }
