@@ -650,6 +650,20 @@ fn first_non_shell_git_config_token(body: &str) -> Option<String> {
     None
 }
 
+/// The key a script is visited under: its canonical path, and whether it was
+/// reached through a symbolic link. A link is judged apart from its target,
+/// since landed trust never covers a link, so a link is never skipped
+/// because its landed target was judged first. Cycles still end, as each
+/// (target, link) pair is visited once.
+fn visit_key(path: &Path) -> (PathBuf, bool) {
+    let through_link =
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    (
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        through_link,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn inspect_script_path(
     path: &Path,
@@ -658,12 +672,11 @@ fn inspect_script_path(
     exec_dir: &Path,
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
-    visited: &mut HashSet<PathBuf>,
+    visited: &mut HashSet<(PathBuf, bool)>,
     trust: &LandedTrust<'_>,
     depth: usize,
 ) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !visited.insert(key) {
+    if !visited.insert(visit_key(path)) {
         return;
     }
     let (body, oversized, blob) = match read_script_file(path, kind) {
@@ -2019,6 +2032,49 @@ mod tests {
             )
             .unwrap();
             refused("sh link.sh /tmp/x", "symlink");
+        }
+    }
+
+    /// A symbolic link to a landed script is judged even when its landed
+    /// target was judged first in the same segment or script chain.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_landed_script_is_judged_after_its_target() {
+        let repo = landed_repo(&[
+            ("tests/fixture.sh", SHELL_FIXTURE),
+            (
+                "run_both.sh",
+                "#!/bin/sh\nsh ./tests/fixture.sh\nsh ./link.sh\n",
+            ),
+        ]);
+        std::os::unix::fs::symlink(
+            repo.path().join("tests/fixture.sh"),
+            repo.path().join("link.sh"),
+        )
+        .unwrap();
+        let policy = GitPolicy::default();
+        let report = evaluate_report_at(
+            "sh tests/fixture.sh /tmp/x",
+            &ctx(&policy, "task/work"),
+            repo.path(),
+        );
+        assert!(
+            report.violations.is_empty(),
+            "expected the landed target to pass, got {:?}",
+            report.violations
+        );
+        for cmd in ["bash --rcfile tests/fixture.sh link.sh", "sh run_both.sh"] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), repo.path());
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.rule == "git.policy_authority"
+                        && v.level == PolicyLevel::Block
+                        && v.message.contains("link.sh")),
+                "expected the link in `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
         }
     }
 
