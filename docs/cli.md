@@ -426,13 +426,8 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
-
-Use `codeflow update --portal-only` to refresh an adopted portal's managed
-starter files and pins without running the scaffold update. It requires an
-initialized project, applies the same scaffold version check, and conflicts
-with `--pin`, `--force` and `--diff`. A project with no adopted portal gets
-an explicit message and exit 0. Portal conflicts exit 2. The adopted portal
-must be outside `.claude`, `.codeflow` and `.git` directories.
+| `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
+| `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and

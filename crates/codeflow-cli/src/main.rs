@@ -220,6 +220,10 @@ fn touches_registry(command: &Command) -> bool {
             | Command::Models(_)
             | Command::Report(_)
             | Command::Follow(_)
+            | Command::Update {
+                portal_only: true,
+                ..
+            }
     )
 }
 
@@ -296,7 +300,9 @@ fn update_portal_only(
                 std::process::exit(2);
             }
         }
-        None => println!("No documentation portal is adopted."),
+        None => cmd::say(&scaffold::Shown::fixed(
+            "No documentation portal is adopted.",
+        )),
     }
     Ok(())
 }
