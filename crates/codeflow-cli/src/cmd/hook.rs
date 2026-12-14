@@ -413,30 +413,9 @@ fn git_guard(stdin: &str) -> i32 {
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| ".".into());
-    let root = match super::project_root(&cwd) {
-        Ok(root) => root,
-        Err(error) => {
-            if worktree_recovery(&payload, command, &cwd) {
-                return 0;
-            }
-            eprintln!(
-                "codeflow: cannot read project root: {error}",
-                error = shown(&error)
-            );
-            return 2;
-        }
-    };
-    let authority = match codeflow_core::hooks::landed_policy::load(&root) {
-        Ok(value) => value,
-        Err(error) => {
-            if codeflow_core::hooks::ref_authority::recovery_fetch(command, &cwd) {
-                return 0;
-            }
-            if unresolved_read_only(command, &cwd, &error) {
-                return 0;
-            }
-            return authority_refusal(&error);
-        }
+    let (root, authority) = match load_git_guard_authority(&payload, command, &cwd) {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
     };
     let policy = &authority.policy;
     let repo_info = match codeflow_core::hooks::RepoInfo::discover(&root) {
@@ -570,6 +549,38 @@ fn grok_deny(
         codeflow_core::git::display_json(&decision.to_string())
     );
     let _ = out.flush();
+}
+
+fn load_git_guard_authority(
+    payload: &git_guard::HookPayload,
+    command: &str,
+    cwd: &std::path::Path,
+) -> Result<(PathBuf, codeflow_core::hooks::landed_policy::LandedPolicy), i32> {
+    let root = match super::project_root(cwd) {
+        Ok(root) => root,
+        Err(error) => {
+            if worktree_recovery(payload, command, cwd) {
+                return Err(0);
+            }
+            eprintln!(
+                "codeflow: cannot read project root: {error}",
+                error = shown(&error)
+            );
+            return Err(2);
+        }
+    };
+    let authority = match codeflow_core::hooks::landed_policy::load(&root) {
+        Ok(value) => value,
+        Err(error) => {
+            if codeflow_core::hooks::ref_authority::recovery_fetch(command, cwd)
+                || unresolved_read_only(command, cwd, &error)
+            {
+                return Err(0);
+            }
+            return Err(authority_refusal(&error));
+        }
+    };
+    Ok((root, authority))
 }
 
 fn marker_mutation_answer(

@@ -15418,6 +15418,51 @@ fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static 
     }
 }
 
+fn env_long_step<'t>(
+    tokens: &'t [String],
+    idx: &mut usize,
+    a: &'t str,
+    long: &'t str,
+    words: &mut EnvWords<'t>,
+) -> Result<bool, String> {
+    let (name, value) = long
+        .split_once('=')
+        .map_or((long, None), |(n, v)| (n, Some(v)));
+    let (full, takes) = env_long_option(name).map_err(|why| format!("`env {a}`, {why}"))?;
+    let value = match (takes, value) {
+        (None, Some(_)) => return Err(format!("`env {a}`, an option the guard does not read")),
+        (Some(true), None) => {
+            *idx += 1;
+            Some(
+                tokens
+                    .get(*idx)
+                    .ok_or_else(|| format!("`env {a}` without its value"))?
+                    .as_str(),
+            )
+        }
+        (_, value) => value,
+    };
+    match full {
+        "ignore-environment" => words.clears_environment = true,
+        "unset" => words.unset.extend(value.map(|name| (name, *idx))),
+        "chdir" => {
+            // env keeps only the last directory option.
+            words.dirs.clear();
+            words.dirs.extend(value);
+        }
+        "split-string" => {
+            // The end is the split string's own word when it
+            // is separate, as for `-S STRING`.
+            let attached = long.contains('=');
+            words.split = Some(if attached { *idx } else { *idx - 1 });
+            words.end = if attached { *idx + 1 } else { *idx };
+            return Ok(true);
+        }
+        _ => {}
+    }
+    Ok(false)
+}
+
 /// Read an `env` launcher's words from `idx`. An option the grammar does
 /// not know, an ambiguous abbreviation or a value-taking option without
 /// its value is an error naming why, so a caller refuses instead of
@@ -15440,43 +15485,8 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
         }
         if options {
             if let Some(long) = a.strip_prefix("--") {
-                let (name, value) = long
-                    .split_once('=')
-                    .map_or((long, None), |(n, v)| (n, Some(v)));
-                let (full, takes) =
-                    env_long_option(name).map_err(|why| format!("`env {a}`, {why}"))?;
-                let value = match (takes, value) {
-                    (None, Some(_)) => {
-                        return Err(format!("`env {a}`, an option the guard does not read"))
-                    }
-                    (Some(true), None) => {
-                        idx += 1;
-                        Some(
-                            tokens
-                                .get(idx)
-                                .ok_or_else(|| format!("`env {a}` without its value"))?
-                                .as_str(),
-                        )
-                    }
-                    (_, value) => value,
-                };
-                match full {
-                    "ignore-environment" => words.clears_environment = true,
-                    "unset" => words.unset.extend(value.map(|name| (name, idx))),
-                    "chdir" => {
-                        // env keeps only the last directory option.
-                        words.dirs.clear();
-                        words.dirs.extend(value);
-                    }
-                    "split-string" => {
-                        // The end is the split string's own word when it
-                        // is separate, as for `-S STRING`.
-                        let attached = long.contains('=');
-                        words.split = Some(if attached { idx } else { idx - 1 });
-                        words.end = if attached { idx + 1 } else { idx };
-                        return Ok(words);
-                    }
-                    _ => {}
+                if env_long_step(tokens, &mut idx, a, long, &mut words)? {
+                    return Ok(words);
                 }
                 idx += 1;
                 continue;
@@ -15498,17 +15508,18 @@ pub(crate) fn env_words(tokens: &[String], mut idx: usize) -> Result<EnvWords<'_
                             } else {
                                 tail
                             };
-                            if letter == 'C' {
-                                words.dirs.clear();
-                                words.dirs.push(value);
-                            }
-                            if letter == 'u' {
-                                words.unset.push((value, idx));
-                            }
-                            if letter == 'S' {
-                                words.split = Some(at_option);
-                                words.end = if tail.is_empty() { idx } else { idx + 1 };
-                                return Ok(words);
+                            match letter {
+                                'C' => {
+                                    words.dirs.clear();
+                                    words.dirs.push(value);
+                                }
+                                'u' => words.unset.push((value, idx)),
+                                'S' => {
+                                    words.split = Some(at_option);
+                                    words.end = if tail.is_empty() { idx } else { idx + 1 };
+                                    return Ok(words);
+                                }
+                                _ => {}
                             }
                             break;
                         }

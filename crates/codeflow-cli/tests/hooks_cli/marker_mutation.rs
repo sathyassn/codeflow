@@ -276,7 +276,12 @@ fn marker_mutation_allows_data_and_unrelated_edits_on_both_guards() {
             "env -u HTTP_PROXY curl --version",
         ] {
             let out = guard(dir.path(), name, "Bash", command);
-            assert!(out.status.success(), "{name} {command:?}: {out:?}");
+            let allowed = if name == "exec-guard" {
+                super::line_allows(&out)
+            } else {
+                out.status.success()
+            };
+            assert!(allowed, "{name} {command:?}: {out:?}");
         }
     }
 }
