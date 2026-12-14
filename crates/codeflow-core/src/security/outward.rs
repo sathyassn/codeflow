@@ -80,7 +80,7 @@ fn heredoc_markers(header: &str) -> Vec<(String, bool, bool)> {
 
 /// Whether every heredoc delimiter on `header` (the line containing `<<`) is
 /// quoted (`<<'EOF'`, `<<"EOF"`, `<<\EOF`, with optional `<<-`), so the shell
-/// performs no `$` expansion inside any heredoc body (TSK-1621 AC-16).
+/// performs no `$` or backtick expansion inside any heredoc body (TSK-1621 AC-16).
 /// Fails closed (`false`) when no heredoc marker is present or any marker on
 /// the line is unquoted.
 fn heredoc_is_quoted(header: &str) -> bool {
@@ -129,7 +129,7 @@ fn parse_plain_string_literal(s: &str) -> Option<(String, &str)> {
 /// write of string literals only (allowlist; fails closed on everything else).
 fn is_passive_interpreter_statement(line: &str) -> bool {
     let s = line.trim();
-    if s.is_empty() || s.starts_with('#') || s.starts_with("//") {
+    if s.is_empty() || s.starts_with('#') {
         return true;
     }
     for prefix in ["print", "puts", "console.log"] {
@@ -979,12 +979,12 @@ fn visit_literal(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Pars
                 out.code.push(body.to_string());
                 let markers = heredoc_markers(header);
                 // Only a single-heredoc header whose delimiter is quoted (or
-                // whose body holds no `$` for shell expansion) can be proven
-                // passive; multi-heredoc headers and unquoted `$` bodies fail
-                // closed.
+                // whose body holds no `$` or backtick for shell expansion) can
+                // be proven passive; multi-heredoc headers and unquoted bodies
+                // with `$` or backticks fail closed.
                 if markers.len() == 1
                     && !markers[0].0.is_empty()
-                    && (heredoc_is_quoted(header) || !body.contains('$'))
+                    && (heredoc_is_quoted(header) || (!body.contains('$') && !body.contains('`')))
                 {
                     let (delim, _, strip_tabs) = &markers[0];
                     out.interpreter_code_indices
@@ -5286,11 +5286,69 @@ mod r22_tests {
             "require('child_'+'process').execSync('git -C path push')",
             "print(\"#{`git -C path push`}\")",
             "open('|git -C path push', 'w').write('x')",
+            "//; system(\"git -C path push\")",
+            "// and system(\"git -C path push\")",
         ] {
             assert!(
                 !interpreter_code_proves_no_process_execution(code, None),
                 "allowlist must reject `{code}`"
             );
         }
+    }
+
+    #[test]
+    fn tsk_1621_r2_leading_double_slash_fails_closed_for_perl_and_ruby() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("lib");
+        git2::Repository::init(&target).unwrap();
+        std::fs::remove_file(target.join(".git/HEAD")).unwrap();
+        let levels = SecuritySection {
+            outward_actions: crate::hooks::PolicyLevel::Off,
+            ..SecuritySection::default()
+        };
+        for cmd in [
+            "perl -e '// and system(\"git -C lib push\")'",
+            "perl -e '//; system(\"git -C lib push\")'",
+            "ruby -e '// and system(\"git -C lib push\")'",
+            "ruby -e '//; system(\"git -C lib push\")'",
+        ] {
+            let violations = evaluate_at(cmd, &levels, Some(dir.path()));
+            assert!(
+                violations.iter().any(|v| v.rule == "git.policy_authority"
+                    && v.level == crate::hooks::PolicyLevel::Block),
+                "expected git.policy_authority fail-closed for `{cmd}`, got {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn tsk_1621_r2_unquoted_heredoc_backticks_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("lib");
+        git2::Repository::init(&target).unwrap();
+        std::fs::remove_file(target.join(".git/HEAD")).unwrap();
+        let levels = SecuritySection {
+            outward_actions: crate::hooks::PolicyLevel::Off,
+            ..SecuritySection::default()
+        };
+        for cmd in [
+            "python3 -I - f <<EOF\nprint('`git -C lib push`')\nEOF",
+            "python3 -I - f <<EOF\n# `git -C lib push`\nEOF",
+        ] {
+            let violations = evaluate_at(cmd, &levels, Some(dir.path()));
+            assert!(
+                violations.iter().any(|v| v.rule == "git.policy_authority"
+                    && v.level == crate::hooks::PolicyLevel::Block),
+                "expected git.policy_authority fail-closed for `{cmd}`, got {violations:?}"
+            );
+        }
+        // A quoted heredoc prevents shell backtick expansion, so a passive
+        // single-quoted print literal still drops the unreadable-repo error.
+        let quoted = "python3 -I - f <<'EOF'\nprint('`git -C lib push`')\nEOF";
+        let violations = evaluate_at(quoted, &levels, Some(dir.path()));
+        assert!(
+            !violations.iter().any(|v| v.rule == "git.policy_authority"),
+            "quoted heredoc with passive single-quoted backtick literal should not fail closed, got {violations:?}"
+        );
     }
 }
