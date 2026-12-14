@@ -405,8 +405,9 @@ later; `codeflow doctor --check policy-source` shows the state.
 
 When `refs/remotes/origin/HEAD` names an integration line that is no longer
 in the tracking refs, such as an epic line deleted after it landed, the
-guards do not refuse. They read the policy at `refs/remotes/origin/main`
-and name the source as a fallback (TSK-1678); `security.text_guard:
-relaxed` is not honoured meanwhile. Clear it the same way: `git fetch
-origin`, and `git remote set-head origin -a` when origin no longer has the
-line.
+guards fall back to `refs/remotes/origin/main` only when `main` directly
+names a readable commit (TSK-1678). They name the source as a fallback and
+do not honour `security.text_guard: relaxed` meanwhile; if `main` is
+missing, symbolic, or unreadable, they still refuse. Clear it the same way:
+`git fetch origin`, and `git remote set-head origin -a` when origin no
+longer has the line.
