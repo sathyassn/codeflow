@@ -105,19 +105,18 @@ produced them (ADR-0007).
   the other planes.
 - With active protection, an unreadable or unevaluable prepared transaction
   blocks rather than silently skipping the check.
-- The current input contract is UTF-8. Non-UTF-8 input also blocks, including
-  remote-only transactions. Valid UTF-8 remote-only input retains its fast
+- The current input contract is UTF-8; non-UTF-8 input blocks, including
+  remote-only transactions, while valid UTF-8 remote-only input keeps its fast
   path.
-- After a block, inspect the reported cause and the repository, tool and
-  backend compatibility before retrying. Preserve the work and repair the
-  supported path. Do not disable the hook or automatically convert repository
-  storage to evade it.
+- After a block, inspect the cause and repository, tool and backend
+  compatibility before retrying. Preserve work and repair the supported path.
+  Do not disable the hook or automatically convert repository storage to evade
+  it.
 
-This plane needs no per-harness configuration. A Codex
-`git push --force origin main` against protected `main` is refused by the
-`pre-push` shim exactly as any agent's would be. Installed files still do not
-make these checks unbypassable: local hook files and Git configuration remain
-editable.
+This plane needs no per-harness configuration: `pre-push` refuses a Codex
+`git push --force origin main` against protected `main` like any agent's.
+Installed files remain bypassable because local hook files and Git
+configuration are editable.
 
 ### in-session guards
 
@@ -127,7 +126,7 @@ Three PreToolUse handlers add fast, pre-git feedback.
 |---|---|---|
 | `git-guard` | git policy | blocks the git rows above, the PR-content checks, structural override-token laundering, discards of local-only work, and changes to the tracking refs and transport settings that decide policy authority |
 | `exec-guard` | the `security` section | destructive commands and privilege escalation block (ADR-0075 D5); outward action families, secret-store reads, interpreter literals and enforcement paths given to an interpreter as arguments refuse at their rule's level |
-| `edit-guard` | the action table's enforcement paths and shell startup files | native file edits (Codex `apply_patch`, Grok `write` and `search_replace`) to enforcement paths or shell startup files refuse, including patch move sources and destinations |
+| `edit-guard` | the action table's enforcement paths and shell startup files | native file edits (Claude Code `Edit`, `MultiEdit`, `Write` and `NotebookEdit`, Codex `apply_patch`, Grok `write` and `search_replace`) to enforcement paths or shell startup files refuse, including patch move sources and destinations |
 
 The handlers are wired per harness.
 
@@ -141,26 +140,25 @@ The handlers are wired per harness.
 **Policy authority.** Agent sessions are judged by the landed policy: the
 default branch at one commit, and nothing else (ADR-0091).
 
-- The guards read `.codeflow/policy.json` and project settings from the
-  commit `refs/remotes/<remote>/HEAD` names, a tracking branch of that
-  remote. No line or task record adds anything, and local commits cannot
-  relax them.
-- An unset remote HEAD, or one naming anything but a tracking branch,
-  refuses; `main` or `master` is never guessed.
+- Guards read `.codeflow/policy.json` and project settings from the commit
+  `refs/remotes/<remote>/HEAD` names (a tracking branch of that remote).
+  Line or task records add nothing, and local commits cannot relax them.
+- An unset remote HEAD, or one not naming a tracking branch, refuses;
+  `main` or `master` is never guessed.
 - An empty tracking namespace refuses unless the remote, when asked,
   advertises no refs: initialization, judged by `HEAD`. No remote is local
-  only, judged the same way. A proven absence of the policy file selects
-  the shipped defaults. `doctor` names the source and its commit.
+  only, judged the same way. A proven absent policy file selects shipped
+  defaults. `doctor` names the source and commit.
 - These cannot replace that authority: ref plumbing on `refs/remotes`, fetch or
   pull into an explicit tracking destination or from another source, remote
   identity changes, writes to transport configuration, the global Git config
   files and the common Git directory's refs and config.
 - Fetch, pull and remote update compare each selected remote's effective URL
   with its configured URL.
-- Missing authority refuses the call and names `git fetch`, or the
-  operator's `git remote set-head <remote> -a`.
-- `doctor` and orient report the source and any local policy drift. They do not
-  detect earlier movement of a tracking ref.
+- Missing authority refuses and names `git fetch` or the operator's
+  `git remote set-head <remote> -a`.
+- `doctor` and orient report the source and local policy drift, not earlier
+  tracking-ref movement.
 
 **Shipped defaults.** The guards refuse the wrapped, flag-led and interpreter
 forms of privilege escalation, package or gist publishing, release and tag
@@ -191,19 +189,17 @@ route.
 
 **Hook wrappers.**
 
-- Contract-3 git shims exit 1 when the `codeflow` binary is missing or older.
-  They print the installer and `codeflow update`, so install the new binary
-  before running `codeflow update`.
-- A harness wrapper is `codeflow hook <name> --contract 3`, then a fallback
-  that exits 2 whenever the hook fails and always ends with a line saying it
-  blocked. Codex treats exit 2 with an empty stderr as a failed hook and lets
-  the call through.
-- The wrapper never calls the binary twice and carries no `$`. Grok expands
-  `$name` and `${...}` in a hook command itself and skips, failing open, a hook
-  whose variable is unset (issue 29).
-- Grok shows only the first stderr line of a denying hook, so a guard refusing
-  a Grok call also writes Grok's deny decision with the whole refusal on
-  stdout.
+- Contract-3 git shims exit 1 if `codeflow` is missing or older, printing
+  the installer and `codeflow update`; install the new binary before running
+  `codeflow update`.
+- Harness wrappers run `codeflow hook <name> --contract 3`, then a fallback
+  exiting 2 on failure with a closing blocked line (Codex treats exit 2 with
+  empty stderr as a failed hook and lets the call through).
+- Wrappers never invoke `codeflow` twice and carry no `$`: Grok expands
+  `$name` and `${...}` itself and fails open by skipping a hook whose variable
+  is unset (issue 29).
+- Because Grok shows only stderr's first line, a denying guard also writes
+  Grok's deny decision and full refusal on stdout.
 - The wrappers need a POSIX shell (macOS, Linux, WSL or Git Bash). Native
   PowerShell as the hook runner is unsupported.
 
@@ -217,22 +213,21 @@ route.
 **Grok exec-guard canary.** `codeflow doctor --check grok` names a CodeFlow
 hook command Grok would skip.
 
-- When the shipped exec-guard handler (command, timeout and environment) is
+- When the shipped exec-guard handler (command, timeout, environment) is
   bound where Grok's shell tool hits it, matched as Grok matches, doctor
-  judges a fixed canary with the handler `codeflow hook exec-guard --contract 3`
-  runs.
-- The canary runs in its own process under the catastrophic-command floor
-  alone. It reads no policy, repository, working directory or environment and
-  records no refusal.
-- Doctor expects exit 2, a reason and Grok's deny answer.
+  judges a fixed canary with the `codeflow hook exec-guard --contract 3`
+  handler.
+- The canary runs in its own process under only the catastrophic-command
+  floor, reading no policy, repository, working directory or environment and
+  recording no refusal; doctor expects exit 2, a reason and Grok's deny
+  answer.
 - Doctor executes nothing for the check, so no hook text, hook environment,
   `codeflow` on PATH or swapped binary, any of which the repository could
   plant, answers for it.
-- A customised handler is reported unverified. Where PATH resolves `codeflow`
-  is reported without being run.
-- The canary does not exercise a shell, the command-line parsing, the
-  `codeflow` on PATH or Grok's own hook call. A live session's hook lines prove
-  those.
+- Customised handlers report unverified; where PATH resolves `codeflow` is
+  reported without running it.
+- The canary skips shell execution, command-line parsing, PATH's `codeflow`
+  and Grok's own hook call; live-session hook lines prove those.
 
 **Shell plane.**
 
@@ -278,13 +273,12 @@ The job blocks when either `security_review` or `dep_audit` is `block`; otherwis
 
 ### remote protection
 
-The GitHub remote-protect adapter (`remote.rs`, surfaced as `codeflow remote`)
-arms the host's own branch rules where the host offers them. CI re-runs the
-checks, and configured remote rules can require their results, so CI becomes a
-merge gate when the remote requires its result.
+The GitHub remote-protect adapter (`remote.rs`, `codeflow remote`) arms the
+host's branch rules where offered. CI re-runs the checks and becomes a merge
+gate when remote rules require its results.
 
-The end state the planes exist for is a protected branch whose PRs are merged
-by a human on evidenced-green checks.
+The end state is a protected branch whose PRs a human merges on
+evidenced-green checks.
 
 ### shell startup files
 
@@ -298,6 +292,11 @@ TSK-242).
   directories in the home, the system ones under `/etc`, and `.envrc` in
   any directory. `$ZDOTDIR` and `$XDG_CONFIG_HOME` move the matching
   entries; a relative `ZDOTDIR` protects the zsh names in every directory.
+- **Saved shell state.** The table's `saved_state_paths`: the shell state
+  harnesses run before later commands, and a file a harness setting names
+  for it. exec-guard and git-guard judge writes to it as they judge
+  startup files, and by the node on disk; edit-guard judges the native
+  edits the table below names.
 - **The git configuration files.** The table's `git_config_paths`: the
   default user and system files (`~/.gitconfig`, `~/.config/git/config`,
   `/etc/gitconfig` and the `/usr/local` and Homebrew ones), whose keys can
@@ -309,7 +308,7 @@ TSK-242).
 
 | Harness | Native containment | Guards |
 |---|---|---|
-| Claude Code | `Edit` denies for every entry, and sandbox `denyWrite` entries for the home and `/etc` ones, which also hold Bash writes in the sandbox | exec-guard on Bash |
+| Claude Code | `Edit` denies for every entry, and sandbox `denyWrite` entries for the home and `/etc` ones, which also hold Bash writes in the sandbox | exec-guard on Bash; through the preset's edit-guard entry, edit-guard on `Edit`, `MultiEdit`, `Write` and `NotebookEdit`. Settings without that entry keep only the `Edit` denies, which name the default folders |
 | Codex | `cf-guard` and `cf-builder` keep every home and `/etc` entry and the workspace root's `.envrc` read only | exec-guard on Bash, edit-guard on `apply_patch`, `Edit` and `Write` |
 | Grok Build | the `workspace` sandbox leaves the home unwritable | exec-guard on Bash, edit-guard on `write` and `search_replace` |
 
@@ -320,10 +319,8 @@ setting that can run a program in every repository. The
 [policy reference](../policy-reference.md#rules-with-no-key) lists the
 forms, their cost and what stays open per harness.
 
-`codeflow doctor --check startup-files` reports settings that leave a class
-path writable, a moved `ZDOTDIR` or `XDG_CONFIG_HOME`, and files the home's
-startup files source from outside the class; the
-[troubleshooting](../troubleshooting.md) table lists each warning.
+`codeflow doctor --check startup-files` reports gaps in this protection;
+the [troubleshooting](../troubleshooting.md) table lists each warning.
 
 ### how far each plane reaches
 

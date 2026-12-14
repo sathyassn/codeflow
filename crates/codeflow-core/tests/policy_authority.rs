@@ -458,6 +458,170 @@ fn no_configured_transport_command_runs_or_fabricates_initialization() {
     }
 }
 
+#[cfg(unix)]
+fn run_inherited_transport_env_child(mode: &str) {
+    let assert_refused_without_running = |url: &str, set_ssh_config: bool| {
+        let ran = std::path::PathBuf::from(
+            std::env::var_os("CODEFLOW_POLICY_AUTHORITY_ENV_MARKER").unwrap(),
+        );
+        let f = Fixture::new(url);
+        if set_ssh_config {
+            let touch = format!("sh -c 'touch {}' --", ran.display());
+            f.repo
+                .config()
+                .unwrap()
+                .set_str("core.sshCommand", &touch)
+                .unwrap();
+        }
+        let tip = f.commit(&[(".codeflow/policy.json", MAIN_POLICY)], &[]);
+        f.on_branch(tip);
+        let error = landed_policy::load(f.root()).err().unwrap_or_else(|| {
+            panic!("{url}: inherited transport env must not fabricate initialization")
+        });
+        assert!(error.contains("git fetch origin"), "{url}: {error}");
+        assert!(!ran.exists(), "{url}: an inherited transport command ran");
+    };
+
+    match mode {
+        "ssh_command_only" | "ssh_only" => {
+            assert_refused_without_running("ssh://127.0.0.1:9/repo.git", false);
+        }
+        "proxy_command_only" => {
+            assert_refused_without_running("git://127.0.0.1:9/repo.git", false);
+        }
+        "marker" => {
+            for url in ["ssh://127.0.0.1:9/repo.git", "git://127.0.0.1:9/repo.git"] {
+                assert_refused_without_running(url, true);
+            }
+        }
+        "sandbox" => {
+            no_configured_transport_command_runs_or_fabricates_initialization();
+            let remote = tempfile::tempdir().unwrap();
+            upstream(remote.path(), true);
+            let f = Fixture::new(remote.path().to_str().unwrap());
+            let tip = f.commit(&[(".codeflow/policy.json", MAIN_POLICY)], &[]);
+            f.on_branch(tip);
+            let authority = landed_policy::load(f.root()).unwrap();
+            assert!(
+                authority.source.contains("initialization"),
+                "{}",
+                authority.source
+            );
+        }
+        other => panic!("unexpected child mode: {other}"),
+    }
+}
+
+/// Inherited transport environment variables (`GIT_SSH_COMMAND`, `GIT_SSH`,
+/// `GIT_PROXY_COMMAND`) from an agent seat sandbox neither run nor fabricate
+/// initialization when the policy authority asks an empty-namespace remote,
+/// both individually (unshadowed) and combined, and never break local
+/// initialization.
+#[cfg(unix)]
+#[test]
+fn inherited_transport_env_vars_neither_run_nor_fabricate_initialization() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if let Ok(mode) = std::env::var("CODEFLOW_POLICY_AUTHORITY_ENV_CHILD") {
+        run_inherited_transport_env_child(&mode);
+        return;
+    }
+
+    let marker = tempfile::tempdir().unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let args = [
+        "--exact",
+        "inherited_transport_env_vars_neither_run_nor_fabricate_initialization",
+        "--nocapture",
+    ];
+
+    let run_marker_case = |mode: &str, set: &[(&str, &std::ffi::OsStr)], remove: &[&str]| {
+        let ran = marker.path().join(format!("ran-{mode}"));
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args(args)
+            .env("CODEFLOW_POLICY_AUTHORITY_ENV_CHILD", mode)
+            .env("CODEFLOW_POLICY_AUTHORITY_ENV_MARKER", &ran);
+        for (key, value) in set {
+            cmd.env(key, value);
+        }
+        for key in remove {
+            cmd.env_remove(key);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{mode} child failed:\n{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!ran.exists(), "{mode}: an inherited transport command ran");
+    };
+
+    let make_commands = |mode: &str| {
+        let ran = marker.path().join(format!("ran-{mode}"));
+        let touch = std::ffi::OsString::from(format!("sh -c 'touch {}' --", ran.display()));
+        let ssh_script = marker.path().join(format!("fake-ssh-{mode}"));
+        std::fs::write(&ssh_script, format!("#!/bin/sh\ntouch {}\n", ran.display())).unwrap();
+        std::fs::set_permissions(&ssh_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (touch, ssh_script.into_os_string())
+    };
+
+    // Each transport variable unshadowed on its own.
+    let (touch, _) = make_commands("ssh_command_only");
+    run_marker_case(
+        "ssh_command_only",
+        &[("GIT_SSH_COMMAND", touch.as_os_str())],
+        &["GIT_SSH", "GIT_PROXY_COMMAND"],
+    );
+
+    let (_, ssh_script) = make_commands("ssh_only");
+    run_marker_case(
+        "ssh_only",
+        &[("GIT_SSH", ssh_script.as_os_str())],
+        &["GIT_SSH_COMMAND", "GIT_PROXY_COMMAND"],
+    );
+
+    let (touch, _) = make_commands("proxy_command_only");
+    run_marker_case(
+        "proxy_command_only",
+        &[("GIT_PROXY_COMMAND", touch.as_os_str())],
+        &["GIT_SSH_COMMAND", "GIT_SSH"],
+    );
+
+    // Combined transport environment variables alongside configured core.sshCommand.
+    let (touch, ssh_script) = make_commands("marker");
+    run_marker_case(
+        "marker",
+        &[
+            ("GIT_SSH_COMMAND", touch.as_os_str()),
+            ("GIT_SSH", ssh_script.as_os_str()),
+            ("GIT_PROXY_COMMAND", touch.as_os_str()),
+        ],
+        &[],
+    );
+
+    for ssh_cmd in ["/bin/false", "/bin/true"] {
+        for (label, set_ssh_command) in [("combined", true), ("ssh_only", false)] {
+            let mut cmd = std::process::Command::new(&exe);
+            cmd.args(args)
+                .env("CODEFLOW_POLICY_AUTHORITY_ENV_CHILD", "sandbox")
+                .env("GIT_SSH", ssh_cmd);
+            if set_ssh_command {
+                cmd.env("GIT_SSH_COMMAND", ssh_cmd);
+            } else {
+                cmd.env_remove("GIT_SSH_COMMAND");
+            }
+            let out = cmd.output().unwrap();
+            assert!(
+                out.status.success(),
+                "sandbox child ({label}, {ssh_cmd}) failed:\n{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+}
+
 /// AC-5: read, parse and object errors at the authority refuse; a proven
 /// absence of the policy file selects the shipped defaults even when the
 /// working copy is weakened.

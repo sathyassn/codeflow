@@ -1243,3 +1243,513 @@ fn a_relayed_check_output_shows_control_characters_escaped() {
         "{report:?}"
     );
 }
+
+#[test]
+fn push_set_main_based_epic_task_ignores_stale_integration_line_behind_main() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-001-line");
+    // Advance main well past the stale epic integration branch.
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    // Branch a task from current main whose record still names the stale epic line.
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &main_tip]);
+    h.task("integration/EPC-001-line");
+    let head = h.commit("work.txt", "work", "feat: task work on main");
+
+    let range = h.range("task/TSK-001-change", &head, NEW);
+    assert_eq!(
+        range.base, main_tip,
+        "must select main, not stale epic line"
+    );
+    assert!(
+        range
+            .notices
+            .iter()
+            .any(|text| text.contains("behind destination default 'main'")),
+        "{:?}",
+        range.notices
+    );
+    assert!(
+        range
+            .notices
+            .iter()
+            .any(|text| text.contains("uses advertised target 'main'")),
+        "{:?}",
+        range.notices
+    );
+
+    // ci_target must also switch to the destination default so --base and --into agree.
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let judged = Judged::Target {
+        target: "main".into(),
+        tip: main_tip,
+        policy: Box::default(),
+        defaults: false,
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let mut report = StageReport::default();
+    let target = ci_target(
+        h.local.path(),
+        &pushed,
+        "task/TSK-001-change",
+        &judged,
+        &destination,
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(target.as_deref(), Some("main"), "{:?}", report.status);
+    assert!(
+        report
+            .status
+            .iter()
+            .any(|text| text.contains("behind destination default 'main'")),
+        "{:?}",
+        report.status
+    );
+}
+
+#[test]
+fn push_set_active_diverged_epic_line_keeps_declared_target() {
+    let h = History::new();
+    let fork = h.git(&["rev-parse", "main"]);
+    // An active diverged epic line has its own commits not yet in main.
+    h.git(&["checkout", "-q", "-b", "integration/EPC-001-line", &fork]);
+    let diverged_tip = h.commit("epic.txt", "epic", "feat: active epic commit");
+    h.advertise(&diverged_tip, "integration/EPC-001-line");
+    // Advance main past the fork point without merging the epic line.
+    h.git(&["checkout", "-q", "main"]);
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    // Branch a task from current main whose record names the active diverged epic line.
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &main_tip]);
+    h.task("integration/EPC-001-line");
+    let head = h.commit("work.txt", "work", "feat: task work");
+
+    let range = h.range("task/TSK-001-change", &head, NEW);
+    assert_eq!(
+        range.base, fork,
+        "active diverged epic line with unmerged commits must keep its declared target"
+    );
+    assert!(
+        range
+            .notices
+            .iter()
+            .any(|text| text.contains("uses advertised target 'integration/EPC-001-line'")),
+        "{:?}",
+        range.notices
+    );
+
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let judged = Judged::Target {
+        target: "main".into(),
+        tip: main_tip,
+        policy: Box::default(),
+        defaults: false,
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let mut report = StageReport::default();
+    let target = ci_target(
+        h.local.path(),
+        &pushed,
+        "task/TSK-001-change",
+        &judged,
+        &destination,
+        &mut report,
+    )
+    .unwrap();
+    assert_eq!(
+        target.as_deref(),
+        Some("integration/EPC-001-line"),
+        "{:?}",
+        report.status
+    );
+}
+
+#[test]
+fn push_set_epic_task_based_on_current_integration_line_ahead_of_main_keeps_line() {
+    for main_also_advances in [false, true] {
+        let h = History::new();
+        let fork = h.git(&["rev-parse", "main"]);
+        h.git(&["checkout", "-q", "-b", "integration/EPC-001-line", &fork]);
+        let line_tip = h.commit("line.txt", "line", "feat: epic line work");
+        h.advertise(&line_tip, "integration/EPC-001-line");
+        if main_also_advances {
+            h.git(&["checkout", "-q", "main"]);
+            let main_tip = h.commit("main-1.txt", "1", "feat: unrelated main commit");
+            h.advertise(&main_tip, "main");
+        }
+        h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &line_tip]);
+        h.task("integration/EPC-001-line");
+        let head = h.commit("task.txt", "task", "feat: task work on epic line");
+
+        let range = h.range("task/TSK-001-change", &head, NEW);
+        assert_eq!(
+            range.base, line_tip,
+            "main_also_advances={main_also_advances}"
+        );
+        assert!(
+            range
+                .notices
+                .iter()
+                .any(|text| text.contains("uses advertised target 'integration/EPC-001-line'")),
+            "main_also_advances={main_also_advances}: {:?}",
+            range.notices
+        );
+
+        let pushed = PushRef {
+            local_ref: "refs/heads/task/TSK-001-change".into(),
+            local_sha: head,
+            remote_ref: "refs/heads/task/TSK-001-change".into(),
+            remote_sha: NEW.into(),
+        };
+        let judged = Judged::Target {
+            target: "main".into(),
+            tip: h.git(&["rev-parse", "main"]),
+            policy: Box::default(),
+            defaults: false,
+        };
+        let (listing, advertised, answer, anchor, fetch_failed) = (
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+        );
+        let destination = Destination {
+            limits: codeflow_core::git::remote_query::QueryLimits::default(),
+            listing: &listing,
+            answer: &answer,
+            anchor: &anchor,
+            fetch_failed: &fetch_failed,
+            fork: None,
+            url: h.remote.path().to_str(),
+            advertised: &advertised,
+            namespace: None,
+            tracking: None,
+            policy: &GitPolicy::default(),
+        };
+        let mut report = StageReport::default();
+        let target = ci_target(
+            h.local.path(),
+            &pushed,
+            "task/TSK-001-change",
+            &judged,
+            &destination,
+            &mut report,
+        )
+        .unwrap();
+        assert_eq!(
+            target.as_deref(),
+            Some("integration/EPC-001-line"),
+            "main_also_advances={main_also_advances}: {:?}",
+            report.status
+        );
+    }
+}
+
+#[test]
+fn push_set_stacked_main_based_chain_ignores_stale_integration_line() {
+    for advertise_predecessor in [false, true] {
+        let h = History::new();
+        let stale_line = h.git(&["rev-parse", "main"]);
+        h.advertise(&stale_line, "integration/EPC-001-line");
+        h.commit("main-1.txt", "1", "feat: landed on main 1");
+        let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+        h.advertise(&main_tip, "main");
+        // Stack task/TSK-001-change on top of an unlanded main-based predecessor.
+        h.git(&[
+            "checkout",
+            "-q",
+            "-b",
+            "task/TSK-003-predecessor",
+            &main_tip,
+        ]);
+        let pred_tip = h.commit("pred.txt", "pred", "feat: predecessor work");
+        if advertise_predecessor {
+            h.advertise(&pred_tip, "task/TSK-003-predecessor");
+        }
+        h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &pred_tip]);
+        h.task("integration/EPC-001-line");
+        let head = h.commit("succ.txt", "succ", "feat: successor work");
+
+        let range = h.range("task/TSK-001-change", &head, NEW);
+        assert_eq!(
+            range.base, main_tip,
+            "advertise_predecessor={advertise_predecessor}"
+        );
+        // Both stacked commits are in the checked range, and nothing from stale_line..main_tip is.
+        let checked = h.git(&["rev-list", &format!("{}..{head}", range.base)]);
+        assert!(checked.lines().any(|sha| sha == pred_tip), "{checked}");
+        assert!(checked.lines().any(|sha| sha == head), "{checked}");
+        assert!(!checked.lines().any(|sha| sha == stale_line), "{checked}");
+        assert!(
+            range
+                .notices
+                .iter()
+                .any(|text| text.contains("uses advertised target 'main'")),
+            "{:?}",
+            range.notices
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn push_set_run_ci_ranges_passes_main_base_and_into_when_epic_line_is_stale() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-001-line");
+    let main_tip = h.commit("main-1.txt", "1", "feat: landed on main");
+    h.advertise(&main_tip, "main");
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &main_tip]);
+    h.task("integration/EPC-001-line");
+    let head = h.commit("work.txt", "work", "feat: task work on main");
+
+    let exe = h.local.path().join("ci-fixture");
+    std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments.txt\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let mut report = StageReport::default();
+    let mut steps = Vec::new();
+    run_ci_ranges(
+        &exe,
+        h.local.path(),
+        &[&pushed],
+        &destination,
+        &mut report,
+        &mut steps,
+    )
+    .unwrap();
+
+    let args: Vec<String> = std::fs::read_to_string(h.local.path().join("arguments.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let arg_value = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    };
+    assert_eq!(arg_value("--base"), Some(main_tip.as_str()), "{args:?}");
+    assert_eq!(
+        arg_value("--policy-from"),
+        Some(main_tip.as_str()),
+        "{args:?}"
+    );
+    assert_eq!(
+        arg_value("--commits-from"),
+        Some(main_tip.as_str()),
+        "{args:?}"
+    );
+    assert!(args.iter().any(|arg| arg == "--into=main"), "{args:?}");
+}
+
+#[test]
+fn push_set_bounded_by_prefers_default_tip_over_advertised_predecessor() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-001-line");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    // Advertise a predecessor branch descended from main.
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "task/TSK-003-predecessor",
+        &main_tip,
+    ]);
+    let pred_tip = h.commit("pred.txt", "pred", "feat: predecessor work");
+    h.advertise(&pred_tip, "task/TSK-003-predecessor");
+    // Stack the task on top of the advertised predecessor.
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &pred_tip]);
+    h.task("integration/EPC-001-line");
+    let head = h.commit("succ.txt", "succ", "feat: successor work");
+
+    let pushed = PushRef {
+        local_ref: "refs/heads/task/TSK-001-change".into(),
+        local_sha: head.clone(),
+        remote_ref: "refs/heads/task/TSK-001-change".into(),
+        remote_sha: NEW.into(),
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+
+    // own_line_tip preserves the destination default tip when superseding a stale line.
+    let line = own_line_tip(h.local.path(), &pushed, &destination).unwrap();
+    assert_eq!(line.as_deref(), Some(main_tip.as_str()));
+
+    // bounded_by selects main_tip even when pred_tip (descended from main) hides main_tip
+    // from rev-list --boundary.
+    let known = [stale_line, main_tip.clone(), pred_tip];
+    let selected = bounded_by(h.local.path(), &head, known.iter(), None, line.as_deref()).unwrap();
+    assert_eq!(selected.as_deref(), Some(main_tip.as_str()));
+}
+
+#[test]
+fn push_set_bounded_by_prefers_line_merge_base_over_older_on_line_boundary() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-001-line");
+    let old_main = h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    // Unadvertised side branch from an older ancestor of main.
+    h.git(&["checkout", "-q", "-b", "side/older-main", &old_main]);
+    let side_tip = h.commit("side.txt", "side", "feat: side work from older main");
+    // Advertised predecessor descended from main_tip (hides main_tip from rev-list --boundary).
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "task/TSK-003-predecessor",
+        &main_tip,
+    ]);
+    let pred_tip = h.commit("pred.txt", "pred", "feat: predecessor work");
+    h.advertise(&pred_tip, "task/TSK-003-predecessor");
+    // Task branch stacked on pred_tip merges side_tip, so rev-list --boundary reports both
+    // pred_tip (off main) and old_main (a strictly older ancestor of main).
+    h.git(&["checkout", "-q", "-b", "task/TSK-001-change", &pred_tip]);
+    h.task("integration/EPC-001-line");
+    h.commit("succ.txt", "succ", "feat: successor work");
+    h.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge: include side branch",
+        &side_tip,
+    ]);
+    let head = h.git(&["rev-parse", "HEAD"]);
+
+    // Confirm the multi-boundary topology: pred_tip hides main_tip while the second merge
+    // parent exposes old_main.
+    let known = [stale_line, main_tip.clone(), pred_tip.clone()];
+    let mut rev_input = format!("{head}\n");
+    for sha in &known {
+        let _ = writeln!(rev_input, "^{sha}");
+    }
+    let listed = git_input(
+        h.local.path(),
+        &["rev-list", "--boundary", "--stdin"],
+        &rev_input,
+    )
+    .unwrap()
+    .unwrap();
+    let bounds: Vec<&str> = listed
+        .split_terminator('\n')
+        .filter_map(|l| l.strip_prefix('-'))
+        .collect();
+    assert!(bounds.contains(&pred_tip.as_str()), "bounds: {bounds:?}");
+    assert!(bounds.contains(&old_main.as_str()), "bounds: {bounds:?}");
+    assert!(!bounds.contains(&main_tip.as_str()), "bounds: {bounds:?}");
+
+    // bounded_by must select main_tip (merge-base with the preferred line), never old_main.
+    let selected = bounded_by(
+        h.local.path(),
+        &head,
+        known.iter(),
+        None,
+        Some(main_tip.as_str()),
+    )
+    .unwrap();
+    assert_eq!(selected.as_deref(), Some(main_tip.as_str()));
+}

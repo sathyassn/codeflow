@@ -26,11 +26,11 @@
     },
     "package-lock.json": {
       "ownership": "managed",
-      "pristine_sha256": "945ddde4cb9f75364003d65f340216e7590ab1d337c765344221b21f8931b722"
+      "pristine_sha256": "9d1fe08f1e926478b2ad4cdd263b45fcf4f76c4f5a632ac72292e85540120a5b"
     },
     "package.json": {
       "ownership": "managed",
-      "pristine_sha256": "53cf6509035f94241690734ccedf66bcf423d859ad9237c1a052ecfdbdfe1d2f"
+      "pristine_sha256": "6045f2b828de0d962ed83636615ec65db354ff8d8010b09e6563aea88a6b3a1d"
     },
     "portal.config.json": {
       "ownership": "user-owned",

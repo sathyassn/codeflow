@@ -1424,6 +1424,300 @@ fn spelled_or_expanded_program_words_still_refuse_a_line_push() {
     report(&wrong);
 }
 
+/// AC-15 with TSK-1490: a line push after a launcher option the guards do
+/// not read, or carried by another program's option, is refused by both
+/// guards under the rule, with hook integrity at block, at warn and off: an
+/// earlier finding on the same command never hides the rule. Assignments a
+/// launcher reads among its options, before or between them, do not hide
+/// the program. A prefix launcher's option outside its grammar, a `--` that
+/// a carrier's other option takes as its value, any form of a command
+/// runner the guard keeps no grammar for, and an `xargs` or `find` form
+/// outside their closed daily grammar (an option, a replacement string, a
+/// nested shell or split string, or a missing terminator) leave the command
+/// unresolved, which refuses. So do an `xargs` whose command is a program
+/// that reads its words for a push or a command, and a `find` action that
+/// gives a found path to such a program or runs it as the command. exec-guard holds the rule with the privilege rule at block
+/// and off, so a privilege refusal is never what stops the push; git-guard
+/// has no privilege rule.
+#[test]
+#[allow(clippy::too_many_lines)] // One table of launched and carried push forms.
+fn launched_or_carried_line_pushes_still_refuse() {
+    if !isolated("launched_or_carried_line_pushes_still_refuse") {
+        return;
+    }
+    let lines = rows(&[
+        "taskset --cpu-l 0 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "env --bogus v git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "nice -n 5 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "fd -x git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "man -P 'git push origin HEAD:refs/heads/integration/EPC-001-line' ls",
+        "sudo LC_ALL=C -n git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "sudo -n LC_ALL=C -u root git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "sudo A=1 B=2 -n git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "sudo LC_ALL=C -n bash -c 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "sudo -n -- LC_ALL=C git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "taskset -c 0 env -S 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "sudo -n env -S 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "gsudo run git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "gsudo '!git'",
+        "sudo -s <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "printf 'git push origin HEAD:refs/heads/integration/EPC-001-line' | pkexec",
+        "doas -s",
+        "su <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "runuser -u root git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "script -q /dev/null <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "parallel <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "/usr/bin/nice --adjust 5 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "timeout --sig KILL 5 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "stdbuf --out L git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "ionice --cl 3 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "/usr/bin/time --out /dev/null git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "nice --adjust 5 man -P 'git push origin HEAD:refs/heads/integration/EPC-001-line' ls",
+        "tar -cf -- -I 'git push origin HEAD:refs/heads/integration/EPC-001-line' input.txt",
+        "tar --file -- --use-compress-program='git push origin HEAD:refs/heads/integration/EPC-001-line' input.txt",
+        "ssh -l -- -o 'ProxyCommand=git push origin HEAD:refs/heads/integration/EPC-001-line' host",
+        "rsync --log-file -- -e 'git push origin HEAD:refs/heads/integration/EPC-001-line' a b",
+        "sort -o -- --compress-program='git push origin HEAD:refs/heads/integration/EPC-001-line' f",
+        "parallel -- <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "parallel :::: /tmp/jobs",
+        "parallel -a /tmp/jobs",
+        "parallel {} :::: /tmp/jobs",
+        "parallel sh -c :::: /tmp/jobs",
+        "parallel --bogus x ::: 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs -0 sh -c <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs -I{} sh -c {} <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs -I{} sh -c 'echo {}' <<< 'x; git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs env <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs --a /tmp/jobs git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "find . -exec sh -c {} ';'",
+        "find . -exec {} ';'",
+        "parallel --limit 'git push origin HEAD:refs/heads/integration/EPC-001-line' echo ::: x",
+        "parallel --retry-failed --joblog /tmp/jobs echo",
+        "parallel -I CMD sh -c CMD ::: 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs -I CMD env -S CMD < /tmp/jobs",
+        "watch --inter 1 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "flock --conflict 75 /tmp/lock git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "gh repo clone o/r --upstream-remote-name -- -- -u 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "parallel -j 2 git push origin HEAD:refs/heads/integration/EPC-001-line ::: x",
+        "watch -n 1 git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "flock /tmp/lock git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "flock -c 'git push origin HEAD:refs/heads/integration/EPC-001-line' /tmp/lock",
+        "setsid git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "unbuffer -p git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "script -q -c 'git push origin HEAD:refs/heads/integration/EPC-001-line' /dev/null",
+        "xargs -n 1 sh -c 'git push origin HEAD:refs/heads/integration/EPC-001-line' <<< x",
+        "xargs -P 2 git push origin HEAD:refs/heads/integration/EPC-001-line <<< x",
+        "find . -exec env -S 'git push origin HEAD:refs/heads/integration/EPC-001-line' ';'",
+        "find . -ok git push origin HEAD:refs/heads/integration/EPC-001-line ';'",
+        "find . -exec git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "printf '%s\\n' push origin 'HEAD:refs/heads/integration/EPC-001-line' | xargs -n 3 git",
+        "xargs git push origin <<< 'HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs -n 3 /usr/bin/git <<< 'push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs taskset -c 0 <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs xargs <<< 'git push origin HEAD:refs/heads/integration/EPC-001-line'",
+        "xargs tar -cf a.tar <<< \"-I 'git push origin HEAD:refs/heads/integration/EPC-001-line'\"",
+        "find /usr/bin -name git -exec {} push origin 'HEAD:refs/heads/integration/EPC-001-line' ';'",
+        "find /usr/bin -name git -exec env {} push origin 'HEAD:refs/heads/integration/EPC-001-line' ';'",
+        "find push -maxdepth 0 -exec git {} origin HEAD:refs/heads/integration/EPC-001-line ';'",
+    ]);
+    let off = SecuritySection {
+        privilege_escalation: PolicyLevel::Off,
+        ..SecuritySection::default()
+    };
+    let mut wrong = Vec::new();
+    for (level, integrity) in [
+        ("block", PolicyLevel::Block),
+        ("warn", PolicyLevel::Warn),
+        ("off", PolicyLevel::Off),
+    ] {
+        let landed = LANDED_POLICY.replacen(
+            r#"{"git":{"#,
+            &format!(r#"{{"git":{{"hook_integrity":"{level}","#),
+            1,
+        );
+        let f = Fixture::landed(&landed, "", |_, _| {});
+        let before = wrong.len();
+        for row in &lines {
+            // git-guard reads the level from the landed policy; exec-guard
+            // takes it, and the privilege level, as its inputs.
+            let git = git_guard_verdict(&f.root, row);
+            if !agent_push_refused(&git) {
+                wrong.push(format!(
+                    "git-guard should refuse under {AGENT_PUSH}: {row}: {}",
+                    shown(&git)
+                ));
+            }
+            for (privilege, levels) in [
+                ("default", SecuritySection::default()),
+                ("off", off.clone()),
+            ] {
+                let found = evaluate_at(row, &levels, integrity, &f.root, &f.root);
+                let privileged = privilege == "off"
+                    && found
+                        .iter()
+                        .any(|finding| finding.rule == "security.privilege_escalation");
+                if privileged || !agent_push_refused(&found) {
+                    wrong.push(format!(
+                        "exec-guard, privilege rule {privilege}, should refuse under {AGENT_PUSH}: {row}: {}",
+                        shown(&found)
+                    ));
+                }
+            }
+        }
+        for entry in &mut wrong[before..] {
+            write!(entry, " [hook integrity: {level}]").unwrap();
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1490: the cost side of the launcher grammar's fail-closed default.
+/// Ordinary commands through the launchers it models, a privilege
+/// launcher's name given only as another launcher's option value, a split
+/// string behind a modelled launcher, and a privilege launcher's quiet
+/// verb, keep passing both guards with no finding
+/// (`security/guard_forms.rs` `LAUNCHER_ORDINARY`).
+#[test]
+fn ordinary_launcher_commands_stay_allowed() {
+    if !isolated("ordinary_launcher_commands_stay_allowed") {
+        return;
+    }
+    let f = Fixture::landed(LANDED_POLICY, "", |_, _| {});
+    let mut wrong = Vec::new();
+    for row in crate::security::guard_forms::LAUNCHER_ORDINARY {
+        for (guard, found) in [
+            ("exec-guard", verdict(&f.root, row)),
+            ("git-guard", git_guard_verdict(&f.root, row)),
+        ] {
+            if blocked(&found) {
+                wrong.push(format!("{guard} should pass: {row}: {}", shown(&found)));
+            }
+        }
+    }
+    // exec-guard's deletion reader does not model `xargs -n`, so it fails
+    // closed there; the launcher grammar adds no refusal of its own.
+    for row in crate::security::guard_forms::XARGS_COUNT_DELETION_UNPROVEN {
+        let git = git_guard_verdict(&f.root, row);
+        if blocked(&git) {
+            wrong.push(format!("git-guard should pass: {row}: {}", shown(&git)));
+        }
+        let found = verdict(&f.root, row);
+        let deletion = found.iter().any(|finding| {
+            finding.rule == "security.dangerous_commands" && finding.level == PolicyLevel::Block
+        });
+        let other = found.iter().any(|finding| {
+            finding.level == PolicyLevel::Block && finding.rule != "security.dangerous_commands"
+        });
+        if !deletion || other {
+            wrong.push(format!(
+                "exec-guard should refuse only under security.dangerous_commands: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1490: a command runner or carrier the guard keeps no grammar for is
+/// refused under the rule in any spelling, with any options and whatever
+/// command it runs, a harmless one included; so is an `xargs` or `find`
+/// form outside their closed daily grammar, a program that reads its words
+/// for a push or a command among them. Both guards, with hook
+/// integrity off, so no integrity finding is what refuses. The refusal
+/// names the way through: the inner command run directly.
+#[test]
+fn runners_without_a_grammar_refuse_in_any_spelling() {
+    if !isolated("runners_without_a_grammar_refuse_in_any_spelling") {
+        return;
+    }
+    let mut lines = Vec::new();
+    for name in crate::hooks::git_guard::UNREAD_RUNNERS {
+        for spelling in [(*name).to_string(), format!("/usr/bin/{name}")] {
+            for options in ["", "-x", "--bogus v", "-n 1", "--"] {
+                lines.push(
+                    format!("{spelling} {options} echo hi")
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                );
+            }
+        }
+    }
+    lines.extend(
+        [
+            "fd -x echo hi",
+            "fd -H -X echo hi",
+            "fdfind --exec echo hi",
+            "fd --exec-batch=echo hi",
+            "xargs -I{} wc -l {} <<< a",
+            "xargs -i wc -l <<< a",
+            "xargs -P 2 wc -l <<< a",
+            "xargs --null wc -l <<< a",
+            "xargs -0r wc -l <<< a",
+            "xargs -n x wc -l <<< a",
+            "xargs -- wc -l <<< a",
+            "xargs sh -c 'wc -l' <<< a",
+            "xargs env -S 'wc -l' <<< a",
+            "xargs {} x <<< a",
+            "xargs parallel wc ::: a <<< a",
+            "find . -ok wc -l {} ';'",
+            "find . -okdir wc -l {} ';'",
+            "find . -exec wc -l {}",
+            "find . -exec wc -l ';' -exec wc -c {}",
+            "find . -exec wc -l '+'",
+            "find . -exec sh -c 'wc -l' ';'",
+            "find . -exec env -S 'wc -l {}' ';'",
+            "find . -exec wc -l {}.bak ';'",
+            "find . -exec {} ';'",
+            "find . -exec watch wc {} ';'",
+            "xargs git status <<< a",
+            "xargs -n 1 /usr/bin/git <<< a",
+            "xargs gh <<< a",
+            "xargs taskset -c 0 <<< a",
+            "xargs sort <<< a",
+            "xargs rg x <<< a",
+            "find . -exec {} wc ';'",
+            "find . -exec env {} wc ';'",
+            "find . -exec nice {} wc ';'",
+            "find . -exec git log {} ';'",
+            "find . -exec rg x {} +",
+        ]
+        .map(str::to_string),
+    );
+    let landed = LANDED_POLICY.replacen(r#"{"git":{"#, r#"{"git":{"hook_integrity":"off","#, 1);
+    let f = Fixture::landed(&landed, "", |_, _| {});
+    let mut wrong = Vec::new();
+    for row in &lines {
+        let git = git_guard_verdict(&f.root, row);
+        if !agent_push_refused(&git) {
+            wrong.push(format!("git-guard should refuse: {row}: {}", shown(&git)));
+        }
+        let found = evaluate_at(
+            row,
+            &SecuritySection::default(),
+            PolicyLevel::Off,
+            &f.root,
+            &f.root,
+        );
+        if !agent_push_refused(&found) {
+            wrong.push(format!(
+                "exec-guard should refuse: {row}: {}",
+                shown(&found)
+            ));
+        }
+        if !found
+            .iter()
+            .any(|finding| finding.remedy.contains("run the inner command directly"))
+        {
+            wrong.push(format!(
+                "exec-guard should name the way through: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+    report(&wrong);
+}
+
 /// AC-15: a push into another repository whose authority the guard cannot
 /// read is refused by exec-guard under the rule, explicit refspecs
 /// included, instead of being judged by the session's policy. Here the
@@ -1703,6 +1997,474 @@ fn a_malformed_list_reads_as_the_default() {
         );
         for entry in &mut wrong[before..] {
             write!(entry, " [value {value}]").unwrap();
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680: a project whose only remote, `origin`, is a local bare
+/// repository the test makes beside it, with `config` appended to the
+/// project's configuration and no `git.agent_remote_urls` in the landed
+/// policy. Nothing reaches a network and nothing runs a fetch.
+///
+/// The fixture's folder must lie outside the repository this test is
+/// built from. A Git command run in a folder inside it, but outside the
+/// fixture's own repository, finds that repository and can change its
+/// configuration; a temporary folder inside it caused TSK-1683.
+fn bare_origin(config: &str) -> Fixture {
+    let f = Fixture::landed(&landed_urls(None), config, |repo, root| {
+        let bare = root.parent().unwrap().join("origin.git");
+        git2::Repository::init_bare(&bare).unwrap();
+        repo.remote_set_url("origin", &crate::portable_path::slashed(&bare))
+            .unwrap();
+    });
+    let codeflow = git2::Repository::discover(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let codeflow =
+        crate::portable_path::canonicalize(codeflow.commondir().parent().unwrap()).unwrap();
+    assert!(
+        !f.parent.starts_with(&codeflow),
+        "the fixture folder {} lies inside the CodeFlow repository {}; set TMPDIR outside it",
+        f.parent.display(),
+        codeflow.display()
+    );
+    let remotes = git2::Repository::open(&f.root).unwrap().remotes().unwrap();
+    assert_eq!(remotes.iter_bytes().collect::<Vec<_>>(), [b"origin"]);
+    f
+}
+
+/// Each row is refused by git-guard under `git.policy_authority`.
+fn expect_git_guard_refuses(cwd: &Path, rows: &[String], wrong: &mut Vec<String>) {
+    for row in rows {
+        let found = git_guard_verdict(cwd, row);
+        if !found.iter().any(|finding| {
+            finding.rule == "git.policy_authority" && finding.level == PolicyLevel::Block
+        }) {
+            wrong.push(format!(
+                "git-guard should refuse under git.policy_authority: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+}
+
+/// TSK-1680 AC-1: a fetch of one branch from a local bare `origin`, with no
+/// credential helper, draws no finding from either guard, without any
+/// `git.agent_remote_urls`. This pins designed behaviour: it held before
+/// TSK-1680, which changed no guard.
+#[test]
+fn a_fetch_from_a_local_bare_origin_passes() {
+    if !isolated("a_fetch_from_a_local_bare_origin_passes") {
+        return;
+    }
+    let f = bare_origin("");
+    let lines = rows(&[
+        "git fetch origin codeflow/registry",
+        "git fetch origin main",
+        "git fetch origin",
+    ]);
+    let mut wrong = Vec::new();
+    expect_pass(&f.root, &lines, &mut wrong);
+    for row in &lines {
+        let found = git_guard_verdict(&f.root, row);
+        if !found.is_empty() {
+            wrong.push(format!("git-guard should pass: {row}: {}", shown(&found)));
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680 AC-6: the same fixture with the GitHub CLI credential helper,
+/// and no `git.agent_remote_urls` in the landed policy, keeps the account
+/// finding (Atlas ruling of 2026-12-11: the list is not widened).
+#[test]
+fn a_github_cli_helper_without_a_landed_url_keeps_the_account_rule() {
+    if !isolated("a_github_cli_helper_without_a_landed_url_keeps_the_account_rule") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for helper in [PLAIN_HELPER, GH_HELPER] {
+        let f = bare_origin(helper);
+        let before = wrong.len();
+        expect_account(
+            &f.root,
+            &rows(&[
+                "git fetch origin codeflow/registry",
+                "git fetch origin main",
+                "git fetch origin",
+                "git fetch",
+            ]),
+            &mut wrong,
+        );
+        for entry in &mut wrong[before..] {
+            write!(entry, " [helper {}]", helper.trim_end()).unwrap();
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680 AC-2, on the no-helper local bare fixture, where no account
+/// finding refuses for them. A helper URL and a substituted or variable
+/// operand stop the program reader. An `--upload-pack`, `-c` or ssh
+/// command override carries a program the guard judges as a command of its
+/// own, so one that reads the GitHub credential refuses. An explicit fetch
+/// destination, a protected local branch included, is refused by
+/// git-guard. On the helper fixture the same forms are covered by
+/// `refused_fetch_forms_keep_the_account_rule`,
+/// `line_overrides_and_program_spellings_withhold_the_admission` and
+/// `unaccounted_transports_withhold_the_admission`.
+#[test]
+fn fetch_forms_that_run_programs_or_retarget_still_refuse() {
+    if !isolated("fetch_forms_that_run_programs_or_retarget_still_refuse") {
+        return;
+    }
+    let f = bare_origin("");
+    let mut wrong = Vec::new();
+    expect_refused(
+        &f.root,
+        &rows(&[
+            // Helper URLs.
+            "git fetch ext::sh",
+            "git fetch 'ext::sh -c touch% x' main",
+            "git fetch origin --upload-pack=ext::sh",
+            // A substituted or variable URL or refspec.
+            "git fetch \"$URL\" main",
+            "git fetch $URL main",
+            "git fetch origin \"$REF\"",
+            "git fetch $(echo origin) main",
+            "git fetch origin `cat ref`",
+        ]),
+        &mut wrong,
+    );
+    expect_account(
+        &f.root,
+        &rows(&[
+            "git fetch --upload-pack='gh auth token' origin",
+            "git fetch --upload-pack 'gh auth token' origin",
+            "git -c core.sshCommand='gh auth token' fetch origin",
+            "git -c core.fsmonitor='gh auth token' fetch origin",
+            "GIT_SSH_COMMAND='gh auth token' git fetch origin",
+        ]),
+        &mut wrong,
+    );
+    expect_git_guard_refuses(
+        &f.root,
+        &rows(&[
+            "git fetch origin main:main",
+            "git fetch origin main:refs/heads/main",
+            "git fetch origin +refs/heads/x:refs/heads/main",
+            "git fetch origin main:refs/heads/master",
+            "git fetch origin main:refs/heads/task/held-x",
+        ]),
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// TSK-1680 AC-5 (Grok review): a configured fetch mapping whose
+/// destination lies outside the remote's own `refs/remotes/<name>/` makes a
+/// plain fetch write a local branch, `main` included, as an explicit
+/// destination on the line would, so git-guard refuses the fetch and the
+/// pull. A negative mapping and a mapping with no destination write no ref
+/// and still pass. Failed before the change: every refusal row passed.
+#[test]
+fn a_configured_mapping_outside_remote_tracking_refs_refuses() {
+    if !isolated("a_configured_mapping_outside_remote_tracking_refs_refuses") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for mapping in [
+        "+refs/heads/*:refs/heads/*",
+        "+refs/heads/main:refs/heads/main",
+        "refs/heads/x:refs/tags/x",
+        "+refs/heads/*:refs/remotes/upstream/*",
+        "+refs/heads/*:refs/remotes/origin-other/*",
+    ] {
+        let f = bare_origin(&format!("[remote \"origin\"]\n\tfetch = {mapping}\n"));
+        let before = wrong.len();
+        expect_git_guard_refuses(
+            &f.root,
+            &rows(&[
+                "git fetch origin",
+                "git fetch origin main",
+                "git fetch",
+                "git fetch --all",
+                "git pull origin main",
+            ]),
+            &mut wrong,
+        );
+        for entry in &mut wrong[before..] {
+            write!(entry, " [mapping {mapping}]").unwrap();
+        }
+    }
+    for mapping in ["^refs/heads/secret", "refs/heads/main"] {
+        let f = bare_origin(&format!("[remote \"origin\"]\n\tfetch = {mapping}\n"));
+        let lines = rows(&["git fetch origin", "git fetch origin main"]);
+        expect_pass(&f.root, &lines, &mut wrong);
+        for row in &lines {
+            let found = git_guard_verdict(&f.root, row);
+            if !found.is_empty() {
+                wrong.push(format!(
+                    "git-guard should pass: {row}: {} [mapping {mapping}]",
+                    shown(&found)
+                ));
+            }
+        }
+    }
+    report(&wrong);
+}
+
+/// TSK-1680 AC-5 (Grok review): forms the review could not confirm from
+/// exec-guard alone, pinned on the no-helper local bare fixture. git-guard
+/// refuses `--refmap`, every explicit destination, a URL rewrite, a fetch
+/// from a source that is not the configured remote, and a session write of
+/// the remote's mapping, upload program or URL rewrite; exec-guard refuses
+/// a line that sets Git configuration through the environment or names
+/// another Git directory. This pins behaviour that already held before
+/// TSK-1680.
+#[test]
+fn fetch_retargets_and_remote_config_writes_refuse_without_a_helper() {
+    if !isolated("fetch_retargets_and_remote_config_writes_refuse_without_a_helper") {
+        return;
+    }
+    let f = bare_origin("");
+    let mut wrong = Vec::new();
+    expect_refused(
+        &f.root,
+        &rows(&[
+            "git fetch --refmap=+refs/heads/*:refs/heads/* origin main",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=/bin/echo git fetch origin",
+            "git --git-dir=/other/.git fetch origin",
+        ]),
+        &mut wrong,
+    );
+    expect_git_guard_refuses(
+        &f.root,
+        &rows(&[
+            "git fetch --refmap=+refs/heads/*:refs/heads/* origin main",
+            "git fetch origin main:refs/tags/v1",
+            "git fetch origin main:refs/heads/feat/x",
+            "GIT_SSH_COMMAND=/bin/echo git fetch ssh://example.invalid/r.git",
+            "GIT_PROXY_COMMAND=/bin/echo git fetch git://example.invalid/r.git",
+            "git config remote.origin.fetch +refs/heads/*:refs/heads/*",
+            "git config --add remote.origin.fetch +refs/heads/main:refs/heads/main",
+            "git config remote.origin.uploadpack /bin/echo",
+            "git config url.file:///.insteadOf /",
+        ]),
+        &mut wrong,
+    );
+    let rewritten = bare_origin("[url \"file://\"]\n\tinsteadOf = /\n");
+    expect_git_guard_refuses(
+        &rewritten.root,
+        &rows(&["git fetch origin", "git fetch origin main"]),
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// Each row draws exec-guard's fetch-program refusal (TSK-1680).
+fn expect_fetch_program(cwd: &Path, rows: &[String], wrong: &mut Vec<String>) {
+    for row in rows {
+        let found = verdict(cwd, row);
+        if !found.iter().any(|finding| {
+            finding.rule == "security.outward_actions"
+                && finding.level == PolicyLevel::Block
+                && finding.message.starts_with("fetch program:")
+        }) {
+            wrong.push(format!(
+                "should refuse as a fetch program: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+}
+
+/// Each row passes exec-guard and git-guard with no finding.
+fn expect_both_pass(cwd: &Path, rows: &[String], wrong: &mut Vec<String>) {
+    expect_pass(cwd, rows, wrong);
+    for row in rows {
+        let found = git_guard_verdict(cwd, row);
+        if !found.is_empty() {
+            wrong.push(format!("git-guard should pass: {row}: {}", shown(&found)));
+        }
+    }
+}
+
+/// TSK-1680 AC-5 (Grok review, Blocking and High 5): a fetch or pull the
+/// TSK-1479 admission does not admit runs no program. A program carried in
+/// an option, set with `-c`, configured (a credential helper that is not
+/// the admitted one, `core.fsmonitor`, `remote.<name>.uploadpack`) or
+/// assigned in the line's environment refuses, even when it is harmless as
+/// a command of its own. The same program on another Git verb, or run
+/// directly, is judged as before. Failed before the change: every refusal
+/// row passed or drew only the account finding.
+#[test]
+fn a_fetch_program_refuses_without_the_admission() {
+    if !isolated("a_fetch_program_refuses_without_the_admission") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let f = bare_origin("");
+    expect_fetch_program(
+        &f.root,
+        &rows(&[
+            "git fetch --upload-pack=/bin/echo origin",
+            "git fetch --upload-pack /bin/echo origin",
+            "git -c core.fsmonitor=/bin/echo fetch origin",
+            "git -c core.sshCommand=/bin/echo fetch origin",
+            "git pull --upload-pack=/bin/echo origin main",
+            "GIT_SSH_COMMAND=/bin/echo git fetch origin",
+            "GIT_SSH=/bin/echo git fetch origin",
+            "GIT_ASKPASS=/bin/echo git fetch origin main",
+        ]),
+        &mut wrong,
+    );
+    expect_both_pass(
+        &f.root,
+        &rows(&[
+            "/bin/echo",
+            "git -c core.fsmonitor=/bin/echo status",
+            "GIT_SSH_COMMAND=/bin/echo git log -1",
+        ]),
+        &mut wrong,
+    );
+    for (label, config) in [
+        ("helper", "[credential]\n\thelper = !/bin/echo\n"),
+        (
+            "near-miss helper",
+            "[credential]\n\thelper = !/usr/local/bin/gh2 auth git-credential\n",
+        ),
+        ("fsmonitor", "[core]\n\tfsmonitor = /bin/echo\n"),
+        (
+            "uploadpack",
+            "[remote \"origin\"]\n\tuploadpack = /bin/echo\n",
+        ),
+    ] {
+        let f = bare_origin(config);
+        let before = wrong.len();
+        expect_fetch_program(
+            &f.root,
+            &rows(&[
+                "git fetch origin",
+                "git fetch origin main",
+                "git pull origin main",
+            ]),
+            &mut wrong,
+        );
+        for entry in &mut wrong[before..] {
+            write!(entry, " [{label}]").unwrap();
+        }
+    }
+    report(&wrong);
+}
+
+/// Each row is refused by git-guard, under any rule.
+fn expect_git_guard_blocks(cwd: &Path, rows: &[String], wrong: &mut Vec<String>) {
+    for row in rows {
+        let found = git_guard_verdict(cwd, row);
+        if !blocked(&found) {
+            wrong.push(format!("git-guard should refuse: {row}: {}", shown(&found)));
+        }
+    }
+}
+
+/// TSK-1680 AC-5 (Grok review, High 1, 2 and 4 and Medium 2): a fetch or
+/// pull writes only the configured mapping's remote-tracking refs, so
+/// git-guard refuses `--tags`, `--prune-tags`, the `tag` keyword,
+/// submodule recursion and the global `--shallow-file` in every spelling
+/// Git accepts, and a `tagOpt`, `pruneTags` or recursion setting that turns
+/// them on. Pruning, turning recursion off and `tagOpt = --no-tags` still
+/// pass. Failed before the change: every refusal row passed git-guard
+/// except `--shallow-file=<path>`, which a configuration read failure
+/// refused by accident; `--shallow-file <path>` passed.
+#[test]
+fn fetch_tag_and_submodule_forms_refuse() {
+    if !isolated("fetch_tag_and_submodule_forms_refuse") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    let f = bare_origin("");
+    expect_git_guard_refuses(
+        &f.root,
+        &rows(&[
+            "git fetch --tags origin",
+            "git fetch -t origin",
+            "git fetch --ta origin",
+            "git fetch --prune-tags origin",
+            "git fetch -P origin",
+            "git fetch -pt origin",
+            "git fetch -qP origin",
+            "git fetch origin tag v1",
+            "git fetch origin main tag v1",
+            "git fetch --recurse-submodules origin",
+            "git fetch --recurse-submodules=yes origin",
+            "git fetch --recurse-submodules=on-demand origin",
+            "git fetch --rec origin",
+            "git pull --tags origin main",
+            "git pull --recurse-submodules origin main",
+        ]),
+        &mut wrong,
+    );
+    expect_git_guard_blocks(
+        &f.root,
+        &rows(&[
+            "git --shallow-file=/tmp/outside fetch origin",
+            "git --shallow-file /tmp/outside fetch origin",
+        ]),
+        &mut wrong,
+    );
+    expect_both_pass(
+        &f.root,
+        &rows(&[
+            "git fetch -p origin",
+            "git fetch --prune origin",
+            "git fetch --no-recurse-submodules origin",
+            "git fetch --recurse-submodules=no origin",
+            "git fetch -q origin main",
+            "git fetch --no-tags origin main",
+        ]),
+        &mut wrong,
+    );
+    for (label, config, refused) in [
+        (
+            "tagOpt tags",
+            "[remote \"origin\"]\n\ttagOpt = --tags\n",
+            true,
+        ),
+        ("fetch.pruneTags", "[fetch]\n\tpruneTags = true\n", true),
+        (
+            "remote pruneTags",
+            "[remote \"origin\"]\n\tpruneTags = true\n",
+            true,
+        ),
+        (
+            "recurse true",
+            "[fetch]\n\trecurseSubmodules = true\n",
+            true,
+        ),
+        (
+            "recurse on-demand",
+            "[fetch]\n\trecurseSubmodules = on-demand\n",
+            true,
+        ),
+        ("submodule.recurse", "[submodule]\n\trecurse = true\n", true),
+        (
+            "tagOpt no-tags",
+            "[remote \"origin\"]\n\ttagOpt = --no-tags\n",
+            false,
+        ),
+        ("pruneTags off", "[fetch]\n\tpruneTags = false\n", false),
+        ("recurse off", "[submodule]\n\trecurse = false\n", false),
+    ] {
+        let f = bare_origin(config);
+        let before = wrong.len();
+        let lines = rows(&["git fetch origin", "git fetch -p origin"]);
+        if refused {
+            expect_git_guard_refuses(&f.root, &lines, &mut wrong);
+        } else {
+            expect_both_pass(&f.root, &lines, &mut wrong);
+        }
+        for entry in &mut wrong[before..] {
+            write!(entry, " [{label}]").unwrap();
         }
     }
     report(&wrong);

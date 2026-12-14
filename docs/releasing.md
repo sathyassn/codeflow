@@ -278,8 +278,7 @@ How the rulings apply:
     `.codeflow/test-config.schema.json`, `scripts/gate-binary.py`,
     `scripts/gate-parity.py`, `scripts/journey-gate.py`,
     `scripts/contract-scans.py`, `scripts/coverage-merge.py`,
-    `scripts/coverage-shards.py`, `scripts/coverage-test-times.json`,
-    `scripts/windows-partitions.py`, `scripts/windows-test-times.json`,
+    `scripts/partition-check.py`,
     `scripts/windows-daily.py`, `scripts/ci-reuse.py`,
     `scripts/policy-admission.py` and `scripts/with-node.py`.
   - Build files: `Cargo.toml`, `Cargo.lock`, each crate's `Cargo.toml`
@@ -362,7 +361,7 @@ The workflows apply the table as follows:
 - While `main` is relaxed, every Linux gate job, every full-suite Windows
   job (the test build, the partitions, the checks and the journeys) and
   both verdict jobs in `codeflow-ci.yml` run only on `schedule` and
-  `workflow_dispatch`, and the reduced Windows tier is off. The image, tier
+  `workflow_dispatch`. The reduced Windows tier is removed. The image
   and provenance helper jobs keep their other events. The workflow's
   header lists what restoring `main`'s checks adds back; the restore adds
   no clause for a line push or a line pull request.
@@ -371,6 +370,30 @@ The workflows apply the table as follows:
   workflows (`windows-daily.yml`, `windows-daily-verdict.yml`) are switched
   off by the operator while `main` is relaxed, so no line has a scheduled
   run.
+
+### Hash placement of hosted tests
+
+Windows builds one nextest archive and runs it in sixteen `hash:M/16`
+partitions. Linux coverage uses three `hash:M/3` shards. Neither reads a
+measured timing plan. New tests need no plan refresh.
+
+`scripts/partition-check.py check` compares the test listing with every
+JUnit report. A listed test must execute once in its hash partition; a
+missing report, skipped owed test, duplicate, wrong partition or unlisted
+test fails the check. Test time plus setup must stay within 24 minutes:
+2 minutes of setup for Windows, 6 for coverage. A hung Windows test ends
+after 12 minutes under the `windows-hosted` profile; local profiles keep
+their existing behavior.
+
+These changes preserve the placement table above. The first full hosted
+proof after the merge is a daily or dispatched full run on main, with its
+exact SHA and every partition's result recorded in the pull request's
+after-merge checklist and on EPC-028; whoever merges owes it. Main's relaxation returns only under the
+conditions in the workspace's
+`coordination/coordinators/parallel/notes/ci-relaxations-2026-11-11.md`:
+the backlog, epic C templates and guard fixes must meet the recorded
+condition and the operator decides. Jobs return before required checks.
+Line pushes never return. The separate daily workflows stay disabled.
 
 ## Technical
 
@@ -463,34 +486,22 @@ and a successful build implies no publishing.
 | Unknown or changed baseline content from an earlier portal version | Stop and preserve; resolve journal recovery and inspect before manual recovery |
 | Transferred runtime | The project owns maintenance; setup and update preserve edits and intentional deletions |
 
-Transfer rules:
+| Transfer rule | Detail |
+|---|---|
+| Scope | `codeflow portal transfer --confirm` operates on the whole adopted runtime. It does not install the new embedded release, repair missing runtime or configuration, or waive integrity checks |
+| Release frozen | The release actually adopted, which may differ from the release in the current binary |
+| A genuine fork after transfer | Update the actual generator and its state declaration together. Its evidence must still pass `codeflow validate --portal <dir>` |
+| What a green verifier attests | Not visual quality, security, accessibility or runtime provenance |
 
-- `codeflow portal transfer --confirm` operates on the whole adopted runtime.
-  It does not install the new embedded release, repair missing runtime or
-  configuration, or waive integrity checks.
-- It freezes the release actually adopted, which may differ from the release in
-  the current binary.
-- For a genuine fork after transfer, update the actual generator and its state
-  declaration together. Its evidence must still pass
-  `codeflow validate --portal <dir>`.
-- A green verifier does not attest visual quality, security, accessibility or
-  runtime provenance.
-
-Recovery rules:
-
-- The normal portal command recovers any pending journal from an earlier portal
-  version under its lease, before full adoption parsing and migration.
-- Never delete journal, stage or lease data to make an error disappear.
-- If a baseline-integrity failure remains, the new migration or transfer did
-  not publish. Earlier journaled recovery may have completed, and you report it
-  separately.
-- Preserve and inspect the questionable content and the repository history.
-- Once pending recovery is settled, an explicit reviewed operation may move a
-  verified preserved copy outside the reserved baseline directory or restore
-  exact reviewed bytes. Keep a restore path.
-- Never normalize line endings or delete unknown files as a shortcut. Retry the
-  intended command afterwards.
-- Absent baselines are benign. They do not waive managed runtime-drift checks.
+| Recovery rule | Detail |
+|---|---|
+| Pending journal | The normal portal command recovers any pending journal from an earlier portal version under its lease, before full adoption parsing and migration |
+| Journal, stage and lease data | Never delete them to make an error disappear |
+| A remaining baseline-integrity failure | The new migration or transfer did not publish. Earlier journaled recovery may have completed, and you report it separately |
+| Questionable content | Preserve and inspect it and the repository history |
+| After pending recovery is settled | An explicit reviewed operation may move a verified preserved copy outside the reserved baseline directory or restore exact reviewed bytes. Keep a restore path |
+| Shortcuts | Never normalize line endings or delete unknown files as a shortcut. Retry the intended command afterwards |
+| Absent baselines | Benign. They do not waive managed runtime-drift checks |
 
 Portal release evidence covers:
 
@@ -740,7 +751,7 @@ ADR-0013, ADR-0014 and the parity section of
 | Duo contract and interactive lanes | The host-neutral duo contract test passes. Both native interactive lanes complete a scoped canary with the task's required Model Context Protocol (MCP) tools: Claude Code to Codex through the interactive Codex CLI in a Herdr tab (the plugin only as a recorded fallback), and Codex to Claude through task-scoped Herdr (tmux as the last fallback) with the qualified tracked Stop/StopFailure lifecycle, as `cf-model-orchestrator/resources/routing/transport.md` states. Record versions, effort, exact commands, observed tool access and graceful degradation. Auth status output never replaces a working interactive session |
 | Ensemble and model bindings | The current ensemble record, selectors and effort and worker policy name only bindings qualified for this release. Every `capability-supported` harness catalog entry still proves the full capability contract, and catalog support is never taken as concrete binding qualification. Any changed concrete binding has an approved full native result, not only a diagnostic pack. `codeflow doctor --check model-bindings` passes for each retained local promotion record, or the exact non-probeable native canary needed is recorded; requested and observed identity, harness version and declared settings drift are resolved. The repository's project selection is absent or empty, or resolves atomically to exact stable-role binding IDs; a diagnostic pack or parseable harness name is not promotion evidence |
 | CodeQL | Before the repository is public, no committed CodeQL workflow has entered the portable scaffold and the CodeQL state stays pending. After it is public, enable GitHub CodeQL default setup for Rust with `security-extended`, and confirm tool status shows the intended files analyzed with zero extraction or configuration errors. Treat it as advisory until five consecutive applicable PR runs are healthy, then decide separately whether branch protection should require it. Roll back branch-protection requirements before disabling the setup |
-| Coverage | The one instrumented run, `cargo llvm-cov nextest --workspace --no-fail-fast --fail-under-lines 90 --profile codeflow` (the `rust-coverage` target of the full gate), passes locally. CI runs the same command as two shards and applies the same floor to their merged count. CI billing or availability never substitutes for this evidence |
+| Coverage | The one instrumented run, `cargo llvm-cov nextest --workspace --no-fail-fast --fail-under-lines 90 --profile codeflow` (the `rust-coverage` target of the full gate), passes locally. CI runs the same command as three hash shards and applies the same floor to their merged count. CI billing or availability never substitutes for this evidence |
 | Distribution plan | `cargo dist plan --output-format=json` lists all four archives, both installers and the native runner rows |
 | Source archive | `source.tar.gz` comes from `git archive`, so it leaves out `docs/verification/` (`export-ignore` in `.gitattributes`). A contract test compares the real archive with the tracked files |
 | Installers | Canary the shell installer on each macOS and Linux architecture and the PowerShell installer on Windows. Confirm WSL2 selects the Linux archive and native Windows installs `codeflow.exe` |
