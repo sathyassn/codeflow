@@ -252,6 +252,9 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--into <REF>` | Non-task branch/ref this task will merge into. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin already contained in HEAD. |
 | `codeflow work status` | | List, per task, each worktree with uncommitted changes, unpushed commits or commits on no branch, read from git; work that cannot be recovered is named. Reads only |
+| `codeflow work release <TASK_ID>` | | Release an unlanded task claim branch after verifying recorded claim provenance and zero commits past its claim base, saving a verified recovery bundle if any linked worktree on it is dirty, and deleting the local branch (and with `--remote`, querying origin live and deleting the origin branch) |
+| | `<TASK_ID>` | Stable task id. |
+| | `--remote` | Query origin live and also delete the matching claim branch on origin. |
 
 ### Remember
 

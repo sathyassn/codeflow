@@ -31,6 +31,7 @@ pub mod release_line;
 pub mod status_steps;
 pub mod status_verb;
 pub mod store;
+pub mod work_release;
 pub mod work_start;
 
 pub mod main_sync;
