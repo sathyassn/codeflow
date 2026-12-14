@@ -2589,6 +2589,52 @@ pub(crate) fn token_integrity_path(token: &str, cwd: &Path, payload_cwd: &Path) 
         .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd))
 }
 
+/// [`token_integrity_path`] for a quoted shell word whose braces, tildes and
+/// glob characters are literal (`!word.pattern && !word.splits`): skips brace
+/// and pathname expansion while still checking runtime expansions (`$`, `` ` ``)
+/// when `expands` is true, Windows named streams, and the literal path itself.
+fn token_integrity_path_quoted(
+    token: &str,
+    expands: bool,
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Option<String> {
+    if token.is_empty() {
+        return None;
+    }
+    if cfg!(windows) {
+        let slashed = token.replace('\\', "/");
+        let base = crate::portable_path::without_streams(&slashed);
+        if base != slashed {
+            if let Some(found) = token_integrity_path_quoted(&base, expands, cwd, payload_cwd) {
+                return Some(found);
+            }
+        }
+    }
+    if expands {
+        if let Some(tail) = unresolved_tail(token) {
+            if let Some(p) = word_could_name(tail) {
+                return Some(p.to_string());
+            }
+            if tail.is_empty() {
+                let cut = token
+                    .rfind(['$', '`', SUBSTITUTED, SUBSTITUTED_BARE])
+                    .unwrap_or(0);
+                if let Some(slash) = token[..cut].rfind('/') {
+                    let dir = &token[..slash];
+                    if !dir.is_empty()
+                        && unresolved_tail(dir).is_none()
+                        && in_enforcement_dir(&integrity_shell_path(dir, cwd)).unwrap_or(true)
+                    {
+                        return Some("repository enforcement files".to_string());
+                    }
+                }
+            }
+        }
+    }
+    token_integrity_path_literal(token, cwd, payload_cwd)
+}
+
 /// [`token_integrity_path`] for one word after brace expansion.
 fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
     if token.is_empty() {
@@ -5443,10 +5489,9 @@ fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
 /// The largest `sed -f` script the guard reads; a larger one is refused.
 const SED_SCRIPT_LIMIT: u64 = 1 << 24;
 
-/// Whether the shell fills in part of each argument of the `sed` command on
-/// `line` that has these arguments: `None` when the command cannot be
-/// found in one place on the line.
-fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
+/// The [`ShellWord`]s for `args` of the `sed` command on `line`: `None` when
+/// the command cannot be found in one place on the line.
+fn sed_args_words(line: &str, args: &[String]) -> Option<Vec<ShellWord>> {
     let mut own = None;
     for segment in &line_expansion(line).segments {
         let words = shell_words(segment);
@@ -5463,8 +5508,15 @@ fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
     }
     let words = own?;
     let start = words.len().checked_sub(args.len())?;
+    Some(words.into_iter().skip(start).collect())
+}
+
+/// Whether the shell fills in part of each argument of the `sed` command on
+/// `line` that has these arguments: `None` when the command cannot be
+/// found in one place on the line.
+fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
     Some(
-        words[start..]
+        sed_args_words(line, args)?
             .iter()
             .map(|word| word.expands || has_substitution(&word.text))
             .collect(),
@@ -5523,13 +5575,20 @@ fn sed_text_violation(
         ));
     }
     // A script the shell leaves alone is data: it is neither a word the
-    // shell fills in nor text to read as paths (issue 147).
+    // shell fills in nor text to read as paths (issue 147). Any other
+    // argument the shell leaves literal (e.g. a single-quoted expression that
+    // contains `${...}` template text under `-i ''` or `-i`) is not filled in
+    // by the shell either.
+    let fills = sed_args_fill(line, args);
     let filled = args
         .iter()
+        .enumerate()
         .zip(&reads)
         .zip(&scripts)
-        .filter(|((_, read), script)| !**read && !**script)
-        .map(|((arg, _), _)| arg);
+        .filter(|(((at, _), read), script)| {
+            !**read && !**script && fills.as_ref().is_none_or(|f| f[*at])
+        })
+        .map(|(((_, arg), _), _)| arg);
     let without_scripts = line_without_reads(line, "sed", args, &scripts);
     if let Some(p) = unresolved_names_enforcement(filled, &without_scripts, cwd, payload_cwd) {
         return Some(hook_integrity_violation(
@@ -7114,7 +7173,7 @@ fn direct_write_violation(
         }
     }
     if cmd == "sed" {
-        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd) {
+        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd, line) {
             return Some(v);
         }
     }
@@ -7134,12 +7193,28 @@ fn sed_integrity_violation(
     level: PolicyLevel,
     cwd: &Path,
     payload_cwd: &Path,
+    line: &str,
 ) -> Option<Violation> {
     if requests_in_place(args) {
-        if let Some(p) = sed_file_operands(args)
-            .into_iter()
-            .find_map(|file| token_integrity_path(file, cwd, payload_cwd))
-        {
+        let words = sed_args_words(line, args);
+        if let Some(p) = sed_file_operands(args).into_iter().find_map(|file| {
+            let word = words.as_ref().and_then(|words| {
+                args.iter()
+                    .position(|arg| {
+                        std::ptr::eq(arg.as_ptr(), file.as_ptr()) && arg.len() == file.len()
+                    })
+                    .and_then(|idx| words.get(idx))
+            });
+            match word {
+                Some(word) if !word.pattern && !word.splits => token_integrity_path_quoted(
+                    file,
+                    word.expands || has_substitution(&word.text),
+                    cwd,
+                    payload_cwd,
+                ),
+                _ => token_integrity_path(file, cwd, payload_cwd),
+            }
+        }) {
             return Some(hook_integrity_violation(
                 level,
                 format!("`sed -i` edits the integrity path `{p}`"),
@@ -14700,12 +14775,12 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
         SedRead::Unreadable { file, why } => return SedRead::Unreadable { file, why },
     }
     let gnu = parse_options(args, &SED_OPTIONS);
-    let bsd = parse_options(args, &BSD_SED_OPTIONS);
-    let mut suffixes = gnu.values_of('i', "--in-place");
-    suffixes.extend(bsd.values_of('i', ""));
-    suffixes.extend(bsd.values_of('I', ""));
-    for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
-        for file in sed_file_operands(args) {
+    for suffix in gnu
+        .values_of('i', "--in-place")
+        .into_iter()
+        .filter(|s| !s.is_empty())
+    {
+        for file in sed_operands_in(args, &SED_OPTIONS) {
             if suffix.contains('*') {
                 let name = Path::new(file)
                     .file_name()
@@ -14722,6 +14797,14 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
             } else {
                 add(&format!("{file}{suffix}"));
             }
+        }
+    }
+    let bsd = parse_options(args, &BSD_SED_OPTIONS);
+    let mut bsd_suffixes = bsd.values_of('i', "");
+    bsd_suffixes.extend(bsd.values_of('I', ""));
+    for suffix in bsd_suffixes.into_iter().filter(|s| !s.is_empty()) {
+        for file in sed_operands_in(args, &BSD_SED_OPTIONS) {
+            add(&format!("{file}{suffix}"));
         }
     }
     SedRead::Read(out)
@@ -26491,6 +26574,85 @@ mod sed_grammar_tests {
             &[
                 "sed -i.json 's/a/b/' .codeflow/policy",
                 "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn scratch_in_place_edit_with_template_braces_and_wait_until_is_allowed() {
+        let (_dir, root) = project();
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch = scratch_dir.path().join("playwright-scratch.js");
+        std::fs::write(&scratch, "page.goto(url);\n").unwrap();
+        let scratch_s = scratch.display();
+        let commands = [
+            // BSD `sed -i ''` with `|` delimiter, parens, template `${...}` braces, and `waitUntil` (`w`)
+            format!(
+                "sed -i '' 's|page.goto(url)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+            ),
+            // BSD `sed -i ''` with many template `${...}` braces + commas (> BRACE_CHAR_LIMIT) and `waitUntil`
+            format!(
+                "sed -i '' 's/old/`${{a}}` `${{b}}` `${{c}}` `${{d}}` `${{e}}` {{ waitUntil: \"domcontentloaded\", timeout: 30000 }}/' {scratch_s}"
+            ),
+            // GNU `sed -i` (no empty backup suffix) with regex `.*`, parens, template `${...}` braces, and `waitUntil`
+            format!(
+                "sed -i 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+            ),
+            // GNU `sed -i` with many template `${...}` braces + commas (> BRACE_CHAR_LIMIT) and `waitUntil`
+            format!(
+                "sed -i 's/old/`${{a}}` `${{b}}` `${{c}}` `${{d}}` `${{e}}` {{ waitUntil: \"domcontentloaded\", timeout: 30000 }}/' {scratch_s}"
+            ),
+            // Double-quoted escaped template `${...}` braces and `waitUntil`
+            format!(
+                "sed -i '' \"s|page.goto(url)|page.goto(\\`\\${{baseUrl}}/app\\`, {{ waitUntil: 'networkidle' }})|\" {scratch_s}"
+            ),
+            // Explicit `-e`, attached backup suffix, and `{...}` block with `waitUntil` address
+            format!(
+                "sed -i '' -e 's|page.goto(url)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+            ),
+            format!(
+                "sed -i -e 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+            ),
+            format!(
+                "sed -i.bak 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+            ),
+            format!(
+                "sed -i '' '/waitUntil/{{s/${{old}}/${{new}}/;}}' {scratch_s}"
+            ),
+        ];
+        let refs: Vec<&str> = commands.iter().map(String::as_str).collect();
+        assert_allowed(&refs, &root);
+    }
+
+    #[test]
+    fn in_place_edit_of_repo_enforcement_with_template_braces_and_wait_until_stays_refused() {
+        let (_dir, root) = project();
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch = scratch_dir.path().join("playwright-scratch.js");
+        std::fs::write(&scratch, "page.goto(url);\n").unwrap();
+        let scratch_s = scratch.display();
+        assert_refused(
+            &[
+                // Direct in-place edit of repo enforcement/hook/config files (quoted and unquoted)
+                "sed -i '' 's|page.goto(url)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' .codeflow/policy.json",
+                "sed -i '' 's|page.goto(url)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' '.codeflow/policy.json'",
+                "sed -i 's|page.goto(.*)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .git/hooks/pre-commit",
+                "sed -i '' 's/a/b/' '.git/hooks/pre-commit'",
+                "sed -i '' 's/a/b/' .git/config",
+                // Unquoted glob/brace targeting repo enforcement file
+                "sed -i '' 's/a/b/' .codeflow/*",
+                "sed -i '' 's/a/b/' .codeflow/{policy,other}.json",
+                // Shell variable targeting repo enforcement file or script
+                "target=.codeflow/policy.json; sed -i '' 's/a/b/' \"$target\"",
+                "f=policy.json; sed -i '' 's/a/b/' \".codeflow/$f\"",
+                &format!("p='w .codeflow/policy.json'; sed -i '' \"$p\" {scratch_s}"),
+                // `sed -i` on scratch file whose script writes a repo enforcement file via `w`, `s///w`, or `s///e`
+                &format!("sed -i '' 'w .codeflow/policy.json' {scratch_s}"),
+                &format!("sed -i '' 's/a/b/w .codeflow/policy.json' {scratch_s}"),
+                &format!("sed -i 's/a/rm .codeflow\\/policy.json/e' {scratch_s}"),
+                &format!("sed -i 's/a/echo \"x\"/e' {scratch_s}"),
             ],
             &root,
         );
