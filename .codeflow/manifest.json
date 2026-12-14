@@ -713,7 +713,7 @@
     ".agents/skills/cf-model-orchestrator/SKILL.md": {
       "src": "agents/skills/cf-model-orchestrator/SKILL.md",
       "ownership": "managed",
-      "sha256": "a1e865f69577aecd121b1843236526989425f9a8a3281c30d51eeb19a7523033",
+      "sha256": "d0b891f179bfb7efc79e2817a2caf8232bee101a5e43af457f18aa2b22fca831",
       "exec": false
     },
     ".agents/skills/cf-model-orchestrator/references/codex-host.md": {
@@ -2075,7 +2075,7 @@
     ".claude/skills/cf-model-orchestrator/SKILL.md": {
       "src": "agents/skills/cf-model-orchestrator/SKILL.md",
       "ownership": "managed",
-      "sha256": "a1e865f69577aecd121b1843236526989425f9a8a3281c30d51eeb19a7523033",
+      "sha256": "d0b891f179bfb7efc79e2817a2caf8232bee101a5e43af457f18aa2b22fca831",
       "exec": false
     },
     ".claude/skills/cf-model-orchestrator/references/codex-host.md": {

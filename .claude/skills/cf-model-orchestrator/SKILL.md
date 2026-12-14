@@ -252,6 +252,17 @@ information, never readiness evidence. It cannot establish the live model
 and effort a seat selected or the boundary a running session enforces, so
 still make the live observations the steps below require.
 
+Do not run process inventory commands (`ps`, `pgrep`, `pkill`, `lsof`,
+`pidof`, or `/proc` listings) during seat start, orientation, or live seat
+probes; a sandboxed Codex seat refuses them with "operation not permitted".
+Use only checks a sandboxed Codex seat can run: `codeflow orient`,
+`codeflow doctor --preflight` (and `codeflow doctor --builder-write-probe`
+inside a Codex seat), `command -v`, vendor version commands, effective
+config and environment reads, and the authenticated interactive canary. If
+the sandbox refuses a seat-start probe or process check, record that
+observation as `unknown` and continue the start steps until the seat is
+ready to take work.
+
 1. Before choosing a landing route, read `PLAN.md` and the landing policy
    in the project README when present, alongside the project operating
    contract. An existing approved plan controls the target until amended.
