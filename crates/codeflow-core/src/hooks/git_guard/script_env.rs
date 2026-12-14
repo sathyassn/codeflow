@@ -8,6 +8,13 @@
 //! `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/
 //! `GIT_CONFIG_VALUE_*`, or `GIT_CONFIG_PARAMETERS` would otherwise bypass the
 //! guard.
+//!
+//! A script whose exact bytes are the blob the session repository's policy
+//! authority commit records at the same path, and which the index tracks
+//! with that blob, is landed repository code: its own `GIT_CONFIG*`
+//! findings under `git.policy_authority` are not raised (item 2190). See
+//! [`LandedTrust`] for the conditions; every other script is judged as
+//! before.
 
 use std::collections::HashSet;
 use std::io::Read as _;
@@ -57,8 +64,10 @@ enum ScriptRead {
     /// Missing, unreadable, non-regular file (directory, FIFO, device), or
     /// compiled binary executable.
     Skip,
-    /// Regular text script within [`SCRIPT_INSPECT_LIMIT`].
-    Text(String),
+    /// Regular text script within [`SCRIPT_INSPECT_LIMIT`], with the Git blob
+    /// id of its exact bytes as read (before NUL stripping), or `None` when
+    /// the id could not be computed.
+    Text(String, Option<git2::Oid>),
     /// Regular text script exceeding [`SCRIPT_INSPECT_LIMIT`]: holds the
     /// decoded prefix up to the cap so prefix violations report their specific
     /// reason before failing closed on size.
@@ -86,6 +95,7 @@ pub(super) fn check_segment(
     let chdirs = launcher_effects(words).0;
     let base_dirs = effective_dirs(&moved_cwd, cwd, &chdirs);
     let mut visited = HashSet::new();
+    let trust = LandedTrust::new(cwd);
     for operand in candidates {
         for dir in &base_dirs {
             let path = integrity_shell_path(&operand.path, dir);
@@ -97,6 +107,7 @@ pub(super) fn check_segment(
                 policy,
                 violations,
                 &mut visited,
+                &trust,
                 0,
             );
         }
@@ -545,15 +556,20 @@ fn read_script_file(path: &Path, kind: ScriptKind) -> ScriptRead {
     }
 
     let oversized = bytes.len() > SCRIPT_INSPECT_LIMIT;
-    if oversized {
+    // The blob id covers the whole file only when it was read whole, so an
+    // oversized script never gets one and is never trusted as landed.
+    let blob = if oversized {
         bytes.truncate(SCRIPT_INSPECT_LIMIT);
-    }
+        None
+    } else {
+        git2::Oid::hash_object(git2::ObjectType::Blob, &bytes).ok()
+    };
     bytes.retain(|&b| b != 0);
     let text = String::from_utf8_lossy(&bytes).into_owned();
     if oversized {
         ScriptRead::OversizedPrefix(text)
     } else {
-        ScriptRead::Text(text)
+        ScriptRead::Text(text, blob)
     }
 }
 
@@ -602,6 +618,18 @@ fn resolve_script_kind(kind: ScriptKind, body: &str) -> ScriptKind {
 /// `GIT_CONFIG*` variable (e.g. `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
 /// `GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG`,
 /// `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
+///
+/// The scan stays a plain token match on purpose for every script that is
+/// not landed (TSK-1705 AC-2: a non-shell body that sets *or references* a
+/// blocked variable is refused). The guard has no parser for Python, Perl,
+/// Ruby or JavaScript, and a mention that looks benign cannot be told from
+/// one that sets the variable: a denylist entry `"GIT_CONFIG"` can be the
+/// key a later `os.environ[name] = value` writes, and a filter such as
+/// `k != "GIT_CONFIG"` turns into its opposite with one edited character.
+/// Recognising those shapes would let an untracked or edited script pass by
+/// imitating them. Landed scripts that mention these names are trusted
+/// through [`LandedTrust`] instead, which checks the script's bytes rather
+/// than its wording.
 fn first_non_shell_git_config_token(body: &str) -> Option<String> {
     let bytes = body.as_bytes();
     let mut at = 0;
@@ -622,6 +650,20 @@ fn first_non_shell_git_config_token(body: &str) -> Option<String> {
     None
 }
 
+/// The key a script is visited under: its canonical path, and whether it was
+/// reached through a symbolic link. A link is judged apart from its target,
+/// since landed trust never covers a link, so a link is never skipped
+/// because its landed target was judged first. Cycles still end, as each
+/// (target, link) pair is visited once.
+fn visit_key(path: &Path) -> (PathBuf, bool) {
+    let through_link =
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink());
+    (
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+        through_link,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn inspect_script_path(
     path: &Path,
@@ -630,17 +672,17 @@ fn inspect_script_path(
     exec_dir: &Path,
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
-    visited: &mut HashSet<PathBuf>,
+    visited: &mut HashSet<(PathBuf, bool)>,
+    trust: &LandedTrust<'_>,
     depth: usize,
 ) {
-    let key = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if !visited.insert(key) {
+    if !visited.insert(visit_key(path)) {
         return;
     }
-    let (body, oversized) = match read_script_file(path, kind) {
+    let (body, oversized, blob) = match read_script_file(path, kind) {
         ScriptRead::Skip => return,
-        ScriptRead::Text(text) => (text, false),
-        ScriptRead::OversizedPrefix(text) => (text, true),
+        ScriptRead::Text(text, blob) => (text, false, blob),
+        ScriptRead::OversizedPrefix(text) => (text, true, None),
     };
     if depth >= MAX_SCRIPT_DEPTH {
         push_unique(violations, script_depth_violation(shown));
@@ -653,7 +695,9 @@ fn inspect_script_path(
     if resolve_script_kind(kind, &body) == ScriptKind::NonShell {
         if let Some(var) = first_non_shell_git_config_token(&body) {
             found_violation = true;
-            push_unique(violations, script_git_config_violation(shown, &var));
+            if !trust.is_landed(path, blob) {
+                push_unique(violations, script_git_config_violation(shown, &var));
+            }
         }
     } else {
         let expanded = expand_shell_commands(&body);
@@ -699,6 +743,7 @@ fn inspect_script_path(
                             policy,
                             violations,
                             visited,
+                            trust,
                             depth + 1,
                         );
                     }
@@ -706,6 +751,10 @@ fn inspect_script_path(
             }
         }
 
+        // A landed script is excused only from `git.policy_authority`: a
+        // `core.hooksPath` injection stays a `git.hook_integrity` finding
+        // whoever wrote the script. Nested scripts were inspected above
+        // whether or not this one is landed.
         if found_hooks_path {
             found_violation = true;
             if policy.hook_integrity.is_active() {
@@ -719,18 +768,156 @@ fn inspect_script_path(
                     ),
                 );
             }
-            if policy.hook_integrity != PolicyLevel::Block {
+            if policy.hook_integrity != PolicyLevel::Block && !trust.is_landed(path, blob) {
                 let var = first_config_var.as_deref().unwrap_or("GIT_CONFIG_*");
                 push_unique(violations, script_git_config_violation(shown, var));
             }
         } else if let Some(var) = first_config_var {
             found_violation = true;
-            push_unique(violations, script_git_config_violation(shown, &var));
+            if !trust.is_landed(path, blob) {
+                push_unique(violations, script_git_config_violation(shown, &var));
+            }
         }
     }
 
     if oversized && !found_violation && violations.len() == violations_before {
         push_unique(violations, script_size_violation(shown));
+    }
+}
+
+/// Whether an executed script is landed repository code (item 2190).
+///
+/// A script is landed only when all of these hold; a failed check or a
+/// lookup error leaves it untrusted, and it is then judged like any other
+/// script:
+///
+/// - the session repository has a policy authority: the remote's default
+///   branch, read through plain ref files
+///   ([`LandedPolicy::remote_tracked`](crate::hooks::landed_policy::LandedPolicy::remote_tracked)).
+///   The session repository is found from the guard's working directory,
+///   never from the script's location or a directory the command moves to.
+///   The labelled states that have no authority (no remote,
+///   initialization) trust nothing;
+/// - the script path is not itself a symbolic link, and its canonical path
+///   lies inside the session repository's canonical work tree, outside any
+///   `.git` directory;
+/// - the authority commit's tree records a regular file (mode `100644` or
+///   `100755`) at that repository-relative path, whose blob id equals the
+///   id of the script's exact bytes as the guard read them whole, within
+///   [`SCRIPT_INSPECT_LIMIT`];
+/// - the index tracks that path at stage 0 as a regular file with the same
+///   blob id.
+///
+/// The compared bytes are the bytes the guard inspected, so a local edit,
+/// an untracked file, an oversized file, a file in another repository, or a
+/// checkout whose filters rewrite the blob (line endings, clean filters) is
+/// never trusted. The authority refs are local state, as they are for the
+/// policy itself: whoever can write `.git` can set them (TSK-1057). A file
+/// replaced after the guard read it is outside what any script inspection
+/// here can see, landed or not.
+struct LandedTrust<'a> {
+    session: &'a Path,
+    /// Empty until first asked; then the authority tree, or `None` when
+    /// there is none to trust.
+    authority: std::cell::OnceCell<Option<LandedTree>>,
+}
+
+struct LandedTree {
+    repo: git2::Repository,
+    workdir: PathBuf,
+    tree: git2::Oid,
+}
+
+impl<'a> LandedTrust<'a> {
+    fn new(session: &'a Path) -> Self {
+        Self {
+            session,
+            authority: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Whether the script read from `path` with blob id `blob` is landed.
+    /// Asked only once a body has a `GIT_CONFIG*` finding, so a benign
+    /// script costs no repository read.
+    fn is_landed(&self, path: &Path, blob: Option<git2::Oid>) -> bool {
+        let Some(blob) = blob else {
+            return false;
+        };
+        let Some(tree) = self
+            .authority
+            .get_or_init(|| LandedTree::load(self.session))
+        else {
+            return false;
+        };
+        tree.records(path, blob).unwrap_or(false)
+    }
+}
+
+impl LandedTree {
+    fn load(session: &Path) -> Option<Self> {
+        let repo = crate::hooks::repo::open(session).ok()??;
+        let workdir = std::fs::canonicalize(repo.workdir()?).ok()?;
+        let landed = crate::hooks::landed_policy::load_local(&workdir).ok()?;
+        if landed.authority.is_none() || !landed.remote_tracked {
+            return None;
+        }
+        let tree = repo.find_commit(landed.commit?).ok()?.tree_id();
+        Some(Self {
+            repo,
+            workdir,
+            tree,
+        })
+    }
+
+    /// `Some(true)` when both the authority tree and the index record
+    /// `blob` as a regular file at the repository-relative path of `path`.
+    fn records(&self, path: &Path, blob: git2::Oid) -> Option<bool> {
+        if std::fs::symlink_metadata(path)
+            .ok()?
+            .file_type()
+            .is_symlink()
+        {
+            return Some(false);
+        }
+        let canonical = std::fs::canonicalize(path).ok()?;
+        let relative = canonical.strip_prefix(&self.workdir).ok()?;
+        let mut parts = Vec::new();
+        for component in relative.components() {
+            let std::path::Component::Normal(part) = component else {
+                return Some(false);
+            };
+            let part = part.to_str()?;
+            if part.eq_ignore_ascii_case(".git") {
+                return Some(false);
+            }
+            parts.push(part);
+        }
+        if parts.is_empty() {
+            return Some(false);
+        }
+        let relative = parts.join("/");
+        let regular = |mode: u32| matches!(mode, 0o100_644 | 0o100_755);
+
+        let tree = self.repo.find_tree(self.tree).ok()?;
+        let entry = tree.get_path(Path::new(&relative)).ok()?;
+        if entry.kind() != Some(git2::ObjectType::Blob)
+            || !u32::try_from(entry.filemode()).is_ok_and(regular)
+            || entry.id() != blob
+        {
+            return Some(false);
+        }
+
+        // The index is read only when it is a regular file, so a FIFO or
+        // device put in its place never holds the hook.
+        if !std::fs::symlink_metadata(self.repo.path().join("index"))
+            .ok()?
+            .is_file()
+        {
+            return Some(false);
+        }
+        let index = self.repo.index().ok()?;
+        let staged = index.get_path(Path::new(&relative), 0)?;
+        Some(regular(staged.mode) && staged.id == blob)
     }
 }
 
@@ -1681,5 +1868,272 @@ mod tests {
                 report.violations
             );
         }
+    }
+
+    /// A Python tool that names `GIT_CONFIG` only to keep it out of a child
+    /// environment, as a landed repository tool does (item 2190).
+    const DENYLIST_TOOL: &str = "#!/usr/bin/env python3\nFORBIDDEN = {\n    \"GIT_CONFIG\",\n    \"GIT_DIR\",\n}\n\ndef clean(source):\n    return {k: v for k, v in source.items() if k != \"GIT_CONFIG\"}\n";
+
+    /// A landed test runner that isolates temporary repositories.
+    const FIXTURE_RUNNER: &str = "#!/usr/bin/env python3\nimport os\nENV = {\"GIT_CONFIG_GLOBAL\": os.devnull, \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n";
+
+    /// A landed shell fixture that isolates a temporary repository.
+    const SHELL_FIXTURE: &str =
+        "#!/bin/sh\nGIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init \"$1\"\n";
+
+    /// A repository whose policy authority (`origin`'s default branch) and
+    /// index record `files`, written through libgit2 so no hook runs.
+    fn landed_repo(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        for (name, body) in files {
+            write_script(dir.path(), name, body);
+        }
+        let mut index = repo.index().unwrap();
+        for (name, _) in files {
+            index.add_path(std::path::Path::new(name)).unwrap();
+        }
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        let commit = repo
+            .commit(Some("HEAD"), &sig, &sig, "chore: land", &tree, &[])
+            .unwrap();
+        repo.remote("origin", "https://example.invalid/landed.git")
+            .unwrap();
+        repo.reference("refs/remotes/origin/main", commit, true, "fixture")
+            .unwrap();
+        repo.reference_symbolic(
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+            true,
+            "fixture",
+        )
+        .unwrap();
+        dir
+    }
+
+    fn policy_authority_blocks(violations: &[crate::hooks::Violation]) -> bool {
+        violations
+            .iter()
+            .any(|v| v.rule == "git.policy_authority" && v.level == PolicyLevel::Block)
+    }
+
+    #[test]
+    fn landed_scripts_naming_git_config_are_allowed() {
+        let repo = landed_repo(&[
+            ("tools/repo/agent-auth/agent_auth.py", DENYLIST_TOOL),
+            ("run_tests.py", FIXTURE_RUNNER),
+            ("tests/test_repo.py", FIXTURE_RUNNER),
+            ("tests/fixture.sh", SHELL_FIXTURE),
+        ]);
+        let policy = GitPolicy::default();
+        let absolute = repo.path().join("run_tests.py");
+        for cmd in [
+            "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help".to_string(),
+            "python3 run_tests.py".to_string(),
+            "python3 -I ./tests/test_repo.py".to_string(),
+            "./run_tests.py".to_string(),
+            "sh tests/fixture.sh /tmp/x".to_string(),
+            "./tests/fixture.sh /tmp/x".to_string(),
+            "cd tests && sh fixture.sh /tmp/x".to_string(),
+            format!("python3 {}", absolute.display()),
+        ] {
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), repo.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected landed `{cmd}` to pass, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn edited_untracked_and_unbound_scripts_stay_blocked() {
+        let repo = landed_repo(&[
+            ("tools/agent_auth.py", DENYLIST_TOOL),
+            ("run_tests.py", FIXTURE_RUNNER),
+            ("tests/fixture.sh", SHELL_FIXTURE),
+            ("unstaged.py", FIXTURE_RUNNER),
+        ]);
+        let policy = GitPolicy::default();
+        let refused = |cmd: &str, why: &str| {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), repo.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected `{cmd}` ({why}) to be refused, got {:?}",
+                report.violations
+            );
+        };
+
+        // A working-tree edit of a landed script.
+        write_script(
+            repo.path(),
+            "tools/agent_auth.py",
+            &format!("{DENYLIST_TOOL}# local edit\n"),
+        );
+        refused("python3 tools/agent_auth.py", "dirty edit");
+
+        // An edit staged in the index but not landed.
+        write_script(
+            repo.path(),
+            "run_tests.py",
+            &format!("{FIXTURE_RUNNER}import sys\n"),
+        );
+        let git = git2::Repository::open(repo.path()).unwrap();
+        let mut index = git.index().unwrap();
+        index
+            .add_path(std::path::Path::new("run_tests.py"))
+            .unwrap();
+        index.write().unwrap();
+        refused("python3 run_tests.py", "staged edit");
+
+        // Landed bytes at a path the authority does not record.
+        write_script(repo.path(), "copy_of_fixture.sh", SHELL_FIXTURE);
+        refused("sh copy_of_fixture.sh /tmp/x", "untracked copy");
+
+        // Landed bytes at a landed path the index no longer tracks.
+        index
+            .remove_path(std::path::Path::new("unstaged.py"))
+            .unwrap();
+        index.write().unwrap();
+        refused("python3 unstaged.py", "removed from the index");
+
+        // A new untracked script.
+        write_script(
+            repo.path(),
+            "evil.py",
+            "import os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\n",
+        );
+        refused("python3 evil.py", "untracked script");
+
+        // Landed bytes in a repository other than the session's, even one
+        // with its own authority.
+        let other = landed_repo(&[("tests/fixture.sh", SHELL_FIXTURE)]);
+        let elsewhere = other.path().join("tests/fixture.sh");
+        refused(
+            &format!("sh {} /tmp/x", elsewhere.display()),
+            "other repository",
+        );
+        refused(
+            &format!(
+                "cd {} && sh tests/fixture.sh /tmp/x",
+                other.path().display()
+            ),
+            "other repository after cd",
+        );
+
+        // A symbolic link to a landed script.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                repo.path().join("tests/fixture.sh"),
+                repo.path().join("link.sh"),
+            )
+            .unwrap();
+            refused("sh link.sh /tmp/x", "symlink");
+        }
+    }
+
+    /// A symbolic link to a landed script is judged even when its landed
+    /// target was judged first in the same segment or script chain.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_landed_script_is_judged_after_its_target() {
+        let repo = landed_repo(&[
+            ("tests/fixture.sh", SHELL_FIXTURE),
+            (
+                "run_both.sh",
+                "#!/bin/sh\nsh ./tests/fixture.sh\nsh ./link.sh\n",
+            ),
+        ]);
+        std::os::unix::fs::symlink(
+            repo.path().join("tests/fixture.sh"),
+            repo.path().join("link.sh"),
+        )
+        .unwrap();
+        let policy = GitPolicy::default();
+        let report = evaluate_report_at(
+            "sh tests/fixture.sh /tmp/x",
+            &ctx(&policy, "task/work"),
+            repo.path(),
+        );
+        assert!(
+            report.violations.is_empty(),
+            "expected the landed target to pass, got {:?}",
+            report.violations
+        );
+        for cmd in ["bash --rcfile tests/fixture.sh link.sh", "sh run_both.sh"] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), repo.path());
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.rule == "git.policy_authority"
+                        && v.level == PolicyLevel::Block
+                        && v.message.contains("link.sh")),
+                "expected the link in `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn landed_trust_needs_an_authority_and_keeps_other_findings() {
+        let policy = GitPolicy::default();
+
+        // A repository with no remote has no authority to trust.
+        let local = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(local.path()).unwrap();
+        write_script(local.path(), "run_tests.py", FIXTURE_RUNNER);
+        let mut index = repo.index().unwrap();
+        index
+            .add_path(std::path::Path::new("run_tests.py"))
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("t", "t@example.com").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "chore: land", &tree, &[])
+            .unwrap();
+        let report = evaluate_report_at(
+            "python3 run_tests.py",
+            &ctx(&policy, "task/work"),
+            local.path(),
+        );
+        assert!(
+            policy_authority_blocks(&report.violations),
+            "expected no trust without an authority, got {:?}",
+            report.violations
+        );
+
+        // A landed script still has its nested scripts and any
+        // `core.hooksPath` injection judged.
+        let landed = landed_repo(&[
+            ("run_all.sh", "#!/bin/sh\nsh ./local.sh\n"),
+            (
+                "hooks.sh",
+                "#!/bin/sh\nGIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git status\n",
+            ),
+        ]);
+        write_script(
+            landed.path(),
+            "local.sh",
+            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil git status\n",
+        );
+        let report = evaluate_report_at("sh run_all.sh", &ctx(&policy, "task/work"), landed.path());
+        assert!(
+            policy_authority_blocks(&report.violations),
+            "expected the nested untracked script to be refused, got {:?}",
+            report.violations
+        );
+        let report = evaluate_report_at("sh hooks.sh", &ctx(&policy, "task/work"), landed.path());
+        assert!(
+            report
+                .violations
+                .iter()
+                .any(|v| v.rule == "git.hook_integrity" && v.level == PolicyLevel::Block),
+            "expected hook integrity to refuse a landed hooksPath injection, got {:?}",
+            report.violations
+        );
     }
 }
