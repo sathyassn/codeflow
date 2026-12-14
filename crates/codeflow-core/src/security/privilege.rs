@@ -17,7 +17,13 @@ use regex::Regex;
 use super::{block, CheckContext, SecurityModule, Verdict};
 
 /// Commands that escalate privileges.
-const PRIV_ESC_CMDS: &[&str] = &["sudo", "su", "doas", "pkexec", "runuser"];
+const PRIV_ESC_CMDS: &[&str] = &["sudo", "sudoedit", "su", "doas", "pkexec", "runuser"];
+
+/// Trailing token boundary after a chained privilege command: end-of-string or
+/// any character that cannot continue an identifier or path segment, so
+/// prefixed words such as `suite-inputs.tsv` are allowed while shell operators,
+/// redirections, `$IFS`, quotes, and backslash escapes still block.
+const PRIV_CMD_BOUNDARY: &str = r"(?:$|[^A-Za-z0-9_.\-/])";
 
 fn windows_priv_esc_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -61,7 +67,7 @@ fn launcher_word_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r#"(?i)(?:^|[\s;&|("'`])(?:[^\s;&|("'`]*[\\/])?(sudo|su|doas|pkexec|runuser|gsudo|runas)(?:\.exe)?(?:$|[\s;&|)"'`])"#,
+            r#"(?i)(?:^|[\s;&|("'`])(?:[^\s;&|("'`]*[\\/])?(sudo|sudoedit|su|doas|pkexec|runuser|gsudo|runas)(?:\.exe)?(?:$|[\s;&|)"'`])"#,
         )
         .expect("valid")
     })
@@ -77,6 +83,42 @@ fn ld_preload_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"LD_PRELOAD=").expect("valid"))
 }
 
+/// Build chained (`&&` / `||`) privilege patterns lazily.
+fn priv_and_or_patterns() -> &'static Vec<Regex> {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        PRIV_ESC_CMDS
+            .iter()
+            .map(|priv_cmd| {
+                Regex::new(&format!(
+                    r"(?:&&|\|\|)\s*{}{}",
+                    regex::escape(priv_cmd),
+                    PRIV_CMD_BOUNDARY
+                ))
+                .expect("valid")
+            })
+            .collect()
+    })
+}
+
+/// Build semicolon-chained (`;`) privilege patterns lazily.
+fn priv_semicolon_patterns() -> &'static Vec<Regex> {
+    static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
+    PATTERNS.get_or_init(|| {
+        PRIV_ESC_CMDS
+            .iter()
+            .map(|priv_cmd| {
+                Regex::new(&format!(
+                    r";\s*{}{}",
+                    regex::escape(priv_cmd),
+                    PRIV_CMD_BOUNDARY
+                ))
+                .expect("valid")
+            })
+            .collect()
+    })
+}
+
 /// Build pipe-to-privilege patterns lazily.
 fn priv_pipe_patterns() -> &'static Vec<Regex> {
     static PATTERNS: OnceLock<Vec<Regex>> = OnceLock::new();
@@ -84,7 +126,12 @@ fn priv_pipe_patterns() -> &'static Vec<Regex> {
         PRIV_ESC_CMDS
             .iter()
             .map(|priv_cmd| {
-                Regex::new(&format!(r"\|\s*{}\s", regex::escape(priv_cmd))).expect("valid")
+                Regex::new(&format!(
+                    r"\|\s*{}{}",
+                    regex::escape(priv_cmd),
+                    PRIV_CMD_BOUNDARY
+                ))
+                .expect("valid")
             })
             .collect()
     })
@@ -121,11 +168,13 @@ impl SecurityModule for PrivilegeModule {
 }
 
 fn check_priv_chaining(cmd: &str) -> Option<Verdict> {
+    let and_or_patterns = priv_and_or_patterns();
+    let semicolon_patterns = priv_semicolon_patterns();
     let pipe_patterns = priv_pipe_patterns();
 
     for (i, priv_cmd) in PRIV_ESC_CMDS.iter().enumerate() {
         // && or || chaining.
-        if cmd.contains(&format!("&& {priv_cmd} ")) || cmd.contains(&format!("|| {priv_cmd} ")) {
+        if and_or_patterns[i].is_match(cmd) {
             return Some(block(
                 "Privilege Escalation",
                 &format!("Chained {priv_cmd} command"),
@@ -133,7 +182,7 @@ fn check_priv_chaining(cmd: &str) -> Option<Verdict> {
             ));
         }
         // Semicolon chaining.
-        if cmd.contains(&format!("; {priv_cmd}")) {
+        if semicolon_patterns[i].is_match(cmd) {
             return Some(block(
                 "Privilege Escalation",
                 &format!("Semicolon chained {priv_cmd}"),
@@ -369,5 +418,67 @@ mod tests {
     #[test]
     fn test_path_tmp() {
         assert!(PrivilegeModule.check(&ctx("PATH=/usr/bin:/tmp")).is_some());
+    }
+
+    #[test]
+    fn test_semicolon_word_boundary_allows_prefixed_tokens() {
+        for cmd in [
+            "echo \"header; suite-inputs.tsv\"",
+            "printf '%s\\n' '; suite-inputs.tsv'",
+            "echo ok; suite-inputs.tsv",
+            "echo ok; sudoku --help",
+            "echo ok; sudoers-check",
+            "echo ok; doas-notes.md",
+            "echo ok; pkexec-policy.xml",
+            "echo ok; runuser-guide.md",
+            "echo ok && suite-inputs.tsv",
+            "echo ok || suite-inputs.tsv",
+            "echo ok | suite-inputs.tsv",
+        ] {
+            assert!(
+                PrivilegeModule.check(&ctx(cmd)).is_none(),
+                "false positive on prefixed token: {cmd}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_chained_su_and_siblings_still_block() {
+        for cmd in [
+            "su",
+            "su -",
+            "su root",
+            "su admin-01",
+            "echo ok; su",
+            "echo ok; su -",
+            "echo ok; su root",
+            "echo ok; su admin-01",
+            "echo ok;su -",
+            "echo ok; su; id",
+            "echo ok && su",
+            "echo ok && su -",
+            "echo ok && su root",
+            "echo ok && su admin-01",
+            "false || su root",
+            "echo ok | su -",
+            "echo ok; sudo id",
+            "echo ok; sudoedit /etc/passwd",
+            "sudoedit /etc/passwd",
+            "echo ok; doas id",
+            "echo ok; pkexec id",
+            "echo ok; runuser -u root id",
+            "echo ok; su>/dev/null",
+            "echo ok; su<file",
+            "echo ok; su${IFS}root",
+            "echo ok; su$IFS-",
+            "echo ok; su\"\" root",
+            "echo ok; su\\ root",
+            "echo ok; su'' -",
+        ] {
+            assert!(
+                PrivilegeModule.check(&ctx(cmd)).is_some(),
+                "real privilege escalation must still block: {cmd}"
+            );
+        }
     }
 }
