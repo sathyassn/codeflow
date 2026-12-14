@@ -120,6 +120,7 @@ fn remote_only_predecessor_review_uses_its_remote_and_refuses_ambiguity() {
 #[test]
 fn planning_remedies_name_epic_and_standalone_routes() {
     for remedy in [
+        &codeflow_core::remedy::WORK_START_DEPENDENCY,
         &codeflow_core::remedy::WORK_START_MERGE_PLANNING,
         &codeflow_core::remedy::TASK_RECORD_MISSING,
     ] {

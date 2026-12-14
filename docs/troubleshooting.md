@@ -321,10 +321,11 @@ not change the result. One of these routes clears it:
   request whose only change is the task's own record, and within it only
   `depends_on`: drop an edge, turn a code edge into a `research` or
   `decision` edge with a `pin`, or add the missing `pin` of such an edge.
-  `codeflow ci` admits that range without requiring the edges it changes
-  to be met, since it starts no work. Once it lands, merge the target into
-  the task branch and run `codeflow work start TSK-NNN`. An epic task
-  changes its edges through the epic's planning amendment.
+  `codeflow ci` admits that range without requiring the target's
+  dependency edges to be met, since it starts no work. Once it lands,
+  merge the target into the task branch and run `codeflow work start
+  TSK-NNN`. An epic task changes its edges through the epic's planning
+  amendment.
 
 A range that changes the edges and anything else, code or another file or
 another field of the record, is judged against the target's edges and

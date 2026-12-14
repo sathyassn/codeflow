@@ -11,11 +11,11 @@
 //! The proof fails closed: anything it cannot read, or any change beyond
 //! the edges, leaves the ordinary dependency check in force.
 
-use git2::{Delta, Oid, Repository};
+use git2::{Delta, FileMode, Oid, Repository};
 
 use super::deps::{parse_dependencies, Dependency, DependencyKind};
-use super::lifecycle::{Graph, RecordView};
-use super::work_start::RecordKind;
+use super::lifecycle::RecordView;
+use super::work_start::{record_kind_for_tree_path, RecordKind};
 
 /// Whether the tree change from `base` to `head` is exactly one edit to the
 /// record of standalone task `task_id`, at the same path, and that edit only
@@ -23,26 +23,35 @@ use super::work_start::RecordKind;
 ///
 /// An edge narrows when a code edge becomes a research or decision edge
 /// with a pin, or when an unpinned research or decision edge gains a pin.
-/// The kept edges may be reordered. Adding an edge, naming one twice,
-/// changing a pin or a kind any other way, or touching another field, the
-/// body or another file is not this shape.
+/// At least one edge must be removed or narrowed; kept edges may be
+/// reordered. Adding an edge, naming one twice, changing a pin or a kind
+/// any other way, or touching another field, the body or another file is
+/// not this shape.
 pub(crate) fn only_narrows_edges(repo: &Repository, base: Oid, head: Oid, task_id: &str) -> bool {
     proven(repo, base, head, task_id).unwrap_or(false)
 }
 
 fn proven(repo: &Repository, base: Oid, head: Oid, task_id: &str) -> Result<bool, String> {
-    let before_graph = Graph::from_revision(repo, &base.to_string())?;
-    let after_graph = Graph::from_revision(repo, &head.to_string())?;
-    let (Some(before), Some(after)) = (
-        before_graph.records.get(task_id),
-        after_graph.records.get(task_id),
-    ) else {
+    let Some((path, old_oid, new_oid)) = single_modified_task_record(repo, base, head)? else {
         return Ok(false);
     };
-    if !standalone_task(before) || !standalone_task(after) || before.path != after.path {
-        return Ok(false);
-    }
-    if !only_path_changed(repo, base, head, &before.path)? {
+    let read_blob = |oid: Oid| -> Result<String, String> {
+        let blob = repo
+            .find_blob(oid)
+            .map_err(|error| error.message().to_string())?;
+        std::str::from_utf8(blob.content())
+            .map(str::to_string)
+            .map_err(|error| error.to_string())
+    };
+    let old_content = read_blob(old_oid)?;
+    let new_content = read_blob(new_oid)?;
+    let before = RecordView::parse(RecordKind::Task, &path, &old_content)?;
+    let after = RecordView::parse(RecordKind::Task, &path, &new_content)?;
+    if before.id != task_id
+        || after.id != task_id
+        || !standalone_task(&before)
+        || !standalone_task(&after)
+    {
         return Ok(false);
     }
     let (Ok((mut old_fields, old_body)), Ok((mut new_fields, new_body))) = (
@@ -63,8 +72,17 @@ fn standalone_task(record: &RecordView) -> bool {
     record.kind == RecordKind::Task && record.epic_id.is_none()
 }
 
-/// The range's only change is a modification of `path`.
-fn only_path_changed(repo: &Repository, base: Oid, head: Oid, path: &str) -> Result<bool, String> {
+fn is_regular_blob(mode: FileMode) -> bool {
+    matches!(mode, FileMode::Blob | FileMode::BlobExecutable)
+}
+
+/// If the range's only tree change is a modification of one regular-file
+/// task record at the same path, return its path and before/after blob ids.
+fn single_modified_task_record(
+    repo: &Repository,
+    base: Oid,
+    head: Oid,
+) -> Result<Option<(String, Oid, Oid)>, String> {
     let tree = |id: Oid| {
         repo.find_commit(id)
             .and_then(|commit| commit.tree())
@@ -75,26 +93,51 @@ fn only_path_changed(repo: &Repository, base: Oid, head: Oid, path: &str) -> Res
         .map_err(|error| error.message().to_string())?;
     let mut deltas = diff.deltas();
     let Some(delta) = deltas.next() else {
-        return Ok(false);
+        return Ok(None);
     };
-    let same = |file: git2::DiffFile<'_>| file.path_bytes() == Some(path.as_bytes());
-    Ok(deltas.next().is_none()
-        && delta.status() == Delta::Modified
-        && same(delta.old_file())
-        && same(delta.new_file()))
+    if deltas.next().is_some() || delta.status() != Delta::Modified {
+        return Ok(None);
+    }
+    let old_file = delta.old_file();
+    let new_file = delta.new_file();
+    if !is_regular_blob(old_file.mode()) || !is_regular_blob(new_file.mode()) {
+        return Ok(None);
+    }
+    let (Some(old_path), Some(new_path)) = (old_file.path_bytes(), new_file.path_bytes()) else {
+        return Ok(None);
+    };
+    if old_path != new_path {
+        return Ok(None);
+    }
+    let Ok(path) = std::str::from_utf8(old_path) else {
+        return Ok(None);
+    };
+    if record_kind_for_tree_path(path) != Some(RecordKind::Task) {
+        return Ok(None);
+    }
+    Ok(Some((path.to_string(), old_file.id(), new_file.id())))
 }
 
-/// Every new edge names a task the old list names once, and keeps that
-/// edge or narrows it; no task is named twice.
+/// Every new edge names a task the old list names once, keeps that edge or
+/// narrows it, names no task twice, and removes or narrows at least one edge.
 fn narrows(old: &[Dependency], new: &[Dependency]) -> bool {
     let mut seen = std::collections::BTreeSet::new();
-    new.iter().all(|edge| {
+    let mut narrowed_any = new.len() < old.len();
+    for edge in new {
         let mut matching = old.iter().filter(|was| was.id == edge.id);
         let (Some(was), None) = (matching.next(), matching.next()) else {
             return false;
         };
-        seen.insert(edge.id.as_str()) && (edge == was || narrowed(was, edge))
-    })
+        if !seen.insert(edge.id.as_str()) {
+            return false;
+        }
+        if narrowed(was, edge) {
+            narrowed_any = true;
+        } else if edge != was {
+            return false;
+        }
+    }
+    narrowed_any
 }
 
 fn narrowed(was: &Dependency, now: &Dependency) -> bool {
@@ -312,5 +355,82 @@ mod tests {
             admit(root),
             Err(WorkStartError::DependencyIncomplete { .. })
         ));
+    }
+
+    #[test]
+    fn adding_a_missing_pin_or_narrowing_to_decision_is_admitted() {
+        for (initial, narrowed_kind) in [
+            ("depends_on: [TSK-001]", "decision"),
+            ("depends_on: [{id: TSK-001, kind: research}]", "research"),
+            ("depends_on: [{id: TSK-001, kind: decision}]", "decision"),
+        ] {
+            let waiting = WAITING.replace("depends_on: [TSK-001]", initial);
+            let dir = fixture(&waiting);
+            let root = dir.path();
+            let to = format!(
+                "depends_on: [{{id: TSK-001, kind: {narrowed_kind}, pin: \"{}\"}}]",
+                pin(root)
+            );
+            edit_record(root, initial, &to);
+            commit_all(root, "docs(records): pin the edge");
+            assert!(admit(root).is_ok(), "{initial} -> {to}");
+        }
+    }
+
+    #[test]
+    fn pure_reordering_is_refused_while_reordering_with_a_drop_is_admitted() {
+        let open_third = OPEN.replace("id: TSK-001", "id: TSK-003");
+        let waiting = WAITING.replace("depends_on: [TSK-001]", "depends_on: [TSK-001, TSK-003]");
+        let dir = fixture(&waiting);
+        let root = dir.path();
+        git(root, &["switch", "-q", "main"]);
+        fs::write(
+            root.join("project-management/tasks/TSK-003.md"),
+            &open_third,
+        )
+        .unwrap();
+        commit_all(root, "plan third");
+        git(root, &["switch", "-q", "task/TSK-002-edges"]);
+        git(root, &["merge", "-q", "--no-edit", "main"]);
+        edit_record(
+            root,
+            "depends_on: [TSK-001, TSK-003]",
+            "depends_on: [TSK-003, TSK-001]",
+        );
+        commit_all(root, "docs(records): reorder only");
+        assert!(matches!(
+            admit(root),
+            Err(WorkStartError::DependencyIncomplete { .. })
+        ));
+
+        edit_record(
+            root,
+            "depends_on: [TSK-003, TSK-001]",
+            "depends_on: [TSK-003]",
+        );
+        commit_all(root, "docs(records): drop TSK-001");
+        assert!(admit(root).is_ok());
+    }
+
+    #[test]
+    fn changing_a_pin_or_kind_or_widening_keeps_the_dependency_check() {
+        let initial = "depends_on: [{id: TSK-001, kind: research, pin: \"0123abcd\"}]";
+        let waiting = WAITING.replace("depends_on: [TSK-001]", initial);
+        for to in [
+            // Replacing an existing pin with another pin.
+            "depends_on: [{id: TSK-001, kind: research, pin: \"fedcba98\"}]",
+            // Changing kind between research and decision.
+            "depends_on: [{id: TSK-001, kind: decision, pin: \"0123abcd\"}]",
+            // Widening back to a code edge.
+            "depends_on: [TSK-001]",
+            // Removing the pin (widening).
+            "depends_on: [{id: TSK-001, kind: research}]",
+        ] {
+            let dir = fixture(&waiting);
+            let root = dir.path();
+            edit_record(root, initial, to);
+            commit_all(root, "docs(records): non-narrowing edge edit");
+            assert!(admit(root).is_err(), "{to}");
+        }
     }
 }
