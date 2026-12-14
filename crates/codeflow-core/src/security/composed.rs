@@ -2900,6 +2900,21 @@ impl Run<'_> {
             if rest.is_empty() {
                 return ParamEval::open();
             }
+            if is_identifier(rest) {
+                if let Some(var) = self.state.vars.get(rest) {
+                    if let Some(reason) = self.state.world {
+                        return ParamEval::err(reason, true);
+                    }
+                    if let Var::Scalar(val) = var {
+                        if let Some(exact) = val.exact().filter(|s| s.is_ascii()) {
+                            self.note_changed(rest);
+                            return ParamEval::one(Value::text(&exact.len().to_string()), true);
+                        }
+                    }
+                    return ParamEval::err("a length expansion", true);
+                }
+                return ParamEval::open();
+            }
             let name = rest.split('[').next().unwrap_or(rest);
             return if self.state.vars.contains_key(name) {
                 ParamEval::err("a length expansion", true)
@@ -3126,6 +3141,9 @@ impl Run<'_> {
         } else {
             body.split_at(end)
         };
+        if let Some(eval) = self.strip_operator(name, op) {
+            return eval;
+        }
         // Any name in the body the line assigns: zsh reads `${=a}`, `${~a}`
         // and `${^a}` as flags on `a`, and an operand may expand one.
         if self.state.vars.contains_key(name)
@@ -3158,6 +3176,109 @@ impl Run<'_> {
         }
         ParamEval::open()
     }
+
+    /// Exact POSIX prefix/suffix strip (`#`, `##`, `%`, `%%`) on a known
+    /// scalar when the pattern uses only literal text, `*` and `?`. Any other
+    /// syntax falls back to the conservative refusal in [`Self::operator`].
+    fn strip_operator(&self, name: &str, op: &str) -> Option<ParamEval> {
+        if !is_identifier(name) {
+            return None;
+        }
+        let (suffix, longest, pattern) = if let Some(p) = op.strip_prefix("##") {
+            (false, true, p)
+        } else if let Some(p) = op.strip_prefix('#') {
+            (false, false, p)
+        } else if let Some(p) = op.strip_prefix("%%") {
+            (true, true, p)
+        } else if let Some(p) = op.strip_prefix('%') {
+            (true, false, p)
+        } else {
+            return None;
+        };
+        if pattern.contains([
+            '$', '`', '\\', '\'', '"', '[', ']', '(', ')', '~', '^', '#', '|',
+        ]) {
+            return None;
+        }
+        let Var::Scalar(val) = self.state.vars.get(name)? else {
+            return None;
+        };
+        if let Some(reason) = self.state.world {
+            return Some(ParamEval::err(reason, true));
+        }
+        let exact = val.exact()?;
+        self.note_changed(name);
+        let stripped = strip_param_pattern(&exact, pattern, suffix, longest);
+        Some(ParamEval::one(Value::text(&stripped), true))
+    }
+}
+
+/// POSIX `${VAR#pat}`, `${VAR##pat}`, `${VAR%pat}`, `${VAR%%pat}` for plain
+/// patterns containing only literal characters, `*` and `?`.
+fn strip_param_pattern(value: &str, pattern: &str, suffix: bool, longest: bool) -> String {
+    let mut cuts: Vec<usize> = (0..=value.len())
+        .filter(|i| value.is_char_boundary(*i))
+        .collect();
+    if suffix {
+        if longest {
+            cuts.sort_unstable();
+        } else {
+            cuts.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        for at in cuts {
+            if wildcard_match(pattern, &value[at..]) {
+                return value[..at].to_string();
+            }
+        }
+    } else {
+        if longest {
+            cuts.sort_unstable_by(|a, b| b.cmp(a));
+        } else {
+            cuts.sort_unstable();
+        }
+        for at in cuts {
+            if wildcard_match(pattern, &value[..at]) {
+                return value[at..].to_string();
+            }
+        }
+    }
+    value.to_string()
+}
+
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti) = (0, 0);
+    let (mut star, mut mark) = (None, 0);
+    while ti < t.len() {
+        match p.get(pi) {
+            Some('*') => {
+                star = Some(pi);
+                mark = ti;
+                pi += 1;
+            }
+            Some('?') => {
+                pi += 1;
+                ti += 1;
+            }
+            Some(&c) if c == t[ti] => {
+                pi += 1;
+                ti += 1;
+            }
+            _ => match star {
+                Some(s) => {
+                    pi = s + 1;
+                    mark += 1;
+                    ti = mark;
+                }
+                None => return false,
+            },
+        }
+    }
+    while p.get(pi) == Some(&'*') {
+        pi += 1;
+    }
+    pi == p.len()
 }
 
 // ---------------------------------------------------------------------------

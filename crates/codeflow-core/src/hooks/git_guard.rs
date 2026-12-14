@@ -2803,11 +2803,97 @@ fn token_integrity_path_literal(token: &str, cwd: &Path, payload_cwd: &Path) -> 
 
 /// Whether a word holds pattern syntax some shell reads at run time: Bash's
 /// `*`, `?` and `[`, and the forms the guard reads conservatively
-/// ([`conservative_glob`]).
+/// ([`conservative_glob`]). Closed `${...}` parameter expansions are skipped
+/// because their internal operators and patterns (`${spec#*:}`, `${spec%:*}`)
+/// operate on the variable's value rather than performing pathname expansion.
 pub(crate) fn has_glob(word: &str) -> bool {
     #[cfg(windows)]
     let word = windows_pattern_body(word);
-    word.contains(['*', '?', '[', '^']) || conservative_glob(word)
+    let stripped = without_param_expansions(word);
+    stripped.contains(['*', '?', '[', '^']) || conservative_glob_stripped(&stripped)
+}
+
+/// Replace closed shell parameter expansions (`${...}`) with a neutral
+/// placeholder so their internal operators and patterns (`${spec#*:}`,
+/// `${spec%:*}`, `${spec##*/}`, `${#arr[@]}`) are not mistaken for
+/// pathname-expansion globs. Escaped `\${...}`, PID-prefixed `$${...}`,
+/// empty `${}`, and unclosed `${...` are left verbatim (fail-closed).
+fn without_param_expansions(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains("${") {
+        return std::borrow::Cow::Borrowed(word);
+    }
+    let bytes = word.as_bytes();
+    let mut out = String::with_capacity(word.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            out.push('\\');
+            i += 1;
+            if let Some(next) = word[i..].chars().next() {
+                out.push(next);
+                i += next.len_utf8();
+            }
+            continue;
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'$') {
+            out.push_str("$$");
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+            if let Some(end) = param_expansion_end(bytes, i + 2).filter(|&end| end > i + 2) {
+                out.push('_');
+                i = end + 1;
+                continue;
+            }
+        }
+        let ch = word[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Index of the closing `}` for a `${...}` parameter expansion whose body
+/// begins at `start`, respecting nested `${...}`, quotes and escapes.
+fn param_expansion_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 1_usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut j = start;
+    while j < bytes.len() {
+        if in_single {
+            if bytes[j] == b'\'' {
+                in_single = false;
+            }
+            j += 1;
+            continue;
+        }
+        match bytes[j] {
+            b'\\' => j = (j + 2).min(bytes.len()),
+            b'\'' if !in_double => {
+                in_single = true;
+                j += 1;
+            }
+            b'"' => {
+                in_double = !in_double;
+                j += 1;
+            }
+            b'$' if bytes.get(j + 1) == Some(&b'{') => {
+                depth += 1;
+                j += 2;
+            }
+            b'}' if !in_double => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j);
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    None
 }
 
 /// A verbatim drive's `?` belongs to the Windows namespace marker, not a
@@ -2842,6 +2928,10 @@ fn windows_pattern_body(word: &str) -> &str {
 /// ([`word_readings`]); a Windows short name such as `RUNNER~1` stays a
 /// plain name (TSK-216 round 18).
 fn conservative_glob(word: &str) -> bool {
+    conservative_glob_stripped(&without_param_expansions(word))
+}
+
+fn conservative_glob_stripped(word: &str) -> bool {
     word.contains(['(', ')', '#']) || word.contains("**") || numeric_range(word)
 }
 
@@ -7332,7 +7422,7 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                 format!("{}/{dir}", base.trim_end_matches('/'))
             }
         };
-        let dirs: Vec<String> = match places.order {
+        let mut dirs: Vec<String> = match places.order {
             DirOrder::Sequential => places
                 .dirs
                 .iter()
@@ -7359,6 +7449,9 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                     .collect()
             }
         };
+        if dirs.is_empty() {
+            dirs.push(".".to_string());
+        }
         let p = self.integrity(&dirs)?;
         Some(self.refuse(format!(
             "`{}` places files it does not name in the integrity path `{p}`",
@@ -26733,6 +26826,81 @@ mod sed_grammar_tests {
             &[
                 "sed -i.json 's/a/b/' .codeflow/policy",
                 "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn parameter_expansion_in_curl_loop_is_not_a_glob_write_target() {
+        let (_dir, root) = project();
+        // Populate more than GLOB_ENTRY_LIMIT entries below the repo root so
+        // any spurious conservative glob expansion against the repo root hits
+        // the 4096-entry limit under a directory holding enforcement files.
+        let bulk = root.join("bulk");
+        std::fs::create_dir_all(&bulk).unwrap();
+        for n in 0..=GLOB_ENTRY_LIMIT {
+            std::fs::write(bulk.join(format!("f{n}")), "").unwrap();
+        }
+        // Unit-level checks on glob detection and line_names: parameter
+        // expansions must not trigger glob expansion, while real globs outside
+        // `${...}`, escaped `\${...}`, PID `$${...}`, and unclosed `${` must.
+        for non_glob in [
+            "tag=${spec#*:}",
+            "name=${spec%:*}",
+            "base=${spec##*/}",
+            "len=${#spec}",
+            "n=${#arr[@]}",
+            "nested=${a:-${b#*:}}",
+            "out_${spec#*:}.json",
+            "tag=\"${spec#*:}\"",
+        ] {
+            assert!(!has_glob(non_glob), "expected non-glob: {non_glob}");
+            assert!(
+                !conservative_glob(non_glob),
+                "expected non-conservative: {non_glob}"
+            );
+        }
+        for glob in [
+            "tag=${spec#*:}*",
+            "${dir}/*.json",
+            r"\${foo*}",
+            "$${foo*}",
+            "${unclosed*",
+            ".codeflow/pol*",
+            "**",
+        ] {
+            assert!(has_glob(glob), "expected glob: {glob}");
+        }
+        let loop_cmd = "for spec in alpine:3.20 debian:bookworm; do tag=${spec#*:}; curl -fsSL -o \"$TMPDIR/$tag.json\" \"https://registry-1.docker.io/v2/library/${spec%:*}/manifests/$tag\"; done";
+        assert_eq!(line_names(loop_cmd, &root, &root), None);
+
+        assert_allowed(
+            &[
+                "TMPDIR=/tmp; for spec in alpine:3.20 debian:bookworm; do tag=${spec#*:}; curl -fsSL -o \"$TMPDIR/$tag.json\" \"https://registry-1.docker.io/v2/library/${spec%:*}/manifests/$tag\"; done",
+                "for spec in alpine:3.20 debian:bookworm; do name=${spec%:*}; tag=${spec#*:}; curl -fsSL \"https://registry-1.docker.io/v2/library/$name/manifests/$tag\" -o \"/tmp/$tag.json\"; done",
+                "for spec in alpine:3.20; do tag=${spec#*:}; curl -fsSL \"https://example.invalid/$tag\"; done",
+                "TMPDIR=/tmp; for spec in alpine:3.20; do tag=${spec#*:}; curl -fsSL \"https://example.invalid/$tag\" > \"$TMPDIR/$tag.json\"; done",
+                "TMPDIR=/tmp; for spec in a/b/c; do base=${spec##*/}; curl -fsSL -o \"$TMPDIR/$base.json\" \"https://example.invalid/$base\"; done",
+                "TMPDIR=/tmp; for spec in alpine:3.20; do len=${#spec}; curl -fsSL -o \"$TMPDIR/$len.json\" \"https://example.invalid/$len\"; done",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "curl -fsSL -o .codeflow/policy.json https://example.invalid/x",
+                "curl -fsSL --output .codeflow/policy.json https://example.invalid/x",
+                "curl -fsSL --output=.codeflow/policy.json https://example.invalid/x",
+                "cd .codeflow && curl -fsSL -O https://example.invalid/policy.json",
+                "curl -fsSL --output-dir .codeflow -O https://example.invalid/policy.json",
+                "curl -fsSL -o .codeflow/pol* https://example.invalid/x",
+                "curl -fsSL -o .* https://example.invalid/x",
+                "curl -fsSL -o '**' https://example.invalid/x",
+                "curl -fsSL -o \"${spec#*:}*\" https://example.invalid/x",
+                "for spec in a:1; do tag=${spec#*:}; curl -fsSL -o .codeflow/policy.json \"https://example.invalid/$tag\"; done",
+                "p=.codeflow/policy.json; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
+                "p=.codeflow/pol*; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
+                "for spec in .codeflow/policy.json:extra; do p=${spec%:*}; curl -fsSL -o \"$p\" https://example.invalid/x; done",
             ],
             &root,
         );
