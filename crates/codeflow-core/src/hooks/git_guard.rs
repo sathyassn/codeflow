@@ -7516,6 +7516,10 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                     .collect()
             }
         };
+        // `scan_writer` splits short-flag clusters into individual `"-<c>"`
+        // entries and stops at valued options (such as `-o`), so clustered
+        // flags like `-fsSLO` and `-sO` put `"-O"` in `effects.read.flags`
+        // without matching `-o` values.
         if dirs.is_empty()
             && self.cmd == "curl"
             && effects
@@ -26968,6 +26972,8 @@ mod sed_grammar_tests {
                 "TMPDIR=/tmp; for spec in a/b/c; do base=${spec##*/}; curl -fsSL -o \"$TMPDIR/$base.json\" \"https://example.invalid/$base\"; done",
                 "TMPDIR=/tmp; for spec in alpine:3.20; do len=${#spec}; curl -fsSL -o \"$TMPDIR/$len.json\" \"https://example.invalid/$len\"; done",
                 "cd /tmp && curl -O https://example.com/a.txt",
+                "cd /tmp && curl -fsSLO https://example.com/a.txt",
+                "cd .codeflow && curl -s -o /tmp/O https://example.com/x",
             ],
             &root,
         );
@@ -26978,6 +26984,10 @@ mod sed_grammar_tests {
                 "curl -fsSL --output=.codeflow/policy.json https://example.invalid/x",
                 "cd .codeflow && curl -fsSL -O https://example.invalid/policy.json",
                 "cd .codeflow && curl -O https://example.com/policy.json",
+                "cd .codeflow && curl -fsSLO https://example.com/policy.json",
+                "cd .codeflow && curl -sO https://example.com/policy.json",
+                "cd .codeflow && curl --remote-name https://example.com/policy.json",
+                "cd .codeflow && curl --remote-name-all https://example.com/policy.json",
                 "curl -fsSL --output-dir .codeflow -O https://example.invalid/policy.json",
                 "curl -fsSL -o .codeflow/pol* https://example.invalid/x",
                 "curl -fsSL -o .* https://example.invalid/x",
