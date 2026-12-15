@@ -1409,8 +1409,16 @@ class PublicationTests(unittest.TestCase):
             "status": "completed",
             "conclusion": "success",
         }
+        successful_release_push = {
+            **successful_push,
+            "id": 11,
+            "run_number": 11,
+            "path": ".github/workflows/codeflow-release.yml",
+        }
         state.write_text(json.dumps([{"check_runs": good}]))
-        runs_state.write_text(json.dumps([{"workflow_runs": [successful_push]}]))
+        runs_state.write_text(
+            json.dumps([{"workflow_runs": [successful_push, successful_release_push]}])
+        )
         args = self.repo.args(state=state, runs_state=runs_state, source=source)
         release.verify_checks(args)
         good[1]["head_sha"] = "f" * 40
@@ -3270,6 +3278,72 @@ class PublicationWorkflowTests(unittest.TestCase):
                 [{"workflow_runs": [rel_push]}],
             )
 
+        # Zero values (run_number=0, id=0, run_attempt=0, check_suite_id=0) must fail closed.
+        for field in ("id", "run_number", "run_attempt", "check_suite_id"):
+            with self.subTest(zero_workflow_field=field):
+                zero_run = {
+                    **self._make_workflow_run(
+                        ".github/workflows/codeflow-ci.yml",
+                        903,
+                        event="workflow_dispatch",
+                        conclusion="failure",
+                    ),
+                    field: 0,
+                }
+                with self.assertRaisesRegex(release.ReleaseError, "malformed"):
+                    self._verify_pages(
+                        [{"check_runs": base_checks}],
+                        [{"workflow_runs": [ci_push, ci_dispatch]}, {"workflow_runs": [zero_run]}],
+                        [{"workflow_runs": [rel_push]}],
+                    )
+
+        zero_id_check = {**self._make_check(99, "windows", 902, conclusion="failure"), "id": 0}
+        with self.assertRaisesRegex(release.ReleaseError, "malformed"):
+            self._verify_pages(
+                [{"check_runs": base_checks}, {"check_runs": [zero_id_check]}],
+                [{"workflow_runs": [ci_push, ci_dispatch]}],
+                [{"workflow_runs": [rel_push]}],
+            )
+
+        # Exact-SHA required check missing app or check_suite metadata must fail closed.
+        for label, bad_check in [
+            ("missing_app", {k: v for k, v in self._make_check(99, "windows", 902, conclusion="failure").items() if k != "app"}),
+            ("null_app", {**self._make_check(99, "windows", 902, conclusion="failure"), "app": None}),
+            ("empty_app_slug", {**self._make_check(99, "windows", 902, conclusion="failure"), "app": {"slug": ""}}),
+            ("missing_suite", {k: v for k, v in self._make_check(99, "windows", 902, conclusion="failure").items() if k != "check_suite"}),
+            ("zero_suite_id", {**self._make_check(99, "windows", 902, conclusion="failure"), "check_suite": {"id": 0}}),
+        ]:
+            with self.subTest(missing_metadata=label):
+                with self.assertRaisesRegex(release.ReleaseError, "malformed"):
+                    self._verify_pages(
+                        [{"check_runs": base_checks}, {"check_runs": [bad_check]}],
+                        [{"workflow_runs": [ci_push, ci_dispatch]}],
+                        [{"workflow_runs": [rel_push]}],
+                    )
+
+        # Conflicting duplicate workflow run ID across pages fails closed in both orders.
+        for field, alt_value in [
+            ("status", "in_progress"),
+            ("conclusion", "failure"),
+            ("check_suite_id", 999),
+            ("event", "schedule"),
+            ("head_sha", "f" * 40),
+            ("head_branch", "other"),
+            ("path", ".github/workflows/other.yml"),
+        ]:
+            conflict = {**ci_dispatch, field: alt_value}
+            for order_name, pages in [
+                ("pass_first", [{"workflow_runs": [ci_push, ci_dispatch]}, {"workflow_runs": [conflict]}]),
+                ("conflict_first", [{"workflow_runs": [ci_push, conflict]}, {"workflow_runs": [ci_dispatch]}]),
+            ]:
+                with self.subTest(conflict_field=field, order=order_name):
+                    with self.assertRaisesRegex(release.ReleaseError, "conflicting duplicate"):
+                        self._verify_pages(
+                            [{"check_runs": base_checks}],
+                            pages,
+                            [{"workflow_runs": [rel_push]}],
+                        )
+
     def test_required_checks_enforce_workflow_provenance(self) -> None:
         # M1: a CI workflow_dispatch check named "release state" cannot satisfy "release state"
         # when the codeflow-release push suite lacks one.
@@ -3299,8 +3373,58 @@ class PublicationWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "windows"):
             self._verify(spoofed_ci_check, [ci_push, ci_dispatch], [rel_push])
 
-        # Unmapped required check in config fails closed.
+        # Shared push check_suite_id: a check carrying the wrong workflow's run ID in
+        # details_url or html_url must fail closed, while the owning workflow's run ID passes.
+        shared_ci_push = self._make_workflow_run(
+            ".github/workflows/codeflow-ci.yml", 950, event="push", run_id=950, run_number=950
+        )
+        shared_rel_push = self._make_workflow_run(
+            ".github/workflows/codeflow-release.yml", 950, event="push", run_id=951, run_number=951
+        )
+        shared_base = [
+            self._make_check(2, "secret scan", 950),
+            self._make_check(3, "security review", 950),
+            self._make_check(4, "codeflow gates", 902),
+            self._make_check(5, "windows", 902),
+        ]
+        # Passing case when details_url/html_url match owning workflow run ID 951.
+        valid_rel_url = {
+            **self._make_check(1, "release state", 950),
+            "details_url": "https://github.com/sathyassn/codeflow/actions/runs/951/job/100",
+            "html_url": "https://github.com/sathyassn/codeflow/actions/runs/951/job/100",
+        }
+        self._verify([valid_rel_url, *shared_base], [shared_ci_push, ci_dispatch], [shared_rel_push])
+
+        for url_field in ("details_url", "html_url"):
+            with self.subTest(spoofed_shared_suite_url=url_field):
+                spoofed_shared_rel = {
+                    **self._make_check(1, "release state", 950),
+                    url_field: "https://github.com/sathyassn/codeflow/actions/runs/950/job/200",
+                }
+                with self.assertRaisesRegex(release.ReleaseError, "release state"):
+                    self._verify(
+                        [spoofed_shared_rel, *shared_base],
+                        [shared_ci_push, ci_dispatch],
+                        [shared_rel_push],
+                    )
+
+        # Single-workflow config omitting codeflow-release.yml cannot reassign "release state"
+        # to codeflow-ci.yml.
         config = json.loads(self.repo.config.read_text())
+        config["publication_workflows"] = [".github/workflows/codeflow-ci.yml"]
+        self.repo.config.write_text(json.dumps(config))
+        with self.assertRaisesRegex(release.ReleaseError, "owning workflow"):
+            self._verify(
+                [self._make_check(1, "release state", 900), *shared_base],
+                [ci_push, ci_dispatch],
+                [],
+            )
+
+        # Unmapped required check in config fails closed.
+        config["publication_workflows"] = [
+            ".github/workflows/codeflow-ci.yml",
+            ".github/workflows/codeflow-release.yml",
+        ]
         config["required_publication_checks"].append("unmapped check")
         self.repo.config.write_text(json.dumps(config))
         valid_checks = [
