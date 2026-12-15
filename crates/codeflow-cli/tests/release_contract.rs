@@ -240,7 +240,7 @@ fn release_workflows_keep_same_pr_and_current_main_boundary() {
         "merge_commit_sha == env.GITHUB_SHA",
         "scripts/release.py verify-authority",
         "check-runs?filter=all&per_page=100",
-        "actions/workflows/codeflow-ci.yml/runs?branch=main&event=push&head_sha=",
+        "actions/workflows/codeflow-ci.yml/runs?branch=main&head_sha=",
         "--runs-state /tmp/authority-runs.json",
         "actions/workflows/codeflow-release.yml/runs?branch=main&event=push&head_sha=",
         "--runs-state /tmp/authority-release-runs.json",
@@ -270,9 +270,7 @@ fn release_workflows_keep_same_pr_and_current_main_boundary() {
     assert!(recheck.contains("actions: read"));
     assert!(recheck.contains("scripts/release.py verify-publication"));
     assert!(recheck.contains("scripts/release.py verify-checks"));
-    assert!(
-        recheck.contains("actions/workflows/codeflow-ci.yml/runs?branch=main&event=push&head_sha=")
-    );
+    assert!(recheck.contains("actions/workflows/codeflow-ci.yml/runs?branch=main&head_sha="));
     assert!(recheck.contains("--runs-state /tmp/authority-runs.json"));
     // TSK-106: the release-state check runs in its own workflow, whose
     // latest main-push run publication reads as well.
@@ -323,6 +321,33 @@ fn release_workflows_keep_same_pr_and_current_main_boundary() {
         assert!(
             published.contains(required),
             "post-announce workflow is missing {required}"
+        );
+    }
+}
+
+#[test]
+fn release_authority_queries_all_main_events_for_codeflow_ci_only() {
+    let root = workspace_root();
+    for file in [
+        ".github/workflows/release-plan-authority.yml",
+        ".github/workflows/release-main-recheck.yml",
+    ] {
+        let text = fs::read_to_string(root.join(file)).expect("release workflow must be readable");
+        assert!(
+            text.contains("actions/workflows/codeflow-ci.yml/runs?branch=main&head_sha="),
+            "{file} must fetch exact-SHA main runs for codeflow-ci.yml across events"
+        );
+        assert!(
+            !text.contains(
+                "actions/workflows/codeflow-ci.yml/runs?branch=main&event=push&head_sha="
+            ),
+            "{file} must not restrict codeflow-ci.yml queries to event=push"
+        );
+        assert!(
+            text.contains(
+                "actions/workflows/codeflow-release.yml/runs?branch=main&event=push&head_sha="
+            ),
+            "{file} must keep codeflow-release.yml restricted to event=push"
         );
     }
 }
