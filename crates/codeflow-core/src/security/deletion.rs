@@ -7533,8 +7533,16 @@ fn unwrap_env(
                     next
                 })
             };
-            match option {
-                "unset" => {
+            let Ok((canonical, takes)) = crate::hooks::git_guard::env_long_option(option) else {
+                *unparseable = true;
+                return Vec::new();
+            };
+            if takes.is_none() && attached.is_some() {
+                *unparseable = true;
+                return Vec::new();
+            }
+            match canonical {
+                "unset" | "argv0" => {
                     value();
                 }
                 "chdir" => *cwd = value(),

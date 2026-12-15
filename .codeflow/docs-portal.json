@@ -126,7 +126,7 @@
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
-      "pristine_sha256": "a2b385eca14e335f96b3903fe418e50971487832ab1d41c17008a706d3793715"
+      "pristine_sha256": "aebf04cde2382c40c277eaf1edc53f144f32729255154d87a34f84bd07e5fca3"
     },
     "scripts/runtime-scripts.mjs": {
       "ownership": "managed",

@@ -3121,7 +3121,7 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "security.privilege_escalation",
         ),
         (
-            "cat <<EOF\nsupersedes; summary\nEOF",
+            "cat <<EOF\nsupersedes; su\nEOF",
             "security.privilege_escalation",
         ),
         ("git commit -m 'a; su b'", "security.privilege_escalation"),
@@ -3143,7 +3143,8 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "printf '%s\\n' '; su'; s??? -n id",
             "security.privilege_escalation",
         ),
-        ("true; supersedes -n id", "security.privilege_escalation"),
+        // Plain identifier-prefixed words (`supersedes`, `super`) are no longer
+        // blocked after WQ-1264 enforced trailing token boundaries on `su`.
         (
             "true; runas.exe /user:x cmd",
             "security.privilege_escalation",
@@ -3167,7 +3168,6 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "security.privilege_escalation",
         ),
         ("true; sudoedit /etc/hosts", "security.privilege_escalation"),
-        ("true; super id", "security.privilege_escalation"),
         (
             "printf '%n' 'a[$(true; sudo id)]'",
             "security.privilege_escalation",

@@ -19,11 +19,14 @@ use super::{block, CheckContext, SecurityModule, Verdict};
 /// Commands that escalate privileges.
 const PRIV_ESC_CMDS: &[&str] = &["sudo", "sudoedit", "su", "doas", "pkexec", "runuser"];
 
-/// Trailing token boundary after a chained privilege command: end-of-string or
-/// any character that cannot continue an identifier or path segment, so
-/// prefixed words such as `suite-inputs.tsv` are allowed while shell operators,
-/// redirections, `$IFS`, quotes, and backslash escapes still block.
-const PRIV_CMD_BOUNDARY: &str = r"(?:$|[^A-Za-z0-9_.\-/])";
+/// Trailing token boundary after a chained privilege command: end-of-string,
+/// any character that cannot continue an identifier or path segment, or a
+/// shell/zsh glob or qualifier metacharacter (`#`, `(`, `*`, `?`, `[`) later
+/// in the same token. Plain prefixed words such as `suite-inputs.tsv` or
+/// `summary` are allowed, while shell operators, redirections, `$IFS`, quotes,
+/// backslash escapes, and zsh extendedglob/qualifier bypasses (`sudoa#`,
+/// `sudoa(#c0,1)`, `supersedes(e:...)`) still block.
+const PRIV_CMD_BOUNDARY: &str = r"(?:$|[^A-Za-z0-9_.\-/]|[A-Za-z0-9_.\-/]*[#(*?\[])";
 
 fn windows_priv_esc_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();

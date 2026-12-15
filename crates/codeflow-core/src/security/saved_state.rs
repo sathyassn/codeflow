@@ -58,6 +58,10 @@ use crate::security::unresolved::{
 #[cfg(test)]
 thread_local! {
     static OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, unix))]
+thread_local! {
     static READINGS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -89,7 +93,7 @@ pub(crate) fn without<R>(f: impl FnOnce() -> R) -> R {
 
 /// Run `f` with every comparison made by readings, as on a system without
 /// file identities.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn by_readings<R>(f: impl FnOnce() -> R) -> R {
     struct Restore(bool);
     impl Drop for Restore {
@@ -121,12 +125,12 @@ pub(crate) fn fixed<R>(places: Places, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn identities() -> bool {
     !READINGS_ONLY.with(std::cell::Cell::get)
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), unix))]
 fn identities() -> bool {
     true
 }
