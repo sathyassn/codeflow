@@ -1,0 +1,11 @@
+id = "TSK-1706"
+uid = "26b7ea00-833d-424e-8287-fe1035fa5133"
+kind = "TSK"
+title = "Fix v4.0.0 main CI Windows, portal, and test failures"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-15T19:39:02Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
