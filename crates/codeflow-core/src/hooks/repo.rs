@@ -2104,6 +2104,7 @@ mod tests {
 
     /// The canonical administrative directory and checkout root of a new
     /// linked worktree `name`.
+    #[cfg(unix)]
     fn sibling(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
         git(dir, &["worktree", "add", "-b", name, name]);
         let root = dir.join(name).canonicalize().unwrap();
@@ -2116,11 +2117,13 @@ mod tests {
         (admin, root)
     }
 
+    #[cfg(unix)]
     fn skipped() -> usize {
         super::SKIPPED_OPENS.with(std::cell::Cell::get)
     }
 
     /// Validate `admins` in one guard evaluation; returns the skipped opens.
+    #[cfg(unix)]
     fn validate_in_one_scope(admins: &[&Path]) -> usize {
         let _scope = crate::hooks::edit_guard::RepoFactsScope::enter();
         let before = skipped();
@@ -2821,6 +2824,7 @@ mod tests {
         assert_eq!(settled, 2);
     }
 
+    #[cfg(unix)]
     fn common_path_checks() -> usize {
         super::COMMON_PATH_CHECKS.with(std::cell::Cell::get)
     }

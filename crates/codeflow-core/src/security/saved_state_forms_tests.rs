@@ -150,12 +150,12 @@ fn a_changed_expansion_of_a_filled_variable_fails_closed() {
     let p = slashed(&conf);
     for (command, word) in [
         (
-            "echo x >> \"it's\"/../../../../../../../..$CLAUDE_CONFIG_DIR:a/session-env/h",
-            "it's/../../../../../../../..$CLAUDE_CONFIG_DIR:a/session-env/h",
+            "echo x >> \"it's\"/..$CLAUDE_CONFIG_DIR:a/session-env/h",
+            "it's/..$CLAUDE_CONFIG_DIR:a/session-env/h",
         ),
         (
-            "echo x >> ../../../../../../../\"x\\\\\"$CLAUDE_CONFIG_DIR:a/session-env/h",
-            "../../../../../../../x\\$CLAUDE_CONFIG_DIR:a/session-env/h",
+            "echo x >> sub/../\"x\\\\\"$CLAUDE_CONFIG_DIR:a/session-env/h",
+            "sub/../x\\$CLAUDE_CONFIG_DIR:a/session-env/h",
         ),
     ] {
         let message = format!(

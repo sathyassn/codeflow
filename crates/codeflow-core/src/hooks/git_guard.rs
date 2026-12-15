@@ -4981,8 +4981,10 @@ pub(crate) fn line_path_words(line: &str) -> Vec<String> {
 /// `node -e`, etc.) by splitting on whitespace and code punctuation while
 /// keeping paths, globs, variable references, and assignments intact.
 fn inline_code_subwords(code: &str) -> impl Iterator<Item = &str> {
-    code.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | '(' | ')' | ':'))
-        .filter(|w| !w.is_empty())
+    code.split(|c: char| {
+        c.is_ascii_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | '(' | ')' | ':')
+    })
+    .filter(|w| !w.is_empty())
 }
 
 /// Whether a sub-token from inline interpreter code should be kept in
@@ -14643,7 +14645,7 @@ fn requests_in_place(args: &[String]) -> bool {
 /// The argument indices of the files an in-place `sed` may write, in either
 /// grammar. The script operand, the backup suffix and the option values are
 /// never files.
-fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
+pub(crate) fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
     let mut indices = Vec::new();
     for spec in SED_GRAMMARS {
         for at in sed_operand_indices_in(args, spec) {
@@ -16482,7 +16484,7 @@ const ENV_LONG: &[(&str, Option<bool>)] = &[
 
 /// The long option `name` names, exactly or as an unambiguous
 /// abbreviation, with whether it takes a value ([`ENV_LONG`]).
-fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
+pub(crate) fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
     if let Some(&exact) = ENV_LONG.iter().find(|(full, _)| *full == name) {
         return Ok(exact);
     }

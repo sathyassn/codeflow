@@ -2833,9 +2833,101 @@ fn search_words<'a>(
     if let Some(v) = preprocessor_violation(name, args, &literal, configured, line, dirs) {
         return Err(v);
     }
-    Ok(super::search_pattern::other_words(
-        name, args, &literal, configured,
-    ))
+    let mut words = super::search_pattern::other_words(name, args, &literal, configured);
+    if matches!(name, "sed" | "gsed") {
+        let skip = sed_safe_script_indices(args, &literal, line);
+        if !skip.is_empty() {
+            words.retain(|w| {
+                !skip
+                    .iter()
+                    .any(|&idx| std::ptr::eq(*w, &raw const args[idx]))
+            });
+        }
+    }
+    Ok(words)
+}
+
+/// Argument indices of literal `sed` script expressions that are never file
+/// operands in either GNU or BSD grammar, parse cleanly without writes or
+/// shell commands, and name no class file (TSK-1703). Keeping them out of
+/// [`word_violation`] prevents regex addresses like `/^import.*foo/d` from
+/// being misread as filesystem globs under `/`.
+fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -> Vec<usize> {
+    let file_operands = crate::hooks::git_guard::sed_file_operand_indices(args);
+    let safe_script = |idx: usize, text: &str| {
+        literal.get(idx).copied().unwrap_or(false)
+            && !file_operands.contains(&idx)
+            && line.names(text).is_none()
+            && {
+                let reading = super::sed_script::read_script(text);
+                reading.unmodelled.is_none()
+                    && reading.writes.is_empty()
+                    && reading.shorter.is_empty()
+                    && reading.commands.is_empty()
+                    && !reading.complex
+            }
+    };
+    let mut skip = Vec::new();
+    let mut iter = args.iter().enumerate().peekable();
+    let mut has_expr_or_file = false;
+    let mut options = true;
+    let mut first_operand: Option<(usize, &str)> = None;
+    while let Some((idx, arg)) = iter.next() {
+        let a = arg.as_str();
+        if !options || a == "-" || !a.starts_with('-') {
+            if first_operand.is_none() {
+                first_operand = Some((idx, a));
+            }
+            continue;
+        }
+        if a == "--" {
+            options = false;
+        } else if a == "-e" || a == "--expression" {
+            has_expr_or_file = true;
+            if let Some((vidx, val)) = iter.next() {
+                if safe_script(vidx, val) {
+                    skip.push(vidx);
+                }
+            }
+        } else if let Some(val) = a.strip_prefix("--expression=") {
+            has_expr_or_file = true;
+            if safe_script(idx, val) {
+                skip.push(idx);
+            }
+        } else if a == "-f" || a == "--file" {
+            has_expr_or_file = true;
+            iter.next();
+        } else if a.starts_with("--file=") {
+            has_expr_or_file = true;
+        } else if matches!(a, "-i" | "-I") && iter.peek().is_some_and(|(_, next)| next.is_empty()) {
+            // BSD `sed -i ''` empty backup suffix before the script operand.
+            iter.next();
+        } else if !a.starts_with("--") {
+            let cluster = &a[1..];
+            if let Some(at) = cluster.find(['e', 'f']) {
+                has_expr_or_file = true;
+                let is_e = cluster.as_bytes()[at] == b'e';
+                let rest = &cluster[at + 1..];
+                if rest.is_empty() {
+                    if let Some((vidx, val)) = iter.next() {
+                        if is_e && safe_script(vidx, val) {
+                            skip.push(vidx);
+                        }
+                    }
+                } else if is_e && safe_script(idx, rest) {
+                    skip.push(idx);
+                }
+            }
+        }
+    }
+    if !has_expr_or_file {
+        if let Some((idx, val)) = first_operand {
+            if safe_script(idx, val) {
+                skip.push(idx);
+            }
+        }
+    }
+    skip
 }
 
 /// A ripgrep `--pre` or `--pre-glob` runs a program on every file below

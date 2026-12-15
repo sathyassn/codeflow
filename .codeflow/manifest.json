@@ -1361,7 +1361,7 @@
     ".claude/settings.json": {
       "src": "settings/default.json",
       "ownership": "managed-region",
-      "sha256": "6ead6e3e0d4957269a5f2430f3f82c4716c269eb81daca18896224246b8dd2e1",
+      "sha256": "fe75849dbfffbe6f52343728a4c8afb159a1a35c4a2ec70848dc7b8b5305ac0d",
       "exec": false
     },
     ".claude/skills/cf-consult/SKILL.md": {

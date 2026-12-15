@@ -1266,7 +1266,7 @@ fn links_and_unread_sources_refuse_through_both_hooks() {
             vec![format!("`rm` removes `conf`, a link on the way to the saved shell state `{label}`; remove a named file that is not on that way")],
         ),
         (
-            "ln -sfn /tmp conf".to_string(),
+            "ln -sfn /tmp/x conf".to_string(),
             vec![format!("`ln` replaces `conf`, a link on the way to the saved shell state `{label}`; name a file that is not on that way")],
         ),
         (

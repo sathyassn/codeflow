@@ -468,19 +468,20 @@ fn is_pe_binary(bytes: &[u8]) -> bool {
 fn prefix_has_git_config_assignment(bytes: &[u8]) -> bool {
     let prefix = &bytes[..bytes.len().min(4096)];
     let stripped: Vec<u8> = prefix.iter().copied().filter(|&b| b != 0).collect();
-    let text = String::from_utf8_lossy(&stripped);
-    let tb = text.as_bytes();
     let mut at = 0;
-    while at < tb.len() {
-        if tb[at].is_ascii_alphanumeric() || tb[at] == b'_' {
+    while at < stripped.len() {
+        if stripped[at].is_ascii_alphanumeric() || stripped[at] == b'_' {
             let start = at;
-            while at < tb.len() && (tb[at].is_ascii_alphanumeric() || tb[at] == b'_') {
+            while at < stripped.len()
+                && (stripped[at].is_ascii_alphanumeric() || stripped[at] == b'_')
+            {
                 at += 1;
             }
-            let token = &text[start..at];
-            if is_git_config_var(token) {
-                let assigns = tb.get(at) == Some(&b'=')
-                    || (matches!(tb.get(at), Some(b'+' | b':')) && tb.get(at + 1) == Some(&b'='));
+            let token: String = stripped[start..at].iter().map(|&b| char::from(b)).collect();
+            if is_git_config_var(&token) {
+                let assigns = stripped.get(at) == Some(&b'=')
+                    || (matches!(stripped.get(at), Some(b'+' | b':'))
+                        && stripped.get(at + 1) == Some(&b'='));
                 if assigns {
                     return true;
                 }
@@ -578,13 +579,13 @@ fn resolve_script_kind(kind: ScriptKind, body: &str) -> ScriptKind {
     if kind != ScriptKind::Auto {
         return kind;
     }
-    let Some(first_line) = body.lines().next() else {
+    let Some(first_line) = body.split('\n').next().map(|l| l.trim_end_matches('\r')) else {
         return ScriptKind::Shell;
     };
     let Some(shebang) = first_line.strip_prefix("#!") else {
         return ScriptKind::Shell;
     };
-    let mut parts = shebang.split_whitespace();
+    let mut parts = shebang.split([' ', '\t']).filter(|s| !s.is_empty());
     let Some(first) = parts.next() else {
         return ScriptKind::Shell;
     };
@@ -1174,6 +1175,7 @@ mod tests {
         buf
     }
 
+    #[cfg(not(windows))]
     fn valid_macho64_header() -> Vec<u8> {
         let mut buf = vec![0u8; 32];
         buf[0..4].copy_from_slice(&[0xCF, 0xFA, 0xED, 0xFE]); // MH_CIGAM_64
@@ -1585,14 +1587,14 @@ mod tests {
         let policy = GitPolicy::default();
 
         // Symlinked malicious and benign scripts follow and inspect target.
-        let evil_target = write_script(
-            dir.path(),
-            "real_evil.sh",
-            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
-        );
-        let benign_target = write_script(dir.path(), "real_ok.sh", "#!/bin/sh\necho ok\n");
         #[cfg(unix)]
         {
+            let evil_target = write_script(
+                dir.path(),
+                "real_evil.sh",
+                "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+            );
+            let benign_target = write_script(dir.path(), "real_ok.sh", "#!/bin/sh\necho ok\n");
             std::os::unix::fs::symlink(&evil_target, dir.path().join("link_evil.sh")).unwrap();
             std::os::unix::fs::symlink(&benign_target, dir.path().join("link_ok.sh")).unwrap();
 
@@ -1899,7 +1901,7 @@ mod tests {
         let commit = repo
             .commit(Some("HEAD"), &sig, &sig, "chore: land", &tree, &[])
             .unwrap();
-        repo.remote("origin", "https://example.invalid/landed.git")
+        repo.remote("origin", "file:///nonexistent/landed.git")
             .unwrap();
         repo.reference("refs/remotes/origin/main", commit, true, "fixture")
             .unwrap();

@@ -338,7 +338,7 @@ fn moved_alias_rows(root: &Path, aliased: bool) -> Vec<String> {
         ("env -C other {} inspect", integrity),
         ("env --chdir=other {} inspect", integrity),
         ("env --chdir other {} inspect", integrity),
-        ("nice env -C other -- {} inspect", headless),
+        ("nice env -C other -- {} inspect", integrity),
         (
             "env GIT_DIR=other/.git GIT_WORK_TREE=other {} inspect",
             headless,
