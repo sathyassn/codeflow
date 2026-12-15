@@ -2090,12 +2090,42 @@ def write_release_notes(args: argparse.Namespace) -> None:
 
 DEFAULT_PUBLICATION_WORKFLOWS = [".github/workflows/codeflow-ci.yml"]
 MAIN_CI_WORKFLOW = ".github/workflows/codeflow-ci.yml"
+RELEASE_WORKFLOW = ".github/workflows/codeflow-release.yml"
 MAIN_CI_ALLOWED_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
 DEFAULT_PUBLICATION_WORKFLOW_EVENTS = frozenset({"push"})
+CHECK_OWNING_WORKFLOWS = {
+    "release state": RELEASE_WORKFLOW,
+    "codeflow gates": MAIN_CI_WORKFLOW,
+    "windows": MAIN_CI_WORKFLOW,
+    "secret scan": MAIN_CI_WORKFLOW,
+    "security review": MAIN_CI_WORKFLOW,
+}
 
 
 def _is_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _required_check_owners(required: list[str], workflows: list[str]) -> dict[str, str]:
+    workflow_set = set(workflows)
+    owners: dict[str, str] = {}
+    for name in required:
+        owner = CHECK_OWNING_WORKFLOWS.get(name)
+        if owner is None:
+            fail(f"required publication check lacks owning workflow mapping: {name}")
+        if (
+            owner == RELEASE_WORKFLOW
+            and RELEASE_WORKFLOW not in workflow_set
+            and workflows == DEFAULT_PUBLICATION_WORKFLOWS
+        ):
+            owner = MAIN_CI_WORKFLOW
+        if owner not in workflow_set:
+            fail(
+                f"required publication check {name!r} owning workflow {owner} "
+                f"is not configured in publication_workflows"
+            )
+        owners[name] = owner
+    return owners
 
 
 def verify_checks(args: argparse.Namespace) -> None:
@@ -2116,12 +2146,16 @@ def verify_checks(args: argparse.Namespace) -> None:
         or any(not isinstance(path, str) or not path for path in workflows)
     ):
         fail("publication check inventory or configured requirements are malformed")
+    owners = _required_check_owners(required, workflows)
     runs: list[Any] = []
     for page in pages:
         if not isinstance(page, dict) or not isinstance(page.get("check_runs"), list):
             fail("publication check page is malformed")
-        runs.extend(page["check_runs"])
-    workflow_runs: list[Any] = []
+        for entry in page["check_runs"]:
+            if not isinstance(entry, dict):
+                fail("publication check-run entry is malformed")
+            runs.append(entry)
+    workflow_runs: list[dict[str, Any]] = []
     for run_file in run_files:
         run_pages = load_json(run_file)
         if not isinstance(run_pages, list):
@@ -2129,41 +2163,58 @@ def verify_checks(args: argparse.Namespace) -> None:
         for page in run_pages:
             if not isinstance(page, dict) or not isinstance(page.get("workflow_runs"), list):
                 fail("publication workflow-run page is malformed")
-            workflow_runs.extend(page["workflow_runs"])
+            for entry in page["workflow_runs"]:
+                if not isinstance(entry, dict):
+                    fail("publication workflow-run entry is malformed")
+                workflow_runs.append(entry)
     # Each configured workflow must have at least one exact-SHA run on `main`.
     # codeflow-ci.yml accepts push, workflow_dispatch, or schedule so full Linux
     # and Windows gates satisfy publication while push skips them under the
     # 2026-11-11 main relaxation; every other workflow (including
-    # codeflow-release.yml) accepts push only. The latest run of each present
-    # qualifying event must be completed and successful. Passing checks count
-    # only from those selected latest suites, while any newer non-passing check
-    # run across all qualifying main suites at this SHA overrides an earlier
-    # pass so stale successes can never mask a newer failure or incomplete run.
-    # Only `skipped` conclusions from a codeflow-ci.yml push-only suite are
-    # ignored when a check passed via workflow_dispatch or schedule; skipped-
-    # only checks and non-push skipped checks always fail closed.
-    selected_suites: dict[int, set[tuple[str, str]]] = {}
-    qualifying_suites: dict[int, set[tuple[str, str]]] = {}
+    # codeflow-release.yml) accepts push only. Any active (status != completed)
+    # qualifying workflow run fails closed regardless of run_number so an
+    # in-progress rerun of an older run_number cannot escape verification.
+    # Malformed metadata on any qualifying workflow run or required check run
+    # fails closed instead of dropping out. The latest run of each present
+    # qualifying event must be completed and successful, and each required check
+    # is bound strictly to its owning workflow's suites. Passing checks count
+    # only from the owner's selected latest suites, while any newer non-passing
+    # check run across all qualifying main suites of that owner at this SHA
+    # overrides an earlier pass. Only `skipped` conclusions from a
+    # codeflow-ci.yml push-only suite are ignored when a check passed via
+    # workflow_dispatch or schedule; skipped-only checks and non-push skipped
+    # checks always fail closed.
+    selected_by_workflow: dict[str, set[int]] = {workflow: set() for workflow in workflows}
+    qualifying_by_workflow: dict[str, set[int]] = {workflow: set() for workflow in workflows}
+    qualifying_events: dict[tuple[str, int], set[str]] = {}
     for workflow in workflows:
         allowed_events = (
             MAIN_CI_ALLOWED_EVENTS
             if workflow == MAIN_CI_WORKFLOW
             else DEFAULT_PUBLICATION_WORKFLOW_EVENTS
         )
-        candidates = [
-            run
-            for run in workflow_runs
-            if isinstance(run, dict)
-            and run.get("event") in allowed_events
-            and run.get("head_branch") == "main"
-            and run.get("head_sha") == args.source
-            and run.get("path") == workflow
-            and _is_int(run.get("id"))
-            and _is_int(run.get("run_number"))
-            and _is_int(run.get("run_attempt"))
-            and _is_int(run.get("check_suite_id"))
-        ]
         name = Path(workflow).stem
+        candidates: list[dict[str, Any]] = []
+        for run in workflow_runs:
+            if (
+                run.get("path") != workflow
+                or run.get("head_branch") != "main"
+                or run.get("head_sha") != args.source
+            ):
+                continue
+            event = run.get("event")
+            if not isinstance(event, str):
+                fail(f"qualifying {name} workflow run is malformed")
+            if event not in allowed_events:
+                continue
+            if not (
+                _is_int(run.get("id"))
+                and _is_int(run.get("run_number"))
+                and _is_int(run.get("run_attempt"))
+                and _is_int(run.get("check_suite_id"))
+            ):
+                fail(f"qualifying {name} workflow run is malformed")
+            candidates.append(run)
         if not candidates:
             if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
                 fail(f"selected source lacks its {name} main-push workflow run")
@@ -2171,7 +2222,13 @@ def verify_checks(args: argparse.Namespace) -> None:
         by_event: dict[str, list[dict[str, Any]]] = {}
         for run in candidates:
             event = str(run["event"])
-            qualifying_suites.setdefault(run["check_suite_id"], set()).add((workflow, event))
+            if run.get("status") != "completed":
+                if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
+                    fail(f"{name} main-push workflow run is still active and not successful")
+                fail(f"{name} main {event} workflow run is still active and not successful")
+            suite_id = int(run["check_suite_id"])
+            qualifying_by_workflow[workflow].add(suite_id)
+            qualifying_events.setdefault((workflow, suite_id), set()).add(event)
             by_event.setdefault(event, []).append(run)
         for event, event_runs in by_event.items():
             selected = max(
@@ -2182,23 +2239,38 @@ def verify_checks(args: argparse.Namespace) -> None:
                 if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
                     fail(f"latest {name} main-push workflow run is not successful")
                 fail(f"latest {name} main {event} workflow run is not successful")
-            selected_suites.setdefault(selected["check_suite_id"], set()).add((workflow, event))
+            selected_by_workflow[workflow].add(int(selected["check_suite_id"]))
+    all_qualifying_suites: set[int] = set().union(*qualifying_by_workflow.values())
     latest: dict[str, tuple[dict[str, Any], int, bool]] = {}
     latest_any: dict[str, dict[str, Any]] = {}
     for run in runs:
-        suite_id = (run.get("check_suite") or {}).get("id") if isinstance(run, dict) else None
-        if (
-            not isinstance(run, dict)
-            or run.get("name") not in required
-            or run.get("head_sha") != args.source
-            or (run.get("app") or {}).get("slug") != "github-actions"
-            or not _is_int(suite_id)
-            or suite_id not in qualifying_suites
-            or not _is_int(run.get("id"))
+        if run.get("name") not in required:
+            continue
+        app = run.get("app")
+        suite = run.get("check_suite")
+        if (app is not None and not isinstance(app, dict)) or (
+            suite is not None and not isinstance(suite, dict)
         ):
+            fail(f"publication check run for {run['name']!r} is malformed")
+        suite_id = (suite or {}).get("id")
+        in_any_qualifying = _is_int(suite_id) and suite_id in all_qualifying_suites
+        slug = (app or {}).get("slug")
+        if in_any_qualifying and not isinstance(slug, str):
+            fail(f"publication check run for {run['name']!r} is malformed")
+        if slug != "github-actions":
+            continue
+        if run.get("head_sha") == args.source or in_any_qualifying:
+            if not _is_int(run.get("id")) or not _is_int(suite_id):
+                fail(f"publication check run for {run['name']!r} is malformed")
+            if in_any_qualifying and not isinstance(run.get("head_sha"), str):
+                fail(f"publication check run for {run['name']!r} is malformed")
+        if run.get("head_sha") != args.source:
             continue
         name = str(run["name"])
-        from_selected = suite_id in selected_suites
+        owner = owners[name]
+        if suite_id not in qualifying_by_workflow[owner]:
+            continue
+        from_selected = suite_id in selected_by_workflow[owner]
         is_passing = (
             from_selected
             and run.get("status") == "completed"
@@ -2210,12 +2282,12 @@ def verify_checks(args: argparse.Namespace) -> None:
             prev_any = latest_any[name]
             if run["id"] > prev_any["id"] or (run["id"] == prev_any["id"] and not is_passing):
                 latest_any[name] = run
-        sources = qualifying_suites[suite_id]
+        owner_events = qualifying_events[(owner, suite_id)]
         if (
-            run.get("status") == "completed"
+            owner == MAIN_CI_WORKFLOW
+            and run.get("status") == "completed"
             and run.get("conclusion") == "skipped"
-            and (MAIN_CI_WORKFLOW, "push") in sources
-            and all(event == "push" for _, event in sources)
+            and owner_events == {"push"}
         ):
             continue
         if name not in latest:
@@ -2239,7 +2311,7 @@ def verify_checks(args: argparse.Namespace) -> None:
             continue
         # If the winning pass came solely from a push suite, a newer skipped
         # run in that push suite still invalidates it.
-        if all(event == "push" for _, event in qualifying_suites[win_suite_id]):
+        if qualifying_events[(owners[name], win_suite_id)] == {"push"}:
             any_run = latest_any[name]
             if any_run.get("status") != "completed" or any_run.get("conclusion") != "success":
                 blocked.append(name)
