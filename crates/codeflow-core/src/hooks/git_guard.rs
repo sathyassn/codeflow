@@ -26574,6 +26574,13 @@ mod sed_grammar_tests {
         assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
     }
 
+    fn shell_quote_path(path: &Path) -> String {
+        let slashed = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
+            path.to_path_buf(),
+        ));
+        format!("'{}'", slashed.replace('\'', "'\\''"))
+    }
+
     fn assert_refused(commands: &[&str], root: &Path) {
         let wrong: Vec<&&str> = commands.iter().filter(|c| !refused(c, root)).collect();
         assert!(wrong.is_empty(), "should refuse: {wrong:?}");
@@ -27419,17 +27426,20 @@ mod sed_grammar_tests {
             "inline python3 -c variable and assignment value must be kept in line_path_words: {var_words:?}"
         );
 
-        let fake_home = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
-            root.join("fake-home"),
-        ));
+        let fake_home = shell_quote_path(&root.join("fake-home"));
+        let spaced_home = shell_quote_path(&root.join("fake home dir"));
         let home_cmd = format!(
             r#"HOME={fake_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
+        let spaced_home_cmd = format!(
+            r#"HOME={spaced_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
         );
         for allowed in [
             r#"curl -sS -o /tmp/out.txt https://example.com && python3 -c "import re; re.split(r'\n##', open('/tmp/out.txt').read())""#,
             r#"curl -sS https://example.com | python3 -c "import re, sys; re.split(r'\n##', sys.stdin.read())""#,
             r#"OUT=/tmp/page.md; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#,
             home_cmd.as_str(),
+            spaced_home_cmd.as_str(),
         ] {
             let findings = judged(allowed, &root);
             assert!(

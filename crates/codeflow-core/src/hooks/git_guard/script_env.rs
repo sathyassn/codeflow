@@ -149,6 +149,12 @@ fn is_non_shell_interpreter(name: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether `program` names a direct executable script path (containing `/` on
+/// all platforms, or `\` on Windows for quoted paths such as `'C:\path\run.sh'`).
+fn is_direct_script_path(program: &str, windows: bool) -> bool {
+    program.contains('/') || (windows && program.contains('\\'))
+}
+
 /// Extract script file paths executed by `program` and `args` (if any).
 fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptOperand> {
     let name = basename(program);
@@ -177,7 +183,7 @@ fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptO
 
     // Direct executable path (e.g. `./script.sh`, `/tmp/script.py`, `scripts/run`,
     // or a quoted Windows path such as `'C:\path\script.sh'`).
-    if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
+    if is_direct_script_path(program, cfg!(windows)) {
         return vec![ScriptOperand {
             path: program.to_string(),
             kind: ScriptKind::Auto,
@@ -1149,6 +1155,23 @@ mod tests {
         crate::portable_path::slashed(path)
     }
 
+    fn native_windows_invocations(abs: &std::path::Path, file: &str) -> Vec<String> {
+        #[cfg(windows)]
+        {
+            let native = abs.to_str().unwrap();
+            vec![
+                format!("'{native}'"),
+                format!("'.\\{file}'"),
+                format!("sh '{native}'"),
+            ]
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (abs, file);
+            Vec::new()
+        }
+    }
+
     fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
         write_script_bytes(dir, name, body.as_bytes())
     }
@@ -1199,6 +1222,16 @@ mod tests {
         buf[84..86].copy_from_slice(&240u16.to_le_bytes()); // SizeOfOptionalHeader
         buf[88..90].copy_from_slice(&0x020Bu16.to_le_bytes()); // PE32+ magic
         buf
+    }
+
+    #[test]
+    fn direct_script_path_recognizes_windows_backslashes_only_on_windows() {
+        assert!(super::is_direct_script_path("./script.sh", false));
+        assert!(super::is_direct_script_path("./script.sh", true));
+        assert!(super::is_direct_script_path(r"C:\tmp\evil.sh", true));
+        assert!(super::is_direct_script_path(r".\safe.sh", true));
+        assert!(!super::is_direct_script_path(r"C:\tmp\evil.sh", false));
+        assert!(!super::is_direct_script_path("git", true));
     }
 
     #[test]
@@ -1266,7 +1299,7 @@ mod tests {
         for (file, body, expected_rule) in bodies {
             let abs = write_script(dir.path(), file, body);
             let abs_s = shell_path(&abs);
-            let invocations = [
+            let mut invocations = vec![
                 format!("sh {abs_s}"),
                 format!("bash {abs_s}"),
                 format!("zsh {abs_s}"),
@@ -1283,6 +1316,7 @@ mod tests {
                 format!("timeout 10 sh {abs_s}"),
                 format!("sh -s < {abs_s}"),
             ];
+            invocations.extend(native_windows_invocations(&abs, file));
             for cmd in invocations {
                 let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
                 assert!(
@@ -1706,7 +1740,7 @@ mod tests {
         for (file, body) in benign_scripts {
             let abs = write_script(dir.path(), file, body);
             let abs_s = shell_path(&abs);
-            for cmd in [
+            let mut invocations = vec![
                 format!("sh {abs_s}"),
                 format!("bash {abs_s}"),
                 format!("zsh {abs_s}"),
@@ -1715,7 +1749,9 @@ mod tests {
                 format!(". {abs_s}"),
                 abs_s.clone(),
                 format!("./{file}"),
-            ] {
+            ];
+            invocations.extend(native_windows_invocations(&abs, file));
+            for cmd in invocations {
                 let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
                 assert!(
                     report.violations.is_empty(),

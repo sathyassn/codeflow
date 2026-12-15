@@ -70,7 +70,8 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
     for (name, body, expected_rule) in cases {
         let abs = write_script(dir.path(), name, body);
         let abs_s = shell_path(&abs);
-        let invocations = [
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut invocations = vec![
             format!("sh {abs_s}"),
             format!("bash {abs_s}"),
             format!("zsh {abs_s}"),
@@ -83,6 +84,13 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
             format!("command sh {abs_s}"),
             format!("timeout 10 sh {abs_s}"),
         ];
+        #[cfg(windows)]
+        {
+            let native = abs.to_str().unwrap();
+            invocations.push(format!("'{native}'"));
+            invocations.push(format!("'.\\{name}'"));
+            invocations.push(format!("sh '{native}'"));
+        }
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -104,7 +112,15 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
         "#!/usr/bin/env python3\nimport os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil.cfg'\n",
     );
     let py_s = shell_path(&py);
-    for command in [format!("python3 {py_s}"), "./evil.py".to_string()] {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut py_invocations = vec![format!("python3 {py_s}"), "./evil.py".to_string()];
+    #[cfg(windows)]
+    {
+        let native_py = py.to_str().unwrap();
+        py_invocations.push(format!("'{native_py}'"));
+        py_invocations.push(format!("python3 '{native_py}'"));
+    }
+    for command in py_invocations {
         let out = run_git_guard(dir.path(), &command);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
@@ -143,7 +159,8 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
     for (name, body) in benign {
         let abs = write_script(dir.path(), name, body);
         let abs_s = shell_path(&abs);
-        let invocations = [
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut invocations = vec![
             format!("sh {abs_s}"),
             format!("bash {abs_s}"),
             format!("zsh {abs_s}"),
@@ -156,6 +173,13 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
             format!("command sh {abs_s}"),
             format!("timeout 10 sh {abs_s}"),
         ];
+        #[cfg(windows)]
+        {
+            let native = abs.to_str().unwrap();
+            invocations.push(format!("'{native}'"));
+            invocations.push(format!("'.\\{name}'"));
+            invocations.push(format!("sh '{native}'"));
+        }
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -173,7 +197,15 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
         "#!/usr/bin/env python3\nprint('ok')\n",
     );
     let py_s = shell_path(&py);
-    for command in [format!("python3 {py_s}"), "./safe.py".to_string()] {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut py_invocations = vec![format!("python3 {py_s}"), "./safe.py".to_string()];
+    #[cfg(windows)]
+    {
+        let native_py = py.to_str().unwrap();
+        py_invocations.push(format!("'{native_py}'"));
+        py_invocations.push(format!("python3 '{native_py}'"));
+    }
+    for command in py_invocations {
         let out = run_git_guard(dir.path(), &command);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
