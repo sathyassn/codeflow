@@ -544,7 +544,7 @@ fn relocated(places: &Places) -> Vec<String> {
 /// there; the way through is to keep the configuration folder outside the
 /// project.
 fn inside_project(places: &Places, root: &Path) -> Vec<String> {
-    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let root = crate::portable_path::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     [
         ("CLAUDE_CONFIG_DIR", &places.claude_config),
         ("CODEX_HOME", &places.codex_home),
@@ -552,7 +552,8 @@ fn inside_project(places: &Places, root: &Path) -> Vec<String> {
     .into_iter()
     .filter_map(|(name, value)| {
         let folder = value.as_deref()?;
-        let folder = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        let folder =
+            crate::portable_path::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
         folder
             .starts_with(&root)
             .then(|| format!("{name} is {}", crate::git::display_path(&folder)))
@@ -979,7 +980,7 @@ mod tests {
         let project = PathBuf::from("/fixture/work/project");
         assert!(inside_project(&moved, &project).is_empty());
         let inside = Places {
-            claude_config: Some(project.join(".harness/claude")),
+            claude_config: Some(PathBuf::from("/fixture/work/project/.harness/claude")),
             codex_home: Some(PathBuf::from("/fixture/work/project-other/codex")),
             ..moved
         };

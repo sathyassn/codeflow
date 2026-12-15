@@ -235,8 +235,9 @@ impl Places {
         ]
         .into_iter()
         .filter_map(|(name, value)| {
-            let value = value.as_ref()?.to_str()?;
-            Some((name.to_string(), value.to_string()))
+            let path = value.as_ref()?;
+            path.to_str()?;
+            Some((name.to_string(), crate::portable_path::slashed(path)))
         })
         .collect()
     }

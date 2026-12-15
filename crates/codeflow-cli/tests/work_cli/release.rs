@@ -363,7 +363,11 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
     write(&wt, "src/cancel.rs", "same\n");
 
     // (c) Untracked text file with spaces and quotes in path.
+    // Windows forbids `"` in NTFS filenames, so use single quotes there.
+    #[cfg(unix)]
     let quoted_rel = "notes/my \"quoted\" file.txt";
+    #[cfg(not(unix))]
+    let quoted_rel = "notes/my 'quoted' file.txt";
     write(&wt, quoted_rel, "quoted content\n");
 
     // (d) Untracked binary/non-UTF-8 executable file.
@@ -453,7 +457,10 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
                 restored_quoted = true;
             } else if rel == "bin/blob.bin" {
                 assert_eq!(blob_bytes, binary_bytes);
+                #[cfg(unix)]
                 assert_eq!(entry["mode"].as_str().unwrap(), "100755");
+                #[cfg(not(unix))]
+                assert_eq!(entry["mode"].as_str().unwrap(), "100644");
                 restored_binary = true;
             }
         } else if kind == "symlink" {

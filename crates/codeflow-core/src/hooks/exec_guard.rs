@@ -996,8 +996,7 @@ mod tests {
         let found = |cmd: &str| evaluate_at(cmd, &section, PolicyLevel::Block, root, root);
         let mut failed = Vec::new();
         if let Some(home) = crate::portable_path::user_home() {
-            let ssh = home.join(".ssh");
-            let ssh = ssh.to_string_lossy();
+            let ssh = crate::portable_path::slashed(&home.join(".ssh"));
             let bare = format!("cd {ssh} && cat config");
             assert!(
                 found(&bare)

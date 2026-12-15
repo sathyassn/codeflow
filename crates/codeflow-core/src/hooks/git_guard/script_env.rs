@@ -175,8 +175,9 @@ fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptO
         return non_shell_script_operands(segment, name, args);
     }
 
-    // Direct executable path (e.g. `./script.sh`, `/tmp/script.py`, `scripts/run`).
-    if program.contains('/') {
+    // Direct executable path (e.g. `./script.sh`, `/tmp/script.py`, `scripts/run`,
+    // or a quoted Windows path such as `'C:\path\script.sh'`).
+    if program.contains('/') || (cfg!(windows) && program.contains('\\')) {
         return vec![ScriptOperand {
             path: program.to_string(),
             kind: ScriptKind::Auto,
@@ -1144,6 +1145,10 @@ mod tests {
         violations.iter().any(|v| v.level == PolicyLevel::Block)
     }
 
+    fn shell_path(path: &std::path::Path) -> String {
+        crate::portable_path::slashed(path)
+    }
+
     fn write_script(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
         write_script_bytes(dir, name, body.as_bytes())
     }
@@ -1260,7 +1265,7 @@ mod tests {
 
         for (file, body, expected_rule) in bodies {
             let abs = write_script(dir.path(), file, body);
-            let abs_s = abs.to_str().unwrap();
+            let abs_s = shell_path(&abs);
             let invocations = [
                 format!("sh {abs_s}"),
                 format!("bash {abs_s}"),
@@ -1270,7 +1275,7 @@ mod tests {
                 format!("bash -x -- {abs_s} arg1"),
                 format!("source {abs_s}"),
                 format!(". {abs_s}"),
-                abs_s.to_string(),
+                abs_s.clone(),
                 format!("./{file}"),
                 format!("env sh {abs_s}"),
                 format!("exec sh {abs_s}"),
@@ -1421,14 +1426,17 @@ mod tests {
             report.violations
         );
 
-        // Oversized compiled ELF binary is still skipped cleanly.
-        let mut oversized_elf = valid_elf64_header();
-        oversized_elf.resize(SCRIPT_INSPECT_LIMIT + 4096, 0x90);
-        write_script_bytes(dir.path(), "big.elf", &oversized_elf);
-        let report = evaluate_report_at("./big.elf", &ctx(&policy, "task/work"), dir.path());
+        // Oversized compiled native binary is still skipped cleanly.
+        #[cfg(windows)]
+        let mut oversized_native = valid_pe_header();
+        #[cfg(not(windows))]
+        let mut oversized_native = valid_elf64_header();
+        oversized_native.resize(SCRIPT_INSPECT_LIMIT + 4096, 0x90);
+        write_script_bytes(dir.path(), "big.bin", &oversized_native);
+        let report = evaluate_report_at("./big.bin", &ctx(&policy, "task/work"), dir.path());
         assert!(
             report.violations.is_empty(),
-            "unexpected violations for oversized ELF binary: {:?}",
+            "unexpected violations for oversized native binary: {:?}",
             report.violations
         );
 
@@ -1586,15 +1594,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let policy = GitPolicy::default();
 
+        let evil_target = write_script(
+            dir.path(),
+            "real_evil.sh",
+            "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
+        );
+        let benign_target = write_script(dir.path(), "real_ok.sh", "#!/bin/sh\necho ok\n");
+        let _ = (&evil_target, &benign_target);
+
         // Symlinked malicious and benign scripts follow and inspect target.
         #[cfg(unix)]
         {
-            let evil_target = write_script(
-                dir.path(),
-                "real_evil.sh",
-                "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git commit -m test\n",
-            );
-            let benign_target = write_script(dir.path(), "real_ok.sh", "#!/bin/sh\necho ok\n");
             std::os::unix::fs::symlink(&evil_target, dir.path().join("link_evil.sh")).unwrap();
             std::os::unix::fs::symlink(&benign_target, dir.path().join("link_ok.sh")).unwrap();
 
@@ -1695,7 +1705,7 @@ mod tests {
 
         for (file, body) in benign_scripts {
             let abs = write_script(dir.path(), file, body);
-            let abs_s = abs.to_str().unwrap();
+            let abs_s = shell_path(&abs);
             for cmd in [
                 format!("sh {abs_s}"),
                 format!("bash {abs_s}"),
@@ -1703,7 +1713,7 @@ mod tests {
                 format!("dash {abs_s}"),
                 format!("source {abs_s}"),
                 format!(". {abs_s}"),
-                abs_s.to_string(),
+                abs_s.clone(),
                 format!("./{file}"),
             ] {
                 let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
@@ -1939,7 +1949,7 @@ mod tests {
             "sh tests/fixture.sh /tmp/x".to_string(),
             "./tests/fixture.sh /tmp/x".to_string(),
             "cd tests && sh fixture.sh /tmp/x".to_string(),
-            format!("python3 {}", absolute.display()),
+            format!("python3 {}", shell_path(&absolute)),
         ] {
             let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), repo.path());
             assert!(
@@ -2014,13 +2024,13 @@ mod tests {
         let other = landed_repo(&[("tests/fixture.sh", SHELL_FIXTURE)]);
         let elsewhere = other.path().join("tests/fixture.sh");
         refused(
-            &format!("sh {} /tmp/x", elsewhere.display()),
+            &format!("sh {} /tmp/x", shell_path(&elsewhere)),
             "other repository",
         );
         refused(
             &format!(
                 "cd {} && sh tests/fixture.sh /tmp/x",
-                other.path().display()
+                shell_path(other.path())
             ),
             "other repository after cd",
         );

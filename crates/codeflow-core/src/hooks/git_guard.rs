@@ -27232,9 +27232,11 @@ mod sed_grammar_tests {
         std::fs::write(root.join("evil.sed"), "w .codeflow/policy.json\n").unwrap();
         assert_allowed(
             &[
-                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file
-                "sed -i \"/a\\/foo$/d\" src/f.txt",
-                "sed -i '' \"/a\\/foo$/d\" src/f.txt",
+                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file.
+                // Use a two-letter prefix (`ab`) so Windows's intentional one-letter MSYS drive
+                // stripping in `startup::drive_free` does not map `/a` to `/`.
+                "sed -i \"/ab\\/foo$/d\" src/f.txt",
+                "sed -i '' \"/ab\\/foo$/d\" src/f.txt",
                 // Flag variants on an ordinary file
                 "sed -i -f safe.sed src/f.txt",
                 "sed -i --expression='/^foo/d' src/f.txt",
@@ -27417,11 +27419,17 @@ mod sed_grammar_tests {
             "inline python3 -c variable and assignment value must be kept in line_path_words: {var_words:?}"
         );
 
+        let fake_home = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
+            root.join("fake-home"),
+        ));
+        let home_cmd = format!(
+            r#"HOME={fake_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
         for allowed in [
             r#"curl -sS -o /tmp/out.txt https://example.com && python3 -c "import re; re.split(r'\n##', open('/tmp/out.txt').read())""#,
             r#"curl -sS https://example.com | python3 -c "import re, sys; re.split(r'\n##', sys.stdin.read())""#,
             r#"OUT=/tmp/page.md; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#,
-            r#"HOME=/tmp/h; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#,
+            home_cmd.as_str(),
         ] {
             let findings = judged(allowed, &root);
             assert!(

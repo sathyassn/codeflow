@@ -137,7 +137,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::dangerous::{
-    dangerous_rm_target, normalize_path, program_name, protected_names, recursive_rm_operands,
+    dangerous_rm_target, lexical_dangerous_rm_target, normalize_path, program_name,
+    protected_names, recursive_rm_operands,
 };
 
 /// A protected deletion found in a command.
@@ -5567,10 +5568,10 @@ impl Reader<'_> {
             if self.rooted_unplaced && path.starts_with('/') {
                 // Its spelling, or a name its glob may match, can still
                 // be protected; where it lands cannot be proven.
-                let named = dangerous_rm_target(&path).or_else(|| {
+                let named = lexical_dangerous_rm_target(&path).or_else(|| {
                     self.glob_paths(&path)?
                         .iter()
-                        .find_map(|p| dangerous_rm_target(p))
+                        .find_map(|p| lexical_dangerous_rm_target(p))
                 });
                 if let Some(target) = named {
                     return Judged::Protected(target);
@@ -5694,12 +5695,15 @@ impl Reader<'_> {
             };
         };
         // A base that is not valid UTF-8 cannot be read as text: unproven.
-        let absolute = absolute.to_str()?.to_string();
+        let absolute = crate::portable_path::without_verbatim(absolute);
+        let _ = absolute.to_str()?;
+        let absolute = crate::portable_path::slashed(&absolute);
         // `*/` names directories through links, so only a bare final `*`
         // is kept.
         let keep_last = !absolute.ends_with('/');
-        let parts: Vec<&str> = absolute.split('/').filter(|p| !p.is_empty()).collect();
-        let mut dirs = vec![String::new()];
+        let (drive, tail) = split_drive_prefix(&absolute);
+        let parts: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        let mut dirs = vec![drive.unwrap_or("").to_string()];
         let mut deeper = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             let globbed = part.contains(['*', '?', '[']);
@@ -5714,8 +5718,8 @@ impl Reader<'_> {
                     return None;
                 }
                 for dir in &dirs {
-                    let listed = if dir.is_empty() { "/" } else { dir.as_str() };
-                    let real = real_prefix(Path::new(listed))?;
+                    let listed = listed_glob_dir(dir);
+                    let real = real_prefix(Path::new(&listed))?;
                     let real = real.trim_end_matches('/');
                     if real.is_empty() || dangerous_rm_target(&format!("{real}/deeper")).is_some() {
                         deeper.push(format!("{}/*", if real.is_empty() { "" } else { real }));
@@ -5728,15 +5732,15 @@ impl Reader<'_> {
                     next.push(format!("{dir}/{part}"));
                     continue;
                 }
-                let listed = if dir.is_empty() { "/" } else { dir.as_str() };
-                let mut names: BTreeSet<String> = protected_names(listed)
+                let listed = listed_glob_dir(dir);
+                let mut names: BTreeSet<String> = protected_names(&listed)
                     .into_iter()
                     .map(str::to_string)
                     .collect();
                 // A link matched by the last component is removed itself,
                 // not followed.
                 let last = i + 1 == parts.len() && keep_last;
-                match std::fs::read_dir(listed) {
+                match std::fs::read_dir(&listed) {
                     Ok(entries) => {
                         read_glob_entries(entries, |entry| {
                             if last && entry.file_type().ok()?.is_symlink() {
@@ -5770,9 +5774,9 @@ impl Reader<'_> {
                         })?;
                     }
                     Err(_)
-                        if crate::absence::proven_absent(Path::new(listed))
+                        if crate::absence::proven_absent(Path::new(&listed))
                             .is_ok_and(|absent| absent)
-                            || std::fs::metadata(listed)
+                            || std::fs::metadata(&listed)
                                 .is_ok_and(|metadata| !metadata.is_dir()) => {}
                     Err(_) => return None,
                 }
@@ -8799,6 +8803,28 @@ fn real_prefix(path: &Path) -> Option<String> {
     real_prefix_checked(path).ok().flatten()
 }
 
+/// Split a Windows drive prefix (`C:/...` -> `(Some("C:"), "...")`) from a
+/// slashed path so glob expansion does not prepend a leading `/` onto a drive.
+fn split_drive_prefix(path: &str) -> (Option<&str>, &str) {
+    match path.as_bytes() {
+        [letter, b':', b'/', ..] if letter.is_ascii_alphabetic() => (Some(&path[..2]), &path[3..]),
+        [letter, b':'] if letter.is_ascii_alphabetic() => (Some(path), ""),
+        _ => (None, path),
+    }
+}
+
+/// Directory path passed to `read_dir` / `real_prefix` during glob expansion:
+/// empty becomes `/`, and a bare Windows drive `C:` becomes `C:/` (drive root).
+fn listed_glob_dir(dir: &str) -> String {
+    if dir.is_empty() {
+        "/".to_string()
+    } else if dir.len() == 2 && dir.as_bytes()[0].is_ascii_alphabetic() && dir.ends_with(':') {
+        format!("{dir}/")
+    } else {
+        dir.to_string()
+    }
+}
+
 /// Read every obtained directory entry; an error cannot become an empty match.
 fn read_glob_entries<T>(
     entries: impl IntoIterator<Item = std::io::Result<T>>,
@@ -8813,9 +8839,14 @@ fn read_glob_entries<T>(
 fn real_prefix_checked(path: &Path) -> Result<Option<String>, ()> {
     // OS text rule (issue 79): a component that is not valid UTF-8 cannot be
     // placed as text, so the path is unplaced (unproven), never a lossy lookalike.
+    let path = crate::portable_path::without_verbatim(path.to_path_buf());
+    let mut prefix_root: Option<String> = None;
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
         match component {
+            std::path::Component::Prefix(p) => {
+                prefix_root = Some(p.as_os_str().to_str().ok_or(())?.replace('\\', "/"));
+            }
             std::path::Component::Normal(p) => parts.push(p.to_str().ok_or(())?.to_string()),
             std::path::Component::ParentDir => parts.push("..".to_string()),
             _ => {}
@@ -8826,15 +8857,23 @@ fn real_prefix_checked(path: &Path) -> Result<Option<String>, ()> {
         .position(|p| p.contains(['*', '?', '[']))
         .unwrap_or(parts.len());
     for existing in (0..=globbed).rev() {
-        let prefix = format!("/{}", parts[..existing].join("/"));
+        let prefix = match &prefix_root {
+            Some(root) => format!("{root}/{}", parts[..existing].join("/")),
+            None => format!("/{}", parts[..existing].join("/")),
+        };
         if crate::absence::symlink_metadata_optional(Path::new(&prefix))
             .map_err(|_| ())?
             .is_none()
         {
             continue;
         }
-        let real = std::fs::canonicalize(&prefix).map_err(|_| ())?;
-        let mut joined = real.to_str().ok_or(())?.to_string();
+        let real = crate::portable_path::canonicalize(Path::new(&prefix)).map_err(|_| ())?;
+        let real = real.to_str().ok_or(())?;
+        let mut joined = if cfg!(windows) {
+            real.replace('\\', "/")
+        } else {
+            real.to_string()
+        };
         for part in &parts[existing..] {
             if !joined.ends_with('/') {
                 joined.push('/');
@@ -10864,6 +10903,22 @@ mod tests {
             verdict(benign_dag).is_none(),
             "benign function DAG should be allowed without blowup"
         );
+    }
+
+    #[test]
+    fn windows_drive_prefix_helpers_preserve_drive_root_without_leading_slash() {
+        assert_eq!(
+            super::split_drive_prefix("C:/a/codeflow/build/*"),
+            (Some("C:"), "a/codeflow/build/*")
+        );
+        assert_eq!(super::split_drive_prefix("D:"), (Some("D:"), ""));
+        assert_eq!(
+            super::split_drive_prefix("/etc/hosts"),
+            (None, "/etc/hosts")
+        );
+        assert_eq!(super::listed_glob_dir(""), "/");
+        assert_eq!(super::listed_glob_dir("C:"), "C:/");
+        assert_eq!(super::listed_glob_dir("C:/a/build"), "C:/a/build");
     }
 }
 

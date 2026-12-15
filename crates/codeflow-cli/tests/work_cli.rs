@@ -38,6 +38,7 @@ fn fixture() -> tempfile::TempDir {
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.name", "t"]);
     git(root, &["config", "user.email", "t@example.test"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     write(
         root,
         "project-management/tasks/TSK-001.md",
