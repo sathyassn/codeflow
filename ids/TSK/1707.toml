@@ -1,0 +1,11 @@
+id = "TSK-1707"
+uid = "0af53b0a-2ab3-4e06-977c-df5ce1f182cf"
+kind = "TSK"
+title = "Accept main dispatch and schedule runs in release verify-checks"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-15T21:12:02Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
