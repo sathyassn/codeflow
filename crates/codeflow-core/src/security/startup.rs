@@ -2835,28 +2835,34 @@ fn search_words<'a>(
     }
     let mut words = super::search_pattern::other_words(name, args, &literal, configured);
     if matches!(name, "sed" | "gsed") {
-        let skip = sed_safe_script_indices(args, &literal, line);
-        if !skip.is_empty() {
-            words.retain(|w| {
-                !skip
-                    .iter()
-                    .any(|&idx| std::ptr::eq(*w, &raw const args[idx]))
-            });
+        let skip = sed_safe_script_mask(args, &literal, line);
+        if skip.iter().any(|&s| s) {
+            let skipped: std::collections::HashSet<*const String> = skip
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &s)| s.then_some(std::ptr::from_ref(&args[idx])))
+                .collect();
+            words.retain(|w| !skipped.contains(&std::ptr::from_ref(*w)));
         }
     }
     Ok(words)
 }
 
-/// Argument indices of literal `sed` script expressions that are never file
-/// operands in either GNU or BSD grammar, parse cleanly without writes or
-/// shell commands, and name no class file (TSK-1703). Keeping them out of
-/// [`word_violation`] prevents regex addresses like `/^import.*foo/d` from
-/// being misread as filesystem globs under `/`.
-fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -> Vec<usize> {
-    let file_operands = crate::hooks::git_guard::sed_file_operand_indices(args);
+/// Bitmap of argument indices of literal `sed` script expressions that are
+/// never file operands in either GNU or BSD grammar, parse cleanly without
+/// writes or shell commands, and name no class file (TSK-1703). Keeping them
+/// out of [`word_violation`] prevents regex addresses like `/^import.*foo/d`
+/// from being misread as filesystem globs under `/`.
+fn sed_safe_script_mask(args: &[String], literal: &[bool], line: &Line<'_>) -> Vec<bool> {
+    let mut is_file_operand = vec![false; args.len()];
+    for idx in crate::hooks::git_guard::sed_file_operand_indices(args) {
+        if let Some(slot) = is_file_operand.get_mut(idx) {
+            *slot = true;
+        }
+    }
     let safe_script = |idx: usize, text: &str| {
         literal.get(idx).copied().unwrap_or(false)
-            && !file_operands.contains(&idx)
+            && !is_file_operand.get(idx).copied().unwrap_or(false)
             && line.names(text).is_none()
             && {
                 let reading = super::sed_script::read_script(text);
@@ -2867,7 +2873,7 @@ fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -
                     && !reading.complex
             }
     };
-    let mut skip = Vec::new();
+    let mut skip = vec![false; args.len()];
     let mut iter = args.iter().enumerate().peekable();
     let mut has_expr_or_file = false;
     let mut options = true;
@@ -2886,13 +2892,13 @@ fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -
             has_expr_or_file = true;
             if let Some((vidx, val)) = iter.next() {
                 if safe_script(vidx, val) {
-                    skip.push(vidx);
+                    skip[vidx] = true;
                 }
             }
         } else if let Some(val) = a.strip_prefix("--expression=") {
             has_expr_or_file = true;
             if safe_script(idx, val) {
-                skip.push(idx);
+                skip[idx] = true;
             }
         } else if a == "-f" || a == "--file" {
             has_expr_or_file = true;
@@ -2911,11 +2917,11 @@ fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -
                 if rest.is_empty() {
                     if let Some((vidx, val)) = iter.next() {
                         if is_e && safe_script(vidx, val) {
-                            skip.push(vidx);
+                            skip[vidx] = true;
                         }
                     }
                 } else if is_e && safe_script(idx, rest) {
-                    skip.push(idx);
+                    skip[idx] = true;
                 }
             }
         }
@@ -2923,7 +2929,7 @@ fn sed_safe_script_indices(args: &[String], literal: &[bool], line: &Line<'_>) -
     if !has_expr_or_file {
         if let Some((idx, val)) = first_operand {
             if safe_script(idx, val) {
-                skip.push(idx);
+                skip[idx] = true;
             }
         }
     }

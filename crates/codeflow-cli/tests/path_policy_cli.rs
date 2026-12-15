@@ -352,31 +352,39 @@ fn hostile_policy_cannot_lock_inputs_and_exemptions_do_not_disable_secret_scan()
     let f = Adopter::new(
         &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
     );
-    for (path, body) in [
+    let exempt_inputs: [(&str, &[u8]); 10] = [
         (
             ".codeflow/policy.json",
-            b"{\"git\":{\"blocked_names\":[\"*\"],\"protected_paths\":[{\"prefix\":\"/\",\"allow\":[]}]}}\n".as_slice(),
+            b"{\"git\":{\"blocked_names\":[\"*\"],\"protected_paths\":[{\"prefix\":\"/\",\"allow\":[]}]}}\n",
         ),
         (
             ".codeflow/project.toml",
-            b"schema_version = 1\ntier = \"standard\"\nscaffold_version = \"4.0.0\"\nstack = \"rust\"\nareas = []\npolicy_armed = true\ngit_hooks = \"wired\"\npermission_preset = \"standard\"\n".as_slice(),
+            b"schema_version = 1\ntier = \"standard\"\nscaffold_version = \"4.0.0\"\nstack = \"rust\"\nareas = []\npolicy_armed = true\ngit_hooks = \"wired\"\npermission_preset = \"standard\"\n",
         ),
-        (".codeflow/bootstrap.sh", b"public".as_slice()),
-        (".codeflow/bootstrap.ps1", b"public".as_slice()),
-        (".codeflow/ci-setup.sh", b"public".as_slice()),
-        (".codeflow/git-hooks/pre-commit", b"public".as_slice()),
-        (".github/workflows/codeflow-policy.yml", b"public".as_slice()),
-        (".github/workflows/codeflow-ci.yml", b"public".as_slice()),
-        (".gitignore", b"public".as_slice()),
-        ("deep/.gitignore", b"public".as_slice()),
-    ] {
+        (".codeflow/bootstrap.sh", b"public"),
+        (".codeflow/bootstrap.ps1", b"public"),
+        (".codeflow/ci-setup.sh", b"public"),
+        (".codeflow/git-hooks/pre-commit", b"public"),
+        (".github/workflows/codeflow-policy.yml", b"public"),
+        (".github/workflows/codeflow-ci.yml", b"public"),
+        (".gitignore", b"public"),
+        ("deep/.gitignore", b"public"),
+    ];
+    for (path, body) in exempt_inputs {
         f.stage(path, 0o100_644, body);
     }
     verdict(&f.hook(), false);
     verdict(&f.ci(f.commit(&[f.base])), false);
-    // Exact spelling is required for built-in exemptions (TSK-1534): case variants still block.
-    f.stage(".CODEFLOW/BOOTSTRAP.SH", 0o100_644, b"public");
-    verdict(&f.hook(), true);
+    // Exact spelling is required for built-in exemptions (TSK-1534): case
+    // variants across every exemption category block in both hook and CI.
+    for (path, body) in exempt_inputs {
+        let hostile = Adopter::new(
+            &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
+        );
+        hostile.stage(&path.to_uppercase(), 0o100_644, body);
+        verdict(&hostile.hook(), true);
+        verdict(&hostile.ci(hostile.commit(&[hostile.base])), true);
+    }
     let f = Adopter::new(
         &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
     );

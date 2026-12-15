@@ -1255,6 +1255,11 @@ fn links_and_unread_sources_refuse_through_both_hooks() {
     let label = "$CLAUDE_CONFIG_DIR/session-env";
     let l = slashed(&claude.join("session-env"));
     let p = slashed(&claude);
+    let fixture_root = f.home.parent().unwrap();
+    let other_dir = fixture_root.join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let other = slashed(&other_dir);
+    let temp_root = slashed(fixture_root);
     let mut wrong = Vec::new();
     for (command, messages) in [
         (
@@ -1266,8 +1271,15 @@ fn links_and_unread_sources_refuse_through_both_hooks() {
             vec![format!("`rm` removes `conf`, a link on the way to the saved shell state `{label}`; remove a named file that is not on that way")],
         ),
         (
-            "ln -sfn /tmp/x conf".to_string(),
+            format!("ln -sfn {other} conf"),
             vec![format!("`ln` replaces `conf`, a link on the way to the saved shell state `{label}`; name a file that is not on that way")],
+        ),
+        (
+            format!("ln -sfn {temp_root} conf"),
+            vec![
+                format!("`ln` links `{temp_root}`, which is or holds saved shell state: `{temp_root}`; link a named file that is not saved shell state, or a sub-folder that holds none"),
+                format!("`ln` replaces `conf`, a link on the way to the saved shell state `{label}`; name a file that is not on that way"),
+            ],
         ),
         (
             "mv -T a conf".to_string(),
