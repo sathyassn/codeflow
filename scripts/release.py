@@ -2089,6 +2089,13 @@ def write_release_notes(args: argparse.Namespace) -> None:
 
 
 DEFAULT_PUBLICATION_WORKFLOWS = [".github/workflows/codeflow-ci.yml"]
+MAIN_CI_WORKFLOW = ".github/workflows/codeflow-ci.yml"
+MAIN_CI_ALLOWED_EVENTS = frozenset({"push", "workflow_dispatch", "schedule"})
+DEFAULT_PUBLICATION_WORKFLOW_EVENTS = frozenset({"push"})
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def verify_checks(args: argparse.Namespace) -> None:
@@ -2123,54 +2130,119 @@ def verify_checks(args: argparse.Namespace) -> None:
             if not isinstance(page, dict) or not isinstance(page.get("workflow_runs"), list):
                 fail("publication workflow-run page is malformed")
             workflow_runs.extend(page["workflow_runs"])
-    # Each configured workflow's latest main-push run of the source must have
-    # succeeded; the required checks are read only from those runs' suites.
-    suites: set[int] = set()
+    # Each configured workflow must have at least one exact-SHA run on `main`.
+    # codeflow-ci.yml accepts push, workflow_dispatch, or schedule so full Linux
+    # and Windows gates satisfy publication while push skips them under the
+    # 2026-11-11 main relaxation; every other workflow (including
+    # codeflow-release.yml) accepts push only. The latest run of each present
+    # qualifying event must be completed and successful. Passing checks count
+    # only from those selected latest suites, while any newer non-passing check
+    # run across all qualifying main suites at this SHA overrides an earlier
+    # pass so stale successes can never mask a newer failure or incomplete run.
+    # Only `skipped` conclusions from a codeflow-ci.yml push-only suite are
+    # ignored when a check passed via workflow_dispatch or schedule; skipped-
+    # only checks and non-push skipped checks always fail closed.
+    selected_suites: dict[int, set[tuple[str, str]]] = {}
+    qualifying_suites: dict[int, set[tuple[str, str]]] = {}
     for workflow in workflows:
+        allowed_events = (
+            MAIN_CI_ALLOWED_EVENTS
+            if workflow == MAIN_CI_WORKFLOW
+            else DEFAULT_PUBLICATION_WORKFLOW_EVENTS
+        )
         candidates = [
             run
             for run in workflow_runs
             if isinstance(run, dict)
-            and run.get("event") == "push"
+            and run.get("event") in allowed_events
             and run.get("head_branch") == "main"
             and run.get("head_sha") == args.source
             and run.get("path") == workflow
-            and isinstance(run.get("id"), int)
-            and isinstance(run.get("run_number"), int)
-            and isinstance(run.get("run_attempt"), int)
-            and isinstance(run.get("check_suite_id"), int)
+            and _is_int(run.get("id"))
+            and _is_int(run.get("run_number"))
+            and _is_int(run.get("run_attempt"))
+            and _is_int(run.get("check_suite_id"))
         ]
         name = Path(workflow).stem
         if not candidates:
-            fail(f"selected source lacks its {name} main-push workflow run")
-        selected = max(
-            candidates,
-            key=lambda run: (run["run_number"], run["run_attempt"], run["id"]),
-        )
-        if selected.get("status") != "completed" or selected.get("conclusion") != "success":
-            fail(f"latest {name} main-push workflow run is not successful")
-        suites.add(selected["check_suite_id"])
-    latest: dict[str, dict[str, Any]] = {}
+            if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
+                fail(f"selected source lacks its {name} main-push workflow run")
+            fail(f"selected source lacks its {name} main workflow run")
+        by_event: dict[str, list[dict[str, Any]]] = {}
+        for run in candidates:
+            event = str(run["event"])
+            qualifying_suites.setdefault(run["check_suite_id"], set()).add((workflow, event))
+            by_event.setdefault(event, []).append(run)
+        for event, event_runs in by_event.items():
+            selected = max(
+                event_runs,
+                key=lambda run: (run["run_number"], run["run_attempt"], run["id"]),
+            )
+            if selected.get("status") != "completed" or selected.get("conclusion") != "success":
+                if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
+                    fail(f"latest {name} main-push workflow run is not successful")
+                fail(f"latest {name} main {event} workflow run is not successful")
+            selected_suites.setdefault(selected["check_suite_id"], set()).add((workflow, event))
+    latest: dict[str, tuple[dict[str, Any], int, bool]] = {}
+    latest_any: dict[str, dict[str, Any]] = {}
     for run in runs:
+        suite_id = (run.get("check_suite") or {}).get("id") if isinstance(run, dict) else None
         if (
             not isinstance(run, dict)
             or run.get("name") not in required
             or run.get("head_sha") != args.source
             or (run.get("app") or {}).get("slug") != "github-actions"
-            or (run.get("check_suite") or {}).get("id") not in suites
-            or not isinstance(run.get("id"), int)
+            or not _is_int(suite_id)
+            or suite_id not in qualifying_suites
+            or not _is_int(run.get("id"))
         ):
             continue
         name = str(run["name"])
-        if name not in latest or run["id"] > latest[name]["id"]:
-            latest[name] = run
-    blocked = [
-        name
-        for name in required
-        if name not in latest
-        or latest[name].get("status") != "completed"
-        or latest[name].get("conclusion") != "success"
-    ]
+        from_selected = suite_id in selected_suites
+        is_passing = (
+            from_selected
+            and run.get("status") == "completed"
+            and run.get("conclusion") == "success"
+        )
+        if name not in latest_any:
+            latest_any[name] = run
+        else:
+            prev_any = latest_any[name]
+            if run["id"] > prev_any["id"] or (run["id"] == prev_any["id"] and not is_passing):
+                latest_any[name] = run
+        sources = qualifying_suites[suite_id]
+        if (
+            run.get("status") == "completed"
+            and run.get("conclusion") == "skipped"
+            and (MAIN_CI_WORKFLOW, "push") in sources
+            and all(event == "push" for _, event in sources)
+        ):
+            continue
+        if name not in latest:
+            latest[name] = (run, suite_id, from_selected)
+        else:
+            prev_run, _, _ = latest[name]
+            if run["id"] > prev_run["id"] or (run["id"] == prev_run["id"] and not is_passing):
+                latest[name] = (run, suite_id, from_selected)
+    blocked: list[str] = []
+    for name in required:
+        if name not in latest:
+            blocked.append(name)
+            continue
+        win_run, win_suite_id, from_selected = latest[name]
+        if (
+            not from_selected
+            or win_run.get("status") != "completed"
+            or win_run.get("conclusion") != "success"
+        ):
+            blocked.append(name)
+            continue
+        # If the winning pass came solely from a push suite, a newer skipped
+        # run in that push suite still invalidates it.
+        if all(event == "push" for _, event in qualifying_suites[win_suite_id]):
+            any_run = latest_any[name]
+            if any_run.get("status") != "completed" or any_run.get("conclusion") != "success":
+                blocked.append(name)
     if blocked:
         fail(f"selected source lacks latest trusted successful checks: {', '.join(blocked)}")
     print(json.dumps({"status": "verified", "checks": required}, sort_keys=True))

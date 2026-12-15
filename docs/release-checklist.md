@@ -129,7 +129,7 @@ Details: [distribution and platform details](#distribution-and-platform-details)
 
 | Box | Detail |
 |---|---|
-| 3.2 | The latest exact-source main-push results come from `codeflow-ci` and `codeflow-release` |
+| 3.2 | The latest exact-source `main` results come from `codeflow-ci` (`push`, `workflow_dispatch`, or `schedule`) and `codeflow-release` (`push` only) |
 | 3.2 | The release-state check runs in `codeflow-release` |
 | 3.3 | Publishing cannot skip either job |
 | 3.3 | A dry run creates no draft and performs no hosting |
