@@ -1,0 +1,11 @@
+id = "TSK-1708"
+uid = "b60bf5a8-8e6d-484b-9133-613d2fa25650"
+kind = "TSK"
+title = "Fix 28 Windows-only test failures from main CI run 49648684827"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-15T21:48:31Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
