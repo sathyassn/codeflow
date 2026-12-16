@@ -2977,21 +2977,33 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
     // the 3.0.0 raw matching, including each form the design reviews found.
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "feat/x");
+    // Each command is allowed when prose certification applies. The boolean
+    // records whether the raw 3.0.0 floor still blocks it without prose
+    // certification (WQ-1264 tightened word boundaries so plain prefixed words
+    // such as `such`, `summary`, `supersedes`, and `doasync` no longer trigger
+    // the raw floor, while whole launcher tokens such as `; su` and `; sudo`
+    // still require certification).
     let allowed = [
-        "printf '%s\\n' 'first; such as this' > note.md",
-        "grep -n '; su' file.txt",
-        "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
-        "echo \"(...; supersedes A3's ...)\"",
-        "echo 'a; doasync b' && grep -c 'su' f",
-        "cat <<'EOF'\n$(sudo id)\n`su -`\ntrue; sudo id\nEOF\n",
+        ("printf '%s\\n' 'first; such as this' > note.md", false),
+        ("grep -n '; su' file.txt", true),
+        (
+            "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
+            false,
+        ),
+        ("echo \"(...; supersedes A3's ...)\"", false),
+        ("echo 'a; doasync b' && grep -c 'su' f", false),
+        (
+            "cat <<'EOF'\n$(sudo id)\n`su -`\ntrue; sudo id\nEOF\n",
+            true,
+        ),
     ];
     for tool in ["Bash", "run_terminal_command"] {
         // `run_terminal_command` runs in the user's own shell, so it is
         // certified only on a Unix host; on Windows the 3.0.0 floor applies.
         let certified = tool == "Bash" || cfg!(unix);
-        for command in allowed {
+        for (command, raw_floor_blocks) in allowed {
             let out = exec_guard_tool(dir.path(), tool, command);
-            if certified {
+            if certified || !raw_floor_blocks {
                 assert_eq!(
                     out.status.code(),
                     Some(0),
@@ -3012,8 +3024,23 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
         }
     }
     // PowerShell reads `1,2` and `@name` differently, so nothing is certified.
-    let out = exec_guard_tool(dir.path(), "PowerShell", allowed[1]);
-    assert_eq!(out.status.code(), Some(2), "PowerShell is never certified");
+    for (command, raw_floor_blocks) in allowed {
+        let out = exec_guard_tool(dir.path(), "PowerShell", command);
+        if raw_floor_blocks {
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "PowerShell is never certified: {command}"
+            );
+        } else {
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "PowerShell should allow plain word-boundary prose: {command}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
 }
 
 #[test]

@@ -1201,13 +1201,18 @@ fn removed_variables(
         .filter(|name| !launched.keeps(name) && !env.contains_key(name))
         .collect();
     for name in removed {
-        if configuration_variable(&name) {
+        let canonical = if cfg!(windows) {
+            std::borrow::Cow::Owned(name.to_ascii_uppercase())
+        } else {
+            std::borrow::Cow::Borrowed(name.as_str())
+        };
+        if configuration_variable(&canonical) {
             env.insert(name, crate::security::git_config::UNSET.to_string());
-        } else if name == "PATH" && cfg!(unix) {
+        } else if canonical == "PATH" && cfg!(unix) {
             env.insert(name, DEFAULT_PATH.to_string());
-        } else if GIT_LOCATION_VARS.contains(&name.as_str())
-            || program_environment(&name)
-            || name == "GIT_CEILING_DIRECTORIES"
+        } else if GIT_LOCATION_VARS.contains(&canonical.as_ref())
+            || program_environment(&canonical)
+            || canonical == "GIT_CEILING_DIRECTORIES"
         {
             return Err(format!(
                 "a launcher removes `{name}`, which the guard reads from its own environment"

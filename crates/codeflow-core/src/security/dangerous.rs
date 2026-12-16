@@ -428,16 +428,12 @@ fn resolve_operand(raw: &str, op: &str, reads_as_temp: bool) -> Option<String> {
     Some(resolved)
 }
 
-/// Classify an `rm` operand as a protected target (root, root glob, a system
-/// directory, or the home directory) — regardless of how the path is spelled.
-/// De-quotes then normalizes so `rm -rf //`, `/./`, `//etc`, `/usr/..`, `"/"`,
-/// and `"$HOME"/` are all caught, not only the literal `/` / `/etc` forms.
-///
-/// Scope: this guards against *accidental* destructive commands (defense in
-/// depth). It recognizes ordinary command paths and direct `sh -c`/`eval`
-/// quoting without stripping quotes from an entire line, which would
-/// false-positive on ordinary `echo` and commit-message strings.
-pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
+/// Lexical classification of an `rm` operand (home root, `/`-rooted temp root,
+/// or protected root/system/collection directory) without filesystem
+/// resolution or Windows's `/`-rooted fail-closed refusal. Used where the
+/// caller classifies every remaining `/`-rooted path as unproven itself
+/// (`deletion::judge_path` with `rooted_unplaced`).
+pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
     let op = unquote_unescape(raw);
     let op = op.as_str();
     if is_home_root_operand(op) {
@@ -455,12 +451,34 @@ pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
             return Some(target);
         }
     }
+    None
+}
+
+/// Classify an `rm` operand as a protected target (root, root glob, a system
+/// directory, or the home directory) — regardless of how the path is spelled.
+/// De-quotes then normalizes so `rm -rf //`, `/./`, `//etc`, `/usr/..`, `"/"`,
+/// and `"$HOME"/` are all caught, not only the literal `/` / `/etc` forms.
+///
+/// Scope: this guards against *accidental* destructive commands (defense in
+/// depth). It recognizes ordinary command paths and direct `sh -c`/`eval`
+/// quoting without stripping quotes from an entire line, which would
+/// false-positive on ordinary `echo` and commit-message strings.
+pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
+    if let Some(target) = lexical_dangerous_rm_target(raw) {
+        return Some(target);
+    }
+    let op = unquote_unescape(raw);
+    let op = op.as_str();
+    if !op.starts_with('/') {
+        return None;
+    }
     #[cfg(windows)]
     {
         Some(UNRESOLVED_ABSOLUTE_PATH)
     }
     #[cfg(not(windows))]
     {
+        let norm = normalize_path(op);
         let Some(resolved) = resolve_operand(raw, op, temp_root_depth(&norm).is_some()) else {
             return Some(UNRESOLVED_ABSOLUTE_PATH);
         };
@@ -1934,6 +1952,20 @@ mod tests {
 
         // - Direction where only the lexical reading is protected still refuses.
         assert!(dangerous_rm_target("/etc/nonexistent-safe").is_some());
+    }
+
+    #[test]
+    fn lexical_dangerous_rm_target_separates_protected_from_unplaced_rooted_paths() {
+        assert_eq!(lexical_dangerous_rm_target("/"), Some("/"));
+        assert_eq!(
+            lexical_dangerous_rm_target("/etc"),
+            Some("system directory")
+        );
+        assert_eq!(lexical_dangerous_rm_target("~/*"), Some("home directory"));
+        assert_eq!(lexical_dangerous_rm_target("/tmp"), Some("temp root"));
+        assert_eq!(lexical_dangerous_rm_target("/scratch/Windows"), None);
+        assert_eq!(lexical_dangerous_rm_target("/c/Users/me/app/target"), None);
+        assert_eq!(lexical_dangerous_rm_target("C:/Users/me/app/target"), None);
     }
 
     #[cfg(windows)]

@@ -1787,11 +1787,11 @@ fn capture_and_verify_recovery_bundle(
     Ok((
         RecoveryBundle {
             worktree: work.path.clone(),
-            dir: bundle_dir,
-            manifest_path,
+            dir: crate::portable_path::without_verbatim(bundle_dir),
+            manifest_path: crate::portable_path::without_verbatim(manifest_path),
             manifest_sha256: reread_manifest_sha,
-            staged_patch: staged_path_out,
-            unstaged_patch: unstaged_path_out,
+            staged_patch: staged_path_out.map(crate::portable_path::without_verbatim),
+            unstaged_patch: unstaged_path_out.map(crate::portable_path::without_verbatim),
             untracked_files: payload.untracked_names,
             artifacts,
         },
@@ -2097,11 +2097,11 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
     let staged_patch_path = manifest
         .staged_patch
         .as_ref()
-        .map(|patch| bundle_tree.path().join(&patch.file));
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
     let unstaged_patch_path = manifest
         .unstaged_patch
         .as_ref()
-        .map(|patch| bundle_tree.path().join(&patch.file));
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
 
     // Pre-check patch applicability before mutating the worktree.
     if let Some(ref staged_path) = staged_patch_path {
@@ -2350,9 +2350,10 @@ fn exact_unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
 }
 
 fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let dir = crate::portable_path::without_verbatim(dir.to_path_buf());
     let out = history::command()
         .arg("-C")
-        .arg(dir)
+        .arg(&dir)
         .args(args)
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
@@ -2366,9 +2367,10 @@ fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
+    let dir = crate::portable_path::without_verbatim(dir.to_path_buf());
     let out = history::command()
         .arg("-C")
-        .arg(dir)
+        .arg(&dir)
         .args(args)
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
@@ -2424,6 +2426,7 @@ mod tests {
         run_git(root, &["init", "-q", "-b", "main"]);
         run_git(root, &["config", "user.name", "t"]);
         run_git(root, &["config", "user.email", "t@example.test"]);
+        run_git(root, &["config", "core.autocrlf", "false"]);
         write_file(
             root,
             "project-management/tasks/TSK-001.md",
@@ -2503,10 +2506,15 @@ mod tests {
         );
         // Different staged vs unstaged versions on src/lib.rs, plus untracked
         // file with spaces/quotes, binary executable, and symlink.
+        // Windows forbids `"` in NTFS filenames, so use single quotes there.
+        #[cfg(unix)]
+        let quoted_rel = "notes/my \"quoted\" draft.txt";
+        #[cfg(not(unix))]
+        let quoted_rel = "notes/my 'quoted' draft.txt";
         write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
         run_git(&wt, &["add", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 99 }\n");
-        write_file(&wt, "notes/my \"quoted\" draft.txt", "unsaved draft\n");
+        write_file(&wt, quoted_rel, "unsaved draft\n");
         let bin_path = wt.join("bin/raw.bin");
         std::fs::create_dir_all(bin_path.parent().unwrap()).unwrap();
         let bin_bytes: Vec<u8> = vec![0x00, 0x80, 0xff, 0xfe, 0x42];
@@ -2539,7 +2547,7 @@ mod tests {
             "pub fn v() -> u32 { 99 }\n"
         );
         assert_eq!(
-            std::fs::read_to_string(wt.join("notes/my \"quoted\" draft.txt")).unwrap(),
+            std::fs::read_to_string(wt.join(quoted_rel)).unwrap(),
             "unsaved draft\n"
         );
         assert_eq!(std::fs::read(wt.join("bin/raw.bin")).unwrap(), bin_bytes);

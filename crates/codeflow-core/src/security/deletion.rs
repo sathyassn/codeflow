@@ -137,7 +137,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::dangerous::{
-    dangerous_rm_target, normalize_path, program_name, protected_names, recursive_rm_operands,
+    dangerous_rm_target, lexical_dangerous_rm_target, normalize_path, program_name,
+    protected_names, recursive_rm_operands,
 };
 
 /// A protected deletion found in a command.
@@ -5567,10 +5568,10 @@ impl Reader<'_> {
             if self.rooted_unplaced && path.starts_with('/') {
                 // Its spelling, or a name its glob may match, can still
                 // be protected; where it lands cannot be proven.
-                let named = dangerous_rm_target(&path).or_else(|| {
+                let named = lexical_dangerous_rm_target(&path).or_else(|| {
                     self.glob_paths(&path)?
                         .iter()
-                        .find_map(|p| dangerous_rm_target(p))
+                        .find_map(|p| lexical_dangerous_rm_target(p))
                 });
                 if let Some(target) = named {
                     return Judged::Protected(target);
@@ -5694,12 +5695,15 @@ impl Reader<'_> {
             };
         };
         // A base that is not valid UTF-8 cannot be read as text: unproven.
-        let absolute = absolute.to_str()?.to_string();
+        let absolute = crate::portable_path::without_verbatim(absolute);
+        let _ = absolute.to_str()?;
+        let absolute = crate::portable_path::slashed(&absolute);
         // `*/` names directories through links, so only a bare final `*`
         // is kept.
         let keep_last = !absolute.ends_with('/');
-        let parts: Vec<&str> = absolute.split('/').filter(|p| !p.is_empty()).collect();
-        let mut dirs = vec![String::new()];
+        let (root, tail) = split_glob_root(&absolute, cfg!(windows))?;
+        let parts: Vec<&str> = tail.split('/').filter(|p| !p.is_empty()).collect();
+        let mut dirs = vec![root.unwrap_or("").to_string()];
         let mut deeper = Vec::new();
         for (i, part) in parts.iter().enumerate() {
             let globbed = part.contains(['*', '?', '[']);
@@ -5714,8 +5718,8 @@ impl Reader<'_> {
                     return None;
                 }
                 for dir in &dirs {
-                    let listed = if dir.is_empty() { "/" } else { dir.as_str() };
-                    let real = real_prefix(Path::new(listed))?;
+                    let listed = listed_glob_dir(dir);
+                    let real = real_prefix(Path::new(&listed))?;
                     let real = real.trim_end_matches('/');
                     if real.is_empty() || dangerous_rm_target(&format!("{real}/deeper")).is_some() {
                         deeper.push(format!("{}/*", if real.is_empty() { "" } else { real }));
@@ -5728,15 +5732,15 @@ impl Reader<'_> {
                     next.push(format!("{dir}/{part}"));
                     continue;
                 }
-                let listed = if dir.is_empty() { "/" } else { dir.as_str() };
-                let mut names: BTreeSet<String> = protected_names(listed)
+                let listed = listed_glob_dir(dir);
+                let mut names: BTreeSet<String> = protected_names(&listed)
                     .into_iter()
                     .map(str::to_string)
                     .collect();
                 // A link matched by the last component is removed itself,
                 // not followed.
                 let last = i + 1 == parts.len() && keep_last;
-                match std::fs::read_dir(listed) {
+                match std::fs::read_dir(&listed) {
                     Ok(entries) => {
                         read_glob_entries(entries, |entry| {
                             if last && entry.file_type().ok()?.is_symlink() {
@@ -5770,9 +5774,9 @@ impl Reader<'_> {
                         })?;
                     }
                     Err(_)
-                        if crate::absence::proven_absent(Path::new(listed))
+                        if crate::absence::proven_absent(Path::new(&listed))
                             .is_ok_and(|absent| absent)
-                            || std::fs::metadata(listed)
+                            || std::fs::metadata(&listed)
                                 .is_ok_and(|metadata| !metadata.is_dir()) => {}
                     Err(_) => return None,
                 }
@@ -8799,6 +8803,94 @@ fn real_prefix(path: &Path) -> Option<String> {
     real_prefix_checked(path).ok().flatten()
 }
 
+/// Split a Windows root prefix (`C:/...` -> `Some((Some("C:"), "..."))` or,
+/// when `unc_roots` is true, `//server/share/...` -> `Some((Some("//server/share"), "..."))`)
+/// from a slashed path so glob expansion preserves the root without prepending `/`.
+///
+/// Drive-relative Windows paths (`C:foo`, bare `C:`) return `None` so glob
+/// expansion fails closed as unproven rather than rewriting them to `C:/...`.
+fn split_glob_root(path: &str, unc_roots: bool) -> Option<(Option<&str>, &str)> {
+    match path.as_bytes() {
+        [letter, b':', b'/', ..] if letter.is_ascii_alphabetic() => {
+            return Some((Some(&path[..2]), &path[3..]));
+        }
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => {
+            return None;
+        }
+        _ => {}
+    }
+    if unc_roots {
+        if let Some(rest) = path.strip_prefix("//") {
+            if let Some((server, after_server)) = rest.split_once('/') {
+                if !server.is_empty() && !server.contains(['*', '?', '[']) {
+                    if let Some((share, tail)) = after_server.split_once('/') {
+                        if !share.is_empty() && !share.contains(['*', '?', '[']) {
+                            let root_len = 2 + server.len() + 1 + share.len();
+                            return Some((Some(&path[..root_len]), tail));
+                        }
+                    } else if !after_server.is_empty() && !after_server.contains(['*', '?', '[']) {
+                        return Some((Some(path), ""));
+                    }
+                }
+            }
+        }
+    }
+    Some((None, path))
+}
+
+/// Directory path passed to `read_dir` / `real_prefix` during glob expansion:
+/// empty becomes `/`, a bare Windows drive `C:` becomes `C:/`, and a bare UNC
+/// share root `//server/share` becomes `//server/share/`.
+fn listed_glob_dir(dir: &str) -> String {
+    if dir.is_empty() {
+        "/".to_string()
+    } else if (dir.len() == 2 && dir.as_bytes()[0].is_ascii_alphabetic() && dir.ends_with(':'))
+        || dir
+            .strip_prefix("//")
+            .is_some_and(|rest| rest.matches('/').count() == 1 && !rest.ends_with('/'))
+    {
+        format!("{dir}/")
+    } else {
+        dir.to_string()
+    }
+}
+
+/// Reconstruct an existing-prefix probe path from its parsed root components.
+///
+/// A Windows prefix (`Component::Prefix`) without `Component::RootDir` names a
+/// drive-relative path (`C:foo`, `C:`) whose target depends on the hidden
+/// per-drive working directory; fail closed as unplaced (`Err(())`) rather than
+/// silently rewriting it to `C:/foo`.
+fn rooted_prefix_path(
+    prefix_root: Option<&str>,
+    has_root_dir: bool,
+    parts: &[String],
+) -> Result<String, ()> {
+    match prefix_root {
+        Some(root) if has_root_dir => Ok(format!("{root}/{}", parts.join("/"))),
+        Some(_) => Err(()),
+        None => Ok(format!("/{}", parts.join("/"))),
+    }
+}
+
+/// Normalize a canonical prefix joined with remaining tail segments while
+/// preserving a Windows UNC `//server/share` root.
+fn normalize_prefix_joined(joined: &str, unc_roots: bool) -> String {
+    if unc_roots {
+        if let Some((Some(root), tail)) = split_glob_root(joined, true) {
+            if root.starts_with("//") {
+                let norm_tail = normalize_path(&format!("/{tail}"));
+                return if norm_tail == "/" {
+                    root.to_string()
+                } else {
+                    format!("{root}{norm_tail}")
+                };
+            }
+        }
+    }
+    normalize_path(joined)
+}
+
 /// Read every obtained directory entry; an error cannot become an empty match.
 fn read_glob_entries<T>(
     entries: impl IntoIterator<Item = std::io::Result<T>>,
@@ -8813,35 +8905,50 @@ fn read_glob_entries<T>(
 fn real_prefix_checked(path: &Path) -> Result<Option<String>, ()> {
     // OS text rule (issue 79): a component that is not valid UTF-8 cannot be
     // placed as text, so the path is unplaced (unproven), never a lossy lookalike.
+    let path = crate::portable_path::without_verbatim(path.to_path_buf());
+    let mut prefix_root: Option<String> = None;
+    let mut has_root_dir = false;
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
         match component {
+            std::path::Component::Prefix(p) => {
+                prefix_root = Some(p.as_os_str().to_str().ok_or(())?.replace('\\', "/"));
+            }
+            std::path::Component::RootDir => has_root_dir = true,
             std::path::Component::Normal(p) => parts.push(p.to_str().ok_or(())?.to_string()),
             std::path::Component::ParentDir => parts.push("..".to_string()),
-            _ => {}
+            std::path::Component::CurDir => {}
         }
+    }
+    if prefix_root.is_some() && !has_root_dir {
+        return Err(());
     }
     let globbed = parts
         .iter()
         .position(|p| p.contains(['*', '?', '[']))
         .unwrap_or(parts.len());
     for existing in (0..=globbed).rev() {
-        let prefix = format!("/{}", parts[..existing].join("/"));
+        let prefix = rooted_prefix_path(prefix_root.as_deref(), has_root_dir, &parts[..existing])?;
         if crate::absence::symlink_metadata_optional(Path::new(&prefix))
             .map_err(|_| ())?
             .is_none()
         {
             continue;
         }
-        let real = std::fs::canonicalize(&prefix).map_err(|_| ())?;
-        let mut joined = real.to_str().ok_or(())?.to_string();
+        let real = crate::portable_path::canonicalize(Path::new(&prefix)).map_err(|_| ())?;
+        let real = real.to_str().ok_or(())?;
+        let mut joined = if cfg!(windows) {
+            real.replace('\\', "/")
+        } else {
+            real.to_string()
+        };
         for part in &parts[existing..] {
             if !joined.ends_with('/') {
                 joined.push('/');
             }
             joined.push_str(part);
         }
-        let joined = normalize_path(&joined);
+        let joined = normalize_prefix_joined(&joined, cfg!(windows));
         let served = match joined.strip_prefix("/System/Volumes/Data") {
             Some("") => "/".to_string(),
             Some(rest) if rest.starts_with('/') => rest.to_string(),
@@ -10864,6 +10971,96 @@ mod tests {
             verdict(benign_dag).is_none(),
             "benign function DAG should be allowed without blowup"
         );
+    }
+
+    #[test]
+    fn windows_drive_and_unc_root_helpers_preserve_roots_and_fail_closed_on_drive_relative() {
+        // Drive-absolute paths preserve drive prefix without leading `/`.
+        assert_eq!(
+            super::split_glob_root("C:/a/codeflow/build/*", true),
+            Some((Some("C:"), "a/codeflow/build/*"))
+        );
+        assert_eq!(super::split_glob_root("D:/", true), Some((Some("D:"), "")));
+        // Drive-relative paths (`C:foo`, `C:`) fail closed (`None`) instead of
+        // collapsing to `C:/foo`.
+        assert_eq!(super::split_glob_root("C:foo/*", true), None);
+        assert_eq!(super::split_glob_root("C:foo", true), None);
+        assert_eq!(super::split_glob_root("D:", true), None);
+        // UNC `//server/share` roots stay intact on Windows and reconstruct cleanly.
+        assert_eq!(
+            super::split_glob_root("//server/share/dir/*", true),
+            Some((Some("//server/share"), "dir/*"))
+        );
+        assert_eq!(
+            super::split_glob_root("//server/share", true),
+            Some((Some("//server/share"), ""))
+        );
+        // Glob metacharacters in server or share do not form a UNC root, and
+        // Unix keeps `//etc/*` as a POSIX double-slash path.
+        assert_eq!(
+            super::split_glob_root("//e*/hosts", true),
+            Some((None, "//e*/hosts"))
+        );
+        assert_eq!(
+            super::split_glob_root("//etc/hosts", false),
+            Some((None, "//etc/hosts"))
+        );
+        assert_eq!(
+            super::split_glob_root("/etc/hosts", true),
+            Some((None, "/etc/hosts"))
+        );
+        // Directory listing roots append `/` for bare drives and bare UNC shares.
+        assert_eq!(super::listed_glob_dir(""), "/");
+        assert_eq!(super::listed_glob_dir("C:"), "C:/");
+        assert_eq!(super::listed_glob_dir("C:/a/build"), "C:/a/build");
+        assert_eq!(super::listed_glob_dir("//server/share"), "//server/share/");
+        assert_eq!(
+            super::listed_glob_dir("//server/share/dir"),
+            "//server/share/dir"
+        );
+        // `rooted_prefix_path` distinguishes drive-relative `C:foo` (`has_root_dir = false`)
+        // from drive-absolute `C:/foo` (`has_root_dir = true`).
+        let foo = vec!["foo".to_string()];
+        assert_eq!(super::rooted_prefix_path(Some("C:"), false, &foo), Err(()));
+        assert_eq!(
+            super::rooted_prefix_path(Some("C:"), true, &foo),
+            Ok("C:/foo".to_string())
+        );
+        assert_eq!(
+            super::rooted_prefix_path(Some("C:"), true, &[]),
+            Ok("C:/".to_string())
+        );
+        assert_eq!(
+            super::rooted_prefix_path(Some("//server/share"), true, &foo),
+            Ok("//server/share/foo".to_string())
+        );
+        assert_eq!(
+            super::rooted_prefix_path(None, true, &foo),
+            Ok("/foo".to_string())
+        );
+        // UNC path normalization keeps the `//server/share` root intact.
+        assert_eq!(
+            super::normalize_prefix_joined("//server/share/dir/sub/../*", true),
+            "//server/share/dir/*"
+        );
+        assert_eq!(
+            super::normalize_prefix_joined("//server/share/dir/../../..", true),
+            "//server/share"
+        );
+        // On Windows, `real_prefix_checked` itself rejects drive-relative `C:foo`
+        // while accepting drive-absolute `C:/...`.
+        #[cfg(windows)]
+        {
+            assert!(
+                super::real_prefix_checked(Path::new("C:foo")).is_err(),
+                "drive-relative C:foo must fail closed as unplaced"
+            );
+            let cur = std::env::current_dir().unwrap();
+            assert!(
+                super::real_prefix_checked(&cur.join("nonexistent-r1-check")).is_ok(),
+                "drive-absolute path must remain resolvable"
+            );
+        }
     }
 }
 
