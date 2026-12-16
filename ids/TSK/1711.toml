@@ -1,0 +1,11 @@
+id = "TSK-1711"
+uid = "cf271835-c44a-4657-b3ce-d983cdef4641"
+kind = "TSK"
+title = "Unified Pre-PR/MR single review spec (cf-review / cf-reviewer)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-16T18:41:27Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
