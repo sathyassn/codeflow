@@ -1,0 +1,11 @@
+id = "TSK-1712"
+uid = "26156472-d3f7-4819-af66-c58a9f85193e"
+kind = "TSK"
+title = "Bump vite 8.3.7 and fix Windows clippy in work_cli/release.rs"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-16T19:32:47Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
