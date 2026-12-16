@@ -5,7 +5,10 @@
 //! liveness probe as `unknown` without treating `unknown` as established
 //! readiness.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Command;
 
 const SKILL_MIRRORS: &[&str] = &[
@@ -16,8 +19,10 @@ const SKILL_MIRRORS: &[&str] = &[
     ".codeflow/.baseline/.agents/skills/cf-model-orchestrator/SKILL.md",
 ];
 
+#[cfg(unix)]
 const CATALOG_SRC: &str =
     "assets/base/agents/skills/cf-model-orchestrator/resources/current-ensemble.json";
+#[cfg(unix)]
 const CATALOG_DEST: &str = ".agents/skills/cf-model-orchestrator/resources/current-ensemble.json";
 
 #[cfg(unix)]
@@ -81,12 +86,14 @@ fn seat_start_gaps(preflight_body: &str) -> Vec<&'static str> {
         .collect()
 }
 
+#[cfg(unix)]
 fn write_file(root: &Path, rel: &str, content: &str) {
     let path = root.join(rel);
     std::fs::create_dir_all(path.parent().expect("parent dir")).expect("create dirs");
     std::fs::write(path, content).expect("write fixture file");
 }
 
+#[cfg(unix)]
 fn configured_git_project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     write_file(dir.path(), CATALOG_DEST, &read_repo_file(CATALOG_SRC));

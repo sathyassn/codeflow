@@ -435,9 +435,39 @@ fn git_directory(path: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Whether `path` lexically names a filesystem root (`/`, `/etc/..`, `C:\`,
+/// `\\server\share\`), which can never be proven free of Git directories by a
+/// bounded live-filesystem walk and must fail closed immediately without
+/// scanning ephemeral OS trees such as `/proc` or entire Windows volumes.
+fn is_filesystem_root(path: &Path) -> bool {
+    let mut has_root = false;
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            std::path::Component::Prefix(_) | std::path::Component::CurDir => {}
+            std::path::Component::RootDir => has_root = true,
+            std::path::Component::ParentDir => {
+                if has_root {
+                    depth = depth.saturating_sub(1);
+                } else {
+                    return false;
+                }
+            }
+            std::path::Component::Normal(_) => depth += 1,
+        }
+    }
+    has_root && depth == 0
+}
+
 /// Removal of a container also removes a separate Git directory inside it.
 /// Checkout `.git` boundaries are handled by checkout discovery instead.
 pub(super) fn contains_git_directory(target: &Path) -> Result<bool, String> {
+    if is_filesystem_root(target) {
+        return Err(
+            "cannot inspect contained Git directories from filesystem root; narrow the cleanup target"
+                .into(),
+        );
+    }
     if crate::absence::cannot_exist(target).map_err(|e| e.to_string())? {
         return Ok(false);
     }
@@ -454,7 +484,7 @@ pub(super) fn contains_git_directory(target: &Path) -> Result<bool, String> {
             return Ok(true);
         }
         // Registered checkout removals have their own lifecycle refusal.
-        if same_checkout_root(&dir) {
+        if same_checkout_root(&dir)? {
             continue;
         }
         read += 1;
@@ -472,11 +502,14 @@ pub(super) fn contains_git_directory(target: &Path) -> Result<bool, String> {
     Ok(false)
 }
 
-fn same_checkout_root(dir: &Path) -> bool {
-    Repository::open(dir)
+fn same_checkout_root(dir: &Path) -> Result<bool, String> {
+    if crate::absence::cannot_exist(&dir.join(".git")).map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    Ok(Repository::open(dir)
         .ok()
         .and_then(|repo| repo.workdir().map(Path::to_path_buf))
-        .is_some_and(|root| root == dir)
+        .is_some_and(|root| root == dir))
 }
 
 // libgit2 guesses the parent of a separate git directory when Git has not
@@ -3709,5 +3742,37 @@ mod owner_opens {
                 "session is main: {session_is_main}"
             );
         }
+    }
+
+    #[test]
+    fn contains_git_directory_fails_closed_immediately_on_filesystem_root() {
+        assert!(super::is_filesystem_root(Path::new("/")));
+        assert!(super::is_filesystem_root(Path::new("///")));
+        assert!(super::is_filesystem_root(Path::new("/.")));
+        assert!(super::is_filesystem_root(Path::new("/etc/..")));
+        assert!(!super::is_filesystem_root(Path::new("/etc")));
+        assert!(!super::is_filesystem_root(Path::new("relative/dir")));
+        assert!(!super::is_filesystem_root(Path::new(".")));
+        assert!(!super::is_filesystem_root(Path::new("..")));
+
+        #[cfg(windows)]
+        {
+            assert!(super::is_filesystem_root(Path::new(r"\")));
+            assert!(super::is_filesystem_root(Path::new(r"C:\")));
+            assert!(super::is_filesystem_root(Path::new("C:/")));
+            assert!(super::is_filesystem_root(Path::new(r"C:\foo\..")));
+            assert!(super::is_filesystem_root(Path::new(r"\\server\share\")));
+            assert!(!super::is_filesystem_root(Path::new("C:foo")));
+            assert!(!super::is_filesystem_root(Path::new(r"C:\foo")));
+        }
+
+        let err = super::contains_git_directory(Path::new("/"))
+            .expect_err("filesystem root must fail closed without walking live host trees");
+        assert!(
+            err.contains("filesystem root") && err.contains("narrow the cleanup target"),
+            "unexpected root refusal message: {err}"
+        );
+        // Repeated calls are deterministic (never racing live host OS paths such as /proc).
+        assert_eq!(super::contains_git_directory(Path::new("/")), Err(err));
     }
 }
