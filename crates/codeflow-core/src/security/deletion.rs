@@ -11052,7 +11052,7 @@ mod tests {
         #[cfg(windows)]
         {
             assert!(
-                super::real_prefix_checked(Path::new("C:foo")).is_err(),
+                super::real_prefix_checked(std::path::Path::new("C:foo")).is_err(),
                 "drive-relative C:foo must fail closed as unplaced"
             );
             let cur = std::env::current_dir().unwrap();

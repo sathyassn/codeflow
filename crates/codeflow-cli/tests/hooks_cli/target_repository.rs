@@ -2871,6 +2871,7 @@ fn saved_shell_state_writes_refuse_from_the_hook_environment() {
 }
 
 /// Claude Code's native tools that write a file.
+#[cfg(unix)]
 const NATIVE_EDIT_TOOLS: [&str; 4] = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
 
 // TSK-1461 AC-2: Claude Code's native `Edit`, `MultiEdit`, `Write` and
