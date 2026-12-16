@@ -276,17 +276,26 @@ fn saved_state_findings_follow_every_other_finding_unchanged() {
         Outcome::Relaxed,
         Outcome::Strict("unsandboxed retry".into()),
     ];
-    let chunks: Vec<&[(String, PathBuf)]> = rows.chunks(rows.len().div_ceil(4)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4)
+        .clamp(4, 8);
     let problems: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let rows = &rows;
+                let next = &next;
                 let outcomes = &outcomes;
                 let places = places.clone();
                 scope.spawn(move || {
                     fixed(places, || {
                         let mut problems = Vec::new();
-                        for (command, cwd) in chunk {
+                        loop {
+                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some((command, cwd)) = rows.get(idx) else {
+                                break;
+                            };
                             for outcome in outcomes {
                                 let judge = || exec_judge_with(command, cwd, outcome);
                                 let off = shown_findings(&without(judge));

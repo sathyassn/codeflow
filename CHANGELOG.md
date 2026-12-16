@@ -1961,6 +1961,20 @@ erratum below, never an edit of the section.
   without weakening any guard floor (TSK-1708).
 
 <!-- codeflow:release-impact patch -->
+- **Resolve final Linux and Windows CI blockers for v4.0.0.**
+  Gated Unix-only test helpers and imports in `orchestrator_seat_start.rs`
+  under `#[cfg(unix)]` so Windows clippy compiles cleanly; consulted the
+  composed deletion reader before falling back to `UNRESOLVED_ABSOLUTE_PATH`
+  so brace-expanded and multi-operand `/`-rooted `rm` commands such as
+  `rm -rf /{etc,tmp/x}` report their concrete protected target on Windows
+  while keeping every non-protected `/`-rooted operand refused fail-closed;
+  failed closed immediately on filesystem roots in `repo::contains_git_directory`
+  without walking live host trees (eliminating the Linux `/proc` race and
+  Windows volume-walk timeout), checked `.git` absence before `Repository::open`
+  in `same_checkout_root`, and balanced `saved_state_tests` worker scheduling
+  (TSK-1710).
+
+<!-- codeflow:release-impact patch -->
 - **Consistent CI ranges.** `codeflow ci` resolves base and head commits and
   branch context before checking a range. A branch's declared target supplies
   the local base before the protected-branch fallback. Ref names and commit

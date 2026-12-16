@@ -169,12 +169,14 @@ pub(super) struct Unproven {
 
 /// The protected deletion `command` performs, read from the process's
 /// working directory.
+#[cfg(test)]
 pub(super) fn composed_deletion(command: &str) -> Option<Found> {
     let base = std::env::current_dir().ok();
     composed_deletion_in(command, base.as_deref())
 }
 
 /// The protected deletion `command` performs when it starts in `base`.
+#[cfg(test)]
 pub(super) fn composed_deletion_in(command: &str, base: Option<&Path>) -> Option<Found> {
     read_deletion(command, base, cfg!(windows))
 }
@@ -182,7 +184,11 @@ pub(super) fn composed_deletion_in(command: &str, base: Option<&Path>) -> Option
 /// The protected deletion `command` performs when it starts in `base`;
 /// with `rooted_unplaced`, as on native Windows, a `/`-rooted path is
 /// placed nowhere, so deleting below one is unproven.
-fn read_deletion(command: &str, base: Option<&Path>, rooted_unplaced: bool) -> Option<Found> {
+pub(super) fn read_deletion(
+    command: &str,
+    base: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<Found> {
     let mut reader = Reader {
         base,
         rooted_unplaced,
