@@ -511,15 +511,25 @@ fn schema_rejects_invalid_declarations_and_keeps_new_keys_out_of_shipped_policy(
     for key in ["path_policy", "blocked_names", "protected_paths"] {
         assert!(shipped["git"].get(key).is_none());
     }
-    let note = include_str!("../../../changelog.d/TSK-322.md");
-    // A name added after TSK-322 is named by the release note that added it.
-    let later = include_str!("../../../changelog.d/TSK-1079.md");
+    let changelog = include_str!("../../../CHANGELOG.md").replace("\r\n", "\n");
+    let v4 = changelog
+        .split_once("\n## [4.0.0]\n")
+        .expect("CHANGELOG.md must hold the assembled 4.0.0 section")
+        .1;
+    let v4 = v4.split_once("\n## [").map_or(v4, |(section, _)| section);
+    let security = v4
+        .split_once("\n### Security\n")
+        .expect("4.0.0 changelog section must hold ### Security")
+        .1;
+    let security = security
+        .split_once("\n### ")
+        .map_or(security, |(section, _)| section);
     for name in path_policy::DEFAULT_NAMES {
-        assert!(note.contains(name) || later.contains(name), "{name}");
+        assert!(security.contains(name), "{name}");
     }
-    assert!(later.contains("`credentials.json`"));
-    assert!(later.contains("`.credentials.json`"));
-    assert!(note.contains("except_under"));
+    assert!(security.contains("`credentials.json`"));
+    assert!(security.contains("`.credentials.json`"));
+    assert!(security.contains("except_under"));
 }
 
 /// Every gate input the exemption admits (`path_policy::exempt`).
