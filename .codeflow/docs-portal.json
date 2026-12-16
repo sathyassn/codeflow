@@ -26,7 +26,7 @@
     },
     "package-lock.json": {
       "ownership": "managed",
-      "pristine_sha256": "685572ddca86b5e67c3bb40b704bffcc5737b99096f19f3f62959eae5018bf85"
+      "pristine_sha256": "95addabc52df33af70a6f1fc97428fc41d0846b2a949cb869f044f5d61f43a8d"
     },
     "package.json": {
       "ownership": "managed",
@@ -126,7 +126,7 @@
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
-      "pristine_sha256": "6aa767dcbe7fd81477a45e818bb46bc10a6e6f85b431e3387e8f5e2d3e111ac3"
+      "pristine_sha256": "f5b4689b3c7f843e8216d44b4d5d7403cf9fee629e48a049df581d073fe3f74e"
     },
     "scripts/runtime-scripts.mjs": {
       "ownership": "managed",

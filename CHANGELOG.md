@@ -1975,6 +1975,19 @@ erratum below, never an edit of the section.
   (TSK-1710).
 
 <!-- codeflow:release-impact patch -->
+- **Bump docs-portal `vite` to `8.3.7` and fix Windows clippy in `work_cli/release.rs`.**
+  Updated `vite` from `8.3.5` to `8.3.7` (with its required transitive
+  `postcss` `8.5.32`, `rolldown` `1.2.18`, `@oxc-project/types` `0.156.0`, and
+  `@rolldown/binding-*` `1.2.18` entries) across `docs-portal/package-lock.json`
+  and `assets/docs-portal/starter/package-lock.json` to resolve OSV advisory
+  `GHSA-p4f5-76q4-ffq7` with zero unrelated lockfile churn, regenerated
+  `runtime-scripts.json` in both trees, synced `.codeflow/docs-portal.json` via
+  `scripts/design-tokens-sync.ts`, and gated the Unix-only `restored_symlink`
+  tracking variable in `crates/codeflow-cli/tests/work_cli/release.rs` under
+  `#[cfg(unix)]` so Windows `clippy --all-targets -D warnings` compiles cleanly
+  (TSK-1712).
+
+<!-- codeflow:release-impact patch -->
 - **Consistent CI ranges.** `codeflow ci` resolves base and head commits and
   branch context before checking a range. A branch's declared target supplies
   the local base before the protected-branch fallback. Ref names and commit
