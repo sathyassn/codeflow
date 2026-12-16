@@ -244,13 +244,15 @@ fn only_appended(off: &[String], on: &[String]) -> bool {
             .all(|f| f.starts_with(&format!("{RULE} ")))
 }
 
+// Round-robin shards let nextest schedule the corpus across Windows jobs.
+const SAVED_STATE_CORPUS_SHARDS: usize = 24;
+
 /// TSK-1461 class proof: over the whole corpus, both hooks, both outcomes,
 /// the findings with the pass turned off are the guard as it stood before,
 /// and turning it on keeps that list as it is, in order, and adds only
 /// saved-state findings after it. The hooks read a fixture home with the
 /// saved-state folders in place.
-#[test]
-fn saved_state_findings_follow_every_other_finding_unchanged() {
+fn assert_saved_state_differential_shard(shard: usize) {
     let dir = tempfile::tempdir().unwrap();
     let t = dir.path();
     invariant_tree(t);
@@ -272,78 +274,103 @@ fn saved_state_findings_follow_every_other_finding_unchanged() {
     };
     let rows = corpus(t);
     assert!(rows.len() > 2500, "corpus has {} rows", rows.len());
-    let outcomes = [
-        Outcome::Relaxed,
-        Outcome::Strict("unsandboxed retry".into()),
-    ];
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let workers = std::thread::available_parallelism()
-        .map(usize::from)
-        .unwrap_or(4)
-        .clamp(4, 8);
-    let problems: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                let rows = &rows;
-                let next = &next;
-                let outcomes = &outcomes;
-                let places = places.clone();
-                scope.spawn(move || {
-                    fixed(places, || {
-                        let mut problems = Vec::new();
-                        loop {
-                            let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some((command, cwd)) = rows.get(idx) else {
-                                break;
-                            };
-                            for outcome in outcomes {
-                                let judge = || exec_judge_with(command, cwd, outcome);
-                                let off = shown_findings(&without(judge));
-                                let on = shown_findings(&judge());
-                                if !only_appended(&off, &on) {
-                                    problems.push(format!(
-                                        "exec-guard {outcome:?} {command}\n  off: {off:?}\n  on:  {on:?}"
-                                    ));
-                                } else if on.len() > off.len() {
-                                    // Shown with `--nocapture`: each row
-                                    // the pass adds a refusal to.
-                                    eprintln!(
-                                        "added exec-guard {outcome:?} {command}: {:?} (before: {})",
-                                        &on[off.len()..],
-                                        off.len()
-                                    );
-                                }
-                            }
-                            let judge = || git_judge(command, cwd);
-                            let off = shown_findings(&without(judge));
-                            let on = shown_findings(&judge());
-                            if !only_appended(&off, &on) {
-                                problems.push(format!(
-                                    "git-guard {command}\n  off: {off:?}\n  on:  {on:?}"
-                                ));
-                            } else if on.len() > off.len() {
-                                eprintln!(
-                                    "added git-guard {command}: {:?} (before: {})",
-                                    &on[off.len()..],
-                                    off.len()
-                                );
-                            }
-                        }
-                        problems
-                    })
-                })
+    let rows = rows.iter().skip(shard).step_by(SAVED_STATE_CORPUS_SHARDS);
+    let relaxed = Outcome::Relaxed;
+    let strict = Outcome::Strict("unsandboxed retry".into());
+    let collect_findings = || {
+        // The guards only judge commands, so the fixture stays unchanged for
+        // the shard. Each pass starts with its own cache of filesystem facts.
+        let _facts = crate::hooks::edit_guard::RepoFactsScope::enter();
+        rows.clone()
+            .map(|(command, cwd)| {
+                [
+                    shown_findings(&exec_judge_with(command, cwd, &relaxed)),
+                    shown_findings(&exec_judge_with(command, cwd, &strict)),
+                    shown_findings(&git_judge(command, cwd)),
+                ]
             })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap())
-            .collect()
-    });
+            .collect::<Vec<_>>()
+    };
+    let (off, on) = fixed(places, || (without(collect_findings), collect_findings()));
+    let guards = [
+        format!("exec-guard {relaxed:?}"),
+        format!("exec-guard {strict:?}"),
+        "git-guard".into(),
+    ];
+    let mut problems = Vec::new();
+    for (((command, cwd), off), on) in rows.zip(off).zip(on) {
+        for ((guard, off), on) in guards.iter().zip(off).zip(on) {
+            if !only_appended(&off, &on) {
+                problems.push(format!(
+                    "{guard} {command} at {cwd:?}\n  off: {off:?}\n  on:  {on:?}"
+                ));
+            } else if on.len() > off.len() {
+                // Shown with `--nocapture` for each added refusal.
+                eprintln!(
+                    "added {guard} {command}: {:?} (before: {})",
+                    &on[off.len()..],
+                    off.len()
+                );
+            }
+        }
+    }
     assert!(
         problems.is_empty(),
-        "{} rows changed:\n{}",
+        "shard {shard}/{SAVED_STATE_CORPUS_SHARDS}: {} comparisons changed:\n{}",
         problems.len(),
         problems.join("\n")
+    );
+}
+
+mod saved_state_findings_follow_every_other_finding_unchanged {
+    use super::{assert_saved_state_differential_shard, SAVED_STATE_CORPUS_SHARDS};
+
+    macro_rules! corpus_shards {
+        ($($name:ident => $index:literal),+ $(,)?) => {
+            const _: () = {
+                // Every residue must have exactly one test.
+                let indices = [$($index),+];
+                assert!(indices.len() == SAVED_STATE_CORPUS_SHARDS);
+                let mut index = 0;
+                while index < indices.len() {
+                    assert!(indices[index] == index);
+                    index += 1;
+                }
+            };
+            $(
+                #[test]
+                fn $name() {
+                    assert_saved_state_differential_shard($index);
+                }
+            )+
+        };
+    }
+
+    corpus_shards!(
+        shard_00 => 0,
+        shard_01 => 1,
+        shard_02 => 2,
+        shard_03 => 3,
+        shard_04 => 4,
+        shard_05 => 5,
+        shard_06 => 6,
+        shard_07 => 7,
+        shard_08 => 8,
+        shard_09 => 9,
+        shard_10 => 10,
+        shard_11 => 11,
+        shard_12 => 12,
+        shard_13 => 13,
+        shard_14 => 14,
+        shard_15 => 15,
+        shard_16 => 16,
+        shard_17 => 17,
+        shard_18 => 18,
+        shard_19 => 19,
+        shard_20 => 20,
+        shard_21 => 21,
+        shard_22 => 22,
+        shard_23 => 23,
     );
 }
 
