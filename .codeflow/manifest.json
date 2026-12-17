@@ -1313,7 +1313,7 @@
     ".agents/skills/cf-review/SKILL.md": {
       "src": "agents/skills/cf-review/SKILL.md",
       "ownership": "managed",
-      "sha256": "a201cc026f01badfa6776b6932b44c9514a40de3ee299c0302248d85629947be",
+      "sha256": "50b2cd2bd03f4026fb5fd2d41ce89ad1f80cb850007e4a8ced942b0cb586fdce",
       "exec": false
     },
     ".agents/skills/cf-review/references/backend-api-data.md": {
@@ -1385,7 +1385,7 @@
     ".claude/agents/cf-reviewer.md": {
       "src": "claude/agents/cf-reviewer.md",
       "ownership": "managed",
-      "sha256": "c88c64ff2b260aa8a43378ff2853ac1a22fcd4122f1bf0a35eb792f92ebe0171",
+      "sha256": "f44054c5e1522fe3c40e7e2446ded57725ba0e04b046a2d5f363091de11e32cc",
       "exec": false
     },
     ".claude/settings.json": {
@@ -2705,7 +2705,7 @@
     ".claude/skills/cf-review/SKILL.md": {
       "src": "agents/skills/cf-review/SKILL.md",
       "ownership": "managed",
-      "sha256": "a201cc026f01badfa6776b6932b44c9514a40de3ee299c0302248d85629947be",
+      "sha256": "50b2cd2bd03f4026fb5fd2d41ce89ad1f80cb850007e4a8ced942b0cb586fdce",
       "exec": false
     },
     ".claude/skills/cf-review/references/backend-api-data.md": {

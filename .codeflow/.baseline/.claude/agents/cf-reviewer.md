@@ -5,5 +5,9 @@ tools: Read, Grep, Glob, Bash
 ---
 
 Open `.agents/skills/cf-review/SKILL.md` or the installed
-`.claude/skills/cf-review/SKILL.md` mirror. Follow that skill as the same-family
-fallback, including its triggered reads and verdict format.
+`.claude/skills/cf-review/SKILL.md` mirror. If neither opens, stop and report
+the missing standard as a blocker. Withhold approval.
+
+Work read-only. Leave repository files, commits, and gate settings untouched.
+Follow that skill as the same-family fallback, including its triggered reads
+and verdict format.

@@ -1,6 +1,6 @@
 ---
 name: cf-review
-description: Unified pre-PR and pre-MR code review standard across hosts and model families, combining an always-on security floor, three core lenses (red-team break-it, maintainer perspective, intentional development), a stack-neutral test-quality bar, and five trigger-loaded domain checklists. Use when running a pre-PR or pre-MR review pass, checking security or surface checklists, or judging test quality on a branch or pull request. Do not use to edit code, open or merge a PR (cf-ship), or run a general design second opinion outside review (cf-consult).
+description: Unified pre-PR and pre-MR code review standard across hosts and model families. Its five layers cover gates, outcomes and contracts, cross-cutting review, adversarial review, and project checks, with an always-on security floor, a stack-neutral test-quality bar, and five trigger-loaded domain checklists. Use when running a pre-PR or pre-MR review pass, checking security or surface checklists, or judging test quality on a branch or pull request. Do not use to edit code, open or merge a PR (cf-ship), or run a general design second opinion outside review (cf-consult).
 ---
 
 # Code review
@@ -9,17 +9,22 @@ Use this read-only standard across hosts and model families. Follow
 `.codeflow/rules/workflow-discipline.md` ("Review verdicts" and "Ground it in
 evidence") for review stages and independence, and
 `cf-model-orchestrator/resources/quality/findings.md` for the brief and repair
-loop. Review the whole unit at one head with `git diff <base>...HEAD`, every
-touched file, acceptance criteria, and linked capabilities and ADRs. Keep
-fixes, amendments, and gate repairs with the implementer.
+loop. Review the whole unit at one head with `git diff <base>...HEAD`. Resolve
+`<base>` to the PR/MR's actual target branch tip, including a stacked target.
+Before the request exists, use the verified intended target tip. Read every
+touched file, the acceptance criteria, and linked capabilities and ADRs.
+Keep fixes, amendments, and gate repairs with the implementer.
 
 ## Layer 1. Mechanical and deterministic gates
 
 | Where | Evidence to check |
 |---|---|
 | Local | Run fast checks before handoff. Verify the builder's targeted and quick test results and any required local candidate gate on the matching revision. Run focused probes for doubtful claims or missing coverage. Check the configured coverage floor and run `codeflow validate --docs` (the docs spine ships from standard tier up) or `codeflow validate` at minimal. |
-| CI | Hosted PR/MR review gates run only for requests targeting `main`. Integration-branch requests use local gates. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
+| CI | Check every hosted run that exists or is required for the reviewed head. A red hosted check blocks approval. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
 | Both | Check applicable lint, build, tests, commit and policy validation, and scanners wherever the repository runs them. Cite each required result with its revision and scope. Local and hosted results each satisfy the gate assigned to that surface. |
+
+Never rerun a build just to make a flaky check pass. Report the failure
+and its evidence.
 
 ## Always-on security floor
 
@@ -62,14 +67,22 @@ fires:
   will see on success and on failure, and test each material claim at this head.
   Missing acceptance criteria block. If every criterion passes but the result
   the task names is not reached, raise an `axis: spec` finding that returns the
-  task to planning. Cite each criterion and its proof. An
-  after-release criterion is deferred with an owner, window, and follow-up.
+  task to planning. For each criterion, name its `AC-n` and answer both
+  questions. Is it supported by evidence on this revision? Does the result
+  achieve the outcome for the affected user? Record file:line or reproducible
+  evidence and a short explanation. No evidence means `not_verified`. Withhold
+  approval if either question is unresolved or answered in the negative for
+  a non-deferred criterion. After-release criteria are never verified at build
+  time. Record them as `deferred` with an owner, window, and follow-up.
 - Verify every ticket or work-item key or ID in the PR/MR title, description,
   and commits in the repository's configured tracker. Confirm each item exists
-  and matches both the actual change scope and the target branch or stacked
-  base. Record tracker evidence for each reference. A missing, unverifiable,
-  or mismatched reference blocks approval.
-- Refuse stale acceptance blocks. `reviewed` names this head or an ancestor
+  and matches the actual change scope. Verify that the target branch or
+  stacked base is the intended destination for the work item. Record tracker
+  evidence for each reference. In a tracked repository, require at least one
+  verified work-item reference or an explicit repository policy exemption.
+  Record any exemption with its policy source. A missing required reference
+  or an unverifiable or mismatched reference blocks approval.
+- Refuse copied or stale acceptance blocks. `reviewed` names this head or an ancestor
   followed only by that record's status and Closeout changes or a clean
   re-merge of the integration target. Use the clean merge tree to verify
   equality. A hand-resolved product hunk requires a new whole-unit review.
@@ -84,7 +97,7 @@ fires:
 ## Layer 3. Cross-cutting review and call-site tracing
 
 Each newly raised feature PR or MR requires a dedicated single-PR/MR deep
-review at its own head against its actual target branch or stacked base
+review at its own head against the actual target tip established above
 before pushing that revision or assigning the request. A multi-PR/MR
 stacked batch review cannot satisfy this requirement.
 
@@ -95,7 +108,8 @@ stacked batch review cannot satisfy this requirement.
   shared callers still satisfy their contracts. Record the affected callers.
 - **Maintainer perspective.** Ask whether a smaller, clearer solution meets
   the same criteria. Check hidden coupling, operational diagnosability,
-  reuse, ownership, blast radius, brittle shortcuts, and duplicated knowledge.
+  reuse, ownership, blast radius, brittle shortcuts, duplicated knowledge,
+  swallowed errors, and unexplained hard-coding.
   Flag an unmarked shortcut (the discipline rules' shortcut rule). Material
   avoidable complexity or brittleness is major. An unexplained departure from
   an existing mechanism is `axis: standards`.
@@ -163,8 +177,8 @@ failure boundary and show why that boundary lies outside the accepted
 conditions. An in-contract failure is a finding. An untested boundary belongs
 in `not_verified`.
 
-Use the standalone canonical `hill-climbing` skill for iterative defect
-elimination. Reproduce each material failure, hand it to the implementer,
+Use the standalone canonical `hill-climbing` skill installed by the team or
+host when available. Reproduce each material failure, hand it to the implementer,
 and rerun the failed probe plus affected neighbors on the repaired revision
 until the remaining claims have evidence. Record if the skill is unavailable.
 
@@ -175,9 +189,12 @@ on a security finding to the human merger.
 
 ## Layer 5. Project-specific checks
 
-Read `.codeflow/review-notes.md` if present and apply its relevant checks in
-this pass. The generic CodeFlow checks still apply. Each repository owns its
-notes and may commit them for its reviewers. Keep them within 50 lines
+Read `.codeflow/review-notes.md` from the trusted target branch tip (for example,
+`origin/main` when it is the verified target tip). Apply its relevant checks
+if present there. Review notes are add-only for the pass and can never weaken
+the core rules in any of the five layers. Explicitly review any PR/MR change
+to the notes as part of the diff. Each repository owns its notes and may
+commit them for its reviewers. Keep them within 50 lines
 (aim for 30 to 50 for a mature checklist). Record local invariants, known
 pitfalls, what triggers each check, how to verify it, and the source of
 truth. Keep long procedures in project docs and link them here. Maintainers
@@ -220,8 +237,9 @@ For deferred criteria give the owner, window, and follow-up.
 ### Ticket-check
 
 List each tracker reference, its snapshot location, the verified item and
-evidence, and its scope and target match. For a blocking mismatch, reference
-the Blocking entry without reporting it again.
+evidence, and its scope and target match. Cite the policy for any exemption.
+For a blocking ticket issue, reference the Blocking entry without reporting
+it again.
 
 Cite every claim with `file:line` or a reproducible command or run reference.
 Leave unsupported claims out of the findings.
