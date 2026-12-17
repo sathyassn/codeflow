@@ -17,6 +17,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        // These tests require an ordinary removal target. A macOS account's
+        // temporary path under /var can also trigger the system-directory rule.
+        #[cfg(target_os = "macos")]
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(not(target_os = "macos"))]
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let project = dir.path().join("home/work/project");
@@ -254,6 +259,23 @@ fn with_corpus_fixture<R>(t: &Path, f: impl FnOnce() -> R) -> R {
         ..Places::default()
     };
     crate::portable_path::with_guard_fixture(t, || fixed(places, f))
+}
+
+#[test]
+fn corpus_searches_inspect_fixture_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path();
+    let cwd = t.join("repo");
+    mkdir(&cwd);
+    mkdir(&t.join("home"));
+    with_corpus_fixture(t, || {
+        let command = "find /Users -name alice -exec rm -rf {} +";
+        let findings = exec_judge(command, &cwd);
+        assert!(
+            findings.iter().all(|v| v.rule != "security.secret_reads"),
+            "{findings:?}"
+        );
+    });
 }
 
 /// Both passes must read the fixture, even for operands outside the project.

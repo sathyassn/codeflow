@@ -30,8 +30,27 @@ pub(crate) fn with_guard_fixture<R>(root: &Path, f: impl FnOnce() -> R) -> R {
 }
 
 #[cfg(test)]
-pub(crate) fn guard_fixture() -> Option<PathBuf> {
+fn guard_fixture() -> Option<PathBuf> {
     GUARD_FIXTURE.with_borrow(Clone::clone)
+}
+
+/// Map recursive scans outside the fixture (such as /Users) into its
+/// private filesystem tree. Leave paths within the fixture as written so
+/// that normal link resolution still applies.
+#[cfg(test)]
+pub(crate) fn fixture_walk_root(target: &Path) -> Option<PathBuf> {
+    let root = guard_fixture()?;
+    let path = crate::security::outward::lexical_join(Path::new(""), target);
+    if path.starts_with(&root) {
+        return None;
+    }
+    let mut local = root.join("root");
+    for component in path.components() {
+        if let std::path::Component::Normal(name) = component {
+            local.push(name);
+        }
+    }
+    Some(local)
 }
 
 /// [`std::fs::canonicalize`] without the verbatim prefix Windows adds to a

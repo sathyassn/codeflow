@@ -468,23 +468,8 @@ pub(super) fn contains_git_directory(target: &Path) -> Result<bool, String> {
                 .into(),
         );
     }
-    // Keep the original operand for the guard's decisions and diagnostics.
-    // Only the recursive walk of an external path (such as /Users) needs
-    // a counterpart in the corpus fixture. Roots still fail closed above.
     #[cfg(test)]
-    let fixture_target = crate::portable_path::guard_fixture().and_then(|root| {
-        let path = crate::security::outward::lexical_join(Path::new(""), target);
-        if path.starts_with(&root) {
-            return None;
-        }
-        let mut local = root.join("root");
-        for component in path.components() {
-            if let std::path::Component::Normal(name) = component {
-                local.push(name);
-            }
-        }
-        Some(local)
-    });
+    let fixture_target = crate::portable_path::fixture_walk_root(target);
     #[cfg(test)]
     let target = fixture_target.as_deref().unwrap_or(target);
     if crate::absence::cannot_exist(target).map_err(|e| e.to_string())? {
