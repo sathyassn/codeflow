@@ -3,8 +3,7 @@
 Load this checklist inside `cf-review` (or `cf-reviewer` in fallback) when API
 endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage,
 tenancy or row-level security (RLS), background jobs, identifier handling,
-state mappings, or
-concurrency/transaction paths change.
+state mappings, cache behavior, or concurrency/transaction paths change.
 
 For performance-, scale-, or concurrency-sensitive paths, apply
 `cf-model-orchestrator/resources/quality/performance.md` alongside this
@@ -78,3 +77,11 @@ is material.
 - **D7. Unknown enum, status, and context states.** Exercise unknown, unmapped,
   and unexpected values. Verify that they fail closed, without silently
   defaulting to a valid state or falling through to normal processing.
+
+- **D14. Data, cache, and state invariants.** Trace the source of truth from
+  mutation through cache keys, invalidation, and subsequent reads. Check
+  tenant and version scope, cold and stale caches, retries, concurrent
+  readers or writers, and partial failures. Verify cache and durable state
+  converge across views and restarts, and that any permitted stale interval
+  stays within the contract. Exercise a write followed by a read through
+  the affected caller and cache or persistence boundary.

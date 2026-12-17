@@ -3,46 +3,23 @@ name: cf-review
 description: Unified pre-PR and pre-MR code review standard across hosts and model families, combining an always-on security floor, three core lenses (red-team break-it, maintainer perspective, intentional development), a stack-neutral test-quality bar, and five trigger-loaded domain checklists. Use when running a pre-PR or pre-MR review pass, checking security or surface checklists, or judging test quality on a branch or pull request. Do not use to edit code, open or merge a PR (cf-ship), or run a general design second opinion outside review (cf-consult).
 ---
 
-# cf-review: unified pre-PR and pre-MR review
+# Code review
 
-This skill is the single authoritative pre-PR and pre-MR review standard for
-every host and model family (an independent cross-family reviewer from a separate model family) and for the
-same-family fallback agent (`cf-reviewer`). It folds the former standalone
-security reviewer into one read-only pass with an always-on security floor and
-five trigger-loaded domain checklists.
+Use this read-only standard across hosts and model families. Follow
+`.codeflow/rules/workflow-discipline.md` ("Review verdicts" and "Ground it in
+evidence") for review stages and independence, and
+`cf-model-orchestrator/resources/quality/findings.md` for the brief and repair
+loop. Review the whole unit at one head with `git diff <base>...HEAD`, every
+touched file, acceptance criteria, and linked capabilities and ADRs. Keep
+fixes, amendments, and gate repairs with the implementer.
 
-Review stages, cadence, sibling sweeps, materiality, and when `cf-reviewer`
-runs as fallback are stated once in `.codeflow/rules/workflow-discipline.md`
-"Review verdicts" and "Ground it in evidence". The review brief and repair loop
-follow `cf-model-orchestrator/resources/quality/findings.md`. Read-only on code:
-never edit files, fix issues, amend commits, or rerun builds to make a gate
-pass.
+## Layer 1. Mechanical and deterministic gates
 
-## Scope and inputs
-
-Review the whole unit at one head (`git diff <base>...HEAD`, every touched
-file, the acceptance criteria, linked capabilities or ADRs, and cited gate and
-scanner outputs). Missing acceptance criteria are a blocker finding.
-
-- Each newly raised feature PR or MR requires a dedicated single-PR/MR deep
-  review at its own head against its actual target branch or stacked base
-  before pushing that revision or assigning the request. A multi-PR/MR
-  stacked batch review cannot satisfy this requirement.
-- Verify every ticket or work-item key or ID in the PR/MR title, description,
-  and commits in the repository's configured tracker. Confirm each item exists
-  and matches both the actual change scope and the target branch or stacked
-  base. Record tracker evidence for each reference. A missing, unverifiable,
-  or mismatched reference blocks approval.
-- Verify every criterion against two questions: is it supported by evidence on
-  this revision, and does the result achieve the stated outcome for the
-  affected user? If every criterion passes while the task's outcome is still
-  unmet, raise an `axis: spec` finding.
-- Refuse copied or stale acceptance blocks: `reviewed` must name this head, or
-  an ancestor followed only by that record's status and Closeout (or a clean
-  re-merge of the integration target with no hand-resolved product hunk).
-- Write findings and prose plainly (`.codeflow/rules/writing.md`). A name,
-  message, figure, or example that a plausible reader takes as wrong, unsafe,
-  alarming, offensive, or a false promise is a material finding, never a nit.
+| Where | Evidence to check |
+|---|---|
+| Local | Run fast checks before handoff. Verify the builder's targeted and quick test results and any required local candidate gate on the matching revision. Run focused probes for doubtful claims or missing coverage. Check the configured coverage floor and run `codeflow validate --docs` (the docs spine ships from standard tier up) or `codeflow validate` at minimal. |
+| CI | Hosted PR/MR review gates run only for requests targeting `main`. Integration-branch requests use local gates. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
+| Both | Check applicable lint, build, tests, commit and policy validation, and scanners wherever the repository runs them. Cite each required result with its revision and scope. Local and hosted results each satisfy the gate assigned to that surface. |
 
 ## Always-on security floor
 
@@ -78,51 +55,88 @@ fires:
    an `off` or unconfigured optional scanner is disclosed in `not_verified`
    rather than treated as a missing mandatory gate.
 
-When a security surface changes, load `references/security.md` in this same
-pass.
+## Layer 2. Goal, outcome, and contract
 
-## Three mandatory core lenses
+- **Outcomes capture audit.** Read the accepted spec, epic, or task for each affected user's observable
+  outcome, working conditions, and failure boundaries. Check what the user
+  will see on success and on failure, and test each material claim at this head.
+  Missing acceptance criteria block. If every criterion passes but the result
+  the task names is not reached, raise an `axis: spec` finding that returns the
+  task to planning. Cite each criterion and its proof. An
+  after-release criterion is deferred with an owner, window, and follow-up.
+- Verify every ticket or work-item key or ID in the PR/MR title, description,
+  and commits in the repository's configured tracker. Confirm each item exists
+  and matches both the actual change scope and the target branch or stacked
+  base. Record tracker evidence for each reference. A missing, unverifiable,
+  or mismatched reference blocks approval.
+- Refuse stale acceptance blocks. `reviewed` names this head or an ancestor
+  followed only by that record's status and Closeout changes or a clean
+  re-merge of the integration target. Use the clean merge tree to verify
+  equality. A hand-resolved product hunk requires a new whole-unit review.
+  At batch landing check the binding `codeflow ci` reports for each block at
+  the commit that introduced it.
+- Check claims in the summary, the required docs and work records in the
+  same diff, and the project policy in `cf-ship/references/release-policy.md`
+  on compatibility, migration, and release authority where applicable. Check
+  for a reach claim with no consumers checked, a working default with no
+  label or reversal, and encoded operator guidance that departs from its source.
 
-Apply all three lenses to every review, across every surface:
+## Layer 3. Cross-cutting review and call-site tracing
 
-1. **Red-team / actively breaking things**: try to break the change on
-   non-happy paths across business logic, state machines, CLI and API
-   boundaries, UX and UI flows, data and concurrency, partial failures, stale
-   or interrupted state, and recovery paths. Every confirmed defect cites its
-   concrete trigger and `file:line`.
-2. **Maintainer perspective**: evaluate long-term ownership, readability,
-   cohesion, hidden coupling, blast radius (upstream, downstream, adopters,
-   other platforms, CI time, docs, records), and operational diagnosability
-   (actionable errors, observable state, clean teardown). Reject brittle or
-   clever hacks, swallowed errors, unexplained hard-coding, duplicated
-   abstractions, and unexplained departures from existing mechanisms.
-3. **Intentional development**: verify every code, design, default, config, and
-   UI choice is deliberate and justified by requirements, architecture, or a
-   documented constraint. Explicitly flag random, speculative, copy-pasted, or
-   cargo-culted changes, dead paths, speculative configuration or compatibility
-   layers, and working defaults with no label or reversal path.
+Each newly raised feature PR or MR requires a dedicated single-PR/MR deep
+review at its own head against its actual target branch or stacked base
+before pushing that revision or assigning the request. A multi-PR/MR
+stacked batch review cannot satisfy this requirement.
 
-## Stack-neutral adversarial test-quality bar
-
-Judge the tests on every code change against four requirements, regardless of
-language or test framework:
-
-1. **Fail-before / pass-after verification**: every defect fix and material
-   behavior claim carries evidence that a regression test fails before the
-   change and passes after (or a stated reproduction limit).
-2. **Negative, boundary, and malformed inputs**: verify tests exercise invalid,
-   absent, empty, oversized, malformed, and out-of-order inputs and failure
-   paths, not only happy-path cases.
-3. **Zero mock-only theater**: reject tautologies, implementation-copied
-   oracles, duplicated production algorithms used as test expectations,
-   mock-only wiring assertions, weakened assertions, and test-only production
-   paths added to manufacture coverage. Require one faithful vertical run
-   through every applicable affected in-project and runtime boundary; disclose
-   any mocked boundary or uncontrolled external seam rather than counting it as
-   whole-flow proof.
-4. **Mandatory verdict disclosure**: state in the verdict which domain
-   checklists loaded (`checklists_loaded`) and which test-quality checks ran
-   and what was not exercised (`test_quality`).
+- Trace each changed helper, signature, default, and return or error contract
+  from its callers through downstream effects. Search direct and indirect
+  consumers, including adapters, re-exports, generated callers, and tests.
+  Check argument order, optional values, failure propagation, and whether
+  shared callers still satisfy their contracts. Record the affected callers.
+- **Maintainer perspective.** Ask whether a smaller, clearer solution meets
+  the same criteria. Check hidden coupling, operational diagnosability,
+  reuse, ownership, blast radius, brittle shortcuts, and duplicated knowledge.
+  Flag an unmarked shortcut (the discipline rules' shortcut rule). Material
+  avoidable complexity or brittleness is major. An unexplained departure from
+  an existing mechanism is `axis: standards`.
+- **Intentional development.** Tie each new behavior, dependency, default,
+  and configuration choice to a requirement or constraint. Flag dead paths
+  and speculative compatibility layers. Inspect material type-check bypasses
+  and verify external/runtime data is parsed and validated. Require a
+  concrete consequence. Trusted internal invariants need no redundant
+  validators or stack migration.
+- **Fail-before / pass-after verification.** Check the named impact set, the
+  mechanism of each fix, and a regression test with fail-before/pass-after
+  evidence or a stated reproduction limit. Require that evidence or limit for
+  each material behavior claim as well. For a reported defect, require the
+  fix to cover its class, not one site, with the sweep recorded, each site
+  with file:line. A new instance of the class found in review sends the unit
+  back to the sweep and its design (`cf-method/references/issue-handling.md`).
+- **Negative, boundary, and malformed inputs.** Check missing, empty,
+  oversized, malformed, out-of-order, and failure cases that the contract
+  permits or must reject.
+- **Mock fidelity and test truthfulness.** Compare mock responses, errors,
+  ordering, and state changes with the real dependency contract. Check that
+  tests fail for a material regression. Reject tautologies, copied oracles,
+  mock-only wiring, weakened assertions, and test-only production paths.
+  Compare the affected topology with the executed end-to-end evidence.
+  Require one faithful vertical run through every applicable affected
+  in-project and runtime boundary. A mocked changed boundary or uncontrolled
+  seam cannot establish whole-flow proof. Disclose it in `test_quality` and
+  `not_verified`.
+- For UI changes, apply `cf-model-orchestrator/resources/quality/ui-design.md`.
+  Check the approved design, accessibility, reuse of tokens, accessible
+  primitives, and components, and the implementer check. Unanchored
+  aesthetic preference remains non-blocking. Record `UI: N/A` where it does
+  not apply. Apply `cf-editorial-review` where its trigger holds. A name,
+  message, figure, or example that a reader takes as wrong, unsafe, alarming,
+  offensive, or a false promise is a material finding.
+  Write the review plainly: simple, straightforward and clear, no mannered
+  prose (see `.codeflow/rules/writing.md`).
+- For a material performance, scale, or concurrency risk, apply
+  `cf-model-orchestrator/resources/quality/performance.md` and require measured
+  or stress/race evidence. Confirm material fixes on the repair delta and
+  affected tests. Review deferred observations and record their disposition.
 
 ## Trigger-loaded domain checklists
 
@@ -134,36 +148,92 @@ checklist in the verdict.
 |---|---|---|
 | Security | [references/security.md](references/security.md) | Load when hooks, guards, policy, CI, templates, auth or authz, sandbox or credential paths, untrusted-input sinks, crypto, or dependencies change |
 | Frontend & UX/UI | [references/frontend-ui.md](references/frontend-ui.md) | Load when user-facing web, mobile, desktop, CLI-TUI, or interactive UI surfaces, components, styles, routes, copy, or client state change |
-| Backend / API / Data | [references/backend-api-data.md](references/backend-api-data.md) | Load when API endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage, tenancy/RLS, background jobs, identifier handling, state mappings, or concurrency/transaction paths change |
+| Backend / API / Data | [references/backend-api-data.md](references/backend-api-data.md) | Load when API endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage, tenancy/RLS, background jobs, identifier handling, state mappings, cache behavior, or concurrency/transaction paths change |
 | Infra / CI / Scripts | [references/infra-ci-scripts.md](references/infra-ci-scripts.md) | Load when CI/CD workflows, containers, IaC, release pipelines, hooks, or automation scripts change |
 | Docs & Artifacts | [references/docs-artifacts.md](references/docs-artifacts.md) | Load when documentation, ADRs, specs, READMEs, runbooks, changelog notes, task or epic records, or generated artifacts change |
 
-## Verdict contract and blocking rules
+## Layer 4. Adversarial review
 
-Return findings ordered by materiality (blocker and major first; confidence
-stated apart from consequence; effort never lowers severity). Label each
-finding `axis: standards` or `axis: spec` (or both when both apply), cite
-`file:line`, state the consequence and priority rationale, and provide the
-smallest evidenced `remedy` and verification criterion on every blocker and
-major finding. Assign each minor nit one disposition (`fix now`, `track once`
-with a deterministic revisit event, or `drop` with a reason).
+**Red-team / actively breaking things.** Adversarial review includes
+independent cross-model-family review, stress testing, and red teaming.
+Try to break the change within the accepted working conditions, including
+non-happy paths, state transitions, interrupted work, concurrency, and
+recovery. Use the recorded probes to demonstrate that it holds across those conditions, or record the exact
+failure boundary and show why that boundary lies outside the accepted
+conditions. An in-contract failure is a finding. An untested boundary belongs
+in `not_verified`.
 
-- `approved` requires: every non-deferred criterion verified on this head, all
-  required gates and mandatory deterministic scanner floors passing, zero
-  blocker or major findings (including any security finding with `severity` in
-  `{critical, high}` and `confidence` in `{confirmed, likely}`, or any
-  confirmed live secret or reachable injection), `checklists_loaded` and
-  `test_quality` disclosed, `head` naming this commit in full, and (when
-  `references/security.md` loaded) a non-empty `attack_log` recording the
-  assume-breach attempts actually made and why each failed. In same-family
-  `cf-reviewer` fallback when no other-family seat is available, `approved`
-  still follows this exact rule after recording single-family assume-breach
-  attempts and explicit reduced assurance (naming the missing cross-vendor
-  review) in `attack_log` and `not_verified`. Anything less is
-  `changes_requested`.
-- Cross-vendor divergence on a security finding escalates to the human at
-  merge; never auto-dismiss a finding one model family raised and another
-  cleared.
-- Use the exact structured verdict block defined in `cf-reviewer`
-  ("Verdict format"). When reviewing via a cross-family consult (`cf-consult`),
-  include the closing line `VERDICT: approved|changes_requested at <head>`.
+Use the standalone canonical `hill-climbing` skill for iterative defect
+elimination. Reproduce each material failure, hand it to the implementer,
+and rerun the failed probe plus affected neighbors on the repaired revision
+until the remaining claims have evidence. Record if the skill is unavailable.
+
+If no other model family is available after the prescribed recovery, record
+reduced assurance and the missing review in `attack_log` and `not_verified`.
+Run single-family assume-breach attempts. Escalate cross-family disagreement
+on a security finding to the human merger.
+
+## Layer 5. Project-specific checks
+
+Read `.codeflow/review-notes.md` if present and apply its relevant checks in
+this pass. The generic CodeFlow checks still apply. Each repository owns its
+notes and may commit them for its reviewers. Keep them within 50 lines
+(aim for 30 to 50 for a mature checklist). Record local invariants, known
+pitfalls, what triggers each check, how to verify it, and the source of
+truth. Keep long procedures in project docs and link them here. Maintainers
+update the notes when the contract changes or a recurring defect exposes a
+gap, and remove stale entries. `codeflow update` never overwrites or deletes
+this file.
+
+## Verdict format
+
+Return one verdict for the full commit SHA. Include `head`, `widened`,
+`checklists_loaded`, `test_quality`, `not_verified`, each criterion's status and
+evidence, and gate results with command or run output references. Include an
+`attack_log` of probes, conditions, outcomes, and limits. The log must be
+non-empty and record actual assume-breach attempts when the security
+checklist runs.
+
+Use these four sections in order. Mark an empty section as `None`.
+
+### Blocking
+
+List blockers and majors in consequence order, with confidence separate from
+severity. For each, state its `axis: standards` or `axis: spec` (or both),
+trigger, consequence, priority rationale, smallest evidenced remedy, and
+verification criterion. Include the security checklist's finding metadata
+when it applies. Effort never lowers severity.
+
+### Worth-asking
+
+List evidence-backed questions that can change the disposition, with the
+consequence and the evidence needed to answer. A question that prevents
+verification of a required criterion belongs in Blocking.
+
+### Follow-up
+
+List minor findings and deferred work with one disposition per item.
+Use `fix now`, `track once` with a deterministic revisit event, or `drop` with
+a reason.
+For deferred criteria give the owner, window, and follow-up.
+
+### Ticket-check
+
+List each tracker reference, its snapshot location, the verified item and
+evidence, and its scope and target match. For a blocking mismatch, reference
+the Blocking entry without reporting it again.
+
+Cite every claim with `file:line` or a reproducible command or run reference.
+Leave unsupported claims out of the findings.
+Use a neutral PR/MR snapshot citation for title, description, target branch,
+or ticket metadata (request and snapshot revision or timestamp plus field).
+For a requested policy, hook, CI, template, schema, or instruction change,
+cite the applicable rule. Use a precedent commit only as supporting evidence.
+Count a root cause once and link its related sites.
+
+Use `approved` only when all non-deferred criteria and required gates,
+including applicable scanner floors, pass on the reviewed head, Blocking
+is empty, and the required disclosures are present. A confirmed live secret,
+reachable injection, or critical/high security finding with confirmed or
+likely confidence blocks. Otherwise return `changes_requested`. In a
+`cf-consult` review, close with `VERDICT: approved|changes_requested at <head>`.
