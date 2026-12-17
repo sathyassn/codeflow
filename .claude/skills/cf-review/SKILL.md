@@ -15,9 +15,9 @@ Before the request exists, use the verified intended target tip. Read every
 touched file, the acceptance criteria, and linked capabilities and ADRs.
 Keep fixes, amendments, and gate repairs with the implementer.
 
-For diffs over 1,500 changed lines or 15 files, require two independent passes, using a cross-family pair or splitting surfaces where appropriate.
+Use more than 1,500 changed lines or more than 15 files as guidance for adding a second independent pass, such as a cross-family pair or a surface-focused second pass.
+At least one pass must cover the whole unit at one revision. Cover every changed file and every review layer before issuing a verdict.
 Set a time limit for test probes and prefer targeted probes over unbounded full-suite runs.
-Cover every changed file and every review layer before issuing a verdict.
 
 ## Layer 1. Mechanical and deterministic gates
 
