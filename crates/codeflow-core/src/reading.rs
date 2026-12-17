@@ -1045,6 +1045,7 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
 pub const PROJECT_REFERENCES: &[&str] = &[
     ".codeflow/model-selection.json",
     ".codeflow/docs-portal.json",
+    ".codeflow/review-notes.md",
     "docs/product.md",
     "product.md",
     "docs/capabilities.md",
