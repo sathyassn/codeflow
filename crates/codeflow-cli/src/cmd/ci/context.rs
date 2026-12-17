@@ -24,8 +24,9 @@ pub(super) fn resolve(
     root: &Path,
     args: &CiArgs,
     environment: &BTreeMap<String, String>,
-    protected: &[String],
+    policy: &super::GitPolicy,
 ) -> Result<Context, String> {
+    let protected = &policy.protected_branches;
     let env = |key: &str| environment.get(key).cloned().filter(|v| !v.is_empty());
     let detected = detect_range(env, protected);
     let (head, branch) = head_context(root, args, environment, &detected)?;
@@ -39,7 +40,7 @@ pub(super) fn resolve(
     // Eligibility is decided once: a declared target that may not select the
     // base selects no acceptance target either.
     let declared = if explicit_target.is_none() {
-        eligible_declared(root, &branch, &head, protected, base_falls_back)?
+        eligible_declared(root, args, &branch, &head, policy, base_falls_back)?
     } else {
         None
     };
@@ -165,7 +166,8 @@ pub(in crate::cmd) enum Declared {
 }
 
 /// Judge a branch's declared target the same way for `codeflow ci` and the
-/// pre-push hook. A protected branch counts. An epic line counts only when
+/// pre-push hook. A protected branch or the configured root branch counts.
+/// An epic line counts only when
 /// trusted records bind it to the branch's epic or a standalone task's
 /// declared target: those on the protected branch, or those at the line's
 /// own remote-tracking ref. Both are read when they exist, and a refusal
@@ -179,6 +181,7 @@ pub(in crate::cmd) fn judged_declared_target(
     branch: &str,
     head: &str,
     protected: &[String],
+    configured_root: Option<&str>,
 ) -> Result<Option<Declared>, String> {
     use codeflow_core::workgraph::{epic_line_binding, EpicLineBinding};
     let Some(target) = declared_target(root, branch, head)? else {
@@ -190,12 +193,12 @@ pub(in crate::cmd) fn judged_declared_target(
         ..Default::default()
     };
     let shape = name != normalize(branch) && codeflow_core::workgraph::is_stable_work_target(&name);
-    if shape && policy.branch_is_protected(&name) {
+    if shape && (policy.branch_is_protected(&name) || configured_root == Some(name.as_str())) {
         return Ok(Some(Declared::Eligible(target)));
     }
     if !shape || codeflow_core::workgraph::line_adoption::epic_id(&name).is_err() {
         let reason = format!(
-            "is not a protected branch or a valid epic line distinct from '{}'",
+            "must name a protected branch, the configured root branch, or a valid epic line distinct from '{}'",
             codeflow_core::git::display_text(branch)
         );
         return Ok(Some(Declared::Rejected { target, reason }));
@@ -241,12 +244,23 @@ pub(in crate::cmd) fn judged_declared_target(
 /// The eligible declared target, warning once when one is rejected.
 fn eligible_declared(
     root: &Path,
+    args: &CiArgs,
     branch: &str,
     head: &str,
-    protected: &[String],
+    policy: &super::GitPolicy,
     base_falls_back: bool,
 ) -> Result<Option<String>, String> {
-    let (target, reason) = match judged_declared_target(root, branch, head, protected)? {
+    // The push hook applies the destination's policy before calling CI.
+    let configured_root = (args.pushed_ref.is_none() && !args.advertisement_stdin)
+        .then_some(policy.root_branch.as_str());
+    let declared = judged_declared_target(
+        root,
+        branch,
+        head,
+        &policy.protected_branches,
+        configured_root,
+    )?;
+    let (target, reason) = match declared {
         None => return Ok(None),
         Some(Declared::Eligible(target)) => return Ok(Some(target)),
         Some(Declared::Rejected { target, reason }) => (target, reason),

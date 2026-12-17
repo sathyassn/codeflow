@@ -400,6 +400,7 @@ fn ci_target(
         branch,
         &pushed.local_sha,
         &policy.protected_branches,
+        destination.configured_root_branch(),
     )? {
         Some(Declared::Eligible(target)) if declared_bounds(root, destination, &target) => {
             if let Some((default_name, _)) =
@@ -1225,6 +1226,14 @@ impl Destination<'_> {
     fn failure(&self) -> Option<&str> {
         self.listing.get()?.as_ref().err().map(String::as_str)
     }
+
+    /// The root branch configured by the validated destination default policy.
+    fn configured_root_branch(&self) -> Option<&str> {
+        let TargetPolicy::Valid(policy) = &self.anchor.get()?.as_ref().ok()?.policy else {
+            return None;
+        };
+        Some(&policy.root_branch)
+    }
 }
 
 /// Whether remote `name` fetches from `url`, so that its tracking refs
@@ -1506,7 +1515,7 @@ fn range_base(
 /// commit: the selected base is either an advertised tip or its ancestor.
 /// Line rewrites and unavailable eligible targets retain the historical fallback.
 /// Whether an eligible declared target may bound a push's range and name
-/// the target its checks read: an unprotected line may; a protected branch
+/// the target its checks read: an unprotected target may; a protected branch
 /// only when the destination advertises it as its default branch's tip.
 /// Both the range ([`target_base`]) and the target handed to `codeflow ci`
 /// ([`ci_target`]) ask this, so they never disagree.
@@ -1633,6 +1642,7 @@ fn declared_target_base(
         branch,
         &r.local_sha,
         &destination.policy.protected_branches,
+        destination.configured_root_branch(),
     )?;
     let Some(declared) = declared else {
         return Ok(None);

@@ -236,6 +236,103 @@ fn push_set_declared_advertisements_require_eligibility_and_protected_tip_agreem
 }
 
 #[test]
+fn push_set_only_accepts_the_root_branch_configured_by_the_destination() {
+    const BRANCH: &str = "task/TSK-001-change";
+    const ROOT_BRANCH: &str = "integration/workspace";
+    const OTHER_BRANCH: &str = "integration/other";
+    let h = History::new();
+    let main = h.commit(
+        ".codeflow/policy.json",
+        &format!(r#"{{"git":{{"root_branch":"{ROOT_BRANCH}"}}}}"#),
+        "chore: configure root branch",
+    );
+    h.advertise(&main, "main");
+    for (target, configured) in [(ROOT_BRANCH, true), (OTHER_BRANCH, false)] {
+        h.git(&["checkout", "-q", "-B", BRANCH, &main]);
+        let line = h.commit("line", target, "fix: line work");
+        h.advertise(&line, target);
+        h.task(target);
+        let head = h.commit(
+            ".codeflow/policy.json",
+            &format!(r#"{{"git":{{"root_branch":"{OTHER_BRANCH}"}}}}"#),
+            "chore: set a different local root branch",
+        );
+        let (listing, advertised, answer, anchor, fetch_failed) = (
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+            OnceCell::new(),
+        );
+        let local_policy = GitPolicy {
+            root_branch: OTHER_BRANCH.into(),
+            ..GitPolicy::default()
+        };
+        let destination = Destination {
+            limits: codeflow_core::git::remote_query::QueryLimits::default(),
+            listing: &listing,
+            answer: &answer,
+            anchor: &anchor,
+            fetch_failed: &fetch_failed,
+            fork: None,
+            url: h.remote.path().to_str(),
+            advertised: &advertised,
+            namespace: None,
+            tracking: None,
+            policy: &local_policy,
+        };
+        let root = h.local.path();
+        let judged = judged_by(root, &destination, &mut Vec::new()).unwrap();
+        let Judged::Target {
+            target: authority,
+            tip,
+            ..
+        } = &judged
+        else {
+            panic!("the destination default must supply the policy");
+        };
+        assert_eq!(authority, "main");
+        assert_eq!(tip, &main);
+        let pushed = PushRef {
+            local_ref: format!("refs/heads/{BRANCH}"),
+            local_sha: head,
+            remote_ref: format!("refs/heads/{BRANCH}"),
+            remote_sha: NEW.into(),
+        };
+        let mut report = StageReport::default();
+        let mut notices = Vec::new();
+        let range = range_base(root, &pushed, &destination, &mut notices)
+            .unwrap()
+            .unwrap();
+        let (expected_target, expected_base) = if configured {
+            (ROOT_BRANCH, &line)
+        } else {
+            ("main", &main)
+        };
+        assert_eq!(&range.base, expected_base, "{notices:?}");
+        assert_eq!(
+            ci_target(root, &pushed, BRANCH, &judged, &destination, &mut report)
+                .unwrap()
+                .as_deref(),
+            Some(expected_target)
+        );
+        assert_eq!(
+            commits_from(
+                root,
+                &pushed,
+                BRANCH,
+                authority,
+                tip,
+                &range.base,
+                &mut report
+            )
+            .unwrap(),
+            main
+        );
+    }
+}
+
+#[test]
 fn push_set_landing_extends_advertised_line_not_first_boundary() {
     for branch in ["integration/EPC-001-line", "main"] {
         let h = History::new();
