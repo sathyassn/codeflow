@@ -233,7 +233,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--portal <DIR>` | Verify a portal evidence manifest without executing project code. |
 | | `--since <REF>` | Also judge every record changed since REF (a commit or branch) against the lifecycle transition rules, as CI judges a pull request. |
 | `codeflow review receipt-check <PATH>` | | Check a JSON verdict receipt and report findings in shadow mode by default |
-| | `--strict` | Exit 1 if the receipt has any findings. |
+| | `--strict` | Exit 1 on receipt validation errors. |
 | `codeflow integrate <BRANCH>` | | Land a branch locally after gating a rebase or merge candidate |
 | | `<BRANCH>` | Branch to integrate. |
 | | `--into <INTO>` | Target branch to land on. Default `main`. |
@@ -635,13 +635,14 @@ object per review.
 
 Give the reviewed HEAD and comparison base as 40 hexadecimal digits each.
 Use `APPROVE` or `CHANGES` and supply all four counts as nonnegative
-integers. Both notes require nonblank text. Describe model-family
+integers. `APPROVE` requires zero blocking and high findings.
+Both notes require nonblank text. Describe model-family
 independence or its limits and say what the review left unchecked.
 
 The JSON report contains `mode`, `valid` and a `findings` array. Each finding
 names a `field` and a `message`. The field `$` means the whole file.
 Shadow mode exits 0 even for unreadable or malformed input. Add `--strict`
-to exit 1 on any finding. A complete `CHANGES` receipt passes both modes.
+to exit 1 on receipt validation errors. A valid `CHANGES` receipt passes both modes.
 The check cannot authenticate a reviewer, confirm Git history or grant approval.
 
 ### Remember notes

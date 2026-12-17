@@ -449,28 +449,32 @@ Install the chosen v4 release. Repeat this checklist in each repository.
 
 | Step | Action |
 |---|---|
-| Preserve local notes | Start clean. Save a private copy of this repository's user-owned `.codeflow/review-notes.md` if present. Never copy notes between repositories. |
+| Preserve local notes | Start clean. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
 | Refresh | For pinned CI, land the [pin update](#update) first. Run `codeflow update` on a fresh branch. Resolve `.new` proposals and rerun until clean. |
 | Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. Compare notes byte for byte and restore any changes before committing. |
 | Verify | Run `codeflow validate --docs` and `codeflow test --mode quick`. Inspect a [shadow receipt report](cli.md#review-verdict-receipts) and confirm the CI triggers. |
 
 #### Fast checks for a main-only CI setup
 
-In this setup, hosted CI runs only on pull requests targeting `main`, never
-on integration branch pushes or pull requests into integration branches.
+The shipped adopter workflow `codeflow-ci.yml` runs the hosted test gate on
+every pull request, including those targeting integration branches. It runs
+`essential` when configured and `full` otherwise. It also runs on pushes to
+`main` or `master`, on a schedule and on manual dispatch. The registry
+workflow `codeflow-registry.yml` also runs on pushes to `integration/**`.
+
+The table describes a **target design** in which only pull requests into
+`main` trigger hosted CI. CodeFlow ships no toggle for this design.
+Keep the shipped checks in place unless your repository has reviewed and
+adopted its own workflow changes.
 
 | Where | Checks |
 |---|---|
 | Local | Focused tests, shadow receipt checks and the full candidate gate before proposing a merge into `main` |
 | Both | Formatting, record validation and quick deterministic tests with matching tools and inputs |
-| CI | Trusted policy, pull request metadata and provenance checks |
+| CI | Hosted test gate, secret scan, dependency audit, trusted policy, pull request metadata and provenance checks |
 
 At merge, reuse green results only for unchanged trees, workflows and
 trusted inputs. Rerun missing or stale checks before merging.
-
-The [shipped workflows](releasing.md#where-ci-suites-run) also run short
-checks on integration pull requests and have push and scheduled jobs.
-`codeflow update` alone does not select main-only CI.
 
 Mutation testing is optional. Run it locally on changed logic. Inspect
 survivors for missing tests or equivalent behavior. Never block a merge

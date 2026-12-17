@@ -19,7 +19,7 @@ fn finding(field: &str, message: &str) -> Finding {
     }
 }
 
-/// Check required fields only. Either verdict may be well formed.
+/// Check required fields and consistency between the verdict and counts.
 #[must_use]
 pub fn check(bytes: &[u8]) -> Vec<Finding> {
     let receipt = match serde_json::from_slice::<Value>(bytes) {
@@ -40,8 +40,21 @@ pub fn check(bytes: &[u8]) -> Vec<Finding> {
             findings.push(finding(field, "expected 40 hexadecimal digits"));
         }
     }
-    if !matches!(receipt["verdict"].as_str(), Some("APPROVE" | "CHANGES")) {
+    let verdict = receipt["verdict"].as_str();
+    if !matches!(verdict, Some("APPROVE" | "CHANGES")) {
         findings.push(finding("verdict", "expected APPROVE or CHANGES"));
+    }
+    if verdict == Some("APPROVE")
+        && ["blocking", "high"].iter().any(|&level| {
+            receipt["severity_counts"][level]
+                .as_u64()
+                .is_some_and(|n| n > 0)
+        })
+    {
+        findings.push(finding(
+            "verdict",
+            "APPROVE requires zero blocking and high findings",
+        ));
     }
     for level in ["blocking", "high", "medium", "low"] {
         if !receipt["severity_counts"][level].is_u64() {
@@ -82,6 +95,17 @@ mod tests {
         value["verdict"] = json!("CHANGES");
         value["severity_counts"]["blocking"] = json!(1);
         assert!(check(value.to_string().as_bytes()).is_empty());
+    }
+
+    #[test]
+    fn approval_requires_zero_blocking_and_high_counts() {
+        for level in ["blocking", "high"] {
+            let mut value = receipt();
+            value["severity_counts"][level] = json!(1);
+            let findings = check(value.to_string().as_bytes());
+            assert_eq!(findings.len(), 1, "{level}");
+            assert_eq!(findings[0].field, "verdict");
+        }
     }
 
     #[test]

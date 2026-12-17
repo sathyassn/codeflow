@@ -10,7 +10,7 @@ pub enum ReviewCommand {
     /// Check a JSON verdict receipt and report findings in shadow mode by default.
     ReceiptCheck {
         path: PathBuf,
-        /// Exit 1 if the receipt has any findings.
+        /// Exit 1 on receipt validation errors.
         #[arg(long)]
         strict: bool,
     },

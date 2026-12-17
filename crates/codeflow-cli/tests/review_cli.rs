@@ -52,8 +52,9 @@ fn documented_receipt_and_changes_are_valid() {
         .0;
     check_modes(Some(example), &[]);
     let mut receipt: Value = serde_json::from_str(example).unwrap();
-    receipt["verdict"] = "CHANGES".into();
     receipt["severity_counts"]["high"] = 1.into();
+    check_modes(Some(&receipt.to_string()), &["verdict"]);
+    receipt["verdict"] = "CHANGES".into();
     check_modes(Some(&receipt.to_string()), &[]);
     receipt.as_object_mut().unwrap().remove("not_verified");
     receipt["head_sha"] = "short".into();
