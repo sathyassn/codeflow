@@ -33,6 +33,11 @@ created: {{DATE}}
      and revision when applicable; do not duplicate it here or invent an
      external_refs frontmatter field. -->
 
+## Outcome
+
+<!-- State the observable result. Who can do what, and how can they tell
+     it worked? -->
+
 ## Delta against current capability
 
 <!-- Optional, for a brownfield change: express the spec as a delta against the
@@ -77,9 +82,15 @@ created: {{DATE}}
 
      With two or more epics, split the mix and the envelope by epic. -->
 
+## Failure boundaries
+
+<!-- Which inputs or failures must stop the operation? Specify the response
+     the caller sees and which state must remain unchanged. -->
+
 ## Edge cases
 
-<!-- The inputs and states most likely to be mishandled. -->
+<!-- Give the expected behavior at each relevant limit, including empty
+     input or a repeated request where applicable. -->
 
 ## Open questions
 

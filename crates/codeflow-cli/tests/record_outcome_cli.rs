@@ -126,7 +126,19 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
     assert!(epic.status.success(), "{}", text(&epic));
     let task = codeflow(root, &["task", "new", "--epic", "EPC-001", "Build it"]);
     assert!(task.status.success(), "{}", text(&task));
+    let spec = codeflow(root, &["spec", "new", "--for", "TSK-001", "Define it"]);
+    assert!(spec.status.success(), "{}", text(&spec));
 
+    let spec = read(root, "project-management/specs/SPC-001.md");
+    in_order(
+        &spec,
+        &[
+            "## Outcome",
+            "## Behavior",
+            "## Failure boundaries",
+            "## Edge cases",
+        ],
+    );
     let epic = read(root, "project-management/epics/EPC-001.md");
     in_order(
         &epic,
@@ -134,6 +146,8 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
             "## Summary",
             "## Outcome",
             "## Deliverables",
+            "## Failure boundaries",
+            "## Edge cases",
             "## Acceptance Criteria",
         ],
     );
@@ -144,6 +158,8 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
             "## Description",
             "## Outcome",
             "## Deliverables",
+            "## Failure boundaries",
+            "## Edge cases",
             "## Acceptance Criteria",
         ],
     );
@@ -221,8 +237,12 @@ fn update_marks_previous_release_records_and_later_ones_need_an_outcome() {
     write(root, &format!("project-management/tasks/{id}.md"), record);
     let head = head_commit(root);
 
+    let notes = ".codeflow/review-notes.md";
+    let invariant = "A failed import must preserve existing records.\n";
+    write(root, notes, invariant);
     let update = codeflow(root, &["update"]);
     assert!(update.status.success(), "{}", text(&update));
+    assert_eq!(read(root, notes), invariant);
     let state: toml::Table = toml::from_str(&read(root, state_file)).unwrap();
     let listed: std::collections::BTreeSet<&str> = state["outcome_present_uids"]
         .as_array()

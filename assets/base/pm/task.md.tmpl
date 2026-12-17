@@ -25,7 +25,7 @@ created: {{DATE}}
 
 ## Outcome
 
-<!-- One line saying what someone can do once this lands, in the form
+<!-- State the observable result for the user in one line, in the form
      "after this merges, <who> can <do what>". `codeflow validate --docs`
      refuses an open record created after the project adopted this section
      when the line is missing (`outcome_present_uids` in
@@ -63,6 +63,16 @@ created: {{DATE}}
      work a Hard task adds `- Half-top: <time> <one line>`, and a task past
      its top adds `- Cause: <blocker | wrong estimate | scope | review wait
      | host>; <finish | split | re-plan>`. Class stays in frontmatter. -->
+
+## Failure boundaries
+
+<!-- Name each relevant failure trigger, the response the caller sees
+     and any side effects that must never occur. -->
+
+## Edge cases
+
+<!-- Give a concrete input or starting state for each relevant limit or
+     retry and the expected result a reviewer can check. -->
 
 ## Acceptance Criteria
 

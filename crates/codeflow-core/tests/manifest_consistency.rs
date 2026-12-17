@@ -2840,6 +2840,56 @@ fn repo_text(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("{relative} is readable: {error}"))
 }
 
+#[test]
+fn planning_templates_and_skill_match_both_manifests_and_installed_copies() {
+    use codeflow_core::scaffold::{sha256_hex, state::InstalledManifest};
+
+    let root = repo_root();
+    let shipped = ScaffoldManifest::load(&DirSource::new(root.join("assets"))).unwrap();
+    let installed = InstalledManifest::load_or_default(&root, "unused").unwrap();
+    let check = |src: &str, dest: &str| {
+        let entry = shipped.entries.iter().find(|e| e.dest == dest).unwrap();
+        assert_eq!(entry.src, src, "{dest}");
+        assert_eq!(entry.ownership, Ownership::Managed, "{dest}");
+        assert!(entry.tiers.contains(&Tier::Full), "{dest}");
+        let file = &installed.files[dest];
+        assert_eq!(file.src, src, "{dest}");
+        assert_eq!(file.ownership, entry.ownership, "{dest}");
+        let source = repo_text(&format!("assets/base/{src}"));
+        assert_eq!(file.sha256, sha256_hex(source.as_bytes()), "{dest}");
+        assert_eq!(repo_text(dest), source, "{dest}");
+        assert_eq!(repo_text(&format!(".codeflow/.baseline/{dest}")), source);
+        source
+    };
+    for kind in ["spec", "epic", "task"] {
+        let template = check(
+            &format!("pm/{kind}.md.tmpl"),
+            &format!("project-management/templates/{kind}.md"),
+        );
+        let sections = level_two_sections(&template);
+        for heading in ["Outcome", "Failure boundaries", "Edge cases"] {
+            assert!(
+                sections
+                    .iter()
+                    .any(|(name, body)| name == heading && !body.trim().is_empty()),
+                "{kind} needs a prompt under {heading}"
+            );
+        }
+    }
+    for harness in [".agents", ".claude"] {
+        let plan = check(
+            "agents/skills/cf-plan/SKILL.md",
+            &format!("{harness}/skills/cf-plan/SKILL.md"),
+        );
+        assert!(plan.lines().count() <= 140);
+        assert!(plan.contains(".codeflow/review-notes.md"));
+    }
+    assert!(shipped
+        .entries
+        .iter()
+        .all(|e| e.dest != ".codeflow/review-notes.md"));
+}
+
 /// The `## ` sections of a Markdown file, each as (heading, body).
 fn level_two_sections(text: &str) -> Vec<(String, String)> {
     let mut sections: Vec<(String, String)> = Vec::new();
