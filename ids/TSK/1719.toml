@@ -1,0 +1,11 @@
+id = "TSK-1719"
+uid = "0693872c-fa22-4a26-8e45-11721ddc493b"
+kind = "TSK"
+title = "Check review receipts offline and document adoption across repositories"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-17T22:48:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
