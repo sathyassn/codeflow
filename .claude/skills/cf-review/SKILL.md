@@ -6,7 +6,7 @@ description: Unified pre-PR and pre-MR code review standard across hosts and mod
 # cf-review: unified pre-PR and pre-MR review
 
 This skill is the single authoritative pre-PR and pre-MR review standard for
-every host and model family (Codex, Claude, Grok, Gemini) and for the
+every host and model family (an independent cross-family reviewer from a separate model family) and for the
 same-family fallback agent (`cf-reviewer`). It folds the former standalone
 security reviewer into one read-only pass with an always-on security floor and
 five trigger-loaded domain checklists.

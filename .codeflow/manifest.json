@@ -1313,7 +1313,7 @@
     ".agents/skills/cf-review/SKILL.md": {
       "src": "agents/skills/cf-review/SKILL.md",
       "ownership": "managed",
-      "sha256": "712432e9624b72e94d761c3562d41baa60a80ac702deca3ef4a968fcd226dc50",
+      "sha256": "07d5c2a3a36cbf6ed7fb80b6e8992b862949e456b8c44b2077b558d161e0b487",
       "exec": false
     },
     ".agents/skills/cf-review/references/backend-api-data.md": {
@@ -2705,7 +2705,7 @@
     ".claude/skills/cf-review/SKILL.md": {
       "src": "agents/skills/cf-review/SKILL.md",
       "ownership": "managed",
-      "sha256": "712432e9624b72e94d761c3562d41baa60a80ac702deca3ef4a968fcd226dc50",
+      "sha256": "07d5c2a3a36cbf6ed7fb80b6e8992b862949e456b8c44b2077b558d161e0b487",
       "exec": false
     },
     ".claude/skills/cf-review/references/backend-api-data.md": {
