@@ -1,0 +1,11 @@
+id = "TSK-1716"
+uid = "55cc7d4a-3989-41b9-9cb3-b253574e4da0"
+kind = "TSK"
+title = "Select tests offline with cf-test and codeflow test surface"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-17T22:47:16Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
