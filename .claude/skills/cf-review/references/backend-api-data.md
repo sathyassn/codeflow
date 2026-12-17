@@ -68,7 +68,11 @@ is material.
 
 - **D5. Identifier and case-normalization consistency.** Verify identifier
   and key handling and case normalization agree across all read, write, lookup,
-  and deduplication paths. Exercise case variants and normalization collisions.
+  and deduplication paths. Trace entity IDs across providers, collections,
+  tables, and service boundaries. Compare case folding, trimming, encoding,
+  and canonical format on both write and lookup paths. Flag lookups that pass
+  a raw ID from one provider against a canonicalized key in another.
+  Exercise case variants and normalization collisions.
 - **D6. Pre-save staleness and optimistic concurrency.** Verify that writes
   to external stores or shared state reject stale inputs. Check that the
   version check or equivalent concurrency protection holds through the
@@ -85,3 +89,7 @@ is material.
   converge across views and restarts, and that any permitted stale interval
   stays within the contract. Exercise a write followed by a read through
   the affected caller and cache or persistence boundary.
+- **Persistence test fidelity.** Inspect state mutations and ordering in test
+  fakes, stubs, and mock callbacks. If a real persistence write or ordering step
+  in production code were deleted or reordered, would the test fake/callback
+  still let the test pass?

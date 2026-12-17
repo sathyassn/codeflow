@@ -23,6 +23,11 @@ Keep fixes, amendments, and gate repairs with the implementer.
 | CI | Check every hosted run that exists or is required for the reviewed head. A red hosted check blocks approval. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
 | Both | Check applicable lint, build, tests, commit and policy validation, and scanners wherever the repository runs them. Cite each required result with its revision and scope. Local and hosted results each satisfy the gate assigned to that surface. |
 
+For an external repository that has never adopted `.codeflow/policy.json`,
+record the absent policy and any unavailable optional local scanners (such as
+`osv-scanner`) together in one non-blocking `not_verified` environment note.
+Any gate the repository requires still needs passing evidence.
+
 Never rerun a build just to make a flaky check pass. Report the failure
 and its evidence.
 
@@ -51,9 +56,10 @@ fires:
    outcome by this order: `block` when `git.security_review` or
    `git.dep_audit` is `block`; otherwise skipped when both are `off`;
    otherwise `warn` (reported and triaged, the default), which covers any
-   remaining mix of `warn` and `off`. A missing policy file, or a missing or
-   invalid key (anything but `block`, `warn` or `off`), fails the CI job
-   closed. Annotate matched hits as confirmed or false-positive with a
+   remaining mix of `warn` and `off`. Where the repository has adopted
+   `.codeflow/policy.json`, a missing policy file or a missing or invalid key
+   (anything but `block`, `warn` or `off`) fails the CI job closed.
+   Annotate matched hits as confirmed or false-positive with a
    reachability path instead of duplicating regexes. Never let prose override
    a blocking red scanner; a missing mandatory floor (secret scan, or an
    SCA/SAST gate at `block`) blocks, while `warn` findings are triaged and
@@ -106,6 +112,10 @@ stacked batch review cannot satisfy this requirement.
   consumers, including adapters, re-exports, generated callers, and tests.
   Check argument order, optional values, failure propagation, and whether
   shared callers still satisfy their contracts. Record the affected callers.
+- Trace entity IDs across providers, collections, tables, and service
+  boundaries. Compare normalization on both write and lookup paths, including
+  case folding, trimming, encoding, and canonical format. Flag a lookup that
+  uses a raw ID from one provider against a canonicalized key in another.
 - **Maintainer perspective.** Ask whether a smaller, clearer solution meets
   the same criteria. Check hidden coupling, operational diagnosability,
   reuse, ownership, blast radius, brittle shortcuts, duplicated knowledge,
@@ -130,9 +140,12 @@ stacked batch review cannot satisfy this requirement.
   oversized, malformed, out-of-order, and failure cases that the contract
   permits or must reject.
 - **Mock fidelity and test truthfulness.** Compare mock responses, errors,
-  ordering, and state changes with the real dependency contract. Check that
-  tests fail for a material regression. Reject tautologies, copied oracles,
-  mock-only wiring, weakened assertions, and test-only production paths.
+  ordering, and state changes with the real dependency contract. Inspect state
+  mutations and ordering in test fakes, stubs, and mock callbacks. If a real
+  persistence write or ordering step in production code were deleted or
+  reordered, would the test fake/callback still let the test pass?
+  Check that tests fail for a material regression. Reject tautologies, copied
+  oracles, mock-only wiring, weakened assertions, and test-only production paths.
   Compare the affected topology with the executed end-to-end evidence.
   Require one faithful vertical run through every applicable affected
   in-project and runtime boundary. A mocked changed boundary or uncontrolled
