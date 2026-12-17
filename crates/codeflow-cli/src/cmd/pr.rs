@@ -237,9 +237,11 @@ fn git_result<T>(result: Result<T, git2::Error>) -> Result<T, String> {
 }
 
 fn review_notes(root: &Path) -> Check {
-    let notes = read_markdown(&root.join(REVIEW_NOTES), MAX_MARKDOWN_BYTES)
+    let Some(notes) = read_markdown(&root.join(REVIEW_NOTES), MAX_MARKDOWN_BYTES)
         .map_err(|error| format!("cannot read {REVIEW_NOTES} ({error})"))?
-        .ok_or_else(|| format!("{REVIEW_NOTES} is missing"))?;
+    else {
+        return Ok(format!("optional {REVIEW_NOTES} is absent"));
+    };
     let lines =
         notes.matches('\n').count() + usize::from(!notes.is_empty() && !notes.ends_with('\n'));
     if lines > REVIEW_NOTES_MAX_LINES {
@@ -280,7 +282,8 @@ mod tests {
 
     #[test]
     fn reads_spec_headings_and_ignores_template_comments() {
-        let spec = "## Behavior\n\nUsers see their import count.\n\n## Edge cases\n\n+            Malformed input stops the import before records are written.";
+        let spec = "## Behavior\n\nUsers see their import count.\n\n## Edge cases\n\n\
+            Malformed input stops the import before records are written.";
         assert!(check_spec_sections(spec).is_ok());
         let template = "## Behavior\n\n<!-- State the behavior. -->\n\n## Edge cases\n\nTODO";
         assert!(check_spec_sections(template).is_err());

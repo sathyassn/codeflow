@@ -106,6 +106,16 @@ fn clean_branch_passes_in_both_modes_at_the_size_limits() {
 }
 
 #[test]
+fn strict_passes_without_optional_review_notes() {
+    let (dir, repo) = repository("feat/import");
+    std::fs::remove_file(dir.path().join(".codeflow/review-notes.md")).unwrap();
+    commit(&repo, "chore: remove optional review notes");
+    let strict = run(dir.path(), &["--spec", "task.md", "--strict"], 0);
+    assert!(strict.contains("PASS review-notes |"), "{strict}");
+    assert!(strict.contains("STRICT findings | 0"), "{strict}");
+}
+
+#[test]
 fn shadow_warns_and_strict_fails_for_the_same_findings() {
     let (dir, repo) = repository("scratch");
     std::fs::write(
@@ -152,7 +162,7 @@ fn reports_file_count_and_missing_inputs() {
     commit(&repo, "feat: add parts");
     std::fs::remove_file(dir.path().join(".codeflow/review-notes.md")).unwrap();
     let shadow = run(dir.path(), &["--base", "main"], 0);
-    assert!(shadow.contains("SHADOW warning review-notes |"), "{shadow}");
+    assert!(shadow.contains("PASS review-notes |"), "{shadow}");
     assert!(
         shadow.contains("SHADOW warning outcomes-and-failure-boundaries |"),
         "{shadow}"

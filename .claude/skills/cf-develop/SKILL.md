@@ -82,8 +82,9 @@ assurance.
       cycle count decides: continue while repairs produce relevant evidence;
       diagnose a stalled mechanism, an invalid assumption or a materially
       changed scope (split, redesign, or surface the operator-owned
-      decision). Follow the standalone `hill-climbing` producer contract for
-      multi-round defect elimination and monotonic regression ratchets.
+      decision). If the workspace has the `hill-climbing` skill installed,
+      follow its producer contract to fix defects across rounds and keep
+      earlier fixes covered by regression tests.
    d. **Verify**: targeted tests, the checks that read what changed as
       "Prove it at every surface" says (for example `cargo test -p <crate>`,
       `codeflow test --mode essential --only <target>`),
