@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use codeflow_core::hooks::repo;
+use codeflow_core::hooks::{landed_policy, repo};
 use codeflow_core::workgraph::{declared_work_target_at_revision, default_work_target, history};
 
 use super::{
@@ -24,9 +24,8 @@ pub(super) fn resolve(
     root: &Path,
     args: &CiArgs,
     environment: &BTreeMap<String, String>,
-    policy: &super::GitPolicy,
+    protected: &[String],
 ) -> Result<Context, String> {
-    let protected = &policy.protected_branches;
     let env = |key: &str| environment.get(key).cloned().filter(|v| !v.is_empty());
     let detected = detect_range(env, protected);
     let (head, branch) = head_context(root, args, environment, &detected)?;
@@ -40,7 +39,7 @@ pub(super) fn resolve(
     // Eligibility is decided once: a declared target that may not select the
     // base selects no acceptance target either.
     let declared = if explicit_target.is_none() {
-        eligible_declared(root, args, &branch, &head, policy, base_falls_back)?
+        eligible_declared(root, args, &branch, &head, protected, base_falls_back)?
     } else {
         None
     };
@@ -166,7 +165,8 @@ pub(in crate::cmd) enum Declared {
 }
 
 /// Judge a branch's declared target the same way for `codeflow ci` and the
-/// pre-push hook. A protected branch or the configured root branch counts.
+/// pre-push hook. A protected branch or the root branch named by trusted
+/// policy counts.
 /// An epic line counts only when
 /// trusted records bind it to the branch's epic or a standalone task's
 /// declared target: those on the protected branch, or those at the line's
@@ -181,7 +181,7 @@ pub(in crate::cmd) fn judged_declared_target(
     branch: &str,
     head: &str,
     protected: &[String],
-    configured_root: Option<&str>,
+    trusted_root: Option<&str>,
 ) -> Result<Option<Declared>, String> {
     use codeflow_core::workgraph::{epic_line_binding, EpicLineBinding};
     let Some(target) = declared_target(root, branch, head)? else {
@@ -193,7 +193,7 @@ pub(in crate::cmd) fn judged_declared_target(
         ..Default::default()
     };
     let shape = name != normalize(branch) && codeflow_core::workgraph::is_stable_work_target(&name);
-    if shape && (policy.branch_is_protected(&name) || configured_root == Some(name.as_str())) {
+    if shape && (policy.branch_is_protected(&name) || trusted_root == Some(name.as_str())) {
         return Ok(Some(Declared::Eligible(target)));
     }
     if !shape || codeflow_core::workgraph::line_adoption::epic_id(&name).is_err() {
@@ -247,19 +247,22 @@ fn eligible_declared(
     args: &CiArgs,
     branch: &str,
     head: &str,
-    policy: &super::GitPolicy,
+    protected: &[String],
     base_falls_back: bool,
 ) -> Result<Option<String>, String> {
-    // The push hook applies the destination's policy before calling CI.
-    let configured_root = (args.pushed_ref.is_none() && !args.advertisement_stdin)
-        .then_some(policy.root_branch.as_str());
-    let declared = judged_declared_target(
-        root,
-        branch,
-        head,
-        &policy.protected_branches,
-        configured_root,
-    )?;
+    // Resolve this independently of the declared target and the working
+    // copy's protected list. Without a trusted fetched default, no root
+    // branch is eligible through this exception. The push hook applies its
+    // own destination policy and supplies the target when one is needed.
+    let trusted_root = if args.pushed_ref.is_none() && !args.advertisement_stdin {
+        landed_policy::load_local(root)
+            .ok()
+            .filter(|landed| landed.remote_tracked)
+            .map(|landed| landed.policy.git.root_branch)
+    } else {
+        None
+    };
+    let declared = judged_declared_target(root, branch, head, protected, trusted_root.as_deref())?;
     let (target, reason) = match declared {
         None => return Ok(None),
         Some(Declared::Eligible(target)) => return Ok(Some(target)),

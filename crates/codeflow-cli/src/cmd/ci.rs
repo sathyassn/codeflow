@@ -72,8 +72,8 @@ pub struct CiArgs {
     /// Defaults to CI metadata, then the checkout. Without --into, its declared target selects
     /// the base when no --base or CI base exists: a task's `integration_target`,
     /// a plan/EPC-NNN branch's epic line, or the default branch for integration/*.
-    /// A protected branch, the configured `git.root_branch`, or a bound epic line may be a
-    /// declared target. To bind an epic line, records on a
+    /// A protected branch, the `git.root_branch` named by the fetched default branch's
+    /// policy, or a bound epic line may be a declared target. To bind an epic line, records on a
     /// protected branch or at the line's `origin/<line>` ref must bind the line to its epic,
     /// and the branch's task must belong to that epic or be a standalone task that declares the line.
     /// Declared bases use only `origin/<name>`;
@@ -415,7 +415,8 @@ fn run_checks(args: &CiArgs) -> i32 {
     };
 
     // Resolve names and pin revisions once before any range rule runs.
-    let context = match context::resolve(&root, args, &environment, &working.git) {
+    let context = match context::resolve(&root, args, &environment, &working.git.protected_branches)
+    {
         Ok(context) => context,
         Err(error) => {
             eprintln!(

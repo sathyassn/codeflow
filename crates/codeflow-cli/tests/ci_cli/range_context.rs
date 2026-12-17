@@ -269,6 +269,58 @@ fn task_target_selects_base_from_flag_ci_or_checkout() {
 }
 
 #[test]
+fn bare_ci_resolves_declared_root_only_from_the_fetched_default_policy() {
+    const POLICY: &str = ".codeflow/policy.json";
+    const ROOT: &str = "integration/workspace";
+    const DECOY: &str = "integration/decoy";
+
+    for (target, eligible) in [(DECOY, false), (ROOT, true)] {
+        let f = Line::new();
+        f.git(&["switch", "-q", "main"]);
+        f.write(POLICY, &format!(r#"{{"git":{{"root_branch":"{ROOT}"}}}}"#));
+        let base = f.commit("chore: configure the root branch");
+        f.git(&["update-ref", "refs/remotes/origin/main", &base]);
+        f.git(&[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ]);
+        f.git(&["switch", "-qc", target]);
+        f.write("line.md", "Line notes.\n");
+        let tip = f.commit("docs: add line notes");
+        f.git(&["update-ref", &format!("refs/remotes/origin/{target}"), &tip]);
+        f.git(&["switch", "-qc", "task/TSK-001-work"]);
+        let path = "project-management/tasks/TSK-001.md";
+        let task = std::fs::read_to_string(f.root().join(path)).unwrap();
+        f.write(path, &task.replace(LINE, target));
+        f.write(POLICY, &format!(r#"{{"git":{{"root_branch":"{DECOY}"}}}}"#));
+        f.commit("chore: change the declared target and root branch");
+
+        let text = output(&ci(&f, &[], None));
+        let expected_base = if eligible { &tip } else { &base };
+        assert!(
+            text.contains(&format!("range {}..", &expected_base[..8])),
+            "{target}: {text}"
+        );
+        assert_eq!(
+            text.contains(&format!(
+                "acceptance target '{target}' (branch declared target)"
+            )),
+            eligible,
+            "{text}"
+        );
+        if !eligible {
+            assert!(
+                text.contains(&format!(
+                    "branch declared target '{target}' must name a protected branch"
+                )) && text.contains("base falls back to the policy protected branches"),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unresolved_declared_target_warns_before_findings() {
     let f = Line::new();
     // The protected branch binds the missing line, so only resolution fails.
