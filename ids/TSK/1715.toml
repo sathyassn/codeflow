@@ -1,0 +1,11 @@
+id = "TSK-1715"
+uid = "3667c820-c1dd-496a-8249-2980a4eb7bc2"
+kind = "TSK"
+title = "Check pull request readiness from cf-develop and codeflow pr preflight"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-17T22:46:44Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
