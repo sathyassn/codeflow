@@ -1,0 +1,11 @@
+id = "TSK-1713"
+uid = "ad9a253b-b701-410d-b0fb-02568ae91ac0"
+kind = "TSK"
+title = "Isolate saved-state guard fixtures and allow Windows progress past the base timeout"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-17T01:50:35Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
