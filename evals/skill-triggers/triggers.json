@@ -3,6 +3,18 @@
   "notes": "Organic prompts for lexical description-trigger diagnostics. Grade by whether the named skill description should match, not by agent self-report. Negatives must share non-scent description words and omit the skill's scent. These checks do not establish runtime routing or model qualification.",
   "skills": [
     {
+      "id": "cf-test",
+      "scent": ["tests", "probe", "gaps"],
+      "should_trigger": [
+        "Choose tests for the changed behavior and check for gaps",
+        "Record a failing probe and repeat it after implementation"
+      ],
+      "should_not_trigger": [
+        "Review the implementation for readability",
+        "Choose a release date before publishing"
+      ]
+    },
+    {
       "id": "cf-docs-portal",
       "scent": ["portal", "guide", "documentation"],
       "should_trigger": [

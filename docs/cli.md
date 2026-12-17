@@ -223,6 +223,8 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--template <NAME>` | Write an embedded test-config template by name. |
 | | `--replace` | Explicitly replace an existing config when applying --template. |
 | | `--add-target` | Interactively append one target to the existing config. |
+| `codeflow test surface` | | Report missing test classes for changed paths as JSON without running the gate |
+| | `--strict` | Exit 1 for missing classes. Shadow mode reports gaps and exits 0. |
 | `codeflow reserve <COMMAND>...` | | Run a direct heavy command in a heavy-run slot, beside other heavy runs |
 | | `--wait-seconds <WAIT_SECONDS>` | Maximum seconds to wait while a host-exclusive target holds the host. Zero refuses immediately. Other heavy runs never make a reserve wait. Default `0`. |
 | | `--timeout-seconds <TIMEOUT_SECONDS>` | Stop the command and its descendants after this many seconds. Default `3600`. |
@@ -551,6 +553,20 @@ and CI runs it again.
 | Coverage | File and aggregate thresholds count toward the verdict; `changed_files` rules are rejected until an explicit comparison base exists (ADR-0021) |
 | Captured output | Bounded, with truncation reported |
 | `test setup` | Detects only at the repository root; monorepos declare package `cwd` targets; never automatically replaces populated or malformed config |
+
+Before committing, run `codeflow test surface` on staged, unstaged and
+non-ignored untracked paths. JSON lists changed paths, matching tests
+(class and path) and missing classes per surface. Shadow mode exits 0 on
+gaps, `--strict` exits 1, and scan errors exit 2.
+
+Names match whole words case-insensitively for API/contracts, persistence/state,
+auth/policy, CLI/flags, config/migrations and UI/flows. For example,
+`src/auth.rs` matches `tests/auth_unit.rs`, `tests/auth_contract.rs` and
+`tests/auth_probe.rs`. Integration includes contract and e2e tests.
+Adversarial includes probe and negative tests. Rust files under `tests/`
+outside `src/` default to integration. Deleted tests never count.
+Inspect the diff and run tests separately. Names cannot prove coverage,
+and the scan excludes committed changes.
 
 Heavy runs share the host by capacity and start with fewer jobs past its
 budget; only a `host_exclusive` target runs alone
