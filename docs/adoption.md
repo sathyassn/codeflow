@@ -457,9 +457,9 @@ Install the chosen v4 release. Repeat this checklist in each repository.
 #### Fast checks for a main-only CI setup
 
 The shipped adopter workflow `codeflow-ci.yml` runs the hosted test gate on
-every pull request, including those targeting integration branches. It runs
-`essential` when configured and `full` otherwise. It also runs on pushes to
-`main` or `master`, on a schedule and on manual dispatch. The registry
+every pull request, including those targeting integration branches. Pull
+requests run `essential` when configured and `full` otherwise. Pushes to
+`main` or `master`, scheduled runs and manual runs always use `full`. The registry
 workflow `codeflow-registry.yml` also runs on pushes to `integration/**`.
 
 The table describes a **target design** in which only pull requests into
