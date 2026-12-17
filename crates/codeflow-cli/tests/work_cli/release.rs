@@ -438,6 +438,7 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
     let untracked = manifest["untracked"].as_array().unwrap();
     let mut restored_quoted = false;
     let mut restored_binary = false;
+    #[cfg(unix)]
     let mut restored_symlink = false;
     for entry in untracked {
         let kind = entry["kind"].as_str().unwrap();
@@ -474,8 +475,8 @@ fn release_f1_preserves_staged_unstaged_cancelling_and_special_untracked() {
                         std::fs::read_link(&dest).unwrap(),
                         PathBuf::from("../src/both.rs")
                     );
+                    restored_symlink = true;
                 }
-                restored_symlink = true;
             }
         }
     }
