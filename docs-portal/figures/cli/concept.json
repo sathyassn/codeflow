@@ -8,7 +8,7 @@
     "idea": "Thirty subcommands sit in six jobs. The settings presets, git hooks and CI run three of them for you.",
     "title": "The command surface, by job",
     "kicker": "Command reference",
-    "caption": "You type twenty-seven commands. The wiring that init installs calls hook, git-hook and ci.",
+    "caption": "You type twenty-seven commands, and the wiring that init installs calls hook, git-hook and ci.",
     "states": [
       {
         "name": "typed",
