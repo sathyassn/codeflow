@@ -2,7 +2,8 @@
 
 Load this checklist inside `cf-review` (or `cf-reviewer` in fallback) when API
 endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage,
-tenancy or row-level security (RLS), background jobs, or
+tenancy or row-level security (RLS), background jobs, identifier handling,
+state mappings, or
 concurrency/transaction paths change.
 
 For performance-, scale-, or concurrency-sensitive paths, apply
@@ -63,3 +64,17 @@ is material.
   I/O inside async executors.
 - Verify errors and structured logs give operators enough context (IDs, state,
   boundary, cause) to diagnose incidents without leaking secrets or PII.
+
+## Adversarial checks
+
+- **D5. Identifier and case-normalization consistency.** Verify identifier
+  and key handling and case normalization agree across all read, write, lookup,
+  and deduplication paths. Exercise case variants and normalization collisions.
+- **D6. Pre-save staleness and optimistic concurrency.** Verify that writes
+  to external stores or shared state reject stale inputs. Check that the
+  version check or equivalent concurrency protection holds through the
+  mutation so a concurrent change between check and write (TOCTOU) cannot
+  cause an overwrite.
+- **D7. Unknown enum, status, and context states.** Exercise unknown, unmapped,
+  and unexpected values. Verify that they fail closed, without silently
+  defaulting to a valid state or falling through to normal processing.

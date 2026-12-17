@@ -30,6 +30,13 @@ Review the whole unit at one head, with the scope and manner
 evidence" define; the brief follows
 `cf-model-orchestrator/resources/quality/findings.md`.
 
+Apply the skill's dedicated single-PR/MR deep review before pushing the
+reviewed revision or assigning each newly raised feature PR/MR. Verify every
+ticket or work-item reference in the title, description, and commits against
+the configured tracker, actual change scope, and target branch or stacked
+base. Treat a missing dedicated pass or failed reference verification as a
+blocker.
+
 ## Procedure
 
 1. Read the acceptance criteria and list them.

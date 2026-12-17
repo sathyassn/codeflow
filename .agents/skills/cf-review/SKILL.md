@@ -24,6 +24,15 @@ Review the whole unit at one head (`git diff <base>...HEAD`, every touched
 file, the acceptance criteria, linked capabilities or ADRs, and cited gate and
 scanner outputs). Missing acceptance criteria are a blocker finding.
 
+- Each newly raised feature PR or MR requires a dedicated single-PR/MR deep
+  review at its own head against its actual target branch or stacked base
+  before pushing that revision or assigning the request. A multi-PR/MR
+  stacked batch review cannot satisfy this requirement.
+- Verify every ticket or work-item key or ID in the PR/MR title, description,
+  and commits in the repository's configured tracker. Confirm each item exists
+  and matches both the actual change scope and the target branch or stacked
+  base. Record tracker evidence for each reference. A missing, unverifiable,
+  or mismatched reference blocks approval.
 - Verify every criterion against two questions: is it supported by evidence on
   this revision, and does the result achieve the stated outcome for the
   affected user? If every criterion passes while the task's outcome is still
@@ -125,7 +134,7 @@ checklist in the verdict.
 |---|---|---|
 | Security | [references/security.md](references/security.md) | Load when hooks, guards, policy, CI, templates, auth or authz, sandbox or credential paths, untrusted-input sinks, crypto, or dependencies change |
 | Frontend & UX/UI | [references/frontend-ui.md](references/frontend-ui.md) | Load when user-facing web, mobile, desktop, CLI-TUI, or interactive UI surfaces, components, styles, routes, copy, or client state change |
-| Backend / API / Data | [references/backend-api-data.md](references/backend-api-data.md) | Load when API endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage, tenancy/RLS, background jobs, or concurrency/transaction paths change |
+| Backend / API / Data | [references/backend-api-data.md](references/backend-api-data.md) | Load when API endpoints, RPC/IPC/CLI contracts, schemas, migrations, queries, storage, tenancy/RLS, background jobs, identifier handling, state mappings, or concurrency/transaction paths change |
 | Infra / CI / Scripts | [references/infra-ci-scripts.md](references/infra-ci-scripts.md) | Load when CI/CD workflows, containers, IaC, release pipelines, hooks, or automation scripts change |
 | Docs & Artifacts | [references/docs-artifacts.md](references/docs-artifacts.md) | Load when documentation, ADRs, specs, READMEs, runbooks, changelog notes, task or epic records, or generated artifacts change |
 
