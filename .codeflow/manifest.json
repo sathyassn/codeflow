@@ -2951,7 +2951,7 @@
     "CLAUDE.md": {
       "src": "CLAUDE.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "2ead9b35d9a802ea618b4ea3df85698a8aca74587119a142645c1edf2dcb21c4",
+      "sha256": "323cf8a0e6d439411f7b1f83a7d5e6826a5ce66a5322723f2c76f8647886c012",
       "exec": false
     },
     "docs/architecture.md": {
