@@ -366,11 +366,15 @@ fn render_pointers(see: &[String]) -> String {
 /// the reason in parentheses.
 #[must_use]
 pub fn render_moment_pointer(pointer: &Pointer) -> String {
+    render_moment_pointer_at(pointer, &render_pointer(&pointer.target))
+}
+
+fn render_moment_pointer_at(pointer: &Pointer, target: &str) -> String {
     let mut out = String::new();
     if pointer.must_open {
         out.push_str("MUST OPEN ");
     }
-    out.push_str(&render_pointer(&pointer.target));
+    out.push_str(target);
     if let Some(section) = &pointer.section {
         let _ = write!(out, " \"{section}\"");
     }
@@ -387,7 +391,13 @@ pub fn render_moment_pointer(pointer: &Pointer) -> String {
 /// may hold a comma.
 fn render_moment_pointers(see: &[Pointer]) -> String {
     see.iter()
-        .map(render_moment_pointer)
+        .map(|pointer| {
+            let target = pointer.target.strip_prefix(".codeflow/rules/").map_or_else(
+                || render_pointer(&pointer.target),
+                |filename| format!("`{filename}`"),
+            );
+            render_moment_pointer_at(pointer, &target)
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }

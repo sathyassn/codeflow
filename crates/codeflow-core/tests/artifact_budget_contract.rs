@@ -6,7 +6,8 @@
 //! place it is read, so content can move between the kernel, an index and a
 //! triggered section without losing one.
 //!
-//! Size is a reported measure, never a failure here: `codeflow doctor`
+//! The shipped always-loaded pair has a byte ceiling at each tier. Other
+//! size measures are advisory. `codeflow doctor`
 //! reports the kernel, the reading chain, the always-loaded set and each
 //! shipped skill and agent against the advisory guidelines in
 //! `codeflow_core::reading`, each with its basis (ADR-0083), and this test
@@ -116,6 +117,30 @@ fn each_tier_selects_its_own_rendered_contract() {
         selected_source(&manifest, "CLAUDE.md", Tier::Minimal),
         "CLAUDE.minimal.md.tmpl"
     );
+}
+
+/// The ceiling is the normalized byte count of the shipped startup pair
+/// after the context trim. Project-owned instructions and per-project values
+/// are outside this scaffold budget. See the rule-map contract for the
+/// installed import-chain check.
+#[test]
+fn always_loaded_instructions_fit_the_tier_budget() {
+    let manifest = manifest();
+    let base = repo_root().join("assets/base");
+    for (tier, ceiling) in [
+        (Tier::Minimal, 8_882),
+        (Tier::Standard, 12_330),
+        (Tier::Full, 12_483),
+    ] {
+        let bytes: usize = ["AGENTS.md", "CLAUDE.md"]
+            .map(|dest| authored_len(&read(&base.join(selected_source(&manifest, dest, tier)))))
+            .into_iter()
+            .sum();
+        assert!(
+            bytes <= ceiling,
+            "{tier}: always-loaded instructions use {bytes} bytes, over the {ceiling}-byte ceiling"
+        );
+    }
 }
 
 /// The manifest `SKILL.md` sources, keyed by skill name.
@@ -368,8 +393,11 @@ fn agents_byte_efficiency_cannot_delete_semantic_duties() {
                 "secret protection",
                 "no AI attribution, emoji or staged secrets",
             ),
-            ("work-start identity", "work-start check first"),
-            ("proven cleanup", "cleanup needs merge proof"),
+            (
+                "work-start identity",
+                "Work-start check first (identity, intent-match, currency)",
+            ),
+            ("proven cleanup", "Cleanup needs merge proof"),
             ("materiality", "Find broadly; act by materiality"),
             (
                 "human safety authority",
@@ -679,6 +707,14 @@ fn claude_byte_efficiency_cannot_delete_semantic_duties() {
                 ("qualified model bindings", "current-ensemble.json"),
                 ("bounded parallelism", "bounded fan-out"),
                 ("mandatory lifecycle route", "workflow-lifecycle.md"),
+                (
+                    "Claude execution trigger",
+                    "Before dispatch or review, open \"Claude execution\"",
+                ),
+                (
+                    "central forge identity rule",
+                    "Apply the forge-account comparison in AGENTS.md",
+                ),
             ],
         );
     }
@@ -688,7 +724,7 @@ fn claude_byte_efficiency_cannot_delete_semantic_duties() {
             ("common authority", "@AGENTS.md"),
             ("tier honesty", "no method machinery"),
             ("fail-closed sandbox", "fail-closed sandbox"),
-            ("cross-harness boundary", "one harness's settings do not"),
+            ("cross-harness boundary", "One harness's settings do not"),
             ("hook enforcement", "hook-enforced"),
         ],
     );
@@ -2825,12 +2861,24 @@ fn outcome_first_rules_live_at_their_owners() {
 fn installed_contract_carries_the_outcome_first_kernel() {
     let root = repo_root();
     let clauses = [
-        ("result before gates", "a gate or criterion is evidence toward the result, never the result"),
-        ("done here versus dependent", "Separate what is done here from what still depends on other work"),
-        ("report order", "open with the result and where it stands, then what would change it and who resolves it"),
-        ("anchoring summary", "A summary anchors the reader in a few lines"),
-        ("one attention marker", "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed"),
-        ("dash guideline", "avoid em and en dashes in prose"),
+        (
+            "result before gates",
+            "Name the result, user and proof. Gates are evidence.",
+        ),
+        (
+            "done here versus dependent",
+            "Separate finished work from dependencies.",
+        ),
+        (
+            "report order",
+            "State what remains, who acts and what the reader must do, with steps last.",
+        ),
+        ("anchoring summary", "Anchor summaries."),
+        (
+            "one attention marker",
+            "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed",
+        ),
+        ("dash guideline", "Avoid em and en dashes in prose."),
     ];
     for path in ["AGENTS.md", ".codeflow/.baseline/AGENTS.md"] {
         assert_contains_all(&root.join(path), &clauses);

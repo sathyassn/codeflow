@@ -43,6 +43,25 @@ does not install its repository release pipeline or make scaffold metadata
 the project's version. Discover that policy before release work; propose
 missing automation for adoption rather than silently enabling publication.
 
+## Claude settings
+
+Read this before changing the Claude permission preset or retrying a failed
+sandboxed command. The fail-closed preset in `.claude/settings.json` permits
+sandbox-contained Bash, public web research and local development binding.
+One auto-classified unsandboxed retry is available for a trusted installed
+tool that needs host state, such as Herdr or the official Codex plugin.
+Destructive, privileged and secret boundaries still apply.
+
+Select auto mode in the active host or user settings and set
+`autoMode.classifyAllShell` at user or CLI scope. Claude ignores repo
+requests for both. Use `/cf-customize` where installed to canary effective
+settings and report the observed mode. Codex uses `.codex/config.toml` and
+Grok Build uses `.grok/hooks/`.
+
+The shared settings disable `includeCoAuthoredBy` and clear commit and PR
+`attribution`, including session links. The commit-msg hook and git-guard
+enforce the floor if the host ignores those settings.
+
 ## The rules
 
 - **Branches:** `{prefix}/{kebab-name}`. Prefixes: `feat/ fix/ docs/ refactor/
@@ -112,6 +131,12 @@ is refused; a human at their own terminal is warned. See `worktrees.md`.
 
 ## Bodies of work
 
+Use one full gate and one hosted run on the exact candidate under the
+project's adopted gate policy. A standalone PR is its own candidate. Reopen
+whole-unit review after hand-resolving a product hunk. Advance the line to the
+gated tree. Reviewed work that becomes ready later joins the next candidate.
+
+
 **Bodies of work:** a multi-task epic lands on a non-protected
 `integration/<epic>` branch (agents merge there) in batches: every
 reviewed task head ready when the line lands goes on one candidate, gated
@@ -140,6 +165,12 @@ unchanged. An unlanded entry or unreadable adoption history does not
 authorize the binding.
 
 ## PR bodies
+
+Each unit's PR carries code, tests, docs and criteria changes with a reason
+for each removal. Checks follow effects. Update stale documentation and record
+task acceptance last where work records are used. Include the standing reviews
+identified by `codeflow models resolve` where model routing is installed.
+
 
 **PR bodies:** follow the template and the sections `codeflow ci` requires
 for the PR's class (`cf-ship` owns the format where installed). Every PR
