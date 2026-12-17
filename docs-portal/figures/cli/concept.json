@@ -5,10 +5,10 @@
     "family": "structure",
     "binding": "authored",
     "question": "What can the binary do, and which commands are never typed by hand?",
-    "idea": "Twenty-nine subcommands sit in six jobs, and three of them are run for you by the settings presets, the git hooks and CI.",
+    "idea": "Thirty subcommands cover six jobs. The settings presets, git hooks and CI run three commands for you.",
     "title": "The command surface, by job",
     "kicker": "Command reference",
-    "caption": "You type twenty-six of the commands; hook, git-hook and ci are called by the wiring that init installs.",
+    "caption": "You type twenty-seven commands. The wiring that init installs calls hook, git-hook and ci.",
     "states": [
       {
         "name": "typed",
@@ -349,14 +349,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 208,
+          "cx": 190,
           "cy": 139,
           "r": 7,
           "id": "g2c1"
         },
         {
           "text": "validate",
-          "x": 224,
+          "x": 206,
           "y": 144,
           "style": "mono",
           "for": [
@@ -366,14 +366,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 326,
+          "cx": 290,
           "cy": 139,
           "r": 7,
           "id": "g2c2"
         },
         {
           "text": "integrate",
-          "x": 342,
+          "x": 306,
           "y": 144,
           "style": "mono",
           "for": [
@@ -383,14 +383,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 452,
+          "cx": 399,
           "cy": 139,
           "r": 7,
           "id": "g2c3"
         },
         {
           "text": "doctor",
-          "x": 468,
+          "x": 415,
           "y": 144,
           "style": "mono",
           "for": [
@@ -400,14 +400,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 553,
+          "cx": 482,
           "cy": 139,
           "r": 7,
           "id": "g2c4"
         },
         {
           "text": "work",
-          "x": 569,
+          "x": 498,
           "y": 144,
           "style": "mono",
           "for": [
@@ -417,18 +417,35 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 630,
+          "cx": 548,
           "cy": 139,
           "r": 7,
           "id": "g2c5"
         },
         {
           "text": "reserve",
-          "x": 646,
+          "x": 564,
           "y": 144,
           "style": "mono",
           "for": [
             "g2c5"
+          ]
+        },
+        {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 639,
+          "cy": 139,
+          "r": 7,
+          "id": "g2c6"
+        },
+        {
+          "text": "review",
+          "x": 655,
+          "y": 144,
+          "style": "mono",
+          "for": [
+            "g2c6"
           ]
         },
         {
@@ -1011,6 +1028,23 @@
           ]
         },
         {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 280,
+          "cy": 263,
+          "r": 7,
+          "id": "g2c6"
+        },
+        {
+          "text": "review",
+          "x": 294,
+          "y": 268,
+          "style": "mono",
+          "for": [
+            "g2c6"
+          ]
+        },
+        {
           "deco": "rule",
           "shape": "line",
           "x1": 8,
@@ -1226,7 +1260,7 @@
         ],
         [
           "Verify",
-          "`test`, `validate`, `integrate`, `doctor`, `work`, `reserve`",
+          "`test`, `validate`, `integrate`, `doctor`, `work`, `reserve`, `review`",
           "none"
         ],
         [

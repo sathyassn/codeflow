@@ -1548,6 +1548,14 @@ fn the_scan_does_not_flag_the_strict_decodes() {
 // Exceptions concern prose, diagnostics, schema validation, or a language
 // whose lexical grammar explicitly includes Unicode separators. Counts reject both new calls and stale exceptions.
 const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // Only rejects blank review notes. No path, SHA or verdict is trimmed.
+    (
+        "crates/codeflow-core/src/review_receipt.rs",
+        "check",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
     // TSK-1390: a stored tree or index name read strictly as UTF-8. One that
     // is not reads as a name that lands on every enforcement path, and refuses
     // when its position can reach one, so a failed decode never reads as an

@@ -162,6 +162,9 @@ enum Command {
     Portal(cmd::portal::PortalArgs),
     /// Validate record frontmatter; --docs adds the doc-graph integrity lint.
     Validate(cmd::validate::ValidateArgs),
+    /// Check review evidence offline.
+    #[command(subcommand)]
+    Review(cmd::review::ReviewCommand),
     /// Verify a commit range + branch name against policy — the portable,
     /// binary-sourced CI check (auto-detects the CI platform's range).
     Ci(cmd::ci::CiArgs),
@@ -215,6 +218,7 @@ fn touches_registry(command: &Command) -> bool {
             | Command::GitHook(_)
             | Command::Ci(_)
             | Command::Validate(_)
+            | Command::Review(_)
             | Command::Work(_)
             | Command::Estimate(_)
             | Command::Models(_)
@@ -490,7 +494,7 @@ fn run() -> anyhow::Result<()> {
     // skip unrelated project-state reads to remain isolated.
     if !matches!(
         cli.command,
-        Command::Update { .. } | Command::Estimate(_) | Command::Models(_)
+        Command::Update { .. } | Command::Estimate(_) | Command::Models(_) | Command::Review(_)
     ) {
         if let Some(warning) = scaffold::version_skew_warning(&cwd, BINARY_VERSION) {
             eprintln!("{warning}");
@@ -549,6 +553,7 @@ fn run() -> anyhow::Result<()> {
         Command::Reserve(args) => std::process::exit(cmd::reserve::run(&args)),
         Command::Portal(args) => std::process::exit(cmd::portal::run(&args, &assets)),
         Command::Validate(args) => std::process::exit(cmd::validate::run(&args)),
+        Command::Review(command) => std::process::exit(cmd::review::run(&command)),
         Command::Ci(args) => std::process::exit(cmd::ci::run(&args)),
         Command::Status(args) => std::process::exit(cmd::status::run(&args)),
         Command::Integrate(args) => std::process::exit(cmd::integrate::run(&args)),

@@ -29,7 +29,15 @@ pub const JOBS: [(&str, &[&str]); 6] = [
     ("Enforce", &["hook", "git-hook", "ci", "policy", "remote"]),
     (
         "Verify",
-        &["test", "reserve", "validate", "integrate", "doctor", "work"],
+        &[
+            "test",
+            "reserve",
+            "validate",
+            "review",
+            "integrate",
+            "doctor",
+            "work",
+        ],
     ),
     (
         "Remember",
