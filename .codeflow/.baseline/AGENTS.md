@@ -13,7 +13,7 @@ Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors a
 - **Find broadly; act by materiality.** Fix findings in the open PR that owns them. Track uncovered material issues once. Record nits.
 - **Prove it where it runs.** Verify effects upstream, downstream and where users see them. Disclose mocks.
 - **Plan once, at the breakdown.** Set outcome-sized tasks and criteria once (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One task per PR. See `/cf-plan`, `/cf-method`.
-- **Change only work you own.** Only the owner of tracked work edits it. Tell other owners what they need to change.
+- **Change only work you own.** Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes.
 - **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps. See `/cf-review`, `cf-reviewer`.
 - **Git floor [enforced].** Conventional commits on a prefixed branch; no AI attribution, emoji or staged secrets; never commit, merge, push, force-push or delete on a protected branch; never bypass a gate; fix the cause a refusal names. See `.codeflow/rules/git-rules.md`.
 - **Only the operator adds process.** New recurring PRs, approvals, rounds, records or numeric caps require explicit operator approval of protection and cost.
@@ -30,7 +30,7 @@ Delivery, in the order work moves:
 |---|---|---|
 | start a session, or resume after compaction | Run `codeflow orient`, reread the map and recover durable state. | `workflow-discipline.md` "Sessions and state" |
 | take a request | Name mode, outcome, user, proof and scope. Stop at the requested artifact. | MUST OPEN `/cf-model-orchestrator` (outcome mode, seats); MUST OPEN `.agents/skills/cf-method/references/workflow-lifecycle.md` (the stage transitions) |
-| plan work | Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Seek other-lineage review and validate docs. | MUST OPEN `/cf-plan` (allocation verbs and the graph) |
+| plan work | Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Require other-lineage review and validate docs. | MUST OPEN `/cf-plan` (allocation verbs and the graph) |
 | settle design | Settle direction with evidence. Record `conform` or `N/A` for bounded work. | MUST OPEN `/cf-design` for a new user-facing surface (the DESIGN_INTENT record) |
 | start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Pin unlanded predecessors to their reviewed SHA. | `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
 | build | Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Sync the line before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate. | MUST OPEN `/cf-develop` (build, verification and naming); `.agents/skills/cf-method/references/workflow-lifecycle.md` "Planned work keeps to its band" |

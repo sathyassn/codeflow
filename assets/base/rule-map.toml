@@ -168,14 +168,14 @@ see = [".codeflow/rules/workflow-discipline.md"]
 id = "owned"
 tiers = ["full"]
 title = "Change only work you own."
-text = "Only the owner of tracked work edits it. Tell other owners what they need to change."
+text = "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "owned"
 tiers = ["standard", "minimal"]
 title = "Change only work you own."
-text = "Only the owner of tracked work edits it. Tell other owners what they need to change."
+text = "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -281,7 +281,7 @@ key = "shape"
 group = "delivery"
 tiers = ["full"]
 when = "plan work"
-action = "Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Seek other-lineage review and validate docs."
+action = "Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Require other-lineage review and validate docs."
 see = [
   { target = "cf-plan", must_open = true, reason = "allocation verbs and the graph" },
 ]
@@ -291,7 +291,7 @@ key = "shape"
 group = "delivery"
 tiers = ["standard"]
 when = "plan work"
-action = "Set criteria, dependencies, builders and reviewers. Both lineages discover and the other reviews."
+action = "Set criteria, dependencies, builders and reviewers. Both lineages discover. Require other-lineage review."
 see = [
   { target = "cf-plan", must_open = true, reason = "the clarity gate and the plan form" },
 ]
@@ -428,7 +428,7 @@ key = "review"
 group = "delivery"
 tiers = ["minimal"]
 when = "review"
-action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block."
+action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]

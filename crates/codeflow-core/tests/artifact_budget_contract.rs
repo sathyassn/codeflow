@@ -119,18 +119,18 @@ fn each_tier_selects_its_own_rendered_contract() {
     );
 }
 
-/// The ceiling is the normalized byte count of the shipped startup pair
-/// after the context trim. Project-owned instructions and per-project values
-/// are outside this scaffold budget. See the rule-map contract for the
-/// installed import-chain check.
+/// ADR-0083 sets a fixed ceiling for each shipped startup pair, with
+/// headroom for small wording changes. Project-owned instructions and
+/// per-project values are outside this scaffold budget. See the rule-map
+/// contract for the installed import-chain check.
 #[test]
 fn always_loaded_instructions_fit_the_tier_budget() {
     let manifest = manifest();
     let base = repo_root().join("assets/base");
     for (tier, ceiling) in [
-        (Tier::Minimal, 8_882),
-        (Tier::Standard, 12_330),
-        (Tier::Full, 12_483),
+        (Tier::Minimal, 9_180),
+        (Tier::Standard, 12_540),
+        (Tier::Full, 12_680),
     ] {
         let bytes: usize = ["AGENTS.md", "CLAUDE.md"]
             .map(|dest| authored_len(&read(&base.join(selected_source(&manifest, dest, tier)))))
@@ -369,6 +369,11 @@ fn agents_byte_efficiency_cannot_delete_semantic_duties() {
         ("orchestration when unsure", "when unsure, route"),
         ("materiality", "Find broadly; act by materiality"),
         ("independent review", "fresh-context independent review"),
+        ("mandatory planning review", "Require other-lineage review"),
+        (
+            "tracked work and its owner",
+            "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits.",
+        ),
         (
             "mandatory lifecycle route",
             "cf-method/references/workflow-lifecycle.md",
@@ -389,6 +394,14 @@ fn agents_byte_efficiency_cannot_delete_semantic_duties() {
     assert_contains_all(
         &root.join("assets/base/AGENTS.minimal.md.tmpl"),
         &[
+            (
+                "tracked work and its owner",
+                "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits.",
+            ),
+            (
+                "minimal security review trigger",
+                "Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change.",
+            ),
             (
                 "secret protection",
                 "no AI attribution, emoji or staged secrets",

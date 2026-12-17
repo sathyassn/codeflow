@@ -2945,7 +2945,7 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "19de2f1ee02d1d1d4451698e6b6cb6336741d6d410acbf05be3c5d2da09b90b1",
+      "sha256": "cd942cb3eae4ca0d7649f68ff6df3410e03051e628c31da5b5b3d6382fdf1927",
       "exec": false
     },
     "CLAUDE.md": {

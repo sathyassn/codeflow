@@ -25,7 +25,7 @@ Minimal installs the git floor and rules. `codeflow init --standard` adds the me
 - **Find broadly; act by materiality.** Fix findings in the open PR that owns them. Track uncovered material issues once. Record nits.
 - **Prove it where it runs.** Verify effects upstream, downstream and where users see them. Disclose mocks.
 - **Plan once, at the breakdown.** Set outcome-sized units and criteria in harness tasks (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One unit per PR.
-- **Change only work you own.** Only the owner of tracked work edits it. Tell other owners what they need to change.
+- **Change only work you own.** Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes.
 - **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision, by another lineage where one is available, never headless; self-review is not review; no round or count caps.
 - **Git floor [enforced].** Conventional commits on a prefixed branch; no AI attribution, emoji or staged secrets; never commit, merge, push, force-push or delete on a protected branch; never bypass a gate; fix the cause a refusal names. See `.codeflow/rules/git-rules.md`.
 - **Only the operator adds process.** New recurring PRs, approvals, rounds, records or numeric caps require explicit operator approval of protection and cost.
@@ -49,7 +49,7 @@ Delivery, in the order work moves:
 | build | Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full gate belongs to the landing candidate. | `workflow-discipline.md` "Write only what earns its keep" |
 | verify | Exercise the real journey and disclose gaps. | `workflow-discipline.md` "Prove it at every surface" |
 | open a PR | One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. the `Task:` line names the tracked unit. | MUST OPEN `git-rules.md` "PR bodies" (CI evidence) |
-| review | Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. | `workflow-discipline.md` "Review verdicts" |
+| review | Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change. | `workflow-discipline.md` "Review verdicts" |
 | receive findings | Batch material fixes and get finder confirmation. | `workflow-discipline.md` "Review verdicts" |
 | land a batch | One batch per line, all ready PRs in order. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it. | `git-rules.md` "Bodies of work" |
 | close the body of work | Prove the final candidate. The operator merges the one PR to main. | `git-rules.md` "Protected branches" |
