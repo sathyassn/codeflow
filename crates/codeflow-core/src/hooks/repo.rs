@@ -468,6 +468,10 @@ pub(super) fn contains_git_directory(target: &Path) -> Result<bool, String> {
                 .into(),
         );
     }
+    #[cfg(test)]
+    let fixture_target = crate::portable_path::fixture_walk_root(target);
+    #[cfg(test)]
+    let target = fixture_target.as_deref().unwrap_or(target);
     if crate::absence::cannot_exist(target).map_err(|e| e.to_string())? {
         return Ok(false);
     }
