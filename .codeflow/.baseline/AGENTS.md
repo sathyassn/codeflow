@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.0.0 -->
+<!-- codeflow:managed:begin scaffold=4.1.0 -->
 <!-- Owned by `codeflow update`; project text goes below the end marker. -->
 
 ## How to use this map
