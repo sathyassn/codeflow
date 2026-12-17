@@ -2129,7 +2129,7 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-security-reviewer.md",
+          "path": ".agents/skills/cf-review/references/security.md",
           "markers": [
             "Preserve the CVSS-aligned",
             "remediation effort never changes"
@@ -2420,10 +2420,10 @@
       "statement": "Security review unions a Claude defender and another family's attacker lens (Codex preferred) and preserves divergence; the deterministic floor is always mandatory, and loss of every other vendor after bounded recovery is recorded as reduced assurance naming the missing attacker review, never as a finding or severity, never faked and never silently waived.",
       "sources": [
         {
-          "path": ".claude/agents/cf-security-reviewer.md",
+          "path": ".agents/skills/cf-review/references/security.md",
           "markers": [
-            "Defender lens — Claude",
-            "Attacker lens — a second vendor",
+            "Defender lens: Claude",
+            "Attacker lens: a second vendor",
             "Cross-vendor divergence escalates",
             "Degrade legibly: the deterministic floor is always mandatory",
             "record reduced assurance that names the missing attacker review",

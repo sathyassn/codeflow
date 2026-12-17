@@ -327,9 +327,10 @@ The duo develop flow includes a mandatory security and red-team stage
   `security_review` or `dep_audit` is `block`; the shipped default is warn.
 - Secrets found by gitleaks always block, with exemptions read from the trusted
   commit.
-- The `cf-security-reviewer` agent runs a two-vendor adversarial review. Its
-  findings warn locally and force bounded rework, with the human merger as the
-  backstop (ADR-0007).
+- The unified `cf-review` skill (`references/security.md`, with `cf-reviewer` as
+  the same-family fallback) runs a two-vendor adversarial security review inside
+  the single whole-unit review pass. Its findings warn locally and force bounded
+  rework, with the human merger as the backstop (ADR-0007).
 
 Detail: [enforcement planes](architecture/enforcement-planes.md).
 

@@ -300,7 +300,8 @@ dest = ".grok/sandbox.toml"
 ownership = "user-owned"
 tiers = ["minimal", "standard", "full"]
 
-# --- Claude artifacts (§4.4 minimalism, reconciled to the commands->skills merge: ships 2 agents, 15 skills, 1 workflow;
+# --- Claude artifacts (§4.4 minimalism, reconciled to the commands->skills merge: ships 1 unified reviewer agent, 16 skills, 1 workflow;
+#     cf-review is the unified pre-PR/MR review skill with the folded deep security checklist and 4 additional trigger-loaded domain checklists;
 #     cf-stack is the agent-led stack setup (CodeFlow ADR-0003); cf-delegate +
 #     cf-consult are the cross-vendor delegation capability (CodeFlow ADR-0005);
 #     cf-herdr is the Herdr-primary TTY overlay, added when hidden tmux consults
@@ -309,12 +310,6 @@ tiers = ["minimal", "standard", "full"]
 [[entry]]
 src = "claude/agents/cf-reviewer.md"
 dest = ".claude/agents/cf-reviewer.md"
-ownership = "managed"
-tiers = ["standard", "full"]
-
-[[entry]]
-src = "claude/agents/cf-security-reviewer.md"
-dest = ".claude/agents/cf-security-reviewer.md"
 ownership = "managed"
 tiers = ["standard", "full"]
 
@@ -992,6 +987,45 @@ tiers = ["standard", "full"]
 [[entry]]
 src = "agents/skills/cf-editorial-review/agents/openai.yaml"
 dest = ".claude/skills/cf-editorial-review/agents/openai.yaml"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+# Unified cross-family pre-PR/MR review skill: always-on security floor, three
+# mandatory core lenses, stack-neutral adversarial test-quality bar, and five
+# trigger-loaded domain checklists (including the folded security checklist).
+[[entry]]
+src = "agents/skills/cf-review/SKILL.md"
+dest = ".claude/skills/cf-review/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/security.md"
+dest = ".claude/skills/cf-review/references/security.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/frontend-ui.md"
+dest = ".claude/skills/cf-review/references/frontend-ui.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/backend-api-data.md"
+dest = ".claude/skills/cf-review/references/backend-api-data.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/infra-ci-scripts.md"
+dest = ".claude/skills/cf-review/references/infra-ci-scripts.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/docs-artifacts.md"
+dest = ".claude/skills/cf-review/references/docs-artifacts.md"
 ownership = "managed"
 tiers = ["standard", "full"]
 
@@ -1787,6 +1821,42 @@ ownership = "managed"
 tiers = ["standard", "full"]
 
 [[entry]]
+src = "agents/skills/cf-review/SKILL.md"
+dest = ".agents/skills/cf-review/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/security.md"
+dest = ".agents/skills/cf-review/references/security.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/frontend-ui.md"
+dest = ".agents/skills/cf-review/references/frontend-ui.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/backend-api-data.md"
+dest = ".agents/skills/cf-review/references/backend-api-data.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/infra-ci-scripts.md"
+dest = ".agents/skills/cf-review/references/infra-ci-scripts.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-review/references/docs-artifacts.md"
+dest = ".agents/skills/cf-review/references/docs-artifacts.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
 src = "agents/skills/cf-evaluate-model/SKILL.md"
 dest = ".agents/skills/cf-evaluate-model/SKILL.md"
 ownership = "managed"
@@ -1906,12 +1976,13 @@ dest = ".agents/skills/cf-customize/references/personal-settings.md"
 ownership = "managed"
 tiers = ["standard", "full"]
 
-# The pipeline workflow is user-owned by design (CodeFlow ADR-0004): seeded once,
-# never update-managed — consumers own and adapt their copy.
+# The pipeline workflow is managed with 3-way merge so `codeflow update`
+# preserves adopter customizations while propagating stage and agent routing
+# updates (such as routing the security stage to unified `cf-reviewer`).
 [[entry]]
 src = "claude/workflows/pipeline.workflow.js"
 dest = ".claude/workflows/pipeline.workflow.js"
-ownership = "user-owned"
+ownership = "managed"
 tiers = ["standard", "full"]
 
 # --- docs (knowledge model seeds; user-owned: write once, never mutate) ------
