@@ -8,7 +8,15 @@ use std::path::Path;
 const SURFACES: &[(&str, &[&str])] = &[
     (
         "API/contracts",
-        &["api", "contract", "contracts", "endpoint", "routes"],
+        &[
+            "api",
+            "apis",
+            "contract",
+            "contracts",
+            "endpoint",
+            "route",
+            "routes",
+        ],
     ),
     (
         "persistence/state",
@@ -21,6 +29,8 @@ const SURFACES: &[(&str, &[&str])] = &[
             "authentication",
             "authorization",
             "policy",
+            "policies",
+            "permission",
             "permissions",
         ],
     ),
@@ -56,6 +66,31 @@ struct Evidence<'a> {
     tests: BTreeSet<(&'static str, &'a str)>,
 }
 
+fn default_test_class(path: &str) -> Option<&'static str> {
+    const CODE_EXTENSIONS: &[&str] = &[
+        "rs", "py", "go", "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "java", "kt",
+        "scala", "rb", "php", "cs", "swift", "c", "cc", "cpp", "sh", "bash", "exs", "dart",
+    ];
+    let (dirs, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let (stem, ext) = file.rsplit_once('.')?;
+    if !CODE_EXTENSIONS.contains(&ext) {
+        return None;
+    }
+    let has_dir = |name| dirs.split('/').any(|part| part == name);
+    // Rust command modules can live in src/cmd/test/.
+    let rust_source = ext == "rs" && has_dir("src");
+    if ext == "rs" && has_dir("tests") && !rust_source {
+        return Some("integration");
+    }
+    let named = file == "tests.rs"
+        || stem.starts_with("test_")
+        || stem.ends_with("_test")
+        || matches!(stem.rsplit_once('.'), Some((_, "test" | "spec")))
+        || stem.ends_with("_probe");
+    (named || has_dir("__tests__") || has_dir("tests") || (has_dir("test") && !rust_source))
+        .then_some("unit")
+}
+
 fn findings(status: &str) -> Vec<serde_json::Value> {
     let mut evidence: Vec<_> = SURFACES.iter().map(|_| Evidence::default()).collect();
     for record in status.split('\0').filter(|record| !record.is_empty()) {
@@ -68,26 +103,27 @@ fn findings(status: &str) -> Vec<serde_json::Value> {
         }
         let words: Vec<_> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
         let matches = |names: &[&str]| names.iter().any(|name| words.contains(name));
-        // Rust modules under src can implement a command named "test".
-        let rust = extension.is_some_and(|ext| ext == "rs");
-        let in_source = rust && lower.split('/').any(|part| part == "src");
-        let cargo_test = rust && lower.split('/').any(|part| part == "tests") && !in_source;
-        let test = matches(&["tests", "spec", "specs", "probe", "probes"])
-            || (!in_source && matches(&["test"]))
-            || lower.ends_with("_test.rs");
+        let test = default_test_class(&lower);
+        if test.is_some()
+            && lower
+                .split('/')
+                .any(|part| matches!(part, "fixtures" | "helpers" | "testdata" | "mocks"))
+        {
+            continue;
+        }
         let mut classes: Vec<_> = CLASSES
             .iter()
             .filter(|(_, aliases)| matches(aliases))
             .map(|&(class, _)| class)
             .collect();
-        if cargo_test && classes.is_empty() {
-            classes.push("integration");
+        if classes.is_empty() {
+            classes.extend(test);
         }
         for ((_, names), item) in SURFACES.iter().zip(&mut evidence) {
             if !matches(names) {
                 continue;
             }
-            if !test {
+            if test.is_none() {
                 item.changed.insert(path);
             } else if !xy.contains('D') {
                 item.tests
@@ -140,16 +176,73 @@ pub(super) fn run(root: &Path, strict: bool) -> i32 {
         eprintln!("codeflow test surface: git status returned a non-UTF-8 path");
         return 2;
     };
+    // With --no-renames, Git emits one NUL per changed path.
+    let scanned_paths = status.matches('\0').count();
     let findings = findings(status);
     let uncovered = findings.iter().any(|item| item["missing"] != json!([]));
     let mode = if strict { "strict" } else { "shadow" };
-    println!("{}", json!({"mode": mode, "findings": findings}));
+    println!(
+        "{}",
+        json!({"mode": mode, "scanned_paths": scanned_paths, "findings": findings})
+    );
     i32::from(strict && uncovered)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn product_paths_with_test_words_remain_visible() {
+        let report = findings(" M api/spec.yaml\0 M config/test.yaml\0 M .codeflow/test-config.json\0 M src/auth/probe.rs\0");
+        assert_eq!(report.len(), 3);
+        assert_eq!(report[0]["changed"], json!(["api/spec.yaml"]));
+        assert_eq!(report[1]["changed"], json!(["src/auth/probe.rs"]));
+        assert_eq!(report[1]["tests"], json!([]));
+        assert_eq!(
+            report[2]["changed"],
+            json!([".codeflow/test-config.json", "config/test.yaml"])
+        );
+    }
+
+    #[test]
+    fn standard_unit_names_cover_their_surface() {
+        for path in [
+            "test_auth.py",
+            "auth_test.go",
+            "auth.test.ts",
+            "auth.test.js",
+            "auth.spec.ts",
+            "src/auth/tests.rs",
+            "tests/unit/auth.rs",
+            "__tests__/auth.ts",
+            "test/auth.py",
+        ] {
+            let report = findings(&format!(" M auth.rs\0?? {path}\0"));
+            assert_eq!(report[0]["tests"], json!([["unit", path]]), "{path}");
+        }
+    }
+
+    #[test]
+    fn support_files_never_supply_evidence() {
+        for dir in ["fixtures", "helpers", "testdata", "mocks"] {
+            let report = findings(&format!(" M auth.rs\0?? tests/{dir}/auth_probe.rs\0"));
+            assert_eq!(report[0]["tests"], json!([]), "{dir}");
+        }
+    }
+
+    #[test]
+    fn common_surface_aliases_match() {
+        let report = findings(" M policies.rs\0 M permission.rs\0 M permissions.rs\0 M apis.rs\0 M route.rs\0 M routes.rs\0");
+        assert_eq!(
+            report[0]["changed"],
+            json!(["apis.rs", "route.rs", "routes.rs"])
+        );
+        assert_eq!(
+            report[1]["changed"],
+            json!(["permission.rs", "permissions.rs", "policies.rs"])
+        );
+    }
 
     #[test]
     fn rust_command_modules_and_integration_tests_have_distinct_roles() {

@@ -16,16 +16,58 @@ fn git(root: &Path, args: &[&str]) {
         .success());
 }
 
-fn report(root: &Path, args: &[&str], exit: i32) -> Value {
+fn invoke(root: &Path, args: &[&str], exit: i32) -> std::process::Output {
     let output = Command::new(env!("CARGO_BIN_EXE_codeflow"))
         .current_dir(root)
         .env("CODEFLOW_HOME", process_folders::isolated_home())
-        .args(["test", "surface"])
+        .arg("test")
         .args(args)
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(exit), "{output:?}");
+    output
+}
+
+fn report(root: &Path, args: &[&str], exit: i32) -> Value {
+    let output = invoke(root, &[&["surface"][..], args].concat(), exit);
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn clean_and_unmatched_changes_have_distinct_counts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    assert_eq!(report(root, &[], 0)["scanned_paths"], 0);
+    std::fs::write(root.join("other.rs"), "").unwrap();
+    let unmatched = report(root, &[], 0);
+    assert_eq!(unmatched["scanned_paths"], 1);
+    assert_eq!(unmatched["findings"], serde_json::json!([]));
+}
+
+#[test]
+fn surface_accepts_leading_strict_and_rejects_gate_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    std::fs::write(root.join("api.rs"), "").unwrap();
+    let strict = invoke(root, &["--strict", "surface"], 1);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&strict.stdout).unwrap()["mode"],
+        "strict"
+    );
+    for args in [
+        &["--lock-status", "surface"][..],
+        &["--config", "missing.json", "surface"],
+        &["--wait-seconds", "1", "surface"],
+        &["--mode", "quick", "surface"],
+        &["--since", "HEAD", "surface"],
+        &["--all", "surface"],
+        &["--only", "target", "surface"],
+    ] {
+        let output = invoke(root, args, 2);
+        assert!(String::from_utf8_lossy(&output.stderr).contains("gate options do not apply"));
+    }
 }
 
 #[test]

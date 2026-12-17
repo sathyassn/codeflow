@@ -555,16 +555,33 @@ and CI runs it again.
 | `test setup` | Detects only at the repository root; monorepos declare package `cwd` targets; never automatically replaces populated or malformed config |
 
 Before committing, run `codeflow test surface` on staged, unstaged and
-non-ignored untracked paths. JSON lists changed paths, matching tests
+non-ignored untracked paths. JSON reports their total in `scanned_paths`
+before filtering, then lists changed paths, matching tests
 (class and path) and missing classes per surface. Shadow mode exits 0 on
 gaps, `--strict` exits 1, and scan errors exit 2.
 
-Names match whole words case-insensitively for API/contracts, persistence/state,
-auth/policy, CLI/flags, config/migrations and UI/flows. For example,
-`src/auth.rs` matches `tests/auth_unit.rs`, `tests/auth_contract.rs` and
-`tests/auth_probe.rs`. Integration includes contract and e2e tests.
-Adversarial includes probe and negative tests. Rust files under `tests/`
-outside `src/` default to integration. Deleted tests never count.
+Paths match whole words case-insensitively. Punctuation separates words.
+
+| Surface | Matching words |
+| --- | --- |
+| API/contracts | api, apis, contract, contracts, endpoint, route, routes |
+| Persistence/state | db, database, persistence, state, storage, store |
+| Auth/policy | auth, authentication, authorization, policy, policies, permission, permissions |
+| CLI/flags | cli, cmd, flag, flags, args |
+| Config/migrations | config, configuration, migration, migrations, settings |
+| UI/flows | ui, component, components, flow, flows, views |
+
+The scan recognizes code files under `tests/`, `__tests__/` or `test/`
+and names like `*_test.go`, `*.test.js`, `*.spec.ts`, `test_*.py`,
+`*_probe.rs` and `tests.rs`. Rust command directories named `test/`
+under `src/` alone do not qualify. Deleted tests and files under
+`fixtures/`, `helpers/`, `testdata/` or `mocks/` supply no evidence.
+
+Class words are `unit`, `integration` (also `contract` or `e2e`) and
+`adversarial` (also `probe`, `probes` or `negative`). Without a class
+word, tests default to unit except Rust files under `tests/` outside
+`src/`, which default to integration.
+
 Inspect the diff and run tests separately. Names cannot prove coverage,
 and the scan excludes committed changes.
 
