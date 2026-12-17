@@ -1,0 +1,11 @@
+id = "TSK-1714"
+uid = "f9a89ca8-9337-444f-8dd5-cdd12060bbe3"
+kind = "TSK"
+title = "Reduce always-loaded context and report artifact budget changes"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-17T22:46:10Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
