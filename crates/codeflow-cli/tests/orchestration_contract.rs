@@ -1063,7 +1063,7 @@ fn readme_distinguishes_installed_and_effective_discipline() {
 fn design_review_and_security_roles_cannot_silently_drift() {
     let skill = read_orchestrator_skill();
     let reviewer = read("assets/base/claude/agents/cf-reviewer.md");
-    let security = read("assets/base/claude/agents/cf-security-reviewer.md");
+    let security = read("assets/base/agents/skills/cf-review/references/security.md");
     let quality = read_quality_contract();
     let normalized = normalize_whitespace(&skill);
 
@@ -1101,8 +1101,8 @@ fn design_review_and_security_roles_cannot_silently_drift() {
     }
 
     for required in [
-        "Defender lens — Claude",
-        "Attacker lens — a second vendor",
+        "Defender lens: Claude",
+        "Attacker lens: a second vendor",
         "custom or internal token shapes the regexes miss",
         "IaC / CI YAML",
         "CWE-79/89/78/94/77/22/1336",
@@ -1133,7 +1133,9 @@ fn design_review_and_security_roles_cannot_silently_drift() {
 #[test]
 fn responsible_autonomy_has_detailed_quality_and_security_owners() {
     let quality = normalize_whitespace(&read_quality_contract());
-    let security = normalize_whitespace(&read("assets/base/claude/agents/cf-security-reviewer.md"));
+    let security = normalize_whitespace(&read(
+        "assets/base/agents/skills/cf-review/references/security.md",
+    ));
 
     for required in [
         "Apply authority to effects, not tool verbs",
@@ -2644,7 +2646,8 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
         "assets/base/agents/skills/cf-ship/references/pr-evidence.md",
         "assets/base/agents/skills/cf-develop/SKILL.md",
         "assets/base/claude/agents/cf-reviewer.md",
-        "assets/base/claude/agents/cf-security-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
+        "assets/base/agents/skills/cf-review/references/security.md",
         "assets/base/claude/skills/cf-delegate/SKILL.md",
         "assets/base/claude/skills/cf-method/SKILL.md",
         "assets/base/claude/skills/cf-method/references/delivery-process.md",
@@ -2805,7 +2808,7 @@ fn review_cadence_and_security_lens_are_stated_once() {
         "Before the first review of a class fix (a defect whose mechanism can recur elsewhere), the builder sweeps for siblings and lists each site with file:line in the PR.",
         "Only material findings block; each nit gets a disposition.",
         "This is the one statement of when `cf-reviewer` runs.",
-        "the one other-lineage whole-unit review runs with the `cf-security-reviewer` checklist as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
+        "the one other-lineage whole-unit review runs with the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`) as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
     ] {
         assert_eq!(discipline.matches(sentence).count(), 1, "Review verdicts must state once: {sentence}");
     }
@@ -2815,7 +2818,8 @@ fn review_cadence_and_security_lens_are_stated_once() {
         "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         "assets/base/agents/skills/cf-develop/SKILL.md",
         "assets/base/claude/agents/cf-reviewer.md",
-        "assets/base/claude/agents/cf-security-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
+        "assets/base/agents/skills/cf-review/references/security.md",
         "assets/base/claude/skills/cf-method/references/delivery-process.md",
         "assets/base/claude/skills/cf-method/references/workflow-lifecycle.md",
         "assets/base/agents/skills/cf-ship/references/pr-evidence.md",
@@ -2843,9 +2847,11 @@ fn review_cadence_and_security_lens_are_stated_once() {
             );
         }
     }
-    let security = normalize_whitespace(&read("assets/base/claude/agents/cf-security-reviewer.md"));
+    let security = normalize_whitespace(&read(
+        "assets/base/agents/skills/cf-review/references/security.md",
+    ));
     assert!(
-        security.contains("This agent runs as its own pass only when no other-lineage seat exists")
+        security.contains("`cf-reviewer` runs this checklist inside the same-family fallback pass only when no other-lineage seat exists")
     );
     assert!(discipline.contains(
         "an extra-family review on the routing policy's security trigger joins that one review as another lineage, not a pass on top."

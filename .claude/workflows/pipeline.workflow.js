@@ -1,8 +1,8 @@
 // pipeline.workflow.js — CodeFlow composable develop pipeline (stages as data).
 //
-// USER-OWNED: adapt freely — `codeflow update` never touches this file. It is
-// seeded once as a reference implementation, never update-managed: sequencing
-// frameworks rot, so this copy is yours to reshape per project (CodeFlow ADR-0004).
+// MANAGED (3-way merge): adapt freely — `codeflow update` preserves your
+// customizations while propagating stage and agent routing updates (for
+// example, routing `security` to unified `cf-reviewer`).
 //
 // When to use: unattended or batch runs, parallel fan-out, or when a preset is
 // named explicitly. The interactive default is /cf-model-orchestrator when
@@ -100,12 +100,21 @@ if (A.preset && A.stages) {
 const PRESET = A.stages ?? PRESETS[A.preset ?? 'default'];
 
 // Schema verdict for every gate stage — branch on the enum, never on prose.
+// The evidence fields mirror the unified cf-review verdict: `approved` is legal
+// only when `head` names the reviewed commit in full, `checklists_loaded` and
+// `test_quality` are disclosed, and `not_verified` lists what was not checked
+// (an empty array states that nothing was left unverified). The driver below
+// downgrades an `approved` that omits any of them to changes_requested.
 const VERDICT = {
   type: 'object',
-  required: ['verdict', 'findings'],
+  required: ['verdict', 'findings', 'head', 'checklists_loaded', 'test_quality', 'not_verified'],
   properties: {
     verdict: { type: 'string', enum: ['approved', 'changes_requested'] },
     findings: { type: 'array', items: { type: 'string' } },
+    head: { type: 'string', description: 'Full commit id (40 or 64 hex) of the reviewed HEAD' },
+    checklists_loaded: { type: 'array', items: { type: 'string' } },
+    test_quality: { type: 'string', description: 'Test-quality bar result, or the reason it does not apply' },
+    not_verified: { type: 'array', items: { type: 'string' } },
   },
 };
 const SECURITY_VERDICT = {
@@ -123,7 +132,7 @@ const ctx = { analysis: '', spec: '', findings: [], buildSummary: '' };
 
 // Independent gate stage: evidence-required reviewer prompt mirroring the
 // validated run's reviewer shape. Defaults to the cf-reviewer role and its
-// blocker/major approval rule; a stage owned by a different agent (security)
+// blocker/major approval rule; a stage with a specialized checklist (security)
 // passes its own `role` and `rule` so the prompt carries exactly one role and
 // one verdict rule — never two contradicting ones.
 const gate = (name, charge, { role, rule, schema } = {}) => ({
@@ -174,14 +183,10 @@ const STAGES = {
   'plan-audit': {
     kind: 'gate',
     model: A.models?.['plan-audit'] ?? 'inherit',
+    // Same review-evidence fields the driver requires of every approved gate.
     schema: {
-      type: 'object',
-      required: ['verdict', 'findings'],
-      properties: {
-        verdict: { type: 'string', enum: ['approved', 'changes_requested'] },
-        findings: { type: 'array', items: { type: 'string' } },
-        contract: { type: 'string' },
-      },
+      ...VERDICT,
+      properties: { ...VERDICT.properties, contract: { type: 'string' } },
     },
     prompt: () => [
       `Single-vendor plan audit for: ${TASK}`, WHERE,
@@ -189,6 +194,7 @@ const STAGES = {
       ctx.analysis && `Analysis findings:\n${ctx.analysis}`,
       ctx.spec && `Draft spec:\n${ctx.spec}`,
       'Draft the plan and acceptance criteria, then run an adversarial fresh-context self-critique over every assumption and edge/error case. Record clearly that cross-vendor convergence was not run; the interactive /cf-model-orchestrator flow is required for dual approval (CodeFlow ADR-0023).',
+      'Also return the review evidence: `head` (full commit id of the reviewed revision), `checklists_loaded`, `test_quality` (result, or why it does not apply to a plan) and `not_verified`.',
       'Return approved only with a pinned, testable plan + acceptance-criteria contract in `contract`; otherwise return changes_requested with one finding per unresolved defect.',
     ].filter(Boolean).join('\n\n'),
     apply: (out) => {
@@ -217,8 +223,8 @@ const STAGES = {
     'Run the adversarial red-team. A genuine dual-vendor attacker/defender pass belongs to the INTERACTIVE /cf-model-orchestrator flow through its host-appropriate native lane (CodeFlow ADR-0023). This unattended workflow cannot reach either lane, so run the red-team SINGLE-VENDOR — use separate defender and assume-breach attacker contexts — and record that the cross-vendor lens was not run. Deterministic scanners retain their configured authority: secret findings always block, while dependency/SCA findings follow the project\'s security_review and dep_audit policy. Evidence-required: every finding needs a concrete untrusted-source-to-sink trigger, and approved is legal only with an attack_log of the assume-breach attempts actually made. Cover secret/PII exposure, injection (command/SQL/path/template/prompt), authz gaps, vulnerable or malicious dependencies, general vuln classes, and the agent code\'s own prompt-injection surface, tagged to the project\'s current OWASP/CWE baselines. Emit findings in the SecurityFinding/SecurityVerdict schema (class, severity, CVSS, evidence, confidence). Consume deterministic scanner output as evidence; never let a model verdict override a red scanner. For a genuine cross-vendor red-team, run the interactive duo.',
     {
       schema: SECURITY_VERDICT,
-      role: 'Role (.claude/agents/cf-security-reviewer.md): load the cf-security-reviewer agent as the reviewer for this stage — it owns the deep seven-axis checklist. Independent evaluator, read-only on code — never fix anything; every claim in the verdict needs evidence.',
-      rule: "SET your `verdict` from the SecurityFinding enums, never from prose — the gate branches on that verdict: return 'changes_requested' when any finding has severity in {critical,high} AND confidence in {confirmed,likely}; otherwise 'approved'. One finding string per issue.",
+      role: 'Role (.claude/agents/cf-reviewer.md + .agents/skills/cf-review/references/security.md): load cf-reviewer with the cf-review deep seven-axis security checklist for this stage. Independent evaluator, read-only on code — never fix anything; every claim in the verdict needs evidence.',
+      rule: "SET your `verdict` from the SecurityFinding enums and gate state, never from prose — the gate branches on that verdict: return 'changes_requested' when any finding has severity in {critical,high} AND confidence in {confirmed,likely}, when any confirmed live secret or reachable injection is found, when any required gate or mandatory deterministic scanner fails or is missing, when any non-deferred criterion is unverified, or when `attack_log` is empty; otherwise 'approved' (recording single-vendor reduced assurance and the assume-breach attempts actually made in `attack_log`). One finding string per issue.",
     }),
   review: gate('review',
     'Run `codeflow validate` and `codeflow test --mode quick --strict`; any nonzero exit is an automatic changes_requested. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: that is not-verified, treat it as changes_requested, never as a pass.'),
@@ -273,6 +279,19 @@ while (i < PRESET.length) {
   const opts = { label: `${name}#${trail.length + 1}`, model: stage.model };
   if (stage.schema) opts.schema = stage.schema;
   const out = await agent(stage.prompt(), opts);
+  if ((stage.kind === 'gate' || stage.kind === 'final') && out?.verdict === 'approved') {
+    const missing = [];
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(out.head ?? '')) missing.push('head (full commit id of the reviewed revision)');
+    if (!Array.isArray(out.checklists_loaded)) missing.push('checklists_loaded');
+    if (typeof out.test_quality !== 'string' || !out.test_quality.trim()) missing.push('test_quality');
+    if (!Array.isArray(out.not_verified)) missing.push('not_verified');
+    if (Array.isArray(stage.schema?.required) && stage.schema.required.includes('attack_log') &&
+        !(Array.isArray(out.attack_log) && out.attack_log.length)) missing.push('attack_log');
+    if (missing.length) {
+      out.verdict = 'changes_requested';
+      out.findings = [...(out.findings ?? []), `approved verdict lacks required evidence: ${missing.join(', ')}; approval is not legal without it`];
+    }
+  }
   if (stage.apply) stage.apply(out);
   // The build just consumed ctx.findings in its prompt; clear it so only findings
   // from a gate failure that follows are surfaced (a later build in a multi-build
@@ -283,6 +302,10 @@ while (i < PRESET.length) {
     verdict: out?.verdict ?? null,
     findings: out?.findings ?? null,
     attack_log: out?.attack_log ?? null,
+    head: out?.head ?? null,
+    checklists_loaded: out?.checklists_loaded ?? null,
+    test_quality: out?.test_quality ?? null,
+    not_verified: out?.not_verified ?? null,
   });
 
   if ((stage.kind === 'gate' || stage.kind === 'final') && out.verdict !== 'approved') {

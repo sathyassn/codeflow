@@ -195,7 +195,7 @@ id = "review"
 tiers = ["standard", "full"]
 title = "Review is independent."
 text = "A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps."
-see = ["cf-reviewer"]
+see = ["cf-review", "cf-reviewer"]
 
 [[rule]]
 id = "review"
@@ -430,8 +430,8 @@ when = "give a review"
 action = "review at four stages (plan settlement, PR ready, a landing candidate with a hand-resolved hunk, epic close); verdict: criteria with file:line, gates, findings by consequence (effort never lowers severity), nits with a disposition, what was not verified; only material findings block; include the standing reviews `codeflow models resolve` owes for touched areas"
 see = [
   { target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts", note = "for the stages, the sibling sweep and the security lens" },
-  { target = "cf-reviewer", must_open = true, reason = "the verdict format" },
-  { target = "cf-security-reviewer", note = "for the checklist that is the attacker lens on hooks, guards, policy, CI, credentials, untrusted input or dependencies" },
+  { target = "cf-review", must_open = true, reason = "the unified pre-PR review standard, core lenses, test-quality bar and domain checklists" },
+  { target = "cf-reviewer", note = "for the same-family fallback agent and verdict format" },
   { target = "cf-consult", note = "for the other lineage" },
 ]
 
@@ -755,7 +755,7 @@ check; when unsure, route.
 |---|---|
 | take a new request (routed work; when unsure, route) | `/cf-model-orchestrator` once per brief, with the seat selectors and efforts in `.claude/skills/cf-model-orchestrator/resources/current-ensemble.json`; the other lineage through an interactive seat as `.claude/skills/cf-model-orchestrator/resources/routing/transport.md` states; the Claude seat owns design and the integrated verdict; a missing seat degrades legibly after preflight and is recorded; after mode selection, follow `.claude/skills/cf-method/references/workflow-lifecycle.md`. Read `.claude/skills/cf-method/references/autonomy.md` for what to settle yourself and what to escalate. `/cf-plan` and `/cf-develop` are supporting or solo flows, not alternate entry points |
 | build | this session stays the orchestrator; wide search goes to the `Explore` subagent, bounded routine work to a capable worker as a native subagent of this session, never a separate CLI session or Herdr tab; parallel branches use separate worktrees, bounded fan-out from host memory and CPU, explicit file ownership and batched landing, one candidate per line at a time |
-| give or ask for a review | the other lineage reviews, at the stages "Review verdicts" in `.codeflow/rules/workflow-discipline.md` names; `cf-reviewer` runs only as the same-family fallback when no other-lineage seat exists, in the foreground (`run_in_background: false`) so its verdict lands before the turn ends; on a security trigger the other-lineage review carries the `cf-security-reviewer` checklist, and that agent runs as its own pass only inside the fallback |
+| give or ask for a review | the other lineage reviews with `/cf-review`, at the stages "Review verdicts" in `.codeflow/rules/workflow-discipline.md` names; `cf-reviewer` runs only as the same-family fallback when no other-lineage seat exists, in the foreground (`run_in_background: false`) so its verdict lands before the turn ends; on a security trigger the review carries `.agents/skills/cf-review/references/security.md` inside that same pass |
 | show something complex | a short answer's figure goes in the reply as an inline HTML widget when the session offers `show_widget`, or as fenced ASCII in the terminal; anything beyond an inline reply opens `/cf-present` by default; an Artifact page, or a widget beyond a short answer, is used only when the operator asks for one or the content must be shared, since `cf-present` is local |
 | unattended, batch or parallel runs | `.claude/workflows/pipeline.workflow.js`, composed through `args.stages` and `args.models`, never hardcoded; the pipeline is single-vendor and never substitutes for the interactive duo; the file is user-owned and `codeflow update` never touches it |
 | release | the release route in `cf-ship` and the project's own authority; no Claude-specific versioning, and a normal merge is not publication approval |

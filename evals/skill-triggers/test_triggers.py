@@ -154,6 +154,7 @@ class TriggerTests(unittest.TestCase):
             "cf-delegate",
             "cf-develop",
             "cf-ship",
+            "cf-review",
             "cf-reviewer",
         ):
             description = skill_description(skill_id)

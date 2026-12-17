@@ -29,7 +29,11 @@ verdict, the rework back-edge fired, and the run recovered in 2 attempts.
 Ship one composable pipeline workflow,
 `.claude/workflows/pipeline.workflow.js`, as a stages-as-data reference —
 user-owned, not managed: seeded once at init and never touched by
-`codeflow update`; consumers own and adapt their copy. Stages (analyze,
+`codeflow update`; consumers own and adapt their copy. (Amended 2026-12-16:
+the manifest now ships it as `managed` with 3-way merge, so `codeflow update`
+propagates stage and verdict-schema changes while preserving adopter edits;
+the stages-as-data shape, configuration-not-code routing and bounded rework
+below stand unchanged.) Stages (analyze,
 plan, build, security, review, qa, verify) are rows in a data table. Model
 routing and presets are configuration, not code: `args.stages` (default
 `['build', 'review', 'verify']`), `args.models` (default `'inherit'` per
@@ -48,6 +52,9 @@ unattended or batch runs and explicit invocation.
 - Consumer copies drift from the shipped reference by design; fixes to the
   reference reach existing projects only by deliberate adoption, never by
   update. That is the point: no framework contract to rot under them.
+  Superseded in part on 2026-12-16: ownership is now `managed` with 3-way
+  merge, so `codeflow update` carries reference fixes in and keeps adopter
+  edits; a conflict stops for the adopter to resolve.
 - Sequencing stays cheap to rewrite (the harness-coupled artifact class);
   the durable contract is verification — gates, schema verdicts, codeflow
   exit codes.
