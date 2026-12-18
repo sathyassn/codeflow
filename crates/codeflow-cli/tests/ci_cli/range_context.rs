@@ -1573,3 +1573,78 @@ fn planning_ambiguous_or_non_main_target_fails_closed() {
         assert!(text.contains("outside 'main'"), "{text}");
     }
 }
+
+#[test]
+fn planning_multiple_epic_lines_select_main_for_explicit_and_records_only() {
+    let (f, line_a, _main_tip) = diverged_epic_fixture("EPC-024", "alpha");
+    let line_b = "integration/EPC-024-beta";
+    let fork = f.git(&["merge-base", "main", &line_a]);
+    f.git(&["switch", "-qc", line_b, &fork]);
+    f.write("src/diverged_beta.rs", "pub fn diverged_beta() {}\n");
+    let beta_tip = f.commit("feat: diverged second epic line");
+    f.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{line_b}"),
+        &beta_tip,
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    f.write(
+        "project-management/tasks/TSK-024.md",
+        "---\nid: TSK-024\nepic_id: EPC-024\ntitle: Main task across lines\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task across lines\n",
+    );
+    let main_tip = f.commit("docs: record TSK-024 on main");
+    f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+
+    // 1. ExplicitDefault selects main across 2+ epic lines.
+    f.git(&["switch", "-qc", "plan/EPC-024-explicit-main", &main_tip]);
+    f.write(
+        "project-management/tasks/TSK-024.md",
+        "---\nid: TSK-024\nepic_id: EPC-024\ntitle: Main task across lines\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task across lines\n\nClarify scope.\n",
+    );
+    f.commit("docs(plan): update TSK-024 targeting main");
+    let explicit = ci(&f, &["--branch", "plan/EPC-024-explicit-main"], None);
+    let explicit_text = output(&explicit);
+    passes(&explicit);
+    assert!(
+        explicit_text.contains("acceptance target 'main' (branch declared target)"),
+        "{explicit_text}"
+    );
+    assert!(
+        explicit_text.contains(&format!("range {}..", &main_tip[..8])),
+        "{explicit_text}"
+    );
+
+    // 2. RecordsOnlyNoExplicitTarget selects main when main is ahead of all epic lines.
+    f.git(&["switch", "-qc", "plan/EPC-024-records-only", &main_tip]);
+    f.write("docs/plan/epc-024-followup.md", "# Follow-up plan\n");
+    f.commit("docs(plan): add EPC-024 follow-up plan");
+    let records_only = ci(&f, &["--branch", "plan/EPC-024-records-only"], None);
+    let records_only_text = output(&records_only);
+    passes(&records_only);
+    assert!(
+        records_only_text.contains("acceptance target 'main' (branch declared target)"),
+        "{records_only_text}"
+    );
+    assert!(
+        records_only_text.contains(&format!("range {}..", &main_tip[..8])),
+        "{records_only_text}"
+    );
+}
+
+#[test]
+fn planning_corrupt_changed_task_record_surfaces_error() {
+    let (f, _line, main_tip) = diverged_epic_fixture("EPC-025", "corrupt");
+    f.git(&["switch", "-qc", "plan/EPC-025-corrupt", &main_tip]);
+    f.write(
+        "project-management/tasks/TSK-025.md",
+        "---\nid: [unterminated\n---\n\n# Broken task\n",
+    );
+    f.commit("docs(plan): add corrupt task record");
+    let out = ci(&f, &["--branch", "plan/EPC-025-corrupt"], None);
+    let text = output(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("project-management/tasks/TSK-025.md") && text.contains("invalid YAML"),
+        "{text}"
+    );
+}
