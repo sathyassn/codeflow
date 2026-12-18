@@ -1,0 +1,11 @@
+id = "TSK-1725"
+uid = "f34c08fe-ba63-4485-a80b-1f48c02cd80d"
+kind = "TSK"
+title = "Restore .codeflow/docs-portal.json trailing newline for design-tokens-sync"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T18:40:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
