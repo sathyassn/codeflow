@@ -1713,14 +1713,16 @@ fn target_base(
         if git(root, &["merge-base", "--is-ancestor", old, &r.local_sha])?.is_none() {
             return Ok(None);
         }
-        if !policy.branch_is_protected(branch) {
+        if branch.starts_with(INTEGRATION_BRANCH_PREFIX) && !policy.branch_is_protected(branch) {
+            // `old` is already proven an ancestor of `r.local_sha`, so both
+            // `target_tip` and `merge-base(local_sha, target_tip)` are `old`.
             if let Some((default_name, default_base)) =
                 default_supersedes_base(root, &r.local_sha, branch, old, old, destination)?
             {
                 notices.push(format!(
-                    "integration line '{shown_branch}' is behind destination default '{}'; using '{}'",
+                    "integration line '{shown_branch}' is behind destination default '{}'; using {} as base",
                     display_text(&default_name),
-                    display_text(&default_name),
+                    short(&default_base),
                 ));
                 (default_base, default_name)
             } else {

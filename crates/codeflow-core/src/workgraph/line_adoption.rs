@@ -263,12 +263,10 @@ pub fn check_range(
     let head = resolve(head)?;
     let target = resolve(target)?;
     let base = resolve(base)?;
+    history::check(&repo).map_err(|e| e.to_string())?;
     let is_ancestor = |ancestor: Oid, descendant: Oid| -> Result<bool, String> {
-        if ancestor == descendant {
-            history::check(&repo).map_err(|e| e.to_string())?;
-            return Ok(true);
-        }
-        history::descendant_of(&repo, descendant, ancestor).map_err(|e| e.to_string())
+        Ok(ancestor == descendant
+            || history::descendant_of(&repo, descendant, ancestor).map_err(|e| e.to_string())?)
     };
     if is_ancestor(base, head)? && is_ancestor(head, target)? {
         return Ok(AdoptionReport::default());
@@ -541,5 +539,39 @@ mod tests {
             rewind_report.unadopted,
             vec![c1.to_string(), c2.to_string()]
         );
+    }
+
+    #[test]
+    fn check_range_refuses_graft_and_replace_ref_spoofing_target_ff() {
+        for replace in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = Repository::init(dir.path()).unwrap();
+            let c0 = make_commit(&repo, None, "a.txt", "c0");
+            let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+            let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+            let direct = make_commit(&repo, Some(c2), "a.txt", "direct");
+            repo.reference("refs/remotes/origin/main", c2, true, "test")
+                .unwrap();
+
+            if replace {
+                let replacement = make_commit(&repo, Some(direct), "a.txt", "replacement");
+                repo.reference(&format!("refs/replace/{c2}"), replacement, false, "test")
+                    .unwrap();
+            } else {
+                std::fs::create_dir_all(repo.path().join("info")).unwrap();
+                std::fs::write(repo.path().join("info/grafts"), format!("{c2} {direct}\n"))
+                    .unwrap();
+            }
+
+            let error = check_range(
+                dir.path(),
+                "integration/EPC-057-sync",
+                "refs/remotes/origin/main",
+                &c0.to_string(),
+                &direct.to_string(),
+            )
+            .expect_err("overlaid history spoofing target FF must be refused");
+            assert!(error.contains("cannot verify"), "{error}");
+        }
     }
 }
