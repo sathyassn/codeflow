@@ -8,7 +8,7 @@ use super::{
     same_path, shown_word, split_alias, strip_launchers, strip_reserved_words, unread_program_hint,
     unread_words, unresolved_word, Arity, Literals, OptionSpec, ParsedOptions, Reading, Seen,
     Violation, GIT_BUILTINS, GIT_LOCATION_VARS, GIT_PUSH_OPTIONS, GIT_REBASE_OPTIONS,
-    MAX_ALIAS_DEPTH, NESTING_LIMIT, NESTING_UNREAD, RUN_DIR_LIMIT,
+    MAX_ALIAS_DEPTH, NESTING_LIMIT, RUN_DIR_LIMIT,
 };
 use std::path::{Path, PathBuf};
 

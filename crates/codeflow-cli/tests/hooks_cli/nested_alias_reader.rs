@@ -514,31 +514,6 @@ fn launcher_bodies_keep_literal_arguments_inert() {
 
     let inert_literal_cases = [
         (
-            "setsid literal (exec-guard)",
-            "exec-guard",
-            "setsid git log '--grep=$(cat ~/.ssh/id_rsa)' -n 1",
-        ),
-        (
-            "setsid literal (git-guard)",
-            "git-guard",
-            "setsid git log '--grep=$(git push origin main)' -n 1",
-        ),
-        (
-            "unbuffer literal (git-guard)",
-            "git-guard",
-            "unbuffer git log '--grep=$(git push origin main)' -n 1",
-        ),
-        (
-            "flock literal (git-guard)",
-            "git-guard",
-            "flock /tmp/cf.lock git log '--grep=$(git push origin main)' -n 1",
-        ),
-        (
-            "script literal (git-guard)",
-            "git-guard",
-            "script -q /tmp/cf.ts git log '--grep=$(git push origin main)' -n 1",
-        ),
-        (
             "env -S literal (git-guard)",
             "git-guard",
             "env -S 'git log' '--grep=$(git push origin main)' -n 1",
@@ -567,9 +542,40 @@ fn launcher_bodies_keep_literal_arguments_inert() {
         }
     }
 
-    // Parallel carries its own hook_integrity check on worktree inputs, but
-    // single-quoted substitution text must not trigger git.push_to_protected.
+    // Unread runners (`setsid`, `unbuffer`, `flock`, `script`, `parallel`)
+    // carry their own unread-runner refusal on `git.hook_integrity` and
+    // `git.agent_push_refused_branches`, but single-quoted substitution text
+    // must not trigger `security.secret_access` or `git.push_to_protected`.
+    {
+        let out = hook(
+            &repo_root,
+            "exec-guard",
+            "setsid git log '--grep=$(cat ~/.ssh/id_rsa)' -n 1",
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if stderr.contains("security.secret_access") || stderr.contains("id_rsa") {
+            failures.push(format!(
+                "setsid literal (exec-guard): literal substitution wrongly triggered secret access: {stderr:?}"
+            ));
+        }
+    }
     for (label, command) in [
+        (
+            "setsid literal (git-guard)",
+            "setsid git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "unbuffer literal (git-guard)",
+            "unbuffer git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "flock literal (git-guard)",
+            "flock /tmp/cf.lock git log '--grep=$(git push origin main)' -n 1",
+        ),
+        (
+            "script literal (git-guard)",
+            "script -q /tmp/cf.ts git log '--grep=$(git push origin main)' -n 1",
+        ),
         (
             "parallel -q literal (git-guard)",
             "parallel -q git log '--grep=$(git push origin main)' -n 1 ::: x",

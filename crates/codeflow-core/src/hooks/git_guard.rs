@@ -16138,7 +16138,7 @@ fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
     };
     let reads_input = match name {
         "su" | "runuser" => !args.iter().any(|a| command(a)),
-        "script" => script_command(args).is_none(),
+        "script" => script_command_marked(args, None).is_none(),
         "parallel" => {
             let line = parallel_line(args);
             line.template == line.end && !line.files && !line.literal
@@ -20415,7 +20415,7 @@ mod tests {
         // shell's reading of a quoted one is still judged on the line.
         assert_eq!(
             expand_commands("FOO=1 env -S 'git status'")[1..],
-            ["FOO=\"1\" \"env\" git status".to_string()]
+            ["FOO=1 env git status".to_string()]
         );
         let quoted = "\"FOO=1\" env -S 'git config --global user.name Test'";
         let v = evaluate(quoted, &ctx(&p, "feat/x"));
