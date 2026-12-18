@@ -1,0 +1,11 @@
+id = "TSK-1720"
+uid = "d9db2eb4-6a86-4d48-8b2e-cdb3f74d6eb9"
+kind = "TSK"
+title = "Resolve authoritative main target for records-only planning branches"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T13:50:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
