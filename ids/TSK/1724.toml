@@ -1,0 +1,11 @@
+id = "TSK-1724"
+uid = "6a52e862-1a96-4d1b-94e2-b5b99cc37905"
+kind = "TSK"
+title = "git.hook_integrity: allow in-place sed edits on scratch files with quoted template braces"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T18:07:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
