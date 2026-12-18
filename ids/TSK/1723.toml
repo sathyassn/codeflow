@@ -1,0 +1,11 @@
+id = "TSK-1723"
+uid = "344fa30b-05f3-4e45-943f-1f7d723a8854"
+kind = "TSK"
+title = "Fix git-guard quoted dollar-quote redirect and sed backup suffix reading"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T16:46:39Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
