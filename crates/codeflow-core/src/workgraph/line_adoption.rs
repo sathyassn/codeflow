@@ -262,7 +262,18 @@ pub fn check_range(
     };
     let head = resolve(head)?;
     let target = resolve(target)?;
-    let mut range = first_parent_range(&repo, head, resolve(base)?)?;
+    let base = resolve(base)?;
+    let is_ancestor = |ancestor: Oid, descendant: Oid| -> Result<bool, String> {
+        if ancestor == descendant {
+            history::check(&repo).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+        history::descendant_of(&repo, descendant, ancestor).map_err(|e| e.to_string())
+    };
+    if is_ancestor(base, head)? && is_ancestor(head, target)? {
+        return Ok(AdoptionReport::default());
+    }
+    let mut range = first_parent_range(&repo, head, base)?;
     range.reverse();
     let mut report = AdoptionReport::default();
     let adoptions = entries(&repo, head, epic).unwrap_or_else(|error| {
@@ -423,4 +434,112 @@ pub fn descends_from(root: &Path, tip: &str, head: &str) -> Result<bool, String>
     let tip = resolve(tip)?;
     let head = resolve(head)?;
     Ok(history::merge_base(&repo, tip, head).map_err(|e| e.to_string())? == tip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use git2::Signature;
+
+    fn make_commit(repo: &Repository, parent: Option<Oid>, name: &str, body: &str) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        let blob = repo.blob(body.as_bytes()).unwrap();
+        builder.insert(name, blob, 0o100_644).unwrap();
+        let tree_id = builder.write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = Signature::now("Line Adoption Test", "test@example.invalid").unwrap();
+        let parent_commit = parent.map(|id| repo.find_commit(id).unwrap());
+        let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+        repo.commit(None, &sig, &sig, body, &tree, &parents)
+            .unwrap()
+    }
+
+    #[test]
+    fn check_range_allows_pure_and_strict_ancestor_target_ff() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c0 = make_commit(&repo, None, "a.txt", "c0");
+        let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+        let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+        repo.reference("refs/remotes/origin/main", c2, true, "test")
+            .unwrap();
+
+        for (base, head) in [(c0, c2), (c0, c1), (c2, c2)] {
+            let report = check_range(
+                dir.path(),
+                "integration/EPC-057-sync",
+                "refs/remotes/origin/main",
+                &base.to_string(),
+                &head.to_string(),
+            )
+            .unwrap();
+            assert!(report.unadopted.is_empty(), "{report:?}");
+            assert!(report.adopted.is_empty(), "{report:?}");
+            assert!(report.outside_range.is_empty(), "{report:?}");
+            assert!(report.record_error.is_none(), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn check_range_blocks_direct_commit_on_top_of_target_and_diverged_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c0 = make_commit(&repo, None, "a.txt", "c0");
+        let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+        let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+        let direct_on_main = make_commit(&repo, Some(c2), "a.txt", "direct");
+        let diverged = make_commit(&repo, Some(c0), "b.txt", "diverged");
+        repo.reference("refs/remotes/origin/main", c2, true, "test")
+            .unwrap();
+
+        let on_top_from_stale = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c0.to_string(),
+            &direct_on_main.to_string(),
+        )
+        .unwrap();
+        assert!(
+            on_top_from_stale
+                .unadopted
+                .contains(&direct_on_main.to_string()),
+            "{on_top_from_stale:?}"
+        );
+
+        let on_top_from_main = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c2.to_string(),
+            &direct_on_main.to_string(),
+        )
+        .unwrap();
+        assert_eq!(on_top_from_main.unadopted, vec![direct_on_main.to_string()]);
+
+        let diverged_report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c0.to_string(),
+            &diverged.to_string(),
+        )
+        .unwrap();
+        assert_eq!(diverged_report.unadopted, vec![diverged.to_string()]);
+
+        // Rewinding a diverged line back onto origin/main is not a fast-forward
+        // (`base` is not an ancestor of `head`) and does not take the FF shortcut.
+        let rewind_report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &diverged.to_string(),
+            &c2.to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rewind_report.unadopted,
+            vec![c1.to_string(), c2.to_string()]
+        );
+    }
 }

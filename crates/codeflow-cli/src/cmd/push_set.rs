@@ -343,9 +343,13 @@ fn run_ci_ranges(
             let into_arg = into.map(|target| format!("--into={target}"));
             // The push's target is the branch itself: its current tip's
             // baseline list governs the record check, not the boundary's,
-            // which can be another line's tip. A new branch keeps the base.
-            if let Some(tip) = existing_tip(root, r)? {
-                args.extend(["--baseline-from", tip]);
+            // which can be another line's tip. A new branch or an empty
+            // range (`base == head`, e.g. pure default-branch FF) keeps the
+            // base.
+            if base != r.local_sha {
+                if let Some(tip) = existing_tip(root, r)? {
+                    args.extend(["--baseline-from", tip]);
+                }
             }
             // The commit checks run from the candidate authority's tip (see
             // [`commits_from`]); a declared target bounds only the others.
@@ -1709,7 +1713,22 @@ fn target_base(
         if git(root, &["merge-base", "--is-ancestor", old, &r.local_sha])?.is_none() {
             return Ok(None);
         }
-        (old.to_string(), branch.to_string())
+        if !policy.branch_is_protected(branch) {
+            if let Some((default_name, default_base)) =
+                default_supersedes_base(root, &r.local_sha, branch, old, old, destination)?
+            {
+                notices.push(format!(
+                    "integration line '{shown_branch}' is behind destination default '{}'; using '{}'",
+                    display_text(&default_name),
+                    display_text(&default_name),
+                ));
+                (default_base, default_name)
+            } else {
+                (old.to_string(), branch.to_string())
+            }
+        } else {
+            (old.to_string(), branch.to_string())
+        }
     } else {
         let Some(selected) =
             declared_target_base(root, r, branch, &shown_branch, destination, tips, notices)?

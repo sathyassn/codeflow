@@ -1753,3 +1753,252 @@ fn push_set_bounded_by_prefers_line_merge_base_over_older_on_line_boundary() {
     .unwrap();
     assert_eq!(selected.as_deref(), Some(main_tip.as_str()));
 }
+
+#[cfg(unix)]
+#[test]
+fn push_set_integration_line_pure_default_ff_supersedes_base_and_omits_baseline_from() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-057-sync");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-sync",
+        &main_tip,
+    ]);
+
+    let exe = h.local.path().join("ci-fixture");
+    std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments.txt\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let pushed = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-sync".into(),
+        local_sha: main_tip.clone(),
+        remote_ref: "refs/heads/integration/EPC-057-sync".into(),
+        remote_sha: stale_line,
+    };
+    let mut report = StageReport::default();
+    let mut steps = Vec::new();
+    run_ci_ranges(
+        &exe,
+        h.local.path(),
+        &[&pushed],
+        &destination,
+        &mut report,
+        &mut steps,
+    )
+    .unwrap();
+
+    let args: Vec<String> = std::fs::read_to_string(h.local.path().join("arguments.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let arg_value = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    };
+    assert_eq!(arg_value("--base"), Some(main_tip.as_str()), "{args:?}");
+    assert_eq!(arg_value("--head"), Some(main_tip.as_str()), "{args:?}");
+    assert_eq!(arg_value("--baseline-from"), None, "{args:?}");
+    assert!(
+        !args.iter().any(|arg| arg.starts_with("--into=")),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn push_set_integration_line_unlanded_commit_on_top_of_default_checks_unlanded_range() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-057-sync");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-sync",
+        &main_tip,
+    ]);
+    let head = h.commit("unlanded.txt", "extra", "feat: unlanded on top of main");
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let pushed = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-sync".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/integration/EPC-057-sync".into(),
+        remote_sha: stale_line,
+    };
+    let Advertised::Tips(tips) = destination.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices = Vec::new();
+    let selected = target_base(h.local.path(), &pushed, &destination, tips, &mut notices)
+        .unwrap()
+        .expect("expected target_base");
+    assert_eq!(selected.base, main_tip);
+}
+
+#[test]
+fn push_set_diverged_and_protected_integration_lines_keep_existing_tip() {
+    let h = History::new();
+    let fork = h.git(&["rev-parse", "main"]);
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-diverged",
+        &fork,
+    ]);
+    let diverged_old = h.commit("line-only.txt", "line", "feat: line commit");
+    h.advertise(&diverged_old, "integration/EPC-057-diverged");
+    h.git(&["checkout", "-q", "main"]);
+    let main_tip = h.commit("main-1.txt", "1", "feat: landed on main");
+    h.advertise(&main_tip, "main");
+    h.git(&["checkout", "-q", "integration/EPC-057-diverged"]);
+    h.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge: sync main into diverged line",
+        &main_tip,
+    ]);
+    let diverged_head = h.git(&["rev-parse", "HEAD"]);
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let diverged_push = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-diverged".into(),
+        local_sha: diverged_head,
+        remote_ref: "refs/heads/integration/EPC-057-diverged".into(),
+        remote_sha: diverged_old.clone(),
+    };
+    let Advertised::Tips(tips) = destination.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices = Vec::new();
+    let selected = target_base(
+        h.local.path(),
+        &diverged_push,
+        &destination,
+        tips,
+        &mut notices,
+    )
+    .unwrap()
+    .expect("expected target_base");
+    assert_eq!(selected.base, diverged_old);
+
+    // A protected integration line is never superseded by the default branch.
+    h.advertise(&fork, "integration/EPC-057-protected");
+    let mut protected_policy = GitPolicy::default();
+    protected_policy
+        .protected_branches
+        .push("integration/EPC-057-protected".into());
+    let (listing2, advertised2, answer2, anchor2, fetch_failed2) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let protected_dest = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing2,
+        answer: &answer2,
+        anchor: &anchor2,
+        fetch_failed: &fetch_failed2,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised2,
+        namespace: None,
+        tracking: None,
+        policy: &protected_policy,
+    };
+    let protected_push = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-protected".into(),
+        local_sha: main_tip,
+        remote_ref: "refs/heads/integration/EPC-057-protected".into(),
+        remote_sha: fork.clone(),
+    };
+    let Advertised::Tips(tips2) = protected_dest.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices2 = Vec::new();
+    let selected2 = target_base(
+        h.local.path(),
+        &protected_push,
+        &protected_dest,
+        tips2,
+        &mut notices2,
+    )
+    .unwrap()
+    .expect("expected target_base");
+    assert_eq!(selected2.base, fork);
+}
