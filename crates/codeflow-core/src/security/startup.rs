@@ -130,20 +130,40 @@ impl StartupEnv {
     /// read from `base`.
     #[must_use]
     pub fn with_home_at(home: &Path, base: &Path) -> Self {
-        let process = Self::from_process_at(base);
-        let other_homes = process
+        Self::from_process_at(base).with_home(home)
+    }
+
+    fn with_home(self, home: &Path) -> Self {
+        let other_homes = self
             .home
             .iter()
-            .chain(&process.other_homes)
-            .filter(|other| key(&lexical(other)) != key(&lexical(home)))
+            .chain(&self.other_homes)
+            .filter(|other| !same_home(other, home))
             .cloned()
             .collect();
         Self {
             home: Some(home.to_path_buf()),
             other_homes,
-            ..process
+            ..self
         }
     }
+}
+
+/// Whether two home directories name the same location on this host.
+/// Windows deduplicates homes case-insensitively without verbatim prefixes or
+/// drives; non-Windows hosts preserve case so `/home/Alice` and `/home/alice`
+/// stay distinct.
+#[cfg(windows)]
+fn same_home(a: &Path, b: &Path) -> bool {
+    key(&lexical(a)) == key(&lexical(b))
+}
+
+/// Whether two home directories name the same location on this host.
+/// Non-Windows hosts preserve case so `/home/Alice` and `/home/alice` stay
+/// distinct.
+#[cfg(not(windows))]
+fn same_home(a: &Path, b: &Path) -> bool {
+    lexical(a) == lexical(b)
 }
 
 /// Folder names of the standard Unix-like shell installs on Windows: Git
@@ -2813,9 +2833,107 @@ fn search_words<'a>(
     if let Some(v) = preprocessor_violation(name, args, &literal, configured, line, dirs) {
         return Err(v);
     }
-    Ok(super::search_pattern::other_words(
-        name, args, &literal, configured,
-    ))
+    let mut words = super::search_pattern::other_words(name, args, &literal, configured);
+    if matches!(name, "sed" | "gsed") {
+        let skip = sed_safe_script_mask(args, &literal, line);
+        if skip.iter().any(|&s| s) {
+            let skipped: std::collections::HashSet<*const String> = skip
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, &s)| s.then_some(std::ptr::from_ref(&args[idx])))
+                .collect();
+            words.retain(|w| !skipped.contains(&std::ptr::from_ref(*w)));
+        }
+    }
+    Ok(words)
+}
+
+/// Bitmap of argument indices of literal `sed` script expressions that are
+/// never file operands in either GNU or BSD grammar, parse cleanly without
+/// writes or shell commands, and name no class file (TSK-1703). Keeping them
+/// out of [`word_violation`] prevents regex addresses like `/^import.*foo/d`
+/// from being misread as filesystem globs under `/`.
+fn sed_safe_script_mask(args: &[String], literal: &[bool], line: &Line<'_>) -> Vec<bool> {
+    let mut is_file_operand = vec![false; args.len()];
+    for idx in crate::hooks::git_guard::sed_file_operand_indices(args) {
+        if let Some(slot) = is_file_operand.get_mut(idx) {
+            *slot = true;
+        }
+    }
+    let safe_script = |idx: usize, text: &str| {
+        literal.get(idx).copied().unwrap_or(false)
+            && !is_file_operand.get(idx).copied().unwrap_or(false)
+            && line.names(text).is_none()
+            && {
+                let reading = super::sed_script::read_script(text);
+                reading.unmodelled.is_none()
+                    && reading.writes.is_empty()
+                    && reading.shorter.is_empty()
+                    && reading.commands.is_empty()
+                    && !reading.complex
+            }
+    };
+    let mut skip = vec![false; args.len()];
+    let mut iter = args.iter().enumerate().peekable();
+    let mut has_expr_or_file = false;
+    let mut options = true;
+    let mut first_operand: Option<(usize, &str)> = None;
+    while let Some((idx, arg)) = iter.next() {
+        let a = arg.as_str();
+        if !options || a == "-" || !a.starts_with('-') {
+            if first_operand.is_none() {
+                first_operand = Some((idx, a));
+            }
+            continue;
+        }
+        if a == "--" {
+            options = false;
+        } else if a == "-e" || a == "--expression" {
+            has_expr_or_file = true;
+            if let Some((vidx, val)) = iter.next() {
+                if safe_script(vidx, val) {
+                    skip[vidx] = true;
+                }
+            }
+        } else if let Some(val) = a.strip_prefix("--expression=") {
+            has_expr_or_file = true;
+            if safe_script(idx, val) {
+                skip[idx] = true;
+            }
+        } else if a == "-f" || a == "--file" {
+            has_expr_or_file = true;
+            iter.next();
+        } else if a.starts_with("--file=") {
+            has_expr_or_file = true;
+        } else if matches!(a, "-i" | "-I") && iter.peek().is_some_and(|(_, next)| next.is_empty()) {
+            // BSD `sed -i ''` empty backup suffix before the script operand.
+            iter.next();
+        } else if !a.starts_with("--") {
+            let cluster = &a[1..];
+            if let Some(at) = cluster.find(['e', 'f']) {
+                has_expr_or_file = true;
+                let is_e = cluster.as_bytes()[at] == b'e';
+                let rest = &cluster[at + 1..];
+                if rest.is_empty() {
+                    if let Some((vidx, val)) = iter.next() {
+                        if is_e && safe_script(vidx, val) {
+                            skip[vidx] = true;
+                        }
+                    }
+                } else if is_e && safe_script(idx, rest) {
+                    skip[idx] = true;
+                }
+            }
+        }
+    }
+    if !has_expr_or_file {
+        if let Some((idx, val)) = first_operand {
+            if safe_script(idx, val) {
+                skip[idx] = true;
+            }
+        }
+    }
+    skip
 }
 
 /// A ripgrep `--pre` or `--pre-glob` runs a program on every file below

@@ -861,8 +861,9 @@ reads exactly are `xargs` with no option or only
 `-0`, `-r` and `-n NUMBER`, and `find` whose `-exec` or `-execdir`
 actions each end in `;` or `{} +`, each running a literal command.
 Reading a form exactly does not allow it: exec-guard's deletion check
-does not model `-n`, so it still refuses a line such as
-`xargs -n 1 wc -l` under `security.dangerous_commands`, as before. Any
+does not model `-n`, so it still refuses a line whose command may delete,
+such as `xargs -n 1 rm -rf`, under `security.dangerous_commands`; a
+command that cannot delete, such as `xargs -n 1 wc -l`, passes. Any
 other option, a replacement string (`-I` and its kin), `-ok` or `-okdir`,
 a found path inside a word, a shell, an `env -S` string, or a runner
 inside the command makes those forms unresolved too. `xargs` adds the
@@ -1187,6 +1188,29 @@ The advisory diagnostic examines at most the first 64 KiB of the ignore
 file and 50 candidate fingerprints, with a five-second time budget. A
 limit warning asks for manual review of the remainder. These limits apply
 only to diagnostics; gitleaks still reads the complete trusted ignore file.
+
+## The built-in secret patterns
+
+`git.secret_scan` always runs CodeFlow's built-in patterns over the staged
+diff's added lines, under either engine. They look for fixed token shapes
+(a private key block, AWS, GitHub, Slack, `sk-` and Google keys, JSON Web
+Tokens) and for a generic credential assignment: a field named `password`,
+`api_key`, `secret_key`, `client_secret`, `auth_token` or `access_token`
+given a quoted value of 12 or more characters.
+
+The generic assignment is not a finding when every quoted value on the line
+is one of these:
+
+- **A placeholder**, such as a value starting `your-`, `changeme` or
+  `example`, or one holding `<`, `${` or `$(`.
+- **A message-catalog key**: a lowercase first segment and two or more
+  further dot-separated segments that each start with a letter, such as the
+  i18n key `landing.ask.a.password` a `password` field shows its label from.
+
+One live value on the same line is still a finding, and a token shape is a
+finding whatever the line holds. For gitleaks' own false positives on
+ordinary UI copy or non-secret fields, see [narrow gitleaks
+allowlists](troubleshooting.md#narrow-gitleaks-allowlists).
 
 ## The commit-time gitleaks engine
 
@@ -2772,7 +2796,9 @@ written by hand.
 
 When the policy authority cannot be resolved (for example `refs/remotes/origin/HEAD`
 is unset), the agent guards refuse every Bash call and every edit, because no
-policy can be read. One exception holds so an agent can still look at the
+policy can be read. A remote HEAD that names a missing `integration/` line is
+not this state while `refs/remotes/origin/main` names a commit: the guards
+read `main` and label the source as a fallback (TSK-1678). One exception holds so an agent can still look at the
 repository (TSK-1104): git-guard and exec-guard pass a line made only of the
 commands below. The refusal names the ref and the clearing step
 (`git remote set-head origin -a` or `git fetch`) and says read-only git stays

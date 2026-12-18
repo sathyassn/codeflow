@@ -322,7 +322,7 @@ pub const SHARED_SKILL_TREE: &str = ".agents/skills";
 
 /// The agents a pointer may name. An agent is named, never invoked, and is
 /// installed under `.claude/agents/`.
-pub const AGENTS: &[&str] = &["cf-reviewer", "cf-security-reviewer"];
+pub const AGENTS: &[&str] = &["cf-reviewer"];
 
 /// Whether a pointer names an agent rather than a skill.
 #[must_use]
@@ -774,11 +774,10 @@ see = [{ target = "cf-plan", must_open = true }, { target = "cf-ship", reason = 
 
     #[test]
     fn agents_are_named_not_invoked() {
-        assert_eq!(
-            render_pointer("cf-security-reviewer"),
-            "`cf-security-reviewer`"
-        );
-        assert!(is_agent_pointer("cf-security-reviewer"));
+        assert_eq!(render_pointer("cf-reviewer"), "`cf-reviewer`");
+        assert!(is_agent_pointer("cf-reviewer"));
+        assert_eq!(render_pointer("cf-review"), "`/cf-review`");
+        assert!(!is_agent_pointer("cf-review"));
         assert!(!is_agent_pointer("cf-plan"));
     }
 

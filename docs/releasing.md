@@ -105,8 +105,9 @@ Merge:
 Dispatch:
 
 - First dispatch with `--ref main` and `tag=dry-run`. It builds every artifact
-  and publishes nothing. Wait for it, and for current main's push runs of
-  `codeflow-ci` and `codeflow-release`, to pass.
+  and publishes nothing. Wait for it, for current main's qualifying runs of
+  `codeflow-ci` (`push`, `workflow_dispatch`, or `schedule`), and for its
+  main-push run of `codeflow-release`, to pass.
 - The operator then creates and pushes the `vX.Y.Z` tag at the exact `main`
   commit the dry run passed on; only an admin can create one.
 - Then dispatch with `--ref main` and that tag. The authority job resumes on it
@@ -124,8 +125,9 @@ Local-artifact authority job:
   source, the version and the notes. The notes are the curated section, or each
   entry cut to its label with a link to the full section when the section
   exceeds GitHub's 125,000-character release body.
-- It checks the latest exact-source GitHub Actions main-push results of
-  `codeflow-ci` and `codeflow-release` (`publication_workflows`) for
+- It checks the latest exact-source GitHub Actions results on `main` of
+  `codeflow-ci` (`push`, `workflow_dispatch`, or `schedule`) and
+  `codeflow-release` (`push` only) (`publication_workflows`) for
   `release state`, `codeflow gates`, `windows`, secret scan and security review.
   - `codeflow gates` is the one verdict over the gate's parallel parts, its
     coverage shards and their report, which applies the line floor.

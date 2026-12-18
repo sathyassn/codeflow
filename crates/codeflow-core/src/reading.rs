@@ -987,6 +987,55 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
         "When the change fixes a defect",
         "only when the change fixes a defect",
     ),
+    // TSK-1711: unified cf-review skill trigger-loaded domain checklists.
+    conditional(
+        ORCH_SKILL,
+        "cf-review/references/security.md",
+        "on a security trigger",
+        "only when a security surface changes",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/security.md",
+        "When a security surface changes",
+        "only when a security surface changes",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/security.md",
+        "Load when hooks, guards, policy, CI",
+        "only when security surfaces change",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/security.md",
+        "when `references/security.md` loaded",
+        "only when the security checklist ran",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/frontend-ui.md",
+        "Load when user-facing web, mobile, desktop",
+        "only when frontend or UI surfaces change",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/backend-api-data.md",
+        "Load when API endpoints, RPC/IPC/CLI",
+        "only when backend, API, or data surfaces change",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/infra-ci-scripts.md",
+        "Load when CI/CD workflows, containers",
+        "only when infra, CI, or scripts change",
+    ),
+    conditional(
+        "cf-review/SKILL.md",
+        "cf-review/references/docs-artifacts.md",
+        "Load when documentation, ADRs, specs",
+        "only when docs or artifacts change",
+    ),
 ];
 
 /// References that name project files, not shipped instructions: an

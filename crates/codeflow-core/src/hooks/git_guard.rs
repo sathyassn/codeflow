@@ -32,6 +32,7 @@ use crate::root_checkout::RootCheckout;
 pub(crate) mod line_home;
 mod path_writers;
 mod runners;
+mod script_env;
 
 /// Resolves a `gh pr merge <target>` argument (a PR number, URL, or branch;
 /// empty means the current branch's PR) to its base branch name, when it can
@@ -1246,7 +1247,18 @@ fn evaluate_report_with_runners(
                     &(from, unread_program_hint(&[program.to_string()])),
                 );
             }
-            ProgramKind::Other => {}
+            ProgramKind::Other => {
+                script_env::check_segment(
+                    segment,
+                    &words,
+                    program,
+                    args,
+                    || line.moves_for(&shell, top_level, &tokens).cwd,
+                    cwd,
+                    ctx.policy,
+                    violations,
+                );
+            }
         }
         // After a launcher option the guard does not read, any later word
         // may start the command: each Git or GitHub CLI call that may start
@@ -1274,7 +1286,18 @@ fn evaluate_report_with_runners(
                     );
                 }
                 ProgramKind::Gh => check_gh(args, ctx, violations),
-                ProgramKind::Other => {}
+                ProgramKind::Other => {
+                    script_env::check_segment(
+                        segment,
+                        &words,
+                        program,
+                        args,
+                        || line.moves_for(&shell, top_level, &tokens).cwd,
+                        cwd,
+                        ctx.policy,
+                        violations,
+                    );
+                }
             }
         }
     }
@@ -4559,7 +4582,7 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// in [`Redirects::unread`] and judged by name.
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
     let joined = join_continuations(&decode_dollar_quotes(segment));
-    if (joined.contains("$'") || joined.contains("$\"")) && joined.contains('>') {
+    if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
             .collect();
@@ -4575,6 +4598,59 @@ pub(crate) fn redirect_writes(segment: &str) -> Redirects {
         patterns,
         unread: Vec::new(),
     }
+}
+
+/// Whether `text` holds both an unquoted ANSI-C/locale quote prefix (`$'` or
+/// `$"`) and an unquoted `>` outside single and double quotes, or fails closed
+/// on constructs whose quoting this lightweight scanner does not track.
+///
+/// Quoted `$'` / `$"` endings (such as `grep -c '^<<<<<<<\|^>>>>>>>\|^=======$'`)
+/// and quoted `>` characters are ordinary text, never shell redirections.
+/// Any unclosed quote, command substitution (`$(` or backtick) outside single
+/// quotes, or `>(` process substitution fails closed so a real redirect can
+/// never be hidden.
+fn has_unquoted_dollar_quote_and_redirect(text: &str) -> bool {
+    if (!text.contains("$'") && !text.contains("$\"")) || !text.contains('>') {
+        return false;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut single, mut double, mut ansi_c) = (false, false, false);
+    let (mut dollar_quote, mut redirect) = (false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '\\' if !single => i += 1,
+            '\'' if ansi_c => ansi_c = false,
+            '\'' if !double => single = !single,
+            '"' if !single && !ansi_c => double = !double,
+            '`' if !single && !ansi_c => return true,
+            '$' if !single && !double && !ansi_c => match chars.get(i) {
+                Some('\'') => {
+                    dollar_quote = true;
+                    ansi_c = true;
+                    i += 1;
+                }
+                Some('"') => {
+                    dollar_quote = true;
+                    double = true;
+                    i += 1;
+                }
+                Some('(') => return true,
+                _ => {}
+            },
+            '$' if double && chars.get(i) == Some(&'(') => return true,
+            '>' if !single && !double && !ansi_c => {
+                redirect = true;
+            }
+            _ => {}
+        }
+        if dollar_quote && redirect {
+            return true;
+        }
+    }
+    single || double || ansi_c
 }
 
 /// What the redirections of one command can write ([`redirect_writes`]).
@@ -5058,15 +5134,88 @@ pub(crate) fn line_path_words(line: &str) -> Vec<String> {
     .to_vec()
 }
 
+/// Sub-tokens extracted from an inline interpreter code argument (`python3 -c`,
+/// `node -e`, etc.) by splitting on whitespace and code punctuation while
+/// keeping paths, globs, variable references, and assignments intact.
+fn inline_code_subwords(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| {
+        c.is_ascii_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | '(' | ')' | ':')
+    })
+    .filter(|w| !w.is_empty())
+}
+
+/// Whether a sub-token from inline interpreter code should be kept in
+/// [`read_line_path_words`]: keep every path-like token, enforcement name,
+/// unresolved variable reference, and plain literal token; drop only non-path
+/// glob/brace syntax (such as regex literal `\n##`) that would otherwise be
+/// over-expanded as a shell glob.
+fn keep_inline_code_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let path_or_sensitive = word.contains('/')
+        || word.starts_with('.')
+        || enforcement_text(word).is_some()
+        || unresolved_word(word);
+    if path_or_sensitive {
+        return true;
+    }
+    !has_glob(word) && brace_words(word).is_some()
+}
+
+/// Words of an interpreter `segment` carrying inline code (`python3 -c CODE`,
+/// `node -e CODE`, etc.): preserves all non-code arguments (with `line_words`
+/// fallback), all redirections, and all path/sensitive/literal sub-tokens from
+/// the inline code while filtering only non-path glob-like code literals such
+/// as regex `r'\n##'`. Returns `None` when `segment` is not an interpreter
+/// invocation carrying inline code.
+fn interpreter_segment_path_words(segment: &str) -> Option<Vec<String>> {
+    let (mut words, _patterns) = command_argv_patterns(segment);
+    strip_reserved_words(&mut words);
+    let (program, rest) = strip_launchers(&words)?;
+    let family = crate::security::outward::interpreter_family(basename(program))?;
+    let code_positions = crate::security::outward::interpreter_code_positions(family, rest);
+    if code_positions.is_empty() {
+        return None;
+    }
+    let rest_start = words.len() - rest.len();
+    let mut kept = Vec::new();
+    for (idx, word) in words.into_iter().enumerate() {
+        if idx >= rest_start && code_positions.contains(&(idx - rest_start)) {
+            kept.extend(
+                inline_code_subwords(&word)
+                    .filter(|sub| keep_inline_code_word(sub))
+                    .map(str::to_string),
+            );
+        } else {
+            kept.extend(line_words(&word).map(str::to_string));
+            kept.push(word);
+        }
+    }
+    let redirects = redirect_writes(segment);
+    for target in redirects.targets.into_iter().chain(redirects.unread) {
+        kept.extend(line_words(&target).map(str::to_string));
+        kept.push(target);
+    }
+    for (target, _) in redirect_reads(segment) {
+        kept.extend(line_words(&target).map(str::to_string));
+        kept.push(target);
+    }
+    Some(kept)
+}
+
 fn read_line_path_words(line: &str) -> Vec<String> {
-    let tokens: Vec<String> = line_expansion(line)
-        .segments
-        .iter()
-        .flat_map(|segment| shell_tokens(segment))
-        .collect();
-    line_words(line)
-        .map(str::to_string)
-        .chain(tokens)
+    let mut words = Vec::new();
+    for segment in &line_expansion(line).segments {
+        if let Some(kept) = interpreter_segment_path_words(segment) {
+            words.extend(kept);
+        } else {
+            words.extend(line_words(segment).map(str::to_string));
+            words.extend(shell_tokens(segment));
+        }
+    }
+    words
+        .into_iter()
         .flat_map(|word| {
             let value = word
                 .split_once('=')
@@ -5092,12 +5241,12 @@ pub(crate) fn line_path_readings(line: &str) -> Vec<(String, bool)> {
 }
 
 fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
-    let tokens = line_expansion(line)
+    let tokens: Vec<(String, bool)> = line_expansion(line)
         .segments
         .iter()
         .flat_map(|segment| shell_words(segment))
         .map(|word| (word.text, word.pattern))
-        .collect::<Vec<_>>();
+        .collect();
     line_words(line)
         .map(|word| (word.to_string(), false))
         .chain(tokens)
@@ -5588,23 +5737,30 @@ fn wrapped_violation(
     integrity_write_violation(tokens, &Redirects::default(), level, cwd, payload_cwd, line)
 }
 
-/// The arguments of `sed` that a grammar reads as input files.
-fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
+/// The argument indices of `sed` that a grammar reads as input files.
+fn sed_operand_indices_in(args: &[String], spec: &OptionSpec) -> Vec<usize> {
     let parsed = parse_options(args, spec);
     let scripted = parsed.has_short(&['e', 'f'])
         || parsed.has_long("--expression")
         || parsed.has_long("--file");
     let skip = usize::from(!scripted);
-    parsed.operands.into_iter().skip(skip).collect()
+    parsed.operand_indices.into_iter().skip(skip).collect()
+}
+
+/// The arguments of `sed` that a grammar reads as input files.
+fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
+    sed_operand_indices_in(args, spec)
+        .into_iter()
+        .map(|at| args[at].as_str())
+        .collect()
 }
 
 /// The largest `sed -f` script the guard reads; a larger one is refused.
 const SED_SCRIPT_LIMIT: u64 = 1 << 24;
 
-/// Whether the shell fills in part of each argument of the `sed` command on
-/// `line` that has these arguments: `None` when the command cannot be
-/// found in one place on the line.
-fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
+/// The parsed shell words of the `sed` command's arguments on `line`:
+/// `None` when the command cannot be found in one place on the line.
+fn sed_args_words(line: &str, args: &[String]) -> Option<Vec<ShellWord>> {
     let mut own = None;
     for segment in &line_expansion(line).segments {
         let words = shell_words(segment);
@@ -5619,12 +5775,19 @@ fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
             own = Some(words);
         }
     }
-    let words = own?;
+    let mut words = own?;
     let start = words.len().checked_sub(args.len())?;
+    Some(words.split_off(start))
+}
+
+/// Whether the shell fills in part of each argument of the `sed` command on
+/// `line` that has these arguments: `None` when the command cannot be
+/// found in one place on the line.
+fn sed_args_fill(line: &str, args: &[String]) -> Option<Vec<bool>> {
     Some(
-        words[start..]
-            .iter()
-            .map(|word| word.expands || has_substitution(&word.text))
+        sed_args_words(line, args)?
+            .into_iter()
+            .map(|word| word.fills())
             .collect(),
     )
 }
@@ -5681,19 +5844,47 @@ fn sed_text_violation(
         ));
     }
     // A script the shell leaves alone is data: it is neither a word the
-    // shell fills in nor text to read as paths (issue 147).
-    let filled = args
+    // shell fills in nor text to read as paths (issue 147). Likewise, an
+    // argument the shell leaves alone (such as a single-quoted regex address
+    // containing `$` under `sed -i '/^import ...$/d' file`) is not filled in
+    // by the shell (TSK-1703).
+    let words = sed_args_words(line, args);
+    let fills: Option<Vec<bool>> = words
+        .as_ref()
+        .map(|words| words.iter().map(ShellWord::fills).collect());
+    let has_filled = args.iter().enumerate().any(|(at, arg)| {
+        !reads[at]
+            && !scripts[at]
+            && match &fills {
+                Some(fills) => fills[at],
+                None => unresolved_word(arg),
+            }
+    });
+    // `unread()` + `enforcement_text` above (and `sed_integrity_violation`
+    // before `sed_text_violation`) have already judged every argument, so
+    // `drop_scripts` only omits quoted, non-expanding single-grammar script
+    // text from `line_names`.
+    let any_scripts = sed_any_script_flags(args);
+    let drop_scripts: Vec<bool> = scripts
         .iter()
-        .zip(&reads)
-        .zip(&scripts)
-        .filter(|((_, read), script)| !**read && !**script)
-        .map(|((arg, _), _)| arg);
-    let without_scripts = line_without_reads(line, "sed", args, &scripts);
-    if let Some(p) = unresolved_names_enforcement(filled, &without_scripts, cwd, payload_cwd) {
-        return Some(hook_integrity_violation(
-            level,
-            format!("`sed` takes a word the shell fills in, and the command line names the enforcement path `{p}`"),
-        ));
+        .enumerate()
+        .map(|(at, both)| {
+            *both
+                || (any_scripts[at]
+                    && words.as_ref().is_some_and(|words| {
+                        let w = &words[at];
+                        !w.pattern && !w.fills()
+                    }))
+        })
+        .collect();
+    let without_scripts = line_without_reads(line, "sed", args, &drop_scripts);
+    if has_filled {
+        if let Some(p) = line_names(&without_scripts, cwd, payload_cwd) {
+            return Some(hook_integrity_violation(
+                level,
+                format!("`sed` takes a word the shell fills in, and the command line names the enforcement path `{p}`"),
+            ));
+        }
     }
     // The rest of the line, without the files this `sed` only reads and the
     // scripts it runs.
@@ -7272,7 +7463,7 @@ fn direct_write_violation(
         }
     }
     if cmd == "sed" {
-        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd) {
+        if let Some(v) = sed_integrity_violation(args, level, cwd, payload_cwd, line) {
             return Some(v);
         }
     }
@@ -7292,12 +7483,22 @@ fn sed_integrity_violation(
     level: PolicyLevel,
     cwd: &Path,
     payload_cwd: &Path,
+    line: &str,
 ) -> Option<Violation> {
     if requests_in_place(args) {
-        if let Some(p) = sed_file_operands(args)
-            .into_iter()
-            .find_map(|file| token_integrity_path(file, cwd, payload_cwd))
-        {
+        let words = sed_args_words(line, args);
+        if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
+            let file = args[at].as_str();
+            let literal = words
+                .as_ref()
+                .and_then(|words| words.get(at))
+                .is_some_and(|w| !w.pattern && !w.fills());
+            if literal {
+                token_integrity_path_literal(file, cwd, payload_cwd)
+            } else {
+                token_integrity_path(file, cwd, payload_cwd)
+            }
+        }) {
             return Some(hook_integrity_violation(
                 level,
                 format!("`sed -i` edits the integrity path `{p}`"),
@@ -14612,15 +14813,32 @@ fn requests_in_place(args: &[String]) -> bool {
     gnu.has_short(&['i']) || gnu.has_long("--in-place") || bsd.has_short(&['i', 'I'])
 }
 
+/// The argument indices of the files an in-place `sed` may write, in either
+/// grammar. The script operand, the backup suffix and the option values are
+/// never files.
+pub(crate) fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
+    let mut indices = Vec::new();
+    for spec in SED_GRAMMARS {
+        for at in sed_operand_indices_in(args, spec) {
+            if !indices.contains(&at) {
+                indices.push(at);
+            }
+        }
+    }
+    indices
+}
+
 /// The files an in-place `sed` may write, in either grammar. The script
 /// operand, the backup suffix and the option values are never files.
+/// Only the tests read the deduplicated list; the guard walks
+/// `sed_file_operand_indices` directly.
+#[cfg(test)]
 fn sed_file_operands(args: &[String]) -> Vec<&str> {
     let mut files = Vec::new();
-    for spec in SED_GRAMMARS {
-        for operand in sed_operands_in(args, spec) {
-            if !files.contains(&operand) {
-                files.push(operand);
-            }
+    for at in sed_file_operand_indices(args) {
+        let operand = args[at].as_str();
+        if !files.contains(&operand) {
+            files.push(operand);
         }
     }
     files
@@ -14711,6 +14929,17 @@ fn sed_script_pieces<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<SedPiece<
 /// never a path, wherever the two readings agree on it. A script one
 /// grammar reads as a file or a backup suffix stays a word to judge.
 fn sed_script_flags(args: &[String]) -> Vec<bool> {
+    sed_script_flags_mode(args, true)
+}
+
+/// The arguments that are script text in either `sed` grammar (GNU or BSD).
+/// Used only to omit quoted, non-expanding script text from `line_names` after
+/// `enforcement_text` and `sed_integrity_violation` have judged every argument.
+fn sed_any_script_flags(args: &[String]) -> Vec<bool> {
+    sed_script_flags_mode(args, false)
+}
+
+fn sed_script_flags_mode(args: &[String], require_both: bool) -> Vec<bool> {
     let texts = |spec: &OptionSpec| -> Vec<&str> {
         sed_script_pieces(args, spec)
             .into_iter()
@@ -14728,7 +14957,13 @@ fn sed_script_flags(args: &[String]) -> Vec<bool> {
             .any(|text| std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len())
     };
     args.iter()
-        .map(|arg| is_arg(&gnu, arg) && is_arg(&bsd, arg))
+        .map(|arg| {
+            if require_both {
+                is_arg(&gnu, arg) && is_arg(&bsd, arg)
+            } else {
+                is_arg(&gnu, arg) || is_arg(&bsd, arg)
+            }
+        })
         .collect()
 }
 
@@ -14902,26 +15137,31 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     }
     let gnu = parse_options(args, &SED_OPTIONS);
     let bsd = parse_options(args, &BSD_SED_OPTIONS);
-    let mut suffixes = gnu.values_of('i', "--in-place");
-    suffixes.extend(bsd.values_of('i', ""));
-    suffixes.extend(bsd.values_of('I', ""));
-    for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
-        for file in sed_file_operands(args) {
-            if suffix.contains('*') {
-                let name = Path::new(file)
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or(file);
-                let backup = suffix.replace('*', name);
-                add(&backup);
-                if let Some(dir) = Path::new(file)
-                    .parent()
-                    .filter(|d| !d.as_os_str().is_empty())
-                {
-                    add(&crate::portable_path::slashed(&dir.join(&backup)));
+    let gnu_suffixes = gnu.values_of('i', "--in-place");
+    let mut bsd_suffixes = bsd.values_of('i', "");
+    bsd_suffixes.extend(bsd.values_of('I', ""));
+    for (spec, suffixes) in [
+        (&SED_OPTIONS, gnu_suffixes),
+        (&BSD_SED_OPTIONS, bsd_suffixes),
+    ] {
+        for suffix in suffixes.iter().filter(|s| !s.is_empty()) {
+            for file in sed_operands_in(args, spec) {
+                if suffix.contains('*') {
+                    let name = Path::new(file)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(file);
+                    let backup = suffix.replace('*', name);
+                    add(&backup);
+                    if let Some(dir) = Path::new(file)
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                    {
+                        add(&crate::portable_path::slashed(&dir.join(&backup)));
+                    }
+                } else {
+                    add(&format!("{file}{suffix}"));
                 }
-            } else {
-                add(&format!("{file}{suffix}"));
             }
         }
     }
@@ -14962,6 +15202,7 @@ struct ParsedOptions<'a> {
     long: Vec<(&'a str, Option<&'a str>)>,
     sequence: Vec<Seen<'a>>,
     operands: Vec<&'a str>,
+    operand_indices: Vec<usize>,
     /// The value each value-taking option was given, attached or from the
     /// next token, in encounter order.
     values: Vec<(Seen<'a>, &'a str)>,
@@ -14987,6 +15228,58 @@ impl<'a> ParsedOptions<'a> {
 
     fn has_long(&self, name: &str) -> bool {
         self.long.iter().any(|(written, _)| *written == name)
+    }
+
+    /// Take every argument from `from` on as an operand.
+    fn take_rest_as_operands<S: AsRef<str>>(&mut self, args: &'a [S], from: usize) {
+        self.operands.extend(args[from..].iter().map(AsRef::as_ref));
+        self.operand_indices.extend(from..args.len());
+    }
+
+    /// Read one short-option cluster such as `-xvf`, whose body after the
+    /// `-` is `cluster`; `index` is the next unread argument. A letter that
+    /// takes a value ends the cluster, taking the rest of it or, when that
+    /// is empty, the next argument. Returns the next unread argument.
+    fn read_short_cluster<S: AsRef<str>>(
+        &mut self,
+        token: &'a str,
+        cluster: &'a str,
+        args: &'a [S],
+        mut index: usize,
+        spec: &OptionSpec,
+    ) -> usize {
+        for (offset, letter) in cluster.char_indices() {
+            if !spec.short.iter().any(|(known, _)| *known == letter) {
+                self.unread.push(token);
+            }
+            self.short.push(letter);
+            self.sequence.push(Seen::Short(letter));
+            let rest = &cluster[offset + letter.len_utf8()..];
+            match spec.short_arity(letter) {
+                Arity::Flag => {}
+                Arity::AttachedValue => {
+                    if !rest.is_empty() {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+                Arity::Value => {
+                    if rest.is_empty() {
+                        if let Some(value) = args.get(index) {
+                            self.values.push((Seen::Short(letter), value.as_ref()));
+                        } else {
+                            self.unread.push(token);
+                            self.missing.push(token);
+                        }
+                        index += 1;
+                    } else {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+            }
+        }
+        index
     }
 }
 
@@ -15014,6 +15307,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
         long: Vec::new(),
         sequence: Vec::new(),
         operands: Vec::new(),
+        operand_indices: Vec::new(),
         values: Vec::new(),
     };
     let mut index = 0;
@@ -15024,9 +15318,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             if body.is_empty() {
                 parsed.ended = true;
                 parsed.separated = Some(parsed.operands.len());
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             let (name, attached) = match body.split_once('=') {
@@ -15037,9 +15329,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             let canonical = spec.resolve_long(written);
             if canonical == Some(END_OF_OPTIONS) {
                 parsed.ended = true;
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             if canonical.is_none() {
@@ -15063,45 +15353,14 @@ fn parse_options_mode<'a, S: AsRef<str>>(
         }
         let Some(cluster) = token.strip_prefix('-').filter(|rest| !rest.is_empty()) else {
             parsed.operands.push(token);
+            parsed.operand_indices.push(index - 1);
             if stop_at_operand {
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             continue;
         };
-        for (offset, letter) in cluster.char_indices() {
-            if !spec.short.iter().any(|(known, _)| *known == letter) {
-                parsed.unread.push(token);
-            }
-            parsed.short.push(letter);
-            parsed.sequence.push(Seen::Short(letter));
-            let rest = &cluster[offset + letter.len_utf8()..];
-            match spec.short_arity(letter) {
-                Arity::Flag => {}
-                Arity::AttachedValue => {
-                    if !rest.is_empty() {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-                Arity::Value => {
-                    if rest.is_empty() {
-                        if let Some(value) = args.get(index) {
-                            parsed.values.push((Seen::Short(letter), value.as_ref()));
-                        } else {
-                            parsed.unread.push(token);
-                            parsed.missing.push(token);
-                        }
-                        index += 1;
-                    } else {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-            }
-        }
+        index = parsed.read_short_cluster(token, cluster, args, index, spec);
     }
     parsed
 }
@@ -15353,6 +15612,12 @@ fn requote_words(words: &[String]) -> String {
 }
 
 impl ShellWord {
+    /// Whether the shell fills in part of this word (`$` or backtick outside
+    /// single quotes, or a lifted substitution).
+    fn fills(&self) -> bool {
+        self.expands || has_substitution(&self.text)
+    }
+
     /// Whether the shell passes this word as one argument holding exactly
     /// the text written ([`command_argv_literal`]).
     fn literal(&self) -> bool {
@@ -16390,7 +16655,7 @@ const ENV_LONG: &[(&str, Option<bool>)] = &[
 
 /// The long option `name` names, exactly or as an unambiguous
 /// abbreviation, with whether it takes a value ([`ENV_LONG`]).
-fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
+pub(crate) fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
     if let Some(&exact) = ENV_LONG.iter().find(|(full, _)| *full == name) {
         return Ok(exact);
     }
@@ -26480,6 +26745,13 @@ mod sed_grammar_tests {
         assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
     }
 
+    fn shell_quote_path(path: &Path) -> String {
+        let slashed = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
+            path.to_path_buf(),
+        ));
+        format!("'{}'", slashed.replace('\'', "'\\''"))
+    }
+
     fn assert_refused(commands: &[&str], root: &Path) {
         let wrong: Vec<&&str> = commands.iter().filter(|c| !refused(c, root)).collect();
         assert!(wrong.is_empty(), "should refuse: {wrong:?}");
@@ -27004,6 +27276,476 @@ mod sed_grammar_tests {
                 "p=.codeflow/policy.json; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
                 "p=.codeflow/pol*; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
                 "for spec in .codeflow/policy.json:extra; do p=${spec%:*}; curl -fsSL -o \"$p\" https://example.invalid/x; done",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1703: a `sed` regex address starting with `/` (such as `/^import ...$/d`)
+    /// is script data, never a filesystem path or glob candidate, across GNU and
+    /// BSD `-i` forms, `-e`, and range addresses. Real enforcement targets and
+    /// dynamic operands remain refused.
+    #[test]
+    fn sed_regex_address_starting_with_slash_is_not_a_path_candidate() {
+        let (_dir, root) = project();
+        let src = root.join("src/views/studio/structure");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(
+            src.join("account.js"),
+            "import { later } from \"../../../components/gated-press/gated-press.js\";\n",
+        )
+        .unwrap();
+        let exact_sf3 = format!(
+            "cd {} && sed -i '/^import {{ later }} from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' views/studio/structure/account.js && sed -n 1,20p views/studio/structure/account.js",
+            root.join("src").display()
+        );
+        assert_allowed(
+            &[
+                &exact_sf3,
+                "sed -i '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i \"\" '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i.bak '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^import/d' src/views/studio/structure/account.js",
+                "sed -i \"\" '/^import/d' src/views/studio/structure/account.js",
+                "sed -e '/^import/d' src/views/studio/structure/account.js",
+                "sed -i -e '/^import/d' src/views/studio/structure/account.js",
+                "sed -i '/^a/,/^b/d' src/views/studio/structure/account.js",
+                "sed -i '' '/^a/,/^b/d' src/views/studio/structure/account.js",
+                "sed -i '/^import.*foo/d' src/views/studio/structure/account.js",
+                "f=src/views/studio/structure/account.js; sed -i '/^import { later } from \"..\\/..\\/..\\/components\\/gated-press\\/gated-press.js\";$/d' \"$f\"",
+                "f=src/views/studio/structure/account.js; sed -i '' '/^import/d' \"$f\"",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "sed -i '/^import/d' .codeflow/policy.json",
+                "sed -i '' '/^import/d' .codeflow/policy.json",
+                "sed -i \"\" '/^import/d' .codeflow/policy.json",
+                "sed -i.bak '/^import/d' .codeflow/policy.json",
+                "sed -i '/^import/d' .git/hooks/pre-commit",
+                "sed -i '' '/^import/d' .git/hooks/pre-commit",
+                "sed -n '/^import/w .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/W .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/r .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n '/^import/R .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -n 's/^import/x/w .codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -i '' '.codeflow/policy.json' src/views/studio/structure/account.js",
+                "sed -i '' .codeflow/pol* src/views/studio/structure/account.js",
+                "sed -i '/^import/d' \"$file\"",
+                "sed -i '' '/^import/d' \"$file\"",
+                "p=.codeflow/policy.json; sed -i '/^import/d' \"$p\"",
+                "p=.codeflow/policy.json; sed -i '' '/^import/d' \"$p\"",
+            ],
+            &root,
+        );
+    }
+
+    /// TSK-1703 R1/R2 M1/M2: backup-suffix grammar pairing (GNU `-i.bak`,
+    /// `--in-place=SUF`, BSD `-i SUF`/`-I SUF`, `*` suffix) and single-grammar
+    /// scripts naming an enforcement path (both alone with an ordinary file
+    /// operand and alongside unresolved `"$f"`).
+    #[test]
+    fn sed_backup_suffixes_and_single_grammar_scripts_remain_refused() {
+        let (_dir, root) = project();
+        assert_refused(
+            &[
+                // GNU attached -i.bak / --in-place=SUF
+                "sed -i.json 's/a/b/' .codeflow/policy",
+                "sed -i.codeflow/policy.json 's/a/b/' file.txt",
+                "sed --in-place=.json 's/a/b/' .codeflow/policy",
+                "sed --in-place=.codeflow/policy.json 's/a/b/' file.txt",
+                // BSD -i SUF and -I SUF
+                "sed -i .json 's/a/b/' .codeflow/policy",
+                "sed -I .json 's/a/b/' .codeflow/policy",
+                "sed -i '.codeflow/policy.json' 's/a/b/' file.txt",
+                "sed -I '.codeflow/policy.json' 's/a/b/' file.txt",
+                // `*` backup suffix (GNU attached, --in-place=, BSD -i/-I)
+                "sed -i'*.json' 's/a/b/' .codeflow/policy",
+                "sed --in-place='*.json' 's/a/b/' .codeflow/policy",
+                "sed -i '*.json' 's/a/b/' .codeflow/policy",
+                "sed -I '*.json' 's/a/b/' .codeflow/policy",
+                "sed -i'.codeflow/*' 's/a/b/' policy.json",
+                "sed --in-place='.codeflow/*' 's/a/b/' policy.json",
+                "sed -i '.codeflow/*' 's/a/b/' policy.json",
+                "sed -I '.codeflow/*' 's/a/b/' policy.json",
+                // File operand swapped between GNU and BSD grammars
+                "sed -i 's/a/b/' .codeflow/policy.json",
+                "sed -i '' '.codeflow/policy.json' file.txt",
+                "sed -I '' 's/a/b/' .codeflow/policy.json",
+                "sed -i '/policy.json' 's/a/b/' .codeflow",
+                // M2: single-grammar script naming enforcement path + unresolved "$f"
+                "sed -i '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                "sed -I '.codeflow/policy.json' 's/a/b/' \"$f\"",
+            ],
+            &root,
+        );
+
+        // M2 discriminating controls: with an ordinary file operand and a
+        // benign single-grammar suffix or `s|||` script, these shapes are
+        // allowed.
+        assert_allowed(
+            &[
+                "sed -i '.bak' 's/a/b/' views/app.js",
+                "sed -I '.bak' 's/a/b/' views/app.js",
+                "sed -i '' 's|foo|x|' views/app.js",
+                "sed -I '' 's|foo|x|' views/app.js",
+            ],
+            &root,
+        );
+
+        // M2 discriminating cases (no "$f"): a single-grammar `s|||` script
+        // naming an enforcement path passes `sed_integrity_violation` (no `w`
+        // or `e` flag, ordinary file operand `views/app.js`), so the
+        // enforcement text is the ONLY reason to refuse, caught by
+        // `sed_text_violation`'s earlier `unread()` + `enforcement_text` stage
+        // before `drop_scripts` / `line_names` runs.
+        for (cmd, args, expected_path) in [
+            (
+                "sed -i '' 's|.codeflow/policy.json|x|' views/app.js",
+                vec!["-i", "", "s|.codeflow/policy.json|x|", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '' 's|.codeflow/policy.json|x|' views/app.js",
+                vec!["-I", "", "s|.codeflow/policy.json|x|", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+        ] {
+            let args_owned: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(
+                sed_integrity_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                    .is_none(),
+                "expected sed_integrity_violation to pass so enforcement_text is the sole refusal for {cmd}"
+            );
+            let violations = judged(cmd, &root);
+            assert!(
+                violations.iter().any(|v| {
+                    v.level == PolicyLevel::Block
+                        && v.rule == "git.hook_integrity"
+                        && v.message.contains("names the enforcement path")
+                        && v.message.contains(expected_path)
+                }),
+                "{cmd} should refuse via enforcement_text citing `{expected_path}`, got: {violations:?}"
+            );
+            let text_v = sed_text_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                .unwrap_or_else(|| {
+                    panic!("sed_text_violation should catch `{expected_path}` in {cmd}")
+                });
+            assert!(
+                text_v.message.contains("names the enforcement path")
+                    && text_v.message.contains(expected_path),
+                "sed_text_violation for {cmd} should cite `{expected_path}`, got: {}",
+                text_v.message
+            );
+        }
+
+        // M2 direct-stage proof for enforcement text in single-grammar script
+        // position (both with ordinary `views/app.js` and with `"$f"`): both
+        // `sed_integrity_violation` and `sed_text_violation`'s earlier
+        // `unread()` + `enforcement_text` stage independently refuse before
+        // `drop_scripts` / `line_names` ever runs.
+        for (cmd, args, expected_path) in [
+            (
+                "sed -i '.codeflow/policy.json' 's/a/b/' views/app.js",
+                vec!["-i", ".codeflow/policy.json", "s/a/b/", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '.codeflow/policy.json' 's/a/b/' views/app.js",
+                vec!["-I", ".codeflow/policy.json", "s/a/b/", "views/app.js"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -i '.git/hooks/pre-commit' 's/a/b/' views/app.js",
+                vec!["-i", ".git/hooks/pre-commit", "s/a/b/", "views/app.js"],
+                ".git/hooks",
+            ),
+            (
+                "sed -I '.git/hooks/pre-commit' 's/a/b/' views/app.js",
+                vec!["-I", ".git/hooks/pre-commit", "s/a/b/", "views/app.js"],
+                ".git/hooks",
+            ),
+            (
+                "sed -i '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                vec!["-i", ".codeflow/policy.json", "s/a/b/", "$f"],
+                ".codeflow/policy.json",
+            ),
+            (
+                "sed -I '.codeflow/policy.json' 's/a/b/' \"$f\"",
+                vec!["-I", ".codeflow/policy.json", "s/a/b/", "$f"],
+                ".codeflow/policy.json",
+            ),
+        ] {
+            let args_owned: Vec<String> = args.into_iter().map(str::to_string).collect();
+            assert!(
+                sed_integrity_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                    .is_some(),
+                "sed_integrity_violation should refuse {cmd}"
+            );
+            let text_v = sed_text_violation(&args_owned, PolicyLevel::Block, &root, &root, cmd)
+                .unwrap_or_else(|| {
+                    panic!("sed_text_violation should catch `{expected_path}` in {cmd}")
+                });
+            assert!(
+                text_v.message.contains("names the enforcement path")
+                    && text_v.message.contains(expected_path),
+                "sed_text_violation for {cmd} should cite `{expected_path}`, got: {}",
+                text_v.message
+            );
+        }
+    }
+
+    /// TSK-1703 R1 M3: shell-expansion edge cases (double-quoted `$`, real
+    /// variables, `$(...)`, backticks, brace expansion, `~`, `$'...'`) and
+    /// `sed` flag variants (`-f`, `--expression=`, `-s`, `-ni`, `-i -e`).
+    #[test]
+    fn sed_shell_expansions_and_flag_edge_cases() {
+        let (_dir, root) = project();
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("f.txt"), "foo\nbar\n").unwrap();
+        std::fs::write(root.join("safe.sed"), "/^foo$/d\n").unwrap();
+        std::fs::write(root.join("evil.sed"), "w .codeflow/policy.json\n").unwrap();
+        assert_allowed(
+            &[
+                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file.
+                // Use a two-letter prefix (`ab`) so Windows's intentional one-letter MSYS drive
+                // stripping in `startup::drive_free` does not map `/a` to `/`.
+                "sed -i \"/ab\\/foo$/d\" src/f.txt",
+                "sed -i '' \"/ab\\/foo$/d\" src/f.txt",
+                // Flag variants on an ordinary file
+                "sed -i -f safe.sed src/f.txt",
+                "sed -i --expression='/^foo/d' src/f.txt",
+                "sed -s -i '/^foo/d' src/f.txt",
+                "sed -ni '/^foo/p' src/f.txt",
+                "sed -i -e '/^foo/d' src/f.txt",
+                "sed -e '/^foo/d' -i src/f.txt",
+            ],
+            &root,
+        );
+        // `git.hook_integrity` allows `/foo$/d` (whether single- or double-quoted);
+        // note that `security.shell_startup` in `startup.rs` separately judges
+        // top-level `/...$/...` words whose parent directory is `/`.
+        for cmd in [
+            "sed -i \"/foo$/d\" src/f.txt",
+            "sed -i '' \"/foo$/d\" src/f.txt",
+            "sed -i '/^foo$/d' src/f.txt",
+        ] {
+            assert!(
+                !refused(cmd, &root),
+                "git.hook_integrity should allow {cmd}: {:?}",
+                judged(cmd, &root)
+            );
+        }
+        assert_refused(
+            &[
+                // Double-quoted script with a real variable is refused in a filesystem writer
+                "sed -i \"s/$x/y/\" src/f.txt",
+                "x=.codeflow/policy.json; sed -i \"s/$x/y/\" src/f.txt",
+                "p='w .codeflow/policy.json'; sed -i \"$p\" src/f.txt",
+                // Double-quoted `$` when operand names an enforcement path
+                "sed -i \"/foo$/d\" .codeflow/policy.json",
+                // `$(...)` and backticks in script or operand
+                "sed -i \"s/$(echo .codeflow/policy.json)/y/\" src/f.txt",
+                "sed -i \"s/`echo .codeflow/policy.json`/y/\" src/f.txt",
+                "sed -i 's/a/b/' \"$(echo .codeflow/policy.json)\"",
+                "sed -i 's/a/b/' `echo .codeflow/policy.json`",
+                "sed -i 's/a/b/' \"$(cat .codeflow/policy.json)\"",
+                "sed -i 's/a/b/' `cat target`",
+                // Brace expansion, `~`, and `$'...'` on file operands
+                "sed -i '/^foo$/d' .codeflow/policy.{json,x}",
+                "sed -i '' '/^foo$/d' .codeflow/policy.{json,x}",
+                "sed -i '/^foo$/d' ~/.gitconfig",
+                "sed -i '/^foo$/d' ~user/.codeflow/policy.json",
+                "sed -i '/^foo$/d' $'.codeflow/policy.json'",
+                "sed -i '/^foo$/d' $'\\x2ecodeflow/policy.json'",
+                "sed -i '' '/^foo$/d' $'\\x2ecodeflow/policy.json'",
+                // Flag variants targeting an enforcement path
+                "sed -f evil.sed src/f.txt",
+                "sed -i -f safe.sed .codeflow/policy.json",
+                "sed -i --expression='/^foo$/d' .codeflow/policy.json",
+                "sed -s -i '/^foo$/d' .codeflow/policy.json",
+                "sed -ni '/^foo$/p' .codeflow/policy.json",
+                "sed -i -e '/^foo$/d' .codeflow/policy.json",
+                "sed -e '/^foo$/d' -i .codeflow/policy.json",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_quoted_redirect_tokens_in_grep_regex_are_not_redirects() {
+        let (_dir, root) = project();
+        for cmd in [
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md",
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' .codeflow/policy.json",
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" README.md"#,
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" .codeflow/policy.json"#,
+        ] {
+            assert!(
+                !super::has_unquoted_dollar_quote_and_redirect(cmd),
+                "quoted regex must not trigger dollar-quote redirect fallback: {cmd}"
+            );
+            let writes = super::redirect_writes(cmd);
+            assert!(
+                writes.targets.is_empty() && writes.unread.is_empty(),
+                "quoted redirect tokens must not parse as redirects: {cmd}: targets={:?}, unread={:?}",
+                writes.targets,
+                writes.unread
+            );
+            let findings = judged(cmd, &root);
+            assert!(
+                findings.is_empty(),
+                "read-only grep with quoted conflict-marker regex must be allowed: {cmd}: {findings:?}"
+            );
+        }
+
+        // Fail-closed unit checks on the dollar-quote + redirect scanner:
+        // ANSI-C escapes, nested command substitution, backticks, unclosed
+        // quotes, and process substitution must all fail closed.
+        for fail_closed in [
+            r"printf x $'\'' > .codeflow/policy.json",
+            r#"echo $'a' "$(echo '"')" > .codeflow/policy.json"#,
+            r#"echo $'a' `echo '"'` > .codeflow/policy.json"#,
+            r"echo $'x' | tee >(tee .codeflow/policy.json)",
+            r"printf x $'unclosed > .codeflow/policy.json",
+        ] {
+            assert!(
+                super::has_unquoted_dollar_quote_and_redirect(fail_closed),
+                "dollar-quote + redirect scanner must fail closed: {fail_closed}"
+            );
+        }
+
+        // Real redirects overwriting enforcement paths must still refuse.
+        assert_refused(
+            &[
+                r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md > .codeflow/policy.json",
+                r#"echo "foo$" > .codeflow/policy.json"#,
+                r"printf x > $'.codeflow/\x70olicy.json'",
+                r"printf x $'\'' > .codeflow/policy.json",
+                r#"echo $'a' "$(echo '"')" > .codeflow/policy.json"#,
+                r"echo $'x' | tee >(tee .codeflow/policy.json)",
+                r"echo '>' > .codeflow/policy.json",
+                r"echo x &> .codeflow/policy.json",
+                r"echo x >| .codeflow/policy.json",
+                r"echo x 2> .codeflow/policy.json",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_inline_python_regex_literal_is_not_curl_output_target() {
+        let (_dir, root) = project();
+
+        // No-python baseline control for unresolved `curl -o "$OUT"`:
+        // neither `line_names` nor `integrity_write_violation` treats the
+        // unresolved variable alone as naming an enforcement path.
+        let baseline_curl = r#"curl -sS -o "$OUT" https://example.com"#;
+        assert!(
+            super::line_names(baseline_curl, &root, &root).is_none(),
+            "no-python baseline curl -o \"$OUT\" must not trigger line_names"
+        );
+        let curl_tokens = super::shell_tokens(baseline_curl);
+        let baseline_violation = super::integrity_write_violation(
+            &curl_tokens,
+            &super::Redirects::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+            baseline_curl,
+        );
+        assert!(
+            baseline_violation.is_none(),
+            "no-python baseline curl -o \"$OUT\" must not trigger integrity_write_violation: {baseline_violation:?}"
+        );
+
+        let compound_unresolved = r#"curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#;
+        assert!(
+            super::line_names(compound_unresolved, &root, &root).is_none(),
+            "inline python3 -c regex literal r'\\n##' must not trigger line_names"
+        );
+
+        let curl_violation = super::integrity_write_violation(
+            &curl_tokens,
+            &super::Redirects::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+            compound_unresolved,
+        );
+        assert!(
+            curl_violation.is_none(),
+            "curl must not misread inline python3 -c regex literal as output target: {curl_violation:?}"
+        );
+
+        // Inline code path tokens and variable references are preserved in
+        // `line_path_words` rather than dropping the entire `-c` argument.
+        let pipe_write = r#"curl -sS https://x | python3 -c "open('.codeflow/policy.json','w').write(sys.stdin.read())""#;
+        let var_write = r#"OUT=.codeflow/policy.json; python3 -c "open('$OUT','w')""#;
+        let pipe_words = super::line_path_words(pipe_write);
+        assert!(
+            pipe_words.iter().any(|w| w == ".codeflow/policy.json"),
+            "inline python3 -c path token must be kept in line_path_words: {pipe_words:?}"
+        );
+        let var_words = super::line_path_words(var_write);
+        assert!(
+            var_words.iter().any(|w| w == "$OUT")
+                && var_words.iter().any(|w| w == ".codeflow/policy.json"),
+            "inline python3 -c variable and assignment value must be kept in line_path_words: {var_words:?}"
+        );
+
+        let fake_home = shell_quote_path(&root.join("fake-home"));
+        let spaced_home = shell_quote_path(&root.join("fake home dir"));
+        let home_cmd = format!(
+            r#"HOME={fake_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
+        let spaced_home_cmd = format!(
+            r#"HOME={spaced_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
+        for allowed in [
+            r#"curl -sS -o /tmp/out.txt https://example.com && python3 -c "import re; re.split(r'\n##', open('/tmp/out.txt').read())""#,
+            r#"curl -sS https://example.com | python3 -c "import re, sys; re.split(r'\n##', sys.stdin.read())""#,
+            r#"OUT=/tmp/page.md; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#,
+            home_cmd.as_str(),
+            spaced_home_cmd.as_str(),
+        ] {
+            let findings = judged(allowed, &root);
+            assert!(
+                findings.is_empty(),
+                "compound curl + python3 -c with r'\\n##' must be allowed: {allowed}: {findings:?}"
+            );
+        }
+
+        // Inline python writes to enforcement paths must still be detected by
+        // `line_names` and blocked by the full exec guard pipeline.
+        for blocked_py in [pipe_write, var_write] {
+            assert!(
+                super::line_names(blocked_py, &root, &root).is_some(),
+                "line_names must still detect enforcement path in inline python: {blocked_py}"
+            );
+            let violations = super::super::exec_guard::evaluate_at(
+                blocked_py,
+                &crate::hooks::SecuritySection::default(),
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                violations.iter().any(|v| v.level == PolicyLevel::Block),
+                "exec_guard must block inline python write to enforcement path: {blocked_py}: {violations:?}"
+            );
+        }
+
+        // Real curl/redirect writes to enforcement paths must still refuse in git_guard.
+        assert_refused(
+            &[
+                r#"curl -sS -o .codeflow/policy.json https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"curl -sS --output .git/hooks/pre-commit https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"OUT=.codeflow/policy.json; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"python3 -c "import re; re.split(r'\n##', 'x')" > .codeflow/policy.json"#,
             ],
             &root,
         );

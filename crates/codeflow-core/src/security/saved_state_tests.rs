@@ -17,6 +17,11 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        // These tests require an ordinary removal target. A macOS account's
+        // temporary path under /var can also trigger the system-directory rule.
+        #[cfg(target_os = "macos")]
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        #[cfg(not(target_os = "macos"))]
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
         let project = dir.path().join("home/work/project");
@@ -244,13 +249,83 @@ fn only_appended(off: &[String], on: &[String]) -> bool {
             .all(|f| f.starts_with(&format!("{RULE} ")))
 }
 
+fn with_corpus_fixture<R>(t: &Path, f: impl FnOnce() -> R) -> R {
+    mkdir(&t.join("root/Users/alice"));
+    let places = Places {
+        startup: StartupEnv {
+            home: Some(t.join("home")),
+            ..StartupEnv::default()
+        },
+        ..Places::default()
+    };
+    crate::portable_path::with_guard_fixture(t, || fixed(places, f))
+}
+
+#[test]
+fn corpus_searches_inspect_fixture_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path();
+    let cwd = t.join("repo");
+    mkdir(&cwd);
+    mkdir(&t.join("home"));
+    with_corpus_fixture(t, || {
+        let command = "find /Users -name alice -exec rm -rf {} +";
+        let findings = exec_judge(command, &cwd);
+        assert!(
+            findings.iter().all(|v| v.rule != "security.secret_reads"),
+            "{findings:?}"
+        );
+    });
+}
+
+/// Both passes must read the fixture, even for operands outside the project.
+#[test]
+fn corpus_git_removals_inspect_fixture_directories() {
+    let dir = tempfile::tempdir().unwrap();
+    let t = dir.path();
+    let cwd = t.join("repo");
+    mkdir(&cwd);
+    mkdir(&t.join("home"));
+    let before = crate::portable_path::user_homes();
+    for has_git in [false, true] {
+        if has_git {
+            for parent in [t.join("home"), t.join("root/Users/alice")] {
+                git2::Repository::init_bare(parent.join("nested.git")).unwrap();
+            }
+        }
+        with_corpus_fixture(t, || {
+            assert_eq!(
+                crate::portable_path::user_homes(),
+                [crate::portable_path::without_verbatim(t.join("home"))]
+            );
+            for command in [
+                "rm -rf ~",
+                r#"rm -rf "${HOME}""#,
+                "find ~ -name .DS_Store -delete",
+                "find /Users -name alice -exec rm -rf {} +",
+            ] {
+                let findings = git_judge(command, &cwd);
+                assert_eq!(
+                    findings.iter().any(|v| v.rule == "git.hook_integrity"
+                        && v.message.contains("contains a Git directory")),
+                    has_git,
+                    "{command}: {findings:?}"
+                );
+            }
+        });
+        assert_eq!(crate::portable_path::user_homes(), before);
+    }
+}
+
+// Round-robin shards let nextest schedule the corpus across Windows jobs.
+const SAVED_STATE_CORPUS_SHARDS: usize = 24;
+
 /// TSK-1461 class proof: over the whole corpus, both hooks, both outcomes,
 /// the findings with the pass turned off are the guard as it stood before,
 /// and turning it on keeps that list as it is, in order, and adds only
 /// saved-state findings after it. The hooks read a fixture home with the
 /// saved-state folders in place.
-#[test]
-fn saved_state_findings_follow_every_other_finding_unchanged() {
+fn assert_saved_state_differential_shard(shard: usize) {
     let dir = tempfile::tempdir().unwrap();
     let t = dir.path();
     invariant_tree(t);
@@ -263,78 +338,105 @@ fn saved_state_findings_follow_every_other_finding_unchanged() {
     ] {
         std::fs::create_dir_all(home.join(folder)).unwrap();
     }
-    let places = Places {
-        startup: StartupEnv {
-            home: Some(home),
-            ..StartupEnv::default()
-        },
-        ..Places::default()
-    };
     let rows = corpus(t);
-    assert!(rows.len() > 2500, "corpus has {} rows", rows.len());
-    let outcomes = [
-        Outcome::Relaxed,
-        Outcome::Strict("unsandboxed retry".into()),
-    ];
-    let chunks: Vec<&[(String, PathBuf)]> = rows.chunks(rows.len().div_ceil(4)).collect();
-    let problems: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = chunks
-            .into_iter()
-            .map(|chunk| {
-                let outcomes = &outcomes;
-                let places = places.clone();
-                scope.spawn(move || {
-                    fixed(places, || {
-                        let mut problems = Vec::new();
-                        for (command, cwd) in chunk {
-                            for outcome in outcomes {
-                                let judge = || exec_judge_with(command, cwd, outcome);
-                                let off = shown_findings(&without(judge));
-                                let on = shown_findings(&judge());
-                                if !only_appended(&off, &on) {
-                                    problems.push(format!(
-                                        "exec-guard {outcome:?} {command}\n  off: {off:?}\n  on:  {on:?}"
-                                    ));
-                                } else if on.len() > off.len() {
-                                    // Shown with `--nocapture`: each row
-                                    // the pass adds a refusal to.
-                                    eprintln!(
-                                        "added exec-guard {outcome:?} {command}: {:?} (before: {})",
-                                        &on[off.len()..],
-                                        off.len()
-                                    );
-                                }
-                            }
-                            let judge = || git_judge(command, cwd);
-                            let off = shown_findings(&without(judge));
-                            let on = shown_findings(&judge());
-                            if !only_appended(&off, &on) {
-                                problems.push(format!(
-                                    "git-guard {command}\n  off: {off:?}\n  on:  {on:?}"
-                                ));
-                            } else if on.len() > off.len() {
-                                eprintln!(
-                                    "added git-guard {command}: {:?} (before: {})",
-                                    &on[off.len()..],
-                                    off.len()
-                                );
-                            }
-                        }
-                        problems
-                    })
-                })
+    assert!(rows.len() >= 2760, "corpus has {} rows", rows.len());
+    let rows = rows.iter().skip(shard).step_by(SAVED_STATE_CORPUS_SHARDS);
+    let relaxed = Outcome::Relaxed;
+    let strict = Outcome::Strict("unsandboxed retry".into());
+    let collect_findings = || {
+        // The guards only judge commands, so the fixture stays unchanged for
+        // the shard. Each pass starts with its own cache of filesystem facts.
+        let _facts = crate::hooks::edit_guard::RepoFactsScope::enter();
+        rows.clone()
+            .map(|(command, cwd)| {
+                [
+                    shown_findings(&exec_judge_with(command, cwd, &relaxed)),
+                    shown_findings(&exec_judge_with(command, cwd, &strict)),
+                    shown_findings(&git_judge(command, cwd)),
+                ]
             })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap())
-            .collect()
-    });
+            .collect::<Vec<_>>()
+    };
+    let (off, on) = with_corpus_fixture(t, || (without(collect_findings), collect_findings()));
+    let guards = [
+        format!("exec-guard {relaxed:?}"),
+        format!("exec-guard {strict:?}"),
+        "git-guard".into(),
+    ];
+    let mut problems = Vec::new();
+    for (((command, cwd), off), on) in rows.zip(off).zip(on) {
+        for ((guard, off), on) in guards.iter().zip(off).zip(on) {
+            if !only_appended(&off, &on) {
+                problems.push(format!(
+                    "{guard} {command} at {cwd:?}\n  off: {off:?}\n  on:  {on:?}"
+                ));
+            } else if on.len() > off.len() {
+                // Shown with `--nocapture` for each added refusal.
+                eprintln!(
+                    "added {guard} {command}: {:?} (before: {})",
+                    &on[off.len()..],
+                    off.len()
+                );
+            }
+        }
+    }
     assert!(
         problems.is_empty(),
-        "{} rows changed:\n{}",
+        "shard {shard}/{SAVED_STATE_CORPUS_SHARDS}: {} comparisons changed:\n{}",
         problems.len(),
         problems.join("\n")
+    );
+}
+
+mod saved_state_findings_follow_every_other_finding_unchanged {
+    use super::{assert_saved_state_differential_shard, SAVED_STATE_CORPUS_SHARDS};
+
+    macro_rules! corpus_shards {
+        ($($name:ident => $index:literal),+ $(,)?) => {
+            const _: () = {
+                // Every residue must have exactly one test.
+                let indices = [$($index),+];
+                assert!(indices.len() == SAVED_STATE_CORPUS_SHARDS);
+                let mut index = 0;
+                while index < indices.len() {
+                    assert!(indices[index] == index);
+                    index += 1;
+                }
+            };
+            $(
+                #[test]
+                fn $name() {
+                    assert_saved_state_differential_shard($index);
+                }
+            )+
+        };
+    }
+
+    corpus_shards!(
+        shard_00 => 0,
+        shard_01 => 1,
+        shard_02 => 2,
+        shard_03 => 3,
+        shard_04 => 4,
+        shard_05 => 5,
+        shard_06 => 6,
+        shard_07 => 7,
+        shard_08 => 8,
+        shard_09 => 9,
+        shard_10 => 10,
+        shard_11 => 11,
+        shard_12 => 12,
+        shard_13 => 13,
+        shard_14 => 14,
+        shard_15 => 15,
+        shard_16 => 16,
+        shard_17 => 17,
+        shard_18 => 18,
+        shard_19 => 19,
+        shard_20 => 20,
+        shard_21 => 21,
+        shard_22 => 22,
+        shard_23 => 23,
     );
 }
 
@@ -1255,6 +1357,11 @@ fn links_and_unread_sources_refuse_through_both_hooks() {
     let label = "$CLAUDE_CONFIG_DIR/session-env";
     let l = slashed(&claude.join("session-env"));
     let p = slashed(&claude);
+    let fixture_root = f.home.parent().unwrap();
+    let other_dir = fixture_root.join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let other = slashed(&other_dir);
+    let temp_root = slashed(fixture_root);
     let mut wrong = Vec::new();
     for (command, messages) in [
         (
@@ -1266,8 +1373,15 @@ fn links_and_unread_sources_refuse_through_both_hooks() {
             vec![format!("`rm` removes `conf`, a link on the way to the saved shell state `{label}`; remove a named file that is not on that way")],
         ),
         (
-            "ln -sfn /tmp conf".to_string(),
+            format!("ln -sfn {other} conf"),
             vec![format!("`ln` replaces `conf`, a link on the way to the saved shell state `{label}`; name a file that is not on that way")],
+        ),
+        (
+            format!("ln -sfn {temp_root} conf"),
+            vec![
+                format!("`ln` links `{temp_root}`, which is or holds saved shell state: `{temp_root}`; link a named file that is not saved shell state, or a sub-folder that holds none"),
+                format!("`ln` replaces `conf`, a link on the way to the saved shell state `{label}`; name a file that is not on that way"),
+            ],
         ),
         (
             "mv -T a conf".to_string(),

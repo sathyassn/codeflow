@@ -122,6 +122,14 @@ const GIT2_TEXT: &[&str] = &["shorthand", "symbolic_target"];
 /// only reaches a person or is not a git or OS name: (file, enclosing item,
 /// call, how many, closed reason tag); the comment states the precise contract.
 const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // Script file body bytes (never a git object or path name) are decoded lossily after stripping NULs so non-UTF-8 comments or data still scan for ASCII GIT_CONFIG* overrides (TSK-1705).
+    (
+        "codeflow-core/src/hooks/git_guard/script_env.rs",
+        "read_script_file",
+        "from_utf8_lossy",
+        1,
+        "format-contract",
+    ),
     // Both startup_glob_paths callers construct pattern from Pattern.rest, a UTF-8
     // shell-word String. Only those pattern components are decoded to recognize
     // recursive stars; base and filesystem entry names are never decoded here.
@@ -4201,8 +4209,45 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // None means canonical containment is unproven, so temp_place grants no safe temporary-path exemption; raw catastrophic classification stays active.
     (
         "crates/codeflow-core/src/security/dangerous.rs",
-        "canonical_operand",
+        "resolve_operand",
         "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
+    // None fails closed to untrusted (script is not exempt as landed, so any GIT_CONFIG* finding blocks).
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::load",
+        "obtain-absent:find_commit",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:find_tree",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:get_path",
+        2,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
+    // Unreadable script files return ScriptRead::Skip; non-regular files and unreadable scripts are not trusted as landed.
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "read_script_file",
+        "obtain-absent:read_to_end",
         1,
         "unproven",
     ),
@@ -7220,6 +7265,8 @@ const ABSENCE_METHODS: &[&str] = &["try_exists", "exists", "is_file", "is_dir"];
 const ABSENCE_KINDS: &[&str] = &["NotFound", "InvalidFilename", "NotADirectory"];
 
 const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "LandedTree::records", "is_file", 1, "Type check on opened regular-file metadata when checking whether a script matches its landed blob; false fails closed to untrusted so any git-config override finding still blocks."),
+    ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "read_script_file", "is_file", 2, "Type checks on metadata before and after opening with O_NONBLOCK so FIFOs and directories never hang script inspection; non-regular files are skipped cleanly (TSK-1705)."),
     ("crates/codeflow-core/src/git/unreadable.rs", "read_regular_file", "is_file", 1, "Type check on symlink_metadata, which already succeeded; a non-file is not opened so a FIFO cannot block the scan, and it is reported as readable because only a refused stat or open counts (TSK-1315)."),
     ("crates/codeflow-core/src/git/unreadable.rs", "walk", "is_dir", 1, "Type check on a read_dir entry only chooses to descend; a non-directory entry is still read, so no file is skipped as absent (TSK-1315)."),
     ("crates/codeflow-core/src/hooks/gitleaks.rs", "private::open_folder", "is_dir", 1, "Type check on the descriptor opened without following a link; anything but a directory this user owns with mode 0700 refuses, which fails the scan as incomplete (TSK-412)."),

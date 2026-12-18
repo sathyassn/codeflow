@@ -234,10 +234,34 @@ pub(crate) fn record(
     Ok(())
 }
 
-/// Read local claim evidence; a malformed ref is never treated as absent.
+/// Remove local claim evidence for `branch` when releasing a claim.
 ///
 /// # Errors
-/// Refuses corrupt objects and metadata for another task, branch or target.
+/// Refuses a non-direct (symbolic) claim ref or a Git error other than an
+/// absent claim ref.
+pub(crate) fn delete(root: &Path, branch: &str) -> Result<bool, String> {
+    let repo = Repository::discover(root).map_err(|e| e.to_string())?;
+    let ref_name = claim_ref(branch);
+    let mut reference = match repo.find_reference(&ref_name) {
+        Ok(reference) => reference,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot read claim base: {e}")),
+    };
+    if reference.kind() != Some(git2::ReferenceType::Direct) {
+        return Err(format!(
+            "refusing to delete non-direct claim base ref '{ref_name}'"
+        ));
+    }
+    reference
+        .delete()
+        .map_err(|e| format!("cannot remove claim base: {e}"))?;
+    Ok(true)
+}
+
+/// Read local claim evidence; a malformed or symbolic ref is never treated as absent.
+///
+/// # Errors
+/// Refuses non-direct refs, corrupt objects and metadata for another task, branch or target.
 pub fn recorded(
     root: &Path,
     task: &str,
@@ -245,11 +269,17 @@ pub fn recorded(
     target: &str,
 ) -> Result<Option<Base>, String> {
     let repo = Repository::discover(root).map_err(|e| e.to_string())?;
-    let reference = match repo.find_reference(&claim_ref(branch)) {
+    let ref_name = claim_ref(branch);
+    let reference = match repo.find_reference(&ref_name) {
         Ok(r) => r,
         Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(e) => return Err(format!("cannot read claim base: {e}")),
     };
+    if reference.kind() != Some(git2::ReferenceType::Direct) {
+        return Err(format!(
+            "cannot read claim base: ref '{ref_name}' is not a direct reference"
+        ));
+    }
     let tag = reference
         .peel_to_tag()
         .map_err(|e| format!("cannot read claim base: {e}"))?;
@@ -441,4 +471,74 @@ pub(crate) fn project_dependencies(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init_repo_with_commit() -> (tempfile::TempDir, Oid) {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.test").unwrap();
+        let tree_id = repo.index().unwrap().write_tree().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let oid = repo
+            .commit(
+                Some("refs/heads/main"),
+                &sig,
+                &sig,
+                "docs: init",
+                &tree,
+                &[],
+            )
+            .unwrap();
+        repo.set_head("refs/heads/main").unwrap();
+        (dir, oid)
+    }
+
+    #[test]
+    fn delete_and_recorded_refuse_symbolic_claim_ref() {
+        let (dir, oid) = init_repo_with_commit();
+        let root = dir.path();
+        let repo = Repository::open(root).unwrap();
+        repo.reference_symbolic(
+            "refs/codeflow/claims/task/TSK-001-sym",
+            "refs/heads/main",
+            false,
+            "symbolic test ref",
+        )
+        .unwrap();
+
+        let read_err = recorded(root, "TSK-001", "task/TSK-001-sym", "main").unwrap_err();
+        assert!(read_err.contains("not a direct reference"), "{read_err}");
+
+        let del_err = delete(root, "task/TSK-001-sym").unwrap_err();
+        assert!(del_err.contains("non-direct"), "{del_err}");
+
+        // Target ref refs/heads/main must remain untouched.
+        let main_ref = repo.find_reference("refs/heads/main").unwrap();
+        assert_eq!(main_ref.target(), Some(oid));
+    }
+
+    #[test]
+    fn direct_claim_ref_records_reads_and_deletes() {
+        let (dir, oid) = init_repo_with_commit();
+        let root = dir.path();
+        let base = Base {
+            source: "refs/heads/main".to_string(),
+            revision: oid.to_string(),
+            pins: Vec::new(),
+        };
+        record(root, "TSK-001", "task/TSK-001-direct", "main", &base).unwrap();
+        let read = recorded(root, "TSK-001", "task/TSK-001-direct", "main")
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.revision, oid.to_string());
+        assert!(delete(root, "task/TSK-001-direct").unwrap());
+        assert!(!delete(root, "task/TSK-001-direct").unwrap());
+        assert!(recorded(root, "TSK-001", "task/TSK-001-direct", "main")
+            .unwrap()
+            .is_none());
+    }
 }

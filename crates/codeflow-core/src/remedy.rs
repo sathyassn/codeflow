@@ -349,6 +349,12 @@ catalog! {
     /// A range that unblocks a task (TSK-1036): evidence, not a refusal.
     RECORD_UNBLOCKED = Step::Codeflow("codeflow ci"),
         "nothing to change: `codeflow ci` shows the Blocker the range removes, and a human reviewer confirms it is resolved";
+    /// A task whose dependency is not met in its base. The record is
+    /// already on the target, so committing it again changes nothing; the
+    /// edge is met, stacked on, or removed or narrowed by a change to the
+    /// record alone, which lands before the work.
+    WORK_START_DEPENDENCY = Step::Codeflow("codeflow work start"),
+        "once the dependency is complete on '{target}', merge '{target}' into this branch, or stack on its reviewed head with `--on TSK-NNN@SHA`; to remove or narrow the edge instead, land a pull request that changes only {id}'s record (a standalone task) or the epic's planning amendment, then merge '{target}'; then run `codeflow work start {id}`";
     /// A task whose planning record has not reached the target.
     WORK_START_MERGE_PLANNING = Step::Codeflow("codeflow work start"),
         "merge the epic's planning change into '{target}', or for a standalone task commit its record on this branch, then run `codeflow work start {id}`";

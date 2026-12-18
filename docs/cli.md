@@ -89,6 +89,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--diff <FILE>` | Write the report plus each applied change to a file. The export never shows a value, key name or line from the project's files or the recorded baseline: JSON, TOML and YAML list the changed key paths with the shipped value and a marker for the project's side; text shows the shipped lines written and counts the rest; any other format, or a file that does not parse, is withheld. |
 | | `--force` | Replace user-modified managed files instead of merging. |
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
+| | `--portal-only` | Refresh only the adopted documentation portal. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
 | | `<TITLE>` | Epic title. |
@@ -252,6 +253,9 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--into <REF>` | Non-task branch/ref this task will merge into. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin already contained in HEAD. |
 | `codeflow work status` | | List, per task, each worktree with uncommitted changes, unpushed commits or commits on no branch, read from git; work that cannot be recovered is named. Reads only |
+| `codeflow work release <TASK_ID>` | | Release an unlanded task claim branch after verifying recorded claim provenance and zero commits past its claim base, saving a verified recovery bundle if any linked worktree on it is dirty, and deleting the local branch (and with `--remote`, querying origin live and deleting the origin branch) |
+| | `<TASK_ID>` | Stable task id. |
+| | `--remote` | Query origin live and also delete the matching claim branch on origin. |
 
 ### Remember
 
@@ -425,6 +429,8 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
+| `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
+| `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and
@@ -504,6 +510,14 @@ without changing its mode may name one existing epic or
 task for the [secret-scan exemption class](policy-reference.md#secret-scan-exemption-pull-requests).
 It skips dependency readiness while retaining other checks and repository
 approval requirements.
+A range whose only change is one standalone task's own record, and there
+only its `depends_on` edges, removing an edge, narrowing a code edge to
+a pinned `research` or `decision` edge, or adding the missing `pin` of
+such an edge, starts no work: `codeflow ci` admits it without requiring
+the target's dependency edges to be met, and keeps every other admission
+check. Code work on the task is still judged against the edges the target
+holds
+([troubleshooting](troubleshooting.md#a-task-waits-on-an-open-dependency)).
 A pull request's `Task:` line may list several epics, `Task: EPC-001,
 EPC-002`, only for a planning amendment; `codeflow ci` then prints one
 `work.planning_amendment` note per change, grouped by epic, and refuses a

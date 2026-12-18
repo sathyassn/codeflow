@@ -295,6 +295,32 @@ pub fn evaluate_ruled(
     for finding in option_violations(command, posix, levels, integrity, cwd, root, outcome) {
         merge_strongest(&mut violations, finding);
     }
+    merge_interpreter_violations(
+        command,
+        levels,
+        integrity,
+        cwd,
+        root,
+        outcome,
+        &mut violations,
+    );
+    Held::finish(saved_state, &mut violations);
+    violations
+}
+
+/// Evaluate interpreter arguments against both the process home and any
+/// `HOME` the line assigns, merging the strongest finding per rule into
+/// `violations`. Caller must keep the line-home `Scope` active so
+/// `line_home::assigned()` sees the line's home.
+fn merge_interpreter_violations(
+    command: &str,
+    levels: &SecuritySection,
+    integrity: PolicyLevel,
+    cwd: &std::path::Path,
+    root: &std::path::Path,
+    outcome: &super::sandbox_state::Outcome,
+    violations: &mut Vec<Violation>,
+) {
     // Interpreter code expands `~` with the home its process inherits: the
     // line's assigned home, judged besides the guard's own.
     let homes = std::iter::once(crate::portable_path::user_home())
@@ -309,11 +335,9 @@ pub fn evaluate_ruled(
             home.as_deref(),
             outcome.trigger(),
         ) {
-            merge_strongest(&mut violations, finding);
+            merge_strongest(violations, finding);
         }
     }
-    Held::finish(saved_state, &mut violations);
-    violations
 }
 
 /// Keep one finding per rule, the strongest: a fixed level outranks a
@@ -972,8 +996,7 @@ mod tests {
         let found = |cmd: &str| evaluate_at(cmd, &section, PolicyLevel::Block, root, root);
         let mut failed = Vec::new();
         if let Some(home) = crate::portable_path::user_home() {
-            let ssh = home.join(".ssh");
-            let ssh = ssh.to_string_lossy();
+            let ssh = crate::portable_path::slashed(&home.join(".ssh"));
             let bare = format!("cd {ssh} && cat config");
             assert!(
                 found(&bare)
