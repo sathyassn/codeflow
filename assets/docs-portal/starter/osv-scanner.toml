@@ -1,3 +1,5 @@
 # osv-scanner reads this file for package-lock.json in this directory only.
 # Each entry names one advisory, why it cannot be reached here, and when it
 # must be triaged again.
+#
+# No active ignores (GHSA-fc5q-39xc-vjpf removed after osv-scanner reported it unused).

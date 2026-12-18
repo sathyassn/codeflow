@@ -352,22 +352,42 @@ fn hostile_policy_cannot_lock_inputs_and_exemptions_do_not_disable_secret_scan()
     let f = Adopter::new(
         &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
     );
-    for path in [
-        ".codeflow/policy.json",
-        ".codeflow/project.toml",
-        ".codeflow/bootstrap.sh",
-        ".codeflow/bootstrap.ps1",
-        ".codeflow/ci-setup.sh",
-        ".codeflow/git-hooks/pre-commit",
-        ".github/workflows/codeflow-policy.yml",
-        ".github/workflows/codeflow-ci.yml",
-        ".gitignore",
-        "deep/.gitignore",
-    ] {
-        f.stage(&path.to_uppercase(), 0o100_644, b"public");
+    let exempt_inputs: [(&str, &[u8]); 10] = [
+        (
+            ".codeflow/policy.json",
+            b"{\"git\":{\"blocked_names\":[\"*\"],\"protected_paths\":[{\"prefix\":\"/\",\"allow\":[]}]}}\n",
+        ),
+        (
+            ".codeflow/project.toml",
+            b"schema_version = 1\ntier = \"standard\"\nscaffold_version = \"4.0.0\"\nstack = \"rust\"\nareas = []\npolicy_armed = true\ngit_hooks = \"wired\"\npermission_preset = \"standard\"\n",
+        ),
+        (".codeflow/bootstrap.sh", b"public"),
+        (".codeflow/bootstrap.ps1", b"public"),
+        (".codeflow/ci-setup.sh", b"public"),
+        (".codeflow/git-hooks/pre-commit", b"public"),
+        (".github/workflows/codeflow-policy.yml", b"public"),
+        (".github/workflows/codeflow-ci.yml", b"public"),
+        (".gitignore", b"public"),
+        ("deep/.gitignore", b"public"),
+    ];
+    for (path, body) in exempt_inputs {
+        f.stage(path, 0o100_644, body);
     }
     verdict(&f.hook(), false);
     verdict(&f.ci(f.commit(&[f.base])), false);
+    // Exact spelling is required for built-in exemptions (TSK-1534): case
+    // variants across every exemption category block in both hook and CI.
+    for (path, body) in exempt_inputs {
+        let hostile = Adopter::new(
+            &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
+        );
+        hostile.stage(&path.to_uppercase(), 0o100_644, body);
+        verdict(&hostile.hook(), true);
+        verdict(&hostile.ci(hostile.commit(&[hostile.base])), true);
+    }
+    let f = Adopter::new(
+        &json!({"blocked_names":["*"],"protected_paths":[{"prefix":"/", "allow":[]}]}),
+    );
     f.stage(
         ".gitignore",
         0o100_644,

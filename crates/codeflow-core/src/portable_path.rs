@@ -9,6 +9,50 @@
 
 use std::path::{Path, PathBuf};
 
+// The guard corpus runs concurrently with tests that create repositories
+// below the real user profile. Scope both home lookup and removal walks to
+// one temporary tree without changing the process environment.
+#[cfg(test)]
+thread_local! {
+    static GUARD_FIXTURE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_guard_fixture<R>(root: &Path, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<PathBuf>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GUARD_FIXTURE.set(self.0.take());
+        }
+    }
+    let _restore = Restore(GUARD_FIXTURE.replace(Some(without_verbatim(root.to_path_buf()))));
+    f()
+}
+
+#[cfg(test)]
+fn guard_fixture() -> Option<PathBuf> {
+    GUARD_FIXTURE.with_borrow(Clone::clone)
+}
+
+/// Map recursive scans outside the fixture (such as /Users) into its
+/// private filesystem tree. Leave paths within the fixture as written so
+/// that normal link resolution still applies.
+#[cfg(test)]
+pub(crate) fn fixture_walk_root(target: &Path) -> Option<PathBuf> {
+    let root = guard_fixture()?;
+    let path = crate::security::outward::lexical_join(Path::new(""), target);
+    if path.starts_with(&root) {
+        return None;
+    }
+    let mut local = root.join("root");
+    for component in path.components() {
+        if let std::path::Component::Normal(name) = component {
+            local.push(name);
+        }
+    }
+    Some(local)
+}
+
 /// [`std::fs::canonicalize`] without the verbatim prefix Windows adds to a
 /// drive path, so the result compares equal to the path git or a harness
 /// writes for the same file.
@@ -344,6 +388,10 @@ pub fn user_home() -> Option<PathBuf> {
 /// password database for `~` (TSK-238 review round 22).
 #[must_use]
 pub fn user_homes() -> Vec<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = guard_fixture() {
+        return vec![root.join("home")];
+    }
     let homes = homes_from(
         std::env::var_os("HOME"),
         std::env::var_os("USERPROFILE"),

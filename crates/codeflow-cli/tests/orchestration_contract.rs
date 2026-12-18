@@ -85,6 +85,50 @@ fn normalize_whitespace(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A count as the docs write it in prose, for 0 to 99.
+fn number_word(n: usize) -> String {
+    const ONES: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    const TENS: [&str; 8] = [
+        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    ];
+    assert!(n < 100, "number_word covers 0 to 99, not {n}");
+    match (n / 10, n % 10) {
+        (0 | 1, _) => ONES[n].to_string(),
+        (tens, 0) => TENS[tens - 2].to_string(),
+        (tens, ones) => format!("{}-{}", TENS[tens - 2], ONES[ones]),
+    }
+}
+
+#[test]
+fn number_word_writes_counts_as_the_docs_do() {
+    assert_eq!(number_word(9), "nine");
+    assert_eq!(number_word(19), "nineteen");
+    assert_eq!(number_word(20), "twenty");
+    assert_eq!(number_word(27), "twenty-seven");
+    assert_eq!(number_word(99), "ninety-nine");
+}
+
 #[path = "../../codeflow-core/tests/support/catalog_fixture.rs"]
 mod fixture_data;
 
@@ -937,21 +981,27 @@ fn independent_discovery_precedes_the_one_challenged_plan() {
         ),
         "the orchestrator skill must expose independent discovery in its description"
     );
+    // TSK-1448: the count and the list follow doctor's own check list, so a
+    // new check cannot leave these statements behind.
+    let checks = codeflow_core::doctor::check_names();
+    let count = checks.len();
+    let names = checks.join(", ");
+    let in_words = format!("{} health checks", number_word(count));
     assert!(
-        normalize_whitespace(&capabilities).contains("twenty-six health checks"),
-        "CAP-008 must count the policy-source doctor check"
+        normalize_whitespace(&capabilities).contains(&in_words),
+        "CAP-008 must count every doctor check: \"{in_words}\""
     );
     let readme = normalize_whitespace(&read("README.md"));
     let architecture = normalize_whitespace(&read("docs/architecture.md"));
+    let readme_list = format!("Health checks ({count}): {names} |");
     assert!(
-        readme.contains("Health checks (26): hooks, claude, codex, grok, guard-timeouts, startup-files, sandbox, git-config-includes, config"),
-        "README must list the grok doctor check"
+        readme.contains(&readme_list),
+        "README must list every doctor check in order: \"{readme_list}\""
     );
+    let architecture_list = format!("({count} checks: {names})");
     assert!(
-        architecture.contains(
-            "26 checks: hooks, claude, codex, grok, guard-timeouts, startup-files, sandbox, git-config-includes, config"
-        ),
-        "architecture must list the grok doctor check"
+        architecture.contains(&architecture_list),
+        "architecture must list every doctor check in order: \"{architecture_list}\""
     );
     let cap_010 = normalize_whitespace(&read(
         "docs/capabilities/CAP-010-duo-model-orchestration.md",
@@ -1013,7 +1063,7 @@ fn readme_distinguishes_installed_and_effective_discipline() {
 fn design_review_and_security_roles_cannot_silently_drift() {
     let skill = read_orchestrator_skill();
     let reviewer = read("assets/base/claude/agents/cf-reviewer.md");
-    let security = read("assets/base/claude/agents/cf-security-reviewer.md");
+    let security = read("assets/base/agents/skills/cf-review/references/security.md");
     let quality = read_quality_contract();
     let normalized = normalize_whitespace(&skill);
 
@@ -1051,8 +1101,8 @@ fn design_review_and_security_roles_cannot_silently_drift() {
     }
 
     for required in [
-        "Defender lens — Claude",
-        "Attacker lens — a second vendor",
+        "Defender lens: Claude",
+        "Attacker lens: a second vendor",
         "custom or internal token shapes the regexes miss",
         "IaC / CI YAML",
         "CWE-79/89/78/94/77/22/1336",
@@ -1083,7 +1133,9 @@ fn design_review_and_security_roles_cannot_silently_drift() {
 #[test]
 fn responsible_autonomy_has_detailed_quality_and_security_owners() {
     let quality = normalize_whitespace(&read_quality_contract());
-    let security = normalize_whitespace(&read("assets/base/claude/agents/cf-security-reviewer.md"));
+    let security = normalize_whitespace(&read(
+        "assets/base/agents/skills/cf-review/references/security.md",
+    ));
 
     for required in [
         "Apply authority to effects, not tool verbs",
@@ -2594,7 +2646,8 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
         "assets/base/agents/skills/cf-ship/references/pr-evidence.md",
         "assets/base/agents/skills/cf-develop/SKILL.md",
         "assets/base/claude/agents/cf-reviewer.md",
-        "assets/base/claude/agents/cf-security-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
+        "assets/base/agents/skills/cf-review/references/security.md",
         "assets/base/claude/skills/cf-delegate/SKILL.md",
         "assets/base/claude/skills/cf-method/SKILL.md",
         "assets/base/claude/skills/cf-method/references/delivery-process.md",
@@ -2755,7 +2808,7 @@ fn review_cadence_and_security_lens_are_stated_once() {
         "Before the first review of a class fix (a defect whose mechanism can recur elsewhere), the builder sweeps for siblings and lists each site with file:line in the PR.",
         "Only material findings block; each nit gets a disposition.",
         "This is the one statement of when `cf-reviewer` runs.",
-        "the one other-lineage whole-unit review runs with the `cf-security-reviewer` checklist as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
+        "the one other-lineage whole-unit review runs with the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`) as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
     ] {
         assert_eq!(discipline.matches(sentence).count(), 1, "Review verdicts must state once: {sentence}");
     }
@@ -2765,7 +2818,8 @@ fn review_cadence_and_security_lens_are_stated_once() {
         "assets/base/agents/skills/cf-model-orchestrator/SKILL.md",
         "assets/base/agents/skills/cf-develop/SKILL.md",
         "assets/base/claude/agents/cf-reviewer.md",
-        "assets/base/claude/agents/cf-security-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
+        "assets/base/agents/skills/cf-review/references/security.md",
         "assets/base/claude/skills/cf-method/references/delivery-process.md",
         "assets/base/claude/skills/cf-method/references/workflow-lifecycle.md",
         "assets/base/agents/skills/cf-ship/references/pr-evidence.md",
@@ -2793,9 +2847,11 @@ fn review_cadence_and_security_lens_are_stated_once() {
             );
         }
     }
-    let security = normalize_whitespace(&read("assets/base/claude/agents/cf-security-reviewer.md"));
+    let security = normalize_whitespace(&read(
+        "assets/base/agents/skills/cf-review/references/security.md",
+    ));
     assert!(
-        security.contains("This agent runs as its own pass only when no other-lineage seat exists")
+        security.contains("`cf-reviewer` runs this checklist inside the same-family fallback pass only when no other-lineage seat exists")
     );
     assert!(discipline.contains(
         "an extra-family review on the routing policy's security trigger joins that one review as another lineage, not a pass on top."

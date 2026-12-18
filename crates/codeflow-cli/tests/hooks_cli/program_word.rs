@@ -338,7 +338,7 @@ fn moved_alias_rows(root: &Path, aliased: bool) -> Vec<String> {
         ("env -C other {} inspect", integrity),
         ("env --chdir=other {} inspect", integrity),
         ("env --chdir other {} inspect", integrity),
-        ("nice env -C other -- {} inspect", headless),
+        ("nice env -C other -- {} inspect", integrity),
         (
             "env GIT_DIR=other/.git GIT_WORK_TREE=other {} inspect",
             headless,
@@ -357,9 +357,12 @@ fn moved_alias_rows(root: &Path, aliased: bool) -> Vec<String> {
             "arch -e GIT_DIR=other/.git -e GIT_WORK_TREE=other {} inspect",
             headless,
         ),
+        // Off Unix, clearing the environment removes PATH with no fixed
+        // `_PATH_DEFPATH`, so the Git runner reader fails closed under
+        // `git.hook_integrity`.
         (
             "exec -c env GIT_DIR=other/.git GIT_WORK_TREE=other {} inspect",
-            headless,
+            if cfg!(unix) { headless } else { integrity },
         ),
         (
             "genv GIT_DIR=other/.git GIT_WORK_TREE=other {} inspect",
@@ -403,7 +406,11 @@ fn moved_alias_rows(root: &Path, aliased: bool) -> Vec<String> {
     rows.push((
         "exec-guard",
         "env -i $TOOL inspect".to_string(),
-        aliased.then_some("git.hook_integrity"),
+        if cfg!(unix) {
+            aliased.then_some("git.hook_integrity")
+        } else {
+            integrity
+        },
     ));
     rows.push((
         "exec-guard",
@@ -541,9 +548,13 @@ fn launchers_that_remove_variables_judge_the_alias_git_runs() {
     let integrity = Some("git.hook_integrity");
     let unresolved = Some("git.commit_to_protected");
     let refused = Some("BLOCKED");
+    // Off Unix, `exec -c` removes PATH with no fixed `_PATH_DEFPATH`, so the
+    // Git runner reader fails closed under `git.hook_integrity` instead of
+    // substituting a Unix default search path.
+    let exec_c_rule = if cfg!(unix) { force } else { integrity };
     let removed = [
-        ("exec -c git ship", force),
-        ("exec -c \"$G\" ship", force),
+        ("exec -c git ship", exec_c_rule),
+        ("exec -c \"$G\" ship", exec_c_rule),
         ("git -c alias.ship='push --force origin main' ship", force),
         // Refused before any alias is read, as `main` refuses them: an
         // `env` option in front of Git, and a `-c` value the guard reads
@@ -669,10 +680,19 @@ fn removing_the_config_command_file_keeps_ordinary_verdicts() {
     write_agent_policy(dir.path(), MEASURED_POLICY);
     let file = dir.path().join("k18-config");
     let env = [("GIT_CONFIG", file.to_str().unwrap())];
+    let cleared_rule = if cfg!(unix) {
+        None
+    } else {
+        Some("git.hook_integrity")
+    };
     let mut rows = Vec::new();
-    for command in ["git status", "exec -c git status", "exec -c $TOOL build"] {
-        rows.push(("exec-guard", command, None));
-        rows.push(("git-guard", command, None));
+    for (command, rule) in [
+        ("git status", None),
+        ("exec -c git status", cleared_rule),
+        ("exec -c $TOOL build", cleared_rule),
+    ] {
+        rows.push(("exec-guard", command, rule));
+        rows.push(("git-guard", command, rule));
     }
     let wrong = check_env(dir.path(), &rows, &env);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -688,23 +708,31 @@ fn launcher_options_in_front_of_a_program_word_are_applied() {
     init_repo(dir.path(), "task/x");
     write_agent_policy(dir.path(), MEASURED_POLICY);
     std::fs::create_dir(dir.path().join("sub")).unwrap();
+    // Off Unix, `exec -c` and `env -i` clear PATH with no fixed
+    // `_PATH_DEFPATH`, so the Git runner reader fails closed under
+    // `git.hook_integrity`.
+    let cleared_rule = if cfg!(unix) {
+        None
+    } else {
+        Some("git.hook_integrity")
+    };
     let commands = [
-        "exec -a -c git status",
-        "exec -acname git status",
-        "exec -a -c $TOOL build",
-        "exec -c git status",
-        "exec -c $TOOL build",
-        "arch -e LANG=C git status",
-        "arch -e LANG=C $TOOL build",
-        "env -i $TOOL build",
-        "env -u FOO $TOOL build",
-        "env -C sub $TOOL build",
-        "env -C sub $TOOL notes.md",
+        ("exec -a -c git status", None),
+        ("exec -acname git status", None),
+        ("exec -a -c $TOOL build", None),
+        ("exec -c git status", cleared_rule),
+        ("exec -c $TOOL build", cleared_rule),
+        ("arch -e LANG=C git status", None),
+        ("arch -e LANG=C $TOOL build", None),
+        ("env -i $TOOL build", cleared_rule),
+        ("env -u FOO $TOOL build", None),
+        ("env -C sub $TOOL build", None),
+        ("env -C sub $TOOL notes.md", None),
     ];
     let mut rows = Vec::new();
-    for command in commands {
-        rows.push(("exec-guard", command, None));
-        rows.push(("git-guard", command, None));
+    for (command, rule) in commands {
+        rows.push(("exec-guard", command, rule));
+        rows.push(("git-guard", command, rule));
     }
     let wrong = check(dir.path(), &rows);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

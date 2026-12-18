@@ -12,7 +12,7 @@ This file is the canonical instruction set for any agent or human working in thi
 repo. The block between the codeflow markers below is maintained by
 `codeflow update`; everything outside it is project-owned — extend freely.
 
-<!-- codeflow:managed:begin scaffold=4.0.0 -->
+<!-- codeflow:managed:begin scaffold=4.1.0 -->
 <!-- Owned by `codeflow update`; project text goes below the end marker. -->
 
 ## How to use this map
@@ -34,7 +34,7 @@ floors and [enforced] rules hold under all.
 - **Prove it where it runs.** Verify at the surface the change affects and what it touches upstream and downstream; disclose a mocked boundary.
 - **Plan once, at the breakdown.** A brief or spec is shaped once into an epic and outcome-sized tasks, or one standalone task (CodeFlow ADR-0076); work attaches to a task first and reuses the plan unless its outcome, interface, dependencies or safety change; one task is one PR. See `/cf-plan`, `/cf-method`.
 - **Change only work you own.** Every change that goes into a repository is part of a task, made by the session that owns that work; no ad hoc edits. A session that sees a needed change in work it does not own tells the owner.
-- **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps. See `cf-reviewer`.
+- **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps. See `/cf-review`, `cf-reviewer`.
 - **Git floor [enforced].** Conventional commits on a prefixed branch; no AI attribution, emoji or staged secrets; never commit, merge, push, force-push or delete on a protected branch; never bypass a gate; fix the cause a refusal names. See `.codeflow/rules/git-rules.md`.
 - **Only the operator adds process.** A rule adding a PR, approval, round or record to every piece of work, or a numeric cap, needs the operator's explicit approval with its protection and cost stated; reviewer agreement is never enough. Ranges here are orientation.
 - **Write plainly.** Everything you write, replies and status updates included, is simple, straightforward, clear and unambiguous, with the detail the reader needs and no more. Avoid mannered prose, writing that performs for effect: slogans, "not X but Y" turns, rhetorical triplets, dramatic fragments, stacked hedges, colon reveals, self-narration, ceremonial framing and walls of text. State the fact directly, and check what a reader could take it to mean. See `.agents/skills/cf-editorial-review/references/editorial-smells.md`.
@@ -56,7 +56,7 @@ Delivery, in the order work moves:
 | build | an adopted time-box profile holds each task to its band; the smallest durable change with its tests; a fix shows fail-before and pass-after; an incompatible commit carries `type!:` and a `BREAKING CHANGE:` footer; merge the current line in before review; cite targeted tests and `codeflow test --mode quick` once before ready; the full gate belongs to the landing candidate | MUST OPEN `/cf-develop` (the build and verify loop; its naming step for every string a reader sees); `.agents/skills/cf-method/references/workflow-lifecycle.md` "Planned work keeps to its band" |
 | verify before asking for review | drive the real path of a changed journey; name what was not exercised; `codeflow validate --docs` for records or docs | `.codeflow/rules/workflow-discipline.md` "Prove it at every surface" |
 | open the PR | one PR per task: code, tests, docs, criteria changes (a reason per removal), the acceptance completion last; update the truth it makes stale; checks follow effects, never labels; `Task: TSK-NNN` (the PR to main: its epic; planning PRs: epics); the PR stays draft until its required evidence exists; include the standing reviews `codeflow models resolve` owes for touched areas | MUST OPEN `/cf-ship` steps 2 to 4 (truth updates and release impact); MUST OPEN `.agents/skills/cf-ship/references/pr-evidence.md` (the body `codeflow ci` reads) |
-| give a review | review at four stages (plan settlement, PR ready, a landing candidate with a hand-resolved hunk, epic close); verdict: criteria with file:line, gates, findings by consequence (effort never lowers severity), nits with a disposition, what was not verified; only material findings block; include the standing reviews `codeflow models resolve` owes for touched areas | `.codeflow/rules/workflow-discipline.md` "Review verdicts" for the stages, the sibling sweep and the security lens; MUST OPEN `cf-reviewer` (the verdict format); `cf-security-reviewer` for the checklist that is the attacker lens on hooks, guards, policy, CI, credentials, untrusted input or dependencies; `/cf-consult` for the other lineage |
+| give a review | review at four stages (plan settlement, PR ready, a landing candidate with a hand-resolved hunk, epic close); verdict: criteria with file:line, gates, findings by consequence (effort never lowers severity), nits with a disposition, what was not verified; only material findings block; include the standing reviews `codeflow models resolve` owes for touched areas | `.codeflow/rules/workflow-discipline.md` "Review verdicts" for the stages, the sibling sweep and the security lens; MUST OPEN `/cf-review` (the unified pre-PR review standard, core lenses, test-quality bar and domain checklists); `cf-reviewer` for the same-family fallback agent and verdict format; `/cf-consult` for the other lineage |
 | receive findings | material findings are fixed in one batch in the open PR and confirmed by the finder; nits: `fix now`, `track once` (revisit event) or `drop` (reason); continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope | `.agents/skills/cf-model-orchestrator/resources/quality/findings.md` "Review rounds" |
 | land a batch on the integration line | one candidate per line at a time, lines in parallel, takes every PR reviewed and ready when the line lands, in dependency order; later ones join the next; a hand-resolved product hunk reopens that task's whole-unit review; one full gate and one hosted run on the exact candidate (a standalone PR is its own); red: diagnose first; drop a member only when evidence blames it; green: the line moves to the gated tree | MUST OPEN `/cf-method` "Managing a body of work" (landing modes and drift control) |
 | close an epic and open the PR to main | prove the epic's criteria and journeys once on the final candidate, from task evidence; qualify once; `codeflow epic status <id> complete`; one PR to `main` naming the epic; the operator merges, never an agent | `/cf-ship` steps 5 to 9 |
@@ -129,39 +129,34 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
     makes. That portal check refuses until the files it reads, `docs/`, its
     figures, config and published records, match HEAD, so commit those edits
     first.
-  - The primary runs one full gate on each landing candidate. That gate does
+  - No full gate runs per task landing (Sathya's CI/CD ruling 3,
+    2026-11-26). The primary runs one local full gate on the line tip
+    before the epic's pull request into `main` (`codeflow test --all`) and
+    puts its result in that pull request's body; the bar is zero failing
+    tests. That gate does
     not cover a target defined only in essential. Workspace lints: clippy all
     = deny, pedantic = warn. Edition 2021, workspace-managed dependency
     versions in the root `Cargo.toml`.
-- **Landings batch, with hosted green once per candidate.** When a line
-  lands, every pull request into it that is reviewed and ready at that
-  moment goes onto one landing candidate, in dependency order, with one full
-  gate and one hosted run for the whole batch. Each line has one candidate
-  at a time, and different lines land in parallel. A pull request that
-  becomes ready later joins the next candidate; it is never held behind
-  another pull request's landing or hosted run.
-  - The candidate lands when its own hosted "codeflow gates" and "windows"
-    verdicts are green and the line's current tip, which it was built on,
-    has green verdicts too.
-  - Recovery exception: while the tip is red or lacks evidence, a candidate
-    may carry only the repair of the failure and the work needed to produce
-    the evidence, such as a workflow fix without which the jobs cannot run;
-    other ready pull requests wait for the next candidate. Such a fix does
-    not skip, weaken or remove the failing check, and it still takes its own
-    review and its candidate's full gate. After such a landing, the next
-    candidate waits for green verdicts on the new tip.
-  - Pending (a run still in progress) is not green: wait for it.
-  - Cancelled, skipped and missing (no run for the candidate or the tip) are
-    not green: start or rerun the run. A skip counts only when it is a reuse
-    that names a green run (TSK-359).
-  - Stale (a green verdict for an earlier tip or candidate) is not evidence
-    for the current one.
+- **Landings batch on the local bar (Sathya's CI/CD ruling 3,
+  2026-11-26).** A task lands on its line on its targeted tests, the quick
+  gate and a cross-family review; a line push starts no hosted run
+  (ADR-0102). When a line lands, every reviewed, completed head at that
+  moment goes onto one landing candidate, in dependency order. Each line
+  has one candidate at a time, and different lines land in parallel. A head
+  that becomes ready later joins the next candidate. One local full gate
+  runs on the line tip before the epic's pull request into `main`.
+  - Recovery exception: while the line tip's local full gate is red, a
+    candidate may carry only the repair of the failure and the work needed
+    to produce the evidence; other ready heads wait for the next candidate.
+    Such a fix does not skip, weaken or remove the failing check, and it
+    still takes its own review.
   - A failure shown to come from runner infrastructure is rerun, never read
     as a pass. A failure shown to be unrelated to the candidate still
     blocks it until repaired, under the recovery exception.
-  - Once TSK-358 lands, a pull request into a line also needs its own green
-    "codeflow gates" and "windows" verdicts at the exact head that lands;
-    TSK-358 updates this sentence when it lands.
+  - Hosted verdicts on a pull request into `main` follow `docs/releasing.md`
+    "Where CI suites run": pending, cancelled, missing and stale verdicts
+    are not green; a skipped heavy job is never proof; a skip counts only
+    when it is a reuse that names a green run (TSK-359).
 - **Direct heavy Cargo work uses `codeflow reserve -- <command>` while another worktree may be gating; keep its target directory inside this worktree.**
 - **Hook and policy tasks run the worktree's own binary.** For a task that
   changes the policy schema or a hook check, point `CODEFLOW_HOOK_BINARY`
@@ -176,7 +171,7 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   harness directories, so the next build re-embeds revision and dirty
   state after a docs-only edit too. Path and version alone identify the
   binary; they do not prove its source.
-- **This repo lands only through PRs (ADR-0006):** use a feature branch, the PR
+- **`main` lands only through PRs (ADR-0006):** use a feature branch, the PR
   template, green CI and a human merge; agents never merge protected branches.
   `codeflow integrate` remains shipped for offline use, not this
   repo's daily path. Keep release state in each work PR; see
@@ -189,3 +184,28 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   remote-perimeter`). Where CI is not required, the human who merges confirms
   that CI is green; where branches need not be up to date, that it ran on the
   current `main`; never merge on red.
+- **Records travel with the work (Sathya, 2026-11-26):**
+  - A task's record changes go in the same pull request, or the same line
+    landing, as the code they describe; never in a separate records-only
+    pull request. One exception: the daily records sync pull request into
+    `main` carries a snapshot of records already landed on their lines,
+    with their reviewed line evidence. It runs the short checks only, never
+    counts as a proof pull request, and is never the first pull request
+    after a switch-on that a proof needs. A record states "landed on its
+    line" separately from "code on `main`".
+  - The named routing exceptions stand: EPC-022's milestone checkpoint
+    pull requests (ADR-0102) and an adopter's unmarked lines on their
+    shipped route.
+  - Proof that exists only after a landing goes in the epic's pull request
+    into `main`, never in a separate proof pull request or proof task.
+  - An epic's records are on `main` from its breakdown: the planning pull
+    request that files the epic and its tasks reaches `main` before their
+    work starts.
+  - Once a task branch's merge is proven, it is deleted, locally and on the
+    remote, by whoever landed it.
+- **New records and review rounds (Sathya, 2026-11-26):**
+  - No new task or epic is filed without Orca Chief's approval. This
+    covers splits and follow-ups.
+  - A unit gets one review and one confirm of its repairs. If the confirm
+    still finds a material problem, cut a smaller slice or stop and report;
+    there is no third round.

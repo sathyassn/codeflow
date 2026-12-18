@@ -2,8 +2,9 @@
 //!
 //! Pattern-based scan of *added* lines in a unified diff, plus the
 //! staged-.env check. Tuned for the pre-commit hot path: a fixed set of
-//! high-signal credential shapes with a placeholder filter to keep false
-//! positives out of the developer's way.
+//! high-signal credential shapes, with placeholder and message-key
+//! filters on the generic assignment to keep false positives out of the
+//! developer's way.
 
 use std::sync::OnceLock;
 
@@ -103,6 +104,20 @@ fn is_placeholder_value(value: &str) -> bool {
     .any(|p| core.starts_with(p))
 }
 
+/// A value that is a key into a message catalog, such as the i18n key
+/// `landing.ask.a.password` a `password` form field shows its label from: a
+/// lowercase first segment, then two or more dot-separated segments that each
+/// start with a letter. A generated credential does not take this shape: a
+/// JSON Web Token's first segment holds capitals and has its own pattern,
+/// and random tokens rarely hold dots at all.
+fn is_message_key(value: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^[a-z][a-z0-9_-]*(?:\.[a-z][A-Za-z0-9_-]*){2,}$").expect("valid")
+    })
+    .is_match(value)
+}
+
 /// Every quoted value assigned in a `key = "value"` credential line (a line can
 /// carry more than one, e.g. flow-style JSON/YAML).
 fn assigned_values(line: &str) -> Vec<&str> {
@@ -132,13 +147,18 @@ pub fn scan_line(line: &str) -> Option<&'static str> {
         .iter()
         .find(|(re, _)| re.is_match(line))
         .map(|(_, name)| *name)?;
-    // The generic assignment defers to the placeholder filter — but only on the
-    // assigned VALUE(s), and it suppresses only when EVERY value is a
-    // placeholder, so a placeholder assignment cannot shield a live one that
-    // follows on the same line. Specific token shapes (AKIA…, ghp_…) always count.
+    // The generic assignment defers to the placeholder and message-key
+    // filters, but only on the assigned VALUE(s), and it suppresses only when
+    // EVERY value passes one, so an exempt assignment cannot shield a live one
+    // that follows on the same line. Specific token shapes (AKIA…, ghp_…)
+    // always count, since they come first in the pattern list.
     if hit == "credential assignment" {
         let values = assigned_values(line);
-        if !values.is_empty() && values.iter().all(|v| is_placeholder_value(v)) {
+        if !values.is_empty()
+            && values
+                .iter()
+                .all(|v| is_placeholder_value(v) || is_message_key(v))
+        {
             return None;
         }
     }
@@ -245,12 +265,16 @@ mod tests {
     // built at runtime so the source carries no literal credential assignment.
     #[test]
     fn test_midvalue_placeholder_word_still_flagged() {
-        let mid_example = format!("a1{}9Z8yLiveKey24", "examp".to_string() + "le");
-        let mid_xxxx = format!("p4ss{}liveSecret77", "XX".to_string() + "XX");
-        let mid_dummy = format!("real{}LookingButLive9", "dum".to_string() + "my");
-        for val in [mid_example, mid_xxxx, mid_dummy] {
+        const CASES: [&str; 3] = ["mid-example", "mid-xxxx", "mid-dummy"];
+        let values = [
+            format!("a1{}9Z8yLiveKey24", "examp".to_string() + "le"),
+            format!("p4ss{}liveSecret77", "XX".to_string() + "XX"),
+            format!("real{}LookingButLive9", "dum".to_string() + "my"),
+        ];
+        for (idx, val) in values.iter().enumerate() {
             let line = format!(r#"api_key = "{val}""#);
-            assert!(scan_line(&line).is_some(), "must flag live value: {line}");
+            let case = CASES[idx];
+            assert!(scan_line(&line).is_some(), "must flag live value ({case})");
         }
     }
 
@@ -344,6 +368,101 @@ mod tests {
         assert_eq!(scan_line(r#"secret_key = "${SECRET_FROM_ENV_VAR}""#), None);
     }
 
+    /// `<key><sep><quote><value><quote>`, built at run time so this source
+    /// holds no literal assignment for an older built-in scan to refuse.
+    fn assignment(key: &str, sep: &str, value: &str) -> String {
+        format!("{key}{sep}\"{value}\"")
+    }
+
+    // DPM item 1511: a field named like a credential whose value is a key into
+    // a message catalog is a label lookup, not a credential.
+    #[test]
+    fn test_message_catalog_key_is_not_a_credential() {
+        for (field, sep, id) in [
+            ("  password", ": ", "landing.ask.a.password"),
+            ("auth_token", ": ", "account.security.token_hint"),
+            ("access_token", " = ", "settings.api.accessToken"),
+            ("password", ": ", "signup.step2.choose-password"),
+        ] {
+            let line = format!("{},", assignment(field, sep, id));
+            assert_eq!(
+                scan_line(&line),
+                None,
+                "message catalog id flagged ({id}, double-quoted)"
+            );
+            let single = line.replace('"', "'");
+            assert_eq!(
+                scan_line(&single),
+                None,
+                "message catalog id flagged ({id}, single-quoted)"
+            );
+        }
+    }
+
+    // Regression (WQ-1267 R1): sentence-case multi-word passphrases under a
+    // credential-named field must still be flagged as a credential assignment.
+    #[test]
+    fn test_sentence_case_passphrase_still_flagged() {
+        let passphrase = format!("{} horse battery staple", "Correct");
+        let line = assignment("password", ": ", &passphrase);
+        assert_eq!(
+            scan_line(&line),
+            Some("credential assignment"),
+            "must flag sentence-case passphrase (colon syntax)"
+        );
+        let eq_line = assignment("password", " = ", &passphrase);
+        assert_eq!(
+            scan_line(&eq_line),
+            Some("credential assignment"),
+            "must flag sentence-case passphrase (equals syntax)"
+        );
+    }
+
+    // The message-key exemption stays narrow: a value outside the catalog-key
+    // shape, or one live value beside an exempt key, is still a finding.
+    #[test]
+    fn test_message_key_exemption_stays_narrow() {
+        const CASES: [&str; 7] = [
+            "too few segments",
+            "uppercase leading segment",
+            "words with digits or symbols",
+            "lowercase passphrase",
+            "sentence-case passphrase",
+            "single word",
+            "live credential",
+        ];
+        let secret = format!("R3al{}", "LiveSecretValue99");
+        let values = [
+            // Too few segments for a catalog key.
+            format!("{}.{}", "s3cr3tValue", "42x"),
+            // A catalog key starts with a lowercase segment.
+            format!("{}.{}.{}", "Ab3xQ", "Zy9wP", "Kq1vR"),
+            // Words with digits or symbols are not catalog keys.
+            format!("my p4ss {} 2024!", "w0rd"),
+            // Multi-word passphrases (lowercase or sentence case) are not exempt.
+            format!("{} horse battery staple", "correct"),
+            format!("{} horse battery staple", "Correct"),
+            // A single word is not a catalog key.
+            format!("Accessible{}", "RoutesToken"),
+            secret.clone(),
+        ];
+        for (idx, value) in values.iter().enumerate() {
+            let line = assignment("password", ": ", value);
+            let case = CASES[idx];
+            assert_eq!(
+                scan_line(&line),
+                Some("credential assignment"),
+                "must flag non-catalog case: {case}"
+            );
+        }
+        let key = assignment("password", ": ", "landing.ask.a.password");
+        let mixed = format!("{{ {key}, {} }}", assignment("api_key", ": ", &secret));
+        assert_eq!(scan_line(&mixed), Some("credential assignment"));
+        // A token shape is caught whatever the assignment around it holds.
+        let aws = format!("{key} key = AKIA{}", "IOSFODNN7EXAMPLF");
+        assert_eq!(scan_line(&aws), Some("AWS access key id"));
+    }
+
     #[test]
     fn test_scan_line_clean_code() {
         assert_eq!(scan_line("let api_key_name = config.lookup(key);"), None);
@@ -379,6 +498,44 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].file, "b.txt");
         assert_eq!(hits[0].pattern, "Slack token");
+    }
+
+    #[test]
+    fn test_scan_diff_output_never_contains_secret_value() {
+        let secret = format!("R3al{}", "LiveSecretValue99");
+        let passphrase = format!("{} horse battery staple", "Correct");
+        let token = format!("ghp_{}", "A".repeat(36));
+        let diff = format!(
+            "+++ b/src/auth.rs\n@@ -0,0 +1,3 @@\n+{}\n+{}\n+token: {token}\n",
+            assignment("api_key", " = ", &secret),
+            assignment("password", ": ", &passphrase),
+        );
+        let hits = scan_diff(&diff);
+        assert_eq!(hits.len(), 3);
+        assert!(hits[0].file == "src/auth.rs");
+        assert_eq!(hits[0].line, 1);
+        assert_eq!(hits[0].pattern, "credential assignment");
+        assert!(hits[1].file == "src/auth.rs");
+        assert_eq!(hits[1].line, 2);
+        assert_eq!(hits[1].pattern, "credential assignment");
+        assert!(hits[2].file == "src/auth.rs");
+        assert_eq!(hits[2].line, 3);
+        assert_eq!(hits[2].pattern, "GitHub token");
+        for hit in &hits {
+            let rendered = format!("{hit:?}");
+            assert!(
+                !rendered.contains(&secret),
+                "hit diagnostic must not contain raw secret value"
+            );
+            assert!(
+                !rendered.contains(&passphrase),
+                "hit diagnostic must not contain raw passphrase"
+            );
+            assert!(
+                !rendered.contains(&token),
+                "hit diagnostic must not contain raw token"
+            );
+        }
     }
 
     #[test]

@@ -3,7 +3,7 @@ id: ADR-0102
 uid: 4f4dd15e-4827-4724-bd3e-05ce79753706
 title: "A marked epic reaches main once and complete, and line pushes start no hosted run"
 date: 2026-11-12
-status: proposed          # proposed | accepted | superseded
+status: accepted          # proposed | accepted | superseded
 superseded_by: null       # ADR id, set on supersession; a dated Note may also be appended
 architecture_impact: none # none | one line naming what in architecture.md changes
 ---
@@ -131,6 +131,93 @@ EPC-056 (the epic graph and the landing answers) and EPC-057
   EPC-056 and EPC-057. Status stays proposed until the operator
   approves the wording that splits ADR-0098 between marked and unmarked
   epics.
+- 2026-11-12, about 10:36 EST. The operator accepted this record's
+  wording as drafted, in item D6 of the "yes to all" answer recorded in
+  the workspace `RELEASE-PLAN.md` (lines 1354 to 1361): "built_by,
+  cf-seats, ADR-0102's wording and the Codex builder seat profile are
+  accepted as drafted". The status was set to accepted on 2026-11-20 by
+  the planning amendment that adds this entry and the next one. The text
+  above is unchanged.
+- 2026-11-20, about 21:2x EST. The operator ruled, relayed
+  by the Director and recorded in the workspace `RELEASE-PLAN.md` (lines
+  1711 to 1717): "merge all tasks that have been locally properly tested directly
+  into the epics lines and not through PRs, only PRs to main should be
+  raised - either from the lines (mostly) or via tasks (when individual
+  tasks are needed for certain reasons)". In CodeFlow's own repository
+  this applies to every line, EPC-022 included, and to unmarked epics as
+  well as marked ones:
+  - A tested and reviewed task merges directly into its epic's line with
+    no pull request. No new pull request into an integration line is
+    opened.
+  - Pull requests are raised only into `main`: from a line, mostly, or
+    from a task that must land alone.
+  - After each task landing, the landing owner checks `main` and, when it
+    moved, merges `main` into the line.
+  - For CodeFlow's own repository this replaces the table row "Pull
+    request into a line (an unmarked epic's task)"; the Decision's
+    sentence that a pull request into a line runs the short checks; the
+    Decision's sentence that epics planned before the marker keep
+    checkpoint pull requests until they close, and the matching sentence
+    on ADR-0098 for unmarked epics, both now narrowed to the milestone
+    line below; and the Consequences items on a pull request into a line
+    and on two landing rules running side by side. The shipped product
+    keeps the task pull request route for adopters' unmarked epics.
+  - The marker still decides how a line reaches `main`: `whole-epic` once
+    and complete, and `checkpoint-prs`, set explicitly, in checkpoint pull
+    requests for a milestone line only (Director's rulings of 2026-11-20).
+    EPC-022 is the one milestone line named today. It reaches `main`
+    through its checkpoint pull request, carries no marker now, and takes
+    `whole-epic` after the TSK-1513 sync and its next checkpoint. Every
+    other epic line is a whole-epic line, marked by a planning range into
+    `main`.
+- 2026-11-26, about 03:00 EST. Sathya ruled on the CI/CD target
+  placement, with the clean plan of the records audit. Orca Chief's
+  relayed text of the approved rulings reads:
+  1. "Heavy suites (full Linux gate; CodeFlow Windows) run nightly on
+     main, skipped when the tip already has a green full run. An epic PR
+     runs them only if it touches gate, build or workflow files. Short
+     checks on every PR to main."
+  2. "Push to main reuses every PR check, security, policy and admission
+     included (strict equality on the tree)."
+  3. "Per-task bar in all three: targeted tests + quick gate +
+     cross-family review before a task lands on its line; one local full
+     gate on the line tip before the epic PR (result in the PR body)."
+  4. "'Zero failing tests' (not 'zero new'). Records-only PRs run short
+     checks only. No merge queue; no line triggers."
+  - Ruling 1 supersedes the ruling of 2026-11-11 that every Windows job
+    runs on every pull request into `main`. For CodeFlow's own repository
+    and the shipped templates it replaces the Decision's sentence "The
+    Linux gates and every Windows job run only on the pull request into
+    `main`", the table row "Pull request into `main` (a task alone, a
+    marked epic, a checkpoint)", and the Consequences item that a
+    Windows-only break is first seen on the pull request into `main`: a
+    Windows-only break is now first seen on the nightly run, or on a
+    pull request into `main` that touches the gate, build or workflow
+    paths that `docs/releasing.md` "Where CI suites run" names. It
+    also replaces ADR-0097's row for a pull request into `main` and its
+    daily-run row for `main`, whose skip of an already-tested tip it
+    keeps.
+  - Ruling 2 amends the fresh secret-scan rescan on the push to `main`. It
+    replaces the Decision's clause "and the secret scan runs on every push"
+    and the clause "the secret scan always" of the table row "Push to
+    `main`": the secret scan and its gitleaks canary, the security review,
+    the policy and admission jobs are reused under the same strict
+    equality as every other job, which means the same tree and the same
+    workflow files and trust inputs, read from the trusted base. On a
+    reuse miss the scan runs in full, as every other job does. It does not
+    change the 2026-11-11 entry above for the scans that run outside a
+    push: the full-range secret scan with its allowlist canary still runs
+    locally on every landing and on `main`'s scheduled run, and the hosted
+    secret scan still runs on every pull request. For the shipped
+    templates TSK-1444 carries the same change (its AC-2, AC-3, AC-7 and
+    AC-9).
+  - A skipped heavy job is never proof and never reuse evidence. A pull
+    request run that ran only the short checks has no heavy result for
+    the push to reuse; the nightly run covers it.
+  - The maintainer page, `docs/releasing.md` "Where CI suites run", states
+    the rulings as the target placement. They take effect for CodeFlow's
+    own `main` with TSK-1452's restore; the shipped templates take them
+    through TSK-1352 and TSK-1444. The text above is unchanged.
 
 ## Architecture impact
 

@@ -46,6 +46,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `git.commit_body` | Level | `block` | off \| warn \| allow \| block | Shape of the commit body: only `- ` bullets, blank lines, and sanctioned footers. | Governs the whole body family: the bullet caps, footer tokens, required footers, and ticket trailers; off/allow disables them all. Merge/revert/fixup/squash commits are exempt. |
 | `git.commit_body_max_bullets` | uint | `3` | a non-negative integer | Max number of `- ` bullets allowed in a commit body. | Enforced under commit_body. |
 | `git.commit_body_bullet_max_len` | uint | `72` | a non-negative integer (character count, including the `- ` marker) | Max length of a single commit-body bullet line. | Enforced under commit_body. |
+| `git.commit_body_exempt_commits` | string list | `absent` | an array of 40 lowercase hex commit SHAs; absent by default | Reviewed historical commit SHAs exempt from the commit_body check in pre-push and `codeflow ci` (TSK-1665). | Read from the policy authority (the destination's default branch tip), never from a pushed head. Never applies to pending new commits at commit-msg. Every other commit rule still runs on exempt commits. The shipped policy file does not list it, so an older binary never meets the key. |
 | `git.commit_footer_tokens` | string list | `[]` | an array of exact, case-sensitive trailer tokens (e.g. Signed-off-by) | Footer trailers ALLOWED (optional) beyond the always-allowed BREAKING CHANGE:. | Unioned with commit_required_footers and commit_ticket_keys into the sanctioned-footer set; enforced under commit_body. |
 | `git.commit_required_footers` | string list | `[]` | an array of exact, case-sensitive trailer tokens (e.g. Signed-off-by) | Footer trailers that MUST appear on every non-exempt commit (e.g. DCO). | A required token is implicitly allowed; a commit missing one blocks under commit_body. |
 | `git.commit_ticket_keys` | string list | `[]` | an array of exact, case-sensitive trailer tokens (e.g. Refs, Closes) | Ticket-reference trailer tokens the project recognizes. | EMPTY = the ticket feature is off and a `Refs:` line BLOCKS unless listed in commit_footer_tokens; non-empty allows these tokens and arms commit_ticket_required. |
@@ -70,6 +71,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `git.document_indexes` | string list | `[]` | an array of exact repository-relative documentation files (.md, .mdx, .rst or .adoc; case-insensitive extension), without globs or dot components | Document index files a planning amendment may update alongside records and plans. | Empty by default. Declare the files in a prior task pull request. The hosted check reads the target policy. On a re-push of a plan/ branch, pre-push can fall back to the earlier pushed tip; with an advertised work target it judges from the merge base with that target. The hosted check enforces the target-policy boundary. A declaration is a reviewed policy change on the target and must not name a file a harness or build tool loads. Product and watched paths, hidden paths and non-regular files stay excluded. Index file names beginning AGENT., AGENTS., CLAUDE., GEMINI., WARP., QWEN. or CRUSH., and SKILL.md, CONVENTIONS.md and llms*.md, are excluded without case. A file name stem containing a tilde followed by a digit is refused as a possible short-name alias. Root AGENTS.md keeps its separate project-section exception. The shipped policy file omits this key. |
 | `git.direct_changes` | enum | `allow` | allow \| forbid | Not supported, has no effect. Retired compatibility key; accepted and ignored. | Every pull request names its task or epic (R-70), regardless of this retained key. |
 | `git.release_branch_pattern` | string | `absent` | a branch glob (e.g. release/*); absent means integration/release-* | Names release branches, whose ranges are judged commit by commit where each change was introduced (SPC-013 R-120). | Read only from the policy at the default target's tip at the destination, so a pushed branch or a pull request cannot set its own scope; a change takes effect once it lands on the default target. A default target with no policy uses the built-in pattern only when no commit in its history has carried one (a first adoption); a removed policy, or history that cannot prove the absence, refuses. A pattern that could match a protected branch or an epic line name (`integration/EPC-*`) is refused, so the default target and epic lines keep their own rules. |
+| `git.import_authority_settled_before` | string | `absent` | 40 lowercase hex commit SHA on the default target's first-parent history; absent by default | Marks historical default-branch completions at or before this SHA as settled when synced into an integration line (TSK-1605). | Read only from the policy at the trusted default tip, never from the receiving branch or head. Absent by default for adopters. Exact blob matching (a merge's second parent included), owned-path checks, clean remerge, and home history checks still run; completions landing after this SHA still undergo full completion proof. |
 | `git.branch_naming` | Level | `block` | off \| warn \| allow \| block | Branch names must match `{prefix}/{kebab-name}` with a sanctioned prefix. | Protected branches are exempt (governed by the protection rules, not naming); prefixes come from branch_prefixes. |
 | `git.branch_prefixes` | string list | `["feat/","fix/","docs/","refactor/","test/","chore/","ci/","hotfix/","plan/","task/","spike/","experiment/","integration/"]` | an array of prefixes, each ending with `/` (e.g. feat/) | The sanctioned branch-name prefixes. | A prefix missing its trailing `/` never matches a `{prefix}/{name}` branch. |
 | `git.path_policy` | Level | `block` | off \| warn \| allow \| block | Refuse blocked names and protected prefixes in staged changes and introduced commits. | Reads landed policy for pre-commit and target policy for CI. Off removes only this gate; the secret scan remains separate. The shipped policy file does not list it, so an older binary never meets the key. |
@@ -84,7 +86,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `git.test_gate_on_push` | Level | `block` | off \| warn \| allow \| block | Run the push set before a push (pre-push hook). | The push set runs `codeflow ci` over each pushed range, which includes the conflict-marker check, and the release preflight where the project adopted it. It runs no `codeflow validate --docs` (`codeflow ci` checks the work graph) and no test-config target, so a push never waits for a heavy run; cite `codeflow test --mode quick` when the pull request is made ready. Tag and other non-branch pushes are outside the push set. Local-config tampering is outside the hook threat model; hosted CI checks the pushed commit. |
 | `git.security_review` | Level | `warn` | off \| warn \| allow \| block | The umbrella gate for the CI security-review job. | Ships at warn (ADR-0016); harden to block when ready. |
 | `git.dep_audit` | Level | `warn` | off \| warn \| allow \| block | The dependency-audit gate in CI. | Ships at warn (ADR-0016); harden to block when ready. |
-| `git.discard_uncommitted` | Level | `block` | off \| warn \| allow \| block | Commands in an agent session that discard locally unique uncommitted work (ADR-0075). | Default block. The in-session guard judges it; a human terminal and the git hooks are unaffected. |
+| `git.discard_uncommitted` | Level | `block` | off \| warn \| allow \| block | Commands in an agent session that discard locally unique uncommitted work (ADR-0075). | Default block. The in-session guard judges it; a human terminal and the git hooks are unaffected. A `git branch` listing runs with quoted patterns and with quoted generated values for its filters, `--sort` and `--format` (`git branch -a --list '*344*'`, `git branch --contains "$(git rev-parse HEAD)"`). A force delete still needs branch names the guard can resolve, and an unquoted brace group in a discard command refuses, since the shell can expand it into an option such as `-D`. |
 | `git.clean_regenerable` | string list | `absent` | an array of directory paths, each ending with `/` | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 
 ## Security keys
@@ -96,7 +98,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
 | `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The shipped policy file does not list it, so an older binary never meets the key. |
-| `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). |
+| `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
 | `security.enforcement_baseline` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
@@ -799,6 +801,103 @@ A program outside this list that moves the command it runs to another
 directory, or hands it paths it finds, is outside the text guard's
 promise; the qualified shell parser (TSK-1073, 4.0.0) owns that residual.
 
+A command a known program runs from one of its option values, such as a
+pager, a remote shell, a compression program or a filter, is judged by
+both guards as that command written bare, by the same rule and at the
+project's configured level (TSK-1490). Both guards read these values from
+one inventory in the code (`security/option_commands.rs`), and a test
+keeps its documented list equal to it. The reader accepts only the
+spellings it parses exactly, the option's full name with its value
+attached or in the next word; an abbreviated or differently cased
+spelling of such an option is refused under `git.hook_integrity`, so
+write the option's full documented name. A value in a command language
+the guards do not read, an editor's own commands or a build tool setting
+that names a program the tool runs, is refused under the same rule; the
+build tool's settings are decoded and judged by their names, never by
+their values, and an environment setting is judged as the same variable
+assigned before the tool, with its value read as literal data. A startup
+setting whose value sets the startup-command setting again is refused
+under the same rule; give each startup setting in its own option. A
+carried command the program runs in another directory, given by one of
+its options, is judged in that directory, with that directory's
+configuration, when the directory is a literal path; where the guard
+cannot establish it (a value filled in at run time, a directory per found
+path, a login's home or a workspace), the command is refused under the
+same rule, and every other rule still judges it as run in a directory the
+guard cannot establish, so a protected-branch commit there is refused with
+`git.hook_integrity` relaxed. The words of a carried command belong to it:
+an option among them is never read as the program's own, and a program's
+own directory option after them still counts. A manual program may run
+its pager in the manual's own directory, so a pager command is judged
+there as well, as in a directory the guard cannot establish. Edit files with the harness's file tool instead, and set such
+a program in the project's committed build configuration. A command a
+program reads from its own configuration files or environment is not read
+this way.
+
+git-guard reads a Git command through every launcher in the list above,
+by each of its spellings and its own options, the privilege and
+scheduling launchers included. A launcher that reads environment
+assignments among its own options is read by that grammar, so the
+command is found after the last of its options. The launchers the guards
+model are a closed list, each read by its own grammar, and the grammar
+fails closed: a command it cannot resolve to its final program and words,
+such as a launcher mode that runs a shell on its input or runs a command
+the line does not name, is refused under the agent push rule
+(`git.agent_push_refused_branches`) in both guards at every
+`git.hook_integrity` level, and under `git.hook_integrity`. A launcher's
+name given only as another launcher's option value is not a launcher.
+Every launcher's options are read whole: an option the grammar does not
+hold, an abbreviated long option included, leaves the command unresolved
+rather than taking that option's value as the program. `busybox` is read
+only through an applet that is a shell, a file copier or a launcher of
+the closed list; any other applet, or an option, leaves the command
+unresolved in the same way. The guard keeps
+no grammar for command runners except two daily forms. Any form of
+`parallel`, `watch`, `flock`, `script`, `setsid`, `unbuffer`, `su` or
+`runuser`, and `fd` or `fdfind` with an exec option, is unresolved in
+the same way, whatever its options and whatever command it runs, and so
+is a runner added to the inventory later. The two daily forms the guard
+reads exactly are `xargs` with no option or only
+`-0`, `-r` and `-n NUMBER`, and `find` whose `-exec` or `-execdir`
+actions each end in `;` or `{} +`, each running a literal command.
+Reading a form exactly does not allow it: exec-guard's deletion check
+does not model `-n`, so it still refuses a line whose command may delete,
+such as `xargs -n 1 rm -rf`, under `security.dangerous_commands`; a
+command that cannot delete, such as `xargs -n 1 wc -l`, passes. Any
+other option, a replacement string (`-I` and its kin), `-ok` or `-okdir`,
+a found path inside a word, a shell, an `env -S` string, or a runner
+inside the command makes those forms unresolved too. `xargs` adds the
+words it reads from its input to the command it runs, and `find` puts a
+found path in each `{}`, so the guard does not read those words. A form
+whose command is a program whose words the guards read for a push or a
+command it runs is unresolved for that reason: Git and its runners, `gh`,
+a launcher left without a command, a command runner, a shell, `sed`, a
+package runner, or a program that runs a command from an option value. For
+`find`, that holds when the action holds a `{}`, and a `{}` as the
+program or as a launcher's command is unresolved for any program. A
+`find` action that gives a found path to any other program, such as
+`wc`, `grep` or `rm`, keeps its verdict. The way through is to run the inner
+command directly, one command per call. For a program that carries a
+command in an option value, a `--` right after another option may be
+that option's value, so it does not end the reading of options; gh's
+clone arguments are read after gh's own options, by a closed list, and
+any other option of gh there is refused under `git.hook_integrity`.
+When it decides the repository the
+command is judged in, it reads an assignment written after a launcher as
+the launcher passes it on. A launcher that runs the command as another
+user, with that user's environment and configuration, or whose options
+or environment the guard does not model, leaves the repository
+unresolved, which refuses; a shell's command run through a launcher that
+runs it as another user is judged the same way. After a launcher option the guard does not
+read, it cannot tell which later word starts the command, so it judges a
+Git or GitHub CLI call, and a command a shell runs, from every word where
+the command may start, with the repository unresolved; each rule then
+keeps its own verdict, the protected-branch rule included when
+`git.hook_integrity` is relaxed. The agent push rule
+(`git.agent_push_refused_branches`) reads the same starts in both guards,
+and a finding under another rule on the same command never hides it, at
+any `git.hook_integrity` level.
+
 ### Program variables the guards judge
 
 A variable whose value is a program is judged as a command before every
@@ -1089,6 +1188,29 @@ The advisory diagnostic examines at most the first 64 KiB of the ignore
 file and 50 candidate fingerprints, with a five-second time budget. A
 limit warning asks for manual review of the remainder. These limits apply
 only to diagnostics; gitleaks still reads the complete trusted ignore file.
+
+## The built-in secret patterns
+
+`git.secret_scan` always runs CodeFlow's built-in patterns over the staged
+diff's added lines, under either engine. They look for fixed token shapes
+(a private key block, AWS, GitHub, Slack, `sk-` and Google keys, JSON Web
+Tokens) and for a generic credential assignment: a field named `password`,
+`api_key`, `secret_key`, `client_secret`, `auth_token` or `access_token`
+given a quoted value of 12 or more characters.
+
+The generic assignment is not a finding when every quoted value on the line
+is one of these:
+
+- **A placeholder**, such as a value starting `your-`, `changeme` or
+  `example`, or one holding `<`, `${` or `$(`.
+- **A message-catalog key**: a lowercase first segment and two or more
+  further dot-separated segments that each start with a letter, such as the
+  i18n key `landing.ask.a.password` a `password` field shows its label from.
+
+One live value on the same line is still a finding, and a token shape is a
+finding whatever the line holds. For gitleaks' own false positives on
+ordinary UI copy or non-secret fields, see [narrow gitleaks
+allowlists](troubleshooting.md#narrow-gitleaks-allowlists).
 
 ## The commit-time gitleaks engine
 
@@ -1454,6 +1576,44 @@ protected branch on its own rule. Other calls that contact a remote, such as
 the helper serves is the operator's setup; see
 [Mode A setup (operator)](#mode-a-setup-operator).
 
+### What any agent fetch may do
+
+Whatever the remote and its credential, an agent's `git fetch` or
+`git pull` writes only the configured mapping's remote-tracking refs and
+runs no program (TSK-1680).
+
+- **exec-guard** refuses a fetch or pull that would start a program,
+  under `security.outward_actions`. The program can come from an option
+  (`--upload-pack`), a `-c` setting, configuration (a credential helper,
+  `core.fsmonitor`, `remote.<name>.uploadpack`) or a variable on the line
+  such as `GIT_SSH_COMMAND` or `GIT_ASKPASS`. A program refuses even when
+  it would be harmless run on its own. The one exception is the GitHub
+  CLI helper on the closed fetch form above.
+- **git-guard** refuses, under `git.policy_authority`:
+  - a fetch or pull that writes or deletes tags (`--tags`, `-t`,
+    `--prune-tags`, `-P`, the `tag <name>` keyword);
+  - one that recurses into submodules (`--recurse-submodules`, except
+    `=no`);
+  - one that names `--shallow-file`;
+  - one whose configuration writes outside the remote-tracking refs: a
+    fetch mapping of any remote whose destination is not under
+    `refs/remotes/<remote>/`, a `tagOpt` other than `--no-tags`, a set
+    `pruneTags`, or a set `fetch.recurseSubmodules` or `submodule.recurse`.
+- **Still allowed:** `-p`, `-q`, `--no-tags`, `--no-recurse-submodules`
+  and the plain fetch of the configured mapping.
+- **Not covered yet:**
+  - Git's default tag following still stores a tag that points into
+    fetched history, so a fetch without `--no-tags` can write
+    `refs/tags/*` (TSK-1686).
+  - Git's default on-demand submodule recursion, which applies when no
+    recursion key is set, and `submodule.<name>.fetchRecurseSubmodules`
+    (TSK-1688).
+  - The configuration check reads stored configuration only, so a
+    setting given on the line with `-c` or `--config-env` is not applied
+    to it (TSK-1688).
+  - An option abbreviation the guard does not expand: `--t` for `--tags`,
+    and a prefix of `--shallow-file` such as `--shallow-fil` (TSK-1688).
+
 ### Branches agents never push
 
 git-guard and exec-guard refuse an agent push that updates or deletes a
@@ -1657,6 +1817,8 @@ level:
   call that names a file of the class, in any spelling the guard expands
   (`~`, `$HOME`, `${HOME}`, `$ZDOTDIR`, braces, globs, case) and through
   symbolic links;
+- a write, removal, copy or extraction that reaches the saved shell state
+  of Claude Code, Codex or herdr-core (the saved shell state below);
 - an archive, sync, download or checkout that writes into the home, `/etc`
   or a startup directory, where it can place a file it does not name. The
   directory comes from the same reading as the writer options above:
@@ -1805,17 +1967,13 @@ checked, so a symlink does not remove the target owner's protection.
   hooks, regardless of the config file or scope. Reads and command-local
   `git -c` settings keep their existing checks.
   Expanded config keys that cannot be proven literal refuse; explicit
-  config reads can still use regular expressions. Git commands fed by
-  xargs refuse when the subcommand is absent or guarded, because their
-  complete operands are unknown. Exec-guard refuses `xargs git status`
-  too, since every `status` operand is judged and these arrive at run
-  time; `xargs git ls-files` remains available. Exec-guard additionally refuses an unverified filename stream to a file
-  reader, including `git add` and `git grep`; literal ordinary input such as
-  `echo README.md | xargs git add` remains available. Git-guard's
-  `xargs git grep pattern` check keeps the pattern as data:
-  Git stops reading options at that first operand. With only `-e pattern`,
-  add `--` before stdin supplies filenames, or stdin could supply a pager
-  option. Replacement placeholders remain unread. Quoted search patterns
+  config reads can still use regular expressions. A Git command fed by
+  `xargs`, in the daily form or any other, is unresolved in both guards,
+  because `xargs` adds the words it reads from its input to the command,
+  so the guards cannot read every word Git runs. That holds for
+  every subcommand and every input, literal input included. The way
+  through is the Git command written directly, with its paths on the
+  line. Quoted search patterns
   stay data. The arch launcher and Git command runners
   receive the same checks as their command payloads. A shared catalog
   covers command-valued options, effective configuration and environment,
@@ -2386,9 +2544,12 @@ that take the next word as their value (`-C`, `-c`, `--git-dir`,
   A dotfile-manager symlink can be backed up with `cp -a ~/.zshrc backup`;
   its preservation semantics are left to the sandbox.
 - **Claude Code.** The generated denies name the default locations. A
-  `ZDOTDIR` or `XDG_CONFIG_HOME` moved elsewhere has no native deny, and
-  Claude's file tools do not run edit-guard, so a native `Write` there is
-  not refused. On macOS Claude merges the `Edit` denies into the sandbox
+  `ZDOTDIR` or `XDG_CONFIG_HOME` moved elsewhere has no native deny. The
+  presets send Claude's native `Edit`, `MultiEdit`, `Write` and
+  `NotebookEdit` calls to edit-guard through the preset's edit-guard
+  entry, which reads the moved folders from the hook's environment, so a
+  native write there is refused by the guard. Settings without that entry
+  have only the `Edit` denies, which name the default locations. On macOS Claude merges the `Edit` denies into the sandbox
   write deny, so a nested `.envrc` written from Bash is held there too. On
   Linux and WSL2 a wildcard `denyWrite` entry is skipped, so `.envrc` in an
   arbitrary directory is an `Edit` deny only and a nested one written from
@@ -2405,15 +2566,112 @@ that take the next word as their value (`-C`, `-c`, `--git-dir`,
   probed in this task), which covers a moved `ZDOTDIR` or
   `XDG_CONFIG_HOME` only when it sits outside the workspace. `.envrc` in the workspace has no Grok rule, since a
   Grok deny also blocks reads; the guards refuse it.
+- **Saved shell state.** The action table's `saved_state_paths` lists the
+  shell state that Claude Code, Codex and herdr-core run before their
+  later commands, below the home, and a file a harness setting names for
+  that state is one more location. The harness writes these itself, from
+  its own process or from a hook, outside the sandbox and the permission
+  rules, so the entries hold only the agent's own writes.
+  - A harness setting that moves its configuration folder moves the
+    matching entries when the hook process has the setting. The preset
+    denies name the default folders, and `codeflow doctor` reports a
+    moved one.
+  - exec-guard and git-guard judge these locations after every other
+    check, and only add refusals after the other findings, so they never
+    change what another rule reports. The first run is the shell startup
+    check's own judge over these locations: every form it reads a write
+    by, such as a redirect, an option that names an output file, a glob,
+    interpreter code or a command variable that names a location, refuses
+    here too. Where it cannot tell what a command writes, it refuses when
+    the command names a location or runs in a folder that holds one. A
+    zsh flag, modifier or subscript on a variable whose value is or holds
+    a location fails closed, since the guard does not compute the result,
+    whatever other variables the same word changes. A variable read
+    anywhere inside such an expansion, at any depth, counts as changed,
+    and a changed expansion the guard cannot read to the end fails closed
+    too. A default, assignment or alternate-value form is judged by each
+    value it can give, as its own path, so a default that gives an
+    ordinary path in the home runs.
+  - A second run adds what the first did not find. It judges a target in
+    the directory its command runs in and compares it with each location
+    by the node it reaches on disk, links and `..` included. A folder of
+    your own that only has the same name as one of these folders is
+    ordinary.
+  - A write refuses: a redirect, `tee`, `cp`, `mv`, `ln` or another
+    writing program whose target is a location or lies in one. A program
+    the guard does not list as a writer that names a location refuses
+    too; the message names the readers the guard lists, such as `cat`.
+  - A removal refuses when the node it removes is a location, lies in one
+    or is a folder above one that exists (`rm -r`, `find -delete`, a
+    `find -exec` remover, the source of `mv`). It reads the node without
+    following a link below it; a trailing `/` follows a link the operand
+    names. `rmdir`, `unlink` and a plain `rm` refuse a location, a path in
+    one, or a link on the way to one, and `ln` or `mv` refuse to replace
+    such a link.
+  - A link made to a location or to a folder above one refuses, since a
+    later write through it lands there. Relative link text is read from
+    the folder the link is made in, as the kernel reads it. The
+    destination counts as a folder whatever it is when the guard reads the
+    line, since an earlier command on the line can make it one, unless
+    `-T` makes it the link itself.
+  - A copy, sync or move of a tree refuses when what it places lands in a
+    location or above one. A source that does not exist yet counts as a
+    tree, since an earlier command on the line can make it.
+  - A placing program run in or aimed at a folder that holds a location,
+    such as `tar xf` or `patch` after a `cd` there, `wget -P` or
+    `find -exec`, refuses, and so does a `cd` into a location on a line
+    that runs other programs. Each message names the location and the way
+    through: aim the program at a named sub-folder, name the file it
+    writes, run `cd` alone with a plain unquoted path, or give the full
+    path to a reader the guard lists instead of changing into the folder.
+    For a program that changes the files of the folder it runs in, the way
+    through is to keep the harness's configuration folder outside the
+    project.
+  - The folder that holds a location is the run folder when a setting
+    moves a harness's configuration folder inside it, and also the home,
+    `/etc` or the root. Every program the guard knows to place files in
+    the folder it runs in refuses there (an extraction, a copy, a download,
+    `patch`, `rsync`, `scp` and the like), and so does every `git` command
+    that can change the work tree, such as `checkout`, `pull`, `merge`,
+    `switch`, `rebase`, `reset`, `restore`, `stash`, `cherry-pick` and
+    `clone`; `git` commands that only read, or that keep the work tree, run.
+    `find -exec` and a redirect to a name the guard cannot resolve refuse
+    there too. A project's own `.claude/` folder never counts. No policy key relaxes
+    this rule. Keep a harness's configuration folder outside the projects
+    it works on; `codeflow doctor` says when it is not.
+  - An extraction (`tar -x`, `unzip`) refuses when its folder is a
+    location, lies in one or is above one, such as the home or a harness's
+    configuration folder, since the guard cannot see what the archive holds. The
+    message names the way through: extract into a named sub-folder that is
+    not above saved shell state, with `tar -C <dir>` or `unzip -d <dir>`.
+    An extraction in a project, or in a folder of the home above no
+    location, runs.
+  - edit-guard refuses a native edit of a file in a location, wherever
+    the harness keeps it, when the harness sends the edit to it. The
+    Claude presets send Claude Code's native `Edit`, `MultiEdit`, `Write`
+    and `NotebookEdit` calls to it through the preset's edit-guard entry,
+    as the Codex and Grok hook files send theirs, and `codeflow doctor`
+    reports Claude settings without that entry. Settings without it have
+    only the preset's edit denies, which name the default folders.
+    Creating a herdr-core template is the operator's step.
+  - Four limits come from the design. The guard cannot see what an
+    archive holds, so it judges an extraction by the folder it writes
+    into. Where a file system gives no file identity, the second run
+    compares paths as written and as reached through links, not by the
+    node on disk. A program or script that picks the file it writes
+    itself, without the command line naming a location, is judged only
+    by what the line names. The guard judges the file system as it is
+    before the line runs, so a link made and used on one line is read as
+    text.
+  - Some command shapes that can reach saved state are not yet judged;
+    TSK-1471 tracks them, and this page lists them once each fix is on
+    main.
 - **Windows.** A PowerShell profile under a redirected `Documents` folder,
   such as one in OneDrive, is outside the class. On native Windows Claude
   Code has no Bash sandbox, so the class rests on the `Edit` denies for its
   file tools and on the guards; the Codex read-only entries and Grok's
   workspace sandbox were not probed there.
 - **Sourced files.** The guards do not follow what a startup file sources.
-
-<!-- No table here: the portal's row count for this page expects every table
-to be generated from the schema or checked against the hook dispatcher. -->
 
 ## Prose the exec-guard certifies
 
@@ -2483,10 +2741,22 @@ ledger changes no verdict.
 Local hooks protect only the operations that run them. The layers left for
 a protected branch depend on the skipped stage:
 
-| Skipped stage | What still applies locally | What stops a forced update or deletion on the remote |
-|---|---|---|
-| Commit hooks | With the reference hook still installed and `git.local_ref_protection` set to `block`, it refuses the new commit's local ref move. The reference hook also judges other local protected-ref moves and deletions under their policy levels; an exact remote-head sync remains allowed. | The remote host's protection applies to any later push. Local refusal is no evidence of those host rules. |
-| Push hook | The reference hook judges local ref transactions, not the remote destination. A push need not move the local branch. | Only the remote's protection. Without it, no local layer refuses this remote change once the push hook is skipped. |
+- **Commit hooks skipped.**
+  - What still applies locally: with the reference hook still installed and
+    `git.local_ref_protection` set to `block`, it refuses the new commit's
+    local ref move. The reference hook also judges other local
+    protected-ref moves and deletions under their policy levels; an exact
+    remote-head sync remains allowed.
+  - What stops a forced update or deletion on the remote: the remote host's
+    protection applies to any later push. Local refusal is no evidence of
+    those host rules.
+- **Push hook skipped.**
+  - What still applies locally: the reference hook judges local ref
+    transactions, not the remote destination. A push need not move the
+    local branch.
+  - What stops a forced update or deletion on the remote: only the remote's
+    protection. Without it, no local layer refuses this remote change once
+    the push hook is skipped.
 
 In-session guards can refuse skips they see; commands outside the session
 do not run those guards. CI supplies a verdict and needs required host
@@ -2510,6 +2780,8 @@ query that the shims use to check the binary. Each shim in
 names are checked against the binary's dispatcher, and the descriptions are
 written by hand.
 
+<!-- codeflow-hook-stages begin -->
+
 | Stage | What it checks | Detail |
 |---|---|---|
 | `pre-commit` | A commit on a protected branch, or in the root checkout while it is off its root branch; staged secrets or `.env` files; staged conflict markers | [git client hooks](architecture/enforcement-planes.md#git-client-hooks) |
@@ -2518,11 +2790,15 @@ written by hand.
 | `reference-transaction` | A fast-forward merge, hard reset or branch delete on a protected branch | [git client hooks](architecture/enforcement-planes.md#git-client-hooks) |
 | `pre-push` | A push, force-push or delete to a protected branch, and branch naming | [git client hooks](architecture/enforcement-planes.md#git-client-hooks) |
 
+<!-- codeflow-hook-stages end -->
+
 ## Read-only git while the policy authority is unresolved
 
 When the policy authority cannot be resolved (for example `refs/remotes/origin/HEAD`
 is unset), the agent guards refuse every Bash call and every edit, because no
-policy can be read. One exception holds so an agent can still look at the
+policy can be read. A remote HEAD that names a missing `integration/` line is
+not this state while `refs/remotes/origin/main` names a commit: the guards
+read `main` and label the source as a fallback (TSK-1678). One exception holds so an agent can still look at the
 repository (TSK-1104): git-guard and exec-guard pass a line made only of the
 commands below. The refusal names the ref and the clearing step
 (`git remote set-head origin -a` or `git fetch`) and says read-only git stays
