@@ -8,7 +8,7 @@
 
 use crate::workgraph::history;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
@@ -933,6 +933,191 @@ fn declared_work_record_at_revision(
         .into_values()
         .filter(|record| suffix.starts_with(&format!("{}-", record.id)))
         .max_by_key(|record| record.id.len()))
+}
+
+/// Target classification of a `plan/EPC-NNN-*` branch relative to a default
+/// target tip (`main` or `master`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanningBranchTarget {
+    /// Not a `plan/EPC-NNN-*` branch, unrelated to the default target, or has
+    /// no changed files relative to `merge-base(head, default_tip)`.
+    None,
+    /// The range `merge-base(head, default_tip)..head` touches at least one
+    /// non-planning path, symbolic link, submodule, or irregular path.
+    NotRecordsOnly,
+    /// Every changed path in `default_base..head` is a planning path, and the
+    /// changed task/epic records authoritatively declare the default target.
+    ExplicitDefault {
+        /// Merge-base commit SHA between `head` and `default_tip`.
+        default_base: String,
+    },
+    /// Every changed path in `default_base..head` is a planning path, and no
+    /// changed task/epic record declares an explicit `integration_target` or
+    /// `parent_line`.
+    RecordsOnlyNoExplicitTarget {
+        /// Merge-base commit SHA between `head` and `default_tip`.
+        default_base: String,
+    },
+    /// Every changed path in `default_base..head` is a planning path, and the
+    /// changed task/epic records declare a single non-default target.
+    NonDefault(String),
+    /// The changed planning records declare conflicting targets.
+    Ambiguous(String),
+}
+
+/// Classify a `plan/EPC-NNN-*` branch's target from its changed files and
+/// records relative to `default_tip`.
+///
+/// Only changes strictly within planning paths (no symbolic links, submodules,
+/// or non-UTF-8 paths) qualify as records-only planning changes. Any task
+/// record's `integration_target` or the branch epic's `parent_line` changed in
+/// `merge-base(head, default_tip)..head` is read from `head` using the bounded
+/// record reader. Conflicting targets return [`PlanningBranchTarget::Ambiguous`]
+/// so callers fail closed.
+///
+/// # Errors
+///
+/// Returns an error if the repository, ancestry, diff, or a changed work
+/// record cannot be read.
+pub fn planning_branch_target_at_revision(
+    repo_root: &Path,
+    branch: &str,
+    head: &str,
+    default_target: &str,
+    default_tip: &str,
+) -> Result<PlanningBranchTarget, WorkStartError> {
+    let Some(suffix) = branch.strip_prefix("plan/") else {
+        return Ok(PlanningBranchTarget::None);
+    };
+    let candidate = format!("integration/{suffix}");
+    let Ok(epic) = super::line_adoption::epic_id(&candidate) else {
+        return Ok(PlanningBranchTarget::None);
+    };
+    let repo = Repository::discover(repo_root)
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    let head_commit = repo
+        .revparse_single(head)
+        .and_then(|object| object.peel_to_commit())
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    let default_commit = repo
+        .revparse_single(default_tip)
+        .and_then(|object| object.peel_to_commit())
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    let base_oid = match super::history::merge_base(&repo, head_commit.id(), default_commit.id()) {
+        Ok(oid) => oid,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => {
+            return Ok(PlanningBranchTarget::None);
+        }
+        Err(error) => return Err(WorkStartError::Repository(error.to_string())),
+    };
+    if base_oid == head_commit.id() {
+        return Ok(PlanningBranchTarget::None);
+    }
+    let base_tree = repo
+        .find_commit(base_oid)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    let head_tree = head_commit
+        .tree()
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&base_tree), Some(&head_tree), None)
+        .map_err(|error| WorkStartError::Repository(error.to_string()))?;
+    if diff.deltas().len() == 0 {
+        return Ok(PlanningBranchTarget::None);
+    }
+    let Some(changed_head_paths) = changed_planning_head_paths(&diff) else {
+        return Ok(PlanningBranchTarget::NotRecordsOnly);
+    };
+    let records = records_from_tree_matching(&repo, &head_tree, |path, kind| {
+        matches!(kind, RecordKind::Task | RecordKind::Epic) && changed_head_paths.contains(path)
+    })?;
+    let declared_targets = declared_targets_in_records(&records, epic);
+    let default_logical = logical_target(default_target);
+    match declared_targets.len() {
+        0 => Ok(PlanningBranchTarget::RecordsOnlyNoExplicitTarget {
+            default_base: base_oid.to_string(),
+        }),
+        1 => {
+            let only = declared_targets.into_iter().next().unwrap_or_default();
+            if only == default_logical {
+                Ok(PlanningBranchTarget::ExplicitDefault {
+                    default_base: base_oid.to_string(),
+                })
+            } else {
+                Ok(PlanningBranchTarget::NonDefault(only))
+            }
+        }
+        _ => {
+            let listed = declared_targets
+                .into_iter()
+                .map(|target| crate::git::display_text(&target))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Ok(PlanningBranchTarget::Ambiguous(format!(
+                "declares conflicting targets ({listed})"
+            )))
+        }
+    }
+}
+
+/// Return the changed head paths when every delta in `diff` is a regular
+/// planning path; otherwise `None`.
+fn changed_planning_head_paths(diff: &git2::Diff<'_>) -> Option<BTreeSet<String>> {
+    if super::amendment::irregular_entry(diff).is_some() {
+        return None;
+    }
+    let mut changed_head_paths = BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            let Some(bytes) = file.path_bytes() else {
+                continue;
+            };
+            let name = GitName::from_bytes(bytes);
+            let Ok(path) = name.rule_text() else {
+                return None;
+            };
+            if !super::classify::is_planning_path(path) {
+                return None;
+            }
+        }
+        if delta.status() != git2::Delta::Deleted {
+            if let Some(bytes) = delta.new_file().path_bytes() {
+                let name = GitName::from_bytes(bytes);
+                let Ok(path) = name.rule_text() else {
+                    return None;
+                };
+                changed_head_paths.insert(path.to_owned());
+            }
+        }
+    }
+    Some(changed_head_paths)
+}
+
+/// Collect normalized targets declared by changed task records or `epic`'s
+/// `parent_line` in `records`.
+fn declared_targets_in_records(records: &BTreeMap<String, Record>, epic: &str) -> BTreeSet<String> {
+    let mut declared_targets = BTreeSet::new();
+    for record in records.values() {
+        if record.kind == RecordKind::Task {
+            if let Some(target) = record
+                .integration_target
+                .as_deref()
+                .filter(|target| !target.is_empty())
+            {
+                declared_targets.insert(logical_target(target).to_owned());
+            }
+        } else if record.kind == RecordKind::Epic && record.id == epic {
+            if let Some(line) = record
+                .parent_line
+                .as_deref()
+                .filter(|line| !line.is_empty())
+            {
+                declared_targets.insert(logical_target(line).to_owned());
+            }
+        }
+    }
+    declared_targets
 }
 
 /// Whether the records at one revision bind a declared epic line.
