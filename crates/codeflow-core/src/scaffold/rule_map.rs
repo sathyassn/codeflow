@@ -691,7 +691,8 @@ see = [{ target = "cf-plan", must_open = true, reason = "the verbs" }, ".codeflo
 "###;
 
     /// TSK-184 WP1: delivery rows and situation rows render as two tables,
-    /// each after its lead sentence.
+    /// each after its lead sentence, with `.codeflow/rules/` pointers
+    /// rendered as bare filenames.
     #[test]
     fn moments_render_as_two_tables_with_their_leads() {
         let kernel = Kernel::parse(TWO_GROUPS).unwrap();
@@ -700,10 +701,10 @@ see = [{ target = "cf-plan", must_open = true, reason = "the verbs" }, ".codeflo
             kernel.render(&OUTPUTS[1]),
             format!(
                 "## When you are about to\n\n{DELIVERY_LEAD}\n\n{header}\
-                 | start a task | check first | `.codeflow/rules/worktrees.md` |\n\n\
+                 | start a task | check first | `worktrees.md` |\n\n\
                  {SITUATION_LEAD}\n\n{header}\
                  | meet a refusal | fix the cause | MUST OPEN `/cf-plan` (the verbs); \
-                 `.codeflow/rules/git-rules.md` |\n"
+                 `git-rules.md` |\n"
             )
         );
         assert_eq!(kernel.moments[0].group, Group::Delivery);
