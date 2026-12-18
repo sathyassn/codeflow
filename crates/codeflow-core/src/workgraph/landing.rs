@@ -218,8 +218,10 @@ impl Replaced {
 #[derive(Clone, Default)]
 struct Held {
     /// Each record that is the task, as its blob and parsed record: one
-    /// per path, so two copies of one record count as two.
-    records: Vec<(Oid, RecordView)>,
+    /// per path, so two copies of one record count as two. The record is
+    /// the store's shared parse of that path and blob, so every tree that
+    /// holds the same file points at one allocation instead of a copy.
+    records: Vec<(Oid, Rc<RecordView>)>,
     /// The uids the records carrying the task's id hold.
     uids: BTreeSet<String>,
     /// Why the tree's answer cannot be trusted, when it cannot: a record
@@ -252,8 +254,9 @@ enum Read {
 /// records are read once per object and shared by every task judged.
 pub(super) struct RecordStore<'r> {
     repo: &'r Repository,
-    /// Task entries (path, blob) per `project-management` tree.
-    entries: HashMap<Oid, Vec<(String, Oid)>>,
+    /// Task entries (path, blob) per `project-management` tree, shared so
+    /// a lookup copies a pointer, never the list.
+    entries: HashMap<Oid, Rc<[(String, Oid)]>>,
     /// Each task file's text, by blob (`None` when it cannot be read).
     texts: HashMap<Oid, Option<Rc<str>>>,
     /// Each task file parsed, by path and blob.
@@ -325,19 +328,12 @@ impl<'r> RecordStore<'r> {
         if let Some(held) = self.held.get(&key) {
             return Ok(held.clone());
         }
-        if !self.entries.contains_key(&records) {
-            let tree = self.repo.find_tree(records).map_err(|error| {
-                format!("cannot read the records at {commit}: {}", error.message())
-            })?;
-            let found = super::acceptance::task_entries_in(self.repo, &tree)
-                .map_err(|reason| format!("cannot read the records at {commit}: {reason}"))?;
-            self.entries.insert(records, found);
-        }
-        let entries = self.entries.get(&records).cloned().unwrap_or_default();
+        let entries = self.entries_of(commit, records)?;
         let identity = (task.id.clone(), task.uid.clone());
         let mut spells = self.spells.remove(&identity).unwrap_or_default();
         let mut held = Held::default();
-        for (path, blob) in entries {
+        for (path, blob) in entries.iter() {
+            let (path, blob) = (path.as_str(), *blob);
             let own = path
                 .rsplit('/')
                 .next()
@@ -356,7 +352,7 @@ impl<'r> RecordStore<'r> {
             if !(own || spelled) {
                 continue;
             }
-            match self.read(&path, blob, &text) {
+            match self.read(path, blob, &text) {
                 // The same task by parsed identity (`is_same_task`), read
                 // with the uid parsed once per file.
                 Read::Parsed(record, uid)
@@ -375,7 +371,7 @@ impl<'r> RecordStore<'r> {
                         }
                         held.uids.extend(uid.as_deref().map(str::to_string));
                     }
-                    held.records.push((blob, record.as_ref().clone()));
+                    held.records.push((blob, Rc::clone(&record)));
                 }
                 Read::Parsed(..) => {}
                 Read::Broken => {
@@ -395,6 +391,27 @@ impl<'r> RecordStore<'r> {
         }
         self.held.insert(key, held.clone());
         Ok(held)
+    }
+
+    /// The task entries of the `project-management` tree `records` at
+    /// `commit`, listed once per tree and shared by every later lookup.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the tree or its entries cannot be read.
+    fn entries_of(&mut self, commit: Oid, records: Oid) -> Result<Rc<[(String, Oid)]>, String> {
+        if let Some(entries) = self.entries.get(&records) {
+            return Ok(Rc::clone(entries));
+        }
+        let tree = self
+            .repo
+            .find_tree(records)
+            .map_err(|error| format!("cannot read the records at {commit}: {}", error.message()))?;
+        let found: Rc<[(String, Oid)]> = super::acceptance::task_entries_in(self.repo, &tree)
+            .map_err(|reason| format!("cannot read the records at {commit}: {reason}"))?
+            .into();
+        self.entries.insert(records, Rc::clone(&found));
+        Ok(found)
     }
 
     /// The text of `blob`, read once per run; `None` when the object
@@ -431,7 +448,8 @@ impl<'r> RecordStore<'r> {
         read
     }
 
-    /// The records of the task the tree at `commit` holds.
+    /// The records of the task the tree at `commit` holds, shared with the
+    /// store's cache rather than copied.
     ///
     /// # Errors
     ///
@@ -440,7 +458,7 @@ impl<'r> RecordStore<'r> {
         &mut self,
         commit: Oid,
         task: &Identity,
-    ) -> Result<Vec<RecordView>, String> {
+    ) -> Result<Vec<Rc<RecordView>>, String> {
         Ok(self
             .held_at(commit, task)?
             .records
@@ -576,7 +594,7 @@ impl<'r> RecordStore<'r> {
         let at_points = if let Some((_, held)) = newest {
             match (&held.doubt, held.records.first()) {
                 (Some(doubt), _) => Err(doubt.clone()),
-                (None, Some((_, record))) => Ok(Some(record.clone())),
+                (None, Some((_, record))) => Ok(Some(RecordView::clone(record))),
                 (None, None) => Ok(None),
             }
         } else {
@@ -659,7 +677,7 @@ impl<'r> RecordStore<'r> {
                 return Err(unproved(doubt.clone()));
             }
             match held.records.first() {
-                Some((blob, record)) => versions.push((*point, *blob, record)),
+                Some((blob, record)) => versions.push((*point, *blob, record.as_ref())),
                 None => absent.push(*point),
             }
         }
@@ -745,7 +763,7 @@ impl<'r> RecordStore<'r> {
         // Each walk hides the newest holders found so far with their
         // history, so the next holder it meets is on another line.
         let mut hidden: Vec<Oid> = Vec::new();
-        let mut holders: Vec<(Oid, Oid, RecordView)> = Vec::new();
+        let mut holders: Vec<(Oid, Oid, Rc<RecordView>)> = Vec::new();
         while let Some((commit, blob, record)) = self.first_holder(task, judged, &hidden)? {
             hidden.push(commit);
             holders.push((commit, blob, record));
@@ -798,7 +816,7 @@ impl<'r> RecordStore<'r> {
                 holders[other].0
             ));
         }
-        Ok(Some(kept.clone()))
+        Ok(Some(RecordView::clone(kept)))
     }
 
     /// Whether every introduction of `older`'s version precedes every
@@ -1048,7 +1066,7 @@ impl<'r> RecordStore<'r> {
         task: &Identity,
         judged: &[Oid],
         hide: &[Oid],
-    ) -> Result<Option<(Oid, Oid, RecordView)>, String> {
+    ) -> Result<Option<(Oid, Oid, Rc<RecordView>)>, String> {
         let unreadable =
             |error: git2::Error| format!("cannot read the history: {}", error.message());
         let mut walk = history::revwalk(self.repo).map_err(unreadable)?;
@@ -1510,6 +1528,82 @@ mod tests {
     /// What the store reads of TSK-001 in the tree of `head`.
     fn held(repo: &Repository, head: Oid) -> Result<Held, String> {
         RecordStore::new(repo).held_at(head, &Identity::named("TSK-001", None, "TSK-001.md"))
+    }
+
+    /// Item 2189: every tree that holds the same record blob shares one
+    /// parsed record, a changed blob gets its own, and a tree's task entries
+    /// are listed once and shared, so memory does not grow with the number
+    /// of commits a judgement walks.
+    #[test]
+    fn trees_holding_one_blob_share_one_parsed_record_and_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.email", "t@example.com"]);
+        git(root, &["config", "user.name", "t"]);
+        let task = root.join("project-management/tasks/TSK-001.md");
+        let note = root.join("project-management/notes.md");
+        std::fs::create_dir_all(task.parent().unwrap()).unwrap();
+        let first = "7d1a4b2c-0000-4000-8000-000000000001";
+        let second = "7d1a4b2c-0000-4000-8000-000000000002";
+        let mut commits = Vec::new();
+        // The second commit changes only another file under
+        // `project-management`, so its tree differs while TSK-001's blob
+        // stays the same; the third rewrites TSK-001.
+        for (step, (uid, other)) in [(first, "one"), (first, "two"), (second, "two")]
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::write(&task, record(uid)).unwrap();
+            std::fs::write(&note, other).unwrap();
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", &format!("step {step}")]);
+            commits.push(git(root, &["rev-parse", "HEAD"]).parse::<Oid>().unwrap());
+        }
+        let repo = Repository::open(root).unwrap();
+        let identity = Identity::named("TSK-001", None, "TSK-001.md");
+        let mut store = RecordStore::new(&repo);
+        let held: Vec<Held> = commits
+            .iter()
+            .map(|commit| store.held_at(*commit, &identity).unwrap())
+            .collect();
+        let [one, two, three] = held.as_slice() else {
+            panic!("three commits");
+        };
+        let (blob_one, record_one) = &one.records[0];
+        let (blob_two, record_two) = &two.records[0];
+        let (blob_three, record_three) = &three.records[0];
+        assert_eq!(blob_one, blob_two);
+        assert_ne!(blob_two, blob_three);
+        assert!(Rc::ptr_eq(record_one, record_two), "one blob, one parse");
+        assert!(
+            !Rc::ptr_eq(record_two, record_three),
+            "a new blob parses anew"
+        );
+        // The store's parse cache, both trees' cached holdings and the two
+        // returned holdings all point at one record: nothing deep-copied it.
+        assert_eq!(Rc::strong_count(record_one), 5);
+        // A repeated lookup shares the cached record too.
+        let again = store.held_at(commits[0], &identity).unwrap();
+        assert!(Rc::ptr_eq(&again.records[0].1, record_one));
+
+        let tree_of = |commit: Oid| {
+            repo.find_commit(commit)
+                .unwrap()
+                .tree()
+                .unwrap()
+                .get_name("project-management")
+                .unwrap()
+                .id()
+        };
+        let (tree_one, tree_two) = (tree_of(commits[0]), tree_of(commits[1]));
+        assert_ne!(tree_one, tree_two);
+        let entries = store.entries_of(commits[0], tree_one).unwrap();
+        let shared = store.entries_of(commits[0], tree_one).unwrap();
+        assert!(Rc::ptr_eq(&entries, &shared), "entries are listed once");
+        let other = store.entries_of(commits[1], tree_two).unwrap();
+        assert!(!Rc::ptr_eq(&entries, &other));
+        assert_eq!(entries.len(), other.len());
     }
 
     fn remove_object(repo: &Repository, oid: Oid) {

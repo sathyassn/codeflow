@@ -186,28 +186,19 @@ fn shipped_agent_definitions_keep_their_duties_and_match_managed_copies() {
     let root = repo_root();
     let manifest = manifest();
     let base = root.join("assets/base");
-    let contracts = [
-        (
-            "claude/agents/cf-reviewer.md",
-            [
-                "never write or fix code",
-                "against its stated acceptance criteria",
-                "whether a smaller, clearer solution meets the same criteria",
-                "Require one faithful vertical run through every",
-                "Material avoidable complexity or brittleness is major",
-            ],
-        ),
-        (
-            "claude/agents/cf-security-reviewer.md",
-            [
-                "two independent-vendor models",
-                "deterministic-scanner output",
-                "Assume breach",
-                "BLOCK when any finding",
-                "Cross-vendor divergence escalates to the human at merge",
-            ],
-        ),
-    ];
+    let contracts = [(
+        "claude/agents/cf-reviewer.md",
+        [
+            "never write or fix code",
+            "against its stated acceptance criteria",
+            "whether a smaller, clearer solution meets the same criteria",
+            "Require one faithful vertical run through every",
+            "Material avoidable complexity or brittleness is major",
+            ".agents/skills/cf-review/SKILL.md",
+            "checklists_loaded:",
+            "test_quality:",
+        ],
+    )];
 
     for (source, clauses) in contracts {
         let entries: Vec<_> = manifest
@@ -237,6 +228,99 @@ fn shipped_agent_definitions_keep_their_duties_and_match_managed_copies() {
             );
         }
 
+        let semantic_clauses: Vec<_> = clauses.iter().map(|clause| (*clause, *clause)).collect();
+        assert_contains_all(&canonical, &semantic_clauses);
+    }
+}
+
+#[test]
+fn unified_review_skill_and_domain_checklists_keep_their_duties() {
+    let base = repo_root().join("assets/base");
+
+    // Unified cf-review skill and its five trigger-loaded domain checklists
+    // (including the folded deep security checklist).
+    let review_contracts: &[(&str, &[&str])] = &[
+        (
+            "agents/skills/cf-review/SKILL.md",
+            &[
+                "Always-on security floor",
+                "Red-team / actively breaking things",
+                "Maintainer perspective",
+                "Intentional development",
+                "Fail-before / pass-after verification",
+                "Negative, boundary, and malformed inputs",
+                "Zero mock-only theater",
+                "checklists_loaded",
+                "test_quality",
+                "git.security_review",
+                "git.dep_audit",
+                "single-family assume-breach attempts",
+                "references/security.md",
+                "references/frontend-ui.md",
+                "references/backend-api-data.md",
+                "references/infra-ci-scripts.md",
+                "references/docs-artifacts.md",
+            ],
+        ),
+        (
+            "agents/skills/cf-review/references/security.md",
+            &[
+                "two independent-vendor models",
+                "deterministic-scanner output",
+                "Assume breach",
+                "BLOCK when any finding",
+                "single-family assume-breach checks",
+                "Cross-vendor divergence escalates to the human at merge",
+            ],
+        ),
+        (
+            "agents/skills/cf-review/references/frontend-ui.md",
+            &[
+                "4-lens Adversarial Domain-Logic & Break-It Interrogation",
+                "Domain & reality validity",
+                "zero synthetic demo chrome",
+                "State-machine & guard-rail breaking",
+                "Error, empty, scale & recovery edge cases",
+                "0 items",
+                "100+ items",
+                "Cross-aspect & cross-view outcome consistency",
+                "WCAG 2.2 AA",
+                "Whole-surface browser verification",
+            ],
+        ),
+        (
+            "agents/skills/cf-review/references/backend-api-data.md",
+            &[
+                "Boundary contracts and runtime validation",
+                "row-level security (RLS)",
+                "zero cross-tenant leakage",
+                "Transactions, idempotency, and concurrency",
+                "Adversarial failure handling",
+            ],
+        ),
+        (
+            "agents/skills/cf-review/references/infra-ci-scripts.md",
+            &[
+                "Least privilege",
+                "Secret hygiene",
+                "Supply-chain and artifact pinning",
+                "Fail-closed execution",
+                "Rollback, checkpointing, and resource bounds",
+            ],
+        ),
+        (
+            "agents/skills/cf-review/references/docs-artifacts.md",
+            &[
+                "Concept-first structure",
+                "DRY single source of truth",
+                "Verified links, paths, symbols, and numbers",
+                "Cold-reader clarity",
+            ],
+        ),
+    ];
+
+    for (source, clauses) in review_contracts {
+        let canonical = base.join(source);
         let semantic_clauses: Vec<_> = clauses.iter().map(|clause| (*clause, *clause)).collect();
         assert_contains_all(&canonical, &semantic_clauses);
     }

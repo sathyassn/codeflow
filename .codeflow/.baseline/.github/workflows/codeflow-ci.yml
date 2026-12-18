@@ -976,8 +976,8 @@ jobs:
           persist-credentials: false # no token left for repository code (TSK-1175)
 
       # Dependency / supply-chain audit — the deterministic floor the
-      # cf-security-reviewer red-team layers on (CodeFlow ADR-0016; OWASP
-      # A03:2025). Pinned
+      # cf-review security checklist (`cf-reviewer`) layers on (CodeFlow
+      # ADR-0016; OWASP A03:2025). Pinned
       # osv-scanner is stack-agnostic: it reads every lockfile ecosystem
       # (Cargo.lock, package-lock.json, requirements.txt, go.mod, …), so this one
       # job is the universal floor. Add stack-specific scanners (cargo audit,

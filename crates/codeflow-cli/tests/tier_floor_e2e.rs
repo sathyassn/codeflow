@@ -1180,7 +1180,7 @@ const CLAUDE_SETTINGS_BASELINE: &str = ".codeflow/.baseline/.claude/settings.jso
 fn shipped_compaction_env() -> serde_json::Value {
     serde_json::json!({
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-        "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "35"
+        "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
     })
 }
 
@@ -1309,29 +1309,44 @@ fn roll_back_compaction(root: &Path, shipped: &str, project_env: &serde_json::Va
 fn update_diff_never_shows_an_env_value() {
     // A synthetic value standing for a secret; no output may show it.
     const SECRET: &str = "opaque-neighbour-value-31337";
-    let (tmp, root) = project();
-    init(&root, "--minimal");
-    roll_back_compaction(&root, "50", &serde_json::json!({"PROJECT_TOKEN": SECRET}));
-    let diff_file = tmp.path().join("update.diff");
+    for earlier in ["50", "35"] {
+        let (tmp, root) = project();
+        init(&root, "--minimal");
+        roll_back_compaction(
+            &root,
+            earlier,
+            &serde_json::json!({"PROJECT_TOKEN": SECRET}),
+        );
+        let diff_file = tmp.path().join("update.diff");
 
-    let out = codeflow(
-        &root,
-        &["update", "--diff", diff_file.to_str().expect("utf-8 path")],
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(out.status.success(), "update failed: {stdout}\n{stderr}");
-    let diff = std::fs::read_to_string(&diff_file).expect("diff file");
+        let out = codeflow(
+            &root,
+            &["update", "--diff", diff_file.to_str().expect("utf-8 path")],
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            out.status.success(),
+            "update from {earlier} failed: {stdout}\n{stderr}"
+        );
+        let diff = std::fs::read_to_string(&diff_file).expect("diff file");
 
-    let env = &read_json(&root, CLAUDE_SETTINGS)["env"];
-    assert_eq!(env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "35", "{stdout}");
-    assert_eq!(env["PROJECT_TOKEN"], SECRET, "{stdout}");
-    assert!(
-        diff.contains("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
-        "the diff does not name the migrated key:\n{diff}"
-    );
-    for (name, text) in [("stdout", &stdout), ("stderr", &stderr), ("diff", &diff)] {
-        assert!(!text.contains(SECRET), "{name} shows an env value:\n{text}");
+        let env = &read_json(&root, CLAUDE_SETTINGS)["env"];
+        assert_eq!(
+            env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "40",
+            "from {earlier}: {stdout}"
+        );
+        assert_eq!(env["PROJECT_TOKEN"], SECRET, "from {earlier}: {stdout}");
+        assert!(
+            diff.contains("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
+            "from {earlier}: the diff does not name the migrated key:\n{diff}"
+        );
+        for (name, text) in [("stdout", &stdout), ("stderr", &stderr), ("diff", &diff)] {
+            assert!(
+                !text.contains(SECRET),
+                "from {earlier}: {name} shows an env value:\n{text}"
+            );
+        }
     }
 }
 
@@ -1705,28 +1720,41 @@ fn update_refusals_never_show_adversarial_values() {
 fn update_reports_a_kept_project_value_when_the_default_moves() {
     const LINE: &str =
         "settings: kept the project's \"env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\"; the shipped default changed";
-    let (_tmp, root) = project();
-    init(&root, "--minimal");
-    roll_back_compaction(&root, "50", &serde_json::json!({}));
-    let mut chosen = read_json(&root, CLAUDE_SETTINGS);
-    chosen["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = serde_json::json!("40");
-    write_json(&root, CLAUDE_SETTINGS, &chosen);
-    let before = read(&root, CLAUDE_SETTINGS);
+    for earlier in ["50", "35"] {
+        let (_tmp, root) = project();
+        init(&root, "--minimal");
+        roll_back_compaction(&root, earlier, &serde_json::json!({}));
+        let mut chosen = read_json(&root, CLAUDE_SETTINGS);
+        chosen["env"]["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = serde_json::json!("45");
+        write_json(&root, CLAUDE_SETTINGS, &chosen);
+        let before = read(&root, CLAUDE_SETTINGS);
 
-    let first = update(&root);
-    assert_eq!(read(&root, CLAUDE_SETTINGS), before, "{first}");
-    assert!(first.contains(LINE), "no kept-value notice:\n{first}");
-    assert!(
-        !first.contains("\"40\""),
-        "the report printed a value:\n{first}"
-    );
+        let first = update(&root);
+        assert_eq!(
+            read(&root, CLAUDE_SETTINGS),
+            before,
+            "from {earlier}: {first}"
+        );
+        assert!(
+            first.contains(LINE),
+            "from {earlier}: no kept-value notice:\n{first}"
+        );
+        assert!(
+            !first.contains("\"45\""),
+            "from {earlier}: the report printed a value:\n{first}"
+        );
 
-    let second = update(&root);
-    assert_eq!(read(&root, CLAUDE_SETTINGS), before, "{second}");
-    assert!(
-        !second.contains("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
-        "the next update repeated the notice with nothing new shipped:\n{second}"
-    );
+        let second = update(&root);
+        assert_eq!(
+            read(&root, CLAUDE_SETTINGS),
+            before,
+            "from {earlier}: {second}"
+        );
+        assert!(
+            !second.contains("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"),
+            "from {earlier}: the next update repeated the notice with nothing new shipped:\n{second}"
+        );
+    }
 }
 
 /// TSK-211 AC-2: a project installed before the default, whose recorded

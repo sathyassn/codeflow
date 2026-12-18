@@ -203,8 +203,80 @@ fn codex_launch_text_follows_the_builder_and_reviewer_decisions() {
     }
 }
 
-/// TSK-242: every shell startup path and default git configuration path in
-/// the action table is read only in `cf-guard`, which `cf-builder` extends
+/// TSK-1690 AC-3: every Codex launch line sets `TMPDIR` to a folder of the
+/// seat's own on disk, outside `/tmp`, since `cf-guard` makes `/tmp` read
+/// only. The posture table carries it in both columns, and the Herdr launch
+/// runbook creates the folder and exports it in the seat's pane.
+#[test]
+fn codex_launch_sets_tmpdir_outside_slash_tmp() {
+    let folder = "$HOME/.cache/codeflow/seat-tmp/";
+    assert!(!folder.starts_with("/tmp") && !folder.starts_with("/private/tmp"));
+    let transport = std::fs::read_to_string(
+        root()
+            .join("assets/base/agents/skills/cf-model-orchestrator/resources/routing/transport.md"),
+    )
+    .unwrap();
+    let row = transport
+        .lines()
+        .find(|line| line.starts_with("| Codex |") && line.contains("--ask-for-approval"))
+        .expect("transport.md has a Codex posture row");
+    let setting = format!(
+        "`TMPDIR=\"{folder}<seat>\"` in the seat's environment, then `--ask-for-approval never"
+    );
+    assert_eq!(
+        row.matches(&setting).count(),
+        2,
+        "both Codex launch columns set TMPDIR before the flags"
+    );
+    let normalized = transport.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        normalized.contains("outside `/tmp` and outside any checkout"),
+        "transport.md lost the TMPDIR posture"
+    );
+
+    let herdr = std::fs::read_to_string(root().join("assets/base/agents/skills/cf-herdr/SKILL.md"))
+        .unwrap();
+    let seat = "cf-<repo>-<work>-<k><nn>";
+    assert!(
+        herdr.contains(&format!(
+            "mkdir -p -m 700 \"{folder}{seat}\" && chmod 700 \"{folder}{seat}\" && export TMPDIR=\"{folder}{seat}\""
+        )),
+        "the Herdr launch runbook does not set the Codex seat's TMPDIR"
+    );
+
+    let cfg = shipped_config();
+    assert_eq!(
+        cf_guard(&cfg, "filesystem")
+            .get(":slash_tmp")
+            .and_then(toml::Value::as_str),
+        Some("read")
+    );
+}
+
+/// The shell state a harness saves for its later commands is read only in
+/// `cf-guard`, named here by hand and not from the action table.
+#[test]
+fn cf_guard_keeps_the_saved_shell_state_read_only() {
+    let cfg = shipped_config();
+    let fs = cf_guard(&cfg, "filesystem");
+    for path in [
+        "~/.claude/session-env",
+        "~/.claude/shell-snapshots",
+        "~/.codex/shell_snapshots",
+        "~/.config/herdr-core/templates",
+        "~/AppData/Roaming/herdr-core/templates",
+    ] {
+        assert_eq!(
+            fs.get(path).and_then(toml::Value::as_str),
+            Some("read"),
+            "cf-guard leaves {path} writable"
+        );
+    }
+}
+
+/// TSK-242: every shell startup path, saved shell state path (TSK-1461) and
+/// default git configuration path in the action table is read only in
+/// `cf-guard`, which `cf-builder` extends
 /// without reopening any of them, and the workspace root's `.envrc` is read
 /// only.
 #[test]
@@ -213,7 +285,7 @@ fn cf_guard_and_cf_builder_keep_shell_startup_files_read_only() {
     let fs = cf_guard(&cfg, "filesystem");
     let actions = codeflow_core::security::actions::table();
     let table = &actions.startup_paths;
-    let expected: Vec<String> = [table, &actions.git_config_paths]
+    let expected: Vec<String> = [table, &actions.saved_state_paths, &actions.git_config_paths]
         .iter()
         .flat_map(|class| {
             class

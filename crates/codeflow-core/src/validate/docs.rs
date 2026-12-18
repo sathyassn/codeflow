@@ -1479,7 +1479,7 @@ mod tests {
             .iter()
             .map(|issue| {
                 (
-                    crate::git::display_path(&issue.file),
+                    crate::portable_path::slashed(&issue.file),
                     issue.line,
                     ledger_citation(&issue.message).unwrap(),
                 )

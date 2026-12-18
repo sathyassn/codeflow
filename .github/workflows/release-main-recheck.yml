@@ -47,7 +47,7 @@ jobs:
             "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?filter=all&per_page=100" \
             > /tmp/authority-checks.json
           gh api --paginate --slurp \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/codeflow-ci.yml/runs?branch=main&event=push&head_sha=${GITHUB_SHA}&per_page=100" \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/codeflow-ci.yml/runs?branch=main&head_sha=${GITHUB_SHA}&per_page=100" \
             > /tmp/authority-runs.json
           gh api --paginate --slurp \
             "repos/${GITHUB_REPOSITORY}/actions/workflows/codeflow-release.yml/runs?branch=main&event=push&head_sha=${GITHUB_SHA}&per_page=100" \

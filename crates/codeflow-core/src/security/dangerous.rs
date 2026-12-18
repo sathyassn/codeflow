@@ -3,7 +3,10 @@
 //! Checks for: recursive deletion of root/system dirs, disk operations,
 //! dangerous permission changes, fork bombs.
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -329,6 +332,128 @@ fn is_home_root_operand(op: &str) -> bool {
     )
 }
 
+/// Refusal reason when an absolute operand's intermediate traversal cannot be
+/// established, or on native Windows where `/`-rooted paths name no fixed place.
+const UNRESOLVED_ABSOLUTE_PATH: &str =
+    "unresolved absolute path (intermediate path traversal cannot be established; use a relative operand or a path from the current directory)";
+
+/// Whether `op` lexically names a temp root itself (or a glob over one).
+fn lexical_temp_root(op: &str, norm: &str) -> bool {
+    if temp_root_depth(norm) == Some(0) {
+        return true;
+    }
+    if let Some(index) = op.find(['*', '?', '[']) {
+        if !op[index..].contains('/') {
+            let before = normalize_path(&op[..index]);
+            if temp_root_depth(&before) == Some(0) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Strip the macOS APFS data-volume prefix from a canonical path so `/home`
+/// (which resolves to `/System/Volumes/Data/home`) is judged as `/home/...`
+/// rather than under `/System`.
+#[cfg(not(windows))]
+fn macos_data_volume(path: &str) -> &str {
+    if cfg!(target_os = "macos") {
+        match path.strip_prefix("/System/Volumes/Data") {
+            Some("") => "/",
+            Some(rest) if rest.starts_with('/') => rest,
+            _ => path,
+        }
+    } else {
+        path
+    }
+}
+
+/// Resolve every intermediate component of an absolute `rm` operand (following
+/// symbolic links and applying `..` after each link), while keeping a non-dir
+/// final component unfollowed because `rm` unlinks a final symlink itself.
+/// Returns `None` when intermediate traversal cannot be established.
+#[cfg(not(windows))]
+fn resolve_operand(raw: &str, op: &str, reads_as_temp: bool) -> Option<String> {
+    let parts: Vec<&str> = op
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    if parts.is_empty() {
+        return Some("/".to_string());
+    }
+    let trailing_dir = op.ends_with('/') || op.ends_with("/.");
+    let traverse_all = trailing_dir || parts.last() == Some(&"..");
+    let (intermediate, final_part) = if traverse_all {
+        (parts.as_slice(), None)
+    } else {
+        (&parts[..parts.len() - 1], parts.last().copied())
+    };
+    if !intermediate.is_empty() && !has_known_identity(raw) {
+        return None;
+    }
+    let mut cur = PathBuf::from("/");
+    let mut absent_depth: usize = 0;
+    for &part in intermediate {
+        if part.contains(['*', '?', '[']) && (absent_depth == 0 || reads_as_temp) {
+            return None;
+        }
+        if part == ".." {
+            cur.pop();
+            absent_depth = absent_depth.saturating_sub(1);
+            continue;
+        }
+        if absent_depth > 0 {
+            cur.push(part);
+            absent_depth += 1;
+            continue;
+        }
+        let next = cur.join(part);
+        match std::fs::canonicalize(&next) {
+            Ok(real) => cur = real,
+            Err(_) if crate::absence::proven_absent(&next).is_ok_and(|absent| absent) => {
+                cur = next;
+                absent_depth = 1;
+            }
+            Err(_) => return None,
+        }
+    }
+    let mut resolved = cur.to_str()?.to_string();
+    if let Some(last) = final_part {
+        if !resolved.ends_with('/') {
+            resolved.push('/');
+        }
+        resolved.push_str(last);
+    }
+    Some(resolved)
+}
+
+/// Lexical classification of an `rm` operand (home root, `/`-rooted temp root,
+/// or protected root/system/collection directory) without filesystem
+/// resolution or Windows's `/`-rooted fail-closed refusal. Used where the
+/// caller classifies every remaining `/`-rooted path as unproven itself
+/// (`deletion::judge_path` with `rooted_unplaced`).
+pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
+    let op = unquote_unescape(raw);
+    let op = op.as_str();
+    if is_home_root_operand(op) {
+        return Some("home directory");
+    }
+    if !op.starts_with('/') {
+        return None;
+    }
+    let norm = normalize_path(op);
+    if lexical_temp_root(op, &norm) {
+        return Some("temp root");
+    }
+    if temp_root_depth(&norm).is_none() {
+        if let Some(target) = protected_path(&norm) {
+            return Some(target);
+        }
+    }
+    None
+}
+
 /// Classify an `rm` operand as a protected target (root, root glob, a system
 /// directory, or the home directory) — regardless of how the path is spelled.
 /// De-quotes then normalizes so `rm -rf //`, `/./`, `//etc`, `/usr/..`, `"/"`,
@@ -339,36 +464,57 @@ fn is_home_root_operand(op: &str) -> bool {
 /// quoting without stripping quotes from an entire line, which would
 /// false-positive on ordinary `echo` and commit-message strings.
 pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
+    dangerous_rm_target_with(raw, cfg!(windows))
+}
+
+fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static str> {
+    if let Some(target) = lexical_dangerous_rm_target(raw) {
+        return Some(target);
+    }
     let op = unquote_unescape(raw);
     let op = op.as_str();
-    if is_home_root_operand(op) {
-        return Some("home directory");
+    if !op.starts_with('/') {
+        return None;
     }
-    let tmpdir = std::env::var_os("TMPDIR").map(PathBuf::from);
-    let place = if has_known_identity(raw) {
-        temp_place(op, tmpdir.as_deref())
-    } else {
-        TempPlace::Outside(None)
-    };
-    match place {
-        TempPlace::Root => Some("temp root"),
-        TempPlace::Below => None,
-        TempPlace::Outside(canonical) => {
-            let norm = normalize_path(op);
-            let reads_as_temp = temp_root_depth(&norm).is_some();
-            let Some(canonical) = canonical else {
-                // Temp space whose target cannot be established is refused
-                // through every spelling, not left to the system-prefix
-                // rule, which `/tmp` does not match.
-                return protected_path(&norm)
-                    .or_else(|| reads_as_temp.then_some("unresolved temp path"));
-            };
-            // A path that reads as temp space but leads elsewhere (a link
-            // under `/tmp`) is judged where it lands. Other paths keep their
-            // lexical reading: `/home` resolves below `/System` on macOS.
-            protected_path(&norm)
-                .or_else(|| reads_as_temp.then(|| protected_path(&canonical)).flatten())
+    #[cfg(windows)]
+    {
+        let _ = rooted_unplaced;
+        Some(UNRESOLVED_ABSOLUTE_PATH)
+    }
+    #[cfg(not(windows))]
+    {
+        if rooted_unplaced {
+            return Some(UNRESOLVED_ABSOLUTE_PATH);
         }
+        let norm = normalize_path(op);
+        let Some(resolved) = resolve_operand(raw, op, temp_root_depth(&norm).is_some()) else {
+            return Some(UNRESOLVED_ABSOLUTE_PATH);
+        };
+        let tmpdir = std::env::var_os("TMPDIR")
+            .map(PathBuf::from)
+            .and_then(|dir| std::fs::canonicalize(dir).ok())
+            .and_then(|dir| dir.to_str().map(str::to_string))
+            .filter(|dir| temp_root_depth(dir).is_some());
+        let resolved_before_glob = resolved
+            .find(['*', '?', '['])
+            .map_or(resolved.as_str(), |index| &resolved[..index]);
+        let resolved_trimmed = resolved_before_glob.trim_end_matches('/');
+        let resolved_root_check = if resolved_trimmed.is_empty() {
+            "/"
+        } else {
+            resolved_trimmed
+        };
+        if temp_root_depth(&resolved) == Some(0)
+            || temp_root_depth(resolved_root_check) == Some(0)
+            || tmpdir.as_deref() == Some(resolved.as_str())
+            || tmpdir.as_deref() == Some(resolved_root_check)
+        {
+            return Some("temp root");
+        }
+        if temp_root_depth(&resolved).is_some() {
+            return None;
+        }
+        protected_path(macos_data_volume(&resolved))
     }
 }
 
@@ -377,6 +523,7 @@ pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
 /// expansion or substitution left in the token is something this
 /// classifier cannot resolve: a literal backslash in a single-quoted name,
 /// for one, would otherwise be read as a different, absent path.
+#[cfg(not(windows))]
 fn has_known_identity(raw: &str) -> bool {
     !raw.contains(['\\', '$', '`', '\'', '"'])
 }
@@ -429,6 +576,7 @@ fn protected_path(norm: &str) -> Option<&'static str> {
 const TEMP_ROOTS: &[&str] = &["/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"];
 
 /// Where an operand lands relative to the temp roots (TSK-137).
+#[cfg(test)]
 #[derive(Debug, PartialEq, Eq)]
 enum TempPlace {
     /// A temp root itself, or a glob over one: always protected.
@@ -454,6 +602,7 @@ enum TempPlace {
 /// `/private/var/folders/<xx>/<id>/T`. `$TMPDIR` adds no root: it is honoured
 /// only when it canonically is one of those or lies below one, and then only
 /// to protect the directory itself.
+#[cfg(test)]
 fn temp_place(op: &str, tmpdir: Option<&Path>) -> TempPlace {
     if !op.starts_with('/') {
         return TempPlace::Outside(None);
@@ -520,14 +669,14 @@ fn temp_root_depth(canonical: &str) -> Option<usize> {
 /// it. Its containment cannot be established, so nothing below a Unix temp
 /// root is exempt there and such a deletion is refused as an unresolved
 /// temp path.
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn canonical_operand(_path: &str) -> Option<String> {
     None
 }
 
 /// Canonicalize the longest existing prefix of an absolute path and append
 /// the rest, or `None` when that cannot be established.
-#[cfg(not(windows))]
+#[cfg(all(test, not(windows)))]
 fn canonical_operand(path: &str) -> Option<String> {
     let parts: Vec<&str> = path
         .split('/')
@@ -693,11 +842,8 @@ impl SecurityModule for DangerousModule {
         }
 
         // Recursive deletion checks.
-        if let Some(v) = check_recursive_delete(cmd) {
+        if let Some(v) = recursive_delete_verdict(cmd, cfg!(windows)) {
             return Some(v);
-        }
-        if let Some(found) = super::deletion::composed_deletion(cmd) {
-            return Some(composed_verdict(&found));
         }
 
         // Disk operation checks.
@@ -754,11 +900,36 @@ fn composed_verdict(found: &super::deletion::Found) -> Verdict {
     block("Dangerous Command", &reason, found.target)
 }
 
+/// Combine direct `rm` target checks with the composed deletion reader.
+/// When a `/`-rooted operand only hits the generic `UNRESOLVED_ABSOLUTE_PATH`
+/// fallback (for example `rm -rf /{etc,tmp/x}` on Windows before brace
+/// expansion), consult the composed reader so concrete protected targets such
+/// as `"system directory"` take precedence over the generic fallback while
+/// keeping every non-protected `/`-rooted path refused fail-closed.
+fn recursive_delete_verdict(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+    if let Some(v) = check_recursive_delete_with(cmd, rooted_unplaced) {
+        if v.pattern != UNRESOLVED_ABSOLUTE_PATH {
+            return Some(v);
+        }
+        let base = std::env::current_dir().ok();
+        if let Some(found) = super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced) {
+            if found.unproven.is_none() {
+                return Some(composed_verdict(&found));
+            }
+        }
+        return Some(v);
+    }
+    let base = std::env::current_dir().ok();
+    super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced)
+        .map(|found| composed_verdict(&found))
+}
+
 /// Block recursive `rm` of a protected location, however the flags and operand
 /// are spelled. Tokenizes each simple command instead of pattern-matching the
 /// raw string, so `rm -r -f /`, `rm --recursive --force /`, `rm -rf -- /`, and
 /// `rm -rf "$HOME"` are all caught, not only the exact `rm -rf` form.
-fn check_recursive_delete(cmd: &str) -> Option<Verdict> {
+fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+    let mut unresolved = None;
     for seg in command_segments(cmd) {
         let tokens = effective_invocation(&command_tokens(seg));
         if tokens.first().map(|token| program_name(token)).as_deref() != Some("rm") {
@@ -768,16 +939,21 @@ fn check_recursive_delete(cmd: &str) -> Option<Verdict> {
             continue;
         };
         for op in operands {
-            if let Some(target) = dangerous_rm_target(op) {
-                return Some(block(
+            if let Some(target) = dangerous_rm_target_with(op, rooted_unplaced) {
+                let verdict = block(
                     "Dangerous Command",
                     "Recursive deletion of a protected location",
                     target,
-                ));
+                );
+                if target == UNRESOLVED_ABSOLUTE_PATH {
+                    unresolved.get_or_insert(verdict);
+                } else {
+                    return Some(verdict);
+                }
             }
         }
     }
-    check_windows_recursive_delete(cmd)
+    check_windows_recursive_delete(cmd).or(unresolved)
 }
 
 /// The operands of an `rm` whose arguments are `args`, when it is recursive;
@@ -1065,8 +1241,8 @@ mod tests {
             command_tokens("Remove-Item\u{a0}-Recurse C:\\Windows"),
             ["Remove-Item", "-Recurse", "C:\\Windows"]
         );
-        assert_eq!(dangerous_rm_target("'/etc\u{a0}'"), None);
-        assert_eq!(dangerous_rm_target("'/etc '"), None);
+        assert_eq!(dangerous_rm_target("'/etc\u{a0}'").is_some(), cfg!(windows));
+        assert_eq!(dangerous_rm_target("'/etc '").is_some(), cfg!(windows));
         assert!(dangerous_rm_target("/etc").is_some());
         assert!(check_windows_recursive_delete("Remove-Item\u{a0}-Recurse C:\\Windows").is_some());
     }
@@ -1724,5 +1900,159 @@ mod tests {
         assert!(DangerousModule
             .check(&ctx("chmod 755 ./script.sh"))
             .is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn absolute_rm_judges_intermediate_links_dotdot_and_unestablished_traversal() {
+        // Fixture under the build output directory: unprotected and not temp space.
+        let build_dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let scratch = tempfile::Builder::new()
+            .prefix("tsk1534-")
+            .tempdir_in(&build_dir)
+            .unwrap();
+        let base = std::fs::canonicalize(scratch.path()).unwrap();
+        let base = base.to_str().unwrap();
+        assert!(
+            temp_root_depth(base).is_none() && protected_path(base).is_none(),
+            "fixture must be outside temp roots and unprotected: {base}"
+        );
+
+        let plain = format!("{base}/plain");
+        std::fs::create_dir(&plain).unwrap();
+        let safe_target = format!("{base}/safe-target");
+        std::fs::create_dir(&safe_target).unwrap();
+        let link_etc = format!("{base}/link-etc");
+        std::os::unix::fs::symlink("/etc", &link_etc).unwrap();
+        let link_safe = format!("{base}/link-safe");
+        std::os::unix::fs::symlink(&safe_target, &link_safe).unwrap();
+        let link_dangling = format!("{base}/link-dangling");
+        std::os::unix::fs::symlink("/nonexistent-tsk1534-target/x", &link_dangling).unwrap();
+
+        // 1. Intermediate link to a protected system folder without `..`.
+        assert!(
+            dangerous_rm_target(&format!("{link_etc}/hosts")).is_some(),
+            "intermediate link to /etc must refuse"
+        );
+        assert!(DangerousModule
+            .check(&ctx(&format!("rm -rf {link_etc}/hosts")))
+            .is_some());
+
+        // 2. Link to a protected system folder followed by `..`.
+        assert!(
+            dangerous_rm_target(&format!("{link_etc}/..")).is_some(),
+            "link to /etc followed by .. must refuse"
+        );
+        assert!(DangerousModule
+            .check(&ctx(&format!("rm -rf {link_etc}/..")))
+            .is_some());
+
+        // 3. Temp-space operand whose resolved reading is protected.
+        let tmp_scratch = tempfile::tempdir().unwrap();
+        let tmp_base = std::fs::canonicalize(tmp_scratch.path()).unwrap();
+        let tmp_base = tmp_base.to_str().unwrap();
+        let tmp_link_etc = format!("{tmp_base}/link-etc");
+        std::os::unix::fs::symlink("/etc", &tmp_link_etc).unwrap();
+        assert!(
+            dangerous_rm_target(&format!("{tmp_link_etc}/..")).is_some(),
+            "temp-space link to /etc followed by .. must refuse"
+        );
+        assert!(
+            dangerous_rm_target(&format!("{tmp_link_etc}/hosts")).is_some(),
+            "temp-space intermediate link to /etc must refuse"
+        );
+
+        // 4. Operand whose intermediate traversal cannot be established.
+        let unestablished = dangerous_rm_target(&format!("{link_dangling}/child"))
+            .expect("dangling intermediate link must refuse");
+        assert!(
+            unestablished.contains("traversal cannot be established")
+                && unestablished.contains("relative operand"),
+            "refusal must name cause and sanctioned path: {unestablished}"
+        );
+
+        // Positive controls:
+        // - Plain folder and link-free path allowed.
+        assert_eq!(dangerous_rm_target(&plain), None);
+        assert_eq!(dangerous_rm_target(&format!("{plain}/nested/file")), None);
+        assert_eq!(dangerous_rm_target(&format!("{link_safe}/child")), None);
+
+        // - Final link to a protected folder allowed (rm unlinks the link itself).
+        assert_eq!(dangerous_rm_target(&link_etc), None);
+        assert_eq!(dangerous_rm_target(&tmp_link_etc), None);
+
+        // - Direction where only the lexical reading is protected still refuses.
+        assert!(dangerous_rm_target("/etc/nonexistent-safe").is_some());
+    }
+
+    #[test]
+    fn lexical_dangerous_rm_target_separates_protected_from_unplaced_rooted_paths() {
+        assert_eq!(lexical_dangerous_rm_target("/"), Some("/"));
+        assert_eq!(
+            lexical_dangerous_rm_target("/etc"),
+            Some("system directory")
+        );
+        assert_eq!(lexical_dangerous_rm_target("~/*"), Some("home directory"));
+        assert_eq!(lexical_dangerous_rm_target("/tmp"), Some("temp root"));
+        assert_eq!(lexical_dangerous_rm_target("/scratch/Windows"), None);
+        assert_eq!(lexical_dangerous_rm_target("/c/Users/me/app/target"), None);
+        assert_eq!(lexical_dangerous_rm_target("C:/Users/me/app/target"), None);
+    }
+
+    #[test]
+    fn rooted_unplaced_brace_and_multi_operand_deletions_preserve_protected_target_reason() {
+        let etc = recursive_delete_verdict("rm -rf /etc", true)
+            .expect("rm -rf /etc must refuse when rooted paths are unplaced");
+        assert_eq!(etc.pattern, "system directory");
+
+        for cmd in [
+            "rm -rf /{etc,tmp/x}",
+            "rm -rf /{a..f}tc",
+            "rm -rf /tmp/x /etc",
+        ] {
+            let verdict = recursive_delete_verdict(cmd, true)
+                .unwrap_or_else(|| panic!("{cmd} must refuse when rooted paths are unplaced"));
+            assert_eq!(
+                verdict.pattern, etc.pattern,
+                "{cmd} should report the concrete protected target instead of unresolved absolute path"
+            );
+            assert!(
+                verdict
+                    .reason
+                    .starts_with("Recursive deletion of a protected location"),
+                "{cmd} unexpected reason: {}",
+                verdict.reason
+            );
+        }
+
+        // Non-protected `/`-rooted operands still fail closed with UNRESOLVED_ABSOLUTE_PATH.
+        for cmd in [
+            "rm -rf /Users/alice/project/target",
+            "rm -r /tmp/scratch",
+            "rm -rf /{scratch,tmp/x}",
+        ] {
+            let verdict = recursive_delete_verdict(cmd, true)
+                .unwrap_or_else(|| panic!("{cmd} must fail closed when rooted paths are unplaced"));
+            assert_eq!(
+                verdict.pattern, UNRESOLVED_ABSOLUTE_PATH,
+                "{cmd} must remain refused with UNRESOLVED_ABSOLUTE_PATH"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_refuses_every_absolute_unix_operand_with_sanctioned_message() {
+        let reason = dangerous_rm_target("/Users/alice/project/target")
+            .expect("native Windows must refuse every /-rooted operand");
+        assert!(
+            reason.contains("traversal cannot be established")
+                && reason.contains("relative operand"),
+            "Windows refusal must name cause and sanctioned path: {reason}"
+        );
     }
 }

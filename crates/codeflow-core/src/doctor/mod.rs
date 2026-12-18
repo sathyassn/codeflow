@@ -2471,7 +2471,8 @@ const UNKNOWN_HOME: &str = "/~";
 /// specific entry that covers the target decides: the target itself or an
 /// ancestor; of two at the same depth, a write wins. An entry that may
 /// cover the target but that doctor does not resolve leaves it unresolved:
-/// a special `:` path; a `$` or `~user` entry; a pattern whose literal
+/// a special `:` path other than `:slash_tmp` (which means `/tmp`);
+/// a `$` or `~user` entry; a pattern whose literal
 /// folder is the target, an ancestor or inside it, unless it is inside
 /// `own`; a `..` after a pattern; or, when `home` is unknown, an absolute
 /// entry for a target under the home folder, a `~` entry for an absolute
@@ -2490,9 +2491,13 @@ fn codex_grant(
     let own = own.map(sandbox::lexical);
     let mut best: Option<(usize, bool)> = None;
     for (key, value) in entries {
-        if key.starts_with(':') {
+        let key = if key == ":slash_tmp" {
+            "/tmp"
+        } else if key.starts_with(':') {
             return CodexGrant::Unresolved;
-        }
+        } else {
+            key.as_str()
+        };
         let tilde = match sandbox::spelling(key) {
             Spelling::Relative => continue,
             Spelling::Unexpanded => return CodexGrant::Unresolved,
@@ -6923,6 +6928,14 @@ mod tests {
         assert_eq!(
             grant(&[(":root", "write")], Some(home)),
             CodexGrant::Unresolved
+        );
+        assert_eq!(
+            grant(&[(":slash_tmp", "write")], Some(home)),
+            CodexGrant::NotWrite
+        );
+        assert_eq!(
+            grant(&[(":slash_tmp", "write")], Some(Path::new("/tmp/seat"))),
+            CodexGrant::Write
         );
         assert_eq!(
             grant(&[("~/.ssh/**", "deny")], Some(home)),
