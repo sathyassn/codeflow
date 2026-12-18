@@ -1911,12 +1911,29 @@ fn push_set_planning_epc002_records_only_on_main_overrides_diverged_epic_line() 
             "stale_local_origin_main={stale_local_origin_main}: {:?}",
             range.notices
         );
+        if stale_local_origin_main {
+            assert!(
+                range.notices.iter().any(|text| text.contains(
+                    "planning branch 'plan/EPC-002-followup' targets destination default 'main' instead of diverged 'integration/EPC-002-infra'"
+                )),
+                "expected planning-branch notice in range.notices: {:?}",
+                range.notices
+            );
+        }
         let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
         assert_eq!(
             target.as_deref(),
             Some("main"),
             "stale_local_origin_main={stale_local_origin_main}: status={status:?}"
         );
+        if stale_local_origin_main {
+            assert!(
+                status.iter().any(|text| text.contains(
+                    "planning branch 'plan/EPC-002-followup' targets destination default 'main' instead of diverged 'integration/EPC-002-infra'"
+                )),
+                "expected planning-branch notice in ci_target status: {status:?}"
+            );
+        }
     }
 }
 
@@ -2110,5 +2127,156 @@ fn push_set_planning_ambiguous_or_non_main_target_fails_closed() {
         assert_eq!(range.base, fork, "{:?}", range.notices);
         let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
         assert_eq!(target.as_deref(), Some(line), "{status:?}");
+    }
+}
+
+/// WQ-1284 B1: a plan branch that merges a diverged epic line and then targets
+/// `main` must fail closed in both `declared_target` and `default_supersedes_base`
+/// because the line merge-base is neither an ancestor of nor equal to `default_base`.
+#[test]
+fn push_set_planning_merging_diverged_line_then_targeting_main_fails_closed() {
+    for stale_local_origin_main in [false, true] {
+        let h = History::new();
+        let line = "integration/EPC-023-platform";
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs: plan EPC-023",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-020.md",
+            &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-020 on EPC-023 line",
+        );
+        // Diverged line carries a records-only commit so main_tip..head remains records-only after merge.
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit(
+            "docs/plan/diverged-line.md",
+            "# Diverged line plan\n",
+            "docs(plan): diverged line commit",
+        );
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+
+        h.git(&["checkout", "-q", "main"]);
+        let main_tip = h.commit("main-1.txt", "1", "feat: main advance");
+        h.advertise(&main_tip, "main");
+        let origin_main_ref = if stale_local_origin_main {
+            fork.as_str()
+        } else {
+            main_tip.as_str()
+        };
+        h.git(&["update-ref", "refs/remotes/origin/main", origin_main_ref]);
+
+        let branch = "plan/EPC-023-merged-line";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge: pull in diverged epic line",
+            &diverged_tip,
+        ]);
+        let head = h.commit(
+            "project-management/tasks/TSK-026.md",
+            "---\nid: TSK-026\nepic_id: EPC-023\ntitle: Main task after merge\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task after merge\n",
+            "docs(plan): add TSK-026 targeting main",
+        );
+
+        let range_err = try_range_for_history(&h, branch, &head).unwrap_err();
+        assert!(
+            range_err.contains("outside 'main'"),
+            "stale_local_origin_main={stale_local_origin_main}: expected fail-closed outside-main error, got: {range_err}"
+        );
+        let target_err = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap_err();
+        assert!(
+            target_err.contains("outside 'main'"),
+            "stale_local_origin_main={stale_local_origin_main}: expected fail-closed outside-main error, got: {target_err}"
+        );
+    }
+}
+
+/// WQ-1284 B2: target inference reads only changed tasks belonging to the
+/// branch's epic and ignores `parent_line` on the epic record.
+#[test]
+fn push_set_planning_scopes_targets_to_own_epic_and_ignores_parent_line() {
+    // (a) Mixed-epic plan branch: a task from EPC-999 declaring `main` must not
+    // cause `plan/EPC-023-*` (at fork, not ahead of main) to select `main`.
+    {
+        let h = History::new();
+        let line = "integration/EPC-023-platform";
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs: plan EPC-023",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-020.md",
+            &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-020 on EPC-023 line",
+        );
+        h.advertise(&fork, "main");
+        h.git(&["update-ref", "refs/remotes/origin/main", &fork]);
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit("platform.txt", "diverged", "feat: diverged commit");
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+
+        let branch = "plan/EPC-023-mixed-epic";
+        h.git(&["checkout", "-q", "-b", branch, &fork]);
+        let head = h.commit(
+            "project-management/tasks/TSK-099.md",
+            "---\nid: TSK-099\nepic_id: EPC-999\ntitle: Unrelated epic task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Unrelated epic task\n",
+            "docs(plan): add unrelated EPC-999 task",
+        );
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(range.base, fork, "{:?}", range.notices);
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &fork).unwrap();
+        assert_eq!(
+            target.as_deref(),
+            Some(line),
+            "unrelated epic task must not select main: {status:?}"
+        );
+    }
+
+    // (b) Epic with `parent_line: main` alongside tasks targeting `integration/EPC-023-*`
+    // must not falsely fail as conflicting targets: `planning_branch_target_at_revision`
+    // ignores `parent_line` and sees only `NonDefault("integration/EPC-023-platform")`,
+    // and `range_base` succeeds without a conflicting-target hard failure.
+    {
+        use codeflow_core::workgraph::{planning_branch_target_at_revision, PlanningBranchTarget};
+        let (h, line, _fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-parent-line";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\nparent_line: main\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs(plan): set parent_line main on EPC-023",
+        );
+        let head = h.commit(
+            "project-management/tasks/TSK-027.md",
+            &format!("---\nid: TSK-027\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+            "docs(plan): add TSK-027 targeting epic line",
+        );
+        let classified =
+            planning_branch_target_at_revision(h.local.path(), branch, &head, "main", &main_tip)
+                .unwrap();
+        assert_eq!(
+            classified,
+            PlanningBranchTarget::NonDefault(line.to_string()),
+            "parent_line on epic must not produce Ambiguous or ExplicitDefault"
+        );
+        let (base, _notices) = try_range_for_history(&h, branch, &head)
+            .expect("parent_line on epic must not cause a conflicting-targets hard failure");
+        assert!(base.is_some());
     }
 }

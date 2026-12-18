@@ -946,22 +946,25 @@ pub enum PlanningBranchTarget {
     /// non-planning path, symbolic link, submodule, or irregular path.
     NotRecordsOnly,
     /// Every changed path in `default_base..head` is a planning path, and the
-    /// changed task/epic records authoritatively declare the default target.
+    /// changed task records for the branch's epic authoritatively declare the
+    /// default target.
     ExplicitDefault {
         /// Merge-base commit SHA between `head` and `default_tip`.
         default_base: String,
     },
     /// Every changed path in `default_base..head` is a planning path, and no
-    /// changed task/epic record declares an explicit `integration_target` or
-    /// `parent_line`.
+    /// changed task record for the branch's epic declares an explicit
+    /// `integration_target`.
     RecordsOnlyNoExplicitTarget {
         /// Merge-base commit SHA between `head` and `default_tip`.
         default_base: String,
     },
     /// Every changed path in `default_base..head` is a planning path, and the
-    /// changed task/epic records declare a single non-default target.
+    /// changed task records for the branch's epic declare a single non-default
+    /// target.
     NonDefault(String),
-    /// The changed planning records declare conflicting targets.
+    /// The changed planning task records for the branch's epic declare
+    /// conflicting targets.
     Ambiguous(String),
 }
 
@@ -969,9 +972,9 @@ pub enum PlanningBranchTarget {
 /// records relative to `default_tip`.
 ///
 /// Only changes strictly within planning paths (no symbolic links, submodules,
-/// or non-UTF-8 paths) qualify as records-only planning changes. Any task
-/// record's `integration_target` or the branch epic's `parent_line` changed in
-/// `merge-base(head, default_tip)..head` is read from `head` using the bounded
+/// or non-UTF-8 paths) qualify as records-only planning changes. Only task
+/// records belonging to the branch's epic changed in
+/// `merge-base(head, default_tip)..head` are read from `head` using the bounded
 /// record reader. Conflicting targets return [`PlanningBranchTarget::Ambiguous`]
 /// so callers fail closed.
 ///
@@ -1030,7 +1033,7 @@ pub fn planning_branch_target_at_revision(
         return Ok(PlanningBranchTarget::NotRecordsOnly);
     };
     let records = records_from_tree_matching(&repo, &head_tree, |path, kind| {
-        matches!(kind, RecordKind::Task | RecordKind::Epic) && changed_head_paths.contains(path)
+        kind == RecordKind::Task && changed_head_paths.contains(path)
     })?;
     let declared_targets = declared_targets_in_records(&records, epic);
     let default_logical = logical_target(default_target);
@@ -1094,26 +1097,18 @@ fn changed_planning_head_paths(diff: &git2::Diff<'_>) -> Option<BTreeSet<String>
     Some(changed_head_paths)
 }
 
-/// Collect normalized targets declared by changed task records or `epic`'s
-/// `parent_line` in `records`.
+/// Collect normalized targets declared by changed task records belonging to
+/// `epic` in `records`.
 fn declared_targets_in_records(records: &BTreeMap<String, Record>, epic: &str) -> BTreeSet<String> {
     let mut declared_targets = BTreeSet::new();
     for record in records.values() {
-        if record.kind == RecordKind::Task {
+        if record.kind == RecordKind::Task && record.epic_id.as_deref() == Some(epic) {
             if let Some(target) = record
                 .integration_target
                 .as_deref()
                 .filter(|target| !target.is_empty())
             {
                 declared_targets.insert(logical_target(target).to_owned());
-            }
-        } else if record.kind == RecordKind::Epic && record.id == epic {
-            if let Some(line) = record
-                .parent_line
-                .as_deref()
-                .filter(|line| !line.is_empty())
-            {
-                declared_targets.insert(logical_target(line).to_owned());
             }
         }
     }

@@ -1666,12 +1666,12 @@ fn planning_supersedes_diverged_line(
             if target_base != default_base
                 && git(
                     root,
-                    &["merge-base", "--is-ancestor", default_base, target_base],
+                    &["merge-base", "--is-ancestor", target_base, default_base],
                 )?
-                .is_some()
+                .is_none()
             {
                 return Err(format!(
-                    "planning branch '{shown_branch}' declares '{}' but includes commits from '{}' ahead of '{}'; pass --into <target> and --base <ref>",
+                    "planning branch '{shown_branch}' declares '{}' but includes commits from '{}' outside '{}'; pass --into <target> and --base <ref>",
                     display_text(default_name),
                     display_text(target),
                     display_text(default_name),

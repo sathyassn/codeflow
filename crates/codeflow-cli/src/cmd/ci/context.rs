@@ -441,6 +441,9 @@ fn resolve_planning_target_against_lines(
     line_entries: &[(String, String)],
     names: &BTreeSet<String>,
 ) -> Result<Option<String>, String> {
+    if !branch.starts_with("plan/") {
+        return Ok(None);
+    }
     let Some(default_name) = default_work_target(root)
         .map_err(|e| e.to_string())?
         .map(|target| normalize(&target))
@@ -477,9 +480,9 @@ fn resolve_planning_target_against_lines(
             }
         }
         PlanningBranchTarget::ExplicitDefault { default_base } => {
-            if any_line_ahead_of_default_base(root, head, &default_base, line_entries)? {
+            if any_line_not_ancestor_of_default_base(root, head, &default_base, line_entries)? {
                 return Err(format!(
-                    "planning branch '{shown_branch}' declares '{}' but includes commits from an epic line ahead of '{}'; pass --into <target> and --base <ref>",
+                    "planning branch '{shown_branch}' declares '{}' but includes commits from an epic line outside '{}'; pass --into <target> and --base <ref>",
                     codeflow_core::git::display_text(&default_name),
                     codeflow_core::git::display_text(&default_name)
                 ));
@@ -496,9 +499,10 @@ fn resolve_planning_target_against_lines(
     }
 }
 
-/// Whether any competing epic line shares a merge-base with `head` that
-/// strictly descends from `default_base`.
-fn any_line_ahead_of_default_base(
+/// Whether any competing epic line shares a merge-base with `head` that is not
+/// an ancestor of (or equal to) `default_base` — covering both lines ahead of
+/// `default_base` and diverged lines merged into `head`.
+fn any_line_not_ancestor_of_default_base(
     root: &Path,
     head: &str,
     default_base: &str,
@@ -527,7 +531,7 @@ fn any_line_ahead_of_default_base(
             continue;
         };
         if line_base != default_base_id
-            && history::descendant_of(&repository, line_base, default_base_id)
+            && !history::descendant_of(&repository, default_base_id, line_base)
                 .map_err(|e| e.to_string())?
         {
             return Ok(true);

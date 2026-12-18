@@ -1525,4 +1525,51 @@ fn planning_ambiguous_or_non_main_target_fails_closed() {
         assert_eq!(out.status.code(), Some(2), "{text}");
         assert!(text.contains("non-default target 'release/v1'"), "{text}");
     }
+
+    // 3. Plan branch that merges a diverged epic line and then targets main fails closed.
+    {
+        let f = Line::new();
+        let line = "integration/EPC-023-platform";
+        f.git(&["switch", "-q", "main"]);
+        f.write(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# platform\n",
+        );
+        f.write(
+            "project-management/tasks/TSK-010.md",
+            &format!("---\nid: TSK-010\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+        );
+        let fork = f.commit("docs: plan EPC-023 and line task");
+        f.git(&["switch", "-qc", line, &fork]);
+        f.write("docs/plan/diverged-line.md", "# Diverged line plan\n");
+        let diverged_tip = f.commit("docs(plan): diverged epic line commit");
+        f.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+        f.git(&["switch", "-q", "main"]);
+        f.write("main-advance.md", "Main moved ahead.\n");
+        let main_tip = f.commit("docs: advance main past fork");
+        f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+
+        f.git(&["switch", "-qc", "plan/EPC-023-merged-line", &main_tip]);
+        f.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge: pull in diverged epic line",
+            &diverged_tip,
+        ]);
+        f.write(
+            "project-management/tasks/TSK-026.md",
+            "---\nid: TSK-026\nepic_id: EPC-023\ntitle: Main task after merge\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task after merge\n",
+        );
+        f.commit("docs(plan): add TSK-026 targeting main");
+        let out = ci(&f, &["--branch", "plan/EPC-023-merged-line"], None);
+        let text = output(&out);
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains("outside 'main'"), "{text}");
+    }
 }
