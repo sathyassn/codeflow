@@ -427,7 +427,8 @@ criterion under the quality contract's review and completion sections. The
 review stages, the security lens on its trigger and the one place
 `cf-reviewer` runs are stated in `.codeflow/rules/workflow-discipline.md`
 "Review verdicts": on a security trigger the other-lineage review carries
-the `cf-security-reviewer` checklist and the Claude side triages the
+the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`)
+and the Claude side triages the
 scanner output inside its integrated judgment. Same-family passes do not
 replace the required other-lineage review or primary judgment. Editorial
 review follows the `cf-editorial-review` trigger. For research/analysis/plan modes, Claude instead final-reviews the

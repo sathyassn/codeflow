@@ -1738,8 +1738,8 @@ jobs:
           fetch-depth: 0
 
       # Dependency / supply-chain audit — the deterministic floor the
-      # cf-security-reviewer red-team layers on (CodeFlow ADR-0016; OWASP
-      # A03:2025). Pinned
+      # cf-review security checklist (`cf-reviewer`) layers on (CodeFlow
+      # ADR-0016; OWASP A03:2025). Pinned
       # osv-scanner reads every lockfile ecosystem (here Cargo.lock), so it is the
       # stack-agnostic floor. Enforcement reads two .codeflow/policy.json keys:
       # `git.security_review` (umbrella gate for the whole security-review job) and

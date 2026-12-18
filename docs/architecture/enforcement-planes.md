@@ -259,7 +259,8 @@ CI also carries the **security-review** job (ADR-0016).
 - Its deterministic floor is `osv-scanner`, stack-agnostic software
   composition analysis (SCA) across every lockfile ecosystem. It is the
   universal floor today.
-- The `cf-security-reviewer` dual-vendor red-team is layered on top.
+- The unified `cf-review` dual-vendor red-team (`references/security.md`, with
+  `cf-reviewer` as same-family fallback) is layered on top.
 - Per-stack scanners such as `cargo audit`, `pip-audit`, `govulncheck` or
   `semgrep` are an optional future extension.
 
