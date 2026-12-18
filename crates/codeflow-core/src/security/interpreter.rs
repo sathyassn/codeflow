@@ -2127,6 +2127,18 @@ fn conservative_read_roots(
         return None;
     }
     let rest = args.get(1..).unwrap_or_default();
+    if name == "gh"
+        && rest.first().is_some_and(|arg| arg == "pr")
+        && rest
+            .get(1)
+            .is_some_and(|arg| matches!(arg.as_str(), "create" | "edit"))
+    {
+        // These built-in commands take a single body file. Their `-R`
+        // selects a repository, so it must not turn a quoted title or
+        // body filename into a tree to walk. The operand checks still
+        // judge the named path and any glob the shell would expand.
+        return None;
+    }
     let program_args = outward::recursive_arguments(name, rest);
     let effects = super::unresolved::writer_effects(name, rest, &[]);
     let flags = program_args.as_deref().unwrap_or_else(|| {
@@ -3559,6 +3571,59 @@ mod tests {
         std::fs::create_dir(&small).unwrap();
         std::fs::write(small.join("notes1.txt"), "ordinary").unwrap();
         assert!(!glob_fixture_read("cat small/notes*.txt", &root, &home));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pr_body_file_read_stays_within_named_path() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = crate::portable_path::canonicalize(temp.path()).unwrap();
+        let budget = root.join("bodies");
+        std::fs::create_dir(&budget).unwrap();
+        for entry in 0..crate::hooks::git_guard::SECRET_ENTRY_LIMIT {
+            std::fs::File::create(budget.join(format!("f{entry}"))).unwrap();
+        }
+        std::fs::write(budget.join("body.md"), "Ordinary PR body").unwrap();
+        std::fs::write(budget.join("body[1].md"), "Ordinary PR body").unwrap();
+        let prefix = "gh pr create -R example/project --title 'fix(scope): update docs'";
+        let body = budget.join("body.md");
+        let command = format!("gh pr create --body-file '{}'", body.display());
+        assert!(!glob_fixture_read(&command, &root, &root), "{command}");
+        for flag in ["--body-file ", "--body-file=", "-F ", "-F"] {
+            for path in [format!("'{}'", body.display()), "'body[1].md'".to_owned()] {
+                let command = format!("{prefix} {flag}{path}");
+                assert!(!glob_fixture_read(&command, &budget, &root), "{command}");
+            }
+        }
+        std::fs::write(budget.join("id_rsa"), "fixture").unwrap();
+        std::fs::create_dir(root.join(".cargo")).unwrap();
+        std::fs::write(root.join(".cargo/credentials"), "fixture").unwrap();
+        std::os::unix::fs::symlink("id_rsa", budget.join("linked.md")).unwrap();
+        std::os::unix::fs::symlink("missing", budget.join("dangling.md")).unwrap();
+        for flag in ["--body-file ", "--body-file=", "-F ", "-F"] {
+            for path in [
+                "id_rsa",
+                "../.cargo/credentials",
+                "linked.md",
+                "dangling.md",
+            ] {
+                let command = format!("{prefix} {flag}{path}");
+                let findings =
+                    secret_reads(&command, &SecuritySection::default(), &budget, Some(&root));
+                assert!(
+                    findings.iter().any(|v| v.message.contains("file operand")),
+                    "{command}: {findings:?}"
+                );
+            }
+        }
+        std::fs::remove_file(budget.join("dangling.md")).unwrap();
+        for command in ["rg fixture .", "cat *.md", "gh pr create --body-file *.md"] {
+            let findings = secret_reads(command, &SecuritySection::default(), &budget, Some(&root));
+            assert!(
+                findings.iter().any(|v| v.message.contains("65536 entries")),
+                "{command}: {findings:?}"
+            );
+        }
     }
 
     /// Review 03, ruling 1: a bracket class grep reads (`[[:alpha:]]`) is
