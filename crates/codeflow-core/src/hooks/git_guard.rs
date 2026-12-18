@@ -2673,12 +2673,42 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
 /// Whether `dir`, resolved through symbolic links, is or lies in one of its
 /// repository's enforcement directories (`.codeflow`, `.claude`, `.git`,
 /// `.github`, `.codex`, `.grok`), where any entry may be an enforcement
-/// file.
+/// file. When `dir` does not yet exist, its longest existing ancestor is
+/// canonicalized and checked together with the absent tail components
+/// (TSK-1621 AC-3).
 fn in_enforcement_dir(dir: &Path) -> Result<bool, String> {
-    if crate::absence::cannot_exist(dir).map_err(|error| error.to_string())? {
-        return Ok(false);
+    let mut existing = dir.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while crate::absence::cannot_exist(&existing).map_err(|error| error.to_string())? {
+        match existing.components().next_back() {
+            Some(std::path::Component::ParentDir) => {
+                return Err(format!(
+                    "cannot resolve parent traversal in absent path {}",
+                    dir.display()
+                ));
+            }
+            Some(std::path::Component::CurDir) => {
+                if !existing.pop() {
+                    return Ok(false);
+                }
+            }
+            Some(std::path::Component::Normal(name)) => {
+                let lowered = name.to_string_lossy().to_lowercase();
+                if matches!(
+                    lowered.as_str(),
+                    ".codeflow" | ".claude" | ".git" | ".github" | ".codex" | ".grok"
+                ) {
+                    return Ok(true);
+                }
+                tail.push(name.to_os_string());
+                if !existing.pop() {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
     }
-    let real = std::fs::canonicalize(dir).map_err(|error| error.to_string())?;
+    let real = std::fs::canonicalize(&existing).map_err(|error| error.to_string())?;
     let Some(repo) = super::repo::open(&real)? else {
         return Ok(false);
     };
@@ -2686,7 +2716,11 @@ fn in_enforcement_dir(dir: &Path) -> Result<bool, String> {
         return Ok(false);
     };
     let root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
-    Ok(real.strip_prefix(&root).is_ok_and(|inside| {
+    let mut full = real;
+    for part in tail.into_iter().rev() {
+        full.push(part);
+    }
+    Ok(full.strip_prefix(&root).is_ok_and(|inside| {
         inside.components().next().is_some_and(|first| {
             let name = first.as_os_str().to_string_lossy().to_lowercase();
             matches!(
@@ -4957,8 +4991,10 @@ fn worktree_text(text: &str) -> Option<&'static str> {
 /// The enforcement path a command line names, as text or through a glob
 /// word that reaches one from `cwd` once expanded and resolved
 /// (`.codeflow/pol*`, `alias/pol*` through a symbolic link, `.*`).
+/// Uses parser quote provenance (`quoted_literal = true`) so quoted text,
+/// patterns, and `echo` arguments are never expanded as globs (TSK-1621).
 pub(crate) fn line_names(line: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
-    line_names_where(line, cwd, payload_cwd, &|_| true, false)
+    line_names_where(line, cwd, payload_cwd, &|_| true, true)
 }
 
 /// Each word of `line` as [`line_names`] reads it: as split at blanks and
@@ -5084,10 +5120,18 @@ pub(crate) fn line_path_readings(line: &str) -> Vec<(String, bool)> {
 }
 
 fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
-    let tokens: Vec<(String, bool)> = line_expansion(line)
+    let parsed_words = line_expansion(line)
         .segments
         .iter()
         .flat_map(|segment| shell_words(segment))
+        .collect::<Vec<_>>();
+    // When any expansion on the line stands unquoted (`word.splits`), POSIX
+    // shell performs pathname globbing on the expanded value, so an assigned
+    // value holding glob syntax (`p='alias/pol*'; cp x $p`) must still be
+    // expanded as a pattern (TSK-1621 AC-21).
+    let any_splits = parsed_words.iter().any(|word| word.splits);
+    let tokens: Vec<(String, bool)> = parsed_words
+        .into_iter()
         .map(|word| (word.text, word.pattern))
         .collect();
     line_words(line)
@@ -5097,7 +5141,7 @@ fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
             let value = word
                 .split_once('=')
                 .filter(|(name, _)| assignment_name(name))
-                .map(|(_, value)| (value.to_string(), pattern));
+                .map(|(_, value)| (value.to_string(), pattern || any_splits));
             std::iter::once((word, pattern)).chain(value)
         })
         .collect()
@@ -5118,8 +5162,10 @@ pub(crate) fn glob_paths(
 /// [`line_names`] that resolves a plain word only when `worth` says its
 /// path may be an enforcement path, so a caller with a cheap test of its
 /// own skips the file system reads for the rest (TSK-302 review F4). The
-/// text check is unchanged. With `quoted_literal`, expansion follows the
-/// parser's quote provenance; git-guard's own reading keeps it off.
+/// text check is unchanged. When `quoted_literal` is `true` (as in
+/// [`line_names`]), expansion follows the parser's quote provenance so
+/// quoted text, patterns, and `echo` arguments are not expanded as globs;
+/// `false` scans words quote-blind.
 pub(crate) fn line_names_where(
     line: &str,
     cwd: &Path,
@@ -5659,6 +5705,65 @@ fn literal_sed_scripts(line: &str, args: &[String]) -> Vec<bool> {
         .collect()
 }
 
+/// Whether a literal `sed` file operand resolves outside every repository and
+/// outside every enforcement path (TSK-1621 AC-19). Fails closed (`false`)
+/// for unresolved words, globs, parent traversal in absent tails, or paths
+/// whose repository status cannot be established.
+fn sed_operand_outside_repo_and_enforcement(file: &str, cwd: &Path, payload_cwd: &Path) -> bool {
+    if file.is_empty()
+        || unresolved_word(file)
+        || unresolved_tail(file).is_some()
+        || has_glob(file)
+        || token_integrity_path(file, cwd, payload_cwd).is_some()
+    {
+        return false;
+    }
+    let mut probe = integrity_shell_path(file, cwd);
+    while !probe.exists() {
+        match probe.components().next_back() {
+            Some(std::path::Component::Normal(_) | std::path::Component::CurDir) => {
+                if !probe.pop() {
+                    return false;
+                }
+            }
+            // Fail closed on `..` (ParentDir), root, prefix, or empty paths.
+            _ => return false,
+        }
+    }
+    let Ok(real) = std::fs::canonicalize(&probe) else {
+        return false;
+    };
+    let dir = if real.is_file() {
+        real.parent().unwrap_or(&real)
+    } else {
+        &real
+    };
+    matches!(super::repo::open(dir), Ok(None))
+}
+
+/// Whether `script` is parsed cleanly by `sed_script::read_script` as passive
+/// data that writes no secondary file and executes no shell command
+/// (TSK-1621 AC-19).
+fn passive_sed_script(script: &str) -> bool {
+    let reading = crate::security::sed_script::read_script(script);
+    reading.unmodelled.is_none()
+        && reading.writes.is_empty()
+        && reading.shorter.is_empty()
+        && reading.commands.is_empty()
+        && !reading.complex
+}
+
+/// Whether `arg` is a script text argument in `spec`.
+fn is_sed_script_arg_in(args: &[String], arg: &str, spec: &OptionSpec) -> bool {
+    sed_script_pieces(args, spec).into_iter().any(|piece| {
+        matches!(
+            piece,
+            SedPiece::Text(text)
+                if std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len()
+        )
+    })
+}
+
 /// The text floor for `sed`: any argument that names an enforcement path
 /// refuses, script and option values included, so a `w`, `W` or GNU `e`
 /// command and a comment alike count. The one clearance is a plain read:
@@ -5674,11 +5779,39 @@ fn sed_text_violation(
 ) -> Option<Violation> {
     let reads = sed_read_flags(args);
     let scripts = literal_sed_scripts(line, args);
+    let words = sed_args_words(line, args);
+    let fills: Option<Vec<bool>> = words
+        .as_ref()
+        .map(|words| words.iter().map(ShellWord::fills).collect());
+    let outside_for = |spec: &OptionSpec| -> bool {
+        let operands = sed_operands_in(args, spec);
+        !operands.is_empty()
+            && operands
+                .iter()
+                .all(|file| sed_operand_outside_repo_and_enforcement(file, cwd, payload_cwd))
+    };
+    let gnu_outside = outside_for(&SED_OPTIONS);
+    let bsd_outside = outside_for(&BSD_SED_OPTIONS);
+    let passive_outside_script = |at: usize, arg: &String| -> bool {
+        let is_literal = match &words {
+            Some(words) => words.get(at).is_some_and(|w| !w.pattern && !w.fills()),
+            None => !unresolved_word(arg),
+        };
+        if !is_literal
+            || !passive_sed_script(arg)
+            || token_integrity_path_literal(arg, cwd, payload_cwd).is_some()
+        {
+            return false;
+        }
+        let in_gnu = is_sed_script_arg_in(args, arg, &SED_OPTIONS);
+        let in_bsd = is_sed_script_arg_in(args, arg, &BSD_SED_OPTIONS);
+        (in_gnu || in_bsd) && (!in_gnu || gnu_outside) && (!in_bsd || bsd_outside)
+    };
     let unread = || {
         args.iter()
-            .zip(&reads)
-            .filter(|(_, r)| !**r)
-            .map(|(a, _)| a)
+            .enumerate()
+            .filter(|(at, arg)| !(reads[*at] || passive_outside_script(*at, arg)))
+            .map(|(_, arg)| arg)
     };
     if let Some((arg, p)) = unread().find_map(|arg| enforcement_text(arg).map(|p| (arg, p))) {
         return Some(hook_integrity_violation(
@@ -5691,10 +5824,6 @@ fn sed_text_violation(
     // argument the shell leaves alone (such as a single-quoted regex address
     // containing `$` under `sed -i '/^import ...$/d' file`) is not filled in
     // by the shell (TSK-1703).
-    let words = sed_args_words(line, args);
-    let fills: Option<Vec<bool>> = words
-        .as_ref()
-        .map(|words| words.iter().map(ShellWord::fills).collect());
     let has_filled = args.iter().enumerate().any(|(at, arg)| {
         !reads[at]
             && !scripts[at]
@@ -27478,5 +27607,486 @@ mod sed_grammar_tests {
             ],
             &root,
         );
+    }
+
+    #[test]
+    fn tsk_1621_ac1_to_ac4_hook_integrity_free_text_and_controls() {
+        let (_dir, root) = project();
+        let _repo = git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join(".dev")).unwrap();
+        std::fs::write(root.join("install-kit.sh"), "REMOTE_URL=old\n").unwrap();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".claude/settings.json"), "{}\n").unwrap();
+        // >4096 entries in root to exercise the glob entry limit.
+        let many = root.join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        for i in 0..4100 {
+            std::fs::write(many.join(format!("f{i}")), "").unwrap();
+        }
+
+        // AC-1: cp + sed -i (GNU and BSD) on a rehearsal copy under .dev/.
+        assert_allowed(
+            &[
+                "cp install-kit.sh .dev/install-kit.sh && sed -i 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+                "cp install-kit.sh .dev/install-kit.sh && sed -i '' 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+            ],
+            &root,
+        );
+
+        // AC-2: chmod 0640 on a script + bash -n + hash + running it + echo of quoted text with parens.
+        assert_allowed(
+            &[
+                "script=.dev/rehearsal.sh; chmod 0640 \"$script\" && bash -n \"$script\" && shasum \"$script\" && bash \"$script\" && echo \"== rehearsal of the refusal (agent session)\"",
+            ],
+            &root,
+        );
+
+        // AC-3: pipeline redirect into new file under absent and present .dev folder.
+        assert_allowed(
+            &[
+                "orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/verdict.txt",
+                "name=verdict; orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/$name.txt",
+            ],
+            &root,
+        );
+        std::fs::create_dir_all(root.join(".dev/handoff/owner-kit/review")).unwrap();
+        assert_allowed(
+            &["orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/verdict.txt"],
+            &root,
+        );
+        // Control for AC-3: shell-filled leaf under absent enforcement subdir stays refused.
+        assert_refused(&["echo hi > .codeflow/newdir/$unknown.txt"], &root);
+
+        // AC-4: real writes to enforcement paths stay refused across every spelling.
+        let repo_name = root.file_name().unwrap().to_str().unwrap();
+        let rel_policy = format!("../{repo_name}/.codeflow/policy.json");
+        assert_refused(
+            &[
+                "cp install-kit.sh .codeflow/policy.json",
+                "cp install-kit.sh .git/hooks/pre-commit",
+                "cp install-kit.sh .claude/settings.json",
+                "chmod 0644 .codeflow/policy.json",
+                "chmod 0644 .git/hooks/pre-commit",
+                "chmod 0644 .claude/settings.json",
+                "sed -i 's/a/b/' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .git/hooks/pre-commit",
+                "sed -i 's/a/b/' .claude/settings.json",
+                "echo x > .codeflow/policy.json",
+                "echo x > .git/hooks/pre-commit",
+                "echo x > .claude/settings.json",
+                "cp install-kit.sh \".codeflow\"/policy.json",
+                &format!("cp install-kit.sh {rel_policy}"),
+                "echo x > ./.git/hooks/x",
+                "cp install-kit.sh .codeflow/pol*",
+                "p=.codeflow/policy.json; cp install-kit.sh \"$p\"",
+                // R1 L4 controls: quoted glob inside nested shell strings must stay refused.
+                "bash -c 'cp install-kit.sh .codeflow/pol*'",
+                "eval \"cp install-kit.sh .codeflow/pol*\"",
+                "echo a | xargs sh -c 'cp install-kit.sh .codeflow/pol*'",
+            ],
+            &root,
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".codeflow"), root.join("cf-link")).unwrap();
+            assert_refused(&["cp install-kit.sh cf-link/policy.json"], &root);
+            // Control for AC-3: parent traversal `..` in an absent tail under a symlinked
+            // enforcement directory must fail closed.
+            assert_refused(&["echo hi > cf-link/absent/../$unknown.txt"], &root);
+            assert!(
+                in_enforcement_dir(&root.join("cf-link/absent/..")).is_err(),
+                "absent tail ending in `..` must fail closed"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tsk_1621_ac8_ac9_ac16_ac17_policy_authority_heredocs_and_controls() {
+        let (_dir, root) = project();
+        let scratch = tempfile::tempdir().unwrap();
+        let scratch_dir = scratch.path();
+        let draft = scratch_dir.join("draft.md");
+        std::fs::write(&draft, "notes\n").unwrap();
+        let sec = crate::hooks::policy::SecuritySection::default();
+
+        // AC-8: heredoc or quoted source writing a file containing `git -C <path>`, no git runs.
+        for cmd in [
+            format!(
+                "cat <<'PYEOF' > {}/check.py\nprint('git -C /nonexistent/repo push')\nPYEOF",
+                scratch_dir.display()
+            ),
+            format!(
+                "python3 -c \"open('{}/check.py', 'w').write('git -C /nonexistent/repo push')\"",
+                scratch_dir.display()
+            ),
+        ] {
+            let v = crate::hooks::exec_guard::evaluate_in(
+                &cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                !v.iter().any(|f| f.rule == "git.policy_authority"),
+                "AC-8 should allow: {cmd}\n{v:?}"
+            );
+        }
+
+        // AC-9: real `git -C <path>` on the same line as such a heredoc stays refused.
+        let ac9 = format!(
+            "cat <<'PYEOF' > {}/check.py\nprint('ok')\nPYEOF\ngit -C /nonexistent/repo push",
+            scratch_dir.display()
+        );
+        let v_ac9 = crate::hooks::exec_guard::evaluate_in(
+            &ac9,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_ac9.iter().any(|f| f.rule == "git.policy_authority"),
+            "AC-9 control must refuse: {v_ac9:?}"
+        );
+
+        // AC-16(a) & (b): interpreter stdin heredoc whose body only prints/writes `git -C path ...`
+        // (bare-word nonexistent target) with no process call is allowed.
+        let ac16_passive = format!(
+            "python3 -I - {} <<'PYEOF'\nprint('git -C path push')\nPYEOF",
+            draft.display()
+        );
+        let v_ac16_passive = crate::hooks::exec_guard::evaluate_in(
+            &ac16_passive,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            !v_ac16_passive
+                .iter()
+                .any(|f| f.rule == "git.policy_authority"),
+            "AC-16(a/b) should allow passive stdin heredoc: {v_ac16_passive:?}"
+        );
+
+        // AC-16(c): controls where body executes or dynamically evaluates `git -C path`
+        // (including whitespace before `(`, aliased `os.system`, Ruby `%x`, Perl `qx`,
+        // and unquoted heredoc with `$VAR`) stay refused.
+        for ac16_exec in [
+            format!(
+                "python3 -I - {} <<'PYEOF'\nimport subprocess\nsubprocess.run(['git', '-C', 'path', 'push'])\nPYEOF",
+                draft.display()
+            ),
+            format!(
+                "python3 -I - {} <<'PYEOF'\nimport os\nf = os.system\nf('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            format!(
+                "python3 -I - {} <<'PYEOF'\neval ('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            "ruby -e \"%x{git -C path push}\"".to_string(),
+            "perl -e 'qx[git -C path push]'".to_string(),
+            format!(
+                "CMD='import os; os.system(\"git -C path push\")'; python3 -I - {} <<PYEOF\n$CMD\nprint('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            // R1 M1 controls: obfuscated process execution across Perl, Ruby, Python, Node
+            // must fail closed under the allowlist (never rely on a denylist).
+            "perl -e 'readpipe(\"git -C path push\")'".to_string(),
+            "perl -e 'open(F, \"git -C path push |\")'".to_string(),
+            "ruby -e 'IO.read(\"|git -C path push\")'".to_string(),
+            "ruby -e 'Kernel.open(\"|git -C path push\")'".to_string(),
+            "python3 -c \"import os; vars(os)['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os; os.__dict__['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os, operator; operator.attrgetter('sys'+'tem')(os)('git -C path push')\"".to_string(),
+            "node -e \"require('child_'+'process').execSync('git -C path push')\"".to_string(),
+            // R1 M2 control: two-heredoc line with first quoted (`<<'A'`) and second unquoted
+            // (`<<B`) feeding the interpreter must fail closed.
+            format!(
+                "X='import os; os.system(\"git -C path push\")'; cat <<'A' >/dev/null; python3 -I - {} <<B\nhello\nA\n$X\nprint('git -C path push')\nB",
+                draft.display()
+            ),
+        ] {
+            let v_ac16_exec = crate::hooks::exec_guard::evaluate_in(
+                &ac16_exec,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                v_ac16_exec.iter().any(|f| f.rule == "git.policy_authority"),
+                "AC-16(c) process-call control must refuse `{ac16_exec}`: {v_ac16_exec:?}"
+            );
+        }
+
+        // AC-16(d): same-line real `git -C` outside the heredoc stays refused.
+        let ac16_same_line = format!(
+            "python3 -I - {} <<'PYEOF'\nprint('git -C path status')\nPYEOF\ngit -C /nonexistent/repo push",
+            draft.display()
+        );
+        let v_ac16_same_line = crate::hooks::exec_guard::evaluate_in(
+            &ac16_same_line,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_ac16_same_line
+                .iter()
+                .any(|f| f.rule == "git.policy_authority"),
+            "AC-16(d) same-line git -C must refuse: {v_ac16_same_line:?}"
+        );
+
+        // AC-17: creating a worktree and running `git -C <new worktree> log` stays refused.
+        let _repo = git2::Repository::init(&root).unwrap();
+        let ac17 = "git worktree add ../wt-new -b feat/wt-new && git -C ../wt-new log -n 1";
+        let v_ac17 = judged(ac17, &root);
+        assert!(
+            v_ac17
+                .iter()
+                .any(|f| f.rule == "git.policy_authority" || f.rule == "git.hook_integrity"),
+            "AC-17 worktree add + git log must stay refused: {v_ac17:?}"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tsk_1621_ac10_ac11_ac12_ac14_ac15_ac19_ac20_ac21_ac22() {
+        let (_dir, root) = project();
+        let scratch = tempfile::tempdir().unwrap();
+        let s = scratch.path();
+        let file_sh = s.join("file.sh");
+        let draft = s.join("draft.md");
+        let run_all = s.join("run-all.sh");
+        let review = s.join("review.md");
+        std::fs::write(&file_sh, "name() {\n  gh pr list\n}\n").unwrap();
+        std::fs::write(&draft, "- bullet\n`foo`\n").unwrap();
+        std::fs::write(&run_all, "echo old\n").unwrap();
+        std::fs::write(&review, "foo\n").unwrap();
+        let sec = crate::hooks::policy::SecuritySection::default();
+
+        // AC-10: read-only grep with `() {` and `gh ` pattern args (both `-e` and first operand)
+        // allowed; real fn+call refused.
+        for grep_cmd in [
+            format!("grep -n -F -e 'name() {{' -e 'gh pr' {}", file_sh.display()),
+            format!(
+                "grep -n -F -e 'name() {{' -e 'gh pr merge' {}",
+                file_sh.display()
+            ),
+            format!("grep -n -F 'name() {{' {}", file_sh.display()),
+            format!("grep -n -F 'gh pr' {}", file_sh.display()),
+        ] {
+            assert!(
+                judged(&grep_cmd, &root).is_empty(),
+                "AC-10 git_guard: {grep_cmd}"
+            );
+            let e = crate::hooks::exec_guard::evaluate_in(
+                &grep_cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(e.is_empty(), "AC-10 exec_guard: {grep_cmd}: {e:?}");
+        }
+        let fn_control = "helper() { gh release create v1.0.0; }; helper";
+        let v_fn = crate::hooks::exec_guard::evaluate_in(
+            fn_control,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_fn.iter().any(|f| f.rule == "security.outward_actions"),
+            "AC-10 function control must keep base refusal: {v_fn:?}"
+        );
+
+        // AC-11: heredoc with quoted `**Urgent**` grep pattern + cp/rm outside worktree.
+        let ac11 = format!(
+            "cat <<'EOF' > {}/out.txt\ngrep '**Urgent**' notes.md\nEOF\ncp {}/out.txt {}/out2.txt && rm -f {}/out2.txt",
+            s.display(),
+            s.display(),
+            s.display(),
+            s.display()
+        );
+        assert_allowed(&[&ac11], &root);
+        let ac11_ctrl = format!(
+            "cat <<'EOF' > {}/out.txt\ngrep '**Urgent**' notes.md\nEOF\ncp {}/out.txt .codeflow/policy.json",
+            s.display(),
+            s.display()
+        );
+        assert_refused(&[&ac11_ctrl], &root);
+        // AC-11 TMPDIR control: TMPDIR resolving inside a protected path stays refused.
+        let ac11_tmpdir_ctrl = format!(
+            "TMPDIR={}/.codeflow; rm -f \"$TMPDIR/policy.json\"",
+            root.display()
+        );
+        assert_refused(&[&ac11_tmpdir_ctrl], &root);
+
+        // AC-12: cp inside session scratchpad outside repo and enforcement paths.
+        let ac12 = format!("cp {} {}/draft-copy.md", draft.display(), s.display());
+        assert_allowed(&[&ac12], &root);
+        assert_refused(
+            &[&format!("cp {} .codeflow/policy.json", draft.display())],
+            &root,
+        );
+
+        // AC-14: plain sed reading a scratchpad draft via shell variable with regex `^-`.
+        let ac14 = format!("draft={}; sed 's/^-//' \"$draft\"", draft.display());
+        assert_allowed(&[&ac14], &root);
+        let ac14_ctrl = format!(
+            "draft={}; sed 's/^-//' \"$draft\" && cp {} .codeflow/policy.json",
+            draft.display(),
+            draft.display()
+        );
+        assert_refused(&[&ac14_ctrl], &root);
+
+        // AC-15: plain sed of scratchpad draft with backticks inside single quotes.
+        let ac15 = format!("sed 's/`foo`/bar/' {}", draft.display());
+        assert_allowed(&[&ac15], &root);
+        let ac15_ctrl = format!(
+            "sed 's/`foo`/bar/' {} && echo x > .codeflow/policy.json",
+            draft.display()
+        );
+        assert_refused(&[&ac15_ctrl], &root);
+
+        // AC-19: sed reading/editing file outside repo with passive enforcement text allowed
+        // (GNU and BSD `-i ''`); real `w` command / `w` flag / `e` command / unmodelled script /
+        // absent `..` traversal / enforcement file operand stay refused.
+        let ac19_inplace_gnu = format!(
+            "sed -i 's/old/.codeflow\\/policy.json/' {}",
+            run_all.display()
+        );
+        let ac19_inplace_bsd = format!(
+            "sed -i '' 's/old/.codeflow\\/policy.json/' {}",
+            run_all.display()
+        );
+        let ac19_print = format!(
+            "sed 's/foo/w .codeflow\\/policy.json/' {}",
+            review.display()
+        );
+        assert_allowed(&[&ac19_inplace_gnu, &ac19_inplace_bsd, &ac19_print], &root);
+        let repo_name = root.file_name().unwrap().to_str().unwrap();
+        assert_refused(
+            &[
+                &format!("sed -n 'w .codeflow/policy.json' {}", review.display()),
+                &format!("sed -e 's/foo/bar/w .git/config' {}", review.display()),
+                &format!(
+                    "sed -e 's/foo/bar/w ../{repo_name}/.codeflow/policy.json' {}",
+                    review.display()
+                ),
+                &format!("sed -i '' '.codeflow/policy.json' {}", run_all.display()),
+                &format!(
+                    "sed 'e cp {} .codeflow/policy.json' {}",
+                    review.display(),
+                    review.display()
+                ),
+                &format!(
+                    "sed 's/foo/cp {} .codeflow\\/policy.json/e' {}",
+                    review.display(),
+                    review.display()
+                ),
+                &format!("sed '1{{w .codeflow/policy.json' {}", review.display()),
+                &format!(
+                    "sed -i 's/old/.codeflow\\/policy.json/' {}/absent/..",
+                    s.display()
+                ),
+            ],
+            &root,
+        );
+
+        // AC-20: log append outside enforcement path with quoted git config text + date allowed
+        // by both git-guard and exec-guard; redirect/append/tee onto enforcement path stays refused.
+        let ac20_a = format!(
+            "echo \"$(date -u) checked ~/.gitconfig\" >> {}/audit.log",
+            s.display()
+        );
+        let ac20_b = format!(
+            "echo \"$(date -u) checked .git/config\" >> {}/audit.log",
+            s.display()
+        );
+        assert_allowed(&[&ac20_a, &ac20_b], &root);
+        for cmd in [&ac20_a, &ac20_b] {
+            let e = crate::hooks::exec_guard::evaluate_in(
+                cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(e.is_empty(), "AC-20 exec_guard should allow: {cmd}: {e:?}");
+        }
+        assert_refused(
+            &[
+                "echo \"$(date -u)\" >> .git/config",
+                "echo \"$(date -u)\" | tee .git/config",
+                "echo \"$(date -u)\" > \"$unknown_target\"",
+            ],
+            &root,
+        );
+
+        // AC-21: writers with shell-filled operands + double-quoted echo with parens allowed;
+        // unquoted variable holding star or parens used as writer operand stays refused
+        // (including through a symlink alias where enforcement_text does not match).
+        let ac21 = format!(
+            "src={}; dst={}/copied.md; echo \"== card D (r4) ==\" && cp \"$src\" \"$dst\" && chmod 0640 \"$dst\"",
+            draft.display(),
+            s.display()
+        );
+        assert_allowed(&[&ac21], &root);
+        assert_refused(
+            &[
+                &format!("p='.codeflow/pol*'; cp {} $p", draft.display()),
+                &format!("p='*(.codeflow)'; cp {} $p", draft.display()),
+            ],
+            &root,
+        );
+        #[cfg(unix)]
+        {
+            let alias = root.join("cf-alias");
+            std::os::unix::fs::symlink(root.join(".codeflow"), &alias).unwrap();
+            assert_refused(
+                &[
+                    &format!("p='cf-alias/pol*'; cp {} $p", draft.display()),
+                    &format!("p='cf-alias/+(policy.json)'; cp {} $p", draft.display()),
+                ],
+                &root,
+            );
+        }
+
+        // AC-22: `git branch -a --list '*core-records*' -v` allowed;
+        // `git branch -D '*core-records*'` and shell-variable option refused.
+        let v_ac22 = judged("git branch -a --list '*core-records*' -v", &root);
+        assert!(
+            !v_ac22.iter().any(|f| f.rule == "git.discard_uncommitted"),
+            "AC-22 branch --list should be allowed: {v_ac22:?}"
+        );
+        for ctrl in [
+            "git branch -D '*core-records*'",
+            "git branch \"$flag\" --list '*core-records*'",
+        ] {
+            let v = judged(ctrl, &root);
+            assert!(
+                v.iter().any(|f| f.rule == "git.discard_uncommitted"),
+                "AC-22 control must refuse: {ctrl}: {v:?}"
+            );
+        }
     }
 }

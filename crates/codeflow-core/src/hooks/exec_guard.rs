@@ -77,6 +77,13 @@ pub fn evaluate(command: &str, levels: &SecuritySection) -> Vec<Violation> {
 /// repository; doctor's Grok guard canary judges with it (TSK-215).
 #[must_use]
 pub fn evaluate_floor(command: &str) -> Vec<Violation> {
+    evaluate_floor_at(command, None)
+}
+
+/// [`evaluate_floor`] with an explicit working directory for resolving
+/// relative removal operands (TSK-1621 AC-18).
+#[must_use]
+pub fn evaluate_floor_at(command: &str, cwd: Option<&std::path::Path>) -> Vec<Violation> {
     let policy = SecurityPolicy::defaults();
     let ctx = CheckContext {
         command,
@@ -85,7 +92,7 @@ pub fn evaluate_floor(command: &str) -> Vec<Violation> {
         policy: &policy,
     };
     DangerousModule
-        .check(&ctx)
+        .check_at(&ctx, cwd)
         .map(|verdict| dangerous_violation(&verdict))
         .into_iter()
         .collect()
@@ -215,7 +222,7 @@ pub fn evaluate_ruled(
     let mut violations = if prose {
         Vec::new()
     } else {
-        evaluate_floor(command)
+        evaluate_floor_at(command, Some(cwd))
     };
     // A Git line naming a share, verbatim or device path refuses before any
     // check below can discover a repository or read its configuration
