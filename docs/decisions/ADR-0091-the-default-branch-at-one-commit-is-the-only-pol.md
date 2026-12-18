@@ -274,3 +274,16 @@ repository (read through the GitHub API on 2026-11-07); retiring them would remo
 doctor --check remote-perimeter` names it for requiring a name no workflow
 on the default branch produces. `docs/policy-reference.md` "Enablement
 order" states the current steps. The accepted text above is unchanged.
+
+## Note, 2026-12-10: a missing integration line at the remote HEAD falls back to main
+
+TSK-1678 adds one case to the "Nothing is guessed" table. When the remote
+`HEAD` names an `integration/` tracking branch that is missing here, such
+as an epic line deleted after it landed, the guards, orient and doctor read
+the policy at `refs/remotes/<remote>/main` when that ref names a commit
+directly, instead of refusing every command. The source is labelled as a
+fallback and names the missing line and the clearing step. The read is
+never remote-tracked, so `security.text_guard: relaxed` and the transport
+admission stay off. A missing branch of any other name, a missing or
+symbolic `main`, and every other row keep their refusal. The accepted text
+above is unchanged.

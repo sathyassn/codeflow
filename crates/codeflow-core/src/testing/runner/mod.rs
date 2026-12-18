@@ -1678,14 +1678,14 @@ mod tests {
     }
 
     /// The work outlasts the base timeout and ends well inside the ceiling.
-    /// Windows `PowerShell` can take about 3 s to start on a loaded hosted
-    /// runner, so there the base is 3 s (ceiling 12 s) and the work 3.6 s.
+    /// Loaded Windows runners exhausted a 12 s ceiling. Give `PowerShell`
+    /// 23 s of startup and scheduling margin around 9 s of active work.
     #[test]
     fn a_heavy_target_keeps_progressing_past_the_base_timeout() {
         let (command, base) = if cfg!(windows) {
             (
-                "1..12 | ForEach-Object { Write-Output 'PASS work'; Start-Sleep -Milliseconds 300 }",
-                3,
+                "1..30 | ForEach-Object { Write-Output 'PASS work'; Start-Sleep -Milliseconds 300 }",
+                8,
             )
         } else {
             (
@@ -1705,6 +1705,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let result = run_target(&target, "full", dir.path()).unwrap();
         assert_eq!(result.exit_code, 0, "active work was killed: {result:?}");
+        assert!(result.duration_ms > base * 1000, "{result:?}");
+        assert_eq!(
+            result.stdout.matches("PASS work").count(),
+            if cfg!(windows) { 30 } else { 6 },
+            "{result:?}"
+        );
     }
 
     #[test]

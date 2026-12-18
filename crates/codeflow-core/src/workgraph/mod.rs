@@ -13,6 +13,7 @@ pub mod amendment;
 pub mod claim_base;
 pub mod classify;
 pub mod deps;
+mod edge_narrowing;
 mod format_id;
 pub mod history;
 mod history_graph;
@@ -31,6 +32,7 @@ pub mod release_line;
 pub mod status_steps;
 pub mod status_verb;
 pub mod store;
+pub mod work_release;
 pub mod work_start;
 
 pub mod main_sync;

@@ -788,6 +788,9 @@ pub(crate) fn unresolved_form(
         if segment == NESTING_UNREAD {
             return Some("it nests commands deeper than the guard reads".to_string());
         }
+        if let Some(refused) = crate::security::option_commands::refusal_marker(segment) {
+            return refused.refusal();
+        }
         let mut words = command_argv(segment);
         strip_reserved_words(&mut words);
         segment_form(&words, names_target, &assigned)
@@ -1420,6 +1423,12 @@ pub(crate) fn judge_writer<G: WriterGuard>(
 /// Whether the table lists `name`, so the shared judge reads its options.
 pub(crate) fn has_writer_entry(name: &str) -> bool {
     known_options(writer_name(name)).is_some()
+}
+
+/// Whether the guards list `name` as a program that writes the files it
+/// names ([`WRITERS`]) or read its options with the writer table.
+pub(crate) fn is_listed_writer(name: &str) -> bool {
+    WRITERS.contains(&writer_name(name)) || has_writer_entry(name)
 }
 
 /// Every writer the table lists, each with a call that writes `file` (or,

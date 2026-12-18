@@ -125,6 +125,17 @@
       "should_not_trigger": [
         "Write production code rather than a verdict"
       ]
+    },
+    {
+      "id": "cf-review",
+      "scent": ["checklists", "maintainer", "intentional"],
+      "should_trigger": [
+        "Run the unified pre-PR code review with domain checklists and maintainer perspective",
+        "Apply the red-team intentional development review standard and surface checklists before opening the PR"
+      ],
+      "should_not_trigger": [
+        "Edit production code on this branch or pull request"
+      ]
     }
   ]
 }

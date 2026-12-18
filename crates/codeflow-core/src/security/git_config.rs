@@ -198,13 +198,14 @@ pub(crate) fn read(
         "--includes",
     ]);
     let bytes = bounded_output(&mut command, deadline)?;
-    parse(&bytes, &directory, environment)
+    parse(&bytes, &directory, environment, deadline)
 }
 
 fn parse(
     bytes: &[u8],
     directory: &Path,
     environment: &Environment,
+    deadline: Instant,
 ) -> Result<EffectiveConfig, String> {
     if !bytes.is_empty() && !bytes.ends_with(&[0]) {
         return Err("cannot verify Git configuration: incomplete output".into());
@@ -216,6 +217,7 @@ fn parse(
     let mut entries = Vec::new();
     let mut includes = Vec::new();
     let mut sources = Vec::new();
+    let mut prefix = None;
     while let Some(scope) = fields.next() {
         if scope.is_empty() && bytes.is_empty() {
             break;
@@ -243,7 +245,7 @@ fn parse(
             let value = value.ok_or("cannot verify Git configuration: include has no path")?;
             let value = std::str::from_utf8(value)
                 .map_err(|_| "cannot verify Git configuration: include path is not UTF-8")?;
-            let path = include_path(value, origin, directory, environment)?;
+            let path = include_path(value, origin, directory, environment, &mut prefix, deadline)?;
             // Git silently skips missing includes. Keep absence explicit, even
             // for an inactive condition: a later branch may activate it.
             let missing = match std::fs::metadata(&path) {
@@ -335,7 +337,41 @@ pub(crate) fn read_file(path: &Path, environment: &Environment) -> Result<Effect
             "--includes",
         ]);
     let bytes = bounded_output(&mut command, deadline)?;
-    parse(&bytes, directory, environment)
+    parse(&bytes, directory, environment, deadline)
+}
+
+/// Git's runtime prefix (`%(prefix)/`), resolved by Git itself without reading
+/// any configuration file. Uses [`crate::git::judging_command`] (which wraps
+/// [`crate::git::command`] with the same inherited `PATH`/`GIT_EXEC_PATH` while
+/// stripping `GIT_CONFIG_*` and repo-location overrides) because
+/// [`validate_environment`] rejects `PATH`/`GIT_EXEC_PATH`.
+fn runtime_prefix(deadline: Instant) -> Result<PathBuf, String> {
+    let mut command = crate::git::judging_command();
+    command.env_remove("GIT_CONFIG").stdin(Stdio::null()).args([
+        "--no-pager",
+        "config",
+        "--file",
+        "-",
+        "--null",
+        "--type=path",
+        "--default=%(prefix)/",
+        "--get",
+        "codeflow.prefix",
+    ]);
+    let bytes = bounded_output(&mut command, deadline)?;
+    let bytes = bytes
+        .strip_suffix(&[0])
+        .ok_or("cannot verify Git configuration: incomplete prefix output")?;
+    let prefix = std::str::from_utf8(bytes)
+        .map_err(|_| "cannot verify Git configuration: Git runtime prefix is not UTF-8")?;
+    if prefix.is_empty() || prefix.contains('\0') {
+        return Err("cannot verify Git configuration: empty Git runtime prefix".into());
+    }
+    let path = PathBuf::from(prefix);
+    if !path.is_absolute() {
+        return Err("cannot verify Git configuration: Git runtime prefix is not absolute".into());
+    }
+    Ok(path)
 }
 
 fn include_path(
@@ -343,15 +379,32 @@ fn include_path(
     origin: &str,
     cwd: &Path,
     environment: &Environment,
+    prefix: &mut Option<PathBuf>,
+    deadline: Instant,
 ) -> Result<PathBuf, String> {
     if let Some(rest) = value.strip_prefix("~/") {
-        let home = match environment.get("HOME") {
+        let mut home = match environment.get("HOME") {
             Some(home) if home == UNSET => None,
             Some(home) => Some(std::ffi::OsString::from(home)),
             None => std::env::var_os("HOME"),
         }
         .ok_or("cannot verify Git configuration: include needs HOME")?;
-        return Ok(PathBuf::from(home).join(rest));
+        // Git's `interpolate_path` concatenates `HOME`, `'/'`, and `rest`
+        // literally; `Path::join` would discard `HOME` when `rest` is absolute
+        // (e.g. `~//abs/path` stays under `HOME` in Git).
+        home.push("/");
+        home.push(rest);
+        return Ok(PathBuf::from(home));
+    }
+    if let Some(rest) = value.strip_prefix("%(prefix)/") {
+        let base = match prefix.as_ref() {
+            Some(base) => base,
+            None => prefix.insert(runtime_prefix(deadline)?),
+        };
+        // Git's `interpolate_path` passes `rest` to `system_path(rest)`, which
+        // returns `rest` directly when `is_absolute_path(rest)` is true
+        // (`%(prefix)//abs/path` loads `/abs/path`, matching `Path::join`).
+        return Ok(base.join(rest));
     }
     if value.starts_with('~') || value.starts_with("%(") {
         return Err(format!(
@@ -547,6 +600,33 @@ mod tests {
             ("GIT_WORK_TREE".into(), dir.path().to_str().unwrap().into()),
         ]);
         (dir, environment)
+    }
+
+    /// The include whose condition is `condition`, `None` for a plain
+    /// `include.path`.
+    fn include_with<'c>(config: &'c EffectiveConfig, condition: Option<&str>) -> &'c Include {
+        config
+            .includes
+            .iter()
+            .find(|inc| inc.condition.as_deref() == condition)
+            .unwrap()
+    }
+
+    /// The repository's absolute Git directory as Git reports it, escaped
+    /// for a quoted `includeIf "gitdir:..."` subsection name.
+    #[cfg(unix)]
+    fn quoted_git_dir(dir: &Path) -> String {
+        let output = crate::git::judging_command()
+            .current_dir(dir)
+            .args(["rev-parse", "--absolute-git-dir"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .trim_end()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
     }
 
     #[test]
@@ -804,6 +884,7 @@ mod tests {
             b"global\0file:/unused\0alias.st\n\xff\0local\0file:.git/config\0alias.st\nstatus\0",
             Path::new("/unused"),
             &Environment::new(),
+            Instant::now() + Duration::from_secs(3),
         )
         .unwrap();
         assert_eq!(config.get("alias.st").unwrap(), Some("status"));
@@ -895,5 +976,242 @@ mod tests {
         assert!(read(dir.path(), &globals, &env)
             .unwrap_err()
             .contains("cannot verify"));
+    }
+
+    #[test]
+    fn prefix_include_resolves_against_git_runtime_prefix() {
+        let (dir, mut env) = fixture();
+        let prefix = runtime_prefix(Instant::now() + Duration::from_secs(3)).unwrap();
+        assert!(prefix.is_absolute(), "{}", prefix.display());
+
+        let global = dir.path().join("global");
+        std::fs::write(
+            &global,
+            "[include]\n path = %(prefix)/tsk1696-nonexistent-include\n\
+             [includeIf \"gitdir:/nowhere/work/\"]\n path = %(prefix)/tsk1696-inactive-include\n\
+             [alias]\n st = status\n",
+        )
+        .unwrap();
+        env.insert("GIT_CONFIG_GLOBAL".into(), global.to_str().unwrap().into());
+
+        let config = read(dir.path(), &[], &env).unwrap();
+        assert_eq!(config.get("alias.st").unwrap(), Some("status"));
+        assert_eq!(config.includes.len(), 2);
+        let unconditional = include_with(&config, None);
+        assert!(unconditional.missing);
+        assert_eq!(
+            unconditional.logical,
+            prefix.join("tsk1696-nonexistent-include")
+        );
+        let conditional = include_with(&config, Some("gitdir:/nowhere/work/"));
+        assert!(conditional.missing);
+        assert_eq!(conditional.logical, prefix.join("tsk1696-inactive-include"));
+
+        // `read_file` uses the same parser and also resolves `%(prefix)/`.
+        let from_file = read_file(&global, &env).unwrap();
+        assert_eq!(from_file.includes.len(), 2);
+        assert!(from_file
+            .includes
+            .iter()
+            .any(|inc| inc.logical == prefix.join("tsk1696-nonexistent-include")));
+
+        // `%(prefix)/` alone resolves to the prefix directory itself, which must
+        // fail closed both when active (rejected by Git) and when inactive
+        // (rejected by our regular-file check).
+        std::fs::write(&global, "[include]\n path = %(prefix)/\n").unwrap();
+        let err = read(dir.path(), &[], &env).unwrap_err();
+        assert!(
+            err.contains("cannot verify"),
+            "expected fail-closed refusal for active directory include, got: {err}"
+        );
+        std::fs::write(
+            &global,
+            "[includeIf \"gitdir:/nowhere/work/\"]\n path = %(prefix)/\n",
+        )
+        .unwrap();
+        let err = read(dir.path(), &[], &env).unwrap_err();
+        assert!(
+            err.contains("not a regular file"),
+            "expected non-regular-file refusal for inactive directory include, got: {err}"
+        );
+
+        #[cfg(unix)]
+        {
+            // Traverse from Git's runtime prefix to existing files in the temp
+            // directory so Git itself expands %(prefix)/ for both unconditional
+            // [include] and active [includeIf] and loads their values.
+            let included = dir.path().join("from-prefix.config");
+            let cond_included = dir.path().join("cond-prefix.config");
+            std::fs::write(&included, "[alias]\n fromprefix = log\n").unwrap();
+            std::fs::write(&cond_included, "[push]\n followTags = true\n").unwrap();
+            let real_prefix = prefix.canonicalize().unwrap_or_else(|_| prefix.clone());
+            let depth = real_prefix
+                .components()
+                .filter(|c| matches!(c, std::path::Component::Normal(_)))
+                .count();
+            let up = "../".repeat(depth);
+            let rel_included = included.strip_prefix("/").unwrap().to_str().unwrap();
+            let rel_cond = cond_included.strip_prefix("/").unwrap().to_str().unwrap();
+            let git_dir = quoted_git_dir(dir.path());
+            std::fs::write(
+                &global,
+                format!(
+                    "[include]\n path = %(prefix)/{up}{rel_included}\n\
+                     [includeIf \"gitdir:{git_dir}\"]\n path = %(prefix)/{up}{rel_cond}\n"
+                ),
+            )
+            .unwrap();
+            let config = read(dir.path(), &[], &env).unwrap();
+            assert_eq!(config.get("alias.fromprefix").unwrap(), Some("log"));
+            assert!(config.boolean("push.followtags").unwrap());
+            assert_eq!(config.includes.len(), 2);
+            let uncond = include_with(&config, None);
+            assert!(!uncond.missing);
+            assert_eq!(uncond.path, included.canonicalize().unwrap());
+            let cond = include_with(&config, Some(&format!("gitdir:{git_dir}")));
+            assert!(!cond.missing);
+            assert_eq!(cond.path, cond_included.canonicalize().unwrap());
+        }
+    }
+
+    #[test]
+    fn unsupported_include_interpolations_still_refuse_and_escaped_literal_is_relative() {
+        let (dir, mut env) = fixture();
+        let global = dir.path().join("global");
+        env.insert("GIT_CONFIG_GLOBAL".into(), global.to_str().unwrap().into());
+
+        for (header, value) in [
+            ("[include]", "%(other)/extra"),
+            ("[include]", "%(prefix)"),
+            ("[include]", "%(prefix)extra"),
+            ("[includeIf \"gitdir:/nowhere/work/\"]", "%(other)/extra"),
+            ("[includeIf \"gitdir:/nowhere/work/\"]", "%(prefix)"),
+            ("[includeIf \"gitdir:/nowhere/work/\"]", "~other/extra"),
+        ] {
+            std::fs::write(&global, format!("{header}\n path = {value}\n")).unwrap();
+            let err = read(dir.path(), &[], &env).unwrap_err();
+            assert!(err.contains("unsupported interpolation"), "{value}: {err}");
+        }
+
+        // Unconditional `[include]` with `~other/extra`: Git itself rejects an
+        // unknown user before output is parsed, so `read` fails closed, and
+        // `parse` refuses `~other/extra` directly if Git does accept a user.
+        std::fs::write(&global, "[include]\n path = ~other/extra\n").unwrap();
+        let err = read(dir.path(), &[], &env).unwrap_err();
+        assert!(err.contains("cannot verify"), "~other/extra: {err}");
+        let err = parse(
+            b"global\0file:/unused\0include.path\n~other/extra\0",
+            dir.path(),
+            &env,
+            Instant::now() + Duration::from_secs(3),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("unsupported interpolation"),
+            "parse ~other/extra: {err}"
+        );
+
+        // Per git-config(1), `./%(prefix)/...` is a literal relative path.
+        std::fs::write(&global, "[include]\n path = ./%(prefix)/extra\n").unwrap();
+        let config = read(dir.path(), &[], &env).unwrap();
+        assert_eq!(config.includes.len(), 1);
+        assert!(config.includes[0].missing);
+        assert_eq!(
+            config.includes[0].logical,
+            dir.path().join("./%(prefix)/extra")
+        );
+
+        // An expired deadline fails closed when resolving the runtime prefix.
+        let err = runtime_prefix(Instant::now()).unwrap_err();
+        assert!(
+            err.contains("cannot verify") && err.contains("exceeded"),
+            "{err}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn double_slash_prefix_and_tilde_includes_match_git_resolution() {
+        let (dir, mut env) = fixture();
+        let global = dir.path().join("global");
+        env.insert("GIT_CONFIG_GLOBAL".into(), global.to_str().unwrap().into());
+
+        let abs_target = dir.path().join("abs-target.config");
+        let cond_abs_target = dir.path().join("cond-abs-target.config");
+        std::fs::write(&abs_target, "[alias]\n absprefix = status\n").unwrap();
+        std::fs::write(&cond_abs_target, "[push]\n followTags = true\n").unwrap();
+        let git_dir = quoted_git_dir(dir.path());
+
+        // Git's `system_path(rest)` returns `rest` directly when it is absolute,
+        // so `%(prefix)//abs/path` loads `/abs/path` in both [include] and
+        // [includeIf] rather than `<prefix>//abs/path`.
+        let inactive_abs = dir.path().join("inactive-abs.config");
+        std::fs::write(
+            &global,
+            format!(
+                "[include]\n path = %(prefix)/{}\n\
+                 [includeIf \"gitdir:{git_dir}\"]\n path = %(prefix)/{}\n\
+                 [includeIf \"gitdir:/nowhere/work/\"]\n path = %(prefix)/{}\n",
+                abs_target.display(),
+                cond_abs_target.display(),
+                inactive_abs.display(),
+            ),
+        )
+        .unwrap();
+        let config = read(dir.path(), &[], &env).unwrap();
+        assert_eq!(config.get("alias.absprefix").unwrap(), Some("status"));
+        assert!(config.boolean("push.followtags").unwrap());
+        assert_eq!(config.includes.len(), 3);
+        let uncond = include_with(&config, None);
+        assert!(!uncond.missing);
+        assert_eq!(uncond.logical, abs_target);
+        assert_eq!(uncond.path, abs_target.canonicalize().unwrap());
+        let active_cond = include_with(&config, Some(&format!("gitdir:{git_dir}")));
+        assert!(!active_cond.missing);
+        assert_eq!(active_cond.logical, cond_abs_target);
+        assert_eq!(active_cond.path, cond_abs_target.canonicalize().unwrap());
+        let inactive_cond = include_with(&config, Some("gitdir:/nowhere/work/"));
+        assert!(inactive_cond.missing);
+        assert_eq!(inactive_cond.logical, inactive_abs);
+
+        // By contrast, Git's `~/` expansion concatenates `HOME`, `'/'`, and
+        // `rest` literally, so `~//abs/path` stays under `HOME` and does NOT
+        // load `/abs/path`.
+        let fake_home = dir.path().join("fake-home");
+        let under_home = fake_home.join(abs_target.strip_prefix("/").unwrap());
+        std::fs::create_dir_all(under_home.parent().unwrap()).unwrap();
+        std::fs::write(&under_home, "[alias]\n fromhome = log\n").unwrap();
+        env.insert("HOME".into(), fake_home.to_str().unwrap().into());
+        std::fs::write(
+            &global,
+            format!(
+                "[include]\n path = ~/{}\n\
+                 [includeIf \"gitdir:/nowhere/work/\"]\n path = ~/{}\n",
+                abs_target.display(),
+                cond_abs_target.display(),
+            ),
+        )
+        .unwrap();
+        let config = read(dir.path(), &[], &env).unwrap();
+        assert_eq!(config.get("alias.fromhome").unwrap(), Some("log"));
+        assert_eq!(config.get("alias.absprefix").unwrap(), None);
+        assert_eq!(config.includes.len(), 2);
+        let uncond_tilde = include_with(&config, None);
+        assert!(!uncond_tilde.missing);
+        assert!(
+            uncond_tilde.logical.starts_with(&fake_home),
+            "expected logical under HOME, got: {}",
+            uncond_tilde.logical.display()
+        );
+        assert_ne!(uncond_tilde.logical, abs_target);
+        assert_eq!(uncond_tilde.path, under_home.canonicalize().unwrap());
+        let cond_tilde = include_with(&config, Some("gitdir:/nowhere/work/"));
+        assert!(cond_tilde.missing);
+        assert!(
+            cond_tilde.logical.starts_with(&fake_home),
+            "expected logical under HOME, got: {}",
+            cond_tilde.logical.display()
+        );
+        assert_ne!(cond_tilde.logical, cond_abs_target);
     }
 }

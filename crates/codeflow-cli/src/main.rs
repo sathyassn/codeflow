@@ -141,6 +141,9 @@ enum Command {
         /// before a download. Upgrade step one; land it before the update.
         #[arg(long, value_name = "VERSION", conflicts_with_all = ["diff", "force"])]
         pin: Option<String>,
+        /// Refresh only the adopted documentation portal.
+        #[arg(long, conflicts_with_all = ["pin", "force", "diff"])]
+        portal_only: bool,
     },
     /// Claude-layer hooks, wired by the settings presets (charter §3.3).
     Hook(cmd::hook::HookArgs),
@@ -217,6 +220,10 @@ fn touches_registry(command: &Command) -> bool {
             | Command::Models(_)
             | Command::Report(_)
             | Command::Follow(_)
+            | Command::Update {
+                portal_only: true,
+                ..
+            }
     )
 }
 
@@ -276,6 +283,26 @@ fn update(
     }
     if report.has_conflicts() || portal_report.is_some_and(|report| report.has_conflicts()) {
         std::process::exit(2);
+    }
+    Ok(())
+}
+
+fn update_portal_only(
+    assets: &embedded::EmbeddedAssets,
+    cwd: &std::path::Path,
+) -> anyhow::Result<()> {
+    let report = scaffold::portal::update_portal_only(assets, cwd, BINARY_VERSION)
+        .map_err(boundary_error)?;
+    match report {
+        Some(report) => {
+            say_report(&report);
+            if report.has_conflicts() {
+                std::process::exit(2);
+            }
+        }
+        None => cmd::say(&scaffold::Shown::fixed(
+            "No documentation portal is adopted.",
+        )),
     }
     Ok(())
 }
@@ -448,6 +475,16 @@ fn run() -> anyhow::Result<()> {
     }
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?;
+    let assets = embedded::EmbeddedAssets;
+    if matches!(
+        cli.command,
+        Command::Update {
+            portal_only: true,
+            ..
+        }
+    ) {
+        return update_portal_only(&assets, &cwd);
+    }
 
     // Update itself is the cure, so it skips the nag. Read-only resolvers
     // skip unrelated project-state reads to remain isolated.
@@ -468,7 +505,6 @@ fn run() -> anyhow::Result<()> {
         cmd::touch_registry_best_effort();
     }
 
-    let assets = embedded::EmbeddedAssets;
     match cli.command {
         Command::Init {
             minimal,
@@ -499,7 +535,9 @@ fn run() -> anyhow::Result<()> {
             cmd::present::provision_state_root_or_warn();
             report_workspace(&cwd, workspace_step)?;
         }
-        Command::Update { diff, force, pin } => match pin {
+        Command::Update {
+            diff, force, pin, ..
+        } => match pin {
             Some(version) => std::process::exit(pin_release(&cwd, &version)),
             None => update(&assets, &cwd, diff, force)?,
         },

@@ -283,6 +283,7 @@ mod tests {
     /// bytes below and above the digits, a component or path that is a
     /// prefix of another, long digit runs, and absolute and relative forms.
     fn awkward_paths() -> Vec<PathBuf> {
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut paths: Vec<PathBuf> = [
             "/r/pm/tasks/TSK-999.md",
             "/r/pm/tasks/TSK-1000.md",

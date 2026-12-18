@@ -350,6 +350,7 @@ fn an_undecodable_range_record_refuses_with_its_revision_and_path() {
 
 // ---- A shared read that fails and is read again ---------------------------
 
+#[cfg(unix)]
 const GITLINK: i32 = 0o160_000;
 
 #[cfg(unix)]

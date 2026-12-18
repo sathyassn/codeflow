@@ -102,7 +102,7 @@ name: scaffold-init
 area: scaffold
 status: shipped
 verified_by: ["cargo test scaffold::init", "cargo test scaffold::detect", "codeflow-core tests/scaffold_test.rs", "codeflow-core tests/workflow_timeouts.rs", "codeflow-cli tests/tier_floor_e2e.rs", "codeflow-cli tests/settings_presets.rs", "codeflow-cli tests/codex_config.rs"]
-epics: [EPC-001, EPC-005, EPC-009, EPC-011, EPC-012, EPC-020, EPC-022, EPC-023, EPC-024]
+epics: [EPC-001, EPC-005, EPC-009, EPC-011, EPC-012, EPC-020, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0019, ADR-0025, ADR-0026, ADR-0054, ADR-0055]
 ```
 
@@ -134,7 +134,7 @@ name: scaffold-update
 area: scaffold
 status: shipped
 verified_by: ["cargo test scaffold::update", "cargo test scaffold::release_pin", "codeflow-core tests/scaffold_test.rs", "codeflow-cli tests/release_pin.rs", "cargo test scaffold::state::tests", "cargo test scaffold::settings_merge", "cargo test scaffold::region", "cargo test scaffold::manifest", "codeflow-cli tests/tier_floor_e2e.rs"]
-epics: [EPC-001, EPC-005, EPC-012, EPC-018, EPC-020, EPC-022, EPC-023, EPC-024]
+epics: [EPC-001, EPC-005, EPC-012, EPC-018, EPC-020, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0011, ADR-0019]
 ```
 
@@ -201,12 +201,16 @@ adrs: [ADR-0057, ADR-0079]
 ```
 
 SPC-007 defines the optional `cf-estimate` method; adoption is opt-in.
-Estimates carry evidence-anchored grades, full-delivery scenarios and
-resource-feasible allocations. Standard and full tiers manage the skill.
-Profiles, forecasts and outcomes stay project-owned. EPC-006 supplies the
-read-only allocation checker; `estimate outcomes` compares git-derived task
-timings with frozen forecasts (ADR-0079). This registry does not
-establish calibrated delivery predictions.
+
+| Part | What it holds |
+|---|---|
+| Estimates | evidence-anchored grades, full-delivery scenarios and resource-feasible allocations |
+| The skill | managed by the standard and full tiers |
+| Profiles, forecasts and outcomes | project-owned |
+| Allocation checker | read-only, supplied by EPC-006 |
+| `estimate outcomes` | compares git-derived task timings with frozen forecasts (ADR-0079) |
+| Limit | this registry does not establish calibrated delivery predictions |
+
 Detail: [commands](cli.md).
 
 ### Enforce
@@ -219,7 +223,7 @@ name: git-policy-gates
 area: engine
 status: shipped
 verified_by: ["codeflow-core tests/path_policy.rs", "codeflow-cli tests/path_policy_cli.rs", "cargo test hooks::git_hook", "cargo test hooks::conflict_markers", "cargo test hooks::git_guard", "cargo test hooks::policy", "cargo test hooks::policy_schema", "cargo test hooks::standards", "codeflow-core tests/managed_leak_scan.rs", "codeflow-core tests/policy_key_placement.rs", "codeflow-cli tests/hooks_cli.rs", "codeflow-cli tests/policy_cli.rs", "codeflow-cli tests/ci_cli.rs", "codeflow-cli tests/ci_pin.rs", "codeflow-cli tests/ci_pin_platforms.rs", "cargo test release_local", "codeflow-cli tests/release_journey.rs", "codeflow-cli tests/release_impact_corpus.rs", "scripts/test_release.py", "cargo test ledger::refusal", "cargo test ceremony::", "codeflow-cli tests/report_cli.rs", "codeflow-cli tests/refusal_journey.rs", "cargo test hooks::git_discard", "cargo test hooks::edit_guard", "cargo test security::outward", "cargo test security::interpreter"]
-epics: [EPC-001, EPC-011, EPC-017, EPC-020, EPC-022, EPC-023, EPC-024]
+epics: [EPC-001, EPC-011, EPC-017, EPC-020, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0002, ADR-0006, ADR-0007, ADR-0017, ADR-0062, ADR-0067]
 ```
 
@@ -323,9 +327,10 @@ The duo develop flow includes a mandatory security and red-team stage
   `security_review` or `dep_audit` is `block`; the shipped default is warn.
 - Secrets found by gitleaks always block, with exemptions read from the trusted
   commit.
-- The `cf-security-reviewer` agent runs a two-vendor adversarial review. Its
-  findings warn locally and force bounded rework, with the human merger as the
-  backstop (ADR-0007).
+- The unified `cf-review` skill (`references/security.md`, with `cf-reviewer` as
+  the same-family fallback) runs a two-vendor adversarial security review inside
+  the single whole-unit review pass. Its findings warn locally and force bounded
+  rework, with the human merger as the backstop (ADR-0007).
 
 Detail: [enforcement planes](architecture/enforcement-planes.md).
 
@@ -339,7 +344,7 @@ name: test-gate
 area: engine
 status: shipped
 verified_by: ["cargo test testing::gate", "cargo test testing::config", "codeflow-core tests/integration_testing_setup.rs", "codeflow-cli tests/test_gate_cli.rs", "cargo test testing::delivery", "cargo test testing::evidence"]
-epics: [EPC-001, EPC-022, EPC-023, EPC-024]
+epics: [EPC-001, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0021, ADR-0031, ADR-0085]
 ```
 
@@ -368,7 +373,7 @@ or a detected stack.
 
 | Full gate | Behaviour |
 |---|---|
-| CI suite placement (ADR-0097) | Each hosted event runs a declared set of suites. Pull requests into an integration line run only the short checks (Linux build and lint, the policy check with commit standards and release impact, and the secret scan). A line push runs the full Linux suites, coverage included, and no Windows job; a pull request into main runs the full Windows suites once and reuses Linux from the line push on the same tree; the daily and weekly runs run both, and a tree that has passed a suite does not run it again, except on the weekly run, which repeats its suites because the same tree can break when runner images or tools change. Local full gates stay instrumented. Until TSK-1321 lands, a line pull request still runs the Linux gate parts, the two coverage shards and the reduced Windows tier, which skips the twelve partitions and keeps the Windows checks, the release journey and the tier journeys; [Where CI suites run](releasing.md#where-ci-suites-run) separates today from after TSK-1321 |
+| CI suite placement (ADR-0097) | Each hosted event runs a declared set of suites. A push to an integration line starts no hosted run. A pull request into a line runs only the short checks (the secret scan and security review, provenance, and the policy check with commit standards and release impact), and while `main` is relaxed a pull request into `main` runs the same short checks. A push to `main` runs the secret scan, security review, image and reuse jobs and `release state`. The full Linux suites, coverage included, the full Windows suites and the release gates run only on the daily run of `main`'s tip and on a manual dispatch. Verdict reuse applies only to a push, and while `main` is relaxed a push runs no suite, so nothing is reused for now. Local full gates stay instrumented. [Where CI suites run](releasing.md#where-ci-suites-run) gives the table for each event and the workflows that apply it |
 | Scheduling | a target may declare `requires`, `outputs`, `narrow` inputs and `exclusive`: producers and prerequisites run first, targets with no producer and consumer relation run in parallel up to `max_parallel`, a dependent of a red target reports "not run: prerequisite failed", and a missing or cyclic prerequisite fails the run before any target starts. The run names its candidate tree after the producers ran and fails when generation changed what Git tracks for a file: its bytes, its kind or its owner execute bit, or an added or removed tracked path (TSK-1554). When those are unchanged and the file reads, it does not compare owner read and write, group and other permission bits, setuid, setgid or sticky, so it does not enforce filesystem permission safety; setuid and access-permission changes can be security-relevant elsewhere. It also does not measure owner identity, ACLs, extended attributes or timestamps, does not see a change restored before the next snapshot, takes the owner execute bit from the index on Windows, refuses every tracked path that is not a link on a platform that is neither Unix nor Windows because the file kind cannot be classified there, still fails an owner execute change under `core.fileMode=false`, and can block reading a FIFO or some devices in place of a tracked file |
 | Change-aware selection | withdrawn: every run executes every eligible target, since no local run record can prove a check passed when an agent session or the candidate's tests can write it (ADR-0089); `--since` narrows nothing and says so. Integration refuses incomplete runs, and summaries distinguish executed and skipped counts |
 | Split across runners | `--only` runs the named targets and their prerequisites, so one gate can run as parallel CI jobs; a limited run is recorded as not complete, so no single part serves as a green base, and a name that is not an enabled target of the mode is refused before any target starts. CodeFlow's own CI runs its full gate as such parts behind one `codeflow gates` check: two landing parts on every gated event, and a release-tier job (the exhaustive prose oracle, the read benchmark and the present browser and binary-delta checks) on the release candidate, pushes to main or master, the schedule and manual runs; `scripts/gate-parity.py` refuses a full-mode target that both paths leave out |
@@ -395,13 +400,16 @@ adrs: []
 ```
 
 `codeflow integrate <branch> [--into <target>]` is the sanctioned local landing
-path for protected branches. Under a file lock it rebases and fast-forwards
-by default. With `--merge`, it gates a no-fast-forward merge commit that
-preserves the reviewed source head and its acceptance binding. Both modes
-advance only the local target ref after every stage succeeds; neither pushes.
-Merge mode runs from a linked worktree. A gate-context token lets the
-protected ref advance only through integrate or a human-merged PR. Detail:
-[commands](cli.md) and
+path for protected branches.
+
+| Mode or rule | Behaviour |
+|---|---|
+| Default | under a file lock, rebases and fast-forwards |
+| `--merge` | gates a no-fast-forward merge commit that preserves the reviewed source head and its acceptance binding; runs from a linked worktree |
+| Both modes | advance only the local target ref after every stage succeeds; neither pushes |
+| Gate-context token | lets the protected ref advance only through integrate or a human-merged PR |
+
+Detail: [commands](cli.md) and
 [enforcement planes](architecture/enforcement-planes.md).
 
 ### Remember
@@ -458,12 +466,15 @@ epics: [EPC-001]
 adrs: [ADR-0045]
 ```
 
-`codeflow recall [--all] "<query>"` searches project memory: ledger events,
-session summaries, ADRs, epics, tasks, frozen specs and capabilities. It uses
-bundled SQLite full-text search (FTS5) and discloses coverage gaps. The
-cross-repository view comes from `~/.codeflow/registry.json`, a locked
-registry updated on every command run and read lazily at query time, with no
-daemon. Detail: [commands](cli.md).
+`codeflow recall [--all] "<query>"` searches project memory.
+
+| Part | Behaviour |
+|---|---|
+| What it searches | ledger events, session summaries, ADRs, epics, tasks, frozen specs and capabilities |
+| Search engine | bundled SQLite full-text search (FTS5); it discloses coverage gaps |
+| Cross-repository view | from `~/.codeflow/registry.json`, a locked registry updated on every command run and read lazily at query time, with no daemon |
+
+Detail: [commands](cli.md).
 
 ### Delegate
 
@@ -480,14 +491,16 @@ adrs: [ADR-0005, ADR-0018, ADR-0023, ADR-0036, ADR-0054, ADR-0059, ADR-0077]
 ```
 
 Consult or delegate a unit of work to another vendor's coding CLI at the
-process boundary, each under its own subscription auth. CodeFlow's gates judge
-the output whoever wrote it (ADR-0005). Transport is interactive only and
-stated once, in `cf-model-orchestrator/resources/routing/transport.md`
-(ADR-0077): another family runs its own interactive CLI in a Herdr tab that
-`cf-herdr` hosts, Codex on its app-server; the Codex plugin is an optional
-fallback and tmux the last. Headless task execution is prohibited. Delegates
-edit only inside a worktree on a feature branch, under the same gates. Detail:
-[delegation](delegation.md).
+process boundary, each under its own subscription auth.
+
+| Rule | Behaviour |
+|---|---|
+| Gates | CodeFlow's gates judge the output whoever wrote it (ADR-0005) |
+| Transport | interactive only, stated once in `cf-model-orchestrator/resources/routing/transport.md` (ADR-0077): another family runs its own interactive CLI in a Herdr tab that `cf-herdr` hosts, Codex on its app-server; the Codex plugin is an optional fallback and tmux the last |
+| Headless task execution | prohibited |
+| Where delegates edit | only inside a worktree on a feature branch, under the same gates |
+
+Detail: [delegation](delegation.md).
 
 #### duo-model-orchestration
 
