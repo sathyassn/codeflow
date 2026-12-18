@@ -16,7 +16,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use super::report::{Action, Report};
-use super::state::guard_beneath_root;
+use super::state::{guard_beneath_root, ProjectState};
+use super::version::check_write_version;
 use super::{sha256_hex, AssetSource, ScaffoldError, Shown};
 use crate::shown;
 
@@ -1158,7 +1159,7 @@ pub fn setup_portal(
     let io = PortalIo::open(repo_root)?;
     let repo_root = &io;
     let _lease = acquire_portal_transaction_lease(repo_root)?;
-    recover_adoption(repo_root, Some(portal_root))?;
+    recover_adoption(repo_root, Some(portal_root), false)?;
     setup_portal_locked(source, repo_root, portal_root)
 }
 
@@ -1472,9 +1473,41 @@ pub fn update_adopted_portal(
         return Ok(None);
     }
     let io = PortalIo::open(repo_root)?;
-    let repo_root = &io;
+    update_adopted_portal_with_io(source, &io, false)
+}
+
+/// Refresh the adopted portal after checking the project's scaffold version.
+/// A project without an adoption or active journal needs no portal lease.
+///
+/// # Errors
+///
+/// Returns an error when the project is uninitialized, its version is
+/// ineligible, or its portal state or reconciliation fails.
+pub fn update_portal_only(
+    source: &dyn AssetSource,
+    repo_root: &Path,
+    binary_version: &str,
+) -> Result<Option<Report>, ScaffoldError> {
+    let project = ProjectState::load(repo_root)?;
+    check_write_version(
+        &project.scaffold_version,
+        binary_version,
+        "update --portal-only",
+    )?;
+    let io = PortalIo::open(repo_root)?;
+    if io.inspect(STATE_PATH)?.is_none() && io.inspect(TRANSACTION_PATH)?.is_none() {
+        return Ok(None);
+    }
+    update_adopted_portal_with_io(source, &io, true)
+}
+
+fn update_adopted_portal_with_io(
+    source: &dyn AssetSource,
+    repo_root: &PortalIo,
+    portal_only: bool,
+) -> Result<Option<Report>, ScaffoldError> {
     let _lease = acquire_portal_transaction_lease(repo_root)?;
-    let Some(root) = recover_adoption(repo_root, None)? else {
+    let Some(root) = recover_adoption(repo_root, None, portal_only)? else {
         return Ok(None);
     };
     setup_portal_locked(source, repo_root, &root).map(Some)
@@ -1575,6 +1608,7 @@ fn load_state(root: &PortalIo) -> Result<Option<PortalState>, ScaffoldError> {
 fn recover_adoption(
     root: &PortalIo,
     explicit: Option<&Path>,
+    portal_only: bool,
 ) -> Result<Option<PathBuf>, ScaffoldError> {
     let adopted = read_state_bytes(root)?
         .map(|bytes| {
@@ -1598,6 +1632,18 @@ fn recover_adoption(
         (None, adopted) => adopted.map(Path::to_path_buf),
     };
     if let Some(expected) = &expected {
+        if portal_only
+            && path_text(expected).split('/').any(|component| {
+                [".claude", ".codeflow", ".git"]
+                    .iter()
+                    .any(|reserved| component.eq_ignore_ascii_case(reserved))
+            })
+        {
+            return Err(ScaffoldError::invalid(
+                Shown::path(STATE_PATH),
+                Shown::fixed("portal-only update requires a portal outside .claude, .codeflow, and .git directories"),
+            ));
+        }
         recover_portal_transaction(root, expected)?;
     } else if root.inspect(TRANSACTION_PATH)?.is_some() {
         return Err(ScaffoldError::invalid(Shown::path(TRANSACTION_PATH), Shown::fixed("pending portal transaction needs an adopted or explicit setup root before recovery")));
@@ -1726,7 +1772,7 @@ pub fn transfer_portal(root: &Path, confirmed: bool) -> Result<Report, ScaffoldE
     let io = PortalIo::open(root)?;
     let root = &io;
     let _lease = acquire_portal_transaction_lease(root)?;
-    let portal = recover_adoption(root, None)?.ok_or_else(|| {
+    let portal = recover_adoption(root, None, false)?.ok_or_else(|| {
         ScaffoldError::invalid(
             Shown::path(STATE_PATH),
             Shown::fixed("no portal is adopted"),
@@ -2082,6 +2128,63 @@ mod tests {
     }
 
     #[test]
+    fn portal_only_attempts_mutations_only_in_portal_namespaces() {
+        use transaction_io::MutationAttempt;
+
+        let temp = initialized_root();
+        let portal = Path::new("guide");
+        setup_portal(&source("1", "old"), temp.path(), portal).unwrap();
+        make_legacy(temp.path());
+        let io = PortalIo::open(temp.path()).unwrap();
+        let report = update_adopted_portal_with_io(&source("2", "new"), &io, true)
+            .unwrap()
+            .unwrap();
+        assert!(!report.has_conflicts());
+
+        let attempts = io.take_mutation_attempts();
+        let allowed = |path: &str| {
+            path.starts_with("guide/")
+                || [
+                    STATE_PATH,
+                    TRANSACTION_LOCK_PATH,
+                    TRANSACTION_PATH,
+                    BASELINE_ROOT,
+                ]
+                .iter()
+                .any(|root| path == *root || path.starts_with(&format!("{root}/")))
+                || path.starts_with(&format!(".codeflow/{TRANSACTION_STAGE_PREFIX}"))
+                || path.starts_with(&format!(".codeflow/{TRANSACTION_CLEANUP_PREFIX}"))
+        };
+        for attempt in &attempts {
+            let in_scope = match attempt {
+                MutationAttempt::Write(path)
+                | MutationAttempt::RemoveFile(path)
+                | MutationAttempt::RemoveDirectory(path)
+                | MutationAttempt::CreateDirectory(path)
+                | MutationAttempt::OpenOrCreateLock(path) => allowed(path),
+                MutationAttempt::Rename(from, to) => allowed(from) && allowed(to),
+            };
+            assert!(
+                in_scope,
+                "attempted mutation outside portal scope: {attempt:?}"
+            );
+        }
+        assert!(attempts.iter().any(|attempt| {
+            matches!(attempt, MutationAttempt::Write(path) if path == "guide/managed.txt")
+        }));
+        assert!(attempts.iter().any(|attempt| {
+            matches!(attempt, MutationAttempt::Write(path) if path == STATE_PATH)
+        }));
+        assert!(attempts.iter().any(|attempt| {
+            matches!(attempt, MutationAttempt::Rename(_, to) if to == TRANSACTION_PATH)
+        }));
+        assert!(attempts.iter().any(|attempt| {
+            matches!(attempt, MutationAttempt::RemoveFile(path) if path == &baseline_path(&sha256_hex(b"old")))
+        }));
+        assert!(!temp.path().join(TRANSACTION_PATH).exists());
+    }
+
+    #[test]
     fn binary_setup_and_pristine_update_preserve_exact_bytes() {
         let temp = initialized_root();
         let first = b"\0\xff\x80original";
@@ -2245,12 +2348,22 @@ mod tests {
             "fixture",
         )
         .unwrap();
-        assert!(plan
+        let error = plan
             .commit_with_fault_after(&PortalIo::open(temp.path()).unwrap(), Path::new("guide"), 0)
-            .is_err());
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("injected portal transaction failure"));
         assert!(!temp.path().join("guide/a.txt").exists());
         assert!(!temp.path().join("guide/b.txt").exists());
         assert!(!temp.path().join("guide").exists());
+        assert_eq!(
+            std::fs::read_dir(temp.path().join(".codeflow"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<Vec<_>>(),
+            ["project.toml"]
+        );
     }
 
     #[test]
@@ -2362,33 +2475,26 @@ mod tests {
     #[test]
     fn transaction_recovery_preserves_unexpected_external_edits() {
         let temp = initialized_root();
-        std::fs::create_dir(temp.path().join("guide")).unwrap();
-        std::fs::write(temp.path().join("guide/value.txt"), b"before\n").unwrap();
+        setup_portal(&source("1", "before\n"), temp.path(), Path::new("guide")).unwrap();
+        let state_before = std::fs::read(temp.path().join(STATE_PATH)).unwrap();
+        let io = PortalIo::open(temp.path()).unwrap();
         let mut plan = PortalMutationPlan::default();
-        plan.write(
-            &PortalIo::open(temp.path()).unwrap(),
-            "guide/value.txt",
-            b"after\n".to_vec(),
-            32,
-            "fixture",
-        )
-        .unwrap();
+        plan.write(&io, "guide/managed.txt", b"after\n".to_vec(), 32, "fixture")
+            .unwrap();
         assert!(plan
-            .commit_with_abrupt_fault_after(
-                &PortalIo::open(temp.path()).unwrap(),
-                Path::new("guide"),
-                0
-            )
+            .commit_with_abrupt_fault_after(&io, Path::new("guide"), 0)
             .is_err());
-        std::fs::write(temp.path().join("guide/value.txt"), b"operator edit\n").unwrap();
+        std::fs::write(temp.path().join("guide/managed.txt"), b"operator edit\n").unwrap();
 
-        let error =
-            recover_portal_transaction(&PortalIo::open(temp.path()).unwrap(), Path::new("guide"))
-                .unwrap_err();
+        let error = update_adopted_portal_with_io(&source("2", "after\n"), &io, true).unwrap_err();
         assert!(error.to_string().contains("concurrent edit"));
         assert_eq!(
-            std::fs::read(temp.path().join("guide/value.txt")).unwrap(),
+            std::fs::read(temp.path().join("guide/managed.txt")).unwrap(),
             b"operator edit\n"
+        );
+        assert_eq!(
+            std::fs::read(temp.path().join(STATE_PATH)).unwrap(),
+            state_before
         );
         assert!(temp.path().join(TRANSACTION_PATH).is_dir());
     }

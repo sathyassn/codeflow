@@ -1,6 +1,8 @@
 //! Real CLI coverage of reviewed stacks and standalone claims.
 #[path = "work_cli/live_base.rs"]
 mod live_base;
+#[path = "work_cli/release.rs"]
+mod release;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -36,6 +38,7 @@ fn fixture() -> tempfile::TempDir {
     git(root, &["init", "-q", "-b", "main"]);
     git(root, &["config", "user.name", "t"]);
     git(root, &["config", "user.email", "t@example.test"]);
+    git(root, &["config", "core.autocrlf", "false"]);
     write(
         root,
         "project-management/tasks/TSK-001.md",

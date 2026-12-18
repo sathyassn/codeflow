@@ -343,7 +343,7 @@ fn all_gate_inputs_remain_exempt_under_hostile_policy() {
         ".gitignore",
         "deep/.gitignore",
     ] {
-        f.stage(&name.to_uppercase(), 0o100_644, b"public");
+        f.stage(name, 0o100_644, b"public");
     }
     assert!(path_policy::staged(&f.repo, &p)
         .unwrap()
@@ -351,6 +351,12 @@ fn all_gate_inputs_remain_exempt_under_hostile_policy() {
         .is_empty());
     let head = f.commit(&[base]);
     assert!(f.range(base, head, &p).violations.is_empty());
+    // TSK-1534: an ASCII case variant of a gate input is no longer exempt.
+    f.stage(".CODEFLOW/POLICY.JSON", 0o100_644, b"public");
+    assert!(!path_policy::staged(&f.repo, &p)
+        .unwrap()
+        .violations
+        .is_empty());
 }
 
 /// TSK-1077: a line a landed task record declares contributes neither
@@ -505,15 +511,25 @@ fn schema_rejects_invalid_declarations_and_keeps_new_keys_out_of_shipped_policy(
     for key in ["path_policy", "blocked_names", "protected_paths"] {
         assert!(shipped["git"].get(key).is_none());
     }
-    let note = include_str!("../../../changelog.d/TSK-322.md");
-    // A name added after TSK-322 is named by the release note that added it.
-    let later = include_str!("../../../changelog.d/TSK-1079.md");
+    let changelog = include_str!("../../../CHANGELOG.md").replace("\r\n", "\n");
+    let v4 = changelog
+        .split_once("\n## [4.0.0]\n")
+        .expect("CHANGELOG.md must hold the assembled 4.0.0 section")
+        .1;
+    let v4 = v4.split_once("\n## [").map_or(v4, |(section, _)| section);
+    let security = v4
+        .split_once("\n### Security\n")
+        .expect("4.0.0 changelog section must hold ### Security")
+        .1;
+    let security = security
+        .split_once("\n### ")
+        .map_or(security, |(section, _)| section);
     for name in path_policy::DEFAULT_NAMES {
-        assert!(note.contains(name) || later.contains(name), "{name}");
+        assert!(security.contains(name), "{name}");
     }
-    assert!(later.contains("`credentials.json`"));
-    assert!(later.contains("`.credentials.json`"));
-    assert!(note.contains("except_under"));
+    assert!(security.contains("`credentials.json`"));
+    assert!(security.contains("`.credentials.json`"));
+    assert!(security.contains("except_under"));
 }
 
 /// Every gate input the exemption admits (`path_policy::exempt`).
@@ -587,11 +603,17 @@ fn links_and_gitlinks_at_gate_inputs_refuse_while_files_stay_exempt() {
             expect(format!("{path} {what}"), reports, true);
         }
         for (name, p) in [("default", &default), ("hostile", &hostile)] {
-            let upper = path.to_uppercase();
-            let reports = judge_one(&upper, 0o100_644, Some(b"public"), p);
-            expect(format!("{upper} file, {name} policy"), reports, false);
+            let reports = judge_one(path, 0o100_644, Some(b"public"), p);
+            expect(format!("{path} file, {name} policy"), reports, false);
             let reports = judge_one(path, 0o100_755, Some(b"#!/bin/sh\n"), p);
             expect(format!("{path} executable, {name} policy"), reports, false);
+            let upper = path.to_uppercase();
+            let reports = judge_one(&upper, 0o100_644, Some(b"public"), p);
+            expect(
+                format!("{upper} file, {name} policy"),
+                reports,
+                name == "hostile",
+            );
         }
         // A safe in-tree link is judged by its target, which here is ordinary.
         let reports = judge_one(path, 0o120_000, Some(b"ordinary"), &default);

@@ -37,6 +37,9 @@ mod program_word;
 #[path = "hooks_cli/skipped_commit.rs"]
 mod skipped_commit;
 
+#[path = "hooks_cli/script_git_config.rs"]
+mod script_git_config;
+
 /// TSK-397: under the strict text rule, the default this suite runs in,
 /// once a line's directory is unknown, the exec guard refuses a word filled in at
 /// run time given to any program; git-guard does not judge it.
@@ -715,15 +718,21 @@ fn git_guard_refuses_enforcement_writes_through_xargs_and_find() {
             "find . -type d -name .codeflow -exec rm -rf {} +",
             r"find . -name settings.json -execdir rm {} \;",
             r"find . -maxdepth 0 -exec sh -c 'rm -rf .codeflow' \;",
+            // A replacement string makes `xargs` a form the guards keep no
+            // grammar for (TSK-1490).
+            "git ls-files -z | xargs -0 -I{} sed -i '' 's/a/b/' {}",
+            // `sed` reads its words for a command (`e`), so a runner that
+            // adds words or found paths to it is unresolved (TSK-1490).
+            r"find . -name '*.md' -exec sed -i '' 's/a/b/' {} \;",
+            "git ls-files -z | xargs -0 sed -i '' 's/a/b/'",
         ],
         &[
-            r"find . -name '*.md' -exec sed -i '' 's/a/b/' {} \;",
             r"find docs -exec rm {} \;",
             "find docs -delete",
             "printf x | xargs echo",
             "git ls-files | xargs grep -n a",
             "git ls-files | xargs rm -f",
-            "git ls-files -z | xargs -0 -I{} sed -i '' 's/a/b/' {}",
+            "git ls-files -z | xargs -0 wc -l",
             "find . -name '*.md' -print0 | xargs -0 grep -n a",
         ],
         "git.hook_integrity",
@@ -965,8 +974,8 @@ const REVIEWER_ALLOWED: &[&str] = &[
     "git clean --dry-run --force --force .claude/worktrees",
     "sed -n '1,5p' .codeflow/policy.json",
     "find .codeflow -exec grep -n a {} +",
-    r"printf 'README.md\n' | xargs sort",
-    r"printf 'README.md\n' | xargs -I{} uniq {}",
+    r"printf 'README.md\n' | xargs wc -l",
+    r"printf 'README.md\n' | xargs uniq",
     "nice -n 5 sed -n p README.md",
     "timeout 10 sed -i '' s/a/b/ README.md",
     "sed -i '' 's/.*//' README.md",
@@ -2239,6 +2248,59 @@ fn edit_guard_refuses_a_case_different_remote_tracking_path() {
     );
 }
 
+/// TSK-1490 AC-6: through each hook entry, a command a program runs from
+/// an option value is refused by the rule the command meets written bare,
+/// and the same program with an ordinary value passes.
+#[test]
+fn a_command_in_an_option_value_is_refused_through_both_hook_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "feat/x");
+    let run = |hook: &str, command: &str| {
+        run_with_stdin(
+            codeflow().args(["hook", hook]).current_dir(dir.path()),
+            &guard_payload(command, dir.path()),
+        )
+    };
+    // Each carried line, then the command it carries written bare, refuses
+    // by the same rule.
+    for (hook, lines, rule) in [
+        (
+            "git-guard",
+            [
+                "man -P 'git config --global alias.x !id' ls",
+                "git config --global alias.x '!id'",
+            ],
+            "git.hook_integrity",
+        ),
+        (
+            "exec-guard",
+            ["man -P 'cat ~/.ssh/id_rsa' ls", "cat ~/.ssh/id_rsa"],
+            "security.secret_reads",
+        ),
+        // A value in a command language the guards do not read.
+        ("git-guard", ["vim -c 'set nu' f"; 2], "git.hook_integrity"),
+        ("exec-guard", ["vim -c 'set nu' f"; 2], "git.hook_integrity"),
+    ] {
+        for line in lines {
+            let out = run(hook, line);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{hook}: {line}: {stderr}");
+            assert!(
+                stderr.contains(&format!("policy rule {rule}")),
+                "{hook}: {line}: {stderr}"
+            );
+        }
+    }
+    for hook in ["git-guard", "exec-guard"] {
+        let out = run(hook, "man -P cat ls");
+        assert!(
+            line_allows(&out),
+            "{hook}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
 #[test]
 fn exec_guard_blocks_dangerous_command_with_exit_2() {
     // Task 6: a PreToolUse block must map to exit 2, not 0.
@@ -2918,21 +2980,33 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
     // the 3.0.0 raw matching, including each form the design reviews found.
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "feat/x");
+    // Each command is allowed when prose certification applies. The boolean
+    // records whether the raw 3.0.0 floor still blocks it without prose
+    // certification (WQ-1264 tightened word boundaries so plain prefixed words
+    // such as `such`, `summary`, `supersedes`, and `doasync` no longer trigger
+    // the raw floor, while whole launcher tokens such as `; su` and `; sudo`
+    // still require certification).
     let allowed = [
-        "printf '%s\\n' 'first; such as this' > note.md",
-        "grep -n '; su' file.txt",
-        "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
-        "echo \"(...; supersedes A3's ...)\"",
-        "echo 'a; doasync b' && grep -c 'su' f",
-        "cat <<'EOF'\n$(sudo id)\n`su -`\ntrue; sudo id\nEOF\n",
+        ("printf '%s\\n' 'first; such as this' > note.md", false),
+        ("grep -n '; su' file.txt", true),
+        (
+            "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
+            false,
+        ),
+        ("echo \"(...; supersedes A3's ...)\"", false),
+        ("echo 'a; doasync b' && grep -c 'su' f", false),
+        (
+            "cat <<'EOF'\n$(sudo id)\n`su -`\ntrue; sudo id\nEOF\n",
+            true,
+        ),
     ];
     for tool in ["Bash", "run_terminal_command"] {
         // `run_terminal_command` runs in the user's own shell, so it is
         // certified only on a Unix host; on Windows the 3.0.0 floor applies.
         let certified = tool == "Bash" || cfg!(unix);
-        for command in allowed {
+        for (command, raw_floor_blocks) in allowed {
             let out = exec_guard_tool(dir.path(), tool, command);
-            if certified {
+            if certified || !raw_floor_blocks {
                 assert_eq!(
                     out.status.code(),
                     Some(0),
@@ -2953,8 +3027,23 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
         }
     }
     // PowerShell reads `1,2` and `@name` differently, so nothing is certified.
-    let out = exec_guard_tool(dir.path(), "PowerShell", allowed[1]);
-    assert_eq!(out.status.code(), Some(2), "PowerShell is never certified");
+    for (command, raw_floor_blocks) in allowed {
+        let out = exec_guard_tool(dir.path(), "PowerShell", command);
+        if raw_floor_blocks {
+            assert_eq!(
+                out.status.code(),
+                Some(2),
+                "PowerShell is never certified: {command}"
+            );
+        } else {
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "PowerShell should allow plain word-boundary prose: {command}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
 }
 
 #[test]
@@ -3062,7 +3151,7 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "security.privilege_escalation",
         ),
         (
-            "cat <<EOF\nsupersedes; summary\nEOF",
+            "cat <<EOF\nsupersedes; su\nEOF",
             "security.privilege_escalation",
         ),
         ("git commit -m 'a; su b'", "security.privilege_escalation"),
@@ -3084,7 +3173,8 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "printf '%s\\n' '; su'; s??? -n id",
             "security.privilege_escalation",
         ),
-        ("true; supersedes -n id", "security.privilege_escalation"),
+        // Plain identifier-prefixed words (`supersedes`, `super`) are no longer
+        // blocked after WQ-1264 enforced trailing token boundaries on `su`.
         (
             "true; runas.exe /user:x cmd",
             "security.privilege_escalation",
@@ -3108,7 +3198,6 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
             "security.privilege_escalation",
         ),
         ("true; sudoedit /etc/hosts", "security.privilege_escalation"),
-        ("true; super id", "security.privilege_escalation"),
         (
             "printf '%n' 'a[$(true; sudo id)]'",
             "security.privilege_escalation",
@@ -9449,13 +9538,11 @@ fn guards_read_a_search_pattern_as_text() {
     let mut allowed = vec![
         "rg --files | rg '/CHANGELOG.md$'".to_string(),
         "grep -rn '/etc/hosts' docs/".to_string(),
-        "rg --files | xargs rg '.claude/settings.json'".to_string(),
-        "rg --files | xargs rg -e x -e '.codeflow/policy.json'".to_string(),
-        "find docs -exec rg -l '.claude/settings.json' {} +".to_string(),
-        // A wrapped `git grep` reads its pattern as plain `git grep` does.
-        "rg --files | xargs git grep '/CHANGELOG.md$'".to_string(),
-        "rg --files | xargs git grep -e '/CHANGELOG.md$' --".to_string(),
-        "find docs -exec git grep '/CHANGELOG.md$' {} +".to_string(),
+        // A runner hands `grep` its paths; `rg` and `git grep` read their
+        // words for a command, so a runner refuses them since TSK-1490.
+        "rg --files | xargs grep '.claude/settings.json'".to_string(),
+        "rg --files | xargs grep -e x -e '.codeflow/policy.json'".to_string(),
+        "find docs -exec grep -l '.claude/settings.json' {} +".to_string(),
         // A preprocessor over a root that holds nothing protected.
         "rg --pre pdftotext needle docs/".to_string(),
     ];
@@ -9490,7 +9577,9 @@ fn guards_read_a_search_pattern_as_text() {
                     allowed.push(long);
                 }
             }
-            if tool != "git grep" {
+            // `rg`, `ag` and `git grep` read their words for a command, so
+            // an `xargs` that appends words to them refuses (TSK-1490).
+            if !matches!(tool, "git grep" | "rg" | "ag") {
                 let appended = format!("rg --files | xargs {tool} {form}");
                 if run_time {
                     cost.push(appended);
@@ -10089,10 +10178,12 @@ fn shell_directory_chain(count: usize, join: &str) -> String {
 }
 
 /// Bound the real CLI route, including both directory readers.
+///
+/// Each chain and its shorter control run interleaved, several rounds each,
+/// and the bound compares their medians, so one slow sample on a loaded host
+/// does not decide the verdict while real growth with chain length still does.
 #[test]
 fn shell_expansion_chains_have_bounded_guard_time() {
-    use std::io::Write as _;
-    use std::time::{Duration, Instant};
     let tmp = tempfile::tempdir().unwrap();
     enforced_repo(tmp.path());
     // Load the binary before timing commands. A freshly linked executable can
@@ -10104,11 +10195,10 @@ fn shell_expansion_chains_have_bounded_guard_time() {
         .unwrap()
         .success());
     let mut failures = Vec::new();
-    let mut controls = std::collections::HashMap::new();
     let routes = [
         " || ", " && ", "eval", "eval-or", "here", "process", "pipe", "source",
     ];
-    let cases = [
+    let groups = [
         ("git-guard", "rm -rf $PWD/x"),
         ("exec-guard", "rm -rf $PWD/x"),
     ]
@@ -10116,63 +10206,158 @@ fn shell_expansion_chains_have_bounded_guard_time() {
     .flat_map(|(guard, tail)| {
         routes
             .into_iter()
-            .flat_map(move |join| [20, 80].map(|count| (guard, count, join, tail, 20)))
-    });
-    let cases = cases
-        .chain([10, 20].map(|count| ("exec-guard", count, " || ", "python3 tool.py $PWD/x", 10)));
-    for (guard, count, join, tail, control_count) in cases {
-        let chain = shell_directory_chain(count, join);
-        let payload = serde_json::json!({
-            "tool_name": "Bash", "tool_input": {"command": format!("{chain}; {tail}")},
-            "cwd": tmp.path()
-        })
-        .to_string();
-        let trace = tmp.path().join(format!("{guard}-{count}.stderr"));
-        let stderr = std::fs::File::create(&trace).unwrap();
-        let mut command = expansion_codeflow();
-        // Four times the input may take six times the adjacent 20-command
-        // control plus two seconds of scheduling slack. This catches the old
-        // quadratic eval growth without a load-sensitive two-second deadline.
-        let limit = controls
-            .get(&(guard, join, tail))
-            .map_or(Duration::from_secs(30), |control: &Duration| {
-                *control * 6 + Duration::from_secs(2)
-            });
-        let start = Instant::now();
-        let mut child = command
-            .args(["hook", guard, "--contract", "3"])
-            .current_dir(tmp.path())
-            .env_remove("CDPATH")
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::null())
-            .stderr(stderr)
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(payload.as_bytes())
-            .unwrap();
-        while child.try_wait().unwrap().is_none() && start.elapsed() < limit {
-            std::thread::sleep(Duration::from_millis(5));
+            .map(move |join| (guard, join, tail, 20, 80))
+    })
+    .chain([("exec-guard", " || ", "python3 tool.py $PWD/x", 10, 20)]);
+    for (guard, join, tail, control_count, chain_count) in groups {
+        let mut control_times = Vec::new();
+        let mut chain_times = Vec::new();
+        'rounds: for round in 0..GUARD_TIME_ROUNDS {
+            // Alternate which size goes first, so a change in host load
+            // during the group falls on both sizes alike.
+            let order = if round % 2 == 0 {
+                [control_count, chain_count]
+            } else {
+                [chain_count, control_count]
+            };
+            for count in order {
+                let Some(elapsed) = time_guard_chain(tmp.path(), guard, join, tail, count) else {
+                    failures.push(format!(
+                        "{guard}: {count} commands joined by {join:?} did not finish within \
+                         {GUARD_TIME_HANG_CAP:?}"
+                    ));
+                    break 'rounds;
+                };
+                if count == control_count {
+                    control_times.push(elapsed);
+                } else {
+                    chain_times.push(elapsed);
+                }
+            }
         }
-        if child.try_wait().unwrap().is_none() {
-            child.kill().unwrap();
-            child.wait().unwrap();
+        if chain_times.len() < GUARD_TIME_ROUNDS || control_times.len() < GUARD_TIME_ROUNDS {
+            continue;
+        }
+        let control = median_duration(&mut control_times);
+        let chain = median_duration(&mut chain_times);
+        let limit = guard_time_bound(control);
+        println!(
+            "{guard} {join:?} N={control_count}->{chain_count}: medians {control:?} -> {chain:?}, \
+             growth {:.2}x, limit {limit:?}, tail={tail}",
+            chain.as_secs_f64() / control.as_secs_f64().max(f64::EPSILON)
+        );
+        if chain > limit {
             failures.push(format!(
-                "{guard}: {count} commands joined by {join:?} exceeded {limit:?}\n{}",
-                std::fs::read_to_string(&trace).unwrap()
+                "{guard}: {chain_count} commands joined by {join:?} took a median {chain:?}, \
+                 over {limit:?} from the {control_count}-command median {control:?}"
             ));
         }
-        child.wait().unwrap();
-        let elapsed = start.elapsed();
-        if count == control_count {
-            controls.insert((guard, join, tail), elapsed);
-        }
-        println!("{guard} {join:?} N={count}: {elapsed:?}, limit={limit:?}, tail={tail}");
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Rounds each chain size runs; the bound reads the median of these.
+const GUARD_TIME_ROUNDS: usize = 3;
+
+/// A run that has not finished by now has hung, whatever its control took.
+const GUARD_TIME_HANG_CAP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The longest median a chain may take, given the median of its control.
+/// Four times the input may take six times the control plus two seconds of
+/// scheduling slack: linear growth stays well inside it, and the old
+/// quadratic eval growth, sixteen times the control, does not.
+fn guard_time_bound(control: std::time::Duration) -> std::time::Duration {
+    control * 6 + std::time::Duration::from_secs(2)
+}
+
+fn median_duration(times: &mut [std::time::Duration]) -> std::time::Duration {
+    times.sort_unstable();
+    times[times.len() / 2]
+}
+
+/// Time one guard call on a chain of `count` directory changes, or `None`
+/// when it is still running at the hang cap.
+fn time_guard_chain(
+    root: &Path,
+    guard: &str,
+    join: &str,
+    tail: &str,
+    count: usize,
+) -> Option<std::time::Duration> {
+    use std::io::Write as _;
+    use std::time::{Duration, Instant};
+    let chain = shell_directory_chain(count, join);
+    let payload = serde_json::json!({
+        "tool_name": "Bash", "tool_input": {"command": format!("{chain}; {tail}")},
+        "cwd": root
+    })
+    .to_string();
+    let start = Instant::now();
+    let mut child = expansion_codeflow()
+        .args(["hook", guard, "--contract", "3"])
+        .current_dir(root)
+        .env_remove("CDPATH")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.as_bytes())
+        .unwrap();
+    while child.try_wait().unwrap().is_none() && start.elapsed() < GUARD_TIME_HANG_CAP {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if child.try_wait().unwrap().is_none() {
+        child.kill().unwrap();
+        child.wait().unwrap();
+        return None;
+    }
+    Some(start.elapsed())
+}
+
+/// The bound still catches quadratic growth at the sizes the timing test
+/// measures, and the medians absorb the one slow sample that failed a loaded
+/// coverage run.
+#[test]
+fn guard_time_bound_separates_linear_from_quadratic_growth() {
+    use std::time::Duration;
+    let launch = Duration::from_millis(50);
+    // 1466 ms is the eval control recorded on the loaded coverage host.
+    for control in [Duration::from_millis(1466), Duration::from_millis(400)] {
+        let per_step = control.checked_sub(launch).unwrap();
+        let linear = launch + per_step * 4;
+        let quadratic = launch + per_step * 16;
+        assert!(linear <= guard_time_bound(control), "linear at {control:?}");
+        assert!(
+            quadratic > guard_time_bound(control),
+            "quadratic at {control:?}"
+        );
+    }
+    // The failing coverage sample, 10.8035 s against 1.4657 s, was one run;
+    // the median of three with two ordinary chain runs stays inside.
+    let control = median_duration(&mut [
+        Duration::from_micros(1_465_700),
+        Duration::from_millis(1_420),
+        Duration::from_millis(1_510),
+    ]);
+    let chain = median_duration(&mut [
+        Duration::from_micros(10_803_500),
+        Duration::from_millis(6_100),
+        Duration::from_millis(6_400),
+    ]);
+    assert!(chain <= guard_time_bound(control));
+    // Quadratic growth in every round still fails.
+    let per_step = control.checked_sub(launch).unwrap();
+    let chain = median_duration(&mut [
+        launch + per_step * 16,
+        launch + per_step * 15,
+        launch + per_step * 17,
+    ]);
+    assert!(chain > guard_time_bound(control));
 }
 
 fn expansion_codeflow() -> Command {

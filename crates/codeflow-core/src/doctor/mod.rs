@@ -2493,9 +2493,13 @@ fn codex_grant(
     };
     let mut best: Option<(usize, bool)> = None;
     for (key, value) in entries {
-        if key.starts_with(':') {
+        let key = if key == ":slash_tmp" {
+            "/tmp"
+        } else if key.starts_with(':') {
             return CodexGrant::Unresolved;
-        }
+        } else {
+            key.as_str()
+        };
         if !(key == "~" || key.starts_with("~/") || key.starts_with('/')) {
             continue;
         }
@@ -2511,7 +2515,7 @@ fn codex_grant(
             }
             continue;
         }
-        let dir = Path::new(key.as_str());
+        let dir = Path::new(key);
         match related(dir, false) {
             None => return CodexGrant::Unresolved,
             Some(false) => {}

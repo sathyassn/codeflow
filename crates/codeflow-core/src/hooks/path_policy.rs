@@ -87,14 +87,13 @@ pub fn default_names() -> Vec<BlockedName> {
         .collect()
 }
 
-/// One comparison spelling, independent of the host filesystem.
+/// Validate a path in its exact spelling, without case or Unicode folding.
 ///
 /// # Errors
 /// Refuses ambiguous, non-UTF-8, or non-portable components.
-pub fn normalize(bytes: &[u8]) -> Result<String, String> {
+fn exact(bytes: &[u8]) -> Result<String, String> {
     let name = crate::git::GitName::from_bytes(bytes);
     let text = name.rule_text().map_err(|_| "path is not UTF-8")?;
-    let text = text.nfc().collect::<String>().to_ascii_lowercase();
     if text.contains('\\')
         || text
             .split('/')
@@ -104,7 +103,19 @@ pub fn normalize(bytes: &[u8]) -> Result<String, String> {
             "path has an empty, dot, parent, trailing dot/space, or backslash component".into(),
         );
     }
-    Ok(text)
+    Ok(text.to_string())
+}
+
+fn fold(text: &str) -> String {
+    text.nfc().collect::<String>().to_ascii_lowercase()
+}
+
+/// One comparison spelling, independent of the host filesystem.
+///
+/// # Errors
+/// Refuses ambiguous, non-UTF-8, or non-portable components.
+pub fn normalize(bytes: &[u8]) -> Result<String, String> {
+    exact(bytes).map(|text| fold(&text))
 }
 
 fn prefix(text: &str) -> Result<String, String> {
@@ -112,6 +123,13 @@ fn prefix(text: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     normalize(text.strip_suffix('/').unwrap_or(text).as_bytes())
+}
+
+fn exact_prefix(text: &str) -> Result<String, String> {
+    if text == "." || text == "/" || text.is_empty() {
+        return Ok(String::new());
+    }
+    exact(text.strip_suffix('/').unwrap_or(text).as_bytes())
 }
 
 /// Root-anchored match on component boundaries; an empty prefix waives the rule.
@@ -152,7 +170,7 @@ impl PathPolicy {
             rule.except_under = rule
                 .except_under
                 .iter()
-                .map(|p| prefix(p))
+                .map(|p| exact_prefix(p))
                 .collect::<Result<_, _>>()?;
             // Repeated declarations are concurrent constraints, not last-writer wins.
             names.push(rule);
@@ -173,7 +191,7 @@ impl PathPolicy {
                 if allow.reason.trim().is_empty() {
                     return Err("protected_paths allowance needs a reason".into());
                 }
-                allow.path = prefix(&allow.path)?;
+                allow.path = exact_prefix(&allow.path)?;
             }
         }
         Ok(Self {
@@ -184,15 +202,17 @@ impl PathPolicy {
     }
 
     fn name_hit(&self, path: &str) -> bool {
+        let folded = fold(path);
         self.names.iter().any(|rule| {
-            pattern_matches(&rule.pattern, path)
+            pattern_matches(&rule.pattern, &folded)
                 && !rule.except_under.iter().any(|p| under(path, p))
         })
     }
 
     fn protected_hit(&self, path: &str) -> bool {
+        let folded = fold(path);
         self.protected.iter().any(|rule| {
-            under(path, &rule.prefix) && !rule.allow.iter().any(|a| under(path, &a.path))
+            under(&folded, &rule.prefix) && !rule.allow.iter().any(|a| under(path, &a.path))
         })
     }
 
@@ -229,7 +249,7 @@ fn pattern_matches(pattern: &str, path: &str) -> bool {
     }
 }
 
-/// The gate cannot prevent repair of its own inputs. Call after normalization.
+/// The gate cannot prevent repair of its own inputs. Matches the exact validated path.
 #[must_use]
 pub fn exempt(path: &str) -> bool {
     path.rsplit('/').next() == Some(".gitignore")
@@ -286,12 +306,12 @@ fn check_entry(
     let shown = crate::git::GitName::from_bytes(entry.raw)
         .display()
         .to_string();
-    let path = normalize(entry.raw);
+    let exact_path = exact(entry.raw);
     if policy.level.is_active() {
-        check_path(repo, policy, report, &shown, path.as_deref(), entry)?;
+        check_path(repo, policy, report, &shown, exact_path.as_deref(), entry)?;
     }
     if let Some(content) = content {
-        content.check(repo, report, &shown, path.as_deref(), entry)?;
+        content.check(repo, report, &shown, exact_path.as_deref(), entry)?;
     }
     Ok(())
 }
@@ -305,7 +325,7 @@ fn check_content(
     let shown = crate::git::GitName::from_bytes(entry.raw)
         .display()
         .to_string();
-    content.check(repo, report, &shown, normalize(entry.raw).as_deref(), entry)
+    content.check(repo, report, &shown, exact(entry.raw).as_deref(), entry)
 }
 
 /// The files a merge commit records that no parent holds at that path with
@@ -397,7 +417,7 @@ fn check_path(
         // "./docs" and "docs/" name the same path as "docs".
         let content = blob.content();
         let content = content.strip_prefix(b"./").unwrap_or(content);
-        let target = normalize(content.strip_suffix(b"/").unwrap_or(content));
+        let target = exact(content.strip_suffix(b"/").unwrap_or(content));
         // A letter then a colon is a Windows drive path, rooted ("C:/x") or
         // drive-relative ("C:x"); either can leave the tree.
         let drive =
@@ -930,21 +950,26 @@ impl ContentRules {
         repo: &Repository,
         report: &mut Report,
         shown: &str,
-        path: Result<&str, &String>,
+        exact_path: Result<&str, &String>,
         entry: &Entry<'_>,
     ) -> Result<(), String> {
         // Gate inputs are never judged, so these rules cannot lock them. A
         // path that does not normalize is sized with no exception.
-        if entry.deleted || entry.mode == GITLINK || path.is_ok_and(exempt) {
+        if entry.deleted || entry.mode == GITLINK || exact_path.is_ok_and(exempt) {
             return Ok(());
         }
-        self.ignored(report, shown, path);
+        let folded = exact_path.map(fold);
+        let folded_path = match &folded {
+            Ok(p) => Ok(p.as_str()),
+            Err(e) => Err(*e),
+        };
+        self.ignored(report, shown, folded_path);
         // `except_under` names directories: a file beneath one is exempt,
         // and a prefix that is the file's own path exempts nothing.
         let beneath = |p: &str, e: &str| {
             e.is_empty() || p.strip_prefix(e).is_some_and(|s| s.starts_with('/'))
         };
-        if path.is_ok_and(|p| self.except_under.iter().any(|e| beneath(p, e))) {
+        if folded_path.is_ok_and(|p| self.except_under.iter().any(|e| beneath(p, e))) {
             return Ok(());
         }
         // The blob git records: for a Git LFS path, the pointer. An empty
@@ -1051,15 +1076,17 @@ mod tests {
             ("foo/.aws/credentials/child", true, false),
             ("foo/.aws/credentials-extra", false, false),
             ("CAfe\u{301}.KEY", true, false),
-            ("tests/public/ok.fixture", false, false),
-            ("other/tests/public/no.fixture", true, false),
-            ("tests/publicity/no.fixture", true, false),
+            ("Tests/Public/ok.fixture", false, false),
+            ("tests/public/ok.fixture", true, false),
+            ("other/Tests/Public/no.fixture", true, false),
+            ("Tests/Publicity/no.fixture", true, false),
             ("Deploy/Private/x", false, true),
             ("deploy/private/examples/x", false, false),
+            ("Deploy/Private/Examples/x", false, true),
             ("deep/deploy/private/x", false, false),
             ("deploy/privately/x", false, false),
         ] {
-            let path = normalize(path.as_bytes()).unwrap();
+            let path = exact(path.as_bytes()).unwrap();
             assert_eq!(p.name_hit(&path), name, "{path}");
             assert_eq!(p.protected_hit(&path), protected, "{path}");
         }
@@ -1088,7 +1115,7 @@ mod tests {
     }
 
     #[test]
-    fn exemptions_are_nfc_and_ascii_folded_and_root_anchored() {
+    fn exemptions_require_exact_spelling_and_root_anchoring() {
         for path in [
             ".codeflow/policy.json",
             ".codeflow/project.toml",
@@ -1101,13 +1128,111 @@ mod tests {
             ".gitignore",
             "deep/.gitignore",
         ] {
+            let exact_path = exact(path.as_bytes()).unwrap();
+            assert!(exempt(&exact_path), "{path}");
+            let upper = exact(path.to_uppercase().as_bytes()).unwrap();
+            assert!(!exempt(&upper), "case variant must not be exempt: {upper}");
+        }
+        // Positive controls: non-ASCII components left free by the exemption
+        // stay exempt in both composed (NFC) and decomposed (NFD) forms.
+        for free in [
+            "caf\u{e9}/.gitignore",
+            "cafe\u{301}/.gitignore",
+            ".codeflow/git-hooks/caf\u{e9}",
+            ".codeflow/git-hooks/cafe\u{301}",
+        ] {
+            let exact_path = exact(free.as_bytes()).unwrap();
             assert!(
-                exempt(&normalize(path.to_uppercase().as_bytes()).unwrap()),
-                "{path}"
+                exempt(&exact_path),
+                "free component must stay exempt: {free}"
             );
         }
         assert!(!exempt("deep/.codeflow/policy.json"));
         assert!(!exempt(".codeflow/git-hooks/deep/file"));
+    }
+
+    #[test]
+    fn exceptions_allowances_and_exemptions_match_exact_spelling_only() {
+        // except_under: ASCII case difference does not waive a blocked name.
+        let p = policy(json!({
+            "blocked_names": [
+                {"pattern": "*.pem", "except_under": ["safe"], "reason": "public"}
+            ]
+        }));
+        assert!(!p.name_hit(&exact(b"safe/cert.pem").unwrap()));
+        assert!(!p.name_hit(&exact(b"safe/CERT.PEM").unwrap()));
+        assert!(p.name_hit(&exact(b"Safe/cert.pem").unwrap()));
+        assert!(p.name_hit(&exact(b"SAFE/cert.pem").unwrap()));
+
+        // except_under: Unicode NFC vs NFD difference does not waive a blocked name.
+        let p = policy(json!({
+            "blocked_names": [
+                {"pattern": "*.pem", "except_under": ["caf\u{e9}"], "reason": "public"}
+            ]
+        }));
+        assert!(!p.name_hit(&exact("caf\u{e9}/cert.pem".as_bytes()).unwrap()));
+        assert!(p.name_hit(&exact("cafe\u{301}/cert.pem".as_bytes()).unwrap()));
+
+        // protected_paths allow: ASCII case difference does not waive a protected prefix.
+        let p = policy(json!({
+            "protected_paths": [
+                {"prefix": "private", "allow": [{"path": "private/safe", "reason": "public"}]}
+            ]
+        }));
+        assert!(!p.protected_hit(&exact(b"private/safe/file").unwrap()));
+        assert!(p.protected_hit(&exact(b"private/Safe/file").unwrap()));
+        assert!(p.protected_hit(&exact(b"Private/safe/file").unwrap()));
+        assert!(p.protected_hit(&exact(b"PRIVATE/x").unwrap()));
+
+        // protected_paths allow: Unicode NFC vs NFD difference does not waive a protected prefix.
+        let p = policy(json!({
+            "protected_paths": [
+                {"prefix": "caf\u{e9}", "allow": [{"path": "caf\u{e9}/public", "reason": "public"}]}
+            ]
+        }));
+        assert!(!p.protected_hit(&exact("caf\u{e9}/public/file".as_bytes()).unwrap()));
+        assert!(p.protected_hit(&exact("cafe\u{301}/public/file".as_bytes()).unwrap()));
+        assert!(p.protected_hit(&exact("cafe\u{301}/secret/file".as_bytes()).unwrap()));
+
+        // Built-in exemption through staged(): ASCII case variant is not exempt,
+        // while exact spelling and composed/decomposed free components stay exempt.
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let hostile = policy(json!({
+            "blocked_names": ["*"],
+            "protected_paths": [{"prefix": "/", "allow": []}]
+        }));
+        let judge = |rel: &str| {
+            let mut index = repo.index().unwrap();
+            index.clear().unwrap();
+            let blob = repo.blob(b"data").unwrap();
+            let entry = git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100_644,
+                uid: 0,
+                gid: 0,
+                file_size: 4,
+                id: blob,
+                flags: 0,
+                flags_extended: 0,
+                path: rel.as_bytes().to_vec(),
+            };
+            index.add(&entry).unwrap();
+            index.write().unwrap();
+            staged(&repo, &hostile).unwrap()
+        };
+        assert!(!judge(".CODEFLOW/policy.json").violations.is_empty());
+        assert!(!judge("deep/.GITIGNORE").violations.is_empty());
+        assert!(judge(".codeflow/policy.json").violations.is_empty());
+        assert!(judge("caf\u{e9}/.gitignore").violations.is_empty());
+        assert!(judge("cafe\u{301}/.gitignore").violations.is_empty());
+        assert!(judge(".codeflow/git-hooks/caf\u{e9}").violations.is_empty());
+        assert!(judge(".codeflow/git-hooks/cafe\u{301}")
+            .violations
+            .is_empty());
     }
 
     #[test]

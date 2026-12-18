@@ -122,12 +122,28 @@ const GIT2_TEXT: &[&str] = &["shorthand", "symbolic_target"];
 /// only reaches a person or is not a git or OS name: (file, enclosing item,
 /// call, how many, closed reason tag); the comment states the precise contract.
 const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // Script file body bytes (never a git object or path name) are decoded lossily after stripping NULs so non-UTF-8 comments or data still scan for ASCII GIT_CONFIG* overrides (TSK-1705).
+    (
+        "codeflow-core/src/hooks/git_guard/script_env.rs",
+        "read_script_file",
+        "from_utf8_lossy",
+        1,
+        "format-contract",
+    ),
     // Both startup_glob_paths callers construct pattern from Pattern.rest, a UTF-8
     // shell-word String. Only those pattern components are decoded to recognize
     // recursive stars; base and filesystem entry names are never decoded here.
     (
         "codeflow-core/src/hooks/git_guard.rs",
         "startup_glob_paths",
+        "to_string_lossy",
+        1,
+        "format-contract",
+    ),
+    // Each component of an operand path is decoded only to test it for the ASCII glob characters, which a replaced byte never adds or removes; the components themselves are kept as bytes.
+    (
+        "codeflow-core/src/security/saved_state.rs",
+        "Pass::paths",
         "to_string_lossy",
         1,
         "format-contract",
@@ -1892,6 +1908,22 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // An unread settings file names no edit hook gap here because missing_rules already pushes a named finding for it, and startup_files::check reports any finding as a warning, never a pass.
+    (
+        "crates/codeflow-core/src/doctor/startup_files.rs",
+        "claude_edit_guard_gap",
+        "obtain-absent:read_to_string",
+        1,
+        "unproven",
+    ),
+    // A settings file that does not parse names no edit hook gap here because missing_rules already pushes a named finding for it, and startup_files::check reports any finding as a warning, never a pass.
+    (
+        "crates/codeflow-core/src/doctor/startup_files.rs",
+        "claude_edit_guard_gap",
+        "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
     // shell_blank is exactly space, tab and newline, the shell's blanks before a comment mark.
     (
         "crates/codeflow-core/src/doctor/startup_files.rs",
@@ -1915,6 +1947,26 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim_start_matches",
         1,
         "grammar:git-config-int",
+    ),
+    // The explicit set is ssh's configuration whitespace (space, tab, CR,
+    // LF), which separates an option keyword from its value beside `=`
+    // (TSK-1490). Other characters stay in the key or the command.
+    (
+        "crates/codeflow-core/src/security/option_commands.rs",
+        "ssh_command",
+        "trim_start_matches",
+        3,
+        "grammar:ssh-config",
+    ),
+    // The explicit set is wget's startup-command blanks (space, tab, CR,
+    // LF, VT, FF), which wget strips around a setting's value (TSK-1490).
+    // Other characters stay in the value the guard judges.
+    (
+        "crates/codeflow-core/src/security/option_commands.rs",
+        "wgetrc_command",
+        "trim_matches",
+        1,
+        "grammar:wgetrc",
     ),
     // Only explicit native path separators after a home prefix are removed:
     // slash everywhere and backslash on Windows. Whitespace stays in the name.
@@ -1980,6 +2032,22 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim_start_matches",
         2,
         "grammar:sed-script",
+    ),
+    // The root's metadata only adds the root's identity to a walked chain, and no location is the root, so a failure leaves each folder below with its own identity; the end of a path ending in `.` or `..` is unread on any error other than not found, and a path with no identity is compared by its readings.
+    (
+        "crates/codeflow-core/src/security/saved_state.rs",
+        "walk",
+        "obtain-absent:metadata",
+        2,
+        "unproven",
+    ),
+    // Any error, not found included, reads a copy source as a tree, the reading that also compares the folders above saved shell state, so a source the guard cannot stat never narrows the check.
+    (
+        "crates/codeflow-core/src/security/saved_state.rs",
+        "Pass::may_be_tree",
+        "obtain-absent:metadata",
+        1,
+        "unproven",
     ),
     // A stat line that is not text returns None, and linux_group_holds_only_exited_members returns Ok(false), so it never proves the browser group exited.
     (
@@ -4171,8 +4239,45 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // None means canonical containment is unproven, so temp_place grants no safe temporary-path exemption; raw catastrophic classification stays active.
     (
         "crates/codeflow-core/src/security/dangerous.rs",
-        "canonical_operand",
+        "resolve_operand",
         "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
+    // None fails closed to untrusted (script is not exempt as landed, so any GIT_CONFIG* finding blocks).
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::load",
+        "obtain-absent:find_commit",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:find_tree",
+        1,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:get_path",
+        2,
+        "unproven",
+    ),
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "LandedTree::records",
+        "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
+    // Unreadable script files return ScriptRead::Skip; non-regular files and unreadable scripts are not trusted as landed.
+    (
+        "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
+        "read_script_file",
+        "obtain-absent:read_to_end",
         1,
         "unproven",
     ),
@@ -7190,6 +7295,8 @@ const ABSENCE_METHODS: &[&str] = &["try_exists", "exists", "is_file", "is_dir"];
 const ABSENCE_KINDS: &[&str] = &["NotFound", "InvalidFilename", "NotADirectory"];
 
 const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "LandedTree::records", "is_file", 1, "Type check on opened regular-file metadata when checking whether a script matches its landed blob; false fails closed to untrusted so any git-config override finding still blocks."),
+    ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "read_script_file", "is_file", 2, "Type checks on metadata before and after opening with O_NONBLOCK so FIFOs and directories never hang script inspection; non-regular files are skipped cleanly (TSK-1705)."),
     ("crates/codeflow-core/src/git/unreadable.rs", "read_regular_file", "is_file", 1, "Type check on symlink_metadata, which already succeeded; a non-file is not opened so a FIFO cannot block the scan, and it is reported as readable because only a refused stat or open counts (TSK-1315)."),
     ("crates/codeflow-core/src/git/unreadable.rs", "walk", "is_dir", 1, "Type check on a read_dir entry only chooses to descend; a non-directory entry is still read, so no file is skipped as absent (TSK-1315)."),
     ("crates/codeflow-core/src/hooks/gitleaks.rs", "private::open_folder", "is_dir", 1, "Type check on the descriptor opened without following a link; anything but a directory this user owns with mode 0700 refuses, which fails the scan as incomplete (TSK-412)."),
@@ -7240,6 +7347,10 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/bounded_file/confined/windows.rs", "check", "is_file", 1, "Type check on a held handle's metadata, obtained with its error propagated; a non-file non-directory returns invalid()."),
     ("crates/codeflow-core/src/delegate.rs", "inspect_continuations", "ErrorKind::NotFound", 1, "The turn directory is validated as a real private directory before this call, so a leaf that is not found is proven absence."),
     ("crates/codeflow-core/src/security/startup.rs", "Class::reaches_below", "is_dir", 2, "Type checks on metadata from metadata_optional, whose error refuses and whose proven absence alone reaches nothing, and on a directory entry's file_type, whose error refuses; they only choose between judging a file root by name and walking a directory (TSK-380)."),
+    ("crates/codeflow-core/src/security/saved_state.rs", "walk", "is_dir", 1, "Type check on symlink_metadata that succeeded; below a non-directory the rest of the path is kept as written and compared by its readings, and every other error marks the path unread."),
+    ("crates/codeflow-core/src/security/saved_state.rs", "walk", "ErrorKind::NotFound", 2, "The walk stats each component in order from the root, so a component that is not found lies beneath one that resolved as a directory; the missing suffix is kept as written and compared by its readings. A path ending in `.` or `..` whose folder is not found has no identity and is compared by its readings. Every other error marks the path unread."),
+    ("crates/codeflow-core/src/security/saved_state.rs", "Pass::copy", "is_dir", 1, "Only chooses whether a copy's destination is a folder the source lands in, followed through links except for `ln -n`; an error reads as not a folder, so the destination itself is compared. The hook stats as the user the command runs as, so a destination it cannot stat is one the copy cannot place a name below either."),
+    ("crates/codeflow-core/src/security/saved_state.rs", "Pass::may_be_tree", "is_dir", 1, "Type check on the followed metadata of a copy source; a directory, a link to one, and any error, not found included (an earlier command on the line may make the tree), read as a tree, the reading that also compares the folders above saved shell state."),
     ("crates/codeflow-core/src/security/arguments.rs", "execdir_dirs", "is_dir", 1, "Type check on a directory entry's file_type obtained with its error read as not-a-directory; it only decides whether the walk descends, and a name it cannot read already keeps the directory as a run location, so a mis-read never clears one (TSK-302)."),
     ("crates/codeflow-core/src/security/arguments.rs", "passes", "is_dir", 1, "Type check on an entry's file_type that only answers a find -type test; the type is None when it could not be read, and the test then passes, so the entry stays a candidate (TSK-302)."),
     ("crates/codeflow-core/src/security/arguments.rs", "passes", "is_file", 1, "Type check on an entry's file_type that only answers a find -type test; the type is None when it could not be read, and the test then passes, so the entry stays a candidate (TSK-302)."),
@@ -7277,6 +7388,7 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/hooks/delegate_turn.rs", "verify_exact_retry", "is_file", 1, "Symlink metadata was obtained fallibly; this rejects a non-regular result, not a missing input."),
     ("crates/codeflow-core/src/hooks/edit_guard.rs", "enforcement_patterns", "is_file", 1, "Git marker absence is proven; metadata errors propagate before classifying an existing linked-worktree gitfile."),
     ("crates/codeflow-core/src/hooks/edit_guard.rs", "find_candidates", "is_dir", 1, "Directory entry file_type errors propagate before testing the obtained type."),
+    ("crates/codeflow-core/src/hooks/edit_guard.rs", "normalize_case", "ErrorKind::NotFound", 1, "TSK-1275: An entry of a kept listing that is gone only sends the lookup to a fresh read of the directory; a match still needs the same device and inode, and the same error on the fresh read refuses."),
     ("crates/codeflow-core/src/hooks/git_discard.rs", "restore_paths", "is_dir", 1, "Missing paths are proven absent; existing symlink metadata errors propagate before directory classification."),
     ("crates/codeflow-core/src/hooks/git_guard.rs", "expand_components", "is_dir", 1, "Obtained entry FileType; failures produce GlobStop::Unreadable rather than omitting recursion."),
     ("crates/codeflow-core/src/hooks/git_guard.rs", "glob_directory", "is_dir", 1, "After proven absence handling, metadata errors are unproven; a known non-directory has no glob children."),
@@ -7293,6 +7405,9 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/hooks/repo.rs", "open_checkout", "is_dir", 1, "Marker metadata was obtained with errors propagated; this tests its type, not its existence."),
     ("crates/codeflow-core/src/hooks/repo.rs", "marker", "is_dir", 1, "Records the type of metadata symlink_metadata_optional obtained; a read error leaves the owner without a marker, so it is opened again, and a marker only detects change, so it never removes an owner."),
     ("crates/codeflow-core/src/hooks/repo.rs", "read_registration", "is_file", 1, "Marker metadata was obtained with errors propagated; the type selects the physical gitfile parent cross-check."),
+    ("crates/codeflow-core/src/hooks/repo.rs", "sibling_facts_unix", "is_file", 1, "TSK-1275: Type check on no-follow metadata already read; a read error, a link or any other type keeps the sibling's full open."),
+    ("crates/codeflow-core/src/hooks/repo.rs", "sibling_facts_unix", "is_dir", 1, "TSK-1275: Type check on no-follow metadata already read; a read error, a link or any other type keeps the sibling's full open."),
+    ("crates/codeflow-core/src/hooks/repo.rs", "shared_config_is_sibling_independent", "is_file", 1, "TSK-1275: Type check on no-follow metadata of the common config already read; a read error or a file that is not regular makes the shared configuration doubtful, which keeps every sibling's full open."),
     ("crates/codeflow-core/src/hooks/session_summary.rs", "unwritten", "ErrorKind::NotADirectory", 1, "Selects repair wording after a ledger write has already failed; the original LedgerUnwritten error remains."),
     ("crates/codeflow-core/src/hooks/session_summary.rs", "unwritten", "exists", 2, "Selects repair wording after a ledger write has already failed; the original LedgerUnwritten error remains."),
     ("crates/codeflow-core/src/hooks/session_summary.rs", "unwritten", "is_dir", 2, "Selects a repair path description after a failed ledger write, never converts it to successful writing."),

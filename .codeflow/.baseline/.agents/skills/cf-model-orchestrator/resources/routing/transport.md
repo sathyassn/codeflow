@@ -57,7 +57,7 @@ work. This table is the one home of these flags:
 | Seat | Production and building | Consult and review |
 |---|---|---|
 | Claude | `--permission-mode bypassPermissions` | `--permission-mode auto` |
-| Codex | `--ask-for-approval never -c 'permissions.cf-builder.description="CodeFlow builder seat"' -c 'permissions.cf-builder.filesystem={"~/.codeflow/locks"="write"}' -c permissions.cf-builder.network.allow_local_binding=false -c default_permissions="cf-builder"`, no `--sandbox` flag, from the main checkout root | `--ask-for-approval never`, no `--sandbox` flag, so the project's `cf-guard` profile applies |
+| Codex | `TMPDIR="$HOME/.cache/codeflow/seat-tmp/<seat>"` in the seat's environment, then `--ask-for-approval never -c 'permissions.cf-builder.description="CodeFlow builder seat"' -c 'permissions.cf-builder.filesystem={"~/.codeflow/locks"="write"}' -c permissions.cf-builder.network.allow_local_binding=false -c default_permissions="cf-builder"`, no `--sandbox` flag, from the main checkout root | `TMPDIR="$HOME/.cache/codeflow/seat-tmp/<seat>"` in the seat's environment, then `--ask-for-approval never`, no `--sandbox` flag, so the project's `cf-guard` profile applies |
 | Grok | Not qualified; no Grok seat builds (ADR-0075 D3, below) | `--permission-mode auto`, launched in its own task worktree |
 
 The Codex builder posture is ADR-0075 D1 as amended on 2026-10-05: a
@@ -82,7 +82,26 @@ config, they let a builder write both gate lock folders and the common
 cannot run that check, it says builder readiness is not established,
 and the launched seat's own writes are the evidence. A review seat gets
 none of these writes. A builder reports a failed push and the caller
-pushes. The Grok builder posture is ADR-0075 D3:
+pushes.
+
+Every Codex seat, builder or reviewer, starts with `TMPDIR` set to a
+folder of its own on disk, outside `/tmp` and outside any checkout:
+`$HOME/.cache/codeflow/seat-tmp/<seat>`, named after the seat. Before
+the seat starts, the launcher creates the folder if it is missing
+(`mkdir -p -m 700`) and then sets it to mode 700 (`chmod 700`), which
+also fixes a folder left by an earlier seat. `cf-guard`, and so `cf-builder`,
+makes `/tmp` read only: as a writable root, `/tmp` made Codex mount
+`--tmpfs /tmp/.git` on Linux, which leaves an empty `/tmp/.git` on the
+host that other tools then take for a repository (TSK-1690). The seat
+writes its temporary files to its `TMPDIR` folder instead, which Codex
+makes writable. On Linux, Codex can still mount an empty `.git` inside
+that `TMPDIR` folder, because the folder is a writable root; it stays
+inside the folder and never reaches `/tmp`. With `TMPDIR` unset, tools fall back to `/tmp`, which the
+seat cannot write; with `TMPDIR` under `/tmp`, that folder is a writable
+root again and can bring the mount back. So the launcher always sets it.
+The caller removes the folder when it closes the seat's tab.
+
+The Grok builder posture is ADR-0075 D3:
 `--always-approve --sandbox cf-guard-worktree`, launched in its own task
 worktree after a separate step saves folder trust for that exact directory,
 with readiness judged by the hooks that load. ADR-0075 still lists as

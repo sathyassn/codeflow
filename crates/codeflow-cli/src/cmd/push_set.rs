@@ -402,7 +402,20 @@ fn ci_target(
         &policy.protected_branches,
     )? {
         Some(Declared::Eligible(target)) if declared_bounds(root, destination, &target) => {
-            Some(target)
+            if let Some((default_name, _)) =
+                default_supersedes_target(root, &pushed.local_sha, &target, destination)?
+            {
+                dropped = true;
+                report.status.push(format!(
+                    "declared target '{}' is behind destination default '{}' for '{}'; the check uses the destination's default target",
+                    display_text(&target),
+                    display_text(&default_name),
+                    display_text(branch)
+                ));
+                None
+            } else {
+                Some(target)
+            }
         }
         Some(Declared::Eligible(target)) => {
             dropped = true;
@@ -1510,6 +1523,172 @@ fn declared_bounds(root: &Path, destination: &Destination<'_>, target: &str) -> 
         .is_some_and(|(_, tip)| tips.branches.get(target) == Some(&tip.to_string())))
 }
 
+/// Whether the destination's default branch supersedes the declared target
+/// `target` for `local_sha`: the declared target's advertised tip `target_tip`
+/// is an ancestor of `default_tip` (every commit on the declared integration
+/// line is already reachable from the destination default branch) and
+/// `target_base` (`merge-base(local_sha, target_tip)`) is a strict ancestor of
+/// `merge-base(local_sha, default_tip)`.
+///
+/// This occurs when a task branch (or stacked chain) is based on the
+/// destination's default branch while the epic's advertised integration line
+/// is strictly behind or already merged into the default branch. Active
+/// diverged integration lines with commits not yet in the default branch are
+/// never superseded. Falling back to the destination's default branch excludes
+/// only commits already on that default branch and keeps every commit the push
+/// adds to it.
+fn default_supersedes_base(
+    root: &Path,
+    local_sha: &str,
+    target: &str,
+    target_tip: &str,
+    target_base: &str,
+    destination: &Destination<'_>,
+) -> Result<Option<(String, String)>, String> {
+    let Ok(Ok(asked)) = destination.answer(root) else {
+        return Ok(None);
+    };
+    let Some((default_name, default_tip)) = &asked.default else {
+        return Ok(None);
+    };
+    if default_name == target {
+        return Ok(None);
+    }
+    let default_tip = default_tip.to_string();
+    let default_available = match destination.advertised(root) {
+        Advertised::Tips(tips) => tips.commits.binary_search(&default_tip).is_ok(),
+        Advertised::Failed(_) => false,
+    };
+    if !default_available && !is_commit(root, &default_tip)? {
+        return Ok(None);
+    }
+    if git(
+        root,
+        &["merge-base", "--is-ancestor", target_tip, &default_tip],
+    )?
+    .is_none()
+    {
+        return Ok(None);
+    }
+    let Some(default_base) = git(root, &["merge-base", local_sha, &default_tip])? else {
+        return Ok(None);
+    };
+    let default_base = default_base.strip_suffix('\n').unwrap_or(&default_base);
+    if target_base == default_base {
+        return Ok(None);
+    }
+    if git(
+        root,
+        &["merge-base", "--is-ancestor", target_base, default_base],
+    )?
+    .is_some()
+    {
+        return Ok(Some((default_name.clone(), default_base.to_string())));
+    }
+    Ok(None)
+}
+
+/// [`default_supersedes_base`] when the caller has not yet computed
+/// `merge-base(local_sha, target_tip)`.
+fn default_supersedes_target(
+    root: &Path,
+    local_sha: &str,
+    target: &str,
+    destination: &Destination<'_>,
+) -> Result<Option<(String, String)>, String> {
+    let Advertised::Tips(tips) = destination.advertised(root) else {
+        return Ok(None);
+    };
+    let Some(target_tip) = tips.branches.get(target) else {
+        return Ok(None);
+    };
+    if tips.commits.binary_search(target_tip).is_err() {
+        return Ok(None);
+    }
+    let Some(target_base) = git(root, &["merge-base", local_sha, target_tip])? else {
+        return Ok(None);
+    };
+    let target_base = target_base.strip_suffix('\n').unwrap_or(&target_base);
+    default_supersedes_base(
+        root,
+        local_sha,
+        target,
+        target_tip,
+        target_base,
+        destination,
+    )
+}
+
+fn declared_target_base(
+    root: &Path,
+    r: &PushRef,
+    branch: &str,
+    shown_branch: &str,
+    destination: &Destination<'_>,
+    tips: &AdvertisedTips,
+    notices: &mut Vec<String>,
+) -> Result<Option<(String, String)>, String> {
+    let declared = super::ci::judged_declared_target(
+        root,
+        branch,
+        &r.local_sha,
+        &destination.policy.protected_branches,
+    )?;
+    let Some(declared) = declared else {
+        return Ok(None);
+    };
+    let default = match destination.answer(root) {
+        Ok(Ok(answer)) => answer.default.as_ref(),
+        _ => None,
+    };
+    let target = match declared {
+        super::ci::Declared::Eligible(target) if declared_bounds(root, destination, &target) => {
+            target
+        }
+        super::ci::Declared::Eligible(target) | super::ci::Declared::Rejected { target, .. } => {
+            let Some((name, _)) = default else {
+                return Err(format!(
+                    "declared target '{target}' cannot bound the range and the destination has no default target"
+                ));
+            };
+            notices.push(format!(
+                "declared target '{target}' cannot bound the range; using the destination's default target '{}'",
+                display_text(name)
+            ));
+            name.clone()
+        }
+    };
+    let target = target.as_str();
+    let Some(tip) = tips.branches.get(target) else {
+        return Ok(None);
+    };
+    if tips.commits.binary_search(tip).is_err() {
+        notices.push(format!(
+            "declared target '{}' advertised at {tip} is not fetched here; \
+                 falling back to advertised-history range selection for '{shown_branch}'",
+            display_text(target)
+        ));
+        return Ok(None);
+    }
+    let Some(base) = git(root, &["merge-base", &r.local_sha, tip])? else {
+        return Ok(None);
+    };
+    let base = base.strip_suffix('\n').unwrap_or(&base);
+    if let Some((default_name, default_base)) =
+        default_supersedes_base(root, &r.local_sha, target, tip, base, destination)?
+    {
+        notices.push(format!(
+            "declared target '{}' is behind destination default '{}' for '{shown_branch}'; using '{}'",
+            display_text(target),
+            display_text(&default_name),
+            display_text(&default_name),
+        ));
+        Ok(Some((default_base, default_name)))
+    } else {
+        Ok(Some((base.to_string(), target.to_string())))
+    }
+}
+
 fn target_base(
     root: &Path,
     r: &PushRef,
@@ -1532,58 +1711,12 @@ fn target_base(
         }
         (old.to_string(), branch.to_string())
     } else {
-        let declared = super::ci::judged_declared_target(
-            root,
-            branch,
-            &r.local_sha,
-            &policy.protected_branches,
-        )?;
-        let Some(declared) = declared else {
+        let Some(selected) =
+            declared_target_base(root, r, branch, &shown_branch, destination, tips, notices)?
+        else {
             return Ok(None);
         };
-        let default = match destination.answer(root) {
-            Ok(Ok(answer)) => answer.default.as_ref(),
-            _ => None,
-        };
-        let target = match declared {
-            super::ci::Declared::Eligible(target)
-                if declared_bounds(root, destination, &target) =>
-            {
-                target
-            }
-            super::ci::Declared::Eligible(target)
-            | super::ci::Declared::Rejected { target, .. } => {
-                let Some((name, _)) = default else {
-                    return Err(format!(
-                        "declared target '{target}' cannot bound the range and the destination has no default target"
-                    ));
-                };
-                notices.push(format!(
-                    "declared target '{target}' cannot bound the range; using the destination's default target '{}'",
-                    display_text(name)
-                ));
-                name.clone()
-            }
-        };
-        let target = target.as_str();
-        let Some(tip) = tips.branches.get(target) else {
-            return Ok(None);
-        };
-        if tips.commits.binary_search(tip).is_err() {
-            notices.push(format!(
-                "declared target '{}' advertised at {tip} is not fetched here; \
-                     falling back to advertised-history range selection for '{shown_branch}'",
-                display_text(target)
-            ));
-            return Ok(None);
-        }
-        let Some(base) = git(root, &["merge-base", &r.local_sha, tip])? else {
-            return Ok(None);
-        };
-        (
-            base.strip_suffix('\n').unwrap_or(&base).to_string(),
-            target.to_string(),
-        )
+        selected
     };
     notices.push(format!(
         "range of '{shown_branch}' uses advertised target '{}': `codeflow ci --base {base} --head {}`",
@@ -1691,15 +1824,17 @@ fn existing_base(
 
 /// The exclusive base of `local_sha` against the `known` commits the
 /// destination holds: the boundary of what is new, or the pushed sha itself
-/// when nothing is. When several commits bound it, the newest of those on
-/// the pushed task's own integration line (`line`, its advertised tip) is
-/// the base: what the branch took from its line by a merge is the line's,
-/// already judged there, not the task's, so the range is the one its pull
-/// request into the line is judged on. Without such a line, [`narrowest`]
-/// picks among the boundaries, where `own` (the branch's own advertised
-/// sha) is not another ref. The base is always a commit the destination
-/// holds, so nothing new is left out. `None` means no boundary exists
-/// (no shared history); Git obtaining errors propagate to the push refusal.
+/// when nothing is. When `line` (the advertised tip of the pushed task's
+/// preferred integration line) is in `known` and shares history with
+/// `local_sha`, their merge-base is the base: what the branch took from its
+/// line is already judged there, not the task's, so the range is the one its
+/// pull request into the line is judged on, even when another advertised ref
+/// hides the line tip from `rev-list --boundary`. Without such a line,
+/// [`narrowest`] picks among the boundaries, where `own` (the branch's own
+/// advertised sha) is not another ref. The base is always a commit the
+/// destination holds, so nothing new is left out. `None` means no boundary
+/// exists (no shared history); Git obtaining errors propagate to the push
+/// refusal.
 fn bounded_by<'a>(
     root: &Path,
     local_sha: &str,
@@ -1721,25 +1856,12 @@ fn bounded_by<'a>(
         .split_terminator('\n')
         .filter_map(|l| l.strip_prefix('-'))
         .collect();
-    if let (Some(line), [_, _, ..]) = (line, bounds.as_slice()) {
-        let mut on_line = Vec::new();
-        for &bound in &bounds {
-            if git(root, &["merge-base", "--is-ancestor", bound, line])?.is_some() {
-                on_line.push(bound);
-            }
-        }
-        if !on_line.is_empty() {
-            let mut args = vec!["merge-base", "--independent"];
-            args.extend(&on_line);
-            if let Some(newest) = git(root, &args)? {
-                if let [only] = newest
-                    .strip_suffix('\n')
-                    .unwrap_or(&newest)
-                    .split('\n')
-                    .collect::<Vec<_>>()
-                    .as_slice()
-                {
-                    return Ok(Some((*only).to_string()));
+    if let Some(line) = line {
+        if !bounds.is_empty() && known.iter().any(|sha| sha.as_str() == line) {
+            if let Some(line_base) = git(root, &["merge-base", local_sha, line])? {
+                let line_base = line_base.strip_suffix('\n').unwrap_or(&line_base);
+                if !line_base.is_empty() {
+                    return Ok(Some(line_base.to_string()));
                 }
             }
         }
@@ -1799,7 +1921,8 @@ fn narrowest<'b>(
 
 /// The advertised tip of the integration line the pushed branch's task
 /// declares, when the branch carries a task and the destination has that
-/// line.
+/// line (or the destination default's advertised tip when the default branch
+/// supersedes a stale declared line).
 fn own_line_tip(
     root: &Path,
     r: &PushRef,
@@ -1820,6 +1943,9 @@ fn own_line_tip(
         .map_err(str::to_string)?
         .as_ref()
         .map_err(Clone::clone)?;
+    if default_supersedes_target(root, &r.local_sha, &target, destination)?.is_some() {
+        return Ok(asked.default.as_ref().map(|(_, tip)| tip.to_string()));
+    }
     Ok(asked
         .heads
         .iter()

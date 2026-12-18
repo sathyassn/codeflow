@@ -84,7 +84,7 @@ pub(super) fn check(root: &Path, args: &[String]) -> Option<String> {
         "remote" if remote_transport_args(sub, rest).is_some() => {
             check_remote_transport(root, remote_transport_args(sub, rest).unwrap())
         }
-        "fetch" | "pull" => fetch(root, rest, sub == "pull"),
+        "fetch" | "pull" => fetch_call(root, globals, rest, sub == "pull"),
         "push" => push(root, rest),
         _ => None,
     }
@@ -354,6 +354,22 @@ fn operands(args: &[String], pull: bool) -> Vec<String> {
     result
 }
 
+/// A fetch or pull with the global options before its subcommand: the
+/// global `--shallow-file` names a file the call writes (TSK-1680, Grok
+/// AC-5 review), then [`fetch`].
+fn fetch_call(root: &Path, globals: &[String], args: &[String], pull: bool) -> Option<String> {
+    if globals
+        .iter()
+        .any(|word| word == "--shallow-file" || word.starts_with("--shallow-file="))
+    {
+        let verb = if pull { "pull" } else { "fetch" };
+        return Some(format!(
+            "`--shallow-file` makes a {verb} write a file outside the repository's refs; {verb} without it"
+        ));
+    }
+    fetch(root, args, pull)
+}
+
 fn fetch(root: &Path, args: &[String], pull: bool) -> Option<String> {
     if args
         .iter()
@@ -361,12 +377,204 @@ fn fetch(root: &Path, args: &[String], pull: bool) -> Option<String> {
     {
         return Some("fetch must use the configured remote's own mapping, without a destination ref or --refmap".into());
     }
+    if let Some(reason) = fetch_option_refusal(args, pull) {
+        return Some(reason);
+    }
     let repo = match super::repo::open(root) {
         Ok(Some(repo)) => repo,
         Ok(None) => return None,
         Err(reason) => return Some(reason),
     };
+    if let Some(reason) = configured_fetch_refusal(root) {
+        return Some(reason);
+    }
     fetch_from_repository(root, args, pull, &repo, repo.remotes())
+}
+
+/// Long fetch and pull options that write or delete tags or reach
+/// submodules (TSK-1680, Grok AC-5 review). A
+/// shortened spelling Git accepts (`--ta`) counts as the full name; an exact
+/// option that only shares a prefix (`--prune`) does not.
+const REFUSED_FETCH_OPTIONS: &[&str] = &[
+    "tags",
+    "prune-tags",
+    "recurse-submodules",
+    "recurse-submodules-default",
+    "submodule-prefix",
+];
+
+/// Fetch and pull options spelled in full that share a prefix with a
+/// refused option.
+const ALLOWED_FETCH_PREFIXES: &[&str] = &["prune"];
+
+/// The short fetch and pull options that take a value, which ends a
+/// cluster of short options.
+const VALUE_SHORT_OPTIONS: &[char] = &['j', 'o', 's', 'X', 'S'];
+
+/// TSK-1680 (Grok AC-5 review): a fetch or pull writes only the configured
+/// mapping's remote-tracking refs. `--tags`, `--prune-tags` and the `tag`
+/// keyword write or delete `refs/tags/*`, which Git resolves before
+/// `refs/heads/*` for a short name; `--recurse-submodules` reaches
+/// submodules the guard does not judge. Turning recursion off stays
+/// allowed.
+fn fetch_option_refusal(args: &[String], pull: bool) -> Option<String> {
+    let verb = if pull { "pull" } else { "fetch" };
+    for arg in args.iter().take_while(|arg| *arg != "--") {
+        if let Some(long) = arg.strip_prefix("--") {
+            let (name, value) = long
+                .split_once('=')
+                .map_or((long, None), |(n, v)| (n, Some(v)));
+            let off = name == "no-recurse-submodules"
+                || (name == "recurse-submodules"
+                    && value.is_some_and(|value| {
+                        matches!(
+                            value.to_ascii_lowercase().as_str(),
+                            "no" | "false" | "off" | "0"
+                        )
+                    }));
+            if off || ALLOWED_FETCH_PREFIXES.contains(&name) {
+                continue;
+            }
+            if let Some(full) = REFUSED_FETCH_OPTIONS
+                .iter()
+                .find(|full| **full == name || (name.len() >= 2 && full.starts_with(name)))
+            {
+                return Some(format!(
+                    "`--{full}` makes a {verb} write refs or reach repositories outside the configured remote-tracking refs; {verb} without it"
+                ));
+            }
+        } else if let Some(short) = arg.strip_prefix('-') {
+            for letter in short.chars() {
+                if VALUE_SHORT_OPTIONS.contains(&letter) {
+                    break;
+                }
+                if matches!(letter, 't' | 'P') {
+                    return Some(format!(
+                        "`-{letter}` makes a {verb} write or delete tags; {verb} without it"
+                    ));
+                }
+            }
+        }
+    }
+    if operands(args, pull)
+        .iter()
+        .skip(1)
+        .any(|word| word == "tag")
+    {
+        return Some(format!(
+            "`tag <name>` makes a {verb} write refs/tags/<name>; {verb} the configured mapping instead"
+        ));
+    }
+    None
+}
+
+/// TSK-1680 (Grok AC-5 review): the configuration a plain fetch obeys. A
+/// configured fetch mapping is the destination a plain `git fetch` writes,
+/// so one that maps outside the remote's own `refs/remotes/<name>/` can
+/// replace a local branch, `main` included, as an explicit destination on
+/// the line would. A `tagOpt` other than `--no-tags` and a set `pruneTags`
+/// write or delete tags, and a set `fetch.recurseSubmodules` or
+/// `submodule.recurse` reaches submodules. Every configured remote is read,
+/// in every scope Git reads, because `--all`, `--multiple` and a remote
+/// group fetch remotes the line does not name. A negative mapping (`^…`), a
+/// mapping with no destination and a setting that is off pass. A read that
+/// fails refuses.
+fn configured_fetch_refusal(root: &Path) -> Option<String> {
+    const INSPECT: &str = "the operator inspects git config --show-origin --get-regexp '^(remote|fetch|submodule)\\.'";
+    let output = match crate::git::command()
+        .current_dir(root)
+        .args([
+            "config",
+            "--null",
+            "--get-regexp",
+            r"^(remote\..*\.(fetch|tagopt|prunetags)|fetch\.(prunetags|recursesubmodules)|submodule\.recurse)$",
+        ])
+        .output()
+    {
+        Ok(output) => output,
+        Err(error) => {
+            return Some(format!(
+                "cannot read the configured fetch settings: git could not run: {error}"
+            ))
+        }
+    };
+    // `git config --get-regexp` exits 1 when no key matches.
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return None;
+    }
+    if !output.status.success() {
+        return Some(format!(
+            "cannot read the configured fetch settings; {INSPECT}"
+        ));
+    }
+    let Ok(text) = std::str::from_utf8(&output.stdout) else {
+        return Some(format!(
+            "a configured fetch setting is not valid UTF-8; {INSPECT}"
+        ));
+    };
+    let off = |value: &str| {
+        matches!(
+            value.to_ascii_lowercase().as_str(),
+            "false" | "no" | "off" | "0"
+        )
+    };
+    for entry in text.split('\0').filter(|entry| !entry.is_empty()) {
+        let Some((key, value)) = entry.split_once('\n') else {
+            return Some(format!(
+                "cannot read the configured fetch setting `{entry}`; {INSPECT}"
+            ));
+        };
+        if matches!(
+            key,
+            "fetch.prunetags" | "fetch.recursesubmodules" | "submodule.recurse"
+        ) {
+            if off(value) {
+                continue;
+            }
+            return Some(format!(
+                "the configured `{key} = {value}` makes a plain fetch write tags or reach submodules; {INSPECT}"
+            ));
+        }
+        let Some(rest) = key.strip_prefix("remote.") else {
+            return Some(format!(
+                "cannot read the configured fetch setting key `{key}`"
+            ));
+        };
+        if let Some(name) = rest.strip_suffix(".tagopt") {
+            if value == "--no-tags" {
+                continue;
+            }
+            return Some(format!(
+                "the configured `remote.{name}.tagOpt = {value}` makes a plain fetch write tags; {INSPECT}"
+            ));
+        }
+        if let Some(name) = rest.strip_suffix(".prunetags") {
+            if off(value) {
+                continue;
+            }
+            return Some(format!(
+                "the configured `remote.{name}.pruneTags = {value}` makes a pruning fetch delete tags; {INSPECT}"
+            ));
+        }
+        let Some(name) = rest.strip_suffix(".fetch") else {
+            return Some(format!(
+                "cannot read the configured fetch setting key `{key}`"
+            ));
+        };
+        let mapping = value.strip_prefix('+').unwrap_or(value);
+        if mapping.starts_with('^') {
+            continue;
+        }
+        let Some((_, destination)) = mapping.split_once(':') else {
+            continue;
+        };
+        if !destination.is_empty() && !destination.starts_with(&format!("refs/remotes/{name}/")) {
+            return Some(format!(
+                "the configured fetch mapping `{value}` of remote {name} writes outside refs/remotes/{name}/ and can replace policy authority; {INSPECT}"
+            ));
+        }
+    }
+    None
 }
 
 fn fetch_from_repository(
