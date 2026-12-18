@@ -1,0 +1,11 @@
+id = "TSK-1726"
+uid = "575ae04f-4062-4810-b059-1a060a69ae22"
+kind = "TSK"
+title = "Fix exec-guard timeout and git-guard heredoc redirect parsing"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T18:54:17Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
