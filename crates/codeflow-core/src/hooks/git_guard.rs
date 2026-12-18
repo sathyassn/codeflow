@@ -4423,13 +4423,14 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// and ANSI-C and locale quoting (`$'...'`, `$"..."`) is decoded before and
 /// after joining ([`decode_dollar_quotes`]) so escapes inside a quote formed
 /// across a line continuation (`$\` newline `'\x2e...'`) still resolve to
-/// their real path. On a command with a `>` that still holds an unquoted `$'`
-/// or `$"` the decoder did not read ([`unread_dollar_quote`]), every word is
-/// kept in [`Redirects::unread`] and judged by name. A `$'` or `$"` inside
-/// quotes is plain text (`grep -v '^\s*$'`).
+/// their real path. On a command with an unquoted `>` that still holds an
+/// unquoted `$'` or `$"` the decoder did not read
+/// ([`has_unquoted_dollar_quote_and_redirect`]), every word is kept in
+/// [`Redirects::unread`] and judged by name. A `$'` or `$"` inside quotes is
+/// plain text (`grep -v '^\s*$'`).
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
     let joined = decode_dollar_quotes(&join_continuations(&decode_dollar_quotes(segment)));
-    if unread_dollar_quote(&joined) && joined.contains('>') {
+    if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
             .collect();
@@ -4445,6 +4446,59 @@ pub(crate) fn redirect_writes(segment: &str) -> Redirects {
         patterns,
         unread: Vec::new(),
     }
+}
+
+/// Whether `text` holds both an unquoted ANSI-C/locale quote prefix (`$'` or
+/// `$"`) and an unquoted `>` outside single and double quotes, or fails closed
+/// on constructs whose quoting this lightweight scanner does not track.
+///
+/// Quoted `$'` / `$"` endings (such as `grep -c '^<<<<<<<\|^>>>>>>>\|^=======$'`)
+/// and quoted `>` characters are ordinary text, never shell redirections.
+/// Any unclosed quote, command substitution (`$(` or backtick) outside single
+/// quotes, or `>(` process substitution fails closed so a real redirect can
+/// never be hidden.
+fn has_unquoted_dollar_quote_and_redirect(text: &str) -> bool {
+    if (!text.contains("$'") && !text.contains("$\"")) || !text.contains('>') {
+        return false;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut single, mut double, mut ansi_c) = (false, false, false);
+    let (mut dollar_quote, mut redirect) = (false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
+        match c {
+            '\\' if !single => i += 1,
+            '\'' if ansi_c => ansi_c = false,
+            '\'' if !double => single = !single,
+            '"' if !single && !ansi_c => double = !double,
+            '`' if !single && !ansi_c => return true,
+            '$' if !single && !double && !ansi_c => match chars.get(i) {
+                Some('\'') => {
+                    dollar_quote = true;
+                    ansi_c = true;
+                    i += 1;
+                }
+                Some('"') => {
+                    dollar_quote = true;
+                    double = true;
+                    i += 1;
+                }
+                Some('(') => return true,
+                _ => {}
+            },
+            '$' if double && chars.get(i) == Some(&'(') => return true,
+            '>' if !single && !double && !ansi_c => {
+                redirect = true;
+            }
+            _ => {}
+        }
+        if dollar_quote && redirect {
+            return true;
+        }
+    }
+    single || double || ansi_c
 }
 
 /// What the redirections of one command can write ([`redirect_writes`]).
@@ -4502,32 +4556,6 @@ fn decode_dollar_quotes(text: &str) -> String {
         }
     }
     out
-}
-
-/// Whether `text` holds an ANSI-C (`$'`) or locale (`$"`) quote outside
-/// single and double quotes, read with the quote state that
-/// [`decode_dollar_quotes`] keeps: a backslash outside single quotes escapes
-/// the next character, and each quote kind opens and closes only outside
-/// the other. After decoding before and after line-continuation joining, one
-/// is left only where the decoder could not eliminate it (such as `$$'`
-/// producing a `$'`). A `$'` or `$"` inside quotes is plain text.
-fn unread_dollar_quote(text: &str) -> bool {
-    let (mut single, mut double) = (false, false);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if !single => {
-                chars.next();
-            }
-            '\'' if !double => single = !single,
-            '"' if !single => double = !double,
-            '$' if !single && !double && matches!(chars.peek(), Some('\'' | '"')) => {
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// `text` with each backslash-newline outside single quotes removed, as the
@@ -4954,15 +4982,88 @@ pub(crate) fn line_path_words(line: &str) -> Vec<String> {
     .to_vec()
 }
 
+/// Sub-tokens extracted from an inline interpreter code argument (`python3 -c`,
+/// `node -e`, etc.) by splitting on whitespace and code punctuation while
+/// keeping paths, globs, variable references, and assignments intact.
+fn inline_code_subwords(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| {
+        c.is_ascii_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | '(' | ')' | ':')
+    })
+    .filter(|w| !w.is_empty())
+}
+
+/// Whether a sub-token from inline interpreter code should be kept in
+/// [`read_line_path_words`]: keep every path-like token, enforcement name,
+/// unresolved variable reference, and plain literal token; drop only non-path
+/// glob/brace syntax (such as regex literal `\n##`) that would otherwise be
+/// over-expanded as a shell glob.
+fn keep_inline_code_word(word: &str) -> bool {
+    if word.is_empty() {
+        return false;
+    }
+    let path_or_sensitive = word.contains('/')
+        || word.starts_with('.')
+        || enforcement_text(word).is_some()
+        || unresolved_word(word);
+    if path_or_sensitive {
+        return true;
+    }
+    !has_glob(word) && brace_words(word).is_some()
+}
+
+/// Words of an interpreter `segment` carrying inline code (`python3 -c CODE`,
+/// `node -e CODE`, etc.): preserves all non-code arguments (with `line_words`
+/// fallback), all redirections, and all path/sensitive/literal sub-tokens from
+/// the inline code while filtering only non-path glob-like code literals such
+/// as regex `r'\n##'`. Returns `None` when `segment` is not an interpreter
+/// invocation carrying inline code.
+fn interpreter_segment_path_words(segment: &str) -> Option<Vec<String>> {
+    let (mut words, _patterns) = command_argv_patterns(segment);
+    strip_reserved_words(&mut words);
+    let (program, rest) = strip_launchers(&words)?;
+    let family = crate::security::outward::interpreter_family(basename(program))?;
+    let code_positions = crate::security::outward::interpreter_code_positions(family, rest);
+    if code_positions.is_empty() {
+        return None;
+    }
+    let rest_start = words.len() - rest.len();
+    let mut kept = Vec::new();
+    for (idx, word) in words.into_iter().enumerate() {
+        if idx >= rest_start && code_positions.contains(&(idx - rest_start)) {
+            kept.extend(
+                inline_code_subwords(&word)
+                    .filter(|sub| keep_inline_code_word(sub))
+                    .map(str::to_string),
+            );
+        } else {
+            kept.extend(line_words(&word).map(str::to_string));
+            kept.push(word);
+        }
+    }
+    let redirects = redirect_writes(segment);
+    for target in redirects.targets.into_iter().chain(redirects.unread) {
+        kept.extend(line_words(&target).map(str::to_string));
+        kept.push(target);
+    }
+    for (target, _) in redirect_reads(segment) {
+        kept.extend(line_words(&target).map(str::to_string));
+        kept.push(target);
+    }
+    Some(kept)
+}
+
 fn read_line_path_words(line: &str) -> Vec<String> {
-    let tokens: Vec<String> = line_expansion(line)
-        .segments
-        .iter()
-        .flat_map(|segment| shell_tokens(segment))
-        .collect();
-    line_words(line)
-        .map(str::to_string)
-        .chain(tokens)
+    let mut words = Vec::new();
+    for segment in &line_expansion(line).segments {
+        if let Some(kept) = interpreter_segment_path_words(segment) {
+            words.extend(kept);
+        } else {
+            words.extend(line_words(segment).map(str::to_string));
+            words.extend(shell_tokens(segment));
+        }
+    }
+    words
+        .into_iter()
         .flat_map(|word| {
             let value = word
                 .split_once('=')
@@ -4988,12 +5089,12 @@ pub(crate) fn line_path_readings(line: &str) -> Vec<(String, bool)> {
 }
 
 fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
-    let tokens = line_expansion(line)
+    let tokens: Vec<(String, bool)> = line_expansion(line)
         .segments
         .iter()
         .flat_map(|segment| shell_words(segment))
         .map(|word| (word.text, word.pattern))
-        .collect::<Vec<_>>();
+        .collect();
     line_words(line)
         .map(|word| (word.to_string(), false))
         .chain(tokens)
@@ -14549,7 +14650,7 @@ fn requests_in_place(args: &[String]) -> bool {
 /// The argument indices of the files an in-place `sed` may write, in either
 /// grammar. The script operand, the backup suffix and the option values are
 /// never files.
-fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
+pub(crate) fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
     let mut indices = Vec::new();
     for spec in SED_GRAMMARS {
         for at in sed_operand_indices_in(args, spec) {
@@ -14563,6 +14664,9 @@ fn sed_file_operand_indices(args: &[String]) -> Vec<usize> {
 
 /// The files an in-place `sed` may write, in either grammar. The script
 /// operand, the backup suffix and the option values are never files.
+/// Only the tests read the deduplicated list; the guard walks
+/// `sed_file_operand_indices` directly.
+#[cfg(test)]
 fn sed_file_operands(args: &[String]) -> Vec<&str> {
     let mut files = Vec::new();
     for at in sed_file_operand_indices(args) {
@@ -14961,6 +15065,58 @@ impl<'a> ParsedOptions<'a> {
     fn has_long(&self, name: &str) -> bool {
         self.long.iter().any(|(written, _)| *written == name)
     }
+
+    /// Take every argument from `from` on as an operand.
+    fn take_rest_as_operands<S: AsRef<str>>(&mut self, args: &'a [S], from: usize) {
+        self.operands.extend(args[from..].iter().map(AsRef::as_ref));
+        self.operand_indices.extend(from..args.len());
+    }
+
+    /// Read one short-option cluster such as `-xvf`, whose body after the
+    /// `-` is `cluster`; `index` is the next unread argument. A letter that
+    /// takes a value ends the cluster, taking the rest of it or, when that
+    /// is empty, the next argument. Returns the next unread argument.
+    fn read_short_cluster<S: AsRef<str>>(
+        &mut self,
+        token: &'a str,
+        cluster: &'a str,
+        args: &'a [S],
+        mut index: usize,
+        spec: &OptionSpec,
+    ) -> usize {
+        for (offset, letter) in cluster.char_indices() {
+            if !spec.short.iter().any(|(known, _)| *known == letter) {
+                self.unread.push(token);
+            }
+            self.short.push(letter);
+            self.sequence.push(Seen::Short(letter));
+            let rest = &cluster[offset + letter.len_utf8()..];
+            match spec.short_arity(letter) {
+                Arity::Flag => {}
+                Arity::AttachedValue => {
+                    if !rest.is_empty() {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+                Arity::Value => {
+                    if rest.is_empty() {
+                        if let Some(value) = args.get(index) {
+                            self.values.push((Seen::Short(letter), value.as_ref()));
+                        } else {
+                            self.unread.push(token);
+                            self.missing.push(token);
+                        }
+                        index += 1;
+                    } else {
+                        self.values.push((Seen::Short(letter), rest));
+                    }
+                    break;
+                }
+            }
+        }
+        index
+    }
 }
 
 /// Walk the arguments once, in order, the way the command's own parser does.
@@ -14998,10 +15154,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             if body.is_empty() {
                 parsed.ended = true;
                 parsed.separated = Some(parsed.operands.len());
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             let (name, attached) = match body.split_once('=') {
@@ -15012,10 +15165,7 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             let canonical = spec.resolve_long(written);
             if canonical == Some(END_OF_OPTIONS) {
                 parsed.ended = true;
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             if canonical.is_none() {
@@ -15041,45 +15191,12 @@ fn parse_options_mode<'a, S: AsRef<str>>(
             parsed.operands.push(token);
             parsed.operand_indices.push(index - 1);
             if stop_at_operand {
-                parsed
-                    .operands
-                    .extend(args[index..].iter().map(AsRef::as_ref));
-                parsed.operand_indices.extend(index..args.len());
+                parsed.take_rest_as_operands(args, index);
                 return parsed;
             }
             continue;
         };
-        for (offset, letter) in cluster.char_indices() {
-            if !spec.short.iter().any(|(known, _)| *known == letter) {
-                parsed.unread.push(token);
-            }
-            parsed.short.push(letter);
-            parsed.sequence.push(Seen::Short(letter));
-            let rest = &cluster[offset + letter.len_utf8()..];
-            match spec.short_arity(letter) {
-                Arity::Flag => {}
-                Arity::AttachedValue => {
-                    if !rest.is_empty() {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-                Arity::Value => {
-                    if rest.is_empty() {
-                        if let Some(value) = args.get(index) {
-                            parsed.values.push((Seen::Short(letter), value.as_ref()));
-                        } else {
-                            parsed.unread.push(token);
-                            parsed.missing.push(token);
-                        }
-                        index += 1;
-                    } else {
-                        parsed.values.push((Seen::Short(letter), rest));
-                    }
-                    break;
-                }
-            }
-        }
+        index = parsed.read_short_cluster(token, cluster, args, index, spec);
     }
     parsed
 }
@@ -16374,7 +16491,7 @@ const ENV_LONG: &[(&str, Option<bool>)] = &[
 
 /// The long option `name` names, exactly or as an unambiguous
 /// abbreviation, with whether it takes a value ([`ENV_LONG`]).
-fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
+pub(crate) fn env_long_option(name: &str) -> Result<(&'static str, Option<bool>), &'static str> {
     if let Some(&exact) = ENV_LONG.iter().find(|(full, _)| *full == name) {
         return Ok(exact);
     }
@@ -26674,6 +26791,13 @@ mod sed_grammar_tests {
         assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
     }
 
+    fn shell_quote_path(path: &Path) -> String {
+        let slashed = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
+            path.to_path_buf(),
+        ));
+        format!("'{}'", slashed.replace('\'', "'\\''"))
+    }
+
     fn assert_refused(commands: &[&str], root: &Path) {
         let wrong: Vec<&&str> = commands.iter().filter(|c| !refused(c, root)).collect();
         assert!(wrong.is_empty(), "should refuse: {wrong:?}");
@@ -27391,9 +27515,11 @@ mod sed_grammar_tests {
         std::fs::write(root.join("evil.sed"), "w .codeflow/policy.json\n").unwrap();
         assert_allowed(
             &[
-                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file
-                "sed -i \"/a\\/foo$/d\" src/f.txt",
-                "sed -i '' \"/a\\/foo$/d\" src/f.txt",
+                // Double-quoted script ending in `$` (literal `$` before `/`) on an ordinary file.
+                // Use a two-letter prefix (`ab`) so Windows's intentional one-letter MSYS drive
+                // stripping in `startup::drive_free` does not map `/a` to `/`.
+                "sed -i \"/ab\\/foo$/d\" src/f.txt",
+                "sed -i '' \"/ab\\/foo$/d\" src/f.txt",
                 // Flag variants on an ordinary file
                 "sed -i -f safe.sed src/f.txt",
                 "sed -i --expression='/^foo/d' src/f.txt",
@@ -27449,6 +27575,182 @@ mod sed_grammar_tests {
                 "sed -ni '/^foo$/p' .codeflow/policy.json",
                 "sed -i -e '/^foo$/d' .codeflow/policy.json",
                 "sed -e '/^foo$/d' -i .codeflow/policy.json",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_quoted_redirect_tokens_in_grep_regex_are_not_redirects() {
+        let (_dir, root) = project();
+        for cmd in [
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md",
+            r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' .codeflow/policy.json",
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" README.md"#,
+            r#"grep -c "^<<<<<<<\|^>>>>>>>\|^=======$" .codeflow/policy.json"#,
+        ] {
+            assert!(
+                !super::has_unquoted_dollar_quote_and_redirect(cmd),
+                "quoted regex must not trigger dollar-quote redirect fallback: {cmd}"
+            );
+            let writes = super::redirect_writes(cmd);
+            assert!(
+                writes.targets.is_empty() && writes.unread.is_empty(),
+                "quoted redirect tokens must not parse as redirects: {cmd}: targets={:?}, unread={:?}",
+                writes.targets,
+                writes.unread
+            );
+            let findings = judged(cmd, &root);
+            assert!(
+                findings.is_empty(),
+                "read-only grep with quoted conflict-marker regex must be allowed: {cmd}: {findings:?}"
+            );
+        }
+
+        // Fail-closed unit checks on the dollar-quote + redirect scanner:
+        // ANSI-C escapes, nested command substitution, backticks, unclosed
+        // quotes, and process substitution must all fail closed.
+        for fail_closed in [
+            r"printf x $'\'' > .codeflow/policy.json",
+            r#"echo $'a' "$(echo '"')" > .codeflow/policy.json"#,
+            r#"echo $'a' `echo '"'` > .codeflow/policy.json"#,
+            r"echo $'x' | tee >(tee .codeflow/policy.json)",
+            r"printf x $'unclosed > .codeflow/policy.json",
+        ] {
+            assert!(
+                super::has_unquoted_dollar_quote_and_redirect(fail_closed),
+                "dollar-quote + redirect scanner must fail closed: {fail_closed}"
+            );
+        }
+
+        // Real redirects overwriting enforcement paths must still refuse.
+        assert_refused(
+            &[
+                r"grep -c '^<<<<<<<\|^>>>>>>>\|^=======$' README.md > .codeflow/policy.json",
+                r#"echo "foo$" > .codeflow/policy.json"#,
+                r"printf x > $'.codeflow/\x70olicy.json'",
+                r"printf x $'\'' > .codeflow/policy.json",
+                r#"echo $'a' "$(echo '"')" > .codeflow/policy.json"#,
+                r"echo $'x' | tee >(tee .codeflow/policy.json)",
+                r"echo '>' > .codeflow/policy.json",
+                r"echo x &> .codeflow/policy.json",
+                r"echo x >| .codeflow/policy.json",
+                r"echo x 2> .codeflow/policy.json",
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn wq1264_inline_python_regex_literal_is_not_curl_output_target() {
+        let (_dir, root) = project();
+
+        // No-python baseline control for unresolved `curl -o "$OUT"`:
+        // neither `line_names` nor `integrity_write_violation` treats the
+        // unresolved variable alone as naming an enforcement path.
+        let baseline_curl = r#"curl -sS -o "$OUT" https://example.com"#;
+        assert!(
+            super::line_names(baseline_curl, &root, &root).is_none(),
+            "no-python baseline curl -o \"$OUT\" must not trigger line_names"
+        );
+        let curl_tokens = super::shell_tokens(baseline_curl);
+        let baseline_violation = super::integrity_write_violation(
+            &curl_tokens,
+            &super::Redirects::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+            baseline_curl,
+        );
+        assert!(
+            baseline_violation.is_none(),
+            "no-python baseline curl -o \"$OUT\" must not trigger integrity_write_violation: {baseline_violation:?}"
+        );
+
+        let compound_unresolved = r#"curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#;
+        assert!(
+            super::line_names(compound_unresolved, &root, &root).is_none(),
+            "inline python3 -c regex literal r'\\n##' must not trigger line_names"
+        );
+
+        let curl_violation = super::integrity_write_violation(
+            &curl_tokens,
+            &super::Redirects::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+            compound_unresolved,
+        );
+        assert!(
+            curl_violation.is_none(),
+            "curl must not misread inline python3 -c regex literal as output target: {curl_violation:?}"
+        );
+
+        // Inline code path tokens and variable references are preserved in
+        // `line_path_words` rather than dropping the entire `-c` argument.
+        let pipe_write = r#"curl -sS https://x | python3 -c "open('.codeflow/policy.json','w').write(sys.stdin.read())""#;
+        let var_write = r#"OUT=.codeflow/policy.json; python3 -c "open('$OUT','w')""#;
+        let pipe_words = super::line_path_words(pipe_write);
+        assert!(
+            pipe_words.iter().any(|w| w == ".codeflow/policy.json"),
+            "inline python3 -c path token must be kept in line_path_words: {pipe_words:?}"
+        );
+        let var_words = super::line_path_words(var_write);
+        assert!(
+            var_words.iter().any(|w| w == "$OUT")
+                && var_words.iter().any(|w| w == ".codeflow/policy.json"),
+            "inline python3 -c variable and assignment value must be kept in line_path_words: {var_words:?}"
+        );
+
+        let fake_home = shell_quote_path(&root.join("fake-home"));
+        let spaced_home = shell_quote_path(&root.join("fake home dir"));
+        let home_cmd = format!(
+            r#"HOME={fake_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
+        let spaced_home_cmd = format!(
+            r#"HOME={spaced_home}; curl -sS -o "$HOME/sub/page.md" https://example.com && python3 -c "import re; re.split(r'\n##', open('$HOME/sub/page.md').read())""#
+        );
+        for allowed in [
+            r#"curl -sS -o /tmp/out.txt https://example.com && python3 -c "import re; re.split(r'\n##', open('/tmp/out.txt').read())""#,
+            r#"curl -sS https://example.com | python3 -c "import re, sys; re.split(r'\n##', sys.stdin.read())""#,
+            r#"OUT=/tmp/page.md; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', open('$OUT').read())""#,
+            home_cmd.as_str(),
+            spaced_home_cmd.as_str(),
+        ] {
+            let findings = judged(allowed, &root);
+            assert!(
+                findings.is_empty(),
+                "compound curl + python3 -c with r'\\n##' must be allowed: {allowed}: {findings:?}"
+            );
+        }
+
+        // Inline python writes to enforcement paths must still be detected by
+        // `line_names` and blocked by the full exec guard pipeline.
+        for blocked_py in [pipe_write, var_write] {
+            assert!(
+                super::line_names(blocked_py, &root, &root).is_some(),
+                "line_names must still detect enforcement path in inline python: {blocked_py}"
+            );
+            let violations = super::super::exec_guard::evaluate_at(
+                blocked_py,
+                &crate::hooks::SecuritySection::default(),
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                violations.iter().any(|v| v.level == PolicyLevel::Block),
+                "exec_guard must block inline python write to enforcement path: {blocked_py}: {violations:?}"
+            );
+        }
+
+        // Real curl/redirect writes to enforcement paths must still refuse in git_guard.
+        assert_refused(
+            &[
+                r#"curl -sS -o .codeflow/policy.json https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"curl -sS --output .git/hooks/pre-commit https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"OUT=.codeflow/policy.json; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
+                r#"python3 -c "import re; re.split(r'\n##', 'x')" > .codeflow/policy.json"#,
             ],
             &root,
         );

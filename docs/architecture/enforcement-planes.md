@@ -144,7 +144,7 @@ default branch at one commit, and nothing else (ADR-0091).
   `refs/remotes/<remote>/HEAD` names (a tracking branch of that remote).
   Line or task records add nothing, and local commits cannot relax them.
 - An unset remote HEAD, or one not naming a tracking branch, refuses;
-  `main` or `master` is never guessed.
+  `main` or `master` is never guessed; a missing line reads `main`.
 - An empty tracking namespace refuses unless the remote, when asked,
   advertises no refs: initialization, judged by `HEAD`. No remote is local
   only, judged the same way. A proven absent policy file selects shipped
@@ -259,7 +259,8 @@ CI also carries the **security-review** job (ADR-0016).
 - Its deterministic floor is `osv-scanner`, stack-agnostic software
   composition analysis (SCA) across every lockfile ecosystem. It is the
   universal floor today.
-- The `cf-security-reviewer` dual-vendor red-team is layered on top.
+- The unified `cf-review` dual-vendor red-team (`references/security.md`, with
+  `cf-reviewer` as same-family fallback) is layered on top.
 - Per-stack scanners such as `cargo audit`, `pip-audit`, `govulncheck` or
   `semgrep` are an optional future extension.
 

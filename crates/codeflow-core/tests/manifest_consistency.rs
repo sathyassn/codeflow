@@ -795,13 +795,15 @@ const UNSHIPPED_FILES: [&str; 6] = [
 /// The present review example stays: the visual guide line (EPC-016) made
 /// it the figure-block example that document-authoring and the present tests
 /// read, so the release line keeps it.
-const RETIRED_FILES: [&str; 6] = [
+const RETIRED_FILES: [&str; 7] = [
     "agents/skills/cf-model-orchestrator/references/other-hosts.md",
     "agents/skills/cf-model-orchestrator/resources/routing/assignment.md",
     "agents/skills/cf-model-orchestrator/resources/routing/effort.md",
     "agents/skills/cf-model-orchestrator/resources/routing/hosts.md",
     "agents/skills/cf-model-orchestrator/resources/routing/review.md",
     "agents/skills/cf-model-orchestrator/resources/routing/roles.md",
+    // Folded into cf-review/references/security.md and cf-reviewer.md (TSK-1711).
+    "claude/agents/cf-security-reviewer.md",
     // ci/codeflow-registry.yml was retired by TSK-184 and is shipped again
     // by TSK-336: push, schedule and dispatch check the registry there, so
     // they create no check under a `trusted:` name.
@@ -1625,6 +1627,76 @@ fn model_orchestrator_source_live_and_baseline_copies_are_byte_identical() {
 #[test]
 fn editorial_source_live_and_baseline_copies_are_byte_identical() {
     assert_skill_source_live_and_baseline_copies("cf-editorial-review");
+}
+
+/// The unified pre-PR/MR review skill and its five trigger-loaded domain
+/// checklists are managed across source, both harness mirrors, and baselines.
+#[test]
+fn review_source_live_and_baseline_copies_are_byte_identical() {
+    assert_skill_source_live_and_baseline_copies("cf-review");
+    let root = repo_root();
+    let base = root.join("assets/base/agents/skills/cf-review/references");
+    for checklist in [
+        "security.md",
+        "frontend-ui.md",
+        "backend-api-data.md",
+        "infra-ci-scripts.md",
+        "docs-artifacts.md",
+    ] {
+        assert!(
+            base.join(checklist).is_file(),
+            "missing cf-review domain checklist: {checklist}"
+        );
+    }
+
+    // Pipeline workflow is managed (3-way merge) so adopters automatically
+    // migrate off the retired cf-security-reviewer agent to unified cf-reviewer.
+    let pipeline_src =
+        std::fs::read_to_string(root.join("assets/base/claude/workflows/pipeline.workflow.js"))
+            .expect("read base pipeline.workflow.js");
+    let pipeline_live =
+        std::fs::read_to_string(root.join(".claude/workflows/pipeline.workflow.js"))
+            .expect("read live pipeline.workflow.js");
+    let pipeline_base = std::fs::read_to_string(
+        root.join(".codeflow/.baseline/.claude/workflows/pipeline.workflow.js"),
+    )
+    .expect("read baseline pipeline.workflow.js");
+    assert_eq!(
+        pipeline_src, pipeline_live,
+        "live pipeline.workflow.js drifted from base"
+    );
+    assert_eq!(
+        pipeline_src, pipeline_base,
+        "baseline pipeline.workflow.js drifted from base"
+    );
+    assert!(
+        !pipeline_src.contains("cf-security-reviewer"),
+        "pipeline.workflow.js must not reference retired cf-security-reviewer"
+    );
+
+    let manifest = ScaffoldManifest::load(&DirSource::new(root.join("assets")))
+        .expect("shipped manifest loads");
+    let pipeline_entry = manifest
+        .entries
+        .iter()
+        .find(|e| e.src == "claude/workflows/pipeline.workflow.js")
+        .expect("pipeline.workflow.js entry in scaffold-manifest.toml");
+    assert_eq!(
+        pipeline_entry.ownership,
+        Ownership::Managed,
+        "pipeline.workflow.js must be managed so adopters migrate off retired cf-security-reviewer"
+    );
+
+    for ci_path in [
+        "assets/base/ci/codeflow-ci.yml",
+        ".github/workflows/codeflow-ci.yml",
+    ] {
+        let ci_text = std::fs::read_to_string(root.join(ci_path)).expect("read codeflow-ci.yml");
+        assert!(
+            !ci_text.contains("cf-security-reviewer"),
+            "{ci_path} still references retired cf-security-reviewer"
+        );
+    }
 }
 
 /// Design direction is also a managed cross-harness skill. Pin its source,

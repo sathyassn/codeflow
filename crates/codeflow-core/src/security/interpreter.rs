@@ -2439,6 +2439,10 @@ fn search_root_matches(
         .iter()
         .map(|pattern| selector_matchers(pattern))
         .collect::<Result<Vec<_>, _>>()?;
+    #[cfg(test)]
+    let fixture_root = crate::portable_path::fixture_walk_root(root);
+    #[cfg(test)]
+    let root = fixture_root.as_deref().unwrap_or(root);
     // The guard cannot reproduce every ignore source or same-line edit.
     // Inspect ignored names too, under the same metadata budget.
     let root_path = crate::hooks::git_guard::prospective_path(root)

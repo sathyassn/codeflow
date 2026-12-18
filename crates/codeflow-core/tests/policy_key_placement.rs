@@ -30,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use codeflow_core::hooks::policy_schema::{schema, DEPRECATED_KEYS};
+use codeflow_core::hooks::policy_schema::{schema, validate_policy_str, DEPRECATED_KEYS};
 use codeflow_core::scaffold::{
     self, AssetSource, DirSource, InitAnswers, InitOptions, Tier, UpdateOptions,
 };
@@ -42,9 +42,7 @@ use git_isolation::isolate_git;
 
 #[test]
 fn inline_allow_policy_is_opt_in_and_accepts_only_trusted_or_never() {
-    use codeflow_core::hooks::policy_schema::{
-        default_policy_value, spec_for, validate_policy_str, KeyKind,
-    };
+    use codeflow_core::hooks::policy_schema::{default_policy_value, spec_for, KeyKind};
 
     let key = "git.secret_scan_inline_allow";
     let spec = spec_for(key).expect("inline allow key is discoverable");
@@ -90,6 +88,17 @@ const LAST_RELEASE_TEMPLATE: &str = include_str!("fixtures/policy-last-release.j
 
 /// The two policy files the rule covers, repository-relative.
 const GUARDED_FILES: [&str; 2] = ["assets/base/policy.json", ".codeflow/policy.json"];
+
+/// Keys opted in for this repository's own `.codeflow/policy.json` before the
+/// release that introduces them publishes. Each stays absent from
+/// `assets/base/policy.json`, so `codeflow update` never writes it to an
+/// adopter's policy; `.codeflow/policy.json` is still validated against the
+/// current schema. Remove an entry once `policy-schema-last-release.tsv`
+/// refreshes past the release that ships it.
+///
+/// - `git.agent_remote_urls`: TSK-1636 enables TSK-1479's agent fetch/push
+///   admission in this repository, whose CI builds `codeflow` from source.
+const INSTALLED_POLICY_ONLY_KEYS: [&str; 1] = ["git.agent_remote_urls"];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -191,7 +200,19 @@ fn shipped_and_installed_policy_hold_only_what_the_last_release_accepts() {
     let released = last_release_schema();
     let root = repo_root();
     for rel in GUARDED_FILES {
-        let problems = release_problems(&read(&root.join(rel)), &released);
+        let text = read(&root.join(rel));
+        validate_policy_str(&text)
+            .unwrap_or_else(|errors| panic!("{rel} fails current schema validation: {errors:?}"));
+        let mut problems = release_problems(&text, &released);
+        if rel == ".codeflow/policy.json" {
+            problems.retain(|problem| {
+                !INSTALLED_POLICY_ONLY_KEYS.iter().any(|key| {
+                    problem
+                        .strip_prefix(key)
+                        .is_some_and(|rest| rest == " (unknown to the last release)")
+                })
+            });
+        }
         assert!(problems.is_empty(), "{}", placement_message(rel, &problems));
     }
 }

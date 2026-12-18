@@ -89,7 +89,7 @@ Each row below is one check, in the order doctor prints it.
 | `sandbox` | The text rule the exec guard applies (ADR-0088), through the function the hook uses, for a session started at the project root; the policy; the CodeFlow state root against the project, the temporary directory and every Claude settings layer's `allowWrite` and `additionalDirectories` | Fail: the policy cannot be read, or a Claude write grant reaches the state root. Note: `text rule: strict` with the reason, or `text rule: relaxed by operator choice, not verified` with the ref it was read from, which is the remote-tracking state as last fetched; either way, the level each kind of finding takes; Codex and Grok write grants are not checked | Nothing for the strict rule. To relax it, the operator lands `security.text_guard: relaxed` in `.codeflow/policy.json` on every protected ref the hook reads, then fetches; a `relaxed` in the working copy, a local branch or tag, or a repository without a remote is not honoured |
 | `config` | Every `.json` file under `.codeflow/`, parsed recursively | Warn: `.codeflow/` does not exist. Fail: a listed file does not parse, or the directory could not be scanned | Run `codeflow init` when the directory is missing. Repair the JSON in each listed file |
 | `permissions` | The owner write bit on `.codeflow/`, on Unix only, then whether this process can write the directories essential and full gates write outside the worktree: the lock directories (`locks/` under the CodeFlow home and `codeflow/` under the git common directory) and `gate-runs/` under the CodeFlow home. Says so when it runs inside the Claude Code sandbox (`SANDBOX_RUNTIME` set). Also reports what the `cf-builder` and `cf-guard` profiles in `.codex/config.toml` grant on `~/.codeflow/locks` and `~/.codeflow/gate-runs`, following `extends` and counting a grant on a covering folder; that report reads configuration and never changes the result. Inside a Codex seat (`CODEX_SANDBOX` set), an unwritable `gate-runs/` is reported with the words "only a full gate copies its record there, so quick and essential gates are not stopped (a grant on it is the operator's decision)", and the check adds the builder seat's limits, which begin "shipped defaults, not measured for this seat": the seat can write its worktree, commit, push branches, claim a task, take the gate lock folders and run `codeflow reserve`, quick and essential gates, and cannot write the shared git config file or `~/.codeflow/gate-runs` (only a full run copies its record there). The seat can take a heavy-run slot under its `~/.codeflow/locks` grant, and a full gate that keeps its evidence runs outside the seat (issue 254) | Fail: `.codeflow/` is not writable. Warn: a named gate directory is not writable, so essential and full gates, heavy quick targets and `codeflow reserve` refuse with `gate lock unavailable` before taking a heavy-run slot, or a gate fails to keep its evidence | Give the owner write permission on `.codeflow/`. For a gate directory, inside the Claude sandbox the operator adds `~/.codeflow/locks` to `sandbox.filesystem.allowWrite` (the shipped presets allow it, and `codeflow update` adds it). No preset grants `~/.codeflow/gate-runs`, so a full gate that keeps its evidence runs outside the sandbox, in the operator's terminal or as an approved unsandboxed run; a builder completing its own full run is a separate approved task (issue 254). Inside a Codex seat (`CODEX_SANDBOX` set), a review seat writes neither folder by design, so `codeflow reserve` and quick-mode heavy targets run in a builder seat relaunched with the builder launch in cf-model-orchestrator's `resources/routing/transport.md`; `codeflow doctor --preflight` checks that launch |
-| `policy-source` | Where the agent guards read `.codeflow/policy.json` and `.codeflow/project.toml`: the remote's default branch as last fetched, named by `refs/remotes/<remote>/HEAD`, at one commit; `HEAD` (or the working copy on an unborn `HEAD`) only for initialization, a remote that advertises no refs, or local only, no remote. It never fetches; with no tracking refs it asks the remote whether it has any | Fail: the source cannot be read, such as several remotes without an `origin`, an unset remote HEAD or one that names no tracking branch, a dangling remote HEAD, or no tracking refs for a remote that has refs. Ok names the authority ref and its commit, or the labelled state, and any local policy drift | Run `git fetch`. For an unset remote HEAD, the operator runs `git remote set-head <remote> -a` ([enforcement planes](architecture/enforcement-planes.md#in-session-guards)) |
+| `policy-source` | Where the agent guards read `.codeflow/policy.json` and `.codeflow/project.toml`: the remote's default branch as last fetched, named by `refs/remotes/<remote>/HEAD`, at one commit; `HEAD` (or the working copy on an unborn `HEAD`) only for initialization, a remote that advertises no refs, or local only, no remote. It never fetches; with no tracking refs it asks the remote whether it has any | Fail: the source cannot be read, such as several remotes without an `origin`, an unset remote HEAD or one that names no tracking branch, a dangling remote HEAD (except a missing `integration/` line while `refs/remotes/<remote>/main` names a commit, which reads `main` labelled as a fallback), or no tracking refs for a remote that has refs. Ok names the authority ref and its commit, or the labelled state, and any local policy drift | Run `git fetch`. For an unset remote HEAD, the operator runs `git remote set-head <remote> -a` ([enforcement planes](architecture/enforcement-planes.md#in-session-guards)) |
 | `secret-engine` | `git.secret_scan_engine` and `git.secret_scan` in the effective policy; with `gitleaks`, the absolute folders on PATH in order, the first `gitleaks` found, its SHA-256, and its version when the checksum is the pinned one. It runs only a binary whose checksum matches | Fail at `block`, warn at `warn`: no binary is pinned for this platform, gitleaks is not on PATH, the file found is not the pinned binary (it is never run), or the pinned binary reports another version. Ok with `builtin`, with the scan off, or with the pinned binary; each message names the folders searched and the pin | Download the gitleaks 8.30.1 release archive for this platform, check it against the release's checksums file and put its binary on PATH; a package manager's build has another checksum. Or set `git.secret_scan_engine` back to `builtin` ([policy reference](policy-reference.md#the-commit-time-gitleaks-engine)) |
 | `network` | Whether `host` is on PATH, then a two-second lookup of github.com. When `SANDBOX_RUNTIME` is set, as in the Claude Code sandbox, which has no direct DNS and carries traffic through its proxy, an HTTPS request to github.com with `curl` instead, which passes only on an HTTP 2xx or 3xx answer | Warn: the probe tool is missing so the probe was skipped, or the probe failed; the message quotes the error or the HTTP status, such as a 403 from a proxy that refuses the host | Nothing is required. Install the probe tool to enable the probe, or restore the connection |
 | `delegates` | `codex` and `claude` on PATH, `codex login status`, `codex mcp list`, `claude mcp list`, `claude plugin list --json` for an enabled `codex@openai-codex` plugin, and `tmux` on PATH | Warn: cross-vendor delegation is partly unavailable. It is optional, and the message lists each gap | Apply the step each gap names: `codex login`, run the named list command, install `codex@openai-codex` in Claude Code and run `/codex:setup`, or put the missing tool on PATH. Then confirm access with an interactive canary, since status output alone does not prove it. When `SANDBOX_RUNTIME` is set, the presets deny sandboxed commands the Codex auth file, so a failed `codex login status` that does not say it is signed out is a note that quotes the failure and leaves the sign-in unconfirmed: run `codeflow doctor --check delegates` outside the sandbox to check it. An explicit "Not logged in" is a sign-in to fix there too |
@@ -265,6 +265,8 @@ reasons.
   it never covers a staged finding ([policy
   reference](policy-reference.md#the-commit-time-gitleaks-engine)).
   An inline `gitleaks:allow` comment on a staged line does not exempt it.
+  For a value inside a file that also needs scanning, allowlist the field
+  rather than the path; see [Narrow gitleaks allowlists](#narrow-gitleaks-allowlists).
 - **`git.secret_scan`: the staged secret scan is incomplete.** gitleaks
   failed or wrote an error, a git it ran did not exit with 0, the scan's
   private folder or git's trace was replaced while it ran, its report could not be read, a
@@ -277,6 +279,50 @@ A merge Git concludes itself is scanned in `commit-msg`, since Git runs no
 `pre-commit` for it. The refusal then appears while `git merge` runs; fix the
 merge driver or resolve the merge by hand, and the hand-concluded commit is
 scanned in `pre-commit`.
+
+### Narrow gitleaks allowlists
+
+gitleaks' `generic-api-key` rule fires when a field name holds a keyword
+such as `access`, `api` or `key` and the value looks random. Three common
+false positives, and the narrowest allowlist for each:
+
+| Shape | Example | What the allowlist matches |
+|---|---|---|
+| A keyword inside an ordinary word in UI copy | `Accessible routes: …` | A match that starts with the word `Accessible` or `Accessibility` |
+| An API operation id field | `"apiOp": "…"` | A match that starts with the field name `apiOp` |
+| The `key` field of a generated index | `"key": "…"` in `reference-index.json` | A match that starts with `key`, in that file only |
+
+```toml
+[[allowlists]]
+description = "UI copy: the rule keyword access inside the word Accessible"
+regexTarget = "match"
+regexes = ['''(?i)^accessib(?:le|ility)\b''']
+
+[[allowlists]]
+description = "API operation ids: an apiOp field names an operation"
+regexTarget = "match"
+regexes = ['''^apiOp["']?\s*[:=]''']
+
+[[allowlists]]
+description = "Generated reference index: its key field is an entry id"
+condition = "AND"
+paths = ['''(?:^|/)reference-index\.json$''']
+regexTarget = "match"
+regexes = ['''^key["']?\s*:''']
+```
+
+Each block matches the start of gitleaks' matched text, so a credential
+field beside it is still a finding: `accessible_token = …`, `"apiKey": …`
+and `"sessionKey": …` in the same file, and `"key": …` in any other file.
+Add only the blocks your project needs, with the file name of your own
+index, to `.gitleaks.toml` under its `[extend]` section. The hook reads the
+working tree's copy at once. The managed CI scan reads the copy on the
+target branch, so land the allowlist change before the change it exempts.
+
+The built-in patterns need no allowlist for dotted message-catalog keys: a
+quoted value under a credential-named field is not a finding when it is a
+message-catalog key such as `landing.ask.a.password` under `password`
+([policy reference](policy-reference.md#the-built-in-secret-patterns)).
 
 ## A cancelled standalone task has no planning anchor
 
@@ -305,6 +351,31 @@ the Blocker is resolved, run `codeflow task status TSK-NNN todo` on the
 task branch, commit the record, and run `codeflow work start TSK-NNN`;
 `codeflow ci` then judges the task as `todo` and shows the removed Blocker.
 An open `depends_on` predecessor still refuses the task.
+
+## A task waits on an open dependency
+
+`work.stable_planning_anchor: task TSK-NNN depends on TSK-MMM, whose
+anchored status is ... not complete` means the target still records the
+edge and its predecessor is open. Admission reads the edges from the
+merge-base, so committing the task's record again on the task branch does
+not change the result. One of these routes clears it:
+
+- Wait until the predecessor is complete on the target, merge the target
+  into the task branch, then run `codeflow work start TSK-NNN`.
+- Stack on the predecessor's reviewed head with `--on TSK-MMM@SHA`.
+- Remove or narrow the edge first. For a standalone task, open a pull
+  request whose only change is the task's own record, and within it only
+  `depends_on`: drop an edge, turn a code edge into a `research` or
+  `decision` edge with a `pin`, or add the missing `pin` of such an edge.
+  `codeflow ci` admits that range without requiring the target's
+  dependency edges to be met, since it starts no work. Once it lands,
+  merge the target into the task branch and run `codeflow work start
+  TSK-NNN`. An epic task changes its edges through the epic's planning
+  amendment.
+
+A range that changes the edges and anything else, code or another file or
+another field of the record, is judged against the target's edges and
+stays refused.
 
 `work.records: status ... is refused at commit ...` names the one commit
 whose status step is illegal; change status with `codeflow task status`,
@@ -356,3 +427,12 @@ edits, naming the ref. Read-only git (`git status`, `log`, `diff`, `show`,
 still passes, so you can inspect the repository. To clear it, the operator
 runs `git remote set-head origin -a`, or `git fetch origin` on git 2.48 or
 later; `codeflow doctor --check policy-source` shows the state.
+
+When `refs/remotes/origin/HEAD` names an integration line that is no longer
+in the tracking refs, such as an epic line deleted after it landed, the
+guards fall back to `refs/remotes/origin/main` only when `main` directly
+names a readable commit (TSK-1678). They name the source as a fallback and
+do not honour `security.text_guard: relaxed` meanwhile; if `main` is
+missing, symbolic, or unreadable, they still refuse. Clear it the same way:
+`git fetch origin`, and `git remote set-head origin -a` when origin no
+longer has the line.

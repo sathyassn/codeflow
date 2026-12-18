@@ -4,7 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{codeflow, guard_payload, init_repo, run_with_stdin};
+use super::{codeflow, git, guard_payload, init_repo, run_with_stdin};
+
+fn shell_path(path: &Path) -> String {
+    codeflow_core::portable_path::slashed(path)
+}
 
 fn write_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -65,20 +69,28 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
 
     for (name, body, expected_rule) in cases {
         let abs = write_script(dir.path(), name, body);
-        let abs_s = abs.to_str().unwrap();
-        let invocations = [
+        let abs_s = shell_path(&abs);
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut invocations = vec![
             format!("sh {abs_s}"),
             format!("bash {abs_s}"),
             format!("zsh {abs_s}"),
             format!("dash {abs_s}"),
             format!("source {abs_s}"),
             format!(". {abs_s}"),
-            abs_s.to_string(),
+            abs_s.clone(),
             format!("./{name}"),
             format!("exec sh {abs_s}"),
             format!("command sh {abs_s}"),
             format!("timeout 10 sh {abs_s}"),
         ];
+        #[cfg(windows)]
+        {
+            let native = abs.to_str().unwrap();
+            invocations.push(format!("'{native}'"));
+            invocations.push(format!("'.\\{name}'"));
+            invocations.push(format!("sh '{native}'"));
+        }
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -99,8 +111,16 @@ fn git_guard_refuses_executed_scripts_setting_git_config_env_vars() {
         "evil.py",
         "#!/usr/bin/env python3\nimport os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil.cfg'\n",
     );
-    let py_s = py.to_str().unwrap();
-    for command in [format!("python3 {py_s}"), "./evil.py".to_string()] {
+    let py_s = shell_path(&py);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut py_invocations = vec![format!("python3 {py_s}"), "./evil.py".to_string()];
+    #[cfg(windows)]
+    {
+        let native_py = py.to_str().unwrap();
+        py_invocations.push(format!("'{native_py}'"));
+        py_invocations.push(format!("python3 '{native_py}'"));
+    }
+    for command in py_invocations {
         let out = run_git_guard(dir.path(), &command);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
@@ -138,20 +158,28 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
 
     for (name, body) in benign {
         let abs = write_script(dir.path(), name, body);
-        let abs_s = abs.to_str().unwrap();
-        let invocations = [
+        let abs_s = shell_path(&abs);
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut invocations = vec![
             format!("sh {abs_s}"),
             format!("bash {abs_s}"),
             format!("zsh {abs_s}"),
             format!("dash {abs_s}"),
             format!("source {abs_s}"),
             format!(". {abs_s}"),
-            abs_s.to_string(),
+            abs_s.clone(),
             format!("./{name}"),
             format!("exec sh {abs_s}"),
             format!("command sh {abs_s}"),
             format!("timeout 10 sh {abs_s}"),
         ];
+        #[cfg(windows)]
+        {
+            let native = abs.to_str().unwrap();
+            invocations.push(format!("'{native}'"));
+            invocations.push(format!("'.\\{name}'"));
+            invocations.push(format!("sh '{native}'"));
+        }
         for command in invocations {
             let out = run_git_guard(dir.path(), &command);
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -168,8 +196,16 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
         "safe.py",
         "#!/usr/bin/env python3\nprint('ok')\n",
     );
-    let py_s = py.to_str().unwrap();
-    for command in [format!("python3 {py_s}"), "./safe.py".to_string()] {
+    let py_s = shell_path(&py);
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut py_invocations = vec![format!("python3 {py_s}"), "./safe.py".to_string()];
+    #[cfg(windows)]
+    {
+        let native_py = py.to_str().unwrap();
+        py_invocations.push(format!("'{native_py}'"));
+        py_invocations.push(format!("python3 '{native_py}'"));
+    }
+    for command in py_invocations {
         let out = run_git_guard(dir.path(), &command);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(
@@ -178,4 +214,101 @@ fn git_guard_allows_benign_executed_scripts_without_git_config_overrides() {
             "expected exit 0 for benign `{command}`, stderr:\n{stderr}"
         );
     }
+}
+
+/// A Python tool that names `GIT_CONFIG` only to keep it out of a child
+/// environment, as the landed `agent_auth.py` does (item 2190).
+const DENYLIST_TOOL: &str = "#!/usr/bin/env python3\nFORBIDDEN = {\n    \"GIT_CONFIG\",\n    \"GIT_DIR\",\n}\n\ndef clean(source):\n    return {k: v for k, v in source.items() if k != \"GIT_CONFIG\"}\n";
+
+/// A landed test runner that isolates temporary repositories.
+const FIXTURE_RUNNER: &str = "#!/usr/bin/env python3\nimport os\nENV = {\"GIT_CONFIG_GLOBAL\": os.devnull, \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n";
+
+/// A session repository whose policy authority, `origin`'s default branch
+/// as fetched, holds the landed tools, checked out on a task branch.
+fn landed_session(root: &Path) -> PathBuf {
+    let origin = root.join("origin.git");
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    init_repo(&work, "main");
+    write_script(&work, "tools/repo/agent-auth/agent_auth.py", DENYLIST_TOOL);
+    write_script(&work, "run_tests.py", FIXTURE_RUNNER);
+    write_script(&work, "tests/test_repo.py", FIXTURE_RUNNER);
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "chore: land tools"]);
+    git(
+        &work,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["remote", "set-head", "origin", "-a"]);
+    git(&work, &["checkout", "-q", "-b", "task/landed-tools"]);
+    work
+}
+
+#[test]
+fn git_guard_allows_landed_tools_and_refuses_their_local_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = landed_session(dir.path());
+
+    for command in [
+        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
+        "python3 run_tests.py",
+        "python3 -I tests/test_repo.py",
+        "./run_tests.py",
+    ] {
+        let out = run_git_guard(&work, command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected landed `{command}` to pass, stderr:\n{stderr}"
+        );
+    }
+
+    // A working-tree edit, an untracked copy and a new script stay refused.
+    write_script(
+        &work,
+        "tools/repo/agent-auth/agent_auth.py",
+        &format!("{DENYLIST_TOOL}# local edit\n"),
+    );
+    write_script(&work, "tests/test_copy.py", FIXTURE_RUNNER);
+    write_script(
+        &work,
+        "evil.py",
+        "import os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil.cfg'\n",
+    );
+    for command in [
+        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
+        "python3 tests/test_copy.py",
+        "python3 evil.py",
+    ] {
+        let out = run_git_guard(&work, command);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for `{command}`, stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("git.policy_authority"),
+            "expected `git.policy_authority` for `{command}`:\n{stderr}"
+        );
+    }
+
+    // An edit committed on the task branch is not landed until the
+    // authority holds it.
+    git(&work, &["add", "tools/repo/agent-auth/agent_auth.py"]);
+    git(&work, &["commit", "-q", "-m", "chore: local edit"]);
+    let out = run_git_guard(
+        &work,
+        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "expected a committed but unlanded edit to be refused, stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

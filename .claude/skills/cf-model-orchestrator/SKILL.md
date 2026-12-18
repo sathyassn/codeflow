@@ -252,6 +252,17 @@ information, never readiness evidence. It cannot establish the live model
 and effort a seat selected or the boundary a running session enforces, so
 still make the live observations the steps below require.
 
+Do not run process inventory commands (`ps`, `pgrep`, `pkill`, `lsof`,
+`pidof`, or `/proc` listings) during seat start, orientation, or live seat
+probes; a sandboxed Codex seat refuses them with "operation not permitted".
+Use only checks a sandboxed Codex seat can run: `codeflow orient`,
+`codeflow doctor --preflight` (and `codeflow doctor --builder-write-probe`
+inside a Codex seat), `command -v`, vendor version commands, effective
+config and environment reads, and the authenticated interactive canary. If
+the sandbox refuses a process-inventory or liveness probe, record that
+observation as `unknown` and continue the start steps until the seat is
+ready to take work; `unknown` never counts as readiness being established.
+
 1. Before choosing a landing route, read `PLAN.md` and the landing policy
    in the project README when present, alongside the project operating
    contract. An existing approved plan controls the target until amended.
@@ -416,7 +427,8 @@ criterion under the quality contract's review and completion sections. The
 review stages, the security lens on its trigger and the one place
 `cf-reviewer` runs are stated in `.codeflow/rules/workflow-discipline.md`
 "Review verdicts": on a security trigger the other-lineage review carries
-the `cf-security-reviewer` checklist and the Claude side triages the
+the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`)
+and the Claude side triages the
 scanner output inside its integrated judgment. Same-family passes do not
 replace the required other-lineage review or primary judgment. Editorial
 review follows the `cf-editorial-review` trigger. For research/analysis/plan modes, Claude instead final-reviews the

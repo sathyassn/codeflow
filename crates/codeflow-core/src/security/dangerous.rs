@@ -428,16 +428,12 @@ fn resolve_operand(raw: &str, op: &str, reads_as_temp: bool) -> Option<String> {
     Some(resolved)
 }
 
-/// Classify an `rm` operand as a protected target (root, root glob, a system
-/// directory, or the home directory) — regardless of how the path is spelled.
-/// De-quotes then normalizes so `rm -rf //`, `/./`, `//etc`, `/usr/..`, `"/"`,
-/// and `"$HOME"/` are all caught, not only the literal `/` / `/etc` forms.
-///
-/// Scope: this guards against *accidental* destructive commands (defense in
-/// depth). It recognizes ordinary command paths and direct `sh -c`/`eval`
-/// quoting without stripping quotes from an entire line, which would
-/// false-positive on ordinary `echo` and commit-message strings.
-pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
+/// Lexical classification of an `rm` operand (home root, `/`-rooted temp root,
+/// or protected root/system/collection directory) without filesystem
+/// resolution or Windows's `/`-rooted fail-closed refusal. Used where the
+/// caller classifies every remaining `/`-rooted path as unproven itself
+/// (`deletion::judge_path` with `rooted_unplaced`).
+pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
     let op = unquote_unescape(raw);
     let op = op.as_str();
     if is_home_root_operand(op) {
@@ -455,12 +451,42 @@ pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
             return Some(target);
         }
     }
+    None
+}
+
+/// Classify an `rm` operand as a protected target (root, root glob, a system
+/// directory, or the home directory) — regardless of how the path is spelled.
+/// De-quotes then normalizes so `rm -rf //`, `/./`, `//etc`, `/usr/..`, `"/"`,
+/// and `"$HOME"/` are all caught, not only the literal `/` / `/etc` forms.
+///
+/// Scope: this guards against *accidental* destructive commands (defense in
+/// depth). It recognizes ordinary command paths and direct `sh -c`/`eval`
+/// quoting without stripping quotes from an entire line, which would
+/// false-positive on ordinary `echo` and commit-message strings.
+pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
+    dangerous_rm_target_with(raw, cfg!(windows))
+}
+
+fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static str> {
+    if let Some(target) = lexical_dangerous_rm_target(raw) {
+        return Some(target);
+    }
+    let op = unquote_unescape(raw);
+    let op = op.as_str();
+    if !op.starts_with('/') {
+        return None;
+    }
     #[cfg(windows)]
     {
+        let _ = rooted_unplaced;
         Some(UNRESOLVED_ABSOLUTE_PATH)
     }
     #[cfg(not(windows))]
     {
+        if rooted_unplaced {
+            return Some(UNRESOLVED_ABSOLUTE_PATH);
+        }
+        let norm = normalize_path(op);
         let Some(resolved) = resolve_operand(raw, op, temp_root_depth(&norm).is_some()) else {
             return Some(UNRESOLVED_ABSOLUTE_PATH);
         };
@@ -816,11 +842,8 @@ impl SecurityModule for DangerousModule {
         }
 
         // Recursive deletion checks.
-        if let Some(v) = check_recursive_delete(cmd) {
+        if let Some(v) = recursive_delete_verdict(cmd, cfg!(windows)) {
             return Some(v);
-        }
-        if let Some(found) = super::deletion::composed_deletion(cmd) {
-            return Some(composed_verdict(&found));
         }
 
         // Disk operation checks.
@@ -877,11 +900,36 @@ fn composed_verdict(found: &super::deletion::Found) -> Verdict {
     block("Dangerous Command", &reason, found.target)
 }
 
+/// Combine direct `rm` target checks with the composed deletion reader.
+/// When a `/`-rooted operand only hits the generic `UNRESOLVED_ABSOLUTE_PATH`
+/// fallback (for example `rm -rf /{etc,tmp/x}` on Windows before brace
+/// expansion), consult the composed reader so concrete protected targets such
+/// as `"system directory"` take precedence over the generic fallback while
+/// keeping every non-protected `/`-rooted path refused fail-closed.
+fn recursive_delete_verdict(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+    if let Some(v) = check_recursive_delete_with(cmd, rooted_unplaced) {
+        if v.pattern != UNRESOLVED_ABSOLUTE_PATH {
+            return Some(v);
+        }
+        let base = std::env::current_dir().ok();
+        if let Some(found) = super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced) {
+            if found.unproven.is_none() {
+                return Some(composed_verdict(&found));
+            }
+        }
+        return Some(v);
+    }
+    let base = std::env::current_dir().ok();
+    super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced)
+        .map(|found| composed_verdict(&found))
+}
+
 /// Block recursive `rm` of a protected location, however the flags and operand
 /// are spelled. Tokenizes each simple command instead of pattern-matching the
 /// raw string, so `rm -r -f /`, `rm --recursive --force /`, `rm -rf -- /`, and
 /// `rm -rf "$HOME"` are all caught, not only the exact `rm -rf` form.
-fn check_recursive_delete(cmd: &str) -> Option<Verdict> {
+fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+    let mut unresolved = None;
     for seg in command_segments(cmd) {
         let tokens = effective_invocation(&command_tokens(seg));
         if tokens.first().map(|token| program_name(token)).as_deref() != Some("rm") {
@@ -891,16 +939,21 @@ fn check_recursive_delete(cmd: &str) -> Option<Verdict> {
             continue;
         };
         for op in operands {
-            if let Some(target) = dangerous_rm_target(op) {
-                return Some(block(
+            if let Some(target) = dangerous_rm_target_with(op, rooted_unplaced) {
+                let verdict = block(
                     "Dangerous Command",
                     "Recursive deletion of a protected location",
                     target,
-                ));
+                );
+                if target == UNRESOLVED_ABSOLUTE_PATH {
+                    unresolved.get_or_insert(verdict);
+                } else {
+                    return Some(verdict);
+                }
             }
         }
     }
-    check_windows_recursive_delete(cmd)
+    check_windows_recursive_delete(cmd).or(unresolved)
 }
 
 /// The operands of an `rm` whose arguments are `args`, when it is recursive;
@@ -1934,6 +1987,61 @@ mod tests {
 
         // - Direction where only the lexical reading is protected still refuses.
         assert!(dangerous_rm_target("/etc/nonexistent-safe").is_some());
+    }
+
+    #[test]
+    fn lexical_dangerous_rm_target_separates_protected_from_unplaced_rooted_paths() {
+        assert_eq!(lexical_dangerous_rm_target("/"), Some("/"));
+        assert_eq!(
+            lexical_dangerous_rm_target("/etc"),
+            Some("system directory")
+        );
+        assert_eq!(lexical_dangerous_rm_target("~/*"), Some("home directory"));
+        assert_eq!(lexical_dangerous_rm_target("/tmp"), Some("temp root"));
+        assert_eq!(lexical_dangerous_rm_target("/scratch/Windows"), None);
+        assert_eq!(lexical_dangerous_rm_target("/c/Users/me/app/target"), None);
+        assert_eq!(lexical_dangerous_rm_target("C:/Users/me/app/target"), None);
+    }
+
+    #[test]
+    fn rooted_unplaced_brace_and_multi_operand_deletions_preserve_protected_target_reason() {
+        let etc = recursive_delete_verdict("rm -rf /etc", true)
+            .expect("rm -rf /etc must refuse when rooted paths are unplaced");
+        assert_eq!(etc.pattern, "system directory");
+
+        for cmd in [
+            "rm -rf /{etc,tmp/x}",
+            "rm -rf /{a..f}tc",
+            "rm -rf /tmp/x /etc",
+        ] {
+            let verdict = recursive_delete_verdict(cmd, true)
+                .unwrap_or_else(|| panic!("{cmd} must refuse when rooted paths are unplaced"));
+            assert_eq!(
+                verdict.pattern, etc.pattern,
+                "{cmd} should report the concrete protected target instead of unresolved absolute path"
+            );
+            assert!(
+                verdict
+                    .reason
+                    .starts_with("Recursive deletion of a protected location"),
+                "{cmd} unexpected reason: {}",
+                verdict.reason
+            );
+        }
+
+        // Non-protected `/`-rooted operands still fail closed with UNRESOLVED_ABSOLUTE_PATH.
+        for cmd in [
+            "rm -rf /Users/alice/project/target",
+            "rm -r /tmp/scratch",
+            "rm -rf /{scratch,tmp/x}",
+        ] {
+            let verdict = recursive_delete_verdict(cmd, true)
+                .unwrap_or_else(|| panic!("{cmd} must fail closed when rooted paths are unplaced"));
+            assert_eq!(
+                verdict.pattern, UNRESOLVED_ABSOLUTE_PATH,
+                "{cmd} must remain refused with UNRESOLVED_ABSOLUTE_PATH"
+            );
+        }
     }
 
     #[cfg(windows)]

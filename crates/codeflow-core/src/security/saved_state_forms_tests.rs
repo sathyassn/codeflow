@@ -93,7 +93,7 @@ fn every_redirect_spelling_refuses_through_both_hooks() {
 /// still run.
 #[test]
 fn a_changed_expansion_of_a_filled_variable_fails_closed() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     mkdir(&f.home.join(".claude/session-env"));
     let (conf, moved) = moved_conf(&f);
     let env_file = f.home.parent().unwrap().join("env/hook-1.sh");
@@ -146,8 +146,13 @@ fn a_changed_expansion_of_a_filled_variable_fails_closed() {
     }
     // The command reader hands the pass words with their quotes removed,
     // so a quote or backslash left in a word is a literal character and
-    // never hides a later change of a variable.
+    // never hides a later change of a variable. Run inside a controlled
+    // 8-level nested subdirectory so 7-level `..` traversal stays inside
+    // `f.project` under both `TMPDIR=/tmp` and nested temp directories.
     let p = slashed(&conf);
+    let nested = f.project.join("a/b/c/d/e/f/g/h");
+    std::fs::create_dir_all(&nested).unwrap();
+    let saved_project = std::mem::replace(&mut f.project, nested);
     for (command, word) in [
         (
             "echo x >> \"it's\"/../../../../../../../..$CLAUDE_CONFIG_DIR:a/session-env/h",
@@ -163,6 +168,7 @@ fn a_changed_expansion_of_a_filled_variable_fails_closed() {
         );
         both_hooks(&f, &moved, command, &[message], &mut wrong);
     }
+    f.project = saved_project;
     // A variable the line assigns is filled the same way.
     both_hooks(
         &f,
