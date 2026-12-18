@@ -1,0 +1,11 @@
+id = "TSK-1722"
+uid = "a6c55abe-115e-442a-8791-69c504c97f9e"
+kind = "TSK"
+title = "Handle POSIX parameter expansions in git.hook_integrity curl checks"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T15:26:54Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
