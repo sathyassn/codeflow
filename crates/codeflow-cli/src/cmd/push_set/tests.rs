@@ -1888,7 +1888,7 @@ fn push_set_integration_line_unlanded_commit_on_top_of_default_checks_unlanded_r
 }
 
 #[test]
-fn push_set_diverged_and_protected_integration_lines_keep_existing_tip() {
+fn push_set_diverged_integration_line_keeps_existing_tip() {
     let h = History::new();
     let fork = h.git(&["rev-parse", "main"]);
     h.git(&[
@@ -1954,14 +1954,21 @@ fn push_set_diverged_and_protected_integration_lines_keep_existing_tip() {
     .unwrap()
     .expect("expected target_base");
     assert_eq!(selected.base, diverged_old);
+}
 
-    // A protected integration line is never superseded by the default branch.
+#[test]
+fn push_set_protected_integration_line_keeps_existing_tip() {
+    let h = History::new();
+    let fork = h.git(&["rev-parse", "main"]);
+    let main_tip = h.commit("main-1.txt", "1", "feat: landed on main");
+    h.advertise(&main_tip, "main");
     h.advertise(&fork, "integration/EPC-057-protected");
+
     let mut protected_policy = GitPolicy::default();
     protected_policy
         .protected_branches
         .push("integration/EPC-057-protected".into());
-    let (listing2, advertised2, answer2, anchor2, fetch_failed2) = (
+    let (listing, advertised, answer, anchor, fetch_failed) = (
         OnceCell::new(),
         OnceCell::new(),
         OnceCell::new(),
@@ -1970,13 +1977,13 @@ fn push_set_diverged_and_protected_integration_lines_keep_existing_tip() {
     );
     let protected_dest = Destination {
         limits: codeflow_core::git::remote_query::QueryLimits::default(),
-        listing: &listing2,
-        answer: &answer2,
-        anchor: &anchor2,
-        fetch_failed: &fetch_failed2,
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
         fork: None,
         url: h.remote.path().to_str(),
-        advertised: &advertised2,
+        advertised: &advertised,
         namespace: None,
         tracking: None,
         policy: &protected_policy,
@@ -1987,18 +1994,18 @@ fn push_set_diverged_and_protected_integration_lines_keep_existing_tip() {
         remote_ref: "refs/heads/integration/EPC-057-protected".into(),
         remote_sha: fork.clone(),
     };
-    let Advertised::Tips(tips2) = protected_dest.advertised(h.local.path()) else {
+    let Advertised::Tips(tips) = protected_dest.advertised(h.local.path()) else {
         panic!("expected advertised tips");
     };
-    let mut notices2 = Vec::new();
-    let selected2 = target_base(
+    let mut notices = Vec::new();
+    let selected = target_base(
         h.local.path(),
         &protected_push,
         &protected_dest,
-        tips2,
-        &mut notices2,
+        tips,
+        &mut notices,
     )
     .unwrap()
     .expect("expected target_base");
-    assert_eq!(selected2.base, fork);
+    assert_eq!(selected.base, fork);
 }
