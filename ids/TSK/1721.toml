@@ -1,0 +1,11 @@
+id = "TSK-1721"
+uid = "29c6a262-e1e9-4a5f-a2a1-f06bb45b8537"
+kind = "TSK"
+title = "Allow origin/main fast-forward sync of stale epic integration lines"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-18T13:57:08Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
