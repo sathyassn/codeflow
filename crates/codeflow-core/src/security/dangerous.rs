@@ -463,10 +463,20 @@ pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
 /// quoting without stripping quotes from an entire line, which would
 /// false-positive on ordinary `echo` and commit-message strings.
 pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
-    dangerous_rm_target_with(raw, cfg!(windows))
+    dangerous_rm_target_with(raw, None, cfg!(windows))
 }
 
-fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static str> {
+/// Like [`dangerous_rm_target`], supplying the payload working directory for
+/// the user-owned scratch check below a system directory (TSK-1621 AC-18).
+pub(super) fn dangerous_rm_target_at(raw: &str, cwd: Option<&Path>) -> Option<&'static str> {
+    dangerous_rm_target_with(raw, cwd, cfg!(windows))
+}
+
+fn dangerous_rm_target_with(
+    raw: &str,
+    cwd: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<&'static str> {
     let lexical = lexical_dangerous_rm_target(raw);
     let op = unquote_unescape(raw);
     let op = op.as_str();
@@ -519,7 +529,7 @@ fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static
         let target = protected_path(macos_data_volume(&resolved)).or(lexical);
         if target == Some("system directory")
             && !op.contains(['*', '?', '['])
-            && is_user_owned_scratch_below_system_dir(&resolved)
+            && is_user_owned_scratch_below_system_dir(&resolved, cwd)
         {
             None
         } else {
@@ -607,17 +617,142 @@ fn system_dir_depth(canonical: &str) -> Option<usize> {
 thread_local! {
     static TEST_OWNED_SCRATCH: std::cell::RefCell<Option<std::collections::HashSet<String>>> =
         const { std::cell::RefCell::new(None) };
+    static TEST_HOME: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `ancestor` is equal to `descendant` or is a proper directory
+/// ancestor of `descendant`.
+#[cfg(not(windows))]
+fn is_same_or_ancestor(ancestor: &str, descendant: &str) -> bool {
+    let a = ancestor.trim_end_matches('/');
+    let d = descendant.trim_end_matches('/');
+    if a.is_empty() {
+        return d.starts_with('/') || d.is_empty();
+    }
+    d == a || d.strip_prefix(a).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether `candidate` lies strictly below `root` (at least one non-empty
+/// path component deeper). Never treats `"/"` as a containment root.
+#[cfg(not(windows))]
+fn is_strictly_below(candidate: &str, root: &str) -> bool {
+    let c = candidate.trim_end_matches('/');
+    let r = root.trim_end_matches('/');
+    if r.is_empty() {
+        return false;
+    }
+    c.strip_prefix(r)
+        .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+}
+
+/// Resolve the current user's `$HOME` directory into logical canonical form.
+/// Returns `Ok(None)` when `$HOME` is unset or empty, and `Err(())` when it is
+/// set but cannot be resolved (fail closed).
+#[cfg(not(windows))]
+fn resolved_home_dir() -> Result<Option<String>, ()> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with(|cell| cell.borrow().clone()) {
+        if !home.starts_with('/') {
+            return Err(());
+        }
+        return canonical_operand(&home).map(Some).ok_or(());
+    }
+    let Some(raw) = std::env::var_os("HOME") else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let home_str = raw.to_str().ok_or(())?;
+    if !home_str.starts_with('/') {
+        return Err(());
+    }
+    canonical_operand(home_str).map(Some).ok_or(())
+}
+
+/// Depth below a macOS per-user temp root when spelled without `/private`
+/// (`/var/folders/<xx>/<id>/T/...`).
+#[cfg(not(windows))]
+fn var_folders_temp_depth(path: &str) -> Option<usize> {
+    let parts: Vec<&str> = path.split('/').skip(1).collect();
+    let name = |part: &str, len: Option<usize>| {
+        !part.is_empty()
+            && len.is_none_or(|len| part.len() == len)
+            && part
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '+')
+    };
+    match parts.as_slice() {
+        ["var", "folders", bucket, id, "T", rest @ ..]
+            if name(bucket, Some(2)) && name(id, None) =>
+        {
+            Some(rest.iter().filter(|part| !part.is_empty()).count())
+        }
+        _ => None,
+    }
+}
+
+/// Whether `canonical` / `logical` lies strictly below a verified scratch root
+/// (`/tmp`, `/var/tmp`, `/private/tmp`, `/private/var/tmp`, or a per-user
+/// `/var/folders/<xx>/<id>/T` / `/private/var/folders/<xx>/<id>/T` temp dir).
+#[cfg(not(windows))]
+fn is_below_verified_scratch_root(canonical: &str, logical: &str) -> bool {
+    temp_root_depth(canonical).is_some_and(|depth| depth >= 1)
+        || temp_root_depth(logical).is_some_and(|depth| depth >= 1)
+        || var_folders_temp_depth(logical).is_some_and(|depth| depth >= 1)
+}
+
+/// Whether `logical` lies strictly below the payload working directory, when
+/// `payload_cwd` itself resolves strictly below `/` and is not a top-level
+/// system directory itself.
+#[cfg(not(windows))]
+fn is_below_payload_cwd(logical: &str, payload_cwd: Option<&Path>) -> bool {
+    let Some(cwd) = payload_cwd else {
+        return false;
+    };
+    let Some(cwd_str) = cwd.to_str() else {
+        return false;
+    };
+    if !cwd_str.starts_with('/') {
+        return false;
+    }
+    let Some(cwd_canonical) = canonical_operand(cwd_str) else {
+        return false;
+    };
+    let cwd_logical = macos_data_volume(&cwd_canonical);
+    if cwd_logical == "/" || system_dir_depth(cwd_logical) == Some(0) {
+        return false;
+    }
+    is_strictly_below(logical, cwd_logical)
 }
 
 /// Whether `canonical` is a resolved removal root that exists, is a directory
-/// owned by the current effective user, and lies strictly below a system
-/// directory (TSK-1621 AC-18). Owning an ancestor is not enough: the root
-/// itself must exist and be owned by the current user; anything unresolvable
-/// or whose owner cannot be established fails closed (`false`).
+/// owned by the current effective user, lies strictly below a system directory,
+/// is neither `$HOME` nor an ancestor of `$HOME`, and lies strictly below the
+/// payload working directory or a verified scratch root (TSK-1621 AC-18).
+/// Owning an ancestor is not enough: the root itself must exist and be owned by
+/// the current user; anything unresolvable or whose owner cannot be established
+/// fails closed (`false`).
 #[cfg(not(windows))]
-fn is_user_owned_scratch_below_system_dir(canonical: &str) -> bool {
+fn is_user_owned_scratch_below_system_dir(canonical: &str, payload_cwd: Option<&Path>) -> bool {
     let logical = macos_data_volume(canonical);
     if system_dir_depth(logical).is_none_or(|depth| depth < 1) {
+        return false;
+    }
+    match resolved_home_dir() {
+        Ok(Some(home)) => {
+            let home_logical = macos_data_volume(&home);
+            if is_same_or_ancestor(logical, home_logical) {
+                return false;
+            }
+        }
+        Ok(None) => {}
+        Err(()) => return false,
+    }
+    if !is_below_verified_scratch_root(canonical, logical)
+        && !is_below_payload_cwd(logical, payload_cwd)
+    {
         return false;
     }
     #[cfg(test)]
@@ -755,7 +890,7 @@ fn canonical_operand(_path: &str) -> Option<String> {
 
 /// Canonicalize the longest existing prefix of an absolute path and append
 /// the rest, or `None` when that cannot be established.
-#[cfg(all(test, not(windows)))]
+#[cfg(not(windows))]
 fn canonical_operand(path: &str) -> Option<String> {
     let parts: Vec<&str> = path
         .split('/')
@@ -1008,7 +1143,7 @@ fn recursive_delete_verdict_at(
         cwd.map(Path::to_path_buf)
             .or_else(|| std::env::current_dir().ok())
     };
-    if let Some(v) = check_recursive_delete_with(cmd, rooted_unplaced) {
+    if let Some(v) = check_recursive_delete_with(cmd, cwd, rooted_unplaced) {
         if v.pattern != UNRESOLVED_ABSOLUTE_PATH {
             return Some(v);
         }
@@ -1029,7 +1164,11 @@ fn recursive_delete_verdict_at(
 /// are spelled. Tokenizes each simple command instead of pattern-matching the
 /// raw string, so `rm -r -f /`, `rm --recursive --force /`, `rm -rf -- /`, and
 /// `rm -rf "$HOME"` are all caught, not only the exact `rm -rf` form.
-fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+fn check_recursive_delete_with(
+    cmd: &str,
+    cwd: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<Verdict> {
     let mut unresolved = None;
     for seg in command_segments(cmd) {
         let tokens = effective_invocation(&command_tokens(seg));
@@ -1040,7 +1179,7 @@ fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdi
             continue;
         };
         for op in operands {
-            if let Some(target) = dangerous_rm_target_with(op, rooted_unplaced) {
+            if let Some(target) = dangerous_rm_target_with(op, cwd, rooted_unplaced) {
                 let verdict = block(
                     "Dangerous Command",
                     "Recursive deletion of a protected location",
@@ -2060,11 +2199,93 @@ mod tests {
             // Mixed allowed operand + refused operand.
             ("rm -rf runs /srv", rehearsal),
             ("rm -rf runs unowned-child", rehearsal),
+            // Target equal to payload cwd itself is not strictly below cwd.
+            ("rm -rf /srv/fleet/merge/rehearsal", rehearsal),
+            ("rm -rf .", rehearsal),
         ] {
             assert!(
                 DangerousModule.check_at(&ctx(cmd), Some(cwd)).is_some(),
                 "AC-18 control must refuse `{cmd}` from `{}`",
                 cwd.display()
+            );
+        }
+    }
+
+    /// Regression/control test for AC-18 narrowing: `rm -rf` on a user-owned
+    /// directory under `/opt` (outside payload `cwd`) or on `$HOME` / an
+    /// ancestor of `$HOME` must be refused, while genuine scratch paths under
+    /// payload `cwd` or verified scratch roots remain allowed.
+    #[cfg(not(windows))]
+    #[test]
+    fn tsk_1621_ac18_refuses_opt_outside_cwd_and_home_ancestors() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_OWNED_SCRATCH.with(|cell| *cell.borrow_mut() = None);
+                TEST_HOME.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        let _reset = Reset;
+        TEST_OWNED_SCRATCH.with(|cell| {
+            let mut set = std::collections::HashSet::new();
+            set.insert("/opt/homebrew".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/svc".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/svc/home".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/runs".to_string());
+            set.insert("/var/folders/ab/cdef1234/T/work".to_string());
+            set.insert("/private/var/folders/ab/cdef1234/T/work".to_string());
+            *cell.borrow_mut() = Some(set);
+        });
+        TEST_HOME.with(|cell| {
+            *cell.borrow_mut() = Some("/srv/fleet/merge/rehearsal/svc/home".to_string());
+        });
+
+        let project = Path::new("/Users/example/project");
+        let rehearsal = Path::new("/srv/fleet/merge/rehearsal");
+        let merge = Path::new("/srv/fleet/merge");
+
+        // Refused: user-owned dir under /opt outside payload cwd (and when cwd
+        // is /, /opt itself, /opt/homebrew itself, or None).
+        for (cmd, cwd) in [
+            ("rm -rf /opt/homebrew", Some(project)),
+            ("rm -rf /opt/homebrew", Some(rehearsal)),
+            ("rm -rf /opt/homebrew", Some(Path::new("/opt"))),
+            ("rm -rf /opt/homebrew", Some(Path::new("/"))),
+            ("rm -rf /opt/homebrew", Some(Path::new("/opt/homebrew"))),
+            ("rm -rf /opt/homebrew", None),
+            ("cd /opt && rm -rf homebrew", Some(project)),
+            // Refused: target is $HOME or an ancestor of $HOME, even when
+            // user-owned and strictly below payload cwd.
+            (
+                "rm -rf /srv/fleet/merge/rehearsal/svc/home",
+                Some(rehearsal),
+            ),
+            ("rm -rf /srv/fleet/merge/rehearsal/svc", Some(rehearsal)),
+            ("rm -rf svc", Some(rehearsal)),
+            ("rm -rf rehearsal", Some(merge)),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), cwd).is_some(),
+                "must refuse `{cmd}` from `{cwd:?}`"
+            );
+        }
+
+        // Allowed: genuine scratch folder strictly below payload cwd (not
+        // $HOME or an ancestor of $HOME) and verified scratch roots.
+        for (cmd, cwd) in [
+            ("rm -rf runs", Some(rehearsal)),
+            ("rm -rf /srv/fleet/merge/rehearsal/runs", Some(rehearsal)),
+            ("rm -rf /tmp/tsk1621-scratch", Some(project)),
+            ("rm -rf /private/tmp/tsk1621-scratch", Some(project)),
+            ("rm -rf /var/folders/ab/cdef1234/T/work", Some(project)),
+            (
+                "rm -rf /private/var/folders/ab/cdef1234/T/work",
+                Some(project),
+            ),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), cwd).is_none(),
+                "must allow genuine scratch `{cmd}` from `{cwd:?}`"
             );
         }
     }

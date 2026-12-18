@@ -5162,8 +5162,10 @@ pub(crate) fn glob_paths(
 /// [`line_names`] that resolves a plain word only when `worth` says its
 /// path may be an enforcement path, so a caller with a cheap test of its
 /// own skips the file system reads for the rest (TSK-302 review F4). The
-/// text check is unchanged. With `quoted_literal`, expansion follows the
-/// parser's quote provenance; git-guard's own reading keeps it off.
+/// text check is unchanged. When `quoted_literal` is `true` (as in
+/// [`line_names`]), expansion follows the parser's quote provenance so
+/// quoted text, patterns, and `echo` arguments are not expanded as globs;
+/// `false` scans words quote-blind.
 pub(crate) fn line_names_where(
     line: &str,
     cwd: &Path,
