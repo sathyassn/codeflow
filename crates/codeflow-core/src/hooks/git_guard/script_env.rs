@@ -3218,4 +3218,372 @@ spawnSync('GIT_CONFIG_GLOBAL=/tmp/evil git status', { shell: true });\n",
             );
         }
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn isolated_test_requires_effective_git_dir_work_tree_and_setup_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Isolated positive controls: both git-dir and work-tree/setup destination proven temp.
+        write_script(
+            dir.path(),
+            "tests/test_separate_git_dir_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_separate_git_dir(tmp_path):\n\
+    git_dir = tmp_path / \"real.git\"\n\
+    wt = tmp_path / \"wt\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"cfg\")}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", str(git_dir), str(wt)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--git-dir\", str(git_dir), \"--work-tree\", str(wt), \"status\"], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_clone_separate_git_dir_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_clone_separate(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    clone_git = tmp_path / \"clone.git\"\n\
+    clone_wt = tmp_path / \"clone\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir\", str(clone_git), str(origin), str(clone_wt)], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_separate_git_dir_isolated.sh",
+            "#!/bin/sh\n\
+test_separate_git_dir() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$tmp/real.git\" \"$tmp/wt\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --git-dir=\"$tmp/real.git\" --work-tree=\"$tmp/wt\" status\n\
+}\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_clone_separate_git_dir_isolated.sh",
+            "#!/bin/sh\n\
+test_clone_separate() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=/dev/null git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git clone --separate-git-dir \"$tmp/clone.git\" \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+        );
+        for cmd in [
+            "python3 tests/test_separate_git_dir_isolated.py",
+            "python3 tests/test_clone_separate_git_dir_isolated.py",
+            "sh tests/test_separate_git_dir_isolated.sh",
+            "sh tests/test_clone_separate_git_dir_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected isolated positive control `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Python H-2 cases: temporary work-tree alone, unproven git-dir, or outside/unresolvable separate-git-dir MUST fail closed.
+        let bad_python = [
+            (
+                "tests/test_work_tree_only_status.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--work-tree\", str(tmp_path / \"repo\"), \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_work_tree_only_init.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"--work-tree\", str(tmp_path / \"wt\"), \"init\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_git_dir_only_status.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--git-dir\", str(tmp_path / \"repo/.git\"), \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", \"/outside/evil.git\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_eq_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir=/outside/evil.git\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_after_pos.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"wt\"), \"--separate-git-dir\", \"/outside/evil.git\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_dynamic.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    outside = \"/outside/evil.git\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", f\"--separate-git-dir={outside}\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_missing_dest.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", str(tmp_path / \"real.git\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_clone_separate_git_dir_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir\", \"/outside/evil.git\", str(origin), str(tmp_path / \"clone\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_clone_separate_git_dir_eq_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir=/outside/evil.git\", str(origin), str(tmp_path / \"clone\")], env=env, check=True)\n",
+            ),
+        ];
+        for (file, body) in bad_python {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected non-isolated Python git target `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        // Shell H-2 cases: same effective git-dir, work-tree, and separate-git-dir guarantees.
+        let bad_shell = [
+            (
+                "tests/test_shell_work_tree_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree \"$tmp/repo\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_work_tree_eq_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree=\"$tmp/repo\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_work_tree_only_init.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree \"$tmp/wt\" init\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_git_dir_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --git-dir=\"$tmp/repo/.git\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir /outside/evil.git \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_eq_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir=/outside/evil.git \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_after_pos.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/wt\" --separate-git-dir /outside/evil.git\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_unproven_var.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  other=/outside\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$other/evil.git\" \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_missing_dest.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$tmp/real.git\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_clone_separate_git_dir_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git clone --separate-git-dir /outside/evil.git \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_clone_separate_git_dir_eq_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git clone --separate-git-dir=/outside/evil.git \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+            ),
+        ];
+        for (file, body) in bad_shell {
+            write_script(dir.path(), file, body);
+            let cmd = format!("sh {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected non-isolated Shell git target `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn python_subprocess_replacement_executable_drives_argv_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Print-only replacement executable with `env` or `sh` as display name MUST be allowed.
+        let allowed = [
+            (
+                "tools/print_replacement_exe.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=documentation\"], executable=\"/bin/echo\", check=True)\n",
+            ),
+            (
+                "tools/print_replacement_exe_alias.py",
+                "import subprocess\n\
+exe = \"/bin/echo\"\n\
+cmd = [\"env\", \"GIT_CONFIG_GLOBAL=documentation\"]\n\
+subprocess.run(cmd, executable=exe)\n",
+            ),
+            (
+                "tools/print_replacement_exe_positional.py",
+                "import subprocess\n\
+subprocess.Popen([\"env\", \"GIT_CONFIG_GLOBAL=documentation\"], -1, \"/bin/echo\")\n",
+            ),
+            (
+                "tools/print_replacement_exe_sh_argv0.py",
+                "import subprocess\n\
+subprocess.run([\"sh\", \"-c\", \"GIT_CONFIG_GLOBAL=documentation\"], executable=\"/bin/echo\")\n",
+            ),
+        ];
+        for (file, body) in allowed {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected replacement-executable print call `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Genuine env/shell/interpreter execution (with default, None, unresolvable, or replacement executable) MUST be refused.
+        let refused = [
+            (
+                "tools/bad_env_default.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"])\n",
+            ),
+            (
+                "tools/bad_env_exe_none.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=None)\n",
+            ),
+            (
+                "tools/bad_replacement_env.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=\"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_env_alias.py",
+                "import subprocess\n\
+cmd = [\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"]\n\
+subprocess.run(cmd, executable=\"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_env_positional.py",
+                "import subprocess\n\
+subprocess.Popen([\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], -1, \"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_sh.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"-c\", \"GIT_CONFIG_GLOBAL=/tmp/evil git status\"], executable=\"/bin/sh\")\n",
+            ),
+            (
+                "tools/bad_replacement_python.py",
+                "import subprocess, sys\n\
+subprocess.run([\"echo\", \"-c\", \"import os; os.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\"], executable=sys.executable)\n",
+            ),
+            (
+                "tools/bad_unresolvable_exe_with_env_argv0.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=get_exe())\n",
+            ),
+            (
+                "tools/bad_shell_true_with_exe.py",
+                "import subprocess\n\
+subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executable=\"/bin/bash\")\n",
+            ),
+        ];
+        for (file, body) in refused {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected env/shell execution `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
 }

@@ -1104,6 +1104,28 @@ fn trim_newlines(slice: &[NsToken]) -> &[NsToken] {
     &slice[start..end]
 }
 
+fn is_python_none_expr(expr: &[NsToken]) -> bool {
+    matches!(trim_newlines(expr), [NsToken::Ident(n)] if n == "None")
+}
+
+fn extract_executable_elem(expr: &[NsToken]) -> ArgvElem {
+    let expr = unwrap_value_wrappers(expr);
+    match expr {
+        [NsToken::Str {
+            value,
+            is_fstring: false,
+            is_backtick: false,
+        }] => ArgvElem::Lit(value.clone()),
+        [NsToken::Ident(name)] => ArgvElem::Ident(name.clone()),
+        [NsToken::Ident(m), NsToken::Punct('.'), NsToken::Ident(attr)]
+            if m == "sys" && attr == "executable" =>
+        {
+            ArgvElem::SysExecutable
+        }
+        _ => ArgvElem::Other,
+    }
+}
+
 fn extract_argv_elem(expr: &[NsToken]) -> ArgvElem {
     let expr = trim_newlines(expr);
     match expr {
@@ -1487,26 +1509,44 @@ fn collect_exec_sink_overrides(
         "run" | "Popen" | "call" | "check_call" | "check_output"
     ) {
         let mut cmd_arg: Option<&[NsToken]> = None;
+        let mut executable_arg: Option<&[NsToken]> = None;
         let mut shell_enabled = false;
         let mut has_kw_splat = false;
+        let mut has_pos_splat = false;
+        let mut positional_idx = 0usize;
 
         for arg in &args {
             if arg.len() >= 2 && arg[0] == NsToken::Punct('*') && arg[1] == NsToken::Punct('*') {
                 has_kw_splat = true;
                 continue;
             }
+            if arg.first() == Some(&NsToken::Punct('*')) {
+                has_pos_splat = true;
+                continue;
+            }
             if arg.len() >= 3 && arg[1] == NsToken::Punct('=') {
                 if let NsToken::Ident(k) = &arg[0] {
+                    let rhs = trim_newlines(&arg[2..]);
                     if k == "shell" {
-                        shell_enabled = !is_falsy_shell_kwarg(&arg[2..]);
+                        shell_enabled = !is_falsy_shell_kwarg(rhs);
                     } else if k == "args" {
-                        cmd_arg = Some(trim_newlines(&arg[2..]));
+                        cmd_arg = Some(rhs);
+                    } else if k == "executable" {
+                        executable_arg = (!is_python_none_expr(rhs)).then_some(rhs);
                     }
                     continue;
                 }
             }
-            if cmd_arg.is_none() {
-                cmd_arg = Some(arg);
+            if !has_pos_splat {
+                if positional_idx == 0 && cmd_arg.is_none() {
+                    cmd_arg = Some(arg);
+                } else if positional_idx == 2
+                    && executable_arg.is_none()
+                    && !is_python_none_expr(arg)
+                {
+                    executable_arg = Some(arg);
+                }
+                positional_idx += 1;
             }
         }
 
@@ -1519,11 +1559,28 @@ fn collect_exec_sink_overrides(
 
         if shell_enabled || (has_kw_splat && !is_list_or_tuple) {
             inspect_shell_arg_expr(cmd, call_open, aliases, overrides);
-        } else if is_list_or_tuple {
-            let cmd_elems = extract_argv_list(&cmd[1..cmd.len() - 1]);
-            inspect_direct_argv(&cmd_elems, call_open, aliases, overrides, inline_depth);
-        } else if let [NsToken::Ident(name)] = cmd {
-            if let Some(cmd_elems) = aliases.argvs.get(name) {
+        } else {
+            let effective_exe = executable_arg.and_then(|exe_tokens| {
+                let elem = extract_executable_elem(exe_tokens);
+                resolve_argv_elem_str(&elem, aliases)
+                    .is_some()
+                    .then_some(elem)
+            });
+            let mut cmd_elems_opt = if is_list_or_tuple {
+                Some(extract_argv_list(&cmd[1..cmd.len() - 1]))
+            } else if let [NsToken::Ident(name)] = cmd {
+                aliases.argvs.get(name).cloned()
+            } else {
+                None
+            };
+            if let Some(ref mut cmd_elems) = cmd_elems_opt {
+                if let Some(exe) = effective_exe {
+                    if cmd_elems.is_empty() {
+                        cmd_elems.push(exe);
+                    } else {
+                        cmd_elems[0] = exe;
+                    }
+                }
                 inspect_direct_argv(cmd_elems, call_open, aliases, overrides, inline_depth);
             }
         }
@@ -2773,6 +2830,139 @@ fn expr_str_lit(expr: &[NsToken]) -> Option<&str> {
     }
 }
 
+fn is_git_core_worktree_config(kv: &str) -> bool {
+    let key = kv.split_once('=').map_or(kv, |(k, _)| k).trim_ascii();
+    key.eq_ignore_ascii_case("core.worktree")
+}
+
+fn is_known_git_global_flag(flag: &str) -> bool {
+    if let Some(kv) = flag.strip_prefix("-c") {
+        return !kv.is_empty() && !is_git_core_worktree_config(kv);
+    }
+    matches!(
+        flag,
+        "-p" | "--paginate"
+            | "-P"
+            | "--no-pager"
+            | "--no-replace-objects"
+            | "--no-lazy-fetch"
+            | "--no-optional-locks"
+            | "--no-advice"
+            | "--literal-pathspecs"
+            | "--no-literal-pathspecs"
+            | "--glob-pathspecs"
+            | "--noglob-pathspecs"
+            | "--icase-pathspecs"
+            | "--exec-path"
+    ) || flag.starts_with("--config-env=")
+        || flag.starts_with("--namespace=")
+        || flag.starts_with("--super-prefix=")
+        || flag.starts_with("--attr-source=")
+        || flag.starts_with("--exec-path=")
+}
+
+fn is_known_git_init_flag(flag: &str) -> bool {
+    matches!(flag, "-q" | "--quiet" | "--shared")
+        || flag.starts_with("--shared=")
+        || flag.starts_with("--initial-branch=")
+        || flag.starts_with("--template=")
+        || flag.starts_with("--object-format=")
+        || flag.starts_with("--ref-format=")
+        || (flag.starts_with("-b") && flag.len() > 2)
+}
+
+fn is_known_git_clone_flag(flag: &str) -> bool {
+    if let Some(kv) = flag
+        .strip_prefix("--config=")
+        .or_else(|| flag.strip_prefix("-c").filter(|rest| !rest.is_empty()))
+    {
+        return !is_git_core_worktree_config(kv);
+    }
+    matches!(
+        flag,
+        "-q" | "--quiet"
+            | "-v"
+            | "--verbose"
+            | "--progress"
+            | "-n"
+            | "--no-checkout"
+            | "-l"
+            | "--local"
+            | "--no-hardlinks"
+            | "-s"
+            | "--shared"
+            | "--dissociate"
+            | "--single-branch"
+            | "--no-single-branch"
+            | "--no-tags"
+            | "--shallow-submodules"
+            | "--no-shallow-submodules"
+            | "--remote-submodules"
+            | "--no-remote-submodules"
+            | "--sparse"
+            | "--also-filter-submodules"
+            | "--reject-shallow"
+            | "--no-reject-shallow"
+            | "--ipv4"
+            | "-4"
+            | "--ipv6"
+            | "-6"
+            | "--recurse-submodules"
+            | "--recursive"
+            | "--no-recurse-submodules"
+    ) || flag.starts_with("--branch=")
+        || (flag.starts_with("-b") && flag.len() > 2)
+        || flag.starts_with("--origin=")
+        || (flag.starts_with("-o") && flag.len() > 2)
+        || flag.starts_with("--depth=")
+        || flag.starts_with("--shallow-since=")
+        || flag.starts_with("--shallow-exclude=")
+        || flag.starts_with("--reference=")
+        || flag.starts_with("--reference-if-able=")
+        || flag.starts_with("--template=")
+        || flag.starts_with("--upload-pack=")
+        || (flag.starts_with("-u") && flag.len() > 2)
+        || flag.starts_with("--filter=")
+        || flag.starts_with("--bundle-uri=")
+        || flag.starts_with("--jobs=")
+        || (flag.starts_with("-j") && flag.len() > 2)
+        || flag.starts_with("--server-option=")
+        || flag.starts_with("--recurse-submodules=")
+        || flag.starts_with("--revision=")
+}
+
+fn is_safe_shell_relative_segment(raw: &str) -> bool {
+    let trimmed = raw.trim_ascii();
+    if trimmed.is_empty() || trimmed.contains(['$', '`', '\n', '\r', '*', '?', '[', ']', '\\']) {
+        return false;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|r| r.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed);
+    if unquoted.contains(['"', '\'']) || unquoted.starts_with('-') {
+        return false;
+    }
+    is_safe_relative_path_segment(unquoted)
+}
+
+fn is_temp_or_cwd_segment_expr(
+    expr: &[NsToken],
+    cwd_temp: bool,
+    temp_path_vars: &HashSet<String>,
+) -> bool {
+    is_safe_temp_path_expr(expr, temp_path_vars) || (cwd_temp && is_safe_segment_expr(expr))
+}
+
+fn is_shell_temp_or_cwd_segment(raw: &str, cwd_temp: bool, temp_vars: &HashSet<String>) -> bool {
+    is_safe_shell_temp_path(raw, temp_vars) || (cwd_temp && is_safe_shell_relative_segment(raw))
+}
+
 /// Analyze a direct `git` argv slice (slices of token expressions for each
 /// element starting at `git`) together with whether the call has a proven
 /// temporary `cwd`. Returns `(targets_temp_dir, is_isolated_repo_setup)`.
@@ -2782,12 +2972,16 @@ fn analyze_git_argv_exprs(
     has_temp_cwd: bool,
     temp_path_vars: &HashSet<String>,
 ) -> (bool, bool) {
-    let mut targets_temp = false;
+    let mut cwd_temp = has_temp_cwd;
+    let mut explicit_git_dir_temp = false;
+    let mut explicit_work_tree_temp = false;
+    let mut is_bare = false;
     let mut idx = 1usize;
 
     // Parse global `git` options before the subcommand. Every `-C`,
     // `--git-dir`, or `--work-tree` flag must stay inside `temp_path_vars`;
-    // any untrusted or dynamic redirection fails closed immediately.
+    // `--work-tree` alone never proves the effective Git directory.
+    // Any untrusted, missing, or unresolvable option fails closed immediately.
     while idx < elems.len() {
         let Some(lit) = expr_str_lit(elems[idx]) else {
             return (false, false);
@@ -2797,8 +2991,8 @@ fn analyze_git_argv_exprs(
                 return (false, false);
             };
             if is_safe_temp_path_expr(dir_expr, temp_path_vars) {
-                targets_temp = true;
-            } else if targets_temp && is_safe_segment_expr(dir_expr) {
+                cwd_temp = true;
+            } else if cwd_temp && is_safe_segment_expr(dir_expr) {
                 // Relative `-C` inside an already-proven temp dir stays inside it.
             } else {
                 return (false, false);
@@ -2806,31 +3000,76 @@ fn analyze_git_argv_exprs(
             idx += 2;
             continue;
         }
-        if matches!(lit, "--git-dir" | "--work-tree") {
+        if lit == "--git-dir" {
             let Some(dir_expr) = elems.get(idx + 1) else {
                 return (false, false);
             };
-            if !is_safe_temp_path_expr(dir_expr, temp_path_vars) {
+            if !is_temp_or_cwd_segment_expr(dir_expr, cwd_temp, temp_path_vars) {
                 return (false, false);
             }
-            targets_temp = true;
+            explicit_git_dir_temp = true;
             idx += 2;
             continue;
         }
-        if lit.starts_with("--git-dir=")
-            || lit.starts_with("--work-tree=")
-            || (lit.starts_with("-C") && lit.len() > 2)
-        {
+        if let Some(dir_val) = lit.strip_prefix("--git-dir=") {
+            if !(cwd_temp && is_safe_relative_path_segment(dir_val)) {
+                return (false, false);
+            }
+            explicit_git_dir_temp = true;
+            idx += 1;
+            continue;
+        }
+        if lit == "--work-tree" {
+            let Some(dir_expr) = elems.get(idx + 1) else {
+                return (false, false);
+            };
+            if !is_temp_or_cwd_segment_expr(dir_expr, cwd_temp, temp_path_vars) {
+                return (false, false);
+            }
+            explicit_work_tree_temp = true;
+            idx += 2;
+            continue;
+        }
+        if let Some(dir_val) = lit.strip_prefix("--work-tree=") {
+            if !(cwd_temp && is_safe_relative_path_segment(dir_val)) {
+                return (false, false);
+            }
+            explicit_work_tree_temp = true;
+            idx += 1;
+            continue;
+        }
+        if lit.starts_with("-C") && lit.len() > 2 {
             return (false, false);
+        }
+        if lit == "--bare" {
+            is_bare = true;
+            idx += 1;
+            continue;
+        }
+        if lit == "-c" {
+            let Some(val_expr) = elems.get(idx + 1) else {
+                return (false, false);
+            };
+            if expr_str_lit(val_expr).is_some_and(is_git_core_worktree_config) {
+                return (false, false);
+            }
+            idx += 2;
+            continue;
         }
         if matches!(
             lit,
-            "-c" | "--namespace" | "--config-env" | "--super-prefix"
+            "--namespace" | "--config-env" | "--super-prefix" | "--attr-source"
         ) {
+            if idx + 1 >= elems.len() {
+                return (false, false);
+            }
             idx += 2;
             continue;
         }
         if lit.starts_with('-') {
+            if !is_known_git_global_flag(lit) {
+                return (false, false);
+            }
             idx += 1;
             continue;
         }
@@ -2843,85 +3082,198 @@ fn analyze_git_argv_exprs(
 
     if subcmd == "init" {
         let mut at = idx + 1;
+        let mut after_double_dash = false;
+        let mut init_bare = is_bare;
+        let mut separate_git_dir_temp = false;
         let mut dir_operand: Option<&[NsToken]> = None;
         while at < elems.len() {
-            if let Some(lit) = expr_str_lit(elems[at]) {
-                if lit == "--" {
-                    dir_operand = elems.get(at + 1).copied();
-                    break;
-                }
-                if matches!(
-                    lit,
-                    "-b" | "--initial-branch"
-                        | "--template"
-                        | "--separate-git-dir"
-                        | "--object-format"
-                        | "--ref-format"
-                ) {
-                    at += 2;
-                    continue;
-                }
-                if lit.starts_with('-') {
-                    at += 1;
-                    continue;
+            if !after_double_dash {
+                if let Some(lit) = expr_str_lit(elems[at]) {
+                    if lit == "--" {
+                        after_double_dash = true;
+                        at += 1;
+                        continue;
+                    }
+                    if lit == "--bare" {
+                        init_bare = true;
+                        at += 1;
+                        continue;
+                    }
+                    if lit == "--separate-git-dir" {
+                        let Some(dir_expr) = elems.get(at + 1) else {
+                            return (false, false);
+                        };
+                        if !is_temp_or_cwd_segment_expr(dir_expr, cwd_temp, temp_path_vars) {
+                            return (false, false);
+                        }
+                        separate_git_dir_temp = true;
+                        at += 2;
+                        continue;
+                    }
+                    if let Some(dir_val) = lit.strip_prefix("--separate-git-dir=") {
+                        if !(cwd_temp && is_safe_relative_path_segment(dir_val)) {
+                            return (false, false);
+                        }
+                        separate_git_dir_temp = true;
+                        at += 1;
+                        continue;
+                    }
+                    if matches!(
+                        lit,
+                        "-b" | "--initial-branch"
+                            | "--template"
+                            | "--object-format"
+                            | "--ref-format"
+                    ) {
+                        if at + 1 >= elems.len() {
+                            return (false, false);
+                        }
+                        at += 2;
+                        continue;
+                    }
+                    if lit.starts_with('-') {
+                        if !is_known_git_init_flag(lit) {
+                            return (false, false);
+                        }
+                        at += 1;
+                        continue;
+                    }
+                } else if !is_safe_temp_path_expr(elems[at], temp_path_vars) {
+                    return (false, false);
                 }
             }
+            if dir_operand.is_some() {
+                return (false, false);
+            }
             dir_operand = Some(elems[at]);
-            break;
+            at += 1;
         }
-        let isolated = if let Some(dir_expr) = dir_operand {
-            is_safe_temp_path_expr(dir_expr, temp_path_vars)
+        let dest_temp = if let Some(dir_expr) = dir_operand {
+            if !is_temp_or_cwd_segment_expr(dir_expr, cwd_temp, temp_path_vars) {
+                return (false, false);
+            }
+            true
         } else {
-            targets_temp || has_temp_cwd
+            cwd_temp
+        };
+        let isolated = if separate_git_dir_temp {
+            dest_temp
+        } else if init_bare {
+            explicit_git_dir_temp || dest_temp
+        } else {
+            dest_temp || (explicit_git_dir_temp && explicit_work_tree_temp)
         };
         return (isolated, isolated);
     }
 
     if subcmd == "clone" {
         let mut at = idx + 1;
+        let mut after_double_dash = false;
+        let mut clone_bare = is_bare;
+        let mut separate_git_dir_temp = false;
         let mut positionals: Vec<&[NsToken]> = Vec::new();
         while at < elems.len() {
-            if let Some(lit) = expr_str_lit(elems[at]) {
-                if lit == "--" {
-                    positionals.extend(elems[at + 1..].iter().copied());
-                    break;
-                }
-                if matches!(
-                    lit,
-                    "-b" | "--branch"
-                        | "-o"
-                        | "--origin"
-                        | "--depth"
-                        | "--reference"
-                        | "--template"
-                        | "--separate-git-dir"
-                        | "-c"
-                        | "--config"
-                        | "-u"
-                        | "--upload-pack"
-                        | "--filter"
-                ) {
-                    at += 2;
-                    continue;
-                }
-                if lit.starts_with('-') {
-                    at += 1;
-                    continue;
+            if !after_double_dash {
+                if let Some(lit) = expr_str_lit(elems[at]) {
+                    if lit == "--" {
+                        after_double_dash = true;
+                        at += 1;
+                        continue;
+                    }
+                    if matches!(lit, "--bare" | "--mirror") {
+                        clone_bare = true;
+                        at += 1;
+                        continue;
+                    }
+                    if lit == "--separate-git-dir" {
+                        let Some(dir_expr) = elems.get(at + 1) else {
+                            return (false, false);
+                        };
+                        if !is_temp_or_cwd_segment_expr(dir_expr, cwd_temp, temp_path_vars) {
+                            return (false, false);
+                        }
+                        separate_git_dir_temp = true;
+                        at += 2;
+                        continue;
+                    }
+                    if let Some(dir_val) = lit.strip_prefix("--separate-git-dir=") {
+                        if !(cwd_temp && is_safe_relative_path_segment(dir_val)) {
+                            return (false, false);
+                        }
+                        separate_git_dir_temp = true;
+                        at += 1;
+                        continue;
+                    }
+                    if matches!(lit, "-c" | "--config") {
+                        let Some(val_expr) = elems.get(at + 1) else {
+                            return (false, false);
+                        };
+                        if expr_str_lit(val_expr).is_some_and(is_git_core_worktree_config) {
+                            return (false, false);
+                        }
+                        at += 2;
+                        continue;
+                    }
+                    if matches!(
+                        lit,
+                        "-b" | "--branch"
+                            | "-o"
+                            | "--origin"
+                            | "--depth"
+                            | "--shallow-since"
+                            | "--shallow-exclude"
+                            | "--reference"
+                            | "--reference-if-able"
+                            | "--template"
+                            | "-u"
+                            | "--upload-pack"
+                            | "--filter"
+                            | "--bundle-uri"
+                            | "-j"
+                            | "--jobs"
+                            | "--server-option"
+                            | "--revision"
+                    ) {
+                        if at + 1 >= elems.len() {
+                            return (false, false);
+                        }
+                        at += 2;
+                        continue;
+                    }
+                    if lit.starts_with('-') {
+                        if !is_known_git_clone_flag(lit) {
+                            return (false, false);
+                        }
+                        at += 1;
+                        continue;
+                    }
+                } else if !is_safe_temp_path_expr(elems[at], temp_path_vars) {
+                    return (false, false);
                 }
             }
             positionals.push(elems[at]);
             at += 1;
         }
-        let isolated = if let Some(dest) = positionals.get(1) {
-            is_safe_temp_path_expr(dest, temp_path_vars)
-                || (has_temp_cwd && is_safe_segment_expr(dest))
+        if positionals.is_empty() || positionals.len() > 2 {
+            return (false, false);
+        }
+        let dest_temp = if let Some(dest) = positionals.get(1) {
+            if !is_temp_or_cwd_segment_expr(dest, cwd_temp, temp_path_vars) {
+                return (false, false);
+            }
+            true
         } else {
-            has_temp_cwd && !positionals.is_empty()
+            cwd_temp
         };
+        let git_dir_temp = separate_git_dir_temp || explicit_git_dir_temp || dest_temp;
+        let work_tree_temp = clone_bare || explicit_work_tree_temp || dest_temp;
+        let isolated = dest_temp && git_dir_temp && work_tree_temp;
         return (isolated, isolated);
     }
 
-    (targets_temp || has_temp_cwd, false)
+    let effective_git_dir_temp = explicit_git_dir_temp || cwd_temp;
+    let effective_work_tree_temp = is_bare || explicit_work_tree_temp || cwd_temp;
+    (effective_git_dir_temp && effective_work_tree_temp, false)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -3007,10 +3359,11 @@ fn collect_non_shell_exec_calls(
             continue;
         }
 
-        // Analyze exec sink call: extract command, cwd, and env binding refs.
+        // Analyze exec sink call: extract command, executable, cwd, and env binding refs.
         let mut referenced_bindings = HashSet::new();
         let mut has_temp_cwd = false;
         let mut cmd_arg: Option<&[NsToken]> = None;
+        let mut executable_arg: Option<&[NsToken]> = None;
         let mut shell_enabled = matches!(callee.as_str(), "popen" | "exec" | "execSync" | "qx")
             || (callee == "system" && lang == NonShellLang::Python);
 
@@ -3018,7 +3371,17 @@ fn collect_non_shell_exec_calls(
             callee.as_str(),
             "run" | "Popen" | "call" | "check_call" | "check_output"
         ) {
+            let mut has_pos_splat = false;
+            let mut positional_idx = 0usize;
             for arg in &raw_args {
+                if arg.len() >= 2 && arg[0] == NsToken::Punct('*') && arg[1] == NsToken::Punct('*')
+                {
+                    continue;
+                }
+                if arg.first() == Some(&NsToken::Punct('*')) {
+                    has_pos_splat = true;
+                    continue;
+                }
                 if arg.len() >= 3 && arg[1] == NsToken::Punct('=') {
                     if let NsToken::Ident(k) = &arg[0] {
                         let rhs = trim_newlines(&arg[2..]);
@@ -3036,13 +3399,24 @@ fn collect_non_shell_exec_calls(
                             "args" => {
                                 cmd_arg = Some(rhs);
                             }
+                            "executable" => {
+                                executable_arg = (!is_python_none_expr(rhs)).then_some(rhs);
+                            }
                             _ => {}
                         }
                         continue;
                     }
                 }
-                if cmd_arg.is_none() {
-                    cmd_arg = Some(arg);
+                if !has_pos_splat {
+                    if positional_idx == 0 && cmd_arg.is_none() {
+                        cmd_arg = Some(arg);
+                    } else if positional_idx == 2
+                        && executable_arg.is_none()
+                        && !is_python_none_expr(arg)
+                    {
+                        executable_arg = Some(arg);
+                    }
+                    positional_idx += 1;
                 }
             }
         } else if matches!(
@@ -3073,12 +3447,19 @@ fn collect_non_shell_exec_calls(
                 && matches!(cmd[0], NsToken::Punct('[' | '('))
                 && matching_close(cmd, 0) == Some(cmd.len() - 1)
             {
-                let elems: Vec<&[NsToken]> =
+                let mut elems: Vec<&[NsToken]> =
                     split_top_level(&cmd[1..cmd.len() - 1], &NsToken::Punct(','))
                         .into_iter()
                         .map(trim_newlines)
                         .filter(|e| !e.is_empty())
                         .collect();
+                if let Some(exe) = executable_arg {
+                    if elems.is_empty() {
+                        elems.push(exe);
+                    } else {
+                        elems[0] = exe;
+                    }
+                }
                 if elems.first().is_some_and(|e| expr_is_git_prog(e)) {
                     let (targets_temp_dir, is_isolated_repo_setup) =
                         analyze_git_argv_exprs(&elems, has_temp_cwd, temp_path_vars);
@@ -3116,10 +3497,18 @@ fn collect_non_shell_exec_calls(
                     targets_temp_dir,
                     is_isolated_repo_setup,
                 }
-            } else if expr_str_lit(cmd).is_none() {
-                ExecCallKind::Opaque
             } else {
-                ExecCallKind::NonGitLiteral
+                let effective_prog = executable_arg.unwrap_or(cmd);
+                if expr_is_git_prog(effective_prog) {
+                    ExecCallKind::Git {
+                        targets_temp_dir: false,
+                        is_isolated_repo_setup: false,
+                    }
+                } else if expr_str_lit(effective_prog).is_none() {
+                    ExecCallKind::Opaque
+                } else {
+                    ExecCallKind::NonGitLiteral
+                }
             }
         } else {
             ExecCallKind::NonGitLiteral
@@ -3766,7 +4155,10 @@ fn collect_shell_temp_vars(body: &str) -> HashSet<String> {
 /// Returns `(targets_temp_dir, is_isolated_repo_setup)`.
 #[allow(clippy::too_many_lines)]
 fn analyze_shell_git_args(args: &[String], temp_vars: &HashSet<String>) -> (bool, bool) {
-    let mut targets_temp = false;
+    let mut cwd_temp = false;
+    let mut explicit_git_dir_temp = false;
+    let mut explicit_work_tree_temp = false;
+    let mut is_bare = false;
     let mut idx = 0usize;
 
     while idx < args.len() {
@@ -3776,46 +4168,86 @@ fn analyze_shell_git_args(args: &[String], temp_vars: &HashSet<String>) -> (bool
                 return (false, false);
             };
             if is_safe_shell_temp_path(dir, temp_vars) {
-                targets_temp = true;
+                cwd_temp = true;
+            } else if cwd_temp && is_safe_shell_relative_segment(dir) {
+                // Relative `-C` inside an already-proven temp dir stays inside it.
             } else {
                 return (false, false);
             }
             idx += 2;
             continue;
         }
-        if matches!(arg, "--git-dir" | "--work-tree") {
+        if arg == "--git-dir" {
             let Some(dir) = args.get(idx + 1) else {
                 return (false, false);
             };
-            if !is_safe_shell_temp_path(dir, temp_vars) {
+            if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
                 return (false, false);
             }
-            targets_temp = true;
+            explicit_git_dir_temp = true;
             idx += 2;
             continue;
         }
-        if let Some(dir) = arg
-            .strip_prefix("--git-dir=")
-            .or_else(|| arg.strip_prefix("--work-tree="))
-        {
-            if !is_safe_shell_temp_path(dir, temp_vars) {
+        if let Some(dir) = arg.strip_prefix("--git-dir=") {
+            if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
                 return (false, false);
             }
-            targets_temp = true;
+            explicit_git_dir_temp = true;
+            idx += 1;
+            continue;
+        }
+        if arg == "--work-tree" {
+            let Some(dir) = args.get(idx + 1) else {
+                return (false, false);
+            };
+            if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                return (false, false);
+            }
+            explicit_work_tree_temp = true;
+            idx += 2;
+            continue;
+        }
+        if let Some(dir) = arg.strip_prefix("--work-tree=") {
+            if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                return (false, false);
+            }
+            explicit_work_tree_temp = true;
             idx += 1;
             continue;
         }
         if arg.starts_with("-C") && arg.len() > 2 {
             return (false, false);
         }
+        if arg == "--bare" {
+            is_bare = true;
+            idx += 1;
+            continue;
+        }
+        if arg == "-c" {
+            let Some(val) = args.get(idx + 1) else {
+                return (false, false);
+            };
+            let unquoted = strip_matching_double_quotes(val.trim_ascii());
+            if is_git_core_worktree_config(unquoted) {
+                return (false, false);
+            }
+            idx += 2;
+            continue;
+        }
         if matches!(
             arg,
-            "-c" | "--namespace" | "--config-env" | "--super-prefix"
+            "--namespace" | "--config-env" | "--super-prefix" | "--attr-source"
         ) {
+            if idx + 1 >= args.len() {
+                return (false, false);
+            }
             idx += 2;
             continue;
         }
         if arg.starts_with('-') {
+            if !is_known_git_global_flag(arg) {
+                return (false, false);
+            }
             idx += 1;
             continue;
         }
@@ -3823,83 +4255,214 @@ fn analyze_shell_git_args(args: &[String], temp_vars: &HashSet<String>) -> (bool
     }
 
     let Some(subcmd) = args.get(idx).map(String::as_str) else {
-        return (targets_temp, false);
+        return (false, false);
     };
+    if subcmd.is_empty()
+        || !subcmd
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return (false, false);
+    }
+
     if subcmd == "init" {
         let mut at = idx + 1;
+        let mut after_double_dash = false;
+        let mut init_bare = is_bare;
+        let mut separate_git_dir_temp = false;
         let mut dir_operand: Option<&str> = None;
         while at < args.len() {
             let arg = args[at].as_str();
-            if arg == "--" {
-                dir_operand = args.get(at + 1).map(String::as_str);
-                break;
+            if !after_double_dash {
+                if arg == "--" {
+                    after_double_dash = true;
+                    at += 1;
+                    continue;
+                }
+                if arg == "--bare" {
+                    init_bare = true;
+                    at += 1;
+                    continue;
+                }
+                if arg == "--separate-git-dir" {
+                    let Some(dir) = args.get(at + 1) else {
+                        return (false, false);
+                    };
+                    if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                        return (false, false);
+                    }
+                    separate_git_dir_temp = true;
+                    at += 2;
+                    continue;
+                }
+                if let Some(dir) = arg.strip_prefix("--separate-git-dir=") {
+                    if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                        return (false, false);
+                    }
+                    separate_git_dir_temp = true;
+                    at += 1;
+                    continue;
+                }
+                if matches!(
+                    arg,
+                    "-b" | "--initial-branch" | "--template" | "--object-format" | "--ref-format"
+                ) {
+                    if at + 1 >= args.len() {
+                        return (false, false);
+                    }
+                    at += 2;
+                    continue;
+                }
+                if arg.starts_with('-') {
+                    if !is_known_git_init_flag(arg) {
+                        return (false, false);
+                    }
+                    at += 1;
+                    continue;
+                }
             }
-            if matches!(
-                arg,
-                "-b" | "--initial-branch"
-                    | "--template"
-                    | "--separate-git-dir"
-                    | "--object-format"
-                    | "--ref-format"
-            ) {
-                at += 2;
-                continue;
-            }
-            if arg.starts_with('-') {
-                at += 1;
-                continue;
+            if dir_operand.is_some() {
+                return (false, false);
             }
             dir_operand = Some(arg);
-            break;
+            at += 1;
         }
-        let isolated = if let Some(dir) = dir_operand {
-            is_safe_shell_temp_path(dir, temp_vars)
+        let dest_temp = if let Some(dir) = dir_operand {
+            if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                return (false, false);
+            }
+            true
         } else {
-            targets_temp
+            cwd_temp
+        };
+        let isolated = if separate_git_dir_temp {
+            dest_temp
+        } else if init_bare {
+            explicit_git_dir_temp || dest_temp
+        } else {
+            dest_temp || (explicit_git_dir_temp && explicit_work_tree_temp)
         };
         return (isolated, isolated);
     }
+
     if subcmd == "clone" {
         let mut at = idx + 1;
+        let mut after_double_dash = false;
+        let mut clone_bare = is_bare;
+        let mut separate_git_dir_temp = false;
         let mut positionals: Vec<&str> = Vec::new();
         while at < args.len() {
             let arg = args[at].as_str();
-            if arg == "--" {
-                positionals.extend(args[at + 1..].iter().map(String::as_str));
-                break;
-            }
-            if matches!(
-                arg,
-                "-b" | "--branch"
-                    | "-o"
-                    | "--origin"
-                    | "--depth"
-                    | "--reference"
-                    | "--template"
-                    | "--separate-git-dir"
-                    | "-c"
-                    | "--config"
-                    | "-u"
-                    | "--upload-pack"
-                    | "--filter"
-            ) {
-                at += 2;
-                continue;
-            }
-            if arg.starts_with('-') {
-                at += 1;
-                continue;
+            if !after_double_dash {
+                if arg == "--" {
+                    after_double_dash = true;
+                    at += 1;
+                    continue;
+                }
+                if matches!(arg, "--bare" | "--mirror") {
+                    clone_bare = true;
+                    at += 1;
+                    continue;
+                }
+                if arg == "--separate-git-dir" {
+                    let Some(dir) = args.get(at + 1) else {
+                        return (false, false);
+                    };
+                    if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                        return (false, false);
+                    }
+                    separate_git_dir_temp = true;
+                    at += 2;
+                    continue;
+                }
+                if let Some(dir) = arg.strip_prefix("--separate-git-dir=") {
+                    if !is_shell_temp_or_cwd_segment(dir, cwd_temp, temp_vars) {
+                        return (false, false);
+                    }
+                    separate_git_dir_temp = true;
+                    at += 1;
+                    continue;
+                }
+                if matches!(arg, "-c" | "--config") {
+                    let Some(val) = args.get(at + 1) else {
+                        return (false, false);
+                    };
+                    let unquoted = strip_matching_double_quotes(val.trim_ascii());
+                    if is_git_core_worktree_config(unquoted) {
+                        return (false, false);
+                    }
+                    at += 2;
+                    continue;
+                }
+                if matches!(
+                    arg,
+                    "-b" | "--branch"
+                        | "-o"
+                        | "--origin"
+                        | "--depth"
+                        | "--shallow-since"
+                        | "--shallow-exclude"
+                        | "--reference"
+                        | "--reference-if-able"
+                        | "--template"
+                        | "-u"
+                        | "--upload-pack"
+                        | "--filter"
+                        | "--bundle-uri"
+                        | "-j"
+                        | "--jobs"
+                        | "--server-option"
+                        | "--revision"
+                ) {
+                    if at + 1 >= args.len() {
+                        return (false, false);
+                    }
+                    at += 2;
+                    continue;
+                }
+                if arg.starts_with('-') {
+                    if !is_known_git_clone_flag(arg) {
+                        return (false, false);
+                    }
+                    at += 1;
+                    continue;
+                }
+                if (arg.contains(['$', '`']) || arg.starts_with(['"', '\'']))
+                    && !is_safe_shell_temp_path(arg, temp_vars)
+                {
+                    let unquoted = arg
+                        .strip_prefix('"')
+                        .and_then(|r| r.strip_suffix('"'))
+                        .or_else(|| arg.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')))
+                        .unwrap_or(arg);
+                    if unquoted.starts_with('-') || arg.contains(['$', '`']) {
+                        return (false, false);
+                    }
+                }
             }
             positionals.push(arg);
             at += 1;
         }
-        let isolated = positionals
-            .get(1)
-            .is_some_and(|dest| is_safe_shell_temp_path(dest, temp_vars));
+        if positionals.is_empty() || positionals.len() > 2 {
+            return (false, false);
+        }
+        let dest_temp = if let Some(dest) = positionals.get(1) {
+            if !is_shell_temp_or_cwd_segment(dest, cwd_temp, temp_vars) {
+                return (false, false);
+            }
+            true
+        } else {
+            cwd_temp
+        };
+        let git_dir_temp = separate_git_dir_temp || explicit_git_dir_temp || dest_temp;
+        let work_tree_temp = clone_bare || explicit_work_tree_temp || dest_temp;
+        let isolated = dest_temp && git_dir_temp && work_tree_temp;
         return (isolated, isolated);
     }
 
-    (targets_temp, false)
+    let effective_git_dir_temp = explicit_git_dir_temp || cwd_temp;
+    let effective_work_tree_temp = is_bare || explicit_work_tree_temp || cwd_temp;
+    (effective_git_dir_temp && effective_work_tree_temp, false)
 }
 
 /// Whether all `GIT_CONFIG*` overrides in a shell script are isolated
