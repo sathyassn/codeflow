@@ -209,14 +209,10 @@ fn shipped_agent_definitions_keep_their_duties_and_match_managed_copies() {
     let contracts = [(
         "claude/agents/cf-reviewer.md",
         [
-            "never write or fix code",
-            "against its stated acceptance criteria",
-            "whether a smaller, clearer solution meets the same criteria",
-            "Require one faithful vertical run through every",
-            "Material avoidable complexity or brittleness is major",
             ".agents/skills/cf-review/SKILL.md",
-            "checklists_loaded:",
-            "test_quality:",
+            ".claude/skills/cf-review/SKILL.md",
+            "Follow that skill as the same-family fallback",
+            "triggered reads and verdict format",
         ],
     )];
 
@@ -264,12 +260,23 @@ fn unified_review_skill_and_domain_checklists_keep_their_duties() {
             "agents/skills/cf-review/SKILL.md",
             &[
                 "Always-on security floor",
+                "dedicated single-PR/MR deep",
+                "stacked batch review cannot satisfy",
+                "before pushing that revision or assigning",
+                "repository's configured tracker",
+                "stacked base is the intended destination for the work item",
+                "verified work-item reference or an explicit repository policy exemption",
+                "unverifiable or mismatched reference blocks approval",
                 "Red-team / actively breaking things",
                 "Maintainer perspective",
                 "Intentional development",
                 "Fail-before / pass-after verification",
                 "Negative, boundary, and malformed inputs",
-                "Zero mock-only theater",
+                "Mock fidelity and test truthfulness",
+                "Trace each changed helper, signature",
+                "smaller, clearer solution meets the same criteria",
+                "Require one faithful vertical run through every",
+                "Material avoidable complexity or brittleness is major",
                 "checklists_loaded",
                 "test_quality",
                 "git.security_review",
@@ -316,6 +323,10 @@ fn unified_review_skill_and_domain_checklists_keep_their_duties() {
                 "zero cross-tenant leakage",
                 "Transactions, idempotency, and concurrency",
                 "Adversarial failure handling",
+                "D5. Identifier and case-normalization consistency.",
+                "D6. Pre-save staleness and optimistic concurrency.",
+                "D7. Unknown enum, status, and context states.",
+                "D14. Data, cache, and state invariants.",
             ],
         ),
         (
@@ -344,6 +355,38 @@ fn unified_review_skill_and_domain_checklists_keep_their_duties() {
         let semantic_clauses: Vec<_> = clauses.iter().map(|clause| (*clause, *clause)).collect();
         assert_contains_all(&canonical, &semantic_clauses);
     }
+}
+
+#[test]
+fn review_skill_keeps_the_five_layers_and_verdict_contract() {
+    let skill = repo_root().join("assets/base/agents/skills/cf-review/SKILL.md");
+    let clauses = [
+        "## Layer 1. Mechanical and deterministic gates",
+        "| Local |",
+        "| CI |",
+        "| Both |",
+        "Check every hosted run that exists or is required for the reviewed head.",
+        "A red hosted check blocks approval.",
+        "integration-branch checks fast and local when no hosted checks exist or are required",
+        "resulting tree and required inputs match",
+        "## Layer 2. Goal, outcome, and contract",
+        "Outcomes capture audit",
+        "working conditions, and failure boundaries",
+        "## Layer 3. Cross-cutting review and call-site tracing",
+        "## Layer 4. Adversarial review",
+        "independent cross-model-family review, stress testing, and red teaming",
+        "standalone canonical `hill-climbing` skill",
+        "## Layer 5. Project-specific checks",
+        "`.codeflow/review-notes.md`",
+        "`codeflow update` never overwrites or deletes this file",
+        "### Blocking",
+        "### Worth-asking",
+        "### Follow-up",
+        "### Ticket-check",
+        "Count a root cause once",
+    ];
+    let clauses: Vec<_> = clauses.iter().map(|clause| (*clause, *clause)).collect();
+    assert_contains_all(&skill, &clauses);
 }
 
 #[test]
@@ -549,7 +592,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "assets/base/claude/agents/cf-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
         &[
             (
                 "unmarked shortcut",
@@ -557,7 +600,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "fit clause",
-                "an unexplained departure from an existing mechanism is `axis: standards`.",
+                "An unexplained departure from an existing mechanism is `axis: standards`.",
             ),
         ],
     ),
@@ -1637,7 +1680,7 @@ fn uncertainty_guidance_keeps_its_rules_in_their_homes() {
         )],
     );
     assert_contains_all(
-        &root.join("assets/base/claude/agents/cf-reviewer.md"),
+        &root.join("assets/base/agents/skills/cf-review/SKILL.md"),
         &[(
             "reviewer checks the three claims",
             "a reach claim with no consumers checked, a working default with no label or reversal, and encoded operator guidance that departs from its source",
@@ -1697,7 +1740,7 @@ fn typed_contracts_are_proportionate_and_runtime_aware() {
         ],
     );
     assert_contains_all(
-        &root.join("assets/base/claude/agents/cf-reviewer.md"),
+        &root.join("assets/base/agents/skills/cf-review/SKILL.md"),
         &[
             ("review bypasses", "material type-check bypasses"),
             (
@@ -2344,7 +2387,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
         "issue-handling.md carries em or en dashes on lines {dashes:?}"
     );
     assert_contains_all(
-        &root.join("assets/base/claude/agents/cf-reviewer.md"),
+        &root.join("assets/base/agents/skills/cf-review/SKILL.md"),
         &[
             (
                 "class covered",
@@ -2352,7 +2395,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ),
             (
                 "re-diagnosis",
-                "a new instance of the class found in review sends the unit back to the sweep and its design (`cf-method/references/issue-handling.md`)",
+                "A new instance of the class found in review sends the unit back to the sweep and its design (`cf-method/references/issue-handling.md`)",
             ),
         ],
     );
@@ -2402,7 +2445,7 @@ fn restored_audit_passages_stay_where_they_are_read() {
             )],
         ),
         (
-            base.join("claude/agents/cf-reviewer.md"),
+            base.join("agents/skills/cf-review/SKILL.md"),
             &[(
                 "Q60 docs spine by tier",
                 "the docs spine ships from standard tier up",
@@ -2783,10 +2826,10 @@ fn outcome_first_rules_live_at_their_owners() {
             &[("criteria met, result missed", "criteria that pass while that result is missed are a finding that returns to `cf-plan`, not a pass")],
         ),
         (
-            "assets/base/claude/agents/cf-reviewer.md",
+            "assets/base/agents/skills/cf-review/SKILL.md",
             &[
                 ("criteria met, result missed", "If every criterion passes but the result the task names is not reached"),
-                ("returns to planning", "returns the task to planning, not an approval"),
+                ("returns to planning", "returns the task to planning."),
             ],
         ),
         (
@@ -3181,8 +3224,8 @@ const PLAIN_WRITING_SURFACES: &[(&str, &[&str], &[&str])] = &[
         &["Use fenced ASCII only on a terminal"],
     ),
     (
-        "assets/base/claude/agents/cf-reviewer.md",
-        &["Mannered prose in any changed text is a finding, and your own report is written plainly:"],
+        "assets/base/agents/skills/cf-review/SKILL.md",
+        &["Write the review plainly:"],
         &[],
     ),
     ("assets/base/rules/git-rules.md", &["Write the body plainly:"], &[]),

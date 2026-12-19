@@ -240,6 +240,12 @@ fn first_parent_range(repo: &Repository, head: Oid, base: Oid) -> Result<Vec<Oid
 /// destination tip: it supplies entries already landed there and bounds the
 /// line history searched for the merge that brought each entry.
 ///
+/// When `base..head` is a fast-forward along `target`'s history (`base` is an
+/// ancestor of `head` and `head` is `target` or an ancestor of it), direct
+/// commits already on `target` are omitted from [`AdoptionReport::unadopted`],
+/// while [`AdoptionReport::adopted`], [`AdoptionReport::outside_range`] and
+/// [`AdoptionReport::record_error`] are still populated from the range.
+///
 /// # Errors
 /// Returns an error when the history or its adoption entries cannot be read.
 /// Malformed head entries are reported in [`AdoptionReport::record_error`]. Direct commits
@@ -262,7 +268,14 @@ pub fn check_range(
     };
     let head = resolve(head)?;
     let target = resolve(target)?;
-    let mut range = first_parent_range(&repo, head, resolve(base)?)?;
+    let base = resolve(base)?;
+    history::check(&repo).map_err(|e| e.to_string())?;
+    let is_ancestor = |ancestor: Oid, descendant: Oid| -> Result<bool, String> {
+        Ok(ancestor == descendant
+            || history::descendant_of(&repo, descendant, ancestor).map_err(|e| e.to_string())?)
+    };
+    let target_ff = is_ancestor(base, head)? && is_ancestor(head, target)?;
+    let mut range = first_parent_range(&repo, head, base)?;
     range.reverse();
     let mut report = AdoptionReport::default();
     let adoptions = entries(&repo, head, epic).unwrap_or_else(|error| {
@@ -319,7 +332,8 @@ pub fn check_range(
             Some(entry) if at_target.contains(entry) || arrived_by_merge(entry)? => {
                 report.adopted.push(entry.clone());
             }
-            _ => report.unadopted.push(id),
+            _ if !target_ff => report.unadopted.push(id),
+            _ => {}
         }
     }
     for entry in adoptions {
@@ -423,4 +437,241 @@ pub fn descends_from(root: &Path, tip: &str, head: &str) -> Result<bool, String>
     let tip = resolve(tip)?;
     let head = resolve(head)?;
     Ok(history::merge_base(&repo, tip, head).map_err(|e| e.to_string())? == tip)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use git2::Signature;
+
+    fn make_commit(repo: &Repository, parent: Option<Oid>, name: &str, body: &str) -> Oid {
+        let mut builder = repo.treebuilder(None).unwrap();
+        let blob = repo.blob(body.as_bytes()).unwrap();
+        builder.insert(name, blob, 0o100_644).unwrap();
+        let tree_id = builder.write().unwrap();
+        let tree = repo.find_tree(tree_id).unwrap();
+        let sig = Signature::now("Line Adoption Test", "test@example.invalid").unwrap();
+        let parent_commit = parent.map(|id| repo.find_commit(id).unwrap());
+        let parents: Vec<&git2::Commit<'_>> = parent_commit.iter().collect();
+        repo.commit(None, &sig, &sig, body, &tree, &parents)
+            .unwrap()
+    }
+
+    #[test]
+    fn check_range_allows_pure_and_strict_ancestor_target_ff() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c0 = make_commit(&repo, None, "a.txt", "c0");
+        let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+        let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+        repo.reference("refs/remotes/origin/main", c2, true, "test")
+            .unwrap();
+
+        for (base, head) in [(c0, c2), (c0, c1), (c2, c2)] {
+            let report = check_range(
+                dir.path(),
+                "integration/EPC-057-sync",
+                "refs/remotes/origin/main",
+                &base.to_string(),
+                &head.to_string(),
+            )
+            .unwrap();
+            assert!(report.unadopted.is_empty(), "{report:?}");
+            assert!(report.adopted.is_empty(), "{report:?}");
+            assert!(report.outside_range.is_empty(), "{report:?}");
+            assert!(report.record_error.is_none(), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn check_range_blocks_direct_commit_on_top_of_target_and_diverged_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let c0 = make_commit(&repo, None, "a.txt", "c0");
+        let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+        let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+        let direct_on_main = make_commit(&repo, Some(c2), "a.txt", "direct");
+        let diverged = make_commit(&repo, Some(c0), "b.txt", "diverged");
+        repo.reference("refs/remotes/origin/main", c2, true, "test")
+            .unwrap();
+
+        let on_top_from_stale = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c0.to_string(),
+            &direct_on_main.to_string(),
+        )
+        .unwrap();
+        assert!(
+            on_top_from_stale
+                .unadopted
+                .contains(&direct_on_main.to_string()),
+            "{on_top_from_stale:?}"
+        );
+
+        let on_top_from_main = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c2.to_string(),
+            &direct_on_main.to_string(),
+        )
+        .unwrap();
+        assert_eq!(on_top_from_main.unadopted, vec![direct_on_main.to_string()]);
+
+        let diverged_report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &c0.to_string(),
+            &diverged.to_string(),
+        )
+        .unwrap();
+        assert_eq!(diverged_report.unadopted, vec![diverged.to_string()]);
+
+        // Rewinding a diverged line back onto origin/main is not a fast-forward
+        // (`base` is not an ancestor of `head`) and does not take the FF shortcut.
+        let rewind_report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &diverged.to_string(),
+            &c2.to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            rewind_report.unadopted,
+            vec![c1.to_string(), c2.to_string()]
+        );
+    }
+
+    #[test]
+    fn check_range_refuses_graft_and_replace_ref_spoofing_target_ff() {
+        for replace in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = Repository::init(dir.path()).unwrap();
+            let c0 = make_commit(&repo, None, "a.txt", "c0");
+            let c1 = make_commit(&repo, Some(c0), "a.txt", "c1");
+            let c2 = make_commit(&repo, Some(c1), "a.txt", "c2");
+            let direct = make_commit(&repo, Some(c2), "a.txt", "direct");
+            repo.reference("refs/remotes/origin/main", c2, true, "test")
+                .unwrap();
+
+            if replace {
+                let replacement = make_commit(&repo, Some(direct), "a.txt", "replacement");
+                repo.reference(&format!("refs/replace/{c2}"), replacement, false, "test")
+                    .unwrap();
+            } else {
+                std::fs::create_dir_all(repo.path().join("info")).unwrap();
+                std::fs::write(repo.path().join("info/grafts"), format!("{c2} {direct}\n"))
+                    .unwrap();
+            }
+
+            let error = check_range(
+                dir.path(),
+                "integration/EPC-057-sync",
+                "refs/remotes/origin/main",
+                &c0.to_string(),
+                &direct.to_string(),
+            )
+            .expect_err("overlaid history spoofing target FF must be refused");
+            assert!(error.contains("cannot verify"), "{error}");
+        }
+    }
+
+    fn make_epic_commit(
+        repo: &Repository,
+        parents: &[Oid],
+        epic_file: &str,
+        epic_body: &str,
+        message: &str,
+    ) -> Oid {
+        let blob = repo.blob(epic_body.as_bytes()).unwrap();
+        let mut epics_tb = repo.treebuilder(None).unwrap();
+        epics_tb.insert(epic_file, blob, 0o100_644).unwrap();
+        let epics_tree = epics_tb.write().unwrap();
+
+        let mut pm_tb = repo.treebuilder(None).unwrap();
+        pm_tb.insert("epics", epics_tree, 0o040_000).unwrap();
+        let pm_tree = pm_tb.write().unwrap();
+
+        let mut root_tb = repo.treebuilder(None).unwrap();
+        root_tb
+            .insert("project-management", pm_tree, 0o040_000)
+            .unwrap();
+        let tree = repo.find_tree(root_tb.write().unwrap()).unwrap();
+        let sig = Signature::now("Line Adoption Test", "test@example.invalid").unwrap();
+        let parent_commits: Vec<git2::Commit<'_>> = parents
+            .iter()
+            .map(|id| repo.find_commit(*id).unwrap())
+            .collect();
+        let parent_refs: Vec<&git2::Commit<'_>> = parent_commits.iter().collect();
+        repo.commit(None, &sig, &sig, message, &tree, &parent_refs)
+            .unwrap()
+    }
+
+    #[test]
+    fn check_range_keeps_adopted_and_record_error_when_target_descends_from_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let plain = "---\nid: EPC-057\nstatus: planning\n---\n";
+        let base = make_epic_commit(&repo, &[], "EPC-057.md", plain, "base");
+        let direct = make_epic_commit(&repo, &[base], "EPC-057.md", plain, "direct");
+        let adopted_body = format!(
+            "---\nid: EPC-057\nstatus: planning\nline_adoptions:\n  - commit: {direct}\n    reason: Owner exemption\n    review: https://example.test/review\n---\n"
+        );
+        let adopt_side =
+            make_epic_commit(&repo, &[direct], "EPC-057.md", &adopted_body, "plan/adopt");
+        let adopt_merge = make_epic_commit(
+            &repo,
+            &[direct, adopt_side],
+            "EPC-057.md",
+            &adopted_body,
+            "merge adoption",
+        );
+        let main_after = make_epic_commit(
+            &repo,
+            &[adopt_merge],
+            "EPC-057.md",
+            &adopted_body,
+            "main after epic merge",
+        );
+        repo.reference("refs/remotes/origin/main", main_after, true, "test")
+            .unwrap();
+
+        let report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &base.to_string(),
+            &adopt_merge.to_string(),
+        )
+        .unwrap();
+        assert_eq!(report.adopted.len(), 1, "{report:?}");
+        assert_eq!(report.adopted[0].commit, direct.to_string());
+        assert!(report.unadopted.is_empty(), "{report:?}");
+        assert!(report.record_error.is_none(), "{report:?}");
+
+        let invalid_body = "---\nid: EPC-057\nstatus: planning\nline_adoptions:\n  - commit: not-a-commit\n    reason: Bad\n    review: https://example.test/review\n---\n";
+        let bad_head = make_epic_commit(&repo, &[direct], "EPC-057.md", invalid_body, "bad head");
+        repo.reference("refs/remotes/origin/main", bad_head, true, "test")
+            .unwrap();
+        let bad_report = check_range(
+            dir.path(),
+            "integration/EPC-057-sync",
+            "refs/remotes/origin/main",
+            &base.to_string(),
+            &bad_head.to_string(),
+        )
+        .unwrap();
+        assert!(
+            bad_report
+                .record_error
+                .as_deref()
+                .is_some_and(|error| error.contains("40-hex")),
+            "{bad_report:?}"
+        );
+        assert!(bad_report.unadopted.is_empty(), "{bad_report:?}");
+    }
 }

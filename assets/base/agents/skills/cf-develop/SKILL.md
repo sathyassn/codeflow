@@ -29,7 +29,14 @@ assurance.
    responsible primary inspects, integrates and accepts a permitted
    candidate's return and records actual execution and authored lineage
    rather than assuming the host or primary wrote it.
-4. Run the loop:
+4. Before editing code, record what you read: the approved task or spec,
+   the existing tests that cover the change, and the call sites of each
+   symbol you expect to change. Read `.codeflow/review-notes.md` if present
+   and carry its project-specific invariants into the implementation.
+   Check that the task or spec states observable outcomes and explicit
+   failure boundaries, including what happens when an input or operation
+   fails. Resolve missing behavior through the clarity gate before coding.
+5. Run the loop:
    a. **Build**: implement the smallest clear, idiomatic, durable scoped change
       with tests through the plan's named interfaces first, and internal unit
       tests where they carry the risk. Apply the neighbour rule in the
@@ -75,7 +82,9 @@ assurance.
       cycle count decides: continue while repairs produce relevant evidence;
       diagnose a stalled mechanism, an invalid assumption or a materially
       changed scope (split, redesign, or surface the operator-owned
-      decision).
+      decision). If the workspace has the `hill-climbing` skill installed,
+      follow its producer contract to fix defects across rounds and keep
+      earlier fixes covered by regression tests.
    d. **Verify**: targeted tests, the checks that read what changed as
       "Prove it at every surface" says (for example `cargo test -p <crate>`,
       `codeflow test --mode essential --only <target>`),
@@ -84,7 +93,7 @@ assurance.
       command. The full gate runs once on the landing candidate. Run a
       property, mutation or fitness check only where verification-selection
       earns it.
-5. Report completion: first the result for its consumer and what still
+6. Report completion: first the result for its consumer and what still
    depends on other work, then the evidence (test output, review verdict,
    file:line for each criterion). Write the report plainly: simple,
    straightforward and clear, no mannered prose (see

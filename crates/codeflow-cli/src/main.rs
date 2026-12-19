@@ -165,6 +165,8 @@ enum Command {
     /// Verify a commit range + branch name against policy — the portable,
     /// binary-sourced CI check (auto-detects the CI platform's range).
     Ci(cmd::ci::CiArgs),
+    /// Run local pull request checks.
+    Pr(cmd::pr::PrArgs),
     /// Generated status view: branch, worktrees, in-flight work, capabilities.
     Status(cmd::status::StatusArgs),
     /// Land a branch locally after gating a rebase or merge candidate.
@@ -214,6 +216,7 @@ fn touches_registry(command: &Command) -> bool {
         Command::Hook(_)
             | Command::GitHook(_)
             | Command::Ci(_)
+            | Command::Pr(_)
             | Command::Test(cmd::test::TestArgs {
                 command: Some(cmd::test::TestCommand::Surface { .. }),
                 ..
@@ -494,7 +497,7 @@ fn run() -> anyhow::Result<()> {
     // skip unrelated project-state reads to remain isolated.
     if !matches!(
         cli.command,
-        Command::Update { .. } | Command::Estimate(_) | Command::Models(_)
+        Command::Update { .. } | Command::Estimate(_) | Command::Models(_) | Command::Pr(_)
     ) {
         if let Some(warning) = scaffold::version_skew_warning(&cwd, BINARY_VERSION) {
             eprintln!("{warning}");
@@ -554,6 +557,7 @@ fn run() -> anyhow::Result<()> {
         Command::Portal(args) => std::process::exit(cmd::portal::run(&args, &assets)),
         Command::Validate(args) => std::process::exit(cmd::validate::run(&args)),
         Command::Ci(args) => std::process::exit(cmd::ci::run(&args)),
+        Command::Pr(args) => std::process::exit(cmd::pr::run(&args, &cwd)),
         Command::Status(args) => std::process::exit(cmd::status::run(&args)),
         Command::Integrate(args) => std::process::exit(cmd::integrate::run(&args)),
         Command::Models(args) => std::process::exit(cmd::models::run(&args)),
