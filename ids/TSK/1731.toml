@@ -1,0 +1,11 @@
+id = "TSK-1731"
+uid = "533b44bf-a424-4679-8d0a-dc377fc764fe"
+kind = "TSK"
+title = "Clear guard probe/prose false positives and add ids seed --keep"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T16:19:03Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
