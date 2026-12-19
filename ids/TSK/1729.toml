@@ -1,0 +1,11 @@
+id = "TSK-1729"
+uid = "a50e8f4b-2fe7-4bdd-9614-8388b60b377b"
+kind = "TSK"
+title = "Reference-transaction hook tolerates a worktree registration vanishing mid-read"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T07:54:31Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
