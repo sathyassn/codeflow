@@ -224,6 +224,8 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--template <NAME>` | Write an embedded test-config template by name. |
 | | `--replace` | Explicitly replace an existing config when applying --template. |
 | | `--add-target` | Interactively append one target to the existing config. |
+| `codeflow test surface` | | Report missing test classes for changed paths as JSON without running the gate |
+| | `--strict` | Exit 1 for missing classes. Shadow mode reports gaps and exits 0. |
 | `codeflow reserve <COMMAND>...` | | Run a direct heavy command in a heavy-run slot, beside other heavy runs |
 | | `--wait-seconds <WAIT_SECONDS>` | Maximum seconds to wait while a host-exclusive target holds the host. Zero refuses immediately. Other heavy runs never make a reserve wait. Default `0`. |
 | | `--timeout-seconds <TIMEOUT_SECONDS>` | Stop the command and its descendants after this many seconds. Default `3600`. |
@@ -575,6 +577,26 @@ and CI runs it again.
 | Coverage | File and aggregate thresholds count toward the verdict; `changed_files` rules are rejected until an explicit comparison base exists (ADR-0021) |
 | Captured output | Bounded, with truncation reported |
 | `test setup` | Detects only at the repository root; monorepos declare package `cwd` targets; never automatically replaces populated or malformed config |
+
+Run `codeflow test surface` before committing. It classifies staged, unstaged
+and non-ignored untracked paths by whole words (case-insensitively, split on
+punctuation):
+
+| `test surface` rule | Behavior |
+|---|---|
+| Output and exit | JSON reports `scanned_paths` before filtering, `affected_paths`, deduplicated `configured_targets` from `.codeflow/test-config.json` (matched by `execution.run_everything`, `narrow` or unfiltered rules plus `requires`), `unmapped_paths`, and `findings` (changed paths, matching tests and missing classes per surface); shadow mode exits 0 on gaps, `--strict` exits 1 and scan or config errors exit 2 |
+| Test files | Recognizes code files under `tests/`, `__tests__/` or `test/` and names like `*_test.go`, `*.test.js`, `*.spec.ts`, `test_*.py`, `*_probe.rs` and `tests.rs`; Rust command directories named `test/` under `src/` alone do not qualify; deleted tests and files under `fixtures/`, `helpers/`, `testdata/` or `mocks/` supply no evidence |
+| Class words | `unit`, `integration` (also `contract` or `e2e`) and `adversarial` (also `probe`, `probes` or `negative`); without a class word, tests default to unit except Rust files under `tests/` outside `src/`, which default to integration |
+| Limits | Names cannot prove coverage and the scan excludes committed changes; inspect the diff and run tests separately |
+
+| Surface | Matching words |
+| --- | --- |
+| API/contracts | api, apis, contract, contracts, endpoint, route, routes |
+| Persistence/state | db, database, persistence, state, storage, store |
+| Auth/policy | auth, authentication, authorization, policy, policies, permission, permissions |
+| CLI/flags | cli, cmd, flag, flags, args |
+| Config/migrations | config, configuration, migration, migrations, settings |
+| UI/flows | ui, component, components, flow, flows, views |
 
 Heavy runs share the host by capacity and start with fewer jobs past its
 budget; only a `host_exclusive` target runs alone

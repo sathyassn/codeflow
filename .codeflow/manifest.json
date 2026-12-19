@@ -1382,6 +1382,12 @@
       "sha256": "9467fbd4993dd869f0c1b192d5298e6ebda0695cc91bda9244b0f8af49ef4373",
       "exec": false
     },
+    ".agents/skills/cf-test/SKILL.md": {
+      "src": "agents/skills/cf-test/SKILL.md",
+      "ownership": "managed",
+      "sha256": "07aa0e95fa9dde3b18fe3871233e9d6421534fc8cf351786611ab31a99201a1d",
+      "exec": false
+    },
     ".claude/agents/cf-reviewer.md": {
       "src": "claude/agents/cf-reviewer.md",
       "ownership": "managed",
@@ -2772,6 +2778,12 @@
       "src": "agents/skills/cf-stack/SKILL.md",
       "ownership": "managed",
       "sha256": "9467fbd4993dd869f0c1b192d5298e6ebda0695cc91bda9244b0f8af49ef4373",
+      "exec": false
+    },
+    ".claude/skills/cf-test/SKILL.md": {
+      "src": "agents/skills/cf-test/SKILL.md",
+      "ownership": "managed",
+      "sha256": "07aa0e95fa9dde3b18fe3871233e9d6421534fc8cf351786611ab31a99201a1d",
       "exec": false
     },
     ".claude/workflows/pipeline.workflow.js": {

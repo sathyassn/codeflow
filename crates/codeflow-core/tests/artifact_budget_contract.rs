@@ -162,6 +162,26 @@ fn manifest_skills(manifest: &ScaffoldManifest) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn test_skill_keeps_local_proof_and_surface_guidance() {
+    let path = repo_root().join("assets/base/agents/skills/cf-test/SKILL.md");
+    assert!(read_text(&path).lines().count() <= 140);
+    assert_contains_all(
+        &path,
+        &[
+            ("receipt", "Fail-before / pass-after"),
+            ("before and after evidence", "exact command, exit code"),
+            ("shadow check", "codeflow test surface"),
+            ("strict opt-in", "codeflow test surface --strict"),
+            ("local proof", "codeflow test --mode quick"),
+            ("hosted checks", "multi-OS"),
+            ("shared checks", "lint, schema and contract"),
+            ("mock fidelity", "mock-only or stub-only"),
+            ("adversarial coverage", "Adversarial probe"),
+        ],
+    );
+}
+
+#[test]
 fn shipped_skills_install_to_both_trees_and_match_managed_copies() {
     let root = repo_root();
     let manifest = manifest();
