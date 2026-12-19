@@ -480,21 +480,27 @@ impl<'a> Parser<'a> {
         matches!(self.peek(), Some(Item::Word(word)) if word.is_bare_exact(expected))
     }
 
+    fn remaining_is_list_end(&self) -> bool {
+        self.items[self.at..]
+            .iter()
+            .all(|item| matches!(item, Item::Sep(Sep::Newline)))
+    }
+
     fn parse_list(&mut self, stop_at_done: bool, in_for_body: bool) -> bool {
         self.skip_newlines();
         let mut count = 0usize;
-        let mut prev_was_pipe = false;
+        let mut prev_sep: Option<Sep> = None;
 
         loop {
             if self.at >= self.items.len() {
-                return !stop_at_done && count > 0 && !prev_was_pipe;
+                return !stop_at_done && count > 0 && prev_sep != Some(Sep::Pipe);
             }
             if stop_at_done && self.peek_bare("done") {
-                return count > 0 && !prev_was_pipe;
+                return count > 0 && prev_sep != Some(Sep::Pipe);
             }
 
             let parsed_for = if self.peek_bare("for") {
-                if prev_was_pipe || self.active_for_vars.len() >= MAX_FOR_DEPTH {
+                if prev_sep == Some(Sep::Pipe) || self.active_for_vars.len() >= MAX_FOR_DEPTH {
                     return false;
                 }
                 if !self.parse_for_loop() {
@@ -517,8 +523,15 @@ impl<'a> Parser<'a> {
                     })
                     .collect();
                 let next_is_pipe = matches!(self.peek(), Some(Item::Sep(Sep::Pipe)));
-                let in_pipeline = prev_was_pipe || next_is_pipe;
-                if !self.validate_simple_command(&words, in_for_body, in_pipeline) {
+                let in_pipeline = prev_sep == Some(Sep::Pipe) || next_is_pipe;
+                let at_final_command = !stop_at_done && self.remaining_is_list_end();
+                if !self.validate_simple_command(
+                    &words,
+                    in_for_body,
+                    in_pipeline,
+                    prev_sep,
+                    at_final_command,
+                ) {
                     return false;
                 }
                 false
@@ -527,10 +540,11 @@ impl<'a> Parser<'a> {
 
             match self.peek() {
                 None => return !stop_at_done,
-                Some(Item::Sep(Sep::Semi | Sep::Newline)) => {
+                Some(Item::Sep(sep @ (Sep::Semi | Sep::Newline))) => {
+                    let sep = *sep;
                     self.at += 1;
                     self.skip_newlines();
-                    prev_was_pipe = false;
+                    prev_sep = Some(sep);
                     if self.at >= self.items.len() {
                         return !stop_at_done;
                     }
@@ -538,10 +552,11 @@ impl<'a> Parser<'a> {
                         return true;
                     }
                 }
-                Some(Item::Sep(Sep::And | Sep::Or)) => {
+                Some(Item::Sep(sep @ (Sep::And | Sep::Or))) => {
+                    let sep = *sep;
                     self.at += 1;
                     self.skip_newlines();
-                    prev_was_pipe = false;
+                    prev_sep = Some(sep);
                     if self.at >= self.items.len() || (stop_at_done && self.peek_bare("done")) {
                         return false;
                     }
@@ -552,7 +567,7 @@ impl<'a> Parser<'a> {
                     }
                     self.at += 1;
                     self.skip_newlines();
-                    prev_was_pipe = true;
+                    prev_sep = Some(Sep::Pipe);
                     if self.at >= self.items.len()
                         || (stop_at_done && self.peek_bare("done"))
                         || self.peek_bare("for")
@@ -633,6 +648,8 @@ impl<'a> Parser<'a> {
         words: &[&Word],
         in_for_body: bool,
         in_pipeline: bool,
+        prev_sep: Option<Sep>,
+        at_final_command: bool,
     ) -> bool {
         let Some(program) = words.first().and_then(|word| word.bare_str()) else {
             return false;
@@ -648,7 +665,9 @@ impl<'a> Parser<'a> {
         let args = &words[1..];
         match program {
             "git" => self.validate_git(args),
-            "echo" => self.validate_echo(args, in_pipeline),
+            "echo" => {
+                self.validate_echo(args, in_for_body, in_pipeline, prev_sep, at_final_command)
+            }
             other if !in_for_body => validate_readonly_check(other, args),
             _ => false,
         }
@@ -693,8 +712,19 @@ impl<'a> Parser<'a> {
         true
     }
 
-    fn validate_echo(&self, args: &[&Word], in_pipeline: bool) -> bool {
-        if in_pipeline && args.iter().any(|word| word.has_exit_status()) {
+    fn validate_echo(
+        &self,
+        args: &[&Word],
+        in_for_body: bool,
+        in_pipeline: bool,
+        prev_sep: Option<Sep>,
+        at_final_command: bool,
+    ) -> bool {
+        let any_exit_status = args.iter().any(|word| word.has_exit_status());
+        if in_pipeline && any_exit_status {
+            return false;
+        }
+        if !in_for_body && any_exit_status && (!at_final_command || prev_sep != Some(Sep::Semi)) {
             return false;
         }
         if args.first().is_some_and(|word| word.starts_with_dash()) {
@@ -822,9 +852,52 @@ fn valid_git_loop_var_arg(arg: &Word, active_for_vars: &[String]) -> bool {
     valid_end(left) && valid_end(right)
 }
 
+fn has_short_flag(text: &str, needle: char) -> bool {
+    text.starts_with('-') && !text.starts_with("--") && text[1..].contains(needle)
+}
+
 fn validate_readonly_check(program: &str, args: &[&Word]) -> bool {
     if args.iter().any(|word| word.has_expansions()) {
         return false;
+    }
+    if matches!(program, "grep" | "egrep" | "fgrep") {
+        let mut after_double_dash = false;
+        for word in args {
+            if let Some(text) = word.literal_text() {
+                if text == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash
+                    && (text == "--file"
+                        || text.starts_with("--file=")
+                        || has_short_flag(&text, 'f'))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    if program == "tail" {
+        let mut after_double_dash = false;
+        for word in args {
+            if let Some(text) = word.literal_text() {
+                if text == "--" {
+                    after_double_dash = true;
+                    continue;
+                }
+                if !after_double_dash
+                    && (text == "--follow"
+                        || text.starts_with("--follow=")
+                        || has_short_flag(&text, 'f')
+                        || has_short_flag(&text, 'F'))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
     if READONLY_CHECK_PROGRAMS.contains(&program) {
         return true;
@@ -841,14 +914,31 @@ fn validate_readonly_check(program: &str, args: &[&Word]) -> bool {
                         .is_some_and(|text| matches!(text.as_str(), "-v" | "-R"))
                 })
         }
-        "rg" => !args.iter().any(|word| {
-            word.literal_text().is_some_and(|text| {
-                text == "--pre"
-                    || text.starts_with("--pre=")
-                    || text == "--pre-glob"
-                    || text.starts_with("--pre-glob=")
-            })
-        }),
+        "rg" => {
+            let mut after_double_dash = false;
+            for word in args {
+                if let Some(text) = word.literal_text() {
+                    if text == "--" {
+                        after_double_dash = true;
+                        continue;
+                    }
+                    if !after_double_dash
+                        && (text == "--pre"
+                            || text.starts_with("--pre=")
+                            || text == "--pre-glob"
+                            || text.starts_with("--pre-glob=")
+                            || text == "--search-zip"
+                            || text == "--file"
+                            || text.starts_with("--file=")
+                            || has_short_flag(&text, 'z')
+                            || has_short_flag(&text, 'f'))
+                    {
+                        return false;
+                    }
+                }
+            }
+            true
+        }
         "codeflow" => {
             args.first()
                 .and_then(|word| word.bare_str())
@@ -984,6 +1074,12 @@ mod tests {
             "codeflow doctor --fix; echo $?",
             "git status; echo \"../$?\"",
             "git status; echo ~/.git/config",
+            "echo exit=$?; git status --short",
+            "echo exit=$?; echo exit=$?",
+            "git status --short && echo exit=$?",
+            "grep -f Cargo.toml src/lib.rs; echo exit=$?",
+            "rg -z foo src/; echo exit=$?",
+            "tail -f Cargo.toml; echo exit=$?",
         ] {
             assert!(!certifies(cmd), "must NOT certify: {cmd}");
         }

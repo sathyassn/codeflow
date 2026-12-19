@@ -85,3 +85,22 @@ section 4.4.
 
 None. `docs/capabilities.md`, `docs/troubleshooting.md` and
 `docs/policy-reference.md` carry the check and the keys.
+
+## Amendment (2026-12-17): Shipped startup context ratchet
+
+The scaffold contract fails when the combined `CLAUDE.md` and imported
+`AGENTS.md` templates exceed the ceiling for their tier. It counts bytes
+with checkout newlines normalized to LF and excludes project-owned text
+and per-project values. The ceilings keep small wording edits within the
+budget while enforcing a reduction of at least 39% from the prior scaffold.
+
+| Tier | Prior bytes | Current bytes | Ceiling | Headroom |
+|---|---:|---:|---:|---:|
+| Full | 20,927 | 12,534 | 12,680 | 146 |
+| Standard | 20,780 | 12,386 | 12,540 | 154 |
+| Minimal | 15,613 | 9,027 | 9,180 | 153 |
+
+The ratchet applies to CodeFlow's shipped templates. Installed-project
+reading guidance remains advisory, and the existing tool limits still apply.
+When the scaffold reaches its ceiling, move procedural detail behind a
+trigger and keep the duties that need to be read at startup.

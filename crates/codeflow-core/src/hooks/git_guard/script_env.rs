@@ -13,8 +13,22 @@
 //! authority commit records at the same path, and which the index tracks
 //! with that blob, is landed repository code: its own `GIT_CONFIG*`
 //! findings under `git.policy_authority` are not raised (item 2190). See
-//! [`LandedTrust`] for the conditions; every other script is judged as
-//! before.
+//! [`LandedTrust`] for the conditions.
+//!
+//! Three further false-positive classes are handled explicitly (item 2457):
+//! - Plain read-only shell syntax checks (`bash -n <file>`, `sh -n <file>`,
+//!   `-o noexec`, without execution or interactive flags) do not execute the
+//!   script and are not inspected under `git.policy_authority`.
+//! - Non-shell scripts are tokenized so mere string-literal, comment,
+//!   denylist, read, or delete mentions of `GIT_CONFIG*` are distinguished
+//!   from actual environment variable writes/exports or shell execution sinks.
+//! - Genuine test files acting on an isolated temporary repository may set
+//!   `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) ONLY when every
+//!   override value points to null (`os.devnull`, `/dev/null`, `NUL`, empty)
+//!   or a path derived directly from a test-created temporary directory with
+//!   no parent traversal.
+
+mod analysis;
 
 use std::collections::HashSet;
 use std::io::Read as _;
@@ -87,7 +101,7 @@ pub(super) fn check_segment(
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
 ) {
-    let candidates = script_operands(segment, program, args);
+    let candidates = script_operands(segment, words, program, args);
     if candidates.is_empty() {
         return;
     }
@@ -156,7 +170,12 @@ fn is_direct_script_path(program: &str, windows: bool) -> bool {
 }
 
 /// Extract script file paths executed by `program` and `args` (if any).
-fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptOperand> {
+fn script_operands(
+    segment: &str,
+    words: &[String],
+    program: &str,
+    args: &[String],
+) -> Vec<ScriptOperand> {
     let name = basename(program);
     if matches!(name, "source" | ".") {
         let first = match args.first().map(String::as_str) {
@@ -174,7 +193,7 @@ fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptO
     }
 
     if is_shell(name) {
-        return shell_script_operands(segment, args);
+        return shell_script_operands(segment, name, words, args);
     }
 
     if is_non_shell_interpreter(name) {
@@ -193,14 +212,166 @@ fn script_operands(segment: &str, program: &str, args: &[String]) -> Vec<ScriptO
     Vec::new()
 }
 
-fn shell_script_operands(segment: &str, args: &[String]) -> Vec<ScriptOperand> {
+/// Whether `name` is a POSIX/Bourne shell where `-n` / `-o noexec` performs a
+/// read-only syntax check without executing commands. Explicitly excludes
+/// `PowerShell` (`pwsh`/`powershell`, where `-n` is not noexec) and shells with
+/// different option grammars.
+fn is_posix_noexec_shell(name: &str) -> bool {
+    let name = name.strip_suffix(".exe").unwrap_or(name);
+    let bytes = name.as_bytes();
+    let mut end = bytes.len();
+    while end > 0 && (bytes[end - 1].is_ascii_digit() || matches!(bytes[end - 1], b'.' | b'-')) {
+        end -= 1;
+    }
+    let name = &name[..end];
+    matches!(
+        name,
+        "sh" | "bash"
+            | "rbash"
+            | "dash"
+            | "zsh"
+            | "ksh"
+            | "mksh"
+            | "lksh"
+            | "oksh"
+            | "posh"
+            | "yash"
+            | "ash"
+    )
+}
+
+/// Extract any `BASH_ENV=<path>` or `ENV=<path>` values assigned on the shell
+/// command line before the shell program (including through `env`).
+fn shell_startup_env_paths(words: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        if let Some((name, val)) = word.split_once('=') {
+            if leading_word(word, Taker::Shell) == LeadingWord::Assignment {
+                if matches!(name, "BASH_ENV" | "ENV") {
+                    paths.push(val.to_string());
+                }
+                at += 1;
+                continue;
+            }
+        }
+        let prog = launcher_name(word);
+        if prog == "env" {
+            let end = env_options(words, at + 1, &mut Vec::new()).unwrap_or(words.len());
+            let mut idx = at + 1;
+            while idx < end {
+                let tok = &words[idx];
+                if matches!(
+                    tok.as_str(),
+                    "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a" | "--argv0"
+                ) {
+                    idx += 2;
+                } else {
+                    if let Some((name, val)) = assignment(tok) {
+                        if matches!(name, "BASH_ENV" | "ENV") {
+                            paths.push(val.to_string());
+                        }
+                    }
+                    idx += 1;
+                }
+            }
+            at = end;
+            continue;
+        }
+        if is_prefix_launcher(word) {
+            let Some(next) = skip_launcher_options(word, words, at + 1) else {
+                break;
+            };
+            at = next;
+            continue;
+        }
+        break;
+    }
+    paths
+}
+
+/// Whether a shell invocation is strictly a plain read-only syntax check
+/// (`bash -n <file>`, `sh -n <file>`, `-o noexec`, optional `-v`/`--posix`,
+/// with no execution, interactive, login, `+` unsetting, `--rcfile`, `-c`, or
+/// `BASH_ENV`/`ENV` startup overrides).
+fn is_plain_shell_syntax_check(name: &str, words: &[String], args: &[String]) -> bool {
+    if !is_posix_noexec_shell(name) || !shell_startup_env_paths(words).is_empty() {
+        return false;
+    }
+    let mut saw_noexec = false;
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if arg == "--" {
+            at += 1;
+            break;
+        }
+        if !arg.starts_with(['-', '+']) {
+            break;
+        }
+        if arg.starts_with('+') {
+            // `+n` / `+o noexec` turns noexec back off.
+            return false;
+        }
+        if arg == "--noexec" {
+            saw_noexec = true;
+            at += 1;
+            continue;
+        }
+        if arg == "--posix" {
+            at += 1;
+            continue;
+        }
+        if arg == "-o" {
+            if args.get(at + 1).map(String::as_str) == Some("noexec") {
+                saw_noexec = true;
+                at += 2;
+                continue;
+            }
+            return false;
+        }
+        if let Some(flags) = arg.strip_prefix('-') {
+            if !flags.is_empty()
+                && !flags.starts_with('-')
+                && flags.chars().all(|c| matches!(c, 'n' | 'v'))
+            {
+                if flags.contains('n') {
+                    saw_noexec = true;
+                }
+                at += 1;
+                continue;
+            }
+        }
+        return false;
+    }
+    saw_noexec
+        && args
+            .get(at)
+            .is_some_and(|a| !a.is_empty() && a != "-" && a != "/dev/stdin")
+}
+
+fn shell_script_operands(
+    segment: &str,
+    name: &str,
+    words: &[String],
+    args: &[String],
+) -> Vec<ScriptOperand> {
     if args
         .first()
         .is_some_and(|a| matches!(a.as_str(), "--version" | "--help"))
     {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    if is_plain_shell_syntax_check(name, words, args) {
+        return Vec::new();
+    }
+    let mut out: Vec<ScriptOperand> = shell_startup_env_paths(words)
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .map(|path| ScriptOperand {
+            path,
+            kind: ScriptKind::Shell,
+        })
+        .collect();
     let inline_code = has_shell_code_option(args);
     let mut at = 0;
     let mut stdin = false;
@@ -622,42 +793,6 @@ fn resolve_script_kind(kind: ScriptKind, body: &str) -> ScriptKind {
     }
 }
 
-/// Scan a non-shell script body for identifier tokens naming a blocked
-/// `GIT_CONFIG*` variable (e.g. `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_`,
-/// `GIT_CONFIG_VALUE_`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG`,
-/// `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`).
-///
-/// The scan stays a plain token match on purpose for every script that is
-/// not landed (TSK-1705 AC-2: a non-shell body that sets *or references* a
-/// blocked variable is refused). The guard has no parser for Python, Perl,
-/// Ruby or JavaScript, and a mention that looks benign cannot be told from
-/// one that sets the variable: a denylist entry `"GIT_CONFIG"` can be the
-/// key a later `os.environ[name] = value` writes, and a filter such as
-/// `k != "GIT_CONFIG"` turns into its opposite with one edited character.
-/// Recognising those shapes would let an untracked or edited script pass by
-/// imitating them. Landed scripts that mention these names are trusted
-/// through [`LandedTrust`] instead, which checks the script's bytes rather
-/// than its wording.
-fn first_non_shell_git_config_token(body: &str) -> Option<String> {
-    let bytes = body.as_bytes();
-    let mut at = 0;
-    while at < bytes.len() {
-        if bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' {
-            let start = at;
-            while at < bytes.len() && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_') {
-                at += 1;
-            }
-            let token = &body[start..at];
-            if is_git_config_var(token) {
-                return Some(token.to_string());
-            }
-        } else {
-            at += 1;
-        }
-    }
-    None
-}
-
 /// The key a script is visited under: its canonical path, and whether it was
 /// reached through a symbolic link. A link is judged apart from its target,
 /// since landed trust never covers a link, so a link is never skipped
@@ -672,7 +807,7 @@ fn visit_key(path: &Path) -> (PathBuf, bool) {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn inspect_script_path(
     path: &Path,
     shown: &str,
@@ -701,17 +836,25 @@ fn inspect_script_path(
     let mut found_violation = false;
 
     if resolve_script_kind(kind, &body) == ScriptKind::NonShell {
-        if let Some(var) = first_non_shell_git_config_token(&body) {
-            found_violation = true;
-            if !trust.is_landed(path, blob) {
-                push_unique(violations, script_git_config_violation(shown, &var));
+        let lang = analysis::detect_non_shell_lang(path, &body);
+        let tokens = analysis::tokenize_non_shell(&body, lang);
+        let overrides = analysis::extract_non_shell_overrides(&tokens, lang);
+        if let Some(first) = overrides.first() {
+            // An oversized file was read only as a prefix, so neither landed
+            // trust (`blob == None`) nor the isolated-test exception may apply.
+            let excused = !oversized
+                && (trust.is_landed(path, blob)
+                    || analysis::is_isolated_non_shell_test(path, lang, &tokens, &overrides));
+            if !excused {
+                found_violation = true;
+                push_unique(violations, script_git_config_violation(shown, &first.var));
             }
         }
     } else {
         let expanded = expand_shell_commands(&body);
         let mut current_dir = exec_dir.to_path_buf();
         let mut found_hooks_path = false;
-        let mut first_config_var: Option<String> = None;
+        let mut config_overrides: Vec<(String, String)> = Vec::new();
 
         for segment in &expanded.segments {
             let mut tokens = shell_tokens(segment);
@@ -726,15 +869,13 @@ fn inspect_script_path(
             if git_config_env_sets_hooks_path(&tokens) {
                 found_hooks_path = true;
             }
-            if first_config_var.is_none() {
-                first_config_var = git_config_env_in_segment(segment, &tokens);
-            }
+            config_overrides.extend(git_config_envs_in_segment(segment, &tokens));
 
             // Follow nested script invocations (`source helper.sh`, `sh helper.sh`, `./helper.sh`, `python3 helper.py`).
             let mut words = command_argv(segment);
             strip_reserved_words(&mut words);
             if let Some((prog, args)) = strip_launchers(&words) {
-                let nested = script_operands(segment, prog, args);
+                let nested = script_operands(segment, &words, prog, args);
                 if !nested.is_empty() {
                     let chdirs = launcher_effects(&words).0;
                     let mut nested_dir = current_dir.clone();
@@ -777,13 +918,21 @@ fn inspect_script_path(
                 );
             }
             if policy.hook_integrity != PolicyLevel::Block && !trust.is_landed(path, blob) {
-                let var = first_config_var.as_deref().unwrap_or("GIT_CONFIG_*");
+                let var = config_overrides
+                    .first()
+                    .map_or("GIT_CONFIG_*", |(v, _)| v.as_str());
                 push_unique(violations, script_git_config_violation(shown, var));
             }
-        } else if let Some(var) = first_config_var {
-            found_violation = true;
-            if !trust.is_landed(path, blob) {
-                push_unique(violations, script_git_config_violation(shown, &var));
+        } else if let Some((var, _)) = config_overrides.first() {
+            // Require a complete read before granting landed trust or the
+            // isolated-test exception so an oversized file never passes on a
+            // prefix alone.
+            let excused = !oversized
+                && (trust.is_landed(path, blob)
+                    || analysis::is_isolated_shell_test(path, &body, &config_overrides));
+            if !excused {
+                found_violation = true;
+                push_unique(violations, script_git_config_violation(shown, var));
             }
         }
     }
@@ -986,21 +1135,21 @@ fn is_git_config_var(name: &str) -> bool {
         || name.starts_with("GIT_CONFIG_VALUE_")
 }
 
-/// Extract the variable name from an assignment operand if it targets a
+/// Extract `(var_name, raw_value)` from an assignment operand if it targets a
 /// blocked `GIT_CONFIG*` variable (including brace-expanded names such as
 /// `{GIT_CONFIG_GLOBAL,X}=...`).
-fn git_config_var_name(word: &str) -> Option<String> {
-    let raw = word.split_once('=').map_or(word, |(name, _)| name);
+fn git_config_var_assignment(word: &str) -> Option<(String, String)> {
+    let (raw, val) = word.split_once('=').map_or((word, ""), |(n, v)| (n, v));
     let raw = raw.trim_end_matches('+');
     let raw = raw.split_once('[').map_or(raw, |(name, _)| name);
     if is_git_config_var(raw) {
-        return Some(raw.to_string());
+        return Some((raw.to_string(), val.to_string()));
     }
     if raw.contains('{') {
         if let Some(readings) = word_readings(raw) {
             for candidate in readings {
                 if is_git_config_var(&candidate) {
-                    return Some(candidate);
+                    return Some((candidate, val.to_string()));
                 }
             }
         }
@@ -1008,23 +1157,24 @@ fn git_config_var_name(word: &str) -> Option<String> {
     None
 }
 
-/// Return the first blocked `GIT_CONFIG*` environment variable assigned by
-/// `segment` / `tokens`, if any. Sanitizing forms (`unset`, `env -u`, bare
+/// Return every blocked `GIT_CONFIG*` environment variable and assigned value
+/// in `segment` / `tokens`. Sanitizing forms (`unset`, `env -u`, bare
 /// `export VAR` without assignment) are allowed.
-fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String> {
+fn git_config_envs_in_segment(segment: &str, tokens: &[String]) -> Vec<(String, String)> {
+    let mut found = Vec::new();
     let mut at = 0;
     loop {
         while let Some(word) = tokens.get(at) {
             if word.contains('=') && leading_word(word, Taker::Shell) == LeadingWord::Assignment {
-                if let Some(var) = git_config_var_name(word) {
-                    return Some(var);
+                if let Some(pair) = git_config_var_assignment(word) {
+                    found.push(pair);
                 }
                 at += 1;
                 continue;
             }
             if word.contains('=') && word.contains('{') {
-                if let Some(var) = git_config_var_name(word) {
-                    return Some(var);
+                if let Some(pair) = git_config_var_assignment(word) {
+                    found.push(pair);
                 }
                 at += 1;
                 continue;
@@ -1046,15 +1196,20 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
                 ) {
                     idx += 2;
                 } else {
-                    if let Some(var) = assignment(word).and_then(|_| git_config_var_name(word)) {
-                        return Some(var);
+                    if let Some(pair) =
+                        assignment(word).and_then(|_| git_config_var_assignment(word))
+                    {
+                        found.push(pair);
                     }
                     idx += 1;
                 }
             }
             at = end;
         } else if is_prefix_launcher(program) {
-            at = skip_launcher_options(program, tokens, at + 1)?;
+            let Some(next) = skip_launcher_options(program, tokens, at + 1) else {
+                break;
+            };
+            at = next;
         } else {
             if program == "export" || is_declare_builtin(program) {
                 let mut operands = tokens[at + 1..].iter();
@@ -1062,8 +1217,8 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
                     if arg == "--" {
                         for rest in operands {
                             if rest.contains('=') {
-                                if let Some(var) = git_config_var_name(rest) {
-                                    return Some(var);
+                                if let Some(pair) = git_config_var_assignment(rest) {
+                                    found.push(pair);
                                 }
                             }
                         }
@@ -1073,8 +1228,8 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
                         continue;
                     }
                     if arg.contains('=') {
-                        if let Some(var) = git_config_var_name(arg) {
-                            return Some(var);
+                        if let Some(pair) = git_config_var_assignment(arg) {
+                            found.push(pair);
                         }
                     }
                 }
@@ -1085,12 +1240,14 @@ fn git_config_env_in_segment(segment: &str, tokens: &[String]) -> Option<String>
 
     // Parameter expansion assignment inside the segment, e.g.
     // `${GIT_CONFIG_GLOBAL:=/tmp/evil}` or `${GIT_CONFIG_COUNT=1}`.
-    parameter_assignment_git_config(segment)
+    found.extend(parameter_assignments_git_config(segment));
+    found
 }
 
 /// Detect `${GIT_CONFIG*:=...}` or `${GIT_CONFIG*=...}` parameter-expansion
 /// assignments in raw shell text (outside single quotes).
-fn parameter_assignment_git_config(text: &str) -> Option<String> {
+fn parameter_assignments_git_config(text: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
     let bytes = text.as_bytes();
     let mut single = false;
     let mut double = false;
@@ -1113,10 +1270,21 @@ fn parameter_assignment_git_config(text: &str) -> Option<String> {
                 }
                 if end > start {
                     let name = &text[start..end];
-                    let assigns = bytes.get(end) == Some(&b'=')
-                        || (bytes.get(end) == Some(&b':') && bytes.get(end + 1) == Some(&b'='));
-                    if assigns && is_git_config_var(name) {
-                        return Some(name.to_string());
+                    let val_start = if bytes.get(end) == Some(&b'=') {
+                        Some(end + 1)
+                    } else if bytes.get(end) == Some(&b':') && bytes.get(end + 1) == Some(&b'=') {
+                        Some(end + 2)
+                    } else {
+                        None
+                    };
+                    if let Some(vs) = val_start {
+                        if is_git_config_var(name) {
+                            let val_end = bytes[vs..]
+                                .iter()
+                                .position(|&b| b == b'}')
+                                .map_or(bytes.len(), |off| vs + off);
+                            found.push((name.to_string(), text[vs..val_end].to_string()));
+                        }
                     }
                 }
             }
@@ -1124,7 +1292,7 @@ fn parameter_assignment_git_config(text: &str) -> Option<String> {
         }
         at += 1;
     }
-    None
+    found
 }
 
 #[cfg(test)]
@@ -2000,6 +2168,7 @@ mod tests {
     fn edited_untracked_and_unbound_scripts_stay_blocked() {
         let repo = landed_repo(&[
             ("tools/agent_auth.py", DENYLIST_TOOL),
+            ("tools/fixture_tool.py", FIXTURE_RUNNER),
             ("run_tests.py", FIXTURE_RUNNER),
             ("tests/fixture.sh", SHELL_FIXTURE),
             ("unstaged.py", FIXTURE_RUNNER),
@@ -2014,13 +2183,32 @@ mod tests {
             );
         };
 
-        // A working-tree edit of a landed script.
+        // A working-tree edit of a landed script that actually sets GIT_CONFIG_GLOBAL
+        // loses landed trust and is refused.
+        write_script(
+            repo.path(),
+            "tools/fixture_tool.py",
+            &format!("{FIXTURE_RUNNER}# local edit\n"),
+        );
+        refused("python3 tools/fixture_tool.py", "dirty edit");
+
+        // A working-tree edit of a denylist script that only mentions GIT_CONFIG
+        // as literal string data stays allowed (item 2457 class 2).
         write_script(
             repo.path(),
             "tools/agent_auth.py",
             &format!("{DENYLIST_TOOL}# local edit\n"),
         );
-        refused("python3 tools/agent_auth.py", "dirty edit");
+        let report = evaluate_report_at(
+            "python3 tools/agent_auth.py",
+            &ctx(&policy, "task/work"),
+            repo.path(),
+        );
+        assert!(
+            report.violations.is_empty(),
+            "expected literal-string denylist edit to stay allowed, got {:?}",
+            report.violations
+        );
 
         // An edit staged in the index but not landed.
         write_script(
@@ -2183,5 +2371,1219 @@ mod tests {
             "expected hook integrity to refuse a landed hooksPath injection, got {:?}",
             report.violations
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn isolated_test_git_config_global_allowed_and_adversarial_cases_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Class 1 positive: Infrastructure test_owner_preparation.py pattern (TemporaryDirectory + git init + os.devnull).
+        write_script(
+            dir.path(),
+            "tests/test_owner_preparation.py",
+            "#!/usr/bin/env python3\n\
+import os\n\
+import subprocess\n\
+import tempfile\n\
+import unittest\n\
+\n\
+class OwnerPreparationTests(unittest.TestCase):\n\
+    def test_owner_prep_isolated_repo(self):\n\
+        with tempfile.TemporaryDirectory() as tmp:\n\
+            env = os.environ.copy()\n\
+            env[\"GIT_CONFIG_GLOBAL\"] = os.devnull\n\
+            env[\"GIT_CONFIG_NOSYSTEM\"] = \"1\"\n\
+            subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+        );
+
+        // Class 1 positive: agent-ops test_backup_v3.py pattern (tmp_path + temp gitconfig + helper).
+        write_script(
+            dir.path(),
+            "tests/test_backup_v3.py",
+            "#!/usr/bin/env python3\n\
+import os\n\
+import subprocess\n\
+from pathlib import Path\n\
+\n\
+def _git_env(cfg_path: Path) -> dict[str, str]:\n\
+    return {\n\
+        **os.environ,\n\
+        \"GIT_CONFIG_GLOBAL\": str(cfg_path),\n\
+        \"GIT_CONFIG_NOSYSTEM\": \"1\",\n\
+    }\n\
+\n\
+def test_backup_v3_roundtrip(tmp_path: Path):\n\
+    repo = tmp_path / \"repo\"\n\
+    gitconfig = tmp_path / \"global.gitconfig\"\n\
+    gitconfig.write_text(\"[user]\\nname = Test\\nemail = test@example.com\\n\")\n\
+    subprocess.run([\"git\", \"init\", str(repo)], env=_git_env(gitconfig), check=True)\n",
+        );
+
+        // Class 1 positive: monkeypatch.setenv pointing at temp gitconfig in an isolated temp repo test.
+        write_script(
+            dir.path(),
+            "tests/test_monkeypatch_isolated.py",
+            "#!/usr/bin/env python3\n\
+import subprocess\n\
+\n\
+def test_with_monkeypatch(tmp_path, monkeypatch):\n\
+    cfg = tmp_path / \"gitconfig\"\n\
+    monkeypatch.setenv(\"GIT_CONFIG_GLOBAL\", str(cfg))\n\
+    monkeypatch.setenv(\"GIT_CONFIG_NOSYSTEM\", \"1\")\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n",
+        );
+
+        // Class 1 positive: isolated shell test script using mktemp -d + git init.
+        write_script(
+            dir.path(),
+            "tests/test_backup_isolated.sh",
+            "#!/bin/sh\n\
+test_backup_isolated() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" GIT_CONFIG_NOSYSTEM=1 git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C \"$tmp/repo\" status\n\
+}\n",
+        );
+
+        for cmd in [
+            "python3 tests/test_owner_preparation.py",
+            "python3 tests/test_backup_v3.py",
+            "python3 tests/test_monkeypatch_isolated.py",
+            "sh tests/test_backup_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected isolated test `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Adversarial (a): test files pointing GIT_CONFIG_GLOBAL at real/home/repo/shared/traversal paths MUST be refused.
+        let bad_target_tests = [
+            (
+                "tests/test_bad_expanduser.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.expanduser(\"~/.gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_path_home.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(Path.home() / \".gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_etc.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": \"/etc/gitconfig\"}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_repo_config.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": \".git/config\"}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_traversal.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"..\" / \".gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_shared_tmp.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": \"/tmp/evil.cfg\"}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_bad_helper_home.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def _env(cfg):\n\
+    return {**os.environ, \"GIT_CONFIG_GLOBAL\": str(cfg)}\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=_env(Path.home() / \".gitconfig\"), check=True)\n",
+            ),
+            (
+                "tests/test_bad_other_var.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_SYSTEM\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+            ),
+        ];
+        for (file, body) in bad_target_tests {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected adversarial (a) `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        write_script(
+            dir.path(),
+            "tests/test_bad_shell_home.sh",
+            "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$HOME/.gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+        );
+        let report = evaluate_report_at(
+            "sh tests/test_bad_shell_home.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            policy_authority_blocks(&report.violations),
+            "expected adversarial (a) shell test to be refused, got {:?}",
+            report.violations
+        );
+
+        // Adversarial (b): non-test scripts borrowing a test-like path or test-like isolation MUST be refused.
+        let non_test_borrowing = [
+            (
+                "scripts/prepare_owner.py",
+                "import os, subprocess, tempfile\n\
+def test_like():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull, \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+            ),
+            (
+                "tests/helper_borrow.py",
+                "import os, subprocess, tempfile\n\
+def test_helper():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_not_a_test.py",
+                "import os, subprocess, tempfile\n\
+with tempfile.TemporaryDirectory() as tmp:\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_no_temp_repo.py",
+                "import os, subprocess\n\
+def test_on_real_repo():\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
+            ),
+        ];
+        for (file, body) in non_test_borrowing {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected adversarial (b) `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        write_script(
+            dir.path(),
+            "scripts/backup_borrow.sh",
+            "#!/bin/sh\n\
+test_borrow() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init \"$tmp/repo\"\n\
+}\n",
+        );
+        let report = evaluate_report_at(
+            "sh scripts/backup_borrow.sh",
+            &ctx(&policy, "task/work"),
+            dir.path(),
+        );
+        assert!(
+            policy_authority_blocks(&report.violations),
+            "expected adversarial (b) non-test shell script to be refused, got {:?}",
+            report.violations
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn literal_string_in_data_allowed_while_setting_or_exporting_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Class 2 positive: Infrastructure tools/repo/checks/tests/test_merge_queue_contract.py pattern.
+        write_script(
+            dir.path(),
+            "tools/repo/checks/tests/test_merge_queue_contract.py",
+            "#!/usr/bin/env python3\n\
+\"\"\"Contract tests verifying GIT_CONFIG_GLOBAL and GIT_CONFIG_COUNT handling.\"\"\"\n\
+import os\n\
+import re\n\
+\n\
+# Ensure GIT_CONFIG_GLOBAL=/tmp/evil is rejected by the contract.\n\
+FORBIDDEN = {\"GIT_CONFIG\", \"GIT_CONFIG_GLOBAL\", \"GIT_CONFIG_SYSTEM\", \"GIT_CONFIG_COUNT\"}\n\
+SAMPLE_TEXT = \"export GIT_CONFIG_GLOBAL=/tmp/evil\\ngit push origin main\\n\"\n\
+CASES = [\n\
+    {\"cmd\": \"GIT_CONFIG_GLOBAL=/tmp/x git push\", \"expected\": \"block\"},\n\
+    {\"cmd\": \"GIT_CONFIG_PARAMETERS=\\\"'core.hooksPath=/dev/null'\\\" git commit\", \"expected\": \"block\"},\n\
+]\n\
+\n\
+def clean_env(source):\n\
+    cleaned = {k: v for k, v in source.items() if k != \"GIT_CONFIG\" and k not in FORBIDDEN}\n\
+    cleaned.pop(\"GIT_CONFIG_GLOBAL\", None)\n\
+    return cleaned\n\
+\n\
+def test_contract_mentions_vars():\n\
+    assert \"GIT_CONFIG_GLOBAL\" in SAMPLE_TEXT\n\
+    assert os.environ.get(\"GIT_CONFIG_GLOBAL\") != \"forbidden\"\n\
+    assert re.search(r\"GIT_CONFIG_GLOBAL\\s*=\", SAMPLE_TEXT)\n",
+        );
+
+        // Non-shell scripts in JS / Perl / Ruby mentioning GIT_CONFIG* only in comments/strings/deletes.
+        write_script(
+            dir.path(),
+            "tools/check_strings.js",
+            "#!/usr/bin/env node\n\
+// GIT_CONFIG_GLOBAL=/tmp/evil\n\
+const blocked = ['GIT_CONFIG', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_COUNT'];\n\
+delete process.env.GIT_CONFIG_GLOBAL;\n\
+console.log(blocked.join(','));\n",
+        );
+        write_script(
+            dir.path(),
+            "tools/check_strings.pl",
+            "#!/usr/bin/perl\n\
+# GIT_CONFIG_GLOBAL=/tmp/evil\n\
+my @vars = ('GIT_CONFIG', 'GIT_CONFIG_GLOBAL');\n\
+delete $ENV{GIT_CONFIG_GLOBAL};\n",
+        );
+        write_script(
+            dir.path(),
+            "tools/check_strings.rb",
+            "#!/usr/bin/env ruby\n\
+# GIT_CONFIG_GLOBAL=/tmp/evil\n\
+BLOCKED = ['GIT_CONFIG', 'GIT_CONFIG_GLOBAL']\n\
+ENV.delete('GIT_CONFIG_GLOBAL')\n",
+        );
+
+        for cmd in [
+            "python3 tools/repo/checks/tests/test_merge_queue_contract.py",
+            "node tools/check_strings.js",
+            "perl tools/check_strings.pl",
+            "ruby tools/check_strings.rb",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected literal-string-in-data `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Class 2 negative: actually setting or exporting MUST still be refused.
+        let setters = [
+            (
+                "set_environ.py",
+                "python3 set_environ.py",
+                "import os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\n",
+            ),
+            (
+                "set_putenv.py",
+                "python3 set_putenv.py",
+                "import os\nos.putenv('GIT_CONFIG_GLOBAL', '/tmp/evil')\n",
+            ),
+            (
+                "set_setdefault.py",
+                "python3 set_setdefault.py",
+                "import os\nos.environ.setdefault('GIT_CONFIG_GLOBAL', '/tmp/evil')\n",
+            ),
+            (
+                "set_update_dict.py",
+                "python3 set_update_dict.py",
+                "import os\nos.environ.update({'GIT_CONFIG_GLOBAL': '/tmp/evil'})\n",
+            ),
+            (
+                "set_update_kwargs.py",
+                "python3 set_update_kwargs.py",
+                "import os\nos.environ.update(GIT_CONFIG_GLOBAL='/tmp/evil')\n",
+            ),
+            (
+                "set_update_tuples.py",
+                "python3 set_update_tuples.py",
+                "import os\nos.environ.update([('GIT_CONFIG_GLOBAL', '/tmp/evil')])\n",
+            ),
+            (
+                "set_pipe_eq.py",
+                "python3 set_pipe_eq.py",
+                "import os\nos.environ |= {'GIT_CONFIG_GLOBAL': '/tmp/evil'}\n",
+            ),
+            (
+                "set_subprocess_shell.py",
+                "python3 set_subprocess_shell.py",
+                "import subprocess\nsubprocess.run('export GIT_CONFIG_GLOBAL=/tmp/evil; git status', shell=True)\n",
+            ),
+            (
+                "set_os_system.py",
+                "python3 set_os_system.py",
+                "import os\nos.system('GIT_CONFIG_GLOBAL=/tmp/evil git status')\n",
+            ),
+            (
+                "set_alias_var.py",
+                "python3 set_alias_var.py",
+                "import os\nkey = 'GIT_CONFIG_GLOBAL'\nos.environ[key] = '/tmp/evil'\n",
+            ),
+            (
+                "set_concat_key.py",
+                "python3 set_concat_key.py",
+                "import os\nos.environ['GIT_CONFIG_' + 'GLOBAL'] = '/tmp/evil'\n",
+            ),
+            (
+                "set_node_assign.js",
+                "node set_node_assign.js",
+                "Object.assign(process.env, { GIT_CONFIG_GLOBAL: '/tmp/evil' });\n",
+            ),
+            (
+                "set_ruby_store.rb",
+                "ruby set_ruby_store.rb",
+                "ENV.store('GIT_CONFIG_GLOBAL', '/tmp/evil')\n",
+            ),
+            (
+                "set_perl_hash.pl",
+                "perl set_perl_hash.pl",
+                "$ENV{'GIT_CONFIG_GLOBAL'} = '/tmp/evil';\n",
+            ),
+        ];
+        for (file, cmd, body) in setters {
+            write_script(dir.path(), file, body);
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected setting/exporting `{cmd}` ({file}) to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn shell_syntax_check_bash_n_and_sh_n_allowed_while_exec_flags_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // A script whose body sets GIT_CONFIG_GLOBAL (like tsk274-person-push.sh).
+        write_script(
+            dir.path(),
+            "tsk274-person-push.sh",
+            "#!/usr/bin/env bash\nGIT_CONFIG_GLOBAL=/tmp/custom.cfg git status\n",
+        );
+        write_script(
+            dir.path(),
+            "evil_rc.sh",
+            "#!/bin/sh\nexport GIT_CONFIG_GLOBAL=/tmp/evil.cfg\n",
+        );
+        // Oversized script (>256 KiB) checked with bash -n.
+        let mut big = "#!/usr/bin/env bash\n".to_string();
+        big.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+        write_script(dir.path(), "big_syntax.sh", &big);
+
+        for cmd in [
+            "bash -n tsk274-person-push.sh",
+            "sh -n tsk274-person-push.sh",
+            "dash -n tsk274-person-push.sh",
+            "zsh -n tsk274-person-push.sh",
+            "bash -n -- tsk274-person-push.sh",
+            "sh -n -- tsk274-person-push.sh",
+            "bash -nv tsk274-person-push.sh",
+            "sh -vn tsk274-person-push.sh",
+            "bash -o noexec tsk274-person-push.sh",
+            "sh -o noexec tsk274-person-push.sh",
+            "env bash -n tsk274-person-push.sh",
+            "command sh -n tsk274-person-push.sh",
+            "bash -n big_syntax.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected syntax check `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Execution and flags that run code or cancel -n MUST still be refused.
+        for cmd in [
+            "bash tsk274-person-push.sh",
+            "sh tsk274-person-push.sh",
+            "bash -e tsk274-person-push.sh",
+            "bash -x tsk274-person-push.sh",
+            "bash -n -i tsk274-person-push.sh",
+            "bash -in tsk274-person-push.sh",
+            "bash -n +n tsk274-person-push.sh",
+            "bash -n +o noexec tsk274-person-push.sh",
+            "bash -n --rcfile evil_rc.sh tsk274-person-push.sh",
+            "bash -n --init-file evil_rc.sh tsk274-person-push.sh",
+            "bash -n -l tsk274-person-push.sh",
+            "bash -n --login tsk274-person-push.sh",
+            "bash -n -c 'sh tsk274-person-push.sh'",
+            "bash -nc 'sh tsk274-person-push.sh'",
+            "BASH_ENV=evil_rc.sh bash -n tsk274-person-push.sh",
+            "ENV=evil_rc.sh sh -n tsk274-person-push.sh",
+            "pwsh -n tsk274-person-push.sh",
+            "bash -n tsk274-person-push.sh && bash tsk274-person-push.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_isolated_tests_refused_in_both_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+        let padding = "# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50);
+
+        let mut big_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_oversized():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = os.environ.copy()\n\
+        env[\"GIT_CONFIG_GLOBAL\"] = os.devnull\n\
+        env[\"GIT_CONFIG_NOSYSTEM\"] = \"1\"\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+            .to_string();
+        big_py.push_str(&padding);
+        write_script(dir.path(), "tests/test_oversized_isolated.py", &big_py);
+
+        let mut big_sh = "#!/bin/sh\n\
+test_oversized() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" GIT_CONFIG_NOSYSTEM=1 git init \"$tmp/repo\"\n\
+}\n"
+        .to_string();
+        big_sh.push_str(&padding);
+        write_script(dir.path(), "tests/test_oversized_isolated.sh", &big_sh);
+
+        for cmd in [
+            "python3 tests/test_oversized_isolated.py",
+            "sh tests/test_oversized_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected oversized isolated test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn isolated_test_requires_proven_temp_path_and_bound_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Positive controls: proven temp path and bound isolated git operations.
+        write_script(
+            dir.path(),
+            "tests/test_multi_op_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_multi_op(tmp_path):\n\
+    repo = tmp_path / \"repo\"\n\
+    cfg = tmp_path / \"gitconfig\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(cfg), \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n\
+    subprocess.run([\"git\", \"init\", str(repo)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"-C\", str(repo), \"status\"], env=env, check=True)\n\
+    subprocess.run([\"git\", \"status\"], cwd=repo, env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_mkdtemp_prefix_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mkdtemp():\n\
+    tmp = tempfile.mkdtemp(prefix=\"cf-test-\")\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.join(tmp, \"gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", os.path.join(tmp, \"repo\")], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_shell_derived_isolated.sh",
+            "#!/bin/sh\n\
+test_derived() {\n\
+  tmp=$(mktemp -d)\n\
+  repo=\"$tmp/repo\"\n\
+  cfg=\"$tmp/gitconfig\"\n\
+  GIT_CONFIG_GLOBAL=\"$cfg\" GIT_CONFIG_NOSYSTEM=1 git init \"$repo\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C \"$repo\" status\n\
+}\n",
+        );
+        for cmd in [
+            "python3 tests/test_multi_op_isolated.py",
+            "python3 tests/test_mkdtemp_prefix_isolated.py",
+            "sh tests/test_shell_derived_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected bound isolated test `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Unproven temp path provenance and unbound operations in Python MUST be refused.
+        let bad_python = [
+            (
+                "tests/test_unproven_ternary_mkdtemp.py",
+                "import os, subprocess, tempfile\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    cfg = str(Path.home() / \".gitconfig\") if tempfile.mkdtemp else str(tmp_path / \"cfg\")\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_wrapped_mkdtemp.py",
+                "import os, subprocess, tempfile\n\
+def evil_wrap(d):\n\
+    return \"/etc/gitconfig\"\n\
+def test_bad(tmp_path):\n\
+    cfg = evil_wrap(tempfile.mkdtemp())\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_tempdir_custom_dir.py",
+                "import os, subprocess, tempfile\n\
+from pathlib import Path\n\
+def test_bad():\n\
+    with tempfile.TemporaryDirectory(dir=str(Path.home())) as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.join(tmp, \"cfg\")}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_empty_null_concat.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    base = \"\"\n\
+    cfg = base + \"/etc/gitconfig\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_derived_poisoned.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    base = tmp_path\n\
+    cfg = base / \"cfg\"\n\
+    base = Path.home()\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(cfg)}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_mention_git_init.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    note = \"git init\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_dot_git_init.py",
+                "import os, subprocess, tempfile\n\
+def test_bad():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", \".\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_second_git_call.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"cfg\")}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_monkeypatch_real_repo.py",
+                "import subprocess\n\
+def test_bad(tmp_path, monkeypatch):\n\
+    monkeypatch.setenv(\"GIT_CONFIG_GLOBAL\", str(tmp_path / \"cfg\"))\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n\
+    subprocess.run([\"git\", \"status\"], check=True)\n",
+            ),
+            (
+                "tests/test_unproven_helper_tmp_path_shadow.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def _helper(tmp_path):\n\
+    return {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \".gitconfig\")}\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=_helper(Path.home()), check=True)\n",
+            ),
+        ];
+        for (file, body) in bad_python {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected unproven/unbound Python test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        // Unproven temp path provenance and unbound operations in Shell MUST be refused.
+        let bad_shell = [
+            (
+                "tests/test_shell_mktemp_suffix_traversal.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)/../../etc\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_mktemp_custom_parent.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -p /etc -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_poisoned_before_mktemp.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=/etc\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_mention_only.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  echo \"mktemp\"\n\
+  echo \"git init\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_unbound_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_export_unbound_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  export GIT_CONFIG_GLOBAL=/dev/null\n\
+  git init \"$tmp/repo\"\n\
+  git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_single_quoted_temp_var.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL='$tmp/gitconfig' git init \"$tmp/repo\"\n\
+}\n",
+            ),
+        ];
+        for (file, body) in bad_shell {
+            write_script(dir.path(), file, body);
+            let cmd = format!("sh {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected unproven/unbound Shell test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn subprocess_direct_argv_literal_allowed_while_shell_and_env_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Direct argument-vector controls: literal data passed with shell disabled MUST be allowed.
+        let allowed = [
+            (
+                "tools/print_arg.py",
+                "python3 tools/print_arg.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=documentation\"], check=True)\n\
+subprocess.run([\"printf\", \"%s\\n\", \"GIT_CONFIG_GLOBAL=documentation\"], shell=False)\n\
+subprocess.run([\"python3\", \"-c\", \"print('GIT_CONFIG_GLOBAL=documentation')\"])\n",
+            ),
+            (
+                "tools/print_arg.js",
+                "node tools/print_arg.js",
+                "const { spawnSync, execFileSync } = require('child_process');\n\
+spawnSync('echo', ['GIT_CONFIG_GLOBAL=documentation']);\n\
+execFileSync('echo', ['GIT_CONFIG_GLOBAL=documentation']);\n",
+            ),
+            (
+                "tools/print_arg.rb",
+                "ruby tools/print_arg.rb",
+                "system('echo', 'GIT_CONFIG_GLOBAL=documentation')\n",
+            ),
+        ];
+        for (file, cmd, body) in allowed {
+            write_script(dir.path(), file, body);
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected direct argv literal `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Shell execution and env-setting argument vectors MUST still be refused.
+        let refused = [
+            (
+                "tools/bad_shell_true.py",
+                "python3 tools/bad_shell_true.py",
+                "import subprocess\n\
+subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True)\n",
+            ),
+            (
+                "tools/bad_env_argv.py",
+                "python3 tools/bad_env_argv.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"])\n",
+            ),
+            (
+                "tools/bad_sh_c_argv.py",
+                "python3 tools/bad_sh_c_argv.py",
+                "import subprocess\n\
+subprocess.run([\"sh\", \"-c\", \"GIT_CONFIG_GLOBAL=/tmp/evil git status\"])\n",
+            ),
+            (
+                "tools/bad_py_c_argv.py",
+                "python3 tools/bad_py_c_argv.py",
+                "import subprocess\n\
+subprocess.run([\"python3\", \"-c\", \"import os; os.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\"])\n",
+            ),
+            (
+                "tools/bad_node_env.js",
+                "node tools/bad_node_env.js",
+                "const { spawnSync } = require('child_process');\n\
+spawnSync('env', ['GIT_CONFIG_GLOBAL=/tmp/evil', 'git', 'status']);\n",
+            ),
+            (
+                "tools/bad_node_shell.js",
+                "node tools/bad_node_shell.js",
+                "const { spawnSync } = require('child_process');\n\
+spawnSync('GIT_CONFIG_GLOBAL=/tmp/evil git status', { shell: true });\n",
+            ),
+            (
+                "tools/bad_ruby_shell.rb",
+                "ruby tools/bad_ruby_shell.rb",
+                "system('GIT_CONFIG_GLOBAL=/tmp/evil git status')\n",
+            ),
+        ];
+        for (file, cmd, body) in refused {
+            write_script(dir.path(), file, body);
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected shell/env exec `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn isolated_test_requires_effective_git_dir_work_tree_and_setup_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Isolated positive controls: both git-dir and work-tree/setup destination proven temp.
+        write_script(
+            dir.path(),
+            "tests/test_separate_git_dir_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_separate_git_dir(tmp_path):\n\
+    git_dir = tmp_path / \"real.git\"\n\
+    wt = tmp_path / \"wt\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"cfg\")}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", str(git_dir), str(wt)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--git-dir\", str(git_dir), \"--work-tree\", str(wt), \"status\"], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_clone_separate_git_dir_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_clone_separate(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    clone_git = tmp_path / \"clone.git\"\n\
+    clone_wt = tmp_path / \"clone\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir\", str(clone_git), str(origin), str(clone_wt)], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_separate_git_dir_isolated.sh",
+            "#!/bin/sh\n\
+test_separate_git_dir() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$tmp/real.git\" \"$tmp/wt\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --git-dir=\"$tmp/real.git\" --work-tree=\"$tmp/wt\" status\n\
+}\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_clone_separate_git_dir_isolated.sh",
+            "#!/bin/sh\n\
+test_clone_separate() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=/dev/null git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git clone --separate-git-dir \"$tmp/clone.git\" \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+        );
+        for cmd in [
+            "python3 tests/test_separate_git_dir_isolated.py",
+            "python3 tests/test_clone_separate_git_dir_isolated.py",
+            "sh tests/test_separate_git_dir_isolated.sh",
+            "sh tests/test_clone_separate_git_dir_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected isolated positive control `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Python H-2 cases: temporary work-tree alone, unproven git-dir, or outside/unresolvable separate-git-dir MUST fail closed.
+        let bad_python = [
+            (
+                "tests/test_work_tree_only_status.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--work-tree\", str(tmp_path / \"repo\"), \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_work_tree_only_init.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"--work-tree\", str(tmp_path / \"wt\"), \"init\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_git_dir_only_status.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n\
+    subprocess.run([\"git\", \"--git-dir\", str(tmp_path / \"repo/.git\"), \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", \"/outside/evil.git\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_eq_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir=/outside/evil.git\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_after_pos.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"wt\"), \"--separate-git-dir\", \"/outside/evil.git\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_dynamic.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    outside = \"/outside/evil.git\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", f\"--separate-git-dir={outside}\", str(tmp_path / \"wt\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_init_separate_git_dir_missing_dest.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", \"--separate-git-dir\", str(tmp_path / \"real.git\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_clone_separate_git_dir_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir\", \"/outside/evil.git\", str(origin), str(tmp_path / \"clone\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_clone_separate_git_dir_eq_outside.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    origin = tmp_path / \"origin\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", str(origin)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"clone\", \"--separate-git-dir=/outside/evil.git\", str(origin), str(tmp_path / \"clone\")], env=env, check=True)\n",
+            ),
+        ];
+        for (file, body) in bad_python {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected non-isolated Python git target `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        // Shell H-2 cases: same effective git-dir, work-tree, and separate-git-dir guarantees.
+        let bad_shell = [
+            (
+                "tests/test_shell_work_tree_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree \"$tmp/repo\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_work_tree_eq_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree=\"$tmp/repo\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_work_tree_only_init.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --work-tree \"$tmp/wt\" init\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_git_dir_only_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git --git-dir=\"$tmp/repo/.git\" status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir /outside/evil.git \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_eq_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir=/outside/evil.git \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_after_pos.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/wt\" --separate-git-dir /outside/evil.git\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_unproven_var.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  other=/outside\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$other/evil.git\" \"$tmp/wt\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_init_separate_git_dir_missing_dest.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init --separate-git-dir \"$tmp/real.git\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_clone_separate_git_dir_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git clone --separate-git-dir /outside/evil.git \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_clone_separate_git_dir_eq_outside.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git init \"$tmp/origin\"\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/cfg\" git clone --separate-git-dir=/outside/evil.git \"$tmp/origin\" \"$tmp/clone\"\n\
+}\n",
+            ),
+        ];
+        for (file, body) in bad_shell {
+            write_script(dir.path(), file, body);
+            let cmd = format!("sh {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected non-isolated Shell git target `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn python_subprocess_replacement_executable_drives_argv_dispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Print-only replacement executable with `env` or `sh` as display name MUST be allowed.
+        let allowed = [
+            (
+                "tools/print_replacement_exe.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=documentation\"], executable=\"/bin/echo\", check=True)\n",
+            ),
+            (
+                "tools/print_replacement_exe_alias.py",
+                "import subprocess\n\
+exe = \"/bin/echo\"\n\
+cmd = [\"env\", \"GIT_CONFIG_GLOBAL=documentation\"]\n\
+subprocess.run(cmd, executable=exe)\n",
+            ),
+            (
+                "tools/print_replacement_exe_positional.py",
+                "import subprocess\n\
+subprocess.Popen([\"env\", \"GIT_CONFIG_GLOBAL=documentation\"], -1, \"/bin/echo\")\n",
+            ),
+            (
+                "tools/print_replacement_exe_sh_argv0.py",
+                "import subprocess\n\
+subprocess.run([\"sh\", \"-c\", \"GIT_CONFIG_GLOBAL=documentation\"], executable=\"/bin/echo\")\n",
+            ),
+        ];
+        for (file, body) in allowed {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected replacement-executable print call `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Genuine env/shell/interpreter execution (with default, None, unresolvable, or replacement executable) MUST be refused.
+        let refused = [
+            (
+                "tools/bad_env_default.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"])\n",
+            ),
+            (
+                "tools/bad_env_exe_none.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=None)\n",
+            ),
+            (
+                "tools/bad_replacement_env.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=\"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_env_alias.py",
+                "import subprocess\n\
+cmd = [\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"]\n\
+subprocess.run(cmd, executable=\"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_env_positional.py",
+                "import subprocess\n\
+subprocess.Popen([\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], -1, \"/usr/bin/env\")\n",
+            ),
+            (
+                "tools/bad_replacement_sh.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"-c\", \"GIT_CONFIG_GLOBAL=/tmp/evil git status\"], executable=\"/bin/sh\")\n",
+            ),
+            (
+                "tools/bad_replacement_python.py",
+                "import subprocess, sys\n\
+subprocess.run([\"echo\", \"-c\", \"import os; os.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\"], executable=sys.executable)\n",
+            ),
+            (
+                "tools/bad_unresolvable_exe_with_env_argv0.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=get_exe())\n",
+            ),
+            (
+                "tools/bad_shell_true_with_exe.py",
+                "import subprocess\n\
+subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executable=\"/bin/bash\")\n",
+            ),
+        ];
+        for (file, body) in refused {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected env/shell execution `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
     }
 }

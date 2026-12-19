@@ -454,6 +454,12 @@ ownership = "managed"
 tiers = ["standard", "full"]
 
 [[entry]]
+src = "agents/skills/cf-test/SKILL.md"
+dest = ".claude/skills/cf-test/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
 src = "agents/skills/cf-consult/SKILL.md"
 dest = ".claude/skills/cf-consult/SKILL.md"
 ownership = "managed"
@@ -1289,6 +1295,12 @@ tiers = ["standard", "full"]
 [[entry]]
 src = "agents/skills/cf-stack/SKILL.md"
 dest = ".agents/skills/cf-stack/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-test/SKILL.md"
+dest = ".agents/skills/cf-test/SKILL.md"
 ownership = "managed"
 tiers = ["standard", "full"]
 

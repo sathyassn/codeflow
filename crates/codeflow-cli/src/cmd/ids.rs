@@ -24,6 +24,9 @@ pub enum IdsCommand {
         /// Map copies of one record that provenance cannot decide.
         #[arg(long, value_name = "FILE")]
         map: Option<PathBuf>,
+        /// Resolve unrelated conflicting records by choosing which introducing commit keeps an id (`<ID>=<sha>`); repeat for multiple ids.
+        #[arg(long, value_name = "ID=SHA")]
+        keep: Vec<String>,
     },
     /// Copy each registered uid into the records of the current line.
     Backfill,
@@ -69,7 +72,7 @@ pub fn run(args: &IdsArgs) -> i32 {
         }
     };
     match &args.command {
-        IdsCommand::Seed { map } => run_seed(&root, map.as_ref()),
+        IdsCommand::Seed { map, keep } => run_seed(&root, map.as_ref(), keep),
         IdsCommand::Backfill => run_backfill(&root),
         IdsCommand::Sync => match issue::sync(&root) {
             Ok(report) => {
@@ -167,7 +170,7 @@ fn run_backfill(root: &std::path::Path) -> i32 {
     }
 }
 
-fn run_seed(root: &std::path::Path, map: Option<&PathBuf>) -> i32 {
+fn run_seed(root: &std::path::Path, map: Option<&PathBuf>, keep: &[String]) -> i32 {
     let map = match map {
         Some(path) => match std::fs::read_to_string(path) {
             Ok(text) => match seed::SeedMap::parse(&text) {
@@ -185,7 +188,15 @@ fn run_seed(root: &std::path::Path, map: Option<&PathBuf>) -> i32 {
         },
         None => None,
     };
-    match seed::seed(root, map.as_ref()) {
+    let keep = if keep.is_empty() {
+        None
+    } else {
+        match seed::SeedKeep::parse(keep) {
+            Ok(keep) => Some(keep),
+            Err(error) => return fail(&error),
+        }
+    };
+    match seed::seed_with(root, map.as_ref(), keep.as_ref()) {
         Ok(report) => {
             println!(
                 "ids seed: registered {} new id(s); {} already registered",
@@ -200,6 +211,9 @@ fn run_seed(root: &std::path::Path, map: Option<&PathBuf>) -> i32 {
                     "map sha256:{} (cite it in the verification record)",
                     map.digest
                 );
+            }
+            for (id, sha) in &report.kept {
+                println!("kept {id}={sha} (manager decision recorded in registry entry)");
             }
             0
         }

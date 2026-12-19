@@ -192,3 +192,20 @@ PR or backup push is not publication or protected-merge authority. Follow the
 PR to its readiness report; `autonomy.md` says which merges the primary takes
 and which stay with a human. After a landing, clean up as the worktree rules'
 "Cleanup" section states.
+
+## Claude execution
+
+Read this before dispatching work or requesting review in Claude Code.
+
+- Keep orchestration in the active primary session. Use `Explore` for broad
+  searches and native subagents for bounded routine work. Give parallel
+  branches separate worktrees and explicit file ownership. Bound fan-out by
+  memory and CPU and batch landings with one candidate per line.
+- Use the other lineage for independent review and apply the security lens
+  on its trigger. For same-family fallback, run `cf-reviewer` in the
+  foreground (`run_in_background: false`) and collect the verdict before
+  ending the turn.
+- For unattended, batch or parallel pipeline runs, set `args.stages` and
+  `args.models` in `.claude/workflows/pipeline.workflow.js`. This
+  single-vendor workflow does not substitute for the interactive duo.
+  `codeflow update` merges managed workflow changes with local edits.

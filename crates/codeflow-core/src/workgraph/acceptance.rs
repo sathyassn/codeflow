@@ -1955,6 +1955,193 @@ pub enum MergeReading {
 /// is a merged entry.
 const STAGE: u16 = 0x3000;
 
+/// Verify that every descendant tree object referenced by `trees` exists and
+/// can be read from the repository object database, preserving the fail-closed
+/// refusal that `git2::Index::read_tree` and `merge_commits` enforce when a
+/// referenced subtree object is missing.
+fn verify_subtrees_readable(
+    repo: &Repository,
+    trees: &[&git2::Tree<'_>],
+) -> Result<(), git2::Error> {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = Vec::new();
+    for tree in trees {
+        if seen.insert(tree.id()) {
+            for entry in *tree {
+                if entry.kind() == Some(git2::ObjectType::Tree) && seen.insert(entry.id()) {
+                    stack.push(entry.id());
+                }
+            }
+        }
+    }
+    while let Some(oid) = stack.pop() {
+        let current = repo.find_tree(oid)?;
+        for entry in &current {
+            if entry.kind() == Some(git2::ObjectType::Tree) && seen.insert(entry.id()) {
+                stack.push(entry.id());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Raw paths differing between two trees (including mode and type changes).
+fn diff_tree_paths(
+    repo: &Repository,
+    old: &git2::Tree<'_>,
+    new: &git2::Tree<'_>,
+) -> Result<std::collections::BTreeSet<Vec<u8>>, git2::Error> {
+    if old.id() == new.id() {
+        return Ok(std::collections::BTreeSet::new());
+    }
+    let mut options = git2::DiffOptions::new();
+    options
+        .include_typechange(true)
+        .skip_binary_check(true)
+        .disable_pathspec_match(true);
+    let diff = repo.diff_tree_to_tree(Some(old), Some(new), Some(&mut options))?;
+    let mut paths = std::collections::BTreeSet::new();
+    for delta in diff.deltas() {
+        let file = if delta.status() == git2::Delta::Deleted {
+            delta.old_file()
+        } else {
+            delta.new_file()
+        };
+        if let Some(raw) = file.path_bytes() {
+            paths.insert(raw.to_vec());
+        } else {
+            return Err(git2::Error::from_str("diff delta has no path"));
+        }
+    }
+    Ok(paths)
+}
+
+/// Every strict ancestor directory prefix of each path in `paths`.
+fn ancestor_dirs(paths: &std::collections::BTreeSet<Vec<u8>>) -> std::collections::HashSet<&[u8]> {
+    let mut dirs = std::collections::HashSet::new();
+    for path in paths {
+        for (idx, byte) in path.iter().enumerate() {
+            if *byte == b'/' {
+                dirs.insert(&path[..idx]);
+            }
+        }
+    }
+    dirs
+}
+
+/// True when `left` and `right` touch no common path and have no file/directory
+/// prefix overlap (so a single-base 3-way merge of them is guaranteed clean and
+/// exact per side without content merging or rename interaction).
+fn paths_are_disjoint(
+    left: &std::collections::BTreeSet<Vec<u8>>,
+    right: &std::collections::BTreeSet<Vec<u8>>,
+) -> bool {
+    if left.is_empty() || right.is_empty() {
+        return true;
+    }
+    let left_dirs = ancestor_dirs(left);
+    if right
+        .iter()
+        .any(|path| left.contains(path) || left_dirs.contains(path.as_slice()))
+    {
+        return false;
+    }
+    let right_dirs = ancestor_dirs(right);
+    !left.iter().any(|path| right_dirs.contains(path.as_slice()))
+}
+
+/// Compare a remerged in-memory `git2::Index` against the merge commit's tree
+/// without materializing a second full `git2::Index` via `read_tree`.
+fn compare_remerged_index_to_tree(
+    repo: &Repository,
+    merged: &git2::Index,
+    merge_tree: &git2::Tree<'_>,
+) -> Result<std::collections::BTreeSet<Vec<u8>>, git2::Error> {
+    // Entries compare and are returned by their raw names, so two names
+    // that read alike once converted stay two.
+    // Stage 0 holds a merged entry; stages 1 to 3 hold a conflict's sides.
+    let mut remerged: std::collections::HashMap<Vec<u8>, (Oid, u32)> =
+        std::collections::HashMap::with_capacity(merged.len());
+    for entry in merged.iter().filter(|entry| entry.flags & STAGE == 0) {
+        remerged.insert(entry.path.clone(), (entry.id, entry.mode));
+    }
+    let mut changed = std::collections::BTreeSet::new();
+    crate::git::walk_tree(repo, merge_tree, &mut |name, entry| {
+        if entry.kind() == Some(git2::ObjectType::Tree) {
+            return crate::git::Walk::Continue;
+        }
+        let mode = u32::try_from(entry.filemode()).unwrap_or(0);
+        match remerged.remove(name.bytes()) {
+            Some((id, remerged_mode)) if id == entry.id() && remerged_mode == mode => {}
+            _ => {
+                changed.insert(name.bytes().to_vec());
+            }
+        }
+        crate::git::Walk::Continue
+    })?;
+    // Any stage-0 entry remaining in `remerged` is absent from `merge_tree`.
+    for path in remerged.into_keys() {
+        changed.insert(path);
+    }
+    if merged.has_conflicts() {
+        for conflict in merged.conflicts()?.flatten() {
+            for side in [conflict.ancestor, conflict.our, conflict.their]
+                .into_iter()
+                .flatten()
+            {
+                changed.insert(side.path.clone());
+            }
+        }
+    }
+    Ok(changed)
+}
+
+/// Fast paths for `read_merge` when the remerge can be proven exact without
+/// materializing a full `git2::Index`: identical parent trees, or a single
+/// merge base with an ancestor parent or completely disjoint side changes.
+/// Every fast path verifies descendant subtrees are readable before returning.
+fn try_read_merge_fast_path(
+    repo: &Repository,
+    first_tree: &git2::Tree<'_>,
+    second_tree: &git2::Tree<'_>,
+    merge_tree: &git2::Tree<'_>,
+    bases: &[Oid],
+) -> Result<Option<std::collections::BTreeSet<Vec<u8>>>, git2::Error> {
+    // Fast path 1: identical parent trees always remerge cleanly to that tree.
+    if first_tree.id() == second_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, merge_tree])?;
+        return diff_tree_paths(repo, first_tree, merge_tree).map(Some);
+    }
+    // Fast path 2: single merge base with either a no-op side or completely
+    // disjoint changes (no common path and no file/directory prefix overlap).
+    let [base_oid] = bases else {
+        return Ok(None);
+    };
+    let base_tree = repo.find_commit(*base_oid)?.tree()?;
+    if base_tree.id() == first_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, second_tree, merge_tree])?;
+        return diff_tree_paths(repo, second_tree, merge_tree).map(Some);
+    }
+    if base_tree.id() == second_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, second_tree, merge_tree])?;
+        return diff_tree_paths(repo, first_tree, merge_tree).map(Some);
+    }
+    let d1 = diff_tree_paths(repo, &base_tree, first_tree)?;
+    let d2 = diff_tree_paths(repo, &base_tree, second_tree)?;
+    if !paths_are_disjoint(&d1, &d2) {
+        return Ok(None);
+    }
+    verify_subtrees_readable(repo, &[&base_tree, first_tree, second_tree, merge_tree])?;
+    let dm1 = diff_tree_paths(repo, first_tree, merge_tree)?;
+    let dm2 = diff_tree_paths(repo, second_tree, merge_tree)?;
+    let changed = dm1
+        .into_iter()
+        .filter(|path| !d2.contains(path))
+        .chain(dm2.into_iter().filter(|path| !d1.contains(path)))
+        .collect();
+    Ok(Some(changed))
+}
+
 /// Read `merge` against the clean automatic remerge of its two parents.
 pub(crate) fn read_merge(repo: &Repository, merge: &git2::Commit<'_>) -> MergeReading {
     let _judgment = history::judgment();
@@ -1982,58 +2169,37 @@ pub(crate) fn read_merge(repo: &Repository, merge: &git2::Commit<'_>) -> MergeRe
         (Ok(first), Ok(second)) => (first, second),
         (Err(error), _) | (_, Err(error)) => return unreadable(error),
     };
+    let (first_tree, second_tree, merge_tree) = match (first.tree(), second.tree(), merge.tree()) {
+        (Ok(first_tree), Ok(second_tree), Ok(merge_tree)) => (first_tree, second_tree, merge_tree),
+        (Err(error), _, _) | (_, Err(error), _) | (_, _, Err(error)) => return unreadable(error),
+    };
+    // Verify history overlays and shallow boundaries via guarded merge_bases,
+    // matching the exact ancestry verification of `history::merge_commits`.
+    let bases = match history::merge_bases(repo, first.id(), second.id()) {
+        Ok(bases) => bases,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Vec::new(),
+        Err(error) => return unreadable(error),
+    };
+    let finish = |changed: std::collections::BTreeSet<Vec<u8>>| {
+        if changed.is_empty() {
+            MergeReading::Clean
+        } else {
+            MergeReading::Changed(changed.into_iter().collect())
+        }
+    };
+    match try_read_merge_fast_path(repo, &first_tree, &second_tree, &merge_tree, &bases) {
+        Ok(Some(changed)) => return finish(changed),
+        Ok(None) => {}
+        Err(error) => return unreadable(error),
+    }
+    // Slow path: overlapping changes, criss-cross bases, or unrelated histories.
     let merged = match history::merge_commits(repo, &first, &second) {
         Ok(merged) => merged,
         Err(error) => return unreadable(error),
     };
-    let mut recorded = match git2::Index::new() {
-        Ok(index) => index,
-        Err(error) => return unreadable(error),
-    };
-    if let Err(error) = merge.tree().and_then(|tree| recorded.read_tree(&tree)) {
-        return unreadable(error);
-    }
-    // Entries compare and are returned by their raw names, so two names
-    // that read alike once converted stay two.
-    // Stage 0 holds a merged entry; stages 1 to 3 hold a conflict's sides.
-    let entries = |index: &git2::Index| {
-        index
-            .iter()
-            .filter(|entry| entry.flags & STAGE == 0)
-            .map(|entry| (entry.path.clone(), (entry.id, entry.mode)))
-            .collect::<std::collections::BTreeMap<Vec<u8>, (Oid, u32)>>()
-    };
-    let remerged = entries(&merged);
-    let ours = entries(&recorded);
-    let mut changed: std::collections::BTreeSet<Vec<u8>> = remerged
-        .iter()
-        .filter(|(name, entry)| ours.get(*name) != Some(*entry))
-        .map(|(name, _)| name.clone())
-        .chain(
-            ours.keys()
-                .filter(|name| !remerged.contains_key(*name))
-                .cloned(),
-        )
-        .collect();
-    if merged.has_conflicts() {
-        match merged.conflicts() {
-            Ok(conflicts) => {
-                for conflict in conflicts.flatten() {
-                    for side in [conflict.ancestor, conflict.our, conflict.their]
-                        .into_iter()
-                        .flatten()
-                    {
-                        changed.insert(side.path.clone());
-                    }
-                }
-            }
-            Err(error) => return unreadable(error),
-        }
-    }
-    if changed.is_empty() {
-        MergeReading::Clean
-    } else {
-        MergeReading::Changed(changed.into_iter().collect())
+    match compare_remerged_index_to_tree(repo, &merged, &merge_tree) {
+        Ok(changed) => finish(changed),
+        Err(error) => unreadable(error),
     }
 }
 
@@ -6629,5 +6795,457 @@ mod tests {
         );
         assert!(bound.findings.is_empty(), "{:?}", bound.findings);
         assert_eq!(bound.proof, expected_proof);
+    }
+
+    /// Reference implementation of `read_merge` using full `merge_commits` +
+    /// `recorded.read_tree` for differential equivalence testing.
+    fn read_merge_reference(repo: &Repository, merge: &git2::Commit<'_>) -> MergeReading {
+        let id = merge.id();
+        let parents = match history::parents(repo, merge) {
+            Ok(parents) => parents,
+            Err(error) => return MergeReading::Unknown(error.to_string()),
+        };
+        if parents.len() != 2 {
+            return MergeReading::Unknown(format!("merge {id:.9} has {} parents", parents.len()));
+        }
+        let unreadable = |error: git2::Error| {
+            MergeReading::Unknown(format!(
+                "merge {id:.9} cannot be remerged: {}",
+                error.message()
+            ))
+        };
+        let (first, second) = match (
+            history::parent(repo, merge, 0),
+            history::parent(repo, merge, 1),
+        ) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Err(error), _) | (_, Err(error)) => return unreadable(error),
+        };
+        let merged = match history::merge_commits(repo, &first, &second) {
+            Ok(merged) => merged,
+            Err(error) => return unreadable(error),
+        };
+        let mut recorded = match git2::Index::new() {
+            Ok(index) => index,
+            Err(error) => return unreadable(error),
+        };
+        if let Err(error) = merge.tree().and_then(|tree| recorded.read_tree(&tree)) {
+            return unreadable(error);
+        }
+        let entries = |index: &git2::Index| {
+            index
+                .iter()
+                .filter(|entry| entry.flags & STAGE == 0)
+                .map(|entry| (entry.path.clone(), (entry.id, entry.mode)))
+                .collect::<std::collections::BTreeMap<Vec<u8>, (Oid, u32)>>()
+        };
+        let remerged = entries(&merged);
+        let ours = entries(&recorded);
+        let mut changed: std::collections::BTreeSet<Vec<u8>> = remerged
+            .iter()
+            .filter(|(name, entry)| ours.get(*name) != Some(*entry))
+            .map(|(name, _)| name.clone())
+            .chain(
+                ours.keys()
+                    .filter(|name| !remerged.contains_key(*name))
+                    .cloned(),
+            )
+            .collect();
+        if merged.has_conflicts() {
+            for conflict in merged.conflicts().unwrap().flatten() {
+                for side in [conflict.ancestor, conflict.our, conflict.their]
+                    .into_iter()
+                    .flatten()
+                {
+                    changed.insert(side.path.clone());
+                }
+            }
+        }
+        if changed.is_empty() {
+            MergeReading::Clean
+        } else {
+            MergeReading::Changed(changed.into_iter().collect())
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn read_merge_fast_path_matches_reference_remerge_on_all_merge_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        // Verify equivalence even when core.filemode = false.
+        repo.config()
+            .unwrap()
+            .set_bool("core.filemode", false)
+            .unwrap();
+
+        let make_commit = |entries: &[(&[u8], u32, &[u8])], parents: &[Oid]| -> Oid {
+            let mut index = git2::Index::new().unwrap();
+            for (path, mode, bytes) in entries {
+                let id = repo.blob(bytes).unwrap();
+                index
+                    .add(&git2::IndexEntry {
+                        ctime: git2::IndexTime::new(0, 0),
+                        mtime: git2::IndexTime::new(0, 0),
+                        dev: 0,
+                        ino: 0,
+                        mode: *mode,
+                        uid: 0,
+                        gid: 0,
+                        file_size: u32::try_from(bytes.len()).unwrap(),
+                        id,
+                        flags: 0,
+                        flags_extended: 0,
+                        path: path.to_vec(),
+                    })
+                    .unwrap();
+            }
+            let tree = repo.find_tree(index.write_tree_to(&repo).unwrap()).unwrap();
+            let sig = git2::Signature::now("Tester", "test@example.invalid").unwrap();
+            let parents: Vec<_> = parents
+                .iter()
+                .map(|id| repo.find_commit(*id).unwrap())
+                .collect();
+            repo.commit(
+                None,
+                &sig,
+                &sig,
+                "feat: merge test",
+                &tree,
+                &parents.iter().collect::<Vec<_>>(),
+            )
+            .unwrap()
+        };
+
+        let assert_same = |label: &str, commit_id: Oid| {
+            let commit = repo.find_commit(commit_id).unwrap();
+            let fast = read_merge(&repo, &commit);
+            let reference = read_merge_reference(&repo, &commit);
+            assert_eq!(fast, reference, "mismatch on {label}");
+        };
+
+        // Base with several files.
+        let base = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b0\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[],
+        );
+
+        // 1. Clean disjoint merge (including two files in same directory).
+        let p1 = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[base],
+        );
+        let p2 = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b0\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+            ],
+            &[base],
+        );
+        let clean_disjoint = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+            ],
+            &[p1, p2],
+        );
+        assert_same("clean disjoint merge", clean_disjoint);
+
+        // 2. Evil disjoint merge: reverts exec.sh mode, drops b1, adds secret, deletes dir/c.txt.
+        let evil_disjoint = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+                (b"evil.pem", 0o100_644, b"secret\n"),
+            ],
+            &[p1, p2],
+        );
+        assert_same("evil disjoint merge with mode revert", evil_disjoint);
+
+        // 3. Identical parent trees (clean and evil).
+        let same_side = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[base],
+        );
+        let identical_clean = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[p1, same_side],
+        );
+        assert_same("identical parents clean", identical_clean);
+        let identical_evil = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+            ],
+            &[p1, same_side],
+        );
+        assert_same("identical parents evil mode change", identical_evil);
+
+        // 4. Ancestor merges (base == first and base == second).
+        let anc_clean = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[base, p1],
+        );
+        assert_same("ancestor clean merge", anc_clean);
+        let anc_ours = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b0\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+            ],
+            &[base, p1],
+        );
+        assert_same("ancestor -s ours merge", anc_ours);
+
+        // 5. Overlapping clean auto-merge + conflicting merge.
+        let o1 = make_commit(
+            &[(b"a.txt", 0o100_644, b"LEFT1\nline2\nline3\nline4\nline5\n")],
+            &[base],
+        );
+        let o2 = make_commit(
+            &[(b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nRIGHT5\n")],
+            &[base],
+        );
+        let overlap_clean = make_commit(
+            &[(b"a.txt", 0o100_644, b"LEFT1\nline2\nline3\nline4\nRIGHT5\n")],
+            &[o1, o2],
+        );
+        assert_same("overlapping clean auto-merge", overlap_clean);
+        let o3 = make_commit(
+            &[(
+                b"a.txt",
+                0o100_644,
+                b"CONFLICT1\nline2\nline3\nline4\nline5\n",
+            )],
+            &[base],
+        );
+        let conflict_resolved = make_commit(
+            &[(b"a.txt", 0o100_644, b"LEFT1\nline2\nline3\nline4\nline5\n")],
+            &[o1, o3],
+        );
+        assert_same("overlapping conflict resolved to ours", conflict_resolved);
+
+        // 6. File/directory prefix conflict with `foo` vs `foo-bar` vs `foo/baz` byte-order trap.
+        let df1 = make_commit(
+            &[
+                (b"foo", 0o100_644, b"file\n"),
+                (b"foo-bar", 0o100_644, b"fb1\n"),
+            ],
+            &[base],
+        );
+        let df2 = make_commit(
+            &[
+                (b"foo/baz", 0o100_644, b"nested\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+            ],
+            &[base],
+        );
+        let df_merge = make_commit(
+            &[
+                (b"foo", 0o100_644, b"file\n"),
+                (b"foo-bar", 0o100_644, b"fb1\n"),
+            ],
+            &[df1, df2],
+        );
+        assert_same("file/dir prefix conflict with foo-bar", df_merge);
+
+        // 7. Unrelated histories merge (0 merge bases).
+        let orphan = make_commit(&[(b"orphan.txt", 0o100_644, b"hi\n")], &[]);
+        let unrelated = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b0\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_644, b"#!/bin/sh\n"),
+                (b"orphan.txt", 0o100_644, b"hi\n"),
+            ],
+            &[base, orphan],
+        );
+        assert_same("unrelated histories merge", unrelated);
+
+        // 8. Criss-cross merge (2 merge bases).
+        let cc_m1 = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+            ],
+            &[p1, p2],
+        );
+        let cc_m2 = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+                (b"extra.txt", 0o100_644, b"x\n"),
+            ],
+            &[p2, p1],
+        );
+        let criss_cross = make_commit(
+            &[
+                (b"a.txt", 0o100_644, b"line1\nline2\nline3\nline4\nline5\n"),
+                (b"b.txt", 0o100_644, b"b1\n"),
+                (b"dir/c.txt", 0o100_644, b"c0\n"),
+                (b"dir/d1.txt", 0o100_644, b"d1\n"),
+                (b"dir/d2.txt", 0o100_644, b"d2\n"),
+                (b"foo-bar", 0o100_644, b"fb0\n"),
+                (b"exec.sh", 0o100_755, b"#!/bin/sh\n"),
+                (b"extra.txt", 0o100_644, b"x\n"),
+            ],
+            &[cc_m1, cc_m2],
+        );
+        assert_same("criss-cross merge", criss_cross);
+
+        // 9. Missing referenced descendant subtree must fail closed (Unknown),
+        // never fast-path to Clean on equal root or unchanged subtree IDs.
+        let m_base = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[],
+        );
+        let m_p1 = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_p1_dup = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_p2 = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side2.txt", 0o100_644, b"s2\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_identical = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_p1, m_p1_dup],
+        );
+        let m_anc = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base, m_p1],
+        );
+        let m_disjoint = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"side2.txt", 0o100_644, b"s2\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_p1, m_p2],
+        );
+        let sub_oid = repo
+            .find_commit(m_base)
+            .unwrap()
+            .tree()
+            .unwrap()
+            .get_name("missing_sub")
+            .unwrap()
+            .id();
+        let hex = sub_oid.to_string();
+        let obj_path = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::remove_file(&obj_path).unwrap();
+
+        // Re-open the repository so libgit2 does not serve the deleted subtree from cache.
+        let fresh_repo = Repository::open(dir.path()).unwrap();
+        for (label, commit_id) in [
+            ("identical parents with missing subtree", m_identical),
+            ("ancestor merge with missing subtree", m_anc),
+            ("disjoint merge with missing unchanged subtree", m_disjoint),
+        ] {
+            let commit = fresh_repo.find_commit(commit_id).unwrap();
+            let fast = read_merge(&fresh_repo, &commit);
+            let reference = read_merge_reference(&fresh_repo, &commit);
+            assert!(
+                matches!(reference, MergeReading::Unknown(_)),
+                "reference should fail closed on {label}: {reference:?}"
+            );
+            assert!(
+                matches!(fast, MergeReading::Unknown(_)),
+                "fast path must fail closed on {label}, got {fast:?} (reference: {reference:?})"
+            );
+        }
     }
 }

@@ -1551,7 +1551,7 @@ pub(crate) fn gitconfig_target(text: &str) -> Option<String> {
     if let Some(needle) = named {
         return Some(format!("the git configuration file `{needle}`"));
     }
-    if text.contains("GIT_CONFIG") {
+    if text.contains("GIT_CONFIG") && mentions_git_config_env(text) {
         return Some("a `GIT_CONFIG` variable, which names the file git configures".to_string());
     }
     // Words as env, xargs or a shell may split them: at blanks, quotes,
@@ -1589,6 +1589,78 @@ pub(crate) fn gitconfig_target(text: &str) -> Option<String> {
     .map(|(_, key)| {
         format!("a user or system `git config` write of `{key}`, a key not known to run nothing")
     })
+}
+
+/// Whether `text` uses a `GIT_CONFIG*` variable as an environment assignment,
+/// expansion, declarer/unset operand, standalone token, or on a line running a
+/// shell or interpreter, rather than merely mentioning the variable name inside
+/// multi-word prose data (such as `--body 'Fixed GIT_CONFIG_GLOBAL notes'`).
+fn mentions_git_config_env(text: &str) -> bool {
+    const PREFIX: &str = "GIT_CONFIG";
+    const ENV_DECLS: &[&str] = &[
+        "export", "unset", "declare", "typeset", "local", "readonly", "env", "read", "printf",
+        "print", "eval",
+    ];
+    let bytes = text.as_bytes();
+    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    // Direct assignment (`GIT_CONFIG*=`), expansion (`$GIT_CONFIG*`,
+    // `${GIT_CONFIG*}`), or declarer/unset keyword right before it anywhere
+    // (including inside a quoted command string passed to tmux/ssh/env -S).
+    for (at, _) in text.match_indices(PREFIX) {
+        if at > 0 && is_ident(bytes[at - 1]) {
+            continue;
+        }
+        let mut end = at + PREFIX.len();
+        while end < bytes.len() && is_ident(bytes[end]) {
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'=') {
+            return true;
+        }
+        if at > 0 && bytes[at - 1] == b'$' {
+            return true;
+        }
+        if at >= 2 && bytes[at - 2] == b'$' && bytes[at - 1] == b'{' {
+            return true;
+        }
+        let before = text[..at].trim_end_matches([' ', '\t']);
+        if let Some(prev_word) = before
+            .rsplit([' ', '\t', '\n', ';', '&', '|', '\'', '"'])
+            .next()
+        {
+            if ENV_DECLS.contains(&prev_word) || matches!(prev_word, "-u" | "--unset" | "-v" | "-x")
+            {
+                return true;
+            }
+        }
+    }
+    // Check parsed segments: any shell, interpreter, declarer/setter, leading
+    // assignment, or standalone variable-name argument still triggers.
+    for segment in crate::hooks::git_guard::expand_commands(text) {
+        let mut words = command_argv(&segment);
+        strip_reserved_words(&mut words);
+        if words.is_empty() {
+            continue;
+        }
+        if let Some((program, args)) = strip_launchers(&words) {
+            let name = writer_name(launcher_name(program));
+            if is_shell(name)
+                || super::outward::interpreter_family(name).is_some()
+                || ENV_DECLS.contains(&name)
+                || expands(program)
+            {
+                return true;
+            }
+            for arg in args {
+                if arg.starts_with(PREFIX) && arg.bytes().all(is_ident) {
+                    return true;
+                }
+            }
+        } else {
+            return true;
+        }
+    }
+    false
 }
 
 /// Whether `word` has the shape of a git configuration key:

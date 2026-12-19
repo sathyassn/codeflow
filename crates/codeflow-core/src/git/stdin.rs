@@ -129,6 +129,76 @@ pub fn output_with_input(command: &mut Command, input: &[u8]) -> std::io::Result
     Ok(output)
 }
 
+/// Like [`output_with_input`], but invokes `on_stderr_line` for each newline-
+/// terminated line of stderr as soon as the child writes it, while still
+/// capturing full stdout and stderr in the returned [`Output`].
+///
+/// # Errors
+///
+/// Returns the error when the child cannot start, its streams cannot be read,
+/// or its stdin cannot be written for a reason other than the child closing
+/// it.
+pub fn output_with_input_streaming_stderr<F>(
+    command: &mut Command,
+    input: &[u8],
+    mut on_stderr_line: F,
+) -> std::io::Result<Output>
+where
+    F: FnMut(&[u8]),
+{
+    use std::io::{BufRead as _, Read as _};
+
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, writer) = spawn_with_input(command, input.to_vec())?;
+    let mut stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+
+    let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+        let mut buf = Vec::new();
+        if let Some(pipe) = &mut stdout_pipe {
+            pipe.read_to_end(&mut buf)?;
+        }
+        Ok(buf)
+    });
+
+    let mut stderr = Vec::new();
+    let mut stderr_err = None;
+    if let Some(pipe) = stderr_pipe {
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.read_until(b'\n', &mut line) {
+                Ok(0) => break,
+                Ok(_) => {
+                    stderr.extend_from_slice(&line);
+                    let trimmed = line.strip_suffix(b"\n").unwrap_or(&line);
+                    let trimmed = trimmed.strip_suffix(b"\r").unwrap_or(trimmed);
+                    on_stderr_line(trimmed);
+                }
+                Err(error) => {
+                    stderr_err = Some(error);
+                    break;
+                }
+            }
+        }
+    }
+
+    let status = child.wait()?;
+    let stdout = stdout_thread
+        .join()
+        .map_err(|_| std::io::Error::other("stdout reader thread panicked"))??;
+    writer.finish()?;
+    if let Some(error) = stderr_err {
+        return Err(error);
+    }
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 /// A child that answers one request line at a time, such as
 /// `git cat-file --batch`. Dropping it closes the child's pipes and waits for
 /// it to end.

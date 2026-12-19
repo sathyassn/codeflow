@@ -722,6 +722,7 @@ fn substitution_may_name_secret(
 /// File operands retain their command-position provenance. Declared links
 /// add possible real paths before they exist on disk; virtual script
 /// descriptors keep the interpreter's existing best-effort code boundary.
+#[allow(clippy::too_many_lines)] // Ordered per-operand secret-read checks.
 fn inspect_operand(
     line: &CommandLine<'_>,
     call: &outward::Unwrapped,
@@ -767,7 +768,14 @@ fn inspect_operand(
     }
     let supplied = matches!(call.supplier, Some(outward::Supplier::Find { .. }))
         && matches!(value, "$1" | "${1}" | "$@" | "${@}" | "$*" | "${*}");
+    let certified_go_env = super::readonly_probes::is_certified_go_env_probe(line.text());
+    if certified_go_env && name == "go" && call.args.get(1).is_some_and(|sub| sub == "env") {
+        return Ok(false);
+    }
+    let certified_go_env_metadata =
+        certified_go_env && super::readonly_probes::is_metadata_only_probe_program(name);
     if !supplied
+        && !certified_go_env_metadata
         && call.unresolved.iter().any(|word| {
             crate::hooks::git_guard::command_argv(word)
                 .iter()
