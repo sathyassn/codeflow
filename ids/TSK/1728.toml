@@ -1,0 +1,11 @@
+id = "TSK-1728"
+uid = "92a476b0-ccb3-4acb-a2af-608784cda45f"
+kind = "TSK"
+title = "Exec guard names the sanctioned way to run a script over the inspection cap"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T07:53:56Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
