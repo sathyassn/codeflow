@@ -7847,7 +7847,7 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                 .iter()
                 .any(|f| matches!(f.as_str(), "-O" | "--remote-name" | "--remote-name-all"))
         {
-            dirs.push(join(&self.cwd.to_string_lossy(), "."));
+            dirs.push(".".to_string());
         }
         let p = self.integrity(&dirs)?;
         Some(self.refuse(format!(
@@ -27876,7 +27876,7 @@ mod sed_grammar_tests {
         std::fs::create_dir_all(root.join(".codeflow")).expect("create .codeflow");
         std::fs::write(root.join(".codeflow/policy.json"), "{}\n").expect("write policy");
         let run_git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let status = crate::git::command()
                 .args(args)
                 .current_dir(&root)
                 .status()
