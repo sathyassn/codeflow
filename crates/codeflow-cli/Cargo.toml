@@ -14,6 +14,7 @@ codeflow-core = { path = "../codeflow-core" }
 codeflow-present = { path = "../codeflow-present" }
 anyhow.workspace = true
 clap.workspace = true
+git2.workspace = true
 pulldown-cmark = { workspace = true, features = ["html"] }
 rust-embed.workspace = true
 serde_json.workspace = true
@@ -28,7 +29,6 @@ sha2.workspace = true
 
 [dev-dependencies]
 codeflow-fixture = { path = "../codeflow-fixture" }
-git2.workspace = true
 regex.workspace = true
 
 [target.'cfg(unix)'.dependencies]

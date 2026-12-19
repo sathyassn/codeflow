@@ -329,10 +329,10 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
             "implementer check",
-            "unanchored aesthetic preference remains non-blocking"
+            "Unanchored aesthetic preference remains non-blocking"
           ]
         }
       ]
@@ -2083,7 +2083,7 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
             "For UI changes",
             "tokens, accessible primitives, and components"
@@ -2120,12 +2120,12 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
-            "Order the report by materiality",
-            "fix now, track once",
+            "List blockers and majors in consequence order",
+            "`fix now`, `track once`",
             "deterministic revisit event",
-            "if they are the only findings, return `approved`"
+            "Blocking is empty"
           ]
         },
         {
@@ -2217,10 +2217,10 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
-            "inspect whether changed tests would fail for a material regression",
-            "test-only production paths added to manufacture coverage"
+            "tests fail for a material regression",
+            "test-only production paths"
           ]
         }
       ]
@@ -2239,10 +2239,10 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
-            "performance-, scale-, or concurrency-sensitive",
-            "require measured or stress/race evidence only when the claim or risk is material"
+            "For a material performance, scale, or concurrency risk",
+            "require measured or stress/race evidence"
           ]
         }
       ]
@@ -2263,10 +2263,10 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
-            "compare the declared topology with the executed E2E evidence",
-            "not counted as whole-flow proof"
+            "Compare the affected topology with the executed end-to-end evidence",
+            "seam cannot establish whole-flow proof"
           ]
         }
       ]
@@ -2347,7 +2347,7 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
             "an unmarked shortcut (the discipline rules' shortcut rule)"
           ]
@@ -3048,7 +3048,7 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
             "If every criterion passes but the result the task names is not reached"
           ]
@@ -3118,9 +3118,9 @@
           ]
         },
         {
-          "path": ".claude/agents/cf-reviewer.md",
+          "path": ".agents/skills/cf-review/SKILL.md",
           "markers": [
-            "is a material finding, never a wording nit"
+            "offensive, or a false promise is a material finding"
           ]
         },
         {

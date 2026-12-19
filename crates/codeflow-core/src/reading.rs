@@ -997,20 +997,8 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
     conditional(
         "cf-review/SKILL.md",
         "cf-review/references/security.md",
-        "When a security surface changes",
-        "only when a security surface changes",
-    ),
-    conditional(
-        "cf-review/SKILL.md",
-        "cf-review/references/security.md",
         "Load when hooks, guards, policy, CI",
         "only when security surfaces change",
-    ),
-    conditional(
-        "cf-review/SKILL.md",
-        "cf-review/references/security.md",
-        "when `references/security.md` loaded",
-        "only when the security checklist ran",
     ),
     conditional(
         "cf-review/SKILL.md",
@@ -1045,6 +1033,7 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
 pub const PROJECT_REFERENCES: &[&str] = &[
     ".codeflow/model-selection.json",
     ".codeflow/docs-portal.json",
+    ".codeflow/review-notes.md",
     "docs/product.md",
     "product.md",
     "docs/capabilities.md",

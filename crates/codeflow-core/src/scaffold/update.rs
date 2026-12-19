@@ -1721,6 +1721,56 @@ fn remove_empty_ancestors(root: &Path, file: &Path) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_preserves_user_owned_review_notes() {
+        use super::super::{DirSource, Tier};
+        use super::{update, InstalledManifest, ProjectState, UpdateOptions};
+        use std::path::Path;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let version = env!("CARGO_PKG_VERSION");
+        ProjectState {
+            schema_version: 1,
+            tier: Tier::Full,
+            scaffold_version: version.to_string(),
+            stack: "generic".to_string(),
+            areas: vec![],
+            policy_armed: true,
+            git_hooks: "wired".to_string(),
+            permission_preset: "default".to_string(),
+            product_one_liner: "Fixture project".to_string(),
+            release_rules: Some(1),
+            file_size_rule: None,
+        }
+        .store(root)
+        .unwrap();
+
+        let assets = DirSource::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"));
+        let destination = ".codeflow/review-notes.md";
+        let notes = root.join(destination);
+        let contents = b"# Review notes\r\n\r\nKeep cache keys tenant scoped.\r\n";
+        std::fs::write(&notes, contents).unwrap();
+
+        for force in [false, true] {
+            update(
+                &assets,
+                root,
+                &UpdateOptions {
+                    force,
+                    binary_version: version.to_string(),
+                    diff_out: None,
+                },
+            )
+            .unwrap();
+
+            assert_eq!(std::fs::read(&notes).unwrap(), contents);
+            let installed = InstalledManifest::load_or_default(root, version).unwrap();
+            assert!(!installed.files.contains_key(destination));
+            assert!(!root.join(".codeflow/.baseline").join(destination).exists());
+        }
+    }
+
     /// TSK-323: an updated project, which `init` never marked a new
     /// scaffold, is told its size findings are report lines and how to opt
     /// in; a new scaffold or a project that opted in is not.
