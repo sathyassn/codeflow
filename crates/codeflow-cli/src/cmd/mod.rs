@@ -16,6 +16,7 @@ pub mod new;
 pub mod orient;
 pub mod policy;
 pub mod portal;
+pub mod pr;
 pub mod present;
 mod push_set;
 pub mod recall;

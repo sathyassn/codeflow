@@ -6539,4 +6539,95 @@ mod tests {
                 .contains("cannot verify"));
         }
     }
+
+    #[test]
+    fn binding_passes_with_landed_adoption_when_default_target_descends_from_anchor() {
+        let f = AdoptionFixture::new();
+        let direct = f.adopt(false);
+        let adopt_merge = f.head();
+        let tail = f.complete();
+
+        git(f.dir.path(), &["switch", "-q", "main"]);
+        git(
+            f.dir.path(),
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "-m",
+                "land epic line",
+                ADOPTION_LINE,
+            ],
+        );
+        let merged_main = f.head();
+        f.write("docs/after-epic.md", "Post-merge commit on main.\n");
+        let advanced_main = f.commit();
+
+        let repo = Repository::open(f.dir.path()).unwrap();
+        let task =
+            RecordView::parse(RecordKind::Task, ADOPTION_TASK, &f.read(ADOPTION_TASK)).unwrap();
+        let expected_proof = Some(CompletionProof {
+            reviewed: f.reviewed,
+            landing_merge: Some(f.merge),
+            span_head: f.span,
+            completion_tail: tail,
+        });
+
+        for default_tip in [merged_main, advanced_main] {
+            let adopted = landed_adoptions(&repo, &task, f.merge, tail, Some(default_tip)).unwrap();
+            assert_eq!(adopted.len(), 1, "{adopted:?}");
+            assert_eq!(adopted[0].commit, direct.to_string());
+
+            let run = RunBases::new([default_tip, f.merge]);
+            let bound = bind_completion_with_amendment(
+                &repo,
+                &task,
+                &Graph::default(),
+                Landing::Commit(tail),
+                Some(default_tip),
+                Transport::TaskLanding,
+                None,
+                None,
+                &run.stacking(),
+                &run.criteria(),
+            );
+            assert!(bound.findings.is_empty(), "{:?}", bound.findings);
+            assert_eq!(bound.proof, expected_proof);
+
+            let findings = completions_in_range(
+                &repo,
+                &adopt_merge.to_string(),
+                &tail.to_string(),
+                Some(default_tip),
+                &Criteria::Frozen,
+                &run,
+                Some(ADOPTION_LINE),
+                &[],
+            )
+            .unwrap();
+            assert!(
+                findings.iter().all(|finding| finding.note),
+                "unexpected blocking findings after epic merge: {findings:?}"
+            );
+        }
+
+        // Deleting the merged epic line makes `task_target` fall back to
+        // `default_target`, which still descends from `tail`.
+        git(f.dir.path(), &["branch", "-d", ADOPTION_LINE]);
+        let run = RunBases::new([advanced_main, f.merge]);
+        let bound = bind_completion_with_amendment(
+            &repo,
+            &task,
+            &Graph::default(),
+            Landing::Commit(tail),
+            Some(advanced_main),
+            Transport::TaskLanding,
+            None,
+            None,
+            &run.stacking(),
+            &run.criteria(),
+        );
+        assert!(bound.findings.is_empty(), "{:?}", bound.findings);
+        assert_eq!(bound.proof, expected_proof);
+    }
 }

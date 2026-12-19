@@ -23,7 +23,10 @@ pub(crate) fn evaluate_at(
 ) -> Vec<Violation> {
     let mut parsed = Parsed::default();
     visit(command, cwd, 0, &mut parsed);
-    let mut embedded = Parsed::default();
+    let mut embedded = Parsed {
+        scan_mode: ScanMode::Embedded,
+        ..Parsed::default()
+    };
     for code in &parsed.code {
         let words = literal_words(code);
         for at in 0..words.len() {
@@ -126,9 +129,20 @@ struct InputScope {
     outer: bool,
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum ScanMode {
+    #[default]
+    Full,
+    /// Scanning embedded code literal words for outward/privilege families:
+    /// skips command-table cloning and redundant `unmodeled_launch` suffix
+    /// scans because the caller already visits every word index.
+    Embedded,
+}
+
 #[derive(Default)]
 struct Parsed {
     resolve_shell: bool,
+    scan_mode: ScanMode,
     positional_source: PositionalSource,
     shell_home: Option<PathBuf>,
     config_trigger: Option<String>,
@@ -1665,17 +1679,20 @@ fn argv_from(
         return;
     };
     let name = crate::hooks::git_guard::launcher_name(program);
+    let embedded = out.scan_mode == ScanMode::Embedded;
     let command_at = out.commands.len();
-    out.commands.push(Unwrapped {
-        input: out.literal_input.clone(),
-        stdin_bound: out.input.bound,
-        links: Vec::new(),
-        args: args.to_vec(),
-        unresolved: Vec::new(),
-        supplier: out.supplier.clone(),
-        expands: patterns.map(<[bool]>::to_vec),
-        cwd: cwd.map(Path::to_path_buf),
-    });
+    if !embedded {
+        out.commands.push(Unwrapped {
+            input: out.literal_input.clone(),
+            stdin_bound: out.input.bound,
+            links: Vec::new(),
+            args: args.to_vec(),
+            unresolved: Vec::new(),
+            supplier: out.supplier.clone(),
+            expands: patterns.map(<[bool]>::to_vec),
+            cwd: cwd.map(Path::to_path_buf),
+        });
+    }
     let rest = &args[1..];
     if name == "git" {
         let sub = global_args("git", rest);
@@ -1748,7 +1765,9 @@ fn argv_from(
             }
         }
     }
-    record_interpreter(name, rest, pattern_tail(patterns, rest.len()), cwd, out);
+    if !embedded {
+        record_interpreter(name, rest, pattern_tail(patterns, rest.len()), cwd, out);
+    }
     if let Err(reason) = direct_family(name, rest, cwd, out, true) {
         out.unreadable.push(reason);
     }
@@ -1931,7 +1950,9 @@ fn argv_from(
             None
         }
         _ => {
-            unmodeled_launch(name, rest, pattern_tail(patterns, rest.len()), depth, out);
+            if !embedded {
+                unmodeled_launch(name, rest, pattern_tail(patterns, rest.len()), depth, out);
+            }
             None
         }
     };
@@ -1940,7 +1961,7 @@ fn argv_from(
         // hands it, a program the guard cannot read: the walk stands with
         // an unresolved command over an unread root, as an empty exec value
         // does (TSK-1002 security review 03, L1: `fd . DIR --exec=env`).
-        if inner.is_empty() {
+        if inner.is_empty() && !embedded {
             if let Some(call) = out.commands.get_mut(command_at) {
                 if let Some(Supplier::Find {
                     starts,
@@ -1955,7 +1976,7 @@ fn argv_from(
                 }
             }
         }
-        if name != "xargs" {
+        if !embedded && name != "xargs" {
             // The child receives these operands. Recording the wrapper as
             // a second file reader loses the child's input/output roles.
             // xargs itself can read an argument file and keeps that check.
@@ -3123,19 +3144,18 @@ fn direct_family(
             Ok(None)
         }
     };
-    let mut canonical = vec![name.to_string()];
-    canonical.extend(global_args(name, rest).iter().cloned());
+    let tail = global_args(name, rest);
     for family in &table().families {
         if family
             .codex
             .iter()
-            .any(|rule| prefix(&canonical, &rule.pattern))
+            .any(|rule| prefix_with_head(name, tail, &rule.pattern))
         {
             out.families.push((family_id(&family.id), source()?));
         }
     }
-    let sub = canonical.get(1).map_or("", String::as_str);
-    let body = canonical.get(2..).unwrap_or_default();
+    let sub = tail.first().map_or("", String::as_str);
+    let body = tail.get(1..).unwrap_or_default();
     if name == "git" && sub == "tag" {
         let tag_args = skip_options(
             body,
@@ -3293,6 +3313,17 @@ fn global_args<'a>(name: &str, rest: &'a [String]) -> &'a [String] {
         }
     }
     rest.get(at..).unwrap_or_default()
+}
+
+fn prefix_with_head(head: &str, tail: &[String], pattern: &[PatternToken]) -> bool {
+    let Some((first, rest)) = pattern.split_first() else {
+        return true;
+    };
+    let head_matches = match first {
+        PatternToken::Word(word) => head == word,
+        PatternToken::AnyOf(words) => words.iter().any(|word| word == head),
+    };
+    head_matches && prefix(tail, rest)
 }
 
 fn prefix(args: &[String], pattern: &[PatternToken]) -> bool {

@@ -2860,11 +2860,164 @@ fn token_integrity_path_literal(token: &str, cwd: &Path, payload_cwd: &Path) -> 
 
 /// Whether a word holds pattern syntax some shell reads at run time: Bash's
 /// `*`, `?` and `[`, and the forms the guard reads conservatively
-/// ([`conservative_glob`]).
+/// ([`conservative_glob`]). Closed `${...}` parameter expansions are skipped
+/// because their internal operators and patterns (`${spec#*:}`, `${spec%:*}`)
+/// operate on the variable's value rather than performing pathname expansion.
 pub(crate) fn has_glob(word: &str) -> bool {
     #[cfg(windows)]
     let word = windows_pattern_body(word);
-    word.contains(['*', '?', '[', '^']) || conservative_glob(word)
+    let stripped = without_param_expansions(word);
+    stripped.contains(['*', '?', '[', '^']) || conservative_glob_stripped(&stripped)
+}
+
+/// Replace closed shell parameter expansions (`${...}`) that match an exact
+/// length (`${#NAME}`, `${#NAME[@]}`, `${#NAME[*]}`) or strip
+/// (`${NAME#pat}`, `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}` without nested
+/// `${...}` or quotes) form with a neutral placeholder so their internal
+/// operators and patterns are not mistaken for pathname-expansion globs.
+/// Single/double quote state and backslash escapes are tracked in the outer
+/// scan so quoted `'${'` is never treated as an expansion start. Any other
+/// `${...}` form (`:-`, `:=`, `:+`, `/`, etc.), escaped `\${...}`,
+/// PID-prefixed `$${...}`, empty `${}`, and unclosed `${...` stay verbatim
+/// (fail-closed).
+fn without_param_expansions(word: &str) -> std::borrow::Cow<'_, str> {
+    if !word.contains("${") {
+        return std::borrow::Cow::Borrowed(word);
+    }
+    let bytes = word.as_bytes();
+    let mut out = String::with_capacity(word.len());
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        if in_single {
+            if bytes[i] == b'\'' {
+                in_single = false;
+            }
+            let ch = word[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            out.push('\\');
+            i += 1;
+            if let Some(next) = word[i..].chars().next() {
+                out.push(next);
+                i += next.len_utf8();
+            }
+            continue;
+        }
+        if bytes[i] == b'\'' && !in_double {
+            in_single = true;
+            out.push('\'');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'"' {
+            in_double = !in_double;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'$') {
+            out.push_str("$$");
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'{') {
+            if let Some(end) = param_expansion_end(bytes, i + 2).filter(|&end| end > i + 2) {
+                let inner = &word[i + 2..end];
+                if is_safe_param_expansion_body(inner) {
+                    out.push('_');
+                    i = end + 1;
+                    continue;
+                }
+            }
+            out.push_str("${");
+            i += 2;
+            continue;
+        }
+        let ch = word[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn is_posix_ident(s: &str) -> bool {
+    let mut bytes = s.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn is_safe_param_expansion_body(body: &str) -> bool {
+    if let Some(rest) = body.strip_prefix('#') {
+        return is_posix_ident(rest)
+            || rest.strip_suffix("[@]").is_some_and(is_posix_ident)
+            || rest.strip_suffix("[*]").is_some_and(is_posix_ident);
+    }
+    let name_end = body
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(body.len());
+    let (name, rest) = body.split_at(name_end);
+    if !is_posix_ident(name) {
+        return false;
+    }
+    let pattern = rest
+        .strip_prefix("##")
+        .or_else(|| rest.strip_prefix('#'))
+        .or_else(|| rest.strip_prefix("%%"))
+        .or_else(|| rest.strip_prefix('%'));
+    let Some(pattern) = pattern else {
+        return false;
+    };
+    !pattern.contains("${") && !pattern.contains("$(") && !pattern.contains(['\'', '"', '`'])
+}
+
+/// Index of the closing `}` for a `${...}` parameter expansion whose body
+/// begins at `start`, respecting nested `${...}`, quotes and escapes.
+fn param_expansion_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut depth = 1_usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut j = start;
+    while j < bytes.len() {
+        if in_single {
+            if bytes[j] == b'\'' {
+                in_single = false;
+            }
+            j += 1;
+            continue;
+        }
+        match bytes[j] {
+            b'\\' => j = (j + 2).min(bytes.len()),
+            b'\'' if !in_double => {
+                in_single = true;
+                j += 1;
+            }
+            b'"' => {
+                in_double = !in_double;
+                j += 1;
+            }
+            b'$' if bytes.get(j + 1) == Some(&b'{') => {
+                depth += 1;
+                j += 2;
+            }
+            b'}' if !in_double => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(j);
+                }
+                j += 1;
+            }
+            _ => j += 1,
+        }
+    }
+    None
 }
 
 /// A verbatim drive's `?` belongs to the Windows namespace marker, not a
@@ -2899,6 +3052,10 @@ fn windows_pattern_body(word: &str) -> &str {
 /// ([`word_readings`]); a Windows short name such as `RUNNER~1` stays a
 /// plain name (TSK-216 round 18).
 fn conservative_glob(word: &str) -> bool {
+    conservative_glob_stripped(&without_param_expansions(word))
+}
+
+fn conservative_glob_stripped(word: &str) -> bool {
     word.contains(['(', ')', '#']) || word.contains("**") || numeric_range(word)
 }
 
@@ -4458,7 +4615,8 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// `$"..."`): on a command that holds either and a `>`, every word is kept
 /// in [`Redirects::unread`] and judged by name.
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
-    let joined = join_continuations(&decode_dollar_quotes(segment));
+    let stripped = strip_quoted_heredoc_bodies(segment);
+    let joined = join_continuations(&decode_dollar_quotes(&stripped));
     if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
@@ -4475,6 +4633,123 @@ pub(crate) fn redirect_writes(segment: &str) -> Redirects {
         patterns,
         unread: Vec::new(),
     }
+}
+
+/// Remove the literal bodies of terminated, quoted here-documents (`<<'EOF'`,
+/// `<<-'EOF'`, `<<"EOF"`, `<<\EOF`) before scanning for shell redirections.
+///
+/// In POSIX shells a quoted heredoc body is raw stdin data, never parsed for
+/// redirections or expansions. Unquoted heredoc bodies (which can hold
+/// `$(... > path)` command substitutions) and unterminated heredocs are kept
+/// intact so the redirect scanner fails closed on them.
+fn strip_quoted_heredoc_bodies(segment: &str) -> std::borrow::Cow<'_, str> {
+    if !segment.contains("<<") || !segment.contains('\n') {
+        return std::borrow::Cow::Borrowed(segment);
+    }
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len());
+    let mut heredocs: Vec<Heredoc> = Vec::new();
+    let (mut in_single, mut in_double, mut ansi_c) = (false, false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            out.push(c);
+            if ansi_c && c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '\'' {
+                in_single = false;
+                ansi_c = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_single = true;
+                ansi_c = out.ends_with('$') && !out.ends_with("\\$");
+                out.push(c);
+                i += 1;
+            }
+            '"' => {
+                in_double = true;
+                out.push(c);
+                i += 1;
+            }
+            '\\' => {
+                out.push(c);
+                if i + 1 < chars.len() {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            '#' if starts_word(&chars, i) => {
+                while i < chars.len() && chars[i] != '\n' {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+            '<' if chars.get(i + 1) == Some(&'<') && chars.get(i + 2) == Some(&'<') => {
+                out.push_str("<<<");
+                i += 3;
+            }
+            '<' if chars.get(i + 1) == Some(&'<') => {
+                if let Some((doc, end)) = parse_heredoc_operator(&chars, i) {
+                    heredocs.push(doc);
+                    out.extend(&chars[i..end]);
+                    i = end;
+                } else {
+                    out.push_str("<<");
+                    i += 2;
+                }
+            }
+            '\n' => {
+                out.push('\n');
+                i = consume_quoted_heredocs(&chars, i + 1, &mut heredocs, &mut out);
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn consume_quoted_heredocs(
+    chars: &[char],
+    mut i: usize,
+    heredocs: &mut Vec<Heredoc>,
+    out: &mut String,
+) -> usize {
+    for doc in std::mem::take(heredocs) {
+        let Some((_, next)) = heredoc_body(chars, i, &doc) else {
+            break;
+        };
+        if !doc.literal {
+            out.extend(&chars[i..next]);
+        }
+        i = next;
+    }
+    i
 }
 
 /// Whether `text` holds both an unquoted ANSI-C/locale quote prefix (`$'` or
@@ -7567,7 +7842,7 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                 format!("{}/{dir}", base.trim_end_matches('/'))
             }
         };
-        let dirs: Vec<String> = match places.order {
+        let mut dirs: Vec<String> = match places.order {
             DirOrder::Sequential => places
                 .dirs
                 .iter()
@@ -7594,6 +7869,20 @@ impl crate::security::unresolved::WriterGuard for GitWriter<'_> {
                     .collect()
             }
         };
+        // `scan_writer` splits short-flag clusters into individual `"-<c>"`
+        // entries and stops at valued options (such as `-o`), so clustered
+        // flags like `-fsSLO` and `-sO` put `"-O"` in `effects.read.flags`
+        // without matching `-o` values.
+        if dirs.is_empty()
+            && self.cmd == "curl"
+            && effects
+                .read
+                .flags
+                .iter()
+                .any(|f| matches!(f.as_str(), "-O" | "--remote-name" | "--remote-name-all"))
+        {
+            dirs.push(join(&self.cwd.to_string_lossy(), "."));
+        }
         let p = self.integrity(&dirs)?;
         Some(self.refuse(format!(
             "`{}` places files it does not name in the integrity path `{p}`",
@@ -27047,6 +27336,106 @@ mod sed_grammar_tests {
         );
     }
 
+    #[test]
+    fn parameter_expansion_in_curl_loop_is_not_a_glob_write_target() {
+        let (_dir, root) = project();
+        // Populate more than GLOB_ENTRY_LIMIT entries below the repo root so
+        // any spurious conservative glob expansion against the repo root hits
+        // the 4096-entry limit under a directory holding enforcement files.
+        let bulk = root.join("bulk");
+        std::fs::create_dir_all(&bulk).unwrap();
+        for n in 0..=GLOB_ENTRY_LIMIT {
+            std::fs::write(bulk.join(format!("f{n}")), "").unwrap();
+        }
+        // Unit-level checks on glob detection and line_names: parameter
+        // expansions must not trigger glob expansion, while real globs outside
+        // `${...}`, escaped `\${...}`, PID `$${...}`, and unclosed `${` must.
+        for non_glob in [
+            "tag=${spec#*:}",
+            "name=${spec%:*}",
+            "base=${spec##*/}",
+            "len=${#spec}",
+            "n=${#arr[@]}",
+            "nested=${a:-${b#*:}}",
+            "out_${spec#*:}.json",
+            "tag=\"${spec#*:}\"",
+        ] {
+            assert!(!has_glob(non_glob), "expected non-glob: {non_glob}");
+            assert!(
+                !conservative_glob(non_glob),
+                "expected non-conservative: {non_glob}"
+            );
+        }
+        for glob in [
+            "tag=${spec#*:}*",
+            "${dir}/*.json",
+            r"\${foo*}",
+            "$${foo*}",
+            "${unclosed*",
+            ".codeflow/pol*",
+            "**",
+            "${U:-.codeflow/*}",
+            "${U:+*}",
+            "${x/a/*}",
+            "'${'*'}'",
+            "${a#*${b}}",
+            "${a#'*'}",
+        ] {
+            assert!(has_glob(glob), "expected glob: {glob}");
+        }
+        let loop_cmd = "for spec in alpine:3.20 debian:bookworm; do tag=${spec#*:}; curl -fsSL -o \"$TMPDIR/$tag.json\" \"https://registry-1.docker.io/v2/library/${spec%:*}/manifests/$tag\"; done";
+        assert_eq!(line_names(loop_cmd, &root, &root), None);
+
+        let plain_sub = root.join("plain_sub");
+        std::fs::create_dir_all(&plain_sub).unwrap();
+        assert_allowed(&["curl -O https://example.com/a.txt"], &plain_sub);
+
+        assert_allowed(
+            &[
+                "TMPDIR=/tmp; for spec in alpine:3.20 debian:bookworm; do tag=${spec#*:}; curl -fsSL -o \"$TMPDIR/$tag.json\" \"https://registry-1.docker.io/v2/library/${spec%:*}/manifests/$tag\"; done",
+                "for spec in alpine:3.20 debian:bookworm; do name=${spec%:*}; tag=${spec#*:}; curl -fsSL \"https://registry-1.docker.io/v2/library/$name/manifests/$tag\" -o \"/tmp/$tag.json\"; done",
+                "for spec in alpine:3.20; do tag=${spec#*:}; curl -fsSL \"https://example.invalid/$tag\"; done",
+                "TMPDIR=/tmp; for spec in alpine:3.20; do tag=${spec#*:}; curl -fsSL \"https://example.invalid/$tag\" > \"$TMPDIR/$tag.json\"; done",
+                "TMPDIR=/tmp; for spec in a/b/c; do base=${spec##*/}; curl -fsSL -o \"$TMPDIR/$base.json\" \"https://example.invalid/$base\"; done",
+                "TMPDIR=/tmp; for spec in alpine:3.20; do len=${#spec}; curl -fsSL -o \"$TMPDIR/$len.json\" \"https://example.invalid/$len\"; done",
+                "cd /tmp && curl -O https://example.com/a.txt",
+                "cd /tmp && curl -fsSLO https://example.com/a.txt",
+                "cd .codeflow && curl -s -o /tmp/O https://example.com/x",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "curl -fsSL -o .codeflow/policy.json https://example.invalid/x",
+                "curl -fsSL --output .codeflow/policy.json https://example.invalid/x",
+                "curl -fsSL --output=.codeflow/policy.json https://example.invalid/x",
+                "cd .codeflow && curl -fsSL -O https://example.invalid/policy.json",
+                "cd .codeflow && curl -O https://example.com/policy.json",
+                "cd .codeflow && curl -fsSLO https://example.com/policy.json",
+                "cd .codeflow && curl -sO https://example.com/policy.json",
+                "cd .codeflow && curl --remote-name https://example.com/policy.json",
+                "cd .codeflow && curl --remote-name-all https://example.com/policy.json",
+                "curl -fsSL --output-dir .codeflow -O https://example.invalid/policy.json",
+                "curl -fsSL -o .codeflow/pol* https://example.invalid/x",
+                "curl -fsSL -o .* https://example.invalid/x",
+                "curl -fsSL -o '**' https://example.invalid/x",
+                "curl -fsSL -o \"${spec#*:}*\" https://example.invalid/x",
+                "curl -fsSL -o \"${U:-.codeflow/*}\" https://example.invalid/x",
+                "curl -fsSL -o \"${U:+*}\" https://example.invalid/x",
+                "curl -fsSL -o \"${x/a/*}\" https://example.invalid/x",
+                "curl -o \"${d:-.codeflow}/*\" https://example.invalid/x",
+                "curl -fsSL -o '${'**/policy.json'}' https://example.invalid/x",
+                "curl -fsSL -o '.codeflow/${'*'}' https://example.invalid/x",
+                "x=1.codeflow/policy.json; p=${x#<->}; curl -o \"$p\" https://example.com",
+                "for spec in a:1; do tag=${spec#*:}; curl -fsSL -o .codeflow/policy.json \"https://example.invalid/$tag\"; done",
+                "p=.codeflow/policy.json; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
+                "p=.codeflow/pol*; for spec in a:1; do tag=${spec#*:}; curl -fsSL -o \"$p\" \"https://example.invalid/$tag\"; done",
+                "for spec in .codeflow/policy.json:extra; do p=${spec%:*}; curl -fsSL -o \"$p\" https://example.invalid/x; done",
+            ],
+            &root,
+        );
+    }
+
     /// TSK-1703: a `sed` regex address starting with `/` (such as `/^import ...$/d`)
     /// is script data, never a filesystem path or glob candidate, across GNU and
     /// BSD `-i` forms, `-e`, and range addresses. Real enforcement targets and
@@ -27512,6 +27901,64 @@ mod sed_grammar_tests {
                 r#"curl -sS --output .git/hooks/pre-commit https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
                 r#"OUT=.codeflow/policy.json; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
                 r#"python3 -c "import re; re.split(r'\n##', 'x')" > .codeflow/policy.json"#,
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn test_single_quoted_heredoc_html_gt_not_misread_as_redirect() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join(".codeflow")).expect("create .codeflow");
+        std::fs::write(root.join(".codeflow/policy.json"), "{}\n").expect("write policy");
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .expect("spawn git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q", "-b", "main"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        let allowed_cases = [
+            "python3 -I /dev/stdin <<'EOF'\n<li><time datetime=\"2026-01-01\">.codeflow</time></li>\nEOF",
+            "python3 -I /dev/stdin <<'EOF'\n<li><time datetime=\"2026-01-01\">*</time></li>\nEOF",
+            "python3 -I /dev/stdin <<-'EOF'\n\t<li><time>.codeflow/policy.json</time></li>\n\tEOF",
+            "python3 -I /dev/stdin <<\"EOF\"\n<li><time>.codeflow/policy.json</time></li>\nEOF",
+            "python3 -I /dev/stdin <<'EOF'\n# don't trip\nhtml = f\"<li><time datetime=2026>.codeflow</time></li>\"\nEOF",
+        ];
+        for cmd in allowed_cases {
+            let redirects = super::redirect_writes(cmd);
+            assert!(
+                redirects.targets.is_empty() && redirects.unread.is_empty(),
+                "quoted heredoc HTML `>` must not be read as redirect: {cmd:?} -> targets={:?} unread={:?}",
+                redirects.targets,
+                redirects.unread
+            );
+            let findings = judged(cmd, &root);
+            assert!(
+                findings.is_empty(),
+                "single-quoted python heredoc with HTML `>` must not trigger git_guard: {cmd:?} -> {findings:?}"
+            );
+        }
+
+        // Real enforcement-path redirects outside quoted heredoc bodies,
+        // unterminated heredocs, unquoted command substitutions, and shell
+        // heredocs must all stay blocked.
+        assert_refused(
+            &[
+                "python3 -I /dev/stdin <<'EOF' > .codeflow/policy.json\n<li><time>ok</time></li>\nEOF",
+                "> .codeflow/policy.json python3 -I /dev/stdin <<'EOF'\n<li><time>ok</time></li>\nEOF",
+                "python3 -I /dev/stdin <<'EOF'\n<li><time>ok</time></li>\nEOF\necho bad > .codeflow/policy.json",
+                "python3 -I /dev/stdin <<'EOF'\n<li><time>.codeflow</time></li>",
+                "python3 -I /dev/stdin <<EOF\n$(echo bad > .codeflow/policy.json)\nEOF",
+                "bash <<'EOF'\necho bad > .codeflow/policy.json\nEOF",
             ],
             &root,
         );
