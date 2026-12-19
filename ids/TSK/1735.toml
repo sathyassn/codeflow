@@ -1,0 +1,11 @@
+id = "TSK-1735"
+uid = "8901666e-8c42-4e59-96a4-5d56690c4ed1"
+kind = "TSK"
+title = "Fix exec-guard security.secret_reads misreading jq filters as file paths"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T20:14:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
