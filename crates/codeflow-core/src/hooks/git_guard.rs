@@ -3546,13 +3546,14 @@ impl WordGlob {
         };
         #[cfg(windows)]
         let word = word.as_ref();
-        let pattern = integrity_shell_path(word, cwd);
+        let home = line_home::home();
+        let pattern = shell_path_with_home(word, cwd, home.as_deref());
         let own = if word == "~" || word == "~+" {
             ""
         } else if let Some(rest) = word.strip_prefix("~+/").or_else(|| word.strip_prefix("~/")) {
             rest
-        } else if word.starts_with('$') {
-            word.split_once('/').map_or("", |(_, rest)| rest)
+        } else if let Some(rest) = resolved_shell_var_suffix(word, home.as_deref()) {
+            rest
         } else {
             word
         };
@@ -4428,6 +4429,29 @@ fn integrity_write_in_run(
 
 fn integrity_shell_path(token: &str, cwd: &Path) -> PathBuf {
     shell_path_with_home(token, cwd, line_home::home().as_deref())
+}
+
+/// Suffix after a leading `$HOME`, `$XDG_CONFIG_HOME`, or `$GIT_CONFIG_GLOBAL`
+/// token (bare or braced) when [`shell_path_with_home`] resolves that variable.
+/// Any other `$`-prefixed word stays intact so leading glob components such as
+/// `${**/policy.json}` are never mistaken for a resolved literal directory.
+fn resolved_shell_var_suffix<'a>(token: &'a str, home: Option<&Path>) -> Option<&'a str> {
+    for name in ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"] {
+        let relative = token
+            .strip_prefix(&format!("${name}"))
+            .or_else(|| token.strip_prefix(&format!("${{{name}}}")));
+        if let Some(relative) = relative.filter(|s| s.is_empty() || s.starts_with('/')) {
+            let resolved = if name == "HOME" {
+                home.is_some()
+            } else {
+                std::env::var_os(name).is_some()
+            };
+            if resolved {
+                return Some(relative.trim_start_matches('/'));
+            }
+        }
+    }
+    None
 }
 
 /// [`integrity_shell_path`] with `~` and `$HOME` read as `home`.

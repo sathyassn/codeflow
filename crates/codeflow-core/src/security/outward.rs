@@ -250,13 +250,7 @@ pub(crate) fn evaluate(command: &str, levels: &SecuritySection) -> Vec<Violation
     evaluate_at(command, levels, None)
 }
 
-pub(crate) fn evaluate_at(
-    command: &str,
-    levels: &SecuritySection,
-    cwd: Option<&Path>,
-) -> Vec<Violation> {
-    let mut parsed = Parsed::default();
-    visit(command, cwd, 0, &mut parsed);
+fn scan_embedded_code(parsed: &Parsed, cwd: Option<&Path>) -> Parsed {
     let mut embedded = Parsed {
         scan_mode: ScanMode::Embedded,
         ..Parsed::default()
@@ -283,6 +277,17 @@ pub(crate) fn evaluate_at(
             embedded.unreadable.extend(body_embedded.unreadable);
         }
     }
+    embedded
+}
+
+pub(crate) fn evaluate_at(
+    command: &str,
+    levels: &SecuritySection,
+    cwd: Option<&Path>,
+) -> Vec<Violation> {
+    let mut parsed = Parsed::default();
+    visit(command, cwd, 0, &mut parsed);
+    let embedded = scan_embedded_code(&parsed, cwd);
     let mut families = parsed.families;
     families.extend(embedded.families);
     let mut config_reasons = parsed.config_reasons;
