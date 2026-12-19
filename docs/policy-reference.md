@@ -124,7 +124,15 @@ working copy adds no exception. Pre-merge-commit runs no path check. Pre-push
 judges with the default branch the destination advertises, and `codeflow
 ci` with the commit it is given (`--policy-from`, else `--base`; the hosted
 jobs pass the pull request's target). CI judges all commits the range
-introduces. No integration line, task record or `git.root_branch` supplies
+introduces. For ranges of eight or more commits, `codeflow ci` scans commits in
+parallel across worker threads with pre-compiled glob rules, direct tree
+lookups instead of full-tree index rebuilds, and a fast path for clean or
+disjoint two-parent merges that preserves exact remerge semantics for regular
+commits, merges, and octopus refusals. Each step emits flushed stderr progress
+(including periodic per-commit progress during the path scan) and enforces a
+fail-closed step timeout (`--step-timeout-seconds` or
+`CODEFLOW_CI_STEP_TIMEOUT_SECONDS`, default 300 seconds) so large ranges never
+hang silently. No integration line, task record or `git.root_branch` supplies
 an exception, a denial or a level, so a branch-only or line-only exception
 grants no access. When that commit holds no `.codeflow/policy.json`, the
 shipped defaults apply; an unreadable one refuses. The commit hooks still

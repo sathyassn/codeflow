@@ -878,3 +878,279 @@ mod content_rules {
         );
     }
 }
+
+#[test]
+fn ci_emits_flushed_step_progress_and_periodic_path_policy_progress() {
+    let f = Adopter::new(&json!({}));
+    let mut tip = f.base;
+    for i in 0..60 {
+        f.stage(&format!("src/file_{i}.txt"), 0o100_644, b"ok\n");
+        tip = f.commit(&[tip]);
+    }
+    f.head(tip);
+    let out = f.ci(tip);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected clean ci run: stdout={}, stderr={stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        stderr.contains("codeflow ci: step commit-range: starting"),
+        "missing commit-range start progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step commit-range: completed in "),
+        "missing commit-range completion progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step path-policy: starting"),
+        "missing path-policy start progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: progress: path-policy 50/60 commits ("),
+        "missing periodic per-commit path-policy progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step path-policy: completed in "),
+        "missing path-policy completion progress: {stderr}"
+    );
+}
+
+#[test]
+fn ci_step_timeout_flag_and_env_reject_invalid_values_fail_closed() {
+    let f = Adopter::new(&json!({}));
+    f.stage("src/ok.txt", 0o100_644, b"ok\n");
+    let head = f.commit(&[f.base]);
+    f.head(head);
+
+    let zero_flag = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--step-timeout-seconds",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        zero_flag.status.code(),
+        Some(2),
+        "zero flag must fail closed: {}",
+        said(&zero_flag)
+    );
+    assert!(
+        said(&zero_flag).contains("--step-timeout-seconds"),
+        "{}",
+        said(&zero_flag)
+    );
+
+    for bad_env in ["0", "not-a-number", "-5"] {
+        let out = f
+            .command(env!("CARGO_BIN_EXE_codeflow"))
+            .env("CODEFLOW_CI_STEP_TIMEOUT_SECONDS", bad_env)
+            .args([
+                "ci",
+                "--base",
+                &f.base.to_string(),
+                "--head",
+                &head.to_string(),
+                "--branch",
+                "feat/paths",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "bad env {bad_env} must fail closed: {}",
+            said(&out)
+        );
+        assert!(
+            said(&out).contains("CODEFLOW_CI_STEP_TIMEOUT_SECONDS"),
+            "{}",
+            said(&out)
+        );
+    }
+
+    let valid = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--step-timeout-seconds",
+            "60",
+        ])
+        .output()
+        .unwrap();
+    assert!(valid.status.success(), "{}", said(&valid));
+}
+
+fn wait_bounded(
+    mut child: std::process::Child,
+    limit: std::time::Duration,
+) -> Option<(std::process::ExitStatus, String, String)> {
+    let deadline = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    if let Some(mut out) = child.stdout.take() {
+        let _ = std::io::Read::read_to_end(&mut out, &mut stdout);
+    }
+    if let Some(mut err) = child.stderr.take() {
+        let _ = std::io::Read::read_to_end(&mut err, &mut stderr);
+    }
+    Some((
+        status,
+        String::from_utf8_lossy(&stdout).into_owned(),
+        String::from_utf8_lossy(&stderr).into_owned(),
+    ))
+}
+
+#[test]
+fn ci_advertisement_stdin_timeout_fails_closed() {
+    use std::process::Stdio;
+
+    let f = Adopter::new(&json!({}));
+    f.stage("src/ok.txt", 0o100_644, b"ok\n");
+    let head = f.commit(&[f.base]);
+    f.head(head);
+
+    let mut child = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--destination",
+            f.dir.path().to_str().unwrap(),
+            "--advertisement-stdin",
+            "--step-timeout-seconds",
+            "1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Hold stdin open without EOF so the advertisement read stalls.
+    let _keep_stdin_open = child.stdin.take();
+    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    else {
+        panic!("stalled --advertisement-stdin exceeded step timeout without exiting");
+    };
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "expected timeout exit 1, stdout={stdout}, stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("step destination-scope") && stderr.contains("git.ci_step_timeout"),
+        "expected destination-scope timeout diagnostic, stderr={stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_pr_body_file_timeout_fails_closed() {
+    use std::process::Stdio;
+
+    let f = Adopter::new(&json!({}));
+    f.stage("src/ok.txt", 0o100_644, b"ok\n");
+    let head = f.commit(&[f.base]);
+    f.head(head);
+
+    let fifo = f.dir.path().join("stalled-pr-body.fifo");
+    let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(mkfifo.success(), "mkfifo failed");
+
+    let child = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--pr-body-file",
+            fifo.to_str().unwrap(),
+            "--step-timeout-seconds",
+            "1",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    else {
+        panic!("stalled --pr-body-file exceeded step timeout without exiting");
+    };
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "expected timeout exit 1, stdout={stdout}, stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("step pr-body-input") && stderr.contains("git.ci_step_timeout"),
+        "expected pr-body-input timeout diagnostic, stderr={stderr}"
+    );
+}
+
+#[test]
+fn ci_read_release_impact_stdin_timeout_fails_closed() {
+    use std::process::Stdio;
+
+    let f = Adopter::new(&json!({}));
+    let mut child = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .env("CODEFLOW_CI_STEP_TIMEOUT_SECONDS", "1")
+        .args(["ci", "--read-release-impact"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Hold stdin open without EOF so --read-release-impact stalls.
+    let _keep_stdin_open = child.stdin.take();
+    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    else {
+        panic!("stalled --read-release-impact exceeded step timeout without exiting");
+    };
+    assert_eq!(
+        status.code(),
+        Some(1),
+        "expected timeout exit 1, stdout={stdout}, stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("step read-release-impact") && stderr.contains("git.ci_step_timeout"),
+        "expected read-release-impact timeout diagnostic, stderr={stderr}"
+    );
+}

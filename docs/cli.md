@@ -196,6 +196,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--actor <ACTOR>` | The actor or app id that opened or updated the pull request, as the CI workflow passes it for trusted automation profiles (SPC-013 R-82). It is trusted only in a GitHub Actions pull request event from the same repository whose actor it names; a local run, another CI or a fork is `unknown` whatever is given. Default `unknown`. |
 | | `--into <BRANCH>` | The branch a pull request merges into (default: the CI-provided target branch, the branch's declared target, a named --base, a unique protected or eligible epic line at the base commit, then the repository default). An ambiguous commit-ID base requires --into or --branch. A range whose head or target matches the release pattern is judged as a release range (SPC-013 R-120). Deciding that asks the destination for its default branch and that branch's policy, so on a private repository the job running codeflow ci needs read access to it. On GitHub Actions, pass the run's token to the codeflow ci step only (`CODEFLOW_CI_TOKEN: ${{ github.token }}`, with `permissions: contents: read`); it is sent only to this run's repository over HTTPS, and the checkout keeps `persist-credentials: false`. |
 | | `--line-tip <LINE>` | Judge the head as the next tip of this integration line, as a landing candidate is: every commit on the head's first-parent chain from the line's fetched tip (`origin/<LINE>`) must be a merge or a direct commit a landed `line_adoptions` entry names, the rule the pre-push hook applies to a push to the line (`work.epic_line`). Without it, a run with no pull request and no push context whose base is the fetched tip of exactly one epic line cannot tell how the head reaches the line and refuses when the head would add a direct commit; pass `--into <LINE>` or the body for a pull request head that lands by merge. |
+| | `--step-timeout-seconds <SECONDS>` | Maximum wall-clock seconds any single verification step may run before failing closed. Overrides `CODEFLOW_CI_STEP_TIMEOUT_SECONDS`. Must be a whole number of seconds, at least 1. Default 300. |
 | `codeflow policy explain` | | Print the complete policy.json key schema: every key's type, default, valid values, and purpose |
 | `codeflow policy show` | | Print the effective policy: each key's current value, its source (project file or built-in default), and any invalid values |
 | `codeflow remote protect` | | Write the rulesets codeflow owns: "codeflow authority updates" and "codeflow authority checks" on the default branch, "codeflow line checks" on the integration lines, and `codeflow protect <pattern>` for each other protected branch in policy.json |
@@ -476,6 +477,9 @@ Read stderr, not the exit code, to tell an advisory failure from a clean pass.
 `codeflow ci` pins revisions and prints branch context and source.
 `--branch` selects frozen or amendable acceptance binding; `--head` selects
 no branch. Detached candidates need `--branch`.
+Steps write flushed stderr progress (relayed live during `pre-push`) and fail
+closed with exit 1 on `--step-timeout-seconds` /
+`CODEFLOW_CI_STEP_TIMEOUT_SECONDS` (default 300 s; invalid values exit 2).
 
 Without `--base`: CI metadata, `CODEFLOW_DEFAULT_BRANCH`,
 `--into` or the declared target, then protected branches. Each is read by
