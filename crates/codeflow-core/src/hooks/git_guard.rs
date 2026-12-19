@@ -4576,13 +4576,18 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// target for writing. A process substitution (`>(...)`, `<(...)`) is a
 /// command, judged as one, not a redirection.
 ///
-/// Line continuations are joined first, as the shell joins them (TSK-216
-/// round 12). The reader does not read ANSI-C or locale quoting (`$'...'`,
-/// `$"..."`): on a command that holds either and a `>`, every word is kept
-/// in [`Redirects::unread`] and judged by name.
+/// Line continuations are joined as the shell joins them (TSK-216 round 12),
+/// and ANSI-C and locale quoting (`$'...'`, `$"..."`) is decoded before and
+/// after joining ([`decode_dollar_quotes`]) so escapes inside a quote formed
+/// across a line continuation (`$\` newline `'\x2e...'`) still resolve to
+/// their real path. On a command with an unquoted `>` that still holds an
+/// unquoted `$'` or `$"` the decoder did not read
+/// ([`has_unquoted_dollar_quote_and_redirect`]), every word is kept in
+/// [`Redirects::unread`] and judged by name. A `$'` or `$"` inside quotes is
+/// plain text (`grep -v '^\s*$'`).
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
     let stripped = strip_quoted_heredoc_bodies(segment);
-    let joined = join_continuations(&decode_dollar_quotes(&stripped));
+    let joined = decode_dollar_quotes(&join_continuations(&decode_dollar_quotes(&stripped)));
     if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
@@ -15240,7 +15245,9 @@ fn sed_file_command_violation(
 /// harmless, so over-reading never refuses a legitimate script. The backup
 /// an in-place edit writes is a candidate too: the file name plus its
 /// suffix, or a GNU suffix with `*` replaced by the file name
-/// (`-i'dir/*'`).
+/// (`-i'dir/*'`). Each grammar's suffixes pair only with that grammar's own
+/// files: a BSD reading that takes the script as the suffix
+/// (`sed -i 's#a#b#' f.md`) has no file left, so it adds no backup.
 fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
     let mut out: Vec<String> = Vec::new();
     let mut add = |candidate: &str| {
@@ -16026,7 +16033,7 @@ pub(crate) fn command_argv(segment: &str) -> Vec<String> {
 /// File sources of input redirections, excluding here-documents, here-strings
 /// and descriptor duplication. Use the same quote provenance as command argv.
 pub(crate) fn redirect_reads(segment: &str) -> Vec<(String, bool)> {
-    let decoded = join_continuations(&decode_dollar_quotes(segment));
+    let decoded = decode_dollar_quotes(&join_continuations(&decode_dollar_quotes(segment)));
     let chars: Vec<char> = decoded.chars().collect();
     let mut sources = Vec::new();
     let (mut single, mut double) = (false, false);
@@ -23400,6 +23407,216 @@ mod tests {
         assert_eq!(v[0].level, PolicyLevel::Warn);
     }
 
+    // -- the glob reading fix: a quoted `$'` or `$"` is plain text (R1) --
+
+    /// A repository with enforcement files and, at its root, non-dot
+    /// symbolic links into its enforcement folders, so a word globbed from
+    /// the root reaches one of them.
+    #[cfg(unix)]
+    fn glob_reading_project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git2::Repository::init(&root).unwrap();
+        for folder in [
+            ".codeflow",
+            ".claude",
+            ".git/hooks",
+            ".dev",
+            "project-management/tasks",
+        ] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for (file, text) in [
+            (".codeflow/policy.json", "{}\n"),
+            (".claude/settings.json", "{}\n"),
+            (".git/hooks/pre-commit", "#!/bin/sh\n"),
+            ("x", "x\n"),
+            ("x.md", "a\n"),
+            ("pre-commit", "a\n"),
+            ("policy.json", "{}\n"),
+        ] {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        for (link, target) in [("cfg", ".codeflow"), ("cl", ".claude"), ("g", ".git")] {
+            std::os::unix::fs::symlink(target, root.join(link)).unwrap();
+        }
+        (dir, root)
+    }
+
+    /// The blocking verdicts the guard gives `command` run in `root`.
+    fn glob_reading_blocks(command: &str, root: &Path) -> Vec<Violation> {
+        let policy = GitPolicy::default();
+        let context = GuardContext {
+            policy: &policy,
+            current_branch: "task/local",
+            integrate_token: false,
+            pr_base_lookup: None,
+            dir_target_lookup: None,
+            alias_lookup: None,
+            branch_lookup: None,
+            discard_lookup: Some(&|_| Ok(None)),
+            root_checkout: None,
+        };
+        evaluate_report_at(command, &context, root)
+            .violations
+            .into_iter()
+            .filter(|v| v.level == PolicyLevel::Block)
+            .collect()
+    }
+
+    /// A platform refusal copied byte for byte, after its `cd <root> && `
+    /// (refused under `git.hook_integrity` as "redirect would overwrite the
+    /// integrity path `repository enforcement files`").
+    const GLOB_READING_VERBATIM: &str = r#"ls project-management | head; for t in 241 040 094 061 041 262 118 218 221 121 013 028 033 034 019 042 407 588 018 096 070 119 120 599 408; do f=$(ls project-management/tasks/TSK-$t-* project-management/tasks/TSK-0$t-* 2>/dev/null | head -1); [ -z "$f" ] && f=$(grep -rl "^id: TSK-0*$t$" project-management 2>/dev/null | head -1); echo "TSK-$t $f :: $(grep -m3 -E 'p50|p80|estimate|status:' "$f" 2>/dev/null | tr '\n' ' ')"; done"#;
+
+    /// Case a: the `$'` that ends `'^\s*$'` is quoted, so the redirect
+    /// target is read and the regex fragments `^` and `s*` are never
+    /// globbed from the root (where `^` would reach the link `cfg`).
+    #[cfg(unix)]
+    #[test]
+    fn glob_reading_quoted_dollar_quote_in_regex_is_not_a_redirect_path() {
+        let (_dir, root) = glob_reading_project();
+        let command = "printf x | grep -v '^\\s*$' > .dev/out.txt";
+        let blocks = glob_reading_blocks(command, &root);
+        assert!(blocks.is_empty(), "{command}: {blocks:?}");
+    }
+
+    /// Case a': the reader keeps the target when the `$'` or `$"` it finds
+    /// is inside quotes.
+    #[test]
+    fn glob_reading_redirect_writes_keeps_target_when_dollar_quote_is_quoted() {
+        for segment in [
+            "grep -v '^\\s*$' > out.txt",
+            "grep -v \"^x$\" > out.txt",
+            "grep -v \"it's $\" > out.txt",
+        ] {
+            let read = redirect_writes(segment);
+            assert_eq!(read.targets, vec!["out.txt".to_string()], "{segment}");
+            assert!(read.unread.is_empty(), "{segment}: {:?}", read.unread);
+        }
+    }
+
+    /// Case b: a new folder outside any repository, then a redirect into it
+    /// on a command with the same quoted regex.
+    #[cfg(unix)]
+    #[test]
+    fn glob_reading_redirect_into_new_folder_outside_repo_with_regex_is_allowed() {
+        let (_dir, root) = glob_reading_project();
+        let outside = tempfile::tempdir().unwrap();
+        let new = outside.path().canonicalize().unwrap().join("new");
+        let new = crate::portable_path::slashed(&new);
+        let command = format!("mkdir -p {new} && printf x | grep -v '^\\s*$' > {new}/out.txt");
+        let blocks = glob_reading_blocks(&command, &root);
+        assert!(blocks.is_empty(), "{command}: {blocks:?}");
+    }
+
+    /// The verbatim line, R1 part: no command of it sends its words to the
+    /// by-name list, because its only `$"` (in `"^id: TSK-0*$t$"`) is
+    /// inside double quotes.
+    #[test]
+    fn glob_reading_verbatim_task_loop_line_redirects_are_read() {
+        for segment in expand_commands(GLOB_READING_VERBATIM) {
+            let read = redirect_writes(&segment);
+            assert!(read.unread.is_empty(), "{segment}: {:?}", read.unread);
+        }
+    }
+
+    /// Each writer onto each enforcement target, in every spelling, stays
+    /// refused under `git.hook_integrity`, with extra rows for what the R1
+    /// and R2 changes read.
+    #[cfg(unix)]
+    #[test]
+    fn glob_reading_hook_integrity_controls_stay_refused() {
+        let (_dir, root) = glob_reading_project();
+        let name = root.file_name().unwrap().to_str().unwrap().to_string();
+        let writers: [fn(&str) -> String; 4] = [
+            |t| format!("cp x {t}"),
+            |t| format!("chmod 0640 {t}"),
+            |t| format!("sed -i 's/a/b/' {t}"),
+            |t| format!("printf x > {t}"),
+        ];
+        // (folder, file, the folder through a planted link, ANSI-C text)
+        let targets = [
+            (
+                ".codeflow",
+                "policy.json",
+                "cfg",
+                ".codeflow/\\x70olicy.json",
+            ),
+            (
+                ".git/hooks",
+                "pre-commit",
+                "g/hooks",
+                ".git/hooks/pre-\\x63ommit",
+            ),
+            (
+                ".claude",
+                "settings.json",
+                "cl",
+                ".claude/\\x73ettings.json",
+            ),
+        ];
+        let mut commands = Vec::new();
+        for (dir, file, link, ansi) in targets {
+            // (text before the writer, the target as written)
+            let spellings = [
+                (String::new(), format!("\"{dir}\"/{file}")),
+                (String::new(), format!("../{name}/{dir}/{file}")),
+                (String::new(), format!("./{dir}/{file}")),
+                (String::new(), format!("{dir}/{}*", &file[..3])),
+                (format!("p={dir}; "), format!("\"$p/{file}\"")),
+                (String::new(), format!("{link}/{file}")),
+                (String::new(), format!("$'{ansi}'")),
+            ];
+            for writer in writers {
+                for (before, target) in &spellings {
+                    commands.push(format!("{before}{}", writer(target)));
+                }
+            }
+        }
+        for extra in [
+            // BSD backups onto enforcement (R2).
+            "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            "sed -i '*-commit' 's/a/b/' .git/hooks/pre",
+            "sed -i '*.json' 's/a/b/' .claude/settings",
+            // Backups from a file outside onto an enforcement file (R2).
+            "sed -i '.codeflow/*' 's/a/b/' policy.json",
+            "sed -i'.codeflow/*' 's/a/b/' policy.json",
+            "sed -I '.codeflow/*' 's/a/b/' policy.json",
+            "sed -i '.codeflow/*' -e 's/a/b/' policy.json",
+            "sed -i'.codeflow/*' -e 's/a/b/' policy.json",
+            "sed -i '.git/hooks/*' 's/a/b/' pre-commit",
+            // The shell expands an unquoted file operand before sed builds
+            // the backup name from it: `pol*` becomes the root's
+            // `policy.json`, and the backup `.codeflow/policy.json`.
+            "sed -i'.codeflow/*' 's/a/b/' pol*",
+            "sed -i '.codeflow/*' 's/a/b/' pol*",
+            // Substitution bodies are judged as their own commands (R1).
+            "echo \"$(printf x > $'\\x2ecodeflow/policy.json')\"",
+            "echo `printf x > $'\\x2ecodeflow/policy.json'`",
+            // ANSI-C and locale strings made by joining a line continuation
+            // decode to their target path, escapes included (R1).
+            "printf x > $\\\n'.codeflow/policy.json'",
+            "printf x > $\\\n'\\x2ecodeflow/\\x70olicy.json'",
+            "printf x > $\\\n\".codeflow/policy.json\"",
+            // A quote inside a comment does not hide a later line (R1).
+            "echo x # it's\nprintf y > $'\\x2ecodeflow/policy.json'",
+            "printf y > $'\\x2ecodeflow/policy.json' # it's",
+        ] {
+            commands.push(extra.to_string());
+        }
+        let passed: Vec<String> = commands
+            .iter()
+            .filter(|c| {
+                !glob_reading_blocks(c, &root)
+                    .iter()
+                    .any(|v| v.rule == "git.hook_integrity")
+            })
+            .cloned()
+            .collect();
+        assert!(passed.is_empty(), "should refuse:\n{}", passed.join("\n"));
+    }
+
     // -- wrapper evasions (TOKEN DETECTION HARDENING 4a) --
 
     #[test]
@@ -27294,6 +27511,65 @@ mod sed_grammar_tests {
             &[
                 "sed -i.json 's/a/b/' .codeflow/policy",
                 "sed -i '*.json' 's/a/b/' .codeflow/policy",
+            ],
+            &root,
+        );
+    }
+
+    /// The glob reading fix, case c (the note's stand-in: no verbatim line
+    /// exists), kept as a regression check: an in-place edit with a group,
+    /// on a copy under `.dev` in a project of more than 4096 entries, stays
+    /// allowed. It was already allowed before the fix (the invented backup
+    /// began with a folder `s` that does not exist), so it does not show
+    /// the refusal the case reported.
+    #[test]
+    fn glob_reading_grouped_in_place_edit_under_dev_stays_allowed() {
+        let (_dir, root) = project();
+        std::fs::create_dir_all(root.join(".dev")).unwrap();
+        std::fs::write(root.join("a"), "REMOTE_URL=y\n").unwrap();
+        let bulk = root.join("bulk");
+        std::fs::create_dir_all(&bulk).unwrap();
+        for n in 0..4200 {
+            std::fs::write(bulk.join(format!("f{n}")), "").unwrap();
+        }
+        assert_allowed(
+            &["cp a .dev/k.sh && sed -i 's/^\\(REMOTE_URL\\)=.*/\\1=x/' .dev/k.sh"],
+            &root,
+        );
+    }
+
+    /// The glob reading fix, case c': a BSD reading that takes the script as
+    /// the suffix adds no backup, and a GNU attached suffix still does.
+    #[test]
+    fn glob_reading_each_grammar_pairs_its_own_suffix_and_files() {
+        let (_dir, root) = project();
+        let names = |args: &[&str]| -> Vec<String> {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
+            match sed_script_writes(&args, &root) {
+                SedRead::Read(found) => found,
+                SedRead::Unreadable { file, why } => panic!("{file}: {why}"),
+            }
+        };
+        let bsd = names(&["-i", "s#a(b)#c#", "f.md"]);
+        assert!(!bsd.iter().any(|n| n.contains("s#a(b)#c#")), "{bsd:?}");
+        let gnu = names(&["-i.bak", "s/a/b/", "f.md"]);
+        assert_eq!(gnu, vec!["f.md.bak".to_string()]);
+    }
+
+    /// The glob reading fix, case e: an in-place edit with a `#` delimiter
+    /// on a file outside every enforcement path. At the project root the
+    /// invented backup `tail.mds#^x#y#` walked every path below the root;
+    /// the same form under `.dev` stays allowed as a regression check.
+    #[test]
+    fn glob_reading_hash_delimited_in_place_edit_outside_enforcement_is_allowed() {
+        let (_dir, root) = project();
+        std::fs::create_dir_all(root.join(".dev/sweep-data")).unwrap();
+        std::fs::write(root.join(".dev/sweep-data/tail.md"), "x\n").unwrap();
+        std::fs::write(root.join("tail.md"), "x\n").unwrap();
+        assert_allowed(
+            &[
+                "sed -i 's#^x#y#' tail.md",
+                "sed -i 's#^x#y#' .dev/sweep-data/tail.md",
             ],
             &root,
         );
