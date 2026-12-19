@@ -34,6 +34,9 @@ mod program_word;
 #[path = "hooks_cli/skipped_commit.rs"]
 mod skipped_commit;
 
+#[path = "hooks_cli/nested_alias_reader.rs"]
+mod nested_alias_reader;
+
 #[path = "hooks_cli/script_git_config.rs"]
 mod script_git_config;
 

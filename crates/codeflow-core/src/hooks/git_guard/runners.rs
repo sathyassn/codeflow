@@ -2,12 +2,13 @@
 mod catalog;
 use super::{
     basename, command_argv_patterns, config_only_reads, configuration_variable,
-    expand_shell_commands, expands, git_subcommand, inherited_locations, integrity_shell_path,
-    launcher_effects, launcher_env, may_change_discard_state, parse_options, quote_words,
-    redirect_writes, run_dirs, same_path, shown_word, split_alias, strip_launchers,
-    strip_reserved_words, unread_program_hint, unread_words, unresolved_word, Arity, Literals,
-    OptionSpec, ParsedOptions, Reading, Seen, Violation, GIT_BUILTINS, GIT_LOCATION_VARS,
-    GIT_PUSH_OPTIONS, GIT_REBASE_OPTIONS, MAX_ALIAS_DEPTH, NESTING_LIMIT, RUN_DIR_LIMIT,
+    expand_shell_commands, expands, expands_marked, git_subcommand, has_substitution,
+    inherited_locations, integrity_shell_path, launcher_effects, launcher_env, literal_word,
+    may_change_discard_state, parse_options, quote_words, redirect_writes, requote_words, run_dirs,
+    same_path, shown_word, split_alias, strip_launchers, strip_reserved_words, unread_program_hint,
+    unread_words, unresolved_word, Arity, Literals, OptionSpec, ParsedOptions, Reading, Seen,
+    Violation, GIT_BUILTINS, GIT_LOCATION_VARS, GIT_PUSH_OPTIONS, GIT_REBASE_OPTIONS,
+    MAX_ALIAS_DEPTH, NESTING_LIMIT, RUN_DIR_LIMIT,
 };
 use std::path::{Path, PathBuf};
 
@@ -93,6 +94,75 @@ pub(super) fn arguments(program: &str, args: &[String]) -> Option<Vec<String>> {
                 .collect()
         })
     }
+}
+
+/// Align the caller's marked argument words (`arg_marks`) with the `args`
+/// returned by [`arguments`] (or `unread_alias`): `git-<verb>` prepends the
+/// literal `<verb>` subcommand ahead of the caller's words. Returns `None`
+/// (failing closed) if the lengths do not align.
+pub(super) fn align_marks(
+    program: &str,
+    args: &[String],
+    arg_marks: &[String],
+) -> Option<Vec<String>> {
+    if args.len() == arg_marks.len() {
+        Some(arg_marks.to_vec())
+    } else if args.len() == arg_marks.len() + 1 {
+        let verb = basename(program);
+        let verb = verb.strip_suffix(".exe").unwrap_or(verb);
+        let prefix = verb.strip_prefix("git-").unwrap_or(&args[0]);
+        Some(
+            std::iter::once(literal_word(prefix))
+                .chain(arg_marks.iter().cloned())
+                .collect(),
+        )
+    } else {
+        debug_assert!(
+            false,
+            "align_marks length mismatch: args={} arg_marks={}",
+            args.len(),
+            arg_marks.len()
+        );
+        None
+    }
+}
+
+/// Render `words` as shell text, preserving per-word quoting provenance from
+/// `marks` when present (so literal alias words stay literal and live caller
+/// expansions stay live).
+fn quote_slice(words: &[String], marks: Option<&[String]>) -> String {
+    match marks {
+        Some(marks) if marks.len() == words.len() => requote_words(marks),
+        _ => quote_words(words),
+    }
+}
+
+/// Whether any parsed operand expands at run time according to its provenance
+/// mark (or holds an already-extracted command substitution placeholder).
+fn operand_expands(rest: &[String], rest_marks: Option<&[String]>, operands: &[&str]) -> bool {
+    let Some(rest_marks) = rest_marks.filter(|m| m.len() == rest.len()) else {
+        return operands.iter().any(|word| unresolved_word(word));
+    };
+    let mut cursor = 0;
+    operands.iter().any(|word| {
+        if has_substitution(word) {
+            return true;
+        }
+        if word.is_empty() {
+            return false;
+        }
+        let found = rest[cursor..]
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate.as_str(), *word))
+            .map(|offset| cursor + offset);
+        match found {
+            Some(at) => {
+                cursor = at + 1;
+                expands_marked(&rest_marks[at])
+            }
+            None => unresolved_word(word),
+        }
+    })
 }
 
 fn checked<'a>(words: &'a [String], spec: &OptionSpec) -> Result<ParsedOptions<'a>, String> {
@@ -187,6 +257,7 @@ fn home_operand(word: &str) -> bool {
 
 fn patterns(
     args: &[String],
+    marks: &[String],
     words: &[String],
     patterns: &[bool],
     segment: &str,
@@ -194,7 +265,7 @@ fn patterns(
     if let Some(("grep", rest)) = git_subcommand(args) {
         return grep_syntax(rest, segment);
     }
-    let command_values = commands(args)?;
+    let command_values = commands(args, Some(marks))?;
     let expanded = words.iter().zip(patterns).find(|(word, pattern)| {
         **pattern
             && ((!revision_operand(word) && !home_operand(word)) || command_values.contains(word))
@@ -215,10 +286,13 @@ fn patterns(
 
 /// This table is also used by the branch reader. Its value arities identify
 /// bundles, attached values and unambiguous long-option prefixes consistently.
-pub(super) fn commands(args: &[String]) -> Result<Vec<String>, String> {
+pub(super) fn commands(args: &[String], marks: Option<&[String]>) -> Result<Vec<String>, String> {
     let Some((verb, rest)) = git_subcommand(args) else {
         return Ok(Vec::new());
     };
+    let rest_marks = marks
+        .filter(|m| m.len() == args.len())
+        .and_then(|m| m.get(args.len() - rest.len()..));
     if catalog::SOURCES
         .iter()
         .any(|source| matches!(source, catalog::Source::EncodedCommand(owner) if *owner == verb))
@@ -228,13 +302,15 @@ pub(super) fn commands(args: &[String]) -> Result<Vec<String>, String> {
     match verb {
         "for-each-repo" => {
             let (_, body) = for_each(rest)?;
-            Ok(vec![format!("git {}", quote_words(body))])
+            let body_marks = rest_marks.and_then(|m| m.get(rest.len() - body.len()..));
+            Ok(vec![format!("git {}", quote_slice(body, body_marks))])
         }
         "bisect" if rest.first().is_some_and(|word| word == "run") => {
             if rest.len() == 1 {
                 return Err("bisect run has no command".into());
             }
-            Ok(vec![quote_words(&rest[1..])])
+            let body_marks = rest_marks.and_then(|m| m.get(1..));
+            Ok(vec![quote_slice(&rest[1..], body_marks)])
         }
         "submodule" | "submodule--helper" => {
             let at = rest
@@ -256,10 +332,11 @@ pub(super) fn commands(args: &[String]) -> Result<Vec<String>, String> {
                 return Err("submodule foreach has no command".into());
             }
             let body = &words[end..];
+            let body_marks = rest_marks.and_then(|m| m.get(rest.len() - body.len()..));
             Ok(vec![if body.len() == 1 {
                 body[0].clone()
             } else {
-                quote_words(body)
+                quote_slice(body, body_marks)
             }])
         }
         _ => {
@@ -267,7 +344,7 @@ pub(super) fn commands(args: &[String]) -> Result<Vec<String>, String> {
                 return Ok(Vec::new());
             };
             let parsed = checked_mode(rest, spec, verb == "grep")?;
-            if verb != "grep" && parsed.operands.iter().any(|word| unresolved_word(word)) {
+            if verb != "grep" && operand_expands(rest, rest_marks, &parsed.operands) {
                 return Err("a Git runner operand expands at run time".into());
             }
             Ok(option_commands(verb, &parsed))
@@ -294,8 +371,8 @@ fn option_commands(verb: &str, parsed: &ParsedOptions<'_>) -> Vec<String> {
 
 /// Independent policy checks retain readable literal bodies even when an
 /// incomplete command option makes the integrity reader refuse the runner.
-pub(super) fn carried(args: &[String]) -> Vec<String> {
-    if let Ok(commands) = commands(args) {
+pub(super) fn carried(args: &[String], marks: Option<&[String]>) -> Vec<String> {
+    if let Ok(commands) = commands(args, marks) {
         return commands;
     }
     let Some((verb, rest)) = git_subcommand(args) else {
@@ -962,21 +1039,26 @@ fn globals(args: &[String]) -> Result<&[String], String> {
     Ok(words)
 }
 
+/// A Git argument vector paired with its parallel per-word shell provenance
+/// marks ([`super::ShellWord::marked`]).
+type MarkedArgs = (Vec<String>, Vec<String>);
+
 fn aliases(
     mut args: Vec<String>,
+    mut marks: Vec<String>,
     cwd: &Path,
     env: &crate::security::git_config::Environment,
-) -> Result<Vec<String>, String> {
+) -> Result<MarkedArgs, String> {
     for _ in 0..MAX_ALIAS_DEPTH {
         let Some((verb, rest)) = git_subcommand(&args) else {
-            return Ok(args);
+            return Ok((args, marks));
         };
         if known_program(verb) {
-            return Ok(args);
+            return Ok((args, marks));
         }
         let global = globals(&args)?;
         if external_program(verb, global, &starting_directory(&args, cwd)?, env)?.is_some() {
-            return Ok(args);
+            return Ok((args, marks));
         }
         let config = crate::security::git_config::read(cwd, global, &config_environment(env))?;
         let Some(value) = config.get(&format!("alias.{verb}"))? else {
@@ -992,11 +1074,23 @@ fn aliases(
         if words.first().is_none_or(|word| word.starts_with('-')) {
             return Err("an alias without a literal subcommand".into());
         }
-        args = global
+        // Git splits non-`!` alias values directly into argv without a shell,
+        // so every expanded word is literal data while caller arguments keep
+        // their own shell quoting provenance (TSK-1539).
+        let global_len = args.len() - rest.len() - 1;
+        let rest_start = global_len + 1;
+        let word_marks: Vec<String> = words.iter().map(|word| literal_word(word)).collect();
+        args = args[..global_len]
             .iter()
             .cloned()
             .chain(words)
-            .chain(rest.iter().cloned())
+            .chain(args[rest_start..].iter().cloned())
+            .collect();
+        marks = marks[..global_len]
+            .iter()
+            .cloned()
+            .chain(word_marks)
+            .chain(marks[rest_start..].iter().cloned())
             .collect();
     }
     Err("an alias chain deeper than the guard follows".into())
@@ -1004,6 +1098,7 @@ fn aliases(
 
 fn external_body(
     args: &[String],
+    marks: &[String],
     cwd: &Path,
     env: &crate::security::git_config::Environment,
 ) -> Result<Option<Body>, String> {
@@ -1021,11 +1116,24 @@ fn external_body(
     let path = name
         .rule_text()
         .map_err(|_| "external Git program path is not UTF-8")?;
-    let words: Vec<_> = std::iter::once(path.to_string())
-        .chain(rest.iter().cloned())
+    let Some(rest_marks) = marks
+        .get(args.len() - rest.len()..)
+        .filter(|m| m.len() == rest.len())
+    else {
+        debug_assert!(
+            false,
+            "external_body mark mismatch: args={} marks={} rest={}",
+            args.len(),
+            marks.len(),
+            rest.len()
+        );
+        return Err("external Git program provenance did not align with parsed arguments".into());
+    };
+    let word_marks: Vec<String> = std::iter::once(literal_word(path))
+        .chain(rest_marks.iter().cloned())
         .collect();
     Ok(Some(Body {
-        command: quote_words(&words),
+        command: requote_words(&word_marks),
         directory: at,
         helper: super::HelperKind::NotHelper,
         verb: Some(verb.to_string()),
@@ -1936,10 +2044,11 @@ struct Runner<'a> {
 /// configuration. Do not infer a future callback's cwd or conditional config.
 fn future_status(
     args: &[String],
+    marks: &[String],
     at: &Path,
     env: &crate::security::git_config::Environment,
     landings: &[Landing],
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<MarkedArgs>, String> {
     if git_subcommand(args).is_none_or(|(verb, _)| verb != "status") {
         return Ok(None);
     }
@@ -1961,8 +2070,9 @@ fn future_status(
     let source_name = crate::git::GitName::from_os_str(source.as_os_str());
     let source_text = source_name.rule_text().map_err(|error| error.to_string())?;
     let mut relocated = vec!["-C".to_string(), source_text.to_owned()];
-    let mut words = args.iter();
-    while let Some(word) = words.next() {
+    let mut relocated_marks = vec![literal_word("-C"), literal_word(source_text)];
+    let mut words = args.iter().zip(marks.iter());
+    while let Some((word, mark)) = words.next() {
         if word == "-C" {
             words.next();
         } else if word.starts_with("--git-dir") || word.starts_with("--work-tree") {
@@ -1971,6 +2081,7 @@ fn future_status(
             );
         } else {
             relocated.push(word.clone());
+            relocated_marks.push(mark.clone());
         }
     }
     fresh_runner(&relocated, at, env, landings)?;
@@ -1981,7 +2092,7 @@ fn future_status(
                 .into(),
         );
     }
-    Ok(Some(relocated))
+    Ok(Some((relocated, relocated_marks)))
 }
 
 impl Runner<'_> {
@@ -1990,16 +2101,17 @@ impl Runner<'_> {
     fn resolve(
         &self,
         args: &[String],
+        marks: &[String],
         landings: &[Landing],
         pending: &mut Vec<Landing>,
-    ) -> Result<Vec<String>, String> {
-        if let Some(status) = future_status(args, self.at, self.env, landings)? {
+    ) -> Result<MarkedArgs, String> {
+        if let Some(status) = future_status(args, marks, self.at, self.env, landings)? {
             return Ok(status);
         }
         fresh_runner(args, self.at, self.env, landings)?;
         new_worktree_configuration(args, self.at, self.env)?;
         note_git_landings(self.segment, args, self.at, self.env, pending)?;
-        let expanded = aliases(args.to_vec(), self.at, self.env)?;
+        let (expanded, expanded_marks) = aliases(args.to_vec(), marks.to_vec(), self.at, self.env)?;
         // An alias can expand to a creation or an output path; judge the
         // expansion as the written command is judged. A nested body's
         // expansion is itself judged as a body.
@@ -2016,7 +2128,7 @@ impl Runner<'_> {
             }
             note_git_landings(self.segment, &expanded, self.at, self.env, pending)?;
         }
-        Ok(expanded)
+        Ok((expanded, expanded_marks))
     }
 }
 
@@ -2045,12 +2157,12 @@ fn note_writes(segment: &str, args: &[String], dirs: &[PathBuf], earlier: &mut V
 
 // Git does not expand `~` in its own location options; the shell already
 // did. Hand the configuration reader the directory the shell gives Git.
-fn home_globals(mut args: Vec<String>) -> Vec<String> {
+fn home_globals(mut args: Vec<String>, mut marks: Vec<String>) -> MarkedArgs {
     if !super::line_home::tilde_resolves() {
-        return args;
+        return (args, marks);
     }
     let Some((_, rest)) = git_subcommand(&args) else {
-        return args;
+        return (args, marks);
     };
     let end = args.len() - rest.len() - 1;
     for at in 1..end {
@@ -2059,10 +2171,11 @@ fn home_globals(mut args: Vec<String>) -> Vec<String> {
         {
             if let Some(path) = integrity_shell_path(&args[at], Path::new("/")).to_str() {
                 args[at] = path.to_string();
+                marks[at] = literal_word(path);
             }
         }
     }
-    args
+    (args, marks)
 }
 
 // A known directory with no enclosing repository is distinct from unreadable
@@ -2135,13 +2248,15 @@ fn alias_write(rest: &[String]) -> bool {
 /// guard cannot read is an error naming the variable.
 fn config_env(
     args: &[String],
+    marks: &[String],
     literals: &Literals,
     launched: &Launched,
-) -> Result<Vec<String>, String> {
+) -> Result<MarkedArgs, String> {
     let (_, rest) = git_subcommand(args).ok_or("no Git subcommand")?;
     let end = args.len() - rest.len() - 1;
     let assigned = &launched.assigned;
     let mut output = Vec::new();
+    let mut output_marks = Vec::new();
     let mut at = 0;
     while at < end {
         let word = &args[at];
@@ -2170,14 +2285,18 @@ fn config_env(
             } else {
                 std::env::var(name).map_err(|_| format!("unread --config-env variable {name}"))?
             };
-            output.extend(["-c".to_string(), format!("{key}={value}")]);
+            let setting = format!("{key}={value}");
+            output_marks.extend([literal_word("-c"), literal_word(&setting)]);
+            output.extend(["-c".to_string(), setting]);
         } else {
             output.push(word.clone());
+            output_marks.push(marks[at].clone());
         }
         at += 1;
     }
     output.extend(args[end..].iter().cloned());
-    Ok(output)
+    output_marks.extend(marks[end..].iter().cloned());
+    Ok((output, output_marks))
 }
 
 fn note_config_write(args: &[String], settings: &mut bool, aliases: &mut bool) {
@@ -2327,7 +2446,7 @@ fn alias_where_run(
     }
     let launched = launched(tokens)?;
     let full: Vec<String> = inputs.globals.iter().chain(args).cloned().collect();
-    let full = config_env(&full, literals, &launched)?;
+    let (full, _) = config_env(&full, &full, literals, &launched)?;
     let global = globals(&full)?;
     // Git stops at a setting whose key it does not take before it reads
     // any alias.
@@ -2608,23 +2727,23 @@ fn literal_segments(segments: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn normalized_command(args: &[String], env: &crate::security::git_config::Environment) -> String {
+fn normalized_command(marks: &[String], env: &crate::security::git_config::Environment) -> String {
     let mut words = Vec::new();
     if !env.is_empty() {
         let unset = |value: &String| value == crate::security::git_config::UNSET;
-        words.push("env".to_string());
+        words.push(literal_word("env"));
         for (name, _) in env.iter().filter(|(_, value)| unset(value)) {
-            words.extend(["-u".to_string(), name.clone()]);
+            words.extend([literal_word("-u"), literal_word(name)]);
         }
         words.extend(
             env.iter()
                 .filter(|(_, value)| !unset(value))
-                .map(|(name, value)| format!("{name}={value}")),
+                .map(|(name, value)| literal_word(&format!("{name}={value}"))),
         );
     }
-    words.push("git".to_string());
-    words.extend(args.iter().cloned());
-    quote_words(&words)
+    words.push(literal_word("git"));
+    words.extend(marks.iter().cloned());
+    requote_words(&words)
 }
 
 fn segment_directories(
@@ -2742,13 +2861,17 @@ fn collect_segments(
         *reading = unread_words(&expanded.readings, index);
         let filled = literals.fill(&segment);
         let (mut tokens, mut patterns) = command_argv_patterns(&filled);
+        let (_, mut token_marks) = super::command_argv_marked(&filled);
         let before = tokens.len();
         strip_reserved_words(&mut tokens);
-        patterns.drain(..before - tokens.len());
+        let dropped = before - tokens.len();
+        patterns.drain(..dropped);
+        token_marks.drain(..dropped);
         note_literals(&mut literals, &mut tokens)?;
         let Some((program, args)) = strip_launchers(&tokens) else {
             continue;
         };
+        let arg_marks = &token_marks[tokens.len() - args.len()..];
         let alias = unread_alias(
             &filled,
             (program, args),
@@ -2778,7 +2901,10 @@ fn collect_segments(
                 || !keeps_checkouts(program, args);
             continue;
         };
-        let args = home_globals(args);
+        let Some(marks) = align_marks(program, &args, arg_marks) else {
+            return Err("runner argument provenance did not align with parsed arguments".into());
+        };
+        let (args, marks) = home_globals(args, marks);
         if matches!(args.as_slice(), [flag] if flag == "--version" || flag == "-v") {
             continue;
         }
@@ -2790,13 +2916,19 @@ fn collect_segments(
         }
         let original = args;
         let args: Vec<String> = inputs.globals.iter().chain(&original).cloned().collect();
+        let marks: Vec<String> = inputs
+            .globals
+            .iter()
+            .map(|word| literal_word(word))
+            .chain(marks)
+            .collect();
         // An `env` option in front of the command, a directory change
         // included, keeps main's refusal ([`launcher_env`]); the command's
         // environment is then read past every launcher, as the alias reading
         // above reads it (TSK-1456).
         launcher_env(&tokens)?;
         let launched = launched(&tokens)?;
-        let args = config_env(&args, &literals, &launched)?;
+        let (args, marks) = config_env(&args, &marks, &literals, &launched)?;
         let env = launched_environment(&launched, &literals, &inputs.environment)?;
         let mut pending = Vec::new();
         for start in &locations[index] {
@@ -2810,25 +2942,25 @@ fn collect_segments(
                 env: &env,
                 depth,
             };
-            let args = runner.resolve(&args, &landings, &mut pending)?;
+            let (args, marks) = runner.resolve(&args, &marks, &landings, &mut pending)?;
             if depth > 0 && args != original {
                 bodies.push(Body {
-                    command: normalized_command(&args, &env),
+                    command: normalized_command(&marks, &env),
                     directory: at.clone(),
                     helper: super::HelperKind::NotHelper,
                     verb: verb_of(&args),
                 });
             }
-            bodies.extend(external_body(&args, &at, &env)?);
+            bodies.extend(external_body(&args, &marks, &at, &env)?);
             note_config_write(&args, &mut changed_sources, &mut changed_aliases);
-            let mut commands = commands(&args)?;
+            let mut commands = commands(&args, Some(&marks))?;
             let configured = configured_commands(&args, &at, &env, &earlier)?;
             commands.extend(saved_commands(&args, &at, &env, &earlier)?);
             if option_spec(git_subcommand(&args).map_or("", |(verb, _)| verb)).is_some()
                 || !commands.is_empty()
                 || !configured.is_empty()
             {
-                self::patterns(&args, &tokens, &patterns, &filled)?;
+                self::patterns(&args, &marks, &tokens, &patterns, &filled)?;
             }
             if commands.is_empty() && configured.is_empty() {
                 continue;
@@ -2956,6 +3088,103 @@ mod tests {
         );
         assert_eq!(written("restore", "--source HEAD~1 a.txt"), vec!["a.txt"]);
         assert_eq!(written("restore", "--staged a.txt"), none);
+    }
+
+    #[test]
+    fn normalized_command_preserves_literal_and_live_word_provenance() {
+        let (_, caller_marks) = super::super::command_argv_marked("git p \"$LIVE\" '$LIT'");
+        let marks = vec![
+            literal_word("push"),
+            literal_word("origin"),
+            literal_word("HEAD:refs/heads/$N"),
+            caller_marks[2].clone(),
+            caller_marks[3].clone(),
+        ];
+        let env = crate::security::git_config::Environment::new();
+        let rendered = normalized_command(&marks, &env);
+        let (parsed, parsed_marks) = super::super::command_argv_marked(&rendered);
+        assert_eq!(
+            parsed,
+            vec![
+                "git",
+                "push",
+                "origin",
+                "HEAD:refs/heads/$N",
+                "$LIVE",
+                "$LIT"
+            ]
+        );
+        assert!(!expands_marked(&parsed_marks[3]));
+        assert!(expands_marked(&parsed_marks[4]));
+        assert!(!expands_marked(&parsed_marks[5]));
+    }
+
+    #[test]
+    fn runner_commands_preserve_literal_marks_and_refuse_live_operands() {
+        // Literal alias words inside for-each-repo / bisect run / multi-word
+        // submodule foreach round-trip as literal argv with no shell
+        // substitution extraction.
+        for args in [
+            vec![
+                "for-each-repo",
+                "--config=repos.list",
+                "--",
+                "commit",
+                "-m",
+                "`",
+                "--no-verify",
+                "-m",
+                "`",
+            ],
+            vec![
+                "bisect",
+                "run",
+                "git",
+                "commit",
+                "-m",
+                "$(",
+                "--no-verify",
+                "-m",
+                ")",
+            ],
+            vec![
+                "submodule",
+                "foreach",
+                "git",
+                "commit",
+                "-m",
+                "`",
+                "--no-verify",
+                "-m",
+                "`",
+            ],
+        ] {
+            let owned: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+            let marks: Vec<String> = owned.iter().map(|s| literal_word(s)).collect();
+            let bodies = commands(&owned, Some(&marks)).unwrap();
+            assert_eq!(bodies.len(), 1);
+            let segments = super::super::command_segments(&bodies[0]);
+            assert_eq!(
+                segments.len(),
+                1,
+                "unexpected substitution split: {bodies:?}"
+            );
+            let argv = super::super::command_argv(&segments[0]);
+            assert!(argv.iter().any(|w| w == "--no-verify"), "{argv:?}");
+        }
+
+        // Literal dollar operand passes runner option check; live dollar
+        // operand still refuses.
+        let lit_args = vec![
+            "push".to_string(),
+            "origin".to_string(),
+            "HEAD:refs/heads/$N".to_string(),
+        ];
+        let lit_marks: Vec<String> = lit_args.iter().map(|s| literal_word(s)).collect();
+        assert!(commands(&lit_args, Some(&lit_marks)).is_ok());
+
+        let (live_args, live_marks) = super::super::command_argv_marked("push origin \"$BRANCH\"");
+        assert!(commands(&live_args, Some(&live_marks)).is_err());
     }
 
     /// The environment a launcher leaves its program is read past each

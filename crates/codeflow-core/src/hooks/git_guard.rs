@@ -1336,21 +1336,25 @@ fn evaluate_report_with_runners(
         match runners::read(command, cwd) {
             Ok(bodies) => {
                 for body in bodies {
-                    let Some(directory) = body.directory.to_str() else {
-                        violations.push(Violation::always_blocking(
-                            "git.policy_authority",
-                            "cannot represent the Git runner directory without losing path bytes"
-                                .to_string(),
-                            "use a checkout path the command reader can represent exactly",
-                        ));
-                        continue;
+                    let judged = if body.directory == cwd {
+                        evaluate_report_with_runners(&body.command, ctx, cwd, false)
+                    } else {
+                        let Some(directory) = body.directory.to_str() else {
+                            violations.push(Violation::always_blocking(
+                                "git.policy_authority",
+                                "cannot represent the Git runner directory without losing path bytes"
+                                    .to_string(),
+                                "use a checkout path the command reader can represent exactly",
+                            ));
+                            continue;
+                        };
+                        let nested = format!(
+                            "cd {} && {}",
+                            requote(&literal_word(directory)),
+                            body.command
+                        );
+                        evaluate_report_with_runners(&nested, ctx, cwd, false)
                     };
-                    let nested = format!(
-                        "cd {} && {}",
-                        quote_words(&[directory.to_string()]),
-                        body.command
-                    );
-                    let judged = evaluate_report_with_runners(&nested, ctx, cwd, false);
                     violations.extend(judged.violations);
                     notes.extend(judged.notes);
                 }
@@ -7861,7 +7865,7 @@ fn expand_segments(
         let carried = if !git_bodies && carries_git {
             Vec::new()
         } else {
-            carried_commands(&toks)
+            carried_commands_marked(&toks, Some(&marks))
         };
         let mut bodies: Vec<String> = carried.iter().map(|body| literals.fill(body)).collect();
         bodies.extend(crate::security::composed::paths::literal_input_script(&seg));
@@ -8487,11 +8491,19 @@ pub(crate) fn reads_shell_stdin(words: &[String]) -> bool {
 /// Those starts cover every later unread launcher as well, so they are
 /// read without looking for further starts.
 fn carried_commands(toks: &[String]) -> Vec<String> {
-    let mut out = carried_from(toks);
+    carried_commands_marked(toks, None)
+}
+
+fn carried_commands_marked(toks: &[String], marks: Option<&[String]>) -> Vec<String> {
+    let mut out = carried_from(toks, marks);
     let mut words = toks.to_vec();
+    let before = words.len();
     strip_reserved_words(&mut words);
+    let dropped = before - words.len();
+    let trimmed_marks = marks.filter(|m| m.len() == before).map(|m| &m[dropped..]);
     for at in unread_starts(&words) {
-        for body in carried_from(&words[at..]) {
+        let slice_marks = trimmed_marks.and_then(|m| m.get(at..));
+        for body in carried_from(&words[at..], slice_marks) {
             let body = crate::security::option_commands::unknown_directory(&body);
             if !out.contains(&body) {
                 out.push(body);
@@ -8502,16 +8514,20 @@ fn carried_commands(toks: &[String]) -> Vec<String> {
 }
 
 /// [`carried_commands`] for the command [`strip_launchers`] finds.
-fn carried_from(toks: &[String]) -> Vec<String> {
+fn carried_from(toks: &[String], marks: Option<&[String]>) -> Vec<String> {
     let mut words = toks.to_vec();
+    let before = words.len();
     strip_reserved_words(&mut words);
+    let dropped = before - words.len();
     let toks = words.as_slice();
-    if let Some(command) = env_split_command(toks) {
+    let trimmed_marks = marks.filter(|m| m.len() == before).map(|m| &m[dropped..]);
+    if let Some(command) = env_split_command_marked(toks, trimmed_marks) {
         return vec![command];
     }
     let Some((prog, args)) = strip_launchers(toks) else {
         return Vec::new();
     };
+    let arg_marks = trimmed_marks.map(|m| &m[toks.len() - args.len()..]);
     let name = launcher_name(prog);
     if is_shell(name)
         || (name != "eval" && script_reader(toks).is_some() && shell_c_argument(args).is_some())
@@ -8525,14 +8541,15 @@ fn carried_from(toks: &[String]) -> Vec<String> {
         let Some(inner) = shell_inline_code(name, args) else {
             return Vec::new();
         };
-        vec![launched_script(toks, &inner)]
+        vec![launched_script_marked(toks, trimmed_marks, &inner)]
     } else if name == "eval" {
         // `eval '<cmd>'` runs its (joined) arguments as a command.
         vec![crate::security::composed::paths::eval_body(args)]
     } else if let Some(args) = runners::arguments(prog, args) {
         // Active integrity checks use the fallible reader; other security
         // readers still inspect every command the option table can read.
-        runners::carried(&args)
+        let carried_marks = arg_marks.and_then(|m| runners::align_marks(prog, &args, m));
+        runners::carried(&args, carried_marks.as_deref())
     } else if name == "sed" {
         sed_run_commands(args)
     } else {
@@ -8544,11 +8561,11 @@ fn carried_from(toks: &[String]) -> Vec<String> {
         let mut out = crate::security::option_commands::relocated_bodies(
             prog,
             args,
-            launcher_commands(name, args),
+            launcher_commands_marked(name, args, arg_marks),
         );
         for carried in crate::security::option_commands::option_values(prog, args) {
             if let crate::security::option_commands::Carried::Command(body) = carried {
-                let body = launched_script(toks, &body);
+                let body = launched_script_marked(toks, trimmed_marks, &body);
                 if !out.contains(&body) {
                     out.push(body);
                 }
@@ -8558,6 +8575,24 @@ fn carried_from(toks: &[String]) -> Vec<String> {
     }
 }
 
+/// Extract the marked substring of `marks` corresponding to a byte subslice
+/// `sub` borrowed from one of `words` (e.g. a directory extracted from
+/// `env -C DIR`, `-CDIR`, or `--chdir=DIR`).
+fn mark_subslice(words: &[String], marks: &[String], sub: &str) -> Option<String> {
+    let sub_start = sub.as_ptr() as usize;
+    let sub_end = sub_start + sub.len();
+    for (word, mark) in words.iter().zip(marks.iter()) {
+        let start = word.as_ptr() as usize;
+        let end = start + word.len();
+        if sub_start >= start && sub_end <= end {
+            let prefix_chars = word[..sub_start - start].chars().count();
+            let sub_chars = sub.chars().count();
+            return Some(mark.chars().skip(prefix_chars).take(sub_chars).collect());
+        }
+    }
+    None
+}
+
 /// Carry launcher directory changes with code from every input route. A
 /// launcher that runs the code as another user leaves the repository
 /// unresolved, as it does for a Git command it runs directly, so the code
@@ -8565,13 +8600,21 @@ fn carried_from(toks: &[String]) -> Vec<String> {
 /// Only words the launcher grammar read as launchers count: a launcher's
 /// name given as another launcher's option value is not one.
 pub(crate) fn launched_script(words: &[String], script: &str) -> String {
+    launched_script_marked(words, None, script)
+}
+
+fn launched_script_marked(words: &[String], marks: Option<&[String]>, script: &str) -> String {
+    let marks = marks.filter(|m| m.len() == words.len());
     let mut text = String::new();
     if Walk::read(words).as_another_user(words) {
         text.push_str(&crate::security::option_commands::unknown_directory(""));
     }
     for dir in launcher_effects(words).0 {
         text.push_str("cd ");
-        text.push_str(&quote_words(&[dir.to_string()]));
+        let quoted = marks
+            .and_then(|m| mark_subslice(words, m, dir))
+            .map_or_else(|| quote_words(&[dir.to_string()]), |m| requote(&m));
+        text.push_str(&quoted);
         text.push_str(" && ");
     }
     text.push_str(script);
@@ -8722,6 +8765,17 @@ fn quote_words(words: &[String]) -> String {
         .join(" ")
 }
 
+/// Words as shell text that reads back as the same words, preserving
+/// per-word quoting provenance from `marks` when present (so single-quoted
+/// or escaped literal `$` and backticks stay literal and live expansions
+/// stay live).
+fn quote_words_marked(words: &[String], marks: Option<&[String]>) -> String {
+    match marks {
+        Some(marks) if marks.len() == words.len() => requote_words(marks),
+        _ => quote_words(words),
+    }
+}
+
 /// The commands the launcher `name` runs from `args`, as shell text: the
 /// string `flock FILE -c`, `script -c` and `watch` hand to a shell, the
 /// commands `parallel` builds from its template and `:::` inputs, and the
@@ -8732,18 +8786,23 @@ fn quote_words(words: &[String]) -> String {
 /// integrity checks read those wrappers on their own ([`wrapped_violation`]).
 /// Empty for any other program.
 pub(crate) fn launcher_commands(name: &str, args: &[String]) -> Vec<String> {
+    launcher_commands_marked(name, args, None)
+}
+
+fn launcher_commands_marked(name: &str, args: &[String], marks: Option<&[String]>) -> Vec<String> {
     if !COMMAND_CARRIERS.contains(&name) {
         return Vec::new();
     }
+    let marks = marks.filter(|m| m.len() == args.len());
     let judged = |words: &[String]| {
         strip_launchers(words).is_some_and(|(program, _)| basename(program) == "git")
             || !carried_commands(words).is_empty()
     };
     match name {
-        "flock" => flock_command(args).into_iter().collect(),
-        "script" => script_command(args).into_iter().collect(),
+        "flock" => flock_command_marked(args, marks).into_iter().collect(),
+        "script" => script_command_marked(args, marks).into_iter().collect(),
         "watch" => watch_command(args).into_iter().collect(),
-        "parallel" => parallel_commands(args),
+        "parallel" => parallel_commands_marked(args, marks),
         "setsid" | "unbuffer" => {
             let at = args
                 .iter()
@@ -8751,13 +8810,16 @@ pub(crate) fn launcher_commands(name: &str, args: &[String]) -> Vec<String> {
                 .unwrap_or(args.len());
             let words = &args[at..];
             (!words.is_empty())
-                .then(|| quote_words(words))
+                .then(|| quote_words_marked(words, marks.map(|m| &m[at..])))
                 .into_iter()
                 .collect()
         }
         "xargs" => xargs_command(args)
             .filter(|words| judged(words))
-            .map(quote_words)
+            .map(|words| {
+                let offset = args.len() - words.len();
+                quote_words_marked(words, marks.map(|m| &m[offset..]))
+            })
             .into_iter()
             .collect(),
         "find" => args
@@ -8771,7 +8833,8 @@ pub(crate) fn launcher_commands(name: &str, args: &[String]) -> Vec<String> {
                     .position(|w| w == ";" || w == "+")
                     .unwrap_or(tail.len());
                 let words = &tail[..end];
-                judged(words).then(|| quote_words(words))
+                judged(words)
+                    .then(|| quote_words_marked(words, marks.map(|m| &m[at + 1..at + 1 + end])))
             })
             .collect(),
         _ => Vec::new(),
@@ -8809,7 +8872,7 @@ pub(crate) fn found_path_directory(name: &str, args: &[String]) -> Option<&'stat
 /// or `--command=CMD` string run by `sh -c` (TSK-242 review round 15), or
 /// the command words. Short options run together (`-nc CMD`) are read
 /// letter by letter. `None` with no command.
-fn flock_command(args: &[String]) -> Option<String> {
+fn flock_command_marked(args: &[String], marks: Option<&[String]>) -> Option<String> {
     // The string of a `-c` or `--command` option word, the next word when
     // the option word does not carry it.
     let command_option = |at: usize| -> Option<Option<String>> {
@@ -8863,7 +8926,7 @@ fn flock_command(args: &[String]) -> Option<String> {
         Err(command) => return command,
     };
     let rest = args.get(start..).unwrap_or_default();
-    (!rest.is_empty()).then(|| quote_words(rest))
+    (!rest.is_empty()).then(|| quote_words_marked(rest, marks.and_then(|m| m.get(start..))))
 }
 
 /// The command `script` runs: a `-c CMD` or `--command CMD` string
@@ -8871,7 +8934,7 @@ fn flock_command(args: &[String]) -> Option<String> {
 /// after the file (BSD and macOS: `script -q FILE CMD ...`). The scan stops
 /// at the command words, so a `-c` there is the command's own. `None` with
 /// no command.
-fn script_command(args: &[String]) -> Option<String> {
+fn script_command_marked(args: &[String], marks: Option<&[String]>) -> Option<String> {
     // Options that take a value: `-t TIME` (BSD) and util-linux's logs.
     const VALUED_LONG: &[&str] = &[
         "--log-in",
@@ -8924,7 +8987,7 @@ fn script_command(args: &[String]) -> Option<String> {
             at += 1;
             continue;
         }
-        return Some(quote_words(&args[at..]));
+        return Some(quote_words_marked(&args[at..], marks.map(|m| &m[at..])));
     }
     None
 }
@@ -9107,28 +9170,31 @@ pub(crate) fn parallel_template(args: &[String]) -> (usize, bool) {
 /// after the `--` as a command, which is read as well. These are only extra
 /// commands to judge: the guard keeps no grammar for `parallel`, so a line
 /// that runs it is unresolved ([`runner_mode`]).
-fn parallel_commands(args: &[String]) -> Vec<String> {
+fn parallel_commands_marked(args: &[String], marks: Option<&[String]>) -> Vec<String> {
     let line = parallel_line(args);
     let rest = &args[line.template..];
     let end = line.end - line.template;
     // With `-q` each word of the command reaches it as written; without,
     // parallel joins them into a shell line.
     let template = if line.quoted {
-        quote_words(&rest[..end])
+        quote_words_marked(
+            &rest[..end],
+            marks.and_then(|m| m.get(line.template..line.end)),
+        )
     } else {
         rest[..end].join(" ")
     };
     let mut inputs = Vec::new();
     let mut files = false;
-    for word in &rest[end..] {
+    for (offset, word) in rest[end..].iter().enumerate() {
         if parallel_separator(word) {
             files = word.starts_with("::::");
         } else if !files {
-            inputs.push(word.as_str());
+            inputs.push((line.template + end + offset, word.as_str()));
         }
     }
     if template.is_empty() {
-        return inputs.into_iter().map(str::to_string).collect();
+        return inputs.into_iter().map(|(_, w)| w.to_string()).collect();
     }
     let mut commands = vec![template.clone()];
     if line.template > 0 && args[line.template - 1] == "--" && end > 1 {
@@ -9138,9 +9204,12 @@ fn parallel_commands(args: &[String]) -> Vec<String> {
             }
         }
     }
-    for input in inputs {
+    for (idx, _) in inputs {
         // parallel quotes an input it puts into the template.
-        let input = quote_words(&[input.to_string()]);
+        let input = quote_words_marked(
+            std::slice::from_ref(&args[idx]),
+            marks.and_then(|m| m.get(idx..=idx)),
+        );
         commands.push(if template.contains("{}") {
             template.replace("{}", &input)
         } else {
@@ -9197,6 +9266,11 @@ fn env_split_option(word: &str) -> Option<SplitString<'_>> {
 /// launcher in front uses `-S`. The words in front keep their reading
 /// ([`quote_leading_words`]).
 pub(crate) fn env_split_command(tokens: &[String]) -> Option<String> {
+    env_split_command_marked(tokens, None)
+}
+
+fn env_split_command_marked(tokens: &[String], marks: Option<&[String]>) -> Option<String> {
+    let marks = marks.filter(|m| m.len() == tokens.len());
     let (at, operand, after) = env_split_at(tokens)?;
     // env reads `\_` in the string as a field separator, which the shell
     // kept inside one word.
@@ -9204,8 +9278,8 @@ pub(crate) fn env_split_command(tokens: &[String]) -> Option<String> {
     let rest = tokens.get(after..).unwrap_or_default();
     Some(format!(
         "{} {operand} {}",
-        quote_leading_words(&tokens[..at]),
-        quote_words(rest)
+        quote_leading_words(&tokens[..at], marks.map(|m| &m[..at])),
+        quote_words_marked(rest, marks.and_then(|m| m.get(after..)))
     ))
 }
 
@@ -9215,14 +9289,24 @@ pub(crate) fn env_split_command(tokens: &[String]) -> Option<String> {
 /// whose name or `=` is quoted as the program (TSK-1456), so quoting the
 /// whole word would make the rebuilt text run a program the line does not.
 /// How the line itself wrote that word is judged on the line.
-fn quote_leading_words(words: &[String]) -> String {
+fn quote_leading_words(words: &[String], marks: Option<&[String]>) -> String {
+    let marks = marks.filter(|m| m.len() == words.len());
     words
         .iter()
-        .map(|word| match word.split_once('=') {
-            Some((name, value)) if leading_word(word, Taker::Shell) == LeadingWord::Assignment => {
-                format!("{name}={}", quote_words(&[value.to_string()]))
+        .enumerate()
+        .map(|(i, word)| {
+            let word_marks = marks.map(|m| &m[i..=i]);
+            match word.split_once('=') {
+                Some((name, value))
+                    if leading_word(word, Taker::Shell) == LeadingWord::Assignment =>
+                {
+                    let val_quoted = marks
+                        .and_then(|m| mark_subslice(words, m, value))
+                        .map_or_else(|| quote_words(&[value.to_string()]), |m| requote(&m));
+                    format!("{name}={val_quoted}")
+                }
+                _ => quote_words_marked(std::slice::from_ref(word), word_marks),
             }
-            _ => quote_words(std::slice::from_ref(word)),
         })
         .collect::<Vec<_>>()
         .join(" ")
@@ -9902,7 +9986,8 @@ impl Line {
         for pair in self.segments.windows(2) {
             if pair[0].0 == pair[1].0 && reads_shell_stdin(&command_argv(&pair[1].1)) {
                 if let Some(script) = crate::security::composed::paths::literal_output(&pair[0].1) {
-                    let script = launched_script(&command_argv(&pair[1].1), &script);
+                    let (words, marks) = command_argv_marked(&pair[1].1);
+                    let script = launched_script_marked(&words, Some(&marks), &script);
                     split_into_segments(&script, out, depth + 1, true);
                 }
             }
@@ -10244,8 +10329,9 @@ fn consume_heredoc_bodies(
                 split_into_segments(&body, out, depth + 1, false);
             }
             for (_, reader) in readers {
+                let (words, marks) = command_argv_marked(reader);
                 split_into_segments(
-                    &launched_script(&command_argv(reader), &body),
+                    &launched_script_marked(&words, Some(&marks), &body),
                     out,
                     depth + 1,
                     false,
@@ -15431,8 +15517,14 @@ pub(crate) fn assumed_marks(words: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A word whose entire text is literal data (never expanded by a shell), as a
+/// marked word ([`ShellWord::marked`]).
+pub(super) fn literal_word(word: &str) -> String {
+    word.chars().map(literal_mark).collect()
+}
+
 /// Marked words ([`ShellWord::marked`]) as shell text ([`requote`]).
-fn requote_words(words: &[String]) -> String {
+pub(super) fn requote_words(words: &[String]) -> String {
     words
         .iter()
         .map(|word| requote(word))
@@ -16046,7 +16138,7 @@ fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
     };
     let reads_input = match name {
         "su" | "runuser" => !args.iter().any(|a| command(a)),
-        "script" => script_command(args).is_none(),
+        "script" => script_command_marked(args, None).is_none(),
         "parallel" => {
             let line = parallel_line(args);
             line.template == line.end && !line.files && !line.literal
@@ -20316,14 +20408,14 @@ mod tests {
         assert!(strip_launchers(&words).is_none());
         assert_eq!(
             expand_commands("env -S 'git status'")[1..],
-            ["\"env\" git status".to_string()]
+            ["env git status".to_string()]
         );
         // An assignment in front keeps its reading in the rebuilt text: a
         // quoted `NAME=` would be a program to the shell (TSK-1456). The
         // shell's reading of a quoted one is still judged on the line.
         assert_eq!(
             expand_commands("FOO=1 env -S 'git status'")[1..],
-            ["FOO=\"1\" \"env\" git status".to_string()]
+            ["FOO=1 env git status".to_string()]
         );
         let quoted = "\"FOO=1\" env -S 'git config --global user.name Test'";
         let v = evaluate(quoted, &ctx(&p, "feat/x"));
