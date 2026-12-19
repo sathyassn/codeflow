@@ -3,7 +3,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use codeflow_core::hooks::repo;
-use codeflow_core::workgraph::{declared_work_target_at_revision, default_work_target, history};
+use codeflow_core::workgraph::{
+    declared_work_target_at_revision, default_work_target, default_work_target_ref, history,
+    planning_branch_target_at_revision, PlanningBranchTarget,
+};
 
 use super::{
     base_refs, detect_range, detect_target, named_branch, resolve_base, rev_parse, CiArgs,
@@ -407,18 +410,174 @@ fn declared_target(root: &Path, branch: &str, head: &str) -> Result<Option<Strin
     let Ok(epic) = codeflow_core::workgraph::line_adoption::epic_id(&candidate) else {
         return Ok(None);
     };
-    let names = branches(root)?
+    let line_entries: Vec<(String, String)> = branches(root)?
         .into_iter()
         .filter(|(name, _)| {
             codeflow_core::workgraph::line_adoption::epic_id(name).is_ok_and(|id| id == epic)
         })
-        .map(|(name, _)| name)
-        .collect::<BTreeSet<_>>();
+        .collect();
+    let names: BTreeSet<String> = line_entries.iter().map(|(name, _)| name.clone()).collect();
+    if !names.is_empty() {
+        if let Some(resolved) =
+            resolve_planning_target_against_lines(root, branch, head, &line_entries, &names)?
+        {
+            return Ok(Some(resolved));
+        }
+    }
     match names.len() {
         0 => Ok(None),
         1 => Ok(names.into_iter().next()),
         _ => Err(format!("planning branch '{}' has several epic lines: {}; pass --into <target> and --base <ref>", codeflow_core::git::display_text(branch), names.into_iter().map(|name| codeflow_core::git::display_text(&name)).collect::<Vec<_>>().join(", "))),
     }
+}
+
+/// Resolve whether a `plan/EPC-NNN-*` branch with competing `integration/EPC-NNN-*`
+/// line(s) authoritatively targets the default branch (`main`/`master`), targets
+/// one of its epic lines, or is ambiguous and must fail closed.
+fn resolve_planning_target_against_lines(
+    root: &Path,
+    branch: &str,
+    head: &str,
+    line_entries: &[(String, String)],
+    names: &BTreeSet<String>,
+) -> Result<Option<String>, String> {
+    if !branch.starts_with("plan/") {
+        return Ok(None);
+    }
+    let Some(default_name) = default_work_target(root)
+        .map_err(|e| e.to_string())?
+        .map(|target| normalize(&target))
+    else {
+        return Ok(None);
+    };
+    let Some(default_ref) = default_work_target_ref(root).map_err(|e| e.to_string())? else {
+        return Ok(None);
+    };
+    let Some(default_tip) = rev_parse(root, &default_ref)? else {
+        return Ok(None);
+    };
+    let shown_branch = codeflow_core::git::display_text(branch);
+    match planning_branch_target_at_revision(root, branch, head, &default_name, &default_tip)
+        .map_err(|e| e.to_string())?
+    {
+        PlanningBranchTarget::None | PlanningBranchTarget::NotRecordsOnly => Ok(None),
+        PlanningBranchTarget::Ambiguous(reason) => Err(format!(
+            "planning branch '{shown_branch}' {reason}; pass --into <target> and --base <ref>"
+        )),
+        PlanningBranchTarget::NonDefault(target) => {
+            if names.len() == 1 && names.contains(&target) {
+                Ok(Some(target))
+            } else {
+                let lines = names
+                    .iter()
+                    .map(|name| codeflow_core::git::display_text(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(format!(
+                    "planning branch '{shown_branch}' declares non-default target '{}' alongside epic line(s) {lines}; pass --into <target> and --base <ref>",
+                    codeflow_core::git::display_text(&target)
+                ))
+            }
+        }
+        PlanningBranchTarget::ExplicitDefault { default_base } => {
+            if any_line_not_ancestor_of_default_base(root, head, &default_base, line_entries)? {
+                return Err(format!(
+                    "planning branch '{shown_branch}' declares '{}' but includes commits from an epic line outside '{}'; pass --into <target> and --base <ref>",
+                    codeflow_core::git::display_text(&default_name),
+                    codeflow_core::git::display_text(&default_name)
+                ));
+            }
+            Ok(Some(default_name))
+        }
+        PlanningBranchTarget::RecordsOnlyNoExplicitTarget { default_base } => {
+            if default_base_ahead_of_all_lines(root, head, &default_base, line_entries)? {
+                Ok(Some(default_name))
+            } else {
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// Whether any competing epic line shares a merge-base with `head` that is not
+/// an ancestor of (or equal to) `default_base` — covering both lines ahead of
+/// `default_base` and diverged lines merged into `head`.
+fn any_line_not_ancestor_of_default_base(
+    root: &Path,
+    head: &str,
+    default_base: &str,
+    line_entries: &[(String, String)],
+) -> Result<bool, String> {
+    let repository = repo::open(root)?.ok_or("repository is absent")?;
+    let head_id = repository
+        .revparse_single(head)
+        .and_then(|o| o.peel_to_commit())
+        .map_err(|e| e.to_string())?
+        .id();
+    let default_base_id = repository
+        .revparse_single(default_base)
+        .and_then(|o| o.peel_to_commit())
+        .map_err(|e| e.to_string())?
+        .id();
+    for (_, line_sha) in line_entries {
+        let line_id = repository
+            .revparse_single(line_sha)
+            .and_then(|o| o.peel_to_commit())
+            .map_err(|e| e.to_string())?
+            .id();
+        let Some(line_base) =
+            history::merge_base_opt(&repository, head_id, line_id).map_err(|e| e.to_string())?
+        else {
+            continue;
+        };
+        if line_base != default_base_id
+            && !history::descendant_of(&repository, default_base_id, line_base)
+                .map_err(|e| e.to_string())?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `default_base` strictly descends from `merge-base(head, line_sha)`
+/// for every competing epic line tip.
+fn default_base_ahead_of_all_lines(
+    root: &Path,
+    head: &str,
+    default_base: &str,
+    line_entries: &[(String, String)],
+) -> Result<bool, String> {
+    let repository = repo::open(root)?.ok_or("repository is absent")?;
+    let head_id = repository
+        .revparse_single(head)
+        .and_then(|o| o.peel_to_commit())
+        .map_err(|e| e.to_string())?
+        .id();
+    let default_base_id = repository
+        .revparse_single(default_base)
+        .and_then(|o| o.peel_to_commit())
+        .map_err(|e| e.to_string())?
+        .id();
+    for (_, line_sha) in line_entries {
+        let line_id = repository
+            .revparse_single(line_sha)
+            .and_then(|o| o.peel_to_commit())
+            .map_err(|e| e.to_string())?
+            .id();
+        let Some(line_base) =
+            history::merge_base_opt(&repository, head_id, line_id).map_err(|e| e.to_string())?
+        else {
+            return Ok(false);
+        };
+        if line_base == default_base_id
+            || !history::descendant_of(&repository, default_base_id, line_base)
+                .map_err(|e| e.to_string())?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(!line_entries.is_empty())
 }
 
 /// A commit can identify a destination only through protected or integration branches.

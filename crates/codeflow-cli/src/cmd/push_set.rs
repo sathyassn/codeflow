@@ -402,16 +402,25 @@ fn ci_target(
         &policy.protected_branches,
     )? {
         Some(Declared::Eligible(target)) if declared_bounds(root, destination, &target) => {
-            if let Some((default_name, _)) =
-                default_supersedes_target(root, &pushed.local_sha, &target, destination)?
+            if let Some(superseded) =
+                default_supersedes_target(root, branch, &pushed.local_sha, &target, destination)?
             {
                 dropped = true;
-                report.status.push(format!(
-                    "declared target '{}' is behind destination default '{}' for '{}'; the check uses the destination's default target",
-                    display_text(&target),
-                    display_text(&default_name),
-                    display_text(branch)
-                ));
+                let message = match superseded.reason {
+                    SupersededReason::StaleLine => format!(
+                        "declared target '{}' is behind destination default '{}' for '{}'; the check uses the destination's default target",
+                        display_text(&target),
+                        display_text(&superseded.target),
+                        display_text(branch)
+                    ),
+                    SupersededReason::PlanningDefault => format!(
+                        "planning branch '{}' targets destination default '{}' instead of diverged '{}'; the check uses the destination's default target",
+                        display_text(branch),
+                        display_text(&superseded.target),
+                        display_text(&target)
+                    ),
+                };
+                report.status.push(message);
                 None
             } else {
                 Some(target)
@@ -1523,28 +1532,46 @@ fn declared_bounds(root: &Path, destination: &Destination<'_>, target: &str) -> 
         .is_some_and(|(_, tip)| tips.branches.get(target) == Some(&tip.to_string())))
 }
 
+/// Why the destination's default branch superseded a declared epic line.
+enum SupersededReason {
+    /// The declared epic line's advertised tip is already an ancestor of the
+    /// destination default tip and `target_base` is strictly older.
+    StaleLine,
+    /// A records-only `plan/EPC-NNN-*` branch authoritatively targets the
+    /// destination default branch alongside a diverged epic line.
+    PlanningDefault,
+}
+
+/// Destination default branch that superseded a declared epic line.
+struct Superseded {
+    target: String,
+    base: String,
+    reason: SupersededReason,
+}
+
 /// Whether the destination's default branch supersedes the declared target
-/// `target` for `local_sha`: the declared target's advertised tip `target_tip`
-/// is an ancestor of `default_tip` (every commit on the declared integration
-/// line is already reachable from the destination default branch) and
-/// `target_base` (`merge-base(local_sha, target_tip)`) is a strict ancestor of
-/// `merge-base(local_sha, default_tip)`.
+/// `target` for `branch` at `local_sha`:
 ///
-/// This occurs when a task branch (or stacked chain) is based on the
-/// destination's default branch while the epic's advertised integration line
-/// is strictly behind or already merged into the default branch. Active
-/// diverged integration lines with commits not yet in the default branch are
-/// never superseded. Falling back to the destination's default branch excludes
-/// only commits already on that default branch and keeps every commit the push
-/// adds to it.
+/// 1. Stale epic line: `target_tip` is an ancestor of `default_tip` (every
+///    commit on the declared integration line is already reachable from the
+///    destination default branch) and `target_base` is a strict ancestor of
+///    `default_base = merge-base(local_sha, default_tip)`.
+/// 2. Genuine planning branch targeting the default branch: `branch` is a
+///    `plan/EPC-NNN-*` branch whose records-only range `default_base..local_sha`
+///    authoritatively targets `default_name` alongside a diverged
+///    `integration/EPC-NNN-*` line. Ambiguous planning targets fail closed.
+///
+/// Active diverged integration lines for task branches (or non-records /
+/// non-default planning branches) are never superseded.
 fn default_supersedes_base(
     root: &Path,
+    branch: &str,
     local_sha: &str,
     target: &str,
     target_tip: &str,
     target_base: &str,
     destination: &Destination<'_>,
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Option<Superseded>, String> {
     let Ok(Ok(asked)) = destination.answer(root) else {
         return Ok(None);
     };
@@ -1562,40 +1589,131 @@ fn default_supersedes_base(
     if !default_available && !is_commit(root, &default_tip)? {
         return Ok(None);
     }
-    if git(
-        root,
-        &["merge-base", "--is-ancestor", target_tip, &default_tip],
-    )?
-    .is_none()
-    {
-        return Ok(None);
-    }
     let Some(default_base) = git(root, &["merge-base", local_sha, &default_tip])? else {
         return Ok(None);
     };
     let default_base = default_base.strip_suffix('\n').unwrap_or(&default_base);
-    if target_base == default_base {
+    let target_is_ancestor = git(
+        root,
+        &["merge-base", "--is-ancestor", target_tip, &default_tip],
+    )?
+    .is_some();
+    if target_is_ancestor {
+        if target_base == default_base {
+            return Ok(None);
+        }
+        if git(
+            root,
+            &["merge-base", "--is-ancestor", target_base, default_base],
+        )?
+        .is_some()
+        {
+            return Ok(Some(Superseded {
+                target: default_name.clone(),
+                base: default_base.to_string(),
+                reason: SupersededReason::StaleLine,
+            }));
+        }
         return Ok(None);
     }
-    if git(
+    planning_supersedes_diverged_line(
         root,
-        &["merge-base", "--is-ancestor", target_base, default_base],
-    )?
-    .is_some()
-    {
-        return Ok(Some((default_name.clone(), default_base.to_string())));
+        branch,
+        local_sha,
+        target,
+        target_base,
+        default_name,
+        &default_tip,
+        default_base,
+    )
+}
+
+/// Whether a genuine records-only `plan/EPC-NNN-*` branch authoritatively
+/// targets the destination's default branch over a diverged `integration/EPC-NNN-*`
+/// line. Fails closed on ambiguous planning targets.
+#[allow(clippy::too_many_arguments)]
+fn planning_supersedes_diverged_line(
+    root: &Path,
+    branch: &str,
+    local_sha: &str,
+    target: &str,
+    target_base: &str,
+    default_name: &str,
+    default_tip: &str,
+    default_base: &str,
+) -> Result<Option<Superseded>, String> {
+    use codeflow_core::workgraph::{
+        line_adoption::epic_id, planning_branch_target_at_revision, PlanningBranchTarget,
+    };
+    let Some(suffix) = branch.strip_prefix("plan/") else {
+        return Ok(None);
+    };
+    let candidate = format!("integration/{suffix}");
+    let Ok(plan_epic) = epic_id(&candidate) else {
+        return Ok(None);
+    };
+    if epic_id(target).ok() != Some(plan_epic) {
+        return Ok(None);
     }
-    Ok(None)
+    let shown_branch = display_text(branch);
+    match planning_branch_target_at_revision(root, branch, local_sha, default_name, default_tip)
+        .map_err(|error| error.to_string())?
+    {
+        PlanningBranchTarget::Ambiguous(reason) => Err(format!(
+            "planning branch '{shown_branch}' {reason}; pass --into <target> and --base <ref>"
+        )),
+        PlanningBranchTarget::ExplicitDefault { .. } => {
+            if target_base != default_base
+                && git(
+                    root,
+                    &["merge-base", "--is-ancestor", target_base, default_base],
+                )?
+                .is_none()
+            {
+                return Err(format!(
+                    "planning branch '{shown_branch}' declares '{}' but includes commits from '{}' outside '{}'; pass --into <target> and --base <ref>",
+                    display_text(default_name),
+                    display_text(target),
+                    display_text(default_name),
+                ));
+            }
+            Ok(Some(Superseded {
+                target: default_name.to_string(),
+                base: default_base.to_string(),
+                reason: SupersededReason::PlanningDefault,
+            }))
+        }
+        PlanningBranchTarget::RecordsOnlyNoExplicitTarget { .. } => {
+            if target_base != default_base
+                && git(
+                    root,
+                    &["merge-base", "--is-ancestor", target_base, default_base],
+                )?
+                .is_some()
+            {
+                return Ok(Some(Superseded {
+                    target: default_name.to_string(),
+                    base: default_base.to_string(),
+                    reason: SupersededReason::PlanningDefault,
+                }));
+            }
+            Ok(None)
+        }
+        PlanningBranchTarget::None
+        | PlanningBranchTarget::NotRecordsOnly
+        | PlanningBranchTarget::NonDefault(_) => Ok(None),
+    }
 }
 
 /// [`default_supersedes_base`] when the caller has not yet computed
 /// `merge-base(local_sha, target_tip)`.
 fn default_supersedes_target(
     root: &Path,
+    branch: &str,
     local_sha: &str,
     target: &str,
     destination: &Destination<'_>,
-) -> Result<Option<(String, String)>, String> {
+) -> Result<Option<Superseded>, String> {
     let Advertised::Tips(tips) = destination.advertised(root) else {
         return Ok(None);
     };
@@ -1611,6 +1729,7 @@ fn default_supersedes_target(
     let target_base = target_base.strip_suffix('\n').unwrap_or(&target_base);
     default_supersedes_base(
         root,
+        branch,
         local_sha,
         target,
         target_tip,
@@ -1674,16 +1793,25 @@ fn declared_target_base(
         return Ok(None);
     };
     let base = base.strip_suffix('\n').unwrap_or(&base);
-    if let Some((default_name, default_base)) =
-        default_supersedes_base(root, &r.local_sha, target, tip, base, destination)?
+    if let Some(superseded) =
+        default_supersedes_base(root, branch, &r.local_sha, target, tip, base, destination)?
     {
-        notices.push(format!(
-            "declared target '{}' is behind destination default '{}' for '{shown_branch}'; using '{}'",
-            display_text(target),
-            display_text(&default_name),
-            display_text(&default_name),
-        ));
-        Ok(Some((default_base, default_name)))
+        let notice = match superseded.reason {
+            SupersededReason::StaleLine => format!(
+                "declared target '{}' is behind destination default '{}' for '{shown_branch}'; using '{}'",
+                display_text(target),
+                display_text(&superseded.target),
+                display_text(&superseded.target),
+            ),
+            SupersededReason::PlanningDefault => format!(
+                "planning branch '{shown_branch}' targets destination default '{}' instead of diverged '{}'; using '{}'",
+                display_text(&superseded.target),
+                display_text(target),
+                display_text(&superseded.target),
+            ),
+        };
+        notices.push(notice);
+        Ok(Some((superseded.base, superseded.target)))
     } else {
         Ok(Some((base.to_string(), target.to_string())))
     }
@@ -1943,7 +2071,7 @@ fn own_line_tip(
         .map_err(str::to_string)?
         .as_ref()
         .map_err(Clone::clone)?;
-    if default_supersedes_target(root, &r.local_sha, &target, destination)?.is_some() {
+    if default_supersedes_target(root, branch, &r.local_sha, &target, destination)?.is_some() {
         return Ok(asked.default.as_ref().map(|(_, tip)| tip.to_string()));
     }
     Ok(asked
