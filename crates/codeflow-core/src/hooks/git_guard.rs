@@ -4581,7 +4581,8 @@ fn arg_integrity_path(args: &[String], cwd: &Path, payload_cwd: &Path) -> Option
 /// `$"..."`): on a command that holds either and a `>`, every word is kept
 /// in [`Redirects::unread`] and judged by name.
 pub(crate) fn redirect_writes(segment: &str) -> Redirects {
-    let joined = join_continuations(&decode_dollar_quotes(segment));
+    let stripped = strip_quoted_heredoc_bodies(segment);
+    let joined = join_continuations(&decode_dollar_quotes(&stripped));
     if has_unquoted_dollar_quote_and_redirect(&joined) {
         let unread = line_words(&joined.replace(['\'', '"', '$', '\\'], " "))
             .map(str::to_string)
@@ -4598,6 +4599,123 @@ pub(crate) fn redirect_writes(segment: &str) -> Redirects {
         patterns,
         unread: Vec::new(),
     }
+}
+
+/// Remove the literal bodies of terminated, quoted here-documents (`<<'EOF'`,
+/// `<<-'EOF'`, `<<"EOF"`, `<<\EOF`) before scanning for shell redirections.
+///
+/// In POSIX shells a quoted heredoc body is raw stdin data, never parsed for
+/// redirections or expansions. Unquoted heredoc bodies (which can hold
+/// `$(... > path)` command substitutions) and unterminated heredocs are kept
+/// intact so the redirect scanner fails closed on them.
+fn strip_quoted_heredoc_bodies(segment: &str) -> std::borrow::Cow<'_, str> {
+    if !segment.contains("<<") || !segment.contains('\n') {
+        return std::borrow::Cow::Borrowed(segment);
+    }
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len());
+    let mut heredocs: Vec<Heredoc> = Vec::new();
+    let (mut in_single, mut in_double, mut ansi_c) = (false, false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_single {
+            out.push(c);
+            if ansi_c && c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '\'' {
+                in_single = false;
+                ansi_c = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '\'' => {
+                in_single = true;
+                ansi_c = out.ends_with('$') && !out.ends_with("\\$");
+                out.push(c);
+                i += 1;
+            }
+            '"' => {
+                in_double = true;
+                out.push(c);
+                i += 1;
+            }
+            '\\' => {
+                out.push(c);
+                if i + 1 < chars.len() {
+                    out.push(chars[i + 1]);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            '#' if starts_word(&chars, i) => {
+                while i < chars.len() && chars[i] != '\n' {
+                    out.push(chars[i]);
+                    i += 1;
+                }
+            }
+            '<' if chars.get(i + 1) == Some(&'<') && chars.get(i + 2) == Some(&'<') => {
+                out.push_str("<<<");
+                i += 3;
+            }
+            '<' if chars.get(i + 1) == Some(&'<') => {
+                if let Some((doc, end)) = parse_heredoc_operator(&chars, i) {
+                    heredocs.push(doc);
+                    out.extend(&chars[i..end]);
+                    i = end;
+                } else {
+                    out.push_str("<<");
+                    i += 2;
+                }
+            }
+            '\n' => {
+                out.push('\n');
+                i = consume_quoted_heredocs(&chars, i + 1, &mut heredocs, &mut out);
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn consume_quoted_heredocs(
+    chars: &[char],
+    mut i: usize,
+    heredocs: &mut Vec<Heredoc>,
+    out: &mut String,
+) -> usize {
+    for doc in std::mem::take(heredocs) {
+        let Some((_, next)) = heredoc_body(chars, i, &doc) else {
+            break;
+        };
+        if !doc.literal {
+            out.extend(&chars[i..next]);
+        }
+        i = next;
+    }
+    i
 }
 
 /// Whether `text` holds both an unquoted ANSI-C/locale quote prefix (`$'` or
@@ -27746,6 +27864,64 @@ mod sed_grammar_tests {
                 r#"curl -sS --output .git/hooks/pre-commit https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
                 r#"OUT=.codeflow/policy.json; curl -sS -o "$OUT" https://example.com && python3 -c "import re; re.split(r'\n##', 'x')""#,
                 r#"python3 -c "import re; re.split(r'\n##', 'x')" > .codeflow/policy.json"#,
+            ],
+            &root,
+        );
+    }
+
+    #[test]
+    fn test_single_quoted_heredoc_html_gt_not_misread_as_redirect() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join(".codeflow")).expect("create .codeflow");
+        std::fs::write(root.join(".codeflow/policy.json"), "{}\n").expect("write policy");
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .expect("spawn git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q", "-b", "main"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-q", "-m", "init"]);
+
+        let allowed_cases = [
+            "python3 -I /dev/stdin <<'EOF'\n<li><time datetime=\"2026-01-01\">.codeflow</time></li>\nEOF",
+            "python3 -I /dev/stdin <<'EOF'\n<li><time datetime=\"2026-01-01\">*</time></li>\nEOF",
+            "python3 -I /dev/stdin <<-'EOF'\n\t<li><time>.codeflow/policy.json</time></li>\n\tEOF",
+            "python3 -I /dev/stdin <<\"EOF\"\n<li><time>.codeflow/policy.json</time></li>\nEOF",
+            "python3 -I /dev/stdin <<'EOF'\n# don't trip\nhtml = f\"<li><time datetime=2026>.codeflow</time></li>\"\nEOF",
+        ];
+        for cmd in allowed_cases {
+            let redirects = super::redirect_writes(cmd);
+            assert!(
+                redirects.targets.is_empty() && redirects.unread.is_empty(),
+                "quoted heredoc HTML `>` must not be read as redirect: {cmd:?} -> targets={:?} unread={:?}",
+                redirects.targets,
+                redirects.unread
+            );
+            let findings = judged(cmd, &root);
+            assert!(
+                findings.is_empty(),
+                "single-quoted python heredoc with HTML `>` must not trigger git_guard: {cmd:?} -> {findings:?}"
+            );
+        }
+
+        // Real enforcement-path redirects outside quoted heredoc bodies,
+        // unterminated heredocs, unquoted command substitutions, and shell
+        // heredocs must all stay blocked.
+        assert_refused(
+            &[
+                "python3 -I /dev/stdin <<'EOF' > .codeflow/policy.json\n<li><time>ok</time></li>\nEOF",
+                "> .codeflow/policy.json python3 -I /dev/stdin <<'EOF'\n<li><time>ok</time></li>\nEOF",
+                "python3 -I /dev/stdin <<'EOF'\n<li><time>ok</time></li>\nEOF\necho bad > .codeflow/policy.json",
+                "python3 -I /dev/stdin <<'EOF'\n<li><time>.codeflow</time></li>",
+                "python3 -I /dev/stdin <<EOF\n$(echo bad > .codeflow/policy.json)\nEOF",
+                "bash <<'EOF'\necho bad > .codeflow/policy.json\nEOF",
             ],
             &root,
         );
