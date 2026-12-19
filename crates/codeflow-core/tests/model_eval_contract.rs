@@ -3213,7 +3213,7 @@ fn outcome_first_pack_registers_its_cases_and_owned_requirement() {
         ".agents/skills/cf-method/references/workflow-lifecycle.md",
         ".agents/skills/cf-model-orchestrator/resources/quality/completion.md",
         ".agents/skills/cf-model-orchestrator/SKILL.md",
-        ".claude/agents/cf-reviewer.md",
+        ".agents/skills/cf-review/SKILL.md",
         ".agents/skills/cf-ship/references/pr-evidence.md",
     ] {
         assert!(owners.contains(owner), "CF-OUT-007 is not owned by {owner}");
