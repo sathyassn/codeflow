@@ -148,10 +148,7 @@ pub(crate) fn certifies(raw: &str) -> bool {
 }
 
 fn char_allowed(c: char) -> bool {
-    if c == '\n' || c == '\t' {
-        return true;
-    }
-    !c.is_control() && (c.is_ascii() || !c.is_whitespace())
+    matches!(c, '\n' | '\t' | ' '..='~')
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -738,10 +735,10 @@ fn valid_for_var(name: &str) -> bool {
     if FORBIDDEN_LOOP_VARS.contains(&name) || RESERVED_WORDS.contains(&name) {
         return false;
     }
-    let upper = name.to_ascii_uppercase();
-    !["GIT_", "CODEFLOW_", "CLAUDE_", "CODEX_"]
+    let lower = name.to_ascii_lowercase();
+    !["git_", "codeflow_", "claude_", "codex_"]
         .iter()
-        .any(|prefix| upper.starts_with(prefix))
+        .any(|prefix| lower.starts_with(prefix))
 }
 
 fn is_hex_sha(text: &str) -> bool {
