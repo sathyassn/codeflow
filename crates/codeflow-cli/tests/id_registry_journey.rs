@@ -1278,3 +1278,116 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
         "{check}"
     );
 }
+
+/// M-1: an invalid online `codeflow ids seed --keep` against a remote that
+/// already holds `codeflow/registry` must fail closed before fetching, leaving
+/// both the remote registry and local tracking ref / `FETCH_HEAD` untouched.
+#[test]
+fn ids_seed_keep_invalid_online_writes_no_local_git_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = dir.path().join("remote.git");
+    git(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    std::fs::write(root.join("readme"), "seed\n").unwrap();
+    commit(&root, "chore: root");
+    git(&root, &["push", "-q", "origin", "main"]);
+    let root_commit = git(&root, &["rev-parse", "HEAD"]);
+
+    // Seed a preexisting remote registry from a separate repo wired to `bare`
+    // so `root` has never fetched `codeflow/registry`.
+    let sibling = dir.path().join("sibling");
+    std::fs::create_dir(&sibling).unwrap();
+    git(&sibling, &["init", "-q", "-b", "main"]);
+    git(
+        &sibling,
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
+    git(&sibling, &["fetch", "-q", "origin", "main"]);
+    git(&sibling, &["reset", "--hard", "-q", "origin/main"]);
+    let sibling_dir = sibling.join("project-management/tasks");
+    std::fs::create_dir_all(&sibling_dir).unwrap();
+    std::fs::write(
+        sibling_dir.join("TSK-010.md"),
+        "---\nid: TSK-010\ntitle: Existing\nstatus: todo\n---\n\n# TSK-010\n",
+    )
+    .unwrap();
+    commit(&sibling, "docs: add TSK-010");
+    git(&sibling, &["push", "-q", "origin", "main"]);
+    ok(&codeflow(&sibling, &["ids", "seed"]), "sibling seed");
+    let remote_tip_before = git(&bare, &["rev-parse", "refs/heads/codeflow/registry"]);
+
+    // Create a local conflict for TSK-001 in `root`.
+    let write_record = |id: &str, title: &str| {
+        let dir = root.join("project-management/tasks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{id}.md")),
+            format!("---\nid: {id}\ntitle: {title}\nstatus: todo\n---\n\n# {id}\n"),
+        )
+        .unwrap();
+    };
+    git(
+        &root,
+        &["switch", "-q", "-c", "integration/workspace", &root_commit],
+    );
+    write_record("TSK-001", "Workspace task one");
+    commit(&root, "docs: add workspace TSK-001");
+    git(
+        &root,
+        &["switch", "-q", "-c", "feat/competing", &root_commit],
+    );
+    write_record("TSK-001", "Competing task one");
+    commit(&root, "docs: add competing TSK-001");
+    git(&root, &["switch", "-q", "main"]);
+
+    let fetch_head = root.join(".git/FETCH_HEAD");
+    if fetch_head.exists() {
+        std::fs::remove_file(&fetch_head).unwrap();
+    }
+    assert!(
+        !run_git(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/remotes/origin/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "tracking ref must start absent"
+    );
+
+    // Invalid SHA on online --keep must fail before fetching.
+    let bad = codeflow(&root, &["ids", "seed", "--keep", "TSK-001=deadbeef"]);
+    assert!(!bad.status.success(), "{}", text(&bad));
+    assert!(
+        !run_git(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/remotes/origin/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "invalid online --keep must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "invalid online --keep must not write local FETCH_HEAD"
+    );
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/heads/codeflow/registry"]),
+        remote_tip_before
+    );
+}

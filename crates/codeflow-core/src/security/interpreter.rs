@@ -772,8 +772,10 @@ fn inspect_operand(
     if certified_go_env && name == "go" && call.args.get(1).is_some_and(|sub| sub == "env") {
         return Ok(false);
     }
+    let certified_go_env_metadata =
+        certified_go_env && super::readonly_probes::is_metadata_only_probe_program(name);
     if !supplied
-        && !certified_go_env
+        && !certified_go_env_metadata
         && call.unresolved.iter().any(|word| {
             crate::hooks::git_guard::command_argv(word)
                 .iter()

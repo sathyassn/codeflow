@@ -209,8 +209,11 @@ pub fn seed(root: &Path, map: Option<&SeedMap>) -> Result<SeedReport, IdsError> 
 ///
 /// Returns [`IdsError::Clash`] naming every id whose copies provenance
 /// cannot decide, [`IdsError::Invalid`] if any `--keep` entry is unknown,
-/// non-conflicting, ambiguous, or contradicts `--map`, and [`IdsError::Shallow`]
-/// on a shallow clone, without writing anything; or a push failure.
+/// non-conflicting, ambiguous, already registered, or contradicts `--map`, and
+/// [`IdsError::Shallow`] on a shallow clone. Locally invalid `--keep` entries
+/// fail closed before fetching, writing neither the authoritative registry nor
+/// local Git state; refusals that depend on remote registry state still leave
+/// the authoritative registry untouched.
 pub fn seed_with(
     root: &Path,
     map: Option<&SeedMap>,
@@ -234,6 +237,15 @@ pub(super) fn seed_locked(
     }
     let online = git.has_remote(AUTHORITY)?;
     let tracking = tracking_ref(AUTHORITY);
+    let copies_map = copies_on_refs(git)?;
+    // Validate locally verifiable `--keep` invariants before fetching so
+    // invalid decisions fail closed without mutating local refs or FETCH_HEAD.
+    let local_ref = if online {
+        tracking.as_str()
+    } else {
+        REGISTRY_REF
+    };
+    prevalidate_keep(git, &copies_map, local_ref, map, keep)?;
     let mut reason = String::new();
     for _ in 0..PUSH_ATTEMPTS {
         if online {
@@ -251,7 +263,7 @@ pub(super) fn seed_locked(
         if ledger.is_damaged() {
             return Err(IdsError::Damaged(ledger.damage.clone()));
         }
-        let SeedPlan { entries, kept } = plan(git, &ledger, map, keep)?;
+        let SeedPlan { entries, kept } = plan_with_copies(git, &ledger, &copies_map, map, keep)?;
         let mut report = SeedReport {
             already: ledger.ids().count(),
             kept: kept.clone(),
@@ -319,9 +331,53 @@ struct SeedPlan {
     kept: Vec<(RegId, String)>,
 }
 
+/// Validate locally verifiable `--keep` invariants before any remote fetch:
+/// `--map`/`--keep` conflicts, unknown IDs, non-conflicting IDs, unknown SHAs,
+/// ambiguous SHA prefixes, and locally known registered IDs all fail closed
+/// without touching local Git state.
+fn prevalidate_keep(
+    git: &Git,
+    copies_map: &BTreeMap<RegId, Vec<Found>>,
+    local_registry_ref: &str,
+    map: Option<&SeedMap>,
+    keep: Option<&SeedKeep>,
+) -> Result<(), IdsError> {
+    let Some(keep) = keep.filter(|keep| !keep.is_empty()) else {
+        return Ok(());
+    };
+    for (id, prefix) in keep.decisions() {
+        if map.is_some_and(|map| map.copies.contains_key(id)) {
+            return Err(IdsError::Invalid(format!(
+                "{id}: cannot combine --map and --keep for the same id"
+            )));
+        }
+        let Some(copies) = copies_map.get(id) else {
+            return Err(IdsError::Invalid(format!(
+                "--keep {id}={prefix}: {id} was not found on any ref"
+            )));
+        };
+        let groups = record_groups(git, id, &live(copies))?;
+        let _ = resolve_keep_group(id, prefix, &groups.records)?;
+    }
+    if git.rev(local_registry_ref)?.is_some() {
+        let local_ledger = Ledger::read(git, local_registry_ref)?;
+        if !local_ledger.is_damaged() {
+            for (id, prefix) in keep.decisions() {
+                if local_ledger.holds(id) {
+                    return Err(IdsError::Invalid(format!(
+                        "--keep {id}={prefix}: {id} is already registered"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The entries a seed would add: every id on every ref or in retained
 /// history that the registry does not hold yet, along with any resolved
 /// `--keep` decisions.
+#[cfg(test)]
 fn plan(
     git: &Git,
     ledger: &Ledger,
@@ -329,6 +385,16 @@ fn plan(
     keep: Option<&SeedKeep>,
 ) -> Result<SeedPlan, IdsError> {
     let copies_map = copies_on_refs(git)?;
+    plan_with_copies(git, ledger, &copies_map, map, keep)
+}
+
+fn plan_with_copies(
+    git: &Git,
+    ledger: &Ledger,
+    copies_map: &BTreeMap<RegId, Vec<Found>>,
+    map: Option<&SeedMap>,
+    keep: Option<&SeedKeep>,
+) -> Result<SeedPlan, IdsError> {
     if let Some(keep) = keep {
         for (id, prefix) in keep.decisions() {
             if map.is_some_and(|map| map.copies.contains_key(id)) {
@@ -353,16 +419,16 @@ fn plan(
     let mut undecided = Vec::new();
     let mut kept = Vec::new();
     for (id, copies) in copies_map {
-        if ledger.holds(&id) {
+        if ledger.holds(id) {
             continue;
         }
         let keep_prefix = keep
-            .and_then(|keep| keep.decisions.get(&id))
+            .and_then(|keep| keep.decisions.get(id))
             .map(String::as_str);
-        match decide(git, &id, &live(copies), map, keep_prefix, &mapped_by)? {
+        match decide(git, id, &live(copies), map, keep_prefix, &mapped_by)? {
             Ok((entry, kept_sha)) => {
                 if let Some(sha) = kept_sha {
-                    kept.push((id, sha));
+                    kept.push((id.clone(), sha));
                 }
                 entries.push(entry);
             }
@@ -381,12 +447,41 @@ fn plan(
 /// The copies that decide an id: a copy no tip holds any more (its record
 /// was renamed or deleted on that line) is history, not a live copy, while
 /// some tip holds the id. With no tip holding it, every copy counts.
-fn live(copies: Vec<Found>) -> Vec<Found> {
+fn live(copies: &[Found]) -> Vec<&Found> {
     if copies.iter().any(|copy| copy.at_tip) {
-        copies.into_iter().filter(|copy| copy.at_tip).collect()
+        copies.iter().filter(|copy| copy.at_tip).collect()
     } else {
-        copies
+        copies.iter().collect()
     }
+}
+
+struct RecordGroups {
+    records: Vec<BTreeSet<String>>,
+    landed: BTreeMap<String, Option<String>>,
+}
+
+/// Group introducing commits of `copies` into provably-same-record sets.
+fn record_groups(git: &Git, id: &RegId, copies: &[&Found]) -> Result<RecordGroups, IdsError> {
+    let intros: BTreeSet<&String> = copies.iter().map(|copy| &copy.intro).collect();
+    let mut landed: BTreeMap<String, Option<String>> = BTreeMap::new();
+    for intro in &intros {
+        landed.insert((*intro).clone(), inventory::landed_for(git, id, intro)?);
+    }
+    let mut records: Vec<BTreeSet<String>> = Vec::new();
+    for intro in intros {
+        let key = landed[intro].clone();
+        let joins = |other: &String| {
+            other == intro
+                || key.is_some() && landed[other] == key
+                || key.as_deref() == Some(other.as_str())
+        };
+        if let Some(record) = records.iter_mut().find(|record| record.iter().any(joins)) {
+            record.insert(intro.clone());
+        } else {
+            records.push(BTreeSet::from([intro.clone()]));
+        }
+    }
+    Ok(RecordGroups { records, landed })
 }
 
 /// Every copy of every id on every code ref, with its introduction.
@@ -426,30 +521,15 @@ fn copies_on_refs(git: &Git) -> Result<BTreeMap<RegId, Vec<Found>>, IdsError> {
 fn decide(
     git: &Git,
     id: &RegId,
-    copies: &[Found],
+    copies: &[&Found],
     map: Option<&SeedMap>,
     keep_prefix: Option<&str>,
     mapped_by: &str,
 ) -> Result<Result<(Entry, Option<String>), String>, IdsError> {
-    let intros: BTreeSet<&String> = copies.iter().map(|copy| &copy.intro).collect();
-    let mut landed: BTreeMap<String, Option<String>> = BTreeMap::new();
-    for intro in &intros {
-        landed.insert((*intro).clone(), inventory::landed_for(git, id, intro)?);
-    }
-    let mut records: Vec<BTreeSet<String>> = Vec::new();
-    for intro in intros {
-        let key = landed[intro].clone();
-        let joins = |other: &String| {
-            other == intro
-                || key.is_some() && landed[other] == key
-                || key.as_deref() == Some(other.as_str())
-        };
-        if let Some(record) = records.iter_mut().find(|record| record.iter().any(joins)) {
-            record.insert(intro.clone());
-        } else {
-            records.push(BTreeSet::from([intro.clone()]));
-        }
-    }
+    let RecordGroups {
+        mut records,
+        landed,
+    } = record_groups(git, id, copies)?;
     let mut by = "none".to_string();
     let mut kept_sha: Option<String> = None;
     let mut via_map = false;
@@ -486,6 +566,7 @@ fn decide(
     let record = &records[0];
     let members: Vec<&Found> = copies
         .iter()
+        .copied()
         .filter(|copy| record.contains(&copy.intro))
         .collect();
     // The introduction to register: one that landed, else the first copy

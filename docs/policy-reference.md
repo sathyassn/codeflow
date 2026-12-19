@@ -731,12 +731,21 @@ and all other magic forms, still refuse), a Git
 name list piped from a program (`git ls-files | git update-index
 --stdin`), a NUL-separated list, and a `--git-dir` or `--work-tree` Git
 cannot be shown to use anyway (a bare repository, a dotfiles work tree).
-Certified read-only `$(go env <KEY>)` probes for Go cache and toolchain keys
-(`GOMODCACHE`, `GOCACHE`, `GOPATH`, `GOROOT`, `GOTOOLDIR`, `GOVERSION`,
+Certified metadata-only `$(go env <KEY>)` probes for Go cache and toolchain
+keys (`GOMODCACHE`, `GOCACHE`, `GOPATH`, `GOROOT`, `GOTOOLDIR`, `GOVERSION`,
 `GOOS`, `GOARCH`, `GOBIN`) with traversal-free, non-secret literal suffixes
-also pass `security.secret_reads` when the outer command only reads and the
-line sets no environment variables; mutations, `go env -w` or `-u`,
-environment overrides, `..` traversals, and secret paths keep refusing.
+also pass `security.secret_reads` when the outer command is limited to
+metadata-only checks that cannot read file contents (`ls`, `stat`, `test`,
+`[`, `du` without file-reading flags, read-only `find` without `-exec*`,
+`-ok*`, `-delete`, `-fprint*`, `-fls`, `-files0-from`, `-L`, or `-H`,
+`realpath`, `readlink`, `dirname`, `basename`, `echo`, safe `printf`,
+`which`, `pwd`, `true`, `false`, `:`) and the line sets no environment
+variables and uses no unquoted globs or tildes. Because `go env` resolves at
+run time outside the guard, content-reading programs (`cat`, `head`, `tail`,
+`grep`, `rg`, `wc`, `file`, `diff`, `cmp`, `shasum`, and similar) are not
+certified and still refuse as unresolved file operands; mutations,
+`go env -w` or `-u`, environment overrides, `..` traversals, and literal
+secret paths keep refusing.
 Name the paths (`git diff -- src/main.rs`), pass the names one per line,
 or run Git inside the repository. Measured on
 a corpus of 120 ordinary Git commands (TSK-1002), these rules refuse 2
@@ -2733,22 +2742,35 @@ so their run-time tokens do not trigger the strict text rule while every other
 guard (`git_guard`, `startup`, `saved_state`, `dangerous`, `privilege`,
 `outward`, `secret_reads`) continues to run unchanged:
 
-- **Read-only `$(go env <KEY>)` cache and toolchain probes:** a read-only
-  inspection command (`ls`, `stat`, `test`, `[`, `du`, read-only `find`,
-  `head`, `tail`, `cat`, `wc`, `file`, `realpath`, `readlink`, `dirname`,
-  `basename`, `grep`, `rg` without `--pre`, `echo`, safe `printf`) whose
-  substitution is strictly `go env <KEY>` for one of `GOMODCACHE`, `GOCACHE`,
-  `GOPATH`, `GOROOT`, `GOTOOLDIR`, `GOVERSION`, `GOOS`, `GOARCH`, or `GOBIN`,
-  optionally followed by a literal `/...` suffix with no `..` traversal, no
-  globs or expansions, and no secret or enforcement path component, and with no
-  redirections, assignments, shells, or interpreters on the line.
-- **Read-only and check commands followed by exit-status `echo`:** strictly
-  literal read-only or check commands (including `go test`, `go vet`, `go
-  list`, `go version`, `go env <KEY>`, `cargo test`/`check`/`clippy`/`fmt
-  --check`, read-only `git`, and read-only inspection utilities, rejecting
-  `-exec`, `-toolexec`, `-o`, profile/trace writers, `--config`, and git
-  mutators or pagers) followed by `echo` carrying only `$?` (such as
-  `go test ./...; echo exit=$?`).
+- **Metadata-only `$(go env <KEY>)` cache and toolchain probes:** a
+  metadata-only check that cannot read file contents (`ls`, `stat`, `test`,
+  `[`, `du` without `--files0-from`/`--exclude-from`/`-X`/`-L`/`-H`,
+  read-only `find` with allowlisted metadata predicates only, `realpath`,
+  `readlink`, `dirname`, `basename`, `echo`, safe `printf`, `which`, `pwd`,
+  `true`, `false`, `:`) whose substitution is strictly `go env <KEY>` for
+  one of `GOMODCACHE`, `GOCACHE`, `GOPATH`, `GOROOT`, `GOTOOLDIR`,
+  `GOVERSION`, `GOOS`, `GOARCH`, or `GOBIN`, optionally followed by a
+  literal `/...` suffix with no `..` traversal, no globs, tildes, or
+  expansions, and no secret or enforcement path component, and with no
+  content-reading programs, redirections, assignments, shells, or
+  interpreters on the line.
+- **Allowlisted check and read-only commands followed by a final `; echo`
+  status check:** one or more commands with strictly literal arguments (zero
+  shell variable, command, backtick, glob, tilde, brace, or equals
+  expansions) conforming to each command's allowlisted option and operand
+  grammar (`go version`, `go env <KEY>`, `go test`/`vet`/`list`,
+  `cargo --version`/`metadata`/`fmt --check`/`check`/`clippy`/`test`,
+  allowlisted read-only `git` subcommands, and allowlisted metadata or
+  read-only filter utilities) followed by a final `; echo` carrying only
+  `$?` (never mid-chain, piped, or standalone, such as
+  `go test ./...; echo exit=$?`). Build and test verification subcommands
+  (`go test`/`vet`/`list`, `cargo check`/`clippy`/`test`) may compile or
+  write to standard build/test caches, while flags that mutate source
+  (`--fix`), write custom outputs (`-o`, `-c`, `--emit`, profiles, traces),
+  change manifests/configs/directories (`--config`, `--config-path`,
+  `--manifest-path`, `--target-dir`, `--out-dir`, `-Z`, `-C`, `-mod=mod`),
+  or invoke external tools (`-exec`, `-toolexec`, `-vettool`, `--pre`,
+  `-f`/`--file`) remain outside the allowlist and refuse.
 - **Static quoted heredoc commit messages:** a single `git commit` command
   with safe literal flags and `-m "$(cat <<'EOF'\n...\nEOF\n)"` (quoted
   delimiter only; `--no-verify`, unquoted heredocs, redirections, and extra

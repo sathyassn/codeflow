@@ -293,3 +293,128 @@ fn part2_1c_readonly_go_env_cache_probes_and_exit_status_are_allowed() {
         );
     }
 }
+
+#[test]
+fn part2_h1_go_env_probe_rejects_content_readers_and_file_reading_flags() {
+    let (_temp, root) = fixture_repo();
+
+    // H-1: content-reading programs and file-reading flags cannot be certified
+    // for an unobserved runtime $(go env ...) target, even with an innocent suffix.
+    let blocked = [
+        r#"cat "$(go env GOMODCACHE)/README.md""#,
+        r#"head -n 5 "$(go env GOMODCACHE)/README.md""#,
+        r#"tail -n 5 "$(go env GOMODCACHE)/README.md""#,
+        r#"grep foo "$(go env GOMODCACHE)/README.md""#,
+        r#"rg foo "$(go env GOMODCACHE)""#,
+        r#"wc -l "$(go env GOMODCACHE)/README.md""#,
+        r#"file "$(go env GOMODCACHE)/README.md""#,
+        r#"shasum "$(go env GOMODCACHE)/README.md""#,
+        r#"diff "$(go env GOMODCACHE)/a" Cargo.toml"#,
+        r#"du --files0-from="$(go env GOMODCACHE)/list""#,
+        r#"du -X "$(go env GOMODCACHE)/exclude" ."#,
+        r#"find "$(go env GOMODCACHE)" -files0-from list"#,
+        r#"ls "$(go env GOMODCACHE)" && cat "$(go env GOMODCACHE)/README.md""#,
+        r#"ls "$(go env GOMODCACHE)" *"#,
+    ];
+    for cmd in blocked {
+        let (g, e) = check_both(cmd, &root);
+        let blocks = blocking_summary(&g, &e);
+        assert!(
+            !blocks.is_empty(),
+            "H-1 content-reading or glob go env probe MUST stay blocked: `{cmd}`"
+        );
+    }
+
+    // Metadata-only probes remain allowed.
+    let allowed = [
+        r#"ls "$(go env GOMODCACHE)""#,
+        r#"stat "$(go env GOMODCACHE)""#,
+        r#"test -d "$(go env GOMODCACHE)""#,
+        r#"[ -d "$(go env GOMODCACHE)" ]"#,
+        r#"du -sh "$(go env GOCACHE)""#,
+        r#"find "$(go env GOMODCACHE)" -maxdepth 2"#,
+        r#"realpath "$(go env GOMODCACHE)""#,
+    ];
+    for cmd in allowed {
+        let (g, e) = check_both(cmd, &root);
+        let blocks = blocking_summary(&g, &e);
+        assert!(
+            blocks.is_empty(),
+            "metadata-only go env probe should stay allowed: `{cmd}` -> {blocks:?}"
+        );
+    }
+}
+
+#[test]
+fn part2_h2_exit_status_certificate_enforces_final_echo_grammar_and_globs() {
+    let (_temp, root) = fixture_repo();
+
+    // Valid allowlisted check commands with a final `; echo` status remain allowed.
+    let allowed = [
+        "go test ./...; echo exit=$?",
+        "go test -v -count=1 -mod=readonly ./...; echo exit=$?",
+        "go vet ./...; echo exit=$?",
+        "go list -json ./...; echo exit=$?",
+        "git status --short; echo exit=$?",
+        "cargo fmt --all -- --check; echo exit=$?",
+        "cargo fmt --check; echo exit=$?",
+        "cargo check --workspace --all-targets; echo exit=$?",
+        "cargo clippy --workspace --all-targets -- -D warnings; echo exit=$?",
+        "cargo test -p codeflow-core --test guard_batch_part2; echo exit=$?",
+        "cargo metadata --no-deps --format-version 1; echo exit=$?",
+    ];
+    for cmd in allowed {
+        let (g, e) = check_both(cmd, &root);
+        let blocks = blocking_summary(&g, &e);
+        assert!(
+            blocks.is_empty(),
+            "allowlisted exit-status check should stay allowed: `{cmd}` -> {blocks:?}"
+        );
+    }
+
+    // H-2: non-final status echo, piped echo, unquoted globs/tildes, and
+    // uncertified Go/Cargo/Git flags must NOT pass the exit-status certificate.
+    let blocked = [
+        "echo exit=$?; git status --short",
+        "go test ./...; echo exit=$?; go vet ./...",
+        "echo exit=$?; echo exit=$?",
+        "go test ./... | echo exit=$?",
+        "go test ./... && echo exit=$?",
+        "ls *; echo exit=$?",
+        "go test ./pkg*; echo exit=$?",
+        "git status src/*.rs; echo exit=$?",
+        "cat [a-z]; echo exit=$?",
+        "ls ~/docs; echo exit=$?",
+        "go test ./...; echo exit=$? *",
+        "go test --exec 'sh -c evil' ./...; echo exit=$?",
+        "go test --o evil.bin ./...; echo exit=$?",
+        "go test -c ./...; echo exit=$?",
+        "go test -C /tmp ./...; echo exit=$?",
+        "go test -mod=mod ./...; echo exit=$?",
+        "go vet -vettool=/bin/sh ./...; echo exit=$?",
+        "go list -u ./...; echo exit=$?",
+        "go test ../other; echo exit=$?",
+        "cargo clippy --fix; echo exit=$?",
+        "cargo test --manifest-path /tmp/evil/Cargo.toml; echo exit=$?",
+        "cargo test --target-dir /tmp/evil; echo exit=$?",
+        "cargo test -Z unstable-options --out-dir /tmp/evil; echo exit=$?",
+        "cargo fmt -- --emit files --check; echo exit=$?",
+        "cargo fmt --config-path /tmp/evil --check; echo exit=$?",
+        "cargo fmt --manifest-path /tmp/evil --check; echo exit=$?",
+        "cargo fmt --all; echo exit=$?",
+        "cargo metadata --manifest-path /tmp/evil/Cargo.toml; echo exit=$?",
+        "git grep -f Cargo.toml foo; echo exit=$?",
+        "git diff --output=out.patch; echo exit=$?",
+        "rg -z foo src/; echo exit=$?",
+        "grep -f Cargo.toml src/lib.rs; echo exit=$?",
+        "tail -f Cargo.toml; echo exit=$?",
+    ];
+    for cmd in blocked {
+        let (g, e) = check_both(cmd, &root);
+        let blocks = blocking_summary(&g, &e);
+        assert!(
+            !blocks.is_empty(),
+            "H-2 uncertified exit-status command MUST stay blocked: `{cmd}`"
+        );
+    }
+}

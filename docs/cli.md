@@ -436,14 +436,18 @@ pin before writing files.
 `codeflow ids seed` accepts repeatable `--keep <ID>=<sha>` flags when two
 unrelated records share an id before `codeflow/registry` exists. Each flag
 takes a full 40-hex commit SHA or an unambiguous prefix of one of the
-conflicting introducing commits for `<ID>`. Seeding fails closed without
-writing if a flag names an unknown or non-conflicting id, an unknown or
-ambiguous SHA prefix, duplicate conflicting `--keep` entries for the same id,
-an already-registered id, or an id also named in `--map`. When accepted, the
-kept commit owns `<ID>`, the manager decision is recorded in `mapped_by`
-(`keep:<short-sha> <email> <date>`) and the seed commit message, and unrelated
-copies stay unmapped so `codeflow ids check` flags them for `codeflow ids
-retarget`.
+conflicting introducing commits for `<ID>`. Locally invalid flags (malformed
+syntax, duplicate conflicting `--keep` entries, `--map`-conflicting ids,
+unknown or non-conflicting ids, and unknown or ambiguous SHA prefixes) fail
+closed before fetching, writing neither the authoritative registry nor local
+Git state. Refusals that depend on remote registry state (such as an id
+already registered on the authority or an undecided clash discovered after
+reading the remote registry) leave the authoritative registry untouched
+while an online fetch may refresh the local registry tracking ref and
+`FETCH_HEAD`. When accepted, the kept commit owns `<ID>`, the manager
+decision is recorded in `mapped_by` (`keep:<short-sha> <email> <date>`) and
+the seed commit message, and unrelated copies stay unmapped so `codeflow ids
+check` flags them for `codeflow ids retarget`.
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and
