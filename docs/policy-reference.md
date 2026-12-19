@@ -724,10 +724,19 @@ the form refuses:
 
 These rules refuse some ordinary commands by design: a pathspec glob,
 quoted or not (`git diff -- '*.rs'`, because `id_rsa.rs` matches both
-that pattern and the `id_rsa*` secret rule), any pathspec magic, a Git
+that pattern and the `id_rsa*` secret rule), any pathspec magic (except a
+proven literal `git grep` search pattern starting with `:(`, such as
+`git grep -n ":(foo)" src/`; pathspec operands after the pattern or `--`,
+and all other magic forms, still refuse), a Git
 name list piped from a program (`git ls-files | git update-index
 --stdin`), a NUL-separated list, and a `--git-dir` or `--work-tree` Git
 cannot be shown to use anyway (a bare repository, a dotfiles work tree).
+Certified read-only `$(go env <KEY>)` probes for Go cache and toolchain keys
+(`GOMODCACHE`, `GOCACHE`, `GOPATH`, `GOROOT`, `GOTOOLDIR`, `GOVERSION`,
+`GOOS`, `GOARCH`, `GOBIN`) with traversal-free, non-secret literal suffixes
+also pass `security.secret_reads` when the outer command only reads and the
+line sets no environment variables; mutations, `go env -w` or `-u`,
+environment overrides, `..` traversals, and secret paths keep refusing.
 Name the paths (`git diff -- src/main.rs`), pass the names one per line,
 or run Git inside the repository. Measured on
 a corpus of 120 ordinary Git commands (TSK-1002), these rules refuse 2
@@ -2715,6 +2724,45 @@ global alias that expands an argument) is not seen; agents are blocked from
 writing such files where a filesystem sandbox exists and the guard refuses it on
 a best-effort basis elsewhere (issue 86). And a certified line can create a document
 that a later call runs as a script.
+
+## Certified read-only probes and prose boundaries
+
+Under `security.text_guard: strict`, a separate fail-closed grammar
+(`security/readonly_probes.rs`) certifies three narrow, side-effect-free shapes
+so their run-time tokens do not trigger the strict text rule while every other
+guard (`git_guard`, `startup`, `saved_state`, `dangerous`, `privilege`,
+`outward`, `secret_reads`) continues to run unchanged:
+
+- **Read-only `$(go env <KEY>)` cache and toolchain probes:** a read-only
+  inspection command (`ls`, `stat`, `test`, `[`, `du`, read-only `find`,
+  `head`, `tail`, `cat`, `wc`, `file`, `realpath`, `readlink`, `dirname`,
+  `basename`, `grep`, `rg` without `--pre`, `echo`, safe `printf`) whose
+  substitution is strictly `go env <KEY>` for one of `GOMODCACHE`, `GOCACHE`,
+  `GOPATH`, `GOROOT`, `GOTOOLDIR`, `GOVERSION`, `GOOS`, `GOARCH`, or `GOBIN`,
+  optionally followed by a literal `/...` suffix with no `..` traversal, no
+  globs or expansions, and no secret or enforcement path component, and with no
+  redirections, assignments, shells, or interpreters on the line.
+- **Read-only and check commands followed by exit-status `echo`:** strictly
+  literal read-only or check commands (including `go test`, `go vet`, `go
+  list`, `go version`, `go env <KEY>`, `cargo test`/`check`/`clippy`/`fmt
+  --check`, read-only `git`, and read-only inspection utilities, rejecting
+  `-exec`, `-toolexec`, `-o`, profile/trace writers, `--config`, and git
+  mutators or pagers) followed by `echo` carrying only `$?` (such as
+  `go test ./...; echo exit=$?`).
+- **Static quoted heredoc commit messages:** a single `git commit` command
+  with safe literal flags and `-m "$(cat <<'EOF'\n...\nEOF\n)"` (quoted
+  delimiter only; `--no-verify`, unquoted heredocs, redirections, and extra
+  commands remain refused).
+
+For `git.hook_integrity` and `git.policy_authority`, prose strings that merely
+mention `GIT_CONFIG*` variable names inside a multi-word data argument (with no
+`=`, no `$` expansion, no declarer or unset keyword, no standalone variable
+token, and no shell or interpreter on the line) and direct non-variable-setting
+read/print segments (`echo`, `cat`, `grep`, `rg`, `head`, `tail`, `ls`, `stat`,
+`test`, `[`, `true`, `false`, `gh` with no leading assignments) naming `HOME`
+or `GIT_CONFIG*` in data do not trigger false refusals. Real writes,
+redirections, assignments, exports, `git config` mutations, and shell or
+interpreter uses keep blocking.
 
 ## Coordination ledger
 

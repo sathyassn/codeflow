@@ -1711,6 +1711,39 @@ fn configuration_input(name: &str) -> bool {
         )
 }
 
+/// Programs that cannot mutate shell or environment variables of the current
+/// shell when invoked directly with no leading variable assignments.
+/// Deliberately excludes `printf` (`printf -v`), `read`, `export`, `declare`,
+/// `typeset`, `unset`, `eval`, shells, launchers, and unknown programs.
+fn non_var_mutating_segment(words: &[String]) -> bool {
+    let Some(first) = words.first() else {
+        return false;
+    };
+    if first.contains('=') || expands(first) {
+        return false;
+    }
+    let name = basename(first);
+    matches!(
+        name,
+        "echo"
+            | "cat"
+            | "grep"
+            | "egrep"
+            | "fgrep"
+            | "rg"
+            | "head"
+            | "tail"
+            | "wc"
+            | "ls"
+            | "stat"
+            | "test"
+            | "["
+            | "true"
+            | "false"
+            | "gh"
+    )
+}
+
 /// A line-wide backstop, consumed only by configuration-dependent decisions.
 /// Ordinary Git operands are excluded; shell writes and plain reads are read
 /// before quote removal so redirections and parameter syntax are not lost.
@@ -1723,7 +1756,8 @@ pub(crate) fn configuration_line_backstop(command: &str) -> Option<String> {
         strip_reserved_words(&mut words);
         let git = strip_launchers(&words)
             .is_some_and(|(program, _)| matches!(program_kind(program), ProgramKind::Git));
-        configuration_text_backstop(segment, !git).or_else(|| {
+        let skip_names = git || non_var_mutating_segment(&words);
+        configuration_text_backstop(segment, !skip_names).or_else(|| {
             if git {
                 return None;
             }
@@ -18278,6 +18312,9 @@ mod tests {
             "cat <<EOF\n${HOME}\nEOF\ngit zz",
             "cd \"$HOME/src/x\" && git push origin task/x",
             "git commit -m 'set HOME'",
+            "echo \"HOME and GIT_CONFIG_GLOBAL\" && git fetch origin",
+            "grep -n \"GIT_CONFIG_GLOBAL\" Cargo.toml && git fetch origin",
+            "cat <<'EOF' > report.md\nHOME and GIT_CONFIG_GLOBAL\nEOF\ngit fetch origin",
         ] {
             assert!(configuration_line_backstop(command).is_none(), "{command}");
         }

@@ -162,6 +162,7 @@ crates/codeflow-core/src/security/startup_tests.rs	"GIT_CONFIG_KEY_0=core.fsmoni
 crates/codeflow-core/src/security/startup_tests.rs	"GIT_CONFIG_VALUE_0=1 git log -p -- .envrc | head"	1	Command text passed to guard evaluation, not an executed command or environment mutation.
 crates/codeflow-core/src/security/unresolved.rs	Some("a `GIT_CONFIG` variable, which names the file git configures".to_string())	1	Guard vocabulary: names a variable a judged line mentions, to word a refusal; never reads or sets a process environment.
 crates/codeflow-core/src/security/unresolved.rs	contains("GIT_CONFIG")	1	Guard vocabulary: names a variable a judged line mentions, to word a refusal; never reads or sets a process environment.
+crates/codeflow-core/src/security/unresolved.rs	"GIT_CONFIG"	1	Guard vocabulary: matches a judged line's GIT_CONFIG* tokens to distinguish env mutations from prose; never reads or sets a process environment.
 crates/codeflow-core/src/testing/runner/group_watch.rs	env(crate::testing::gate_guard::RESERVED_LOCKS_ENV,names.join(","),)	1	Names the lock descriptors a reserve hands to a nested codeflow command (TSK-1128); sets no Git variable and changes no maintenance setting.
 crates/codeflow-core/src/testing/runner/mod.rs	env(GATE_HELPER_DIR,dir)	1	Passes validated target environment or the Windows helper fixture directory; workspace targets do not override maintenance settings.
 crates/codeflow-core/src/testing/runner/mod.rs	env(key,val)	1	Passes validated target environment or the Windows helper fixture directory; workspace targets do not override maintenance settings.
@@ -173,6 +174,7 @@ crates/codeflow-core/src/validate/portal.rs	from("GIT_CONFIG_VALUE_0")	1	Hardene
 crates/codeflow-core/tests/authority_job.rs	env(key,value)	1	Passes each test's step variables (HEAD_SHA, VERDICTS and the like) to a bash run of a workflow step against a fake curl; the steps run no Git and inherited Git configuration is left intact.
 crates/codeflow-core/tests/git_spawn_contract.rs	"cmd.env(\"GIT_CONFIG_COUNT\",\n \"0\");"	1	Scanner vocabulary and inert positive/negative source examples; not process execution.
 crates/codeflow-core/tests/git_spawn_contract.rs	"cmd.env(\"GIT_CONFIG_\\x43OUNT\", \"0\");"	1	Scanner vocabulary and inert positive/negative source examples; not process execution.
+crates/codeflow-core/tests/guard_batch_part2.rs	"GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/hooks GIT_CONFIG_COUNT=1 git status"	1	Command text passed to guard evaluation in unit tests, not an executed command or environment mutation.
 crates/codeflow-core/tests/git_spawn_contract.rs	"cmd.envs([(\"GIT_CONFIG_COUNT\",\"0\")]);"	1	Scanner vocabulary and inert positive/negative source examples; not process execution.
 crates/codeflow-core/tests/git_spawn_contract.rs	"concat!(\"GIT_CONFIG_\", \"COUNT\");"	1	Scanner vocabulary and inert positive/negative source examples; not process execution.
 crates/codeflow-core/tests/git_spawn_contract.rs	"const GIT: &str = \"git\"; let c = Command::new(GIT);"	1	Scanner vocabulary and inert positive/negative source examples; not process execution.

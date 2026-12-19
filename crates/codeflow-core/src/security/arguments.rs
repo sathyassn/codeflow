@@ -228,10 +228,17 @@ fn evaluate_rule(
     // runs may change it (TSK-397 Codex review rounds 8 to 10).
     if line_dirs.unknown {
         if let Some(word) = reading.derived.as_ref() {
-            reaches.push(Reach::Enforcement(format!(
-                "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
-                word.text
-            )));
+            let probe_certified = calls.is_empty()
+                && !runs
+                && !opaque
+                && outward::interpreter_bodies(line).is_empty()
+                && super::readonly_probes::certifies_text_guard(spelled);
+            if !probe_certified {
+                reaches.push(Reach::Enforcement(format!(
+                    "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
+                    word.text
+                )));
+            }
         }
     }
     for call in &calls {

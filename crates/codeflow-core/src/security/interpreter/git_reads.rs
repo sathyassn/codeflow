@@ -208,8 +208,28 @@ fn magic(word: &str) -> bool {
 /// share, verbatim or device spelling in any word refuses, and so does
 /// `--icase-pathspecs`.
 pub(super) fn refused_form(call: &outward::Unwrapped) -> Result<(), &'static str> {
-    let Some((_, start)) = git_command(call) else {
+    let Some((subcommand, start)) = git_command(call) else {
         return Ok(());
+    };
+    // A proven literal `git grep` search pattern (first operand or `-e` value,
+    // never a pathspec operand) may legitimately start with `:(`, e.g.
+    // `git grep -n ":(foo)" src/`. Pathspec operands after the pattern and
+    // after `--` stay excluded from `grep_patterns` and keep failing closed.
+    let grep_patterns: Vec<usize> = if subcommand == "grep" {
+        let rest = call.args.get(1..).unwrap_or_default();
+        let literal: Vec<bool> = (1..call.args.len())
+            .map(|at| {
+                call.expands
+                    .as_ref()
+                    .is_some_and(|flags| !flags.get(at).copied().unwrap_or(true))
+            })
+            .collect();
+        crate::security::search_pattern::pattern_words("git", rest, &literal, false)
+            .into_iter()
+            .map(|at| at + 1)
+            .collect()
+    } else {
+        Vec::new()
     };
     // The values a word carries: the word itself, a long option's `=value`,
     // and a short option's attached value at any letter (`-m':!x'`).
@@ -229,11 +249,12 @@ pub(super) fn refused_form(call: &outward::Unwrapped) -> Result<(), &'static str
         }
     };
     for (at, word) in call.args.iter().enumerate().skip(1) {
+        let is_grep_pattern = grep_patterns.contains(&at);
         for value in values(word) {
             if outward::remote_or_namespace_operand(&value) {
                 return Err(NAMESPACE);
             }
-            if at >= start && magic(&value) {
+            if at >= start && magic(&value) && !(is_grep_pattern && value.starts_with(":(")) {
                 return Err(MAGIC);
             }
         }

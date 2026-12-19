@@ -62,6 +62,113 @@ impl SeedMap {
     }
 }
 
+/// A manager's explicit conflict resolution: for each conflicting id, the
+/// introducing commit (full 40-hex SHA or unambiguous prefix) that keeps the
+/// id (`ids seed --keep <ID>=<sha>`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SeedKeep {
+    decisions: BTreeMap<RegId, String>,
+}
+
+impl SeedKeep {
+    /// Parse repeatable `<ID>=<sha>` entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IdsError::Invalid`] if any entry lacks `=`, names an invalid
+    /// record id, gives a SHA/prefix outside 4..=40 hex characters, or repeats
+    /// the same id with a different SHA.
+    pub fn parse<S: AsRef<str>>(specs: &[S]) -> Result<SeedKeep, IdsError> {
+        let mut decisions: BTreeMap<RegId, String> = BTreeMap::new();
+        for raw in specs {
+            let spec = raw.as_ref();
+            let Some((raw_id, raw_sha)) = spec.split_once('=') else {
+                return Err(IdsError::Invalid(format!(
+                    "--keep {spec}: expected <ID>=<sha>"
+                )));
+            };
+            if raw_sha.contains('=') {
+                return Err(IdsError::Invalid(format!(
+                    "--keep {spec}: expected <ID>=<sha>"
+                )));
+            }
+            let id = RegId::parse(raw_id).ok_or_else(|| {
+                IdsError::Invalid(format!("--keep {spec}: {raw_id} is not a record id"))
+            })?;
+            if raw_sha.len() < 4
+                || raw_sha.len() > 40
+                || !raw_sha.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(IdsError::Invalid(format!(
+                    "--keep {spec}: {raw_sha} is not a valid git sha or prefix (expected 4..=40 hex characters)"
+                )));
+            }
+            let sha = raw_sha.to_ascii_lowercase();
+            if let Some(existing) = decisions.get(&id) {
+                if existing != &sha {
+                    return Err(IdsError::Invalid(format!(
+                        "--keep: duplicate conflicting --keep for {id} ({existing} vs {sha})"
+                    )));
+                }
+            } else {
+                decisions.insert(id, sha);
+            }
+        }
+        Ok(SeedKeep { decisions })
+    }
+
+    /// True when no `--keep` decisions were supplied.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.decisions.is_empty()
+    }
+
+    /// The configured `<ID> -> <sha prefix>` decisions.
+    #[must_use]
+    pub fn decisions(&self) -> &BTreeMap<RegId, String> {
+        &self.decisions
+    }
+}
+
+/// Resolve a `--keep` SHA or prefix against the candidate introducing-commit
+/// groups of a conflicting id, failing closed on zero matches or ambiguity.
+fn resolve_keep_group(
+    id: &RegId,
+    prefix: &str,
+    records: &[BTreeSet<String>],
+) -> Result<(usize, String), IdsError> {
+    if records.len() <= 1 {
+        return Err(IdsError::Invalid(format!(
+            "--keep {id}={prefix}: {id} has no conflicting copies to decide"
+        )));
+    }
+    let mut matches: Vec<(usize, String)> = Vec::new();
+    let mut all_candidates: Vec<String> = Vec::new();
+    for (group_idx, group) in records.iter().enumerate() {
+        for sha in group {
+            all_candidates.push(short(sha).to_string());
+            if sha.to_ascii_lowercase().starts_with(prefix) {
+                matches.push((group_idx, sha.clone()));
+            }
+        }
+    }
+    match matches.as_slice() {
+        [] => Err(IdsError::Invalid(format!(
+            "--keep {id}={prefix}: sha does not match any conflicting copy of {id} (candidates: {})",
+            all_candidates.join(", ")
+        ))),
+        [(group_idx, matched_sha)] => Ok((*group_idx, matched_sha.clone())),
+        many => {
+            let colliding: Vec<String> =
+                many.iter().map(|(_, sha)| short(sha).to_string()).collect();
+            Err(IdsError::Invalid(format!(
+                "--keep {id}={prefix}: ambiguous sha prefix matches multiple candidates for {id} ({})",
+                colliding.join(", ")
+            )))
+        }
+    }
+}
+
 /// One copy of an id found while seeding: where it was read and how it
 /// was introduced.
 #[derive(Debug, Clone)]
@@ -81,6 +188,8 @@ pub struct SeedReport {
     pub registered: Vec<RegId>,
     pub already: usize,
     pub standing: Option<Standing>,
+    /// Resolved `--keep` decisions: `(id, full_kept_sha)` in deterministic id order.
+    pub kept: Vec<(RegId, String)>,
 }
 
 /// `ids seed` (R-24, R-111).
@@ -91,13 +200,33 @@ pub struct SeedReport {
 /// cannot decide, and [`IdsError::Shallow`] on a shallow clone, without
 /// writing anything; or a push failure.
 pub fn seed(root: &Path, map: Option<&SeedMap>) -> Result<SeedReport, IdsError> {
-    let git = Git::new(root);
-    let _lock = state::lock(&git)?;
-    seed_locked(&git, map)
+    seed_with(root, map, None)
 }
 
-/// [`seed`] under a lock the caller holds.
-pub(super) fn seed_locked(git: &Git, map: Option<&SeedMap>) -> Result<SeedReport, IdsError> {
+/// `ids seed` with optional `--map` and `--keep` conflict resolution.
+///
+/// # Errors
+///
+/// Returns [`IdsError::Clash`] naming every id whose copies provenance
+/// cannot decide, [`IdsError::Invalid`] if any `--keep` entry is unknown,
+/// non-conflicting, ambiguous, or contradicts `--map`, and [`IdsError::Shallow`]
+/// on a shallow clone, without writing anything; or a push failure.
+pub fn seed_with(
+    root: &Path,
+    map: Option<&SeedMap>,
+    keep: Option<&SeedKeep>,
+) -> Result<SeedReport, IdsError> {
+    let git = Git::new(root);
+    let _lock = state::lock(&git)?;
+    seed_locked(&git, map, keep)
+}
+
+/// [`seed_with`] under a lock the caller holds.
+pub(super) fn seed_locked(
+    git: &Git,
+    map: Option<&SeedMap>,
+    keep: Option<&SeedKeep>,
+) -> Result<SeedReport, IdsError> {
     // A seed is permanent, so it never reads introductions from a shallow
     // clone, whose boundary commits look like adds (R-111).
     if git.is_shallow()? {
@@ -122,9 +251,10 @@ pub(super) fn seed_locked(git: &Git, map: Option<&SeedMap>) -> Result<SeedReport
         if ledger.is_damaged() {
             return Err(IdsError::Damaged(ledger.damage.clone()));
         }
-        let entries = plan(git, &ledger, map)?;
+        let SeedPlan { entries, kept } = plan(git, &ledger, map, keep)?;
         let mut report = SeedReport {
             already: ledger.ids().count(),
+            kept: kept.clone(),
             ..SeedReport::default()
         };
         if entries.is_empty() {
@@ -137,9 +267,22 @@ pub(super) fn seed_locked(git: &Git, map: Option<&SeedMap>) -> Result<SeedReport
                 git.write_blob(entry.render().as_bytes())?,
             ));
         }
-        let message = match map {
-            Some(map) => format!("seed: {} ids (map sha256:{})", entries.len(), map.digest),
-            None => format!("seed: {} ids", entries.len()),
+        let mut notes = Vec::new();
+        if let Some(map) = map {
+            notes.push(format!("map sha256:{}", map.digest));
+        }
+        if !kept.is_empty() {
+            let summary = kept
+                .iter()
+                .map(|(id, sha)| format!("{id}={}", short(sha)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            notes.push(format!("keep {summary}"));
+        }
+        let message = if notes.is_empty() {
+            format!("seed: {} ids", entries.len())
+        } else {
+            format!("seed: {} ids ({})", entries.len(), notes.join("; "))
         };
         let base = ledger.tip.clone();
         let commit = git.commit_files(base.as_deref(), &files, &message)?;
@@ -171,28 +314,68 @@ pub(super) fn seed_locked(git: &Git, map: Option<&SeedMap>) -> Result<SeedReport
     Err(IdsError::Contended(PUSH_ATTEMPTS, reason))
 }
 
+struct SeedPlan {
+    entries: Vec<Entry>,
+    kept: Vec<(RegId, String)>,
+}
+
 /// The entries a seed would add: every id on every ref or in retained
-/// history that the registry does not hold yet.
-fn plan(git: &Git, ledger: &Ledger, map: Option<&SeedMap>) -> Result<Vec<Entry>, IdsError> {
+/// history that the registry does not hold yet, along with any resolved
+/// `--keep` decisions.
+fn plan(
+    git: &Git,
+    ledger: &Ledger,
+    map: Option<&SeedMap>,
+    keep: Option<&SeedKeep>,
+) -> Result<SeedPlan, IdsError> {
+    let copies_map = copies_on_refs(git)?;
+    if let Some(keep) = keep {
+        for (id, prefix) in keep.decisions() {
+            if map.is_some_and(|map| map.copies.contains_key(id)) {
+                return Err(IdsError::Invalid(format!(
+                    "{id}: cannot combine --map and --keep for the same id"
+                )));
+            }
+            if ledger.holds(id) {
+                return Err(IdsError::Invalid(format!(
+                    "--keep {id}={prefix}: {id} is already registered"
+                )));
+            }
+            if !copies_map.contains_key(id) {
+                return Err(IdsError::Invalid(format!(
+                    "--keep {id}={prefix}: {id} was not found on any ref"
+                )));
+            }
+        }
+    }
     let mapped_by = format!("{} {}", git.user_email()?, super::today());
     let mut entries = Vec::new();
     let mut undecided = Vec::new();
-    for (id, copies) in copies_on_refs(git)? {
+    let mut kept = Vec::new();
+    for (id, copies) in copies_map {
         if ledger.holds(&id) {
             continue;
         }
-        match decide(git, &id, &live(copies), map, &mapped_by)? {
-            Ok(entry) => entries.push(entry),
+        let keep_prefix = keep
+            .and_then(|keep| keep.decisions.get(&id))
+            .map(String::as_str);
+        match decide(git, &id, &live(copies), map, keep_prefix, &mapped_by)? {
+            Ok((entry, kept_sha)) => {
+                if let Some(sha) = kept_sha {
+                    kept.push((id, sha));
+                }
+                entries.push(entry);
+            }
             Err(reason) => undecided.push(reason),
         }
     }
     if !undecided.is_empty() {
         return Err(IdsError::Clash(format!(
-            "seed stopped; nothing was written. These ids have copies that are not provably one record:\n  {}\nretarget one of two unrelated records, or map copies of one record with `codeflow ids seed --map <file>`",
+            "seed stopped; nothing was written. These ids have copies that are not provably one record:\n  {}\nretarget one of two unrelated records, decide which commit keeps the id with `codeflow ids seed --keep <ID>=<sha>`, or map copies of one record with `codeflow ids seed --map <file>`",
             undecided.join("\n  ")
         )));
     }
-    Ok(entries)
+    Ok(SeedPlan { entries, kept })
 }
 
 /// The copies that decide an id: a copy no tip holds any more (its record
@@ -235,16 +418,19 @@ fn copies_on_refs(git: &Git) -> Result<BTreeMap<RegId, Vec<Found>>, IdsError> {
     Ok(found)
 }
 
-/// Decide one id: the entry to register, or why provenance cannot decide.
-/// Copies are one record when they share an introducing commit, or when one
-/// copy's landing is another's (R-111); a map joins the rest explicitly.
+/// Decide one id: the entry to register (plus the kept SHA if resolved by
+/// `--keep`), or why provenance cannot decide. Copies are one record when they
+/// share an introducing commit, or when one copy's landing is another's
+/// (R-111); a map joins the rest explicitly, while `--keep` selects one
+/// conflicting group to keep the id and leaves unrelated groups unmapped.
 fn decide(
     git: &Git,
     id: &RegId,
     copies: &[Found],
     map: Option<&SeedMap>,
+    keep_prefix: Option<&str>,
     mapped_by: &str,
-) -> Result<Result<Entry, String>, IdsError> {
+) -> Result<Result<(Entry, Option<String>), String>, IdsError> {
     let intros: BTreeSet<&String> = copies.iter().map(|copy| &copy.intro).collect();
     let mut landed: BTreeMap<String, Option<String>> = BTreeMap::new();
     for intro in &intros {
@@ -265,7 +451,14 @@ fn decide(
         }
     }
     let mut by = "none".to_string();
-    if records.len() > 1 {
+    let mut kept_sha: Option<String> = None;
+    let mut via_map = false;
+    if let Some(prefix) = keep_prefix {
+        let (group_idx, matched_sha) = resolve_keep_group(id, prefix, &records)?;
+        by = format!("keep:{} {mapped_by}", short(&matched_sha));
+        kept_sha = Some(matched_sha);
+        records = vec![records.swap_remove(group_idx)];
+    } else if records.len() > 1 {
         let covered = map
             .and_then(|map| map.copies.get(id))
             .is_some_and(|shas| records.iter().flatten().all(|intro| shas.contains(intro)));
@@ -287,6 +480,7 @@ fn decide(
             )));
         }
         by = mapped_by.to_string();
+        via_map = true;
         records = vec![records.into_iter().flatten().collect()];
     }
     let record = &records[0];
@@ -312,29 +506,32 @@ fn decide(
             uids.len()
         )));
     }
-    let mapped: Vec<String> = if by == "none" {
-        Vec::new()
-    } else {
+    let mapped: Vec<String> = if via_map {
         record
             .iter()
             .filter(|sha| **sha != chosen.intro)
             .cloned()
             .collect()
+    } else {
+        Vec::new()
     };
-    Ok(Ok(Entry {
-        id: id.clone(),
-        uid: uids.into_iter().next().cloned().unwrap_or_else(new_uid),
-        title: title_of(git, &chosen.intro, id)?.unwrap_or_default(),
-        issuer: "seed".to_string(),
-        created: crate::workgraph::now_rfc3339(),
-        target: chosen.refname.clone(),
-        introduced: format!("{}@{}", chosen.intro, chosen.refname),
-        landed: landed[&chosen.intro]
-            .clone()
-            .unwrap_or_else(|| "none".to_string()),
-        mapped,
-        mapped_by: by,
-    }))
+    Ok(Ok((
+        Entry {
+            id: id.clone(),
+            uid: uids.into_iter().next().cloned().unwrap_or_else(new_uid),
+            title: title_of(git, &chosen.intro, id)?.unwrap_or_default(),
+            issuer: "seed".to_string(),
+            created: crate::workgraph::now_rfc3339(),
+            target: chosen.refname.clone(),
+            introduced: format!("{}@{}", chosen.intro, chosen.refname),
+            landed: landed[&chosen.intro]
+                .clone()
+                .unwrap_or_else(|| "none".to_string()),
+            mapped,
+            mapped_by: by,
+        },
+        kept_sha,
+    )))
 }
 
 fn title_of(git: &Git, commit: &str, id: &RegId) -> Result<Option<String>, IdsError> {
@@ -1508,6 +1705,71 @@ mod tests {
         assert_eq!(map.copies[&RegId::parse("TSK-050").unwrap()].len(), 2);
         assert!(SeedMap::parse("[ids.\"nope\"]\ncopies = []\n").is_err());
     }
+
+    #[test]
+    fn seed_keep_parses_and_rejects_malformed_or_conflicting_entries() {
+        let kept = SeedKeep::parse(&[
+            "TSK-001=FBE313CDD091",
+            "TSK-002=0123456789abcdef0123456789abcdef01234567",
+            "TSK-001=fbe313cdd091",
+        ])
+        .unwrap();
+        assert_eq!(
+            kept.decisions()[&RegId::parse("TSK-001").unwrap()],
+            "fbe313cdd091"
+        );
+        assert_eq!(
+            kept.decisions()[&RegId::parse("TSK-002").unwrap()],
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+
+        for bad in [
+            vec!["TSK-001"],
+            vec!["TSK-001="],
+            vec!["TSK-001=abc"],
+            vec!["TSK-001=zzzz"],
+            vec!["TSK-001=0123456789abcdef0123456789abcdef012345678"],
+            vec!["TSK-001=abcd=ef01"],
+            vec!["NOPE-001=abcd1234"],
+            vec!["TSK-001=fbe313cd", "TSK-001=a3c43ace"],
+            vec!["TSK-001=fbe3", "TSK-001=fbe313cd"],
+        ] {
+            assert!(
+                SeedKeep::parse(&bad).is_err(),
+                "expected parse error for {bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_keep_group_fails_closed_on_unknown_ambiguous_or_non_conflicting() {
+        let id = RegId::parse("TSK-001").unwrap();
+        let g1 = BTreeSet::from(["aaaa111100000000000000000000000000000001".to_string()]);
+        let g2 = BTreeSet::from(["aaaa222200000000000000000000000000000002".to_string()]);
+
+        // Non-conflicting single group fails closed.
+        let single_err = resolve_keep_group(&id, "aaaa1111", std::slice::from_ref(&g1))
+            .unwrap_err()
+            .to_string();
+        assert!(single_err.contains("no conflicting copies"), "{single_err}");
+
+        // Ambiguous prefix matching both groups fails closed.
+        let ambig_err = resolve_keep_group(&id, "aaaa", &[g1.clone(), g2.clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(ambig_err.contains("ambiguous"), "{ambig_err}");
+
+        // Unknown SHA fails closed.
+        let unknown_err = resolve_keep_group(&id, "deadbeef", &[g1.clone(), g2.clone()])
+            .unwrap_err()
+            .to_string();
+        assert!(unknown_err.contains("does not match"), "{unknown_err}");
+
+        // Unambiguous prefix resolves cleanly.
+        let (idx, matched) = resolve_keep_group(&id, "aaaa2222", &[g1, g2]).unwrap();
+        assert_eq!(idx, 1);
+        assert_eq!(matched, "aaaa222200000000000000000000000000000002");
+    }
 }
 
 #[cfg(test)]
@@ -1530,12 +1792,13 @@ mod r22_tests {
         let (dir, repo, _) = repository(TASK, TEXT);
         remove_blob(&repo, TEXT);
         assert!(matches!(
-            plan(&Git::new(dir.path()), &Ledger::default(), None),
+            plan(&Git::new(dir.path()), &Ledger::default(), None, None),
             Err(IdsError::Git(_))
         ));
         let (dir, _, _) = repository(b"README.md", b"hello");
-        assert!(plan(&Git::new(dir.path()), &Ledger::default(), None)
+        assert!(plan(&Git::new(dir.path()), &Ledger::default(), None, None)
             .unwrap()
+            .entries
             .is_empty());
     }
 

@@ -133,6 +133,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `<TITLE>` | Decision title. |
 | `codeflow ids seed` | | Register every id on every ref and in retained history, once (maintainer) |
 | | `--map <FILE>` | Map copies of one record that provenance cannot decide. |
+| | `--keep <ID=SHA>...` | Resolve unrelated conflicting records by choosing which introducing commit keeps an id (`<ID>=<sha>`); repeat for multiple ids. |
 | `codeflow ids backfill` | | Copy each registered uid into the records of the current line |
 | `codeflow ids sync` | | Publish pending reservations made offline |
 | `codeflow ids admit <RECORD>` | | Reserve the number of a fork or hand-written record for its uid (maintainer) |
@@ -431,6 +432,18 @@ pin before writing files.
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
+
+`codeflow ids seed` accepts repeatable `--keep <ID>=<sha>` flags when two
+unrelated records share an id before `codeflow/registry` exists. Each flag
+takes a full 40-hex commit SHA or an unambiguous prefix of one of the
+conflicting introducing commits for `<ID>`. Seeding fails closed without
+writing if a flag names an unknown or non-conflicting id, an unknown or
+ambiguous SHA prefix, duplicate conflicting `--keep` entries for the same id,
+an already-registered id, or an id also named in `--map`. When accepted, the
+kept commit owns `<ID>`, the manager decision is recorded in `mapped_by`
+(`keep:<short-sha> <email> <date>`) and the seed commit message, and unrelated
+copies stay unmapped so `codeflow ids check` flags them for `codeflow ids
+retarget`.
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and

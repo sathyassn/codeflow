@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use codeflow_core::ids::check::{self, registry_ref};
 use codeflow_core::ids::issue::{self, Request};
-use codeflow_core::ids::seed::{self, SeedMap};
+use codeflow_core::ids::seed::{self, SeedKeep, SeedMap};
 use codeflow_core::ids::{
     new_uid, state, Git, IdsError, Kind, Ledger, RegId, Standing, REGISTRY_REF,
 };
@@ -2308,4 +2308,98 @@ fn retarget_keeps_former_ids_when_the_destination_is_tracked_but_absent() {
         text.contains("id: TSK-002") && text.contains("former_ids: [TSK-005]"),
         "{text}"
     );
+}
+
+#[test]
+fn seed_keep_resolves_unrelated_conflict_and_validates_fail_closed() {
+    let world = World::new();
+    let (m, squash_intro, _) = seed_fixture(&world);
+    let main_tsk5 = git(
+        &m,
+        &[
+            "log",
+            "--format=%H",
+            "-1",
+            "--diff-filter=A",
+            "main",
+            "--",
+            "project-management/tasks/TSK-005.md",
+        ],
+    );
+    let kept_tsk6 = git(
+        &m,
+        &[
+            "log",
+            "--format=%H",
+            "-1",
+            "--diff-filter=A",
+            "task/x",
+            "--",
+            "project-management/tasks/TSK-006.md",
+        ],
+    );
+
+    // Unknown ID fails closed and writes nothing.
+    let unknown_id = SeedKeep::parse(&["TSK-999=deadbeef"]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&unknown_id))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("was not found on any ref"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Non-conflicting ID (TSK-003 is provably one record) fails closed.
+    let non_conflict = SeedKeep::parse(&[&format!("TSK-003={}", &main_tsk5[..8])]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&non_conflict))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no conflicting copies"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Combining --map and --keep for the same ID fails closed.
+    let map_tsk5 = SeedMap::parse(&format!(
+        "[ids.\"TSK-005\"]\ncopies = [\"{squash_intro}\", \"{main_tsk5}\"]\n"
+    ))
+    .unwrap();
+    let keep_both = SeedKeep::parse(&[
+        &format!("TSK-005={}", &main_tsk5[..8]),
+        &format!("TSK-006={}", &kept_tsk6[..8]),
+    ])
+    .unwrap();
+    let err = seed::seed_with(&m, Some(&map_tsk5), Some(&keep_both))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot combine --map and --keep"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Combine --map for TSK-005 (same record squashed) with --keep for TSK-006
+    // (two unrelated records): succeeds cleanly and records provenance.
+    let keep_tsk6 = SeedKeep::parse(&[&format!("TSK-006={}", &kept_tsk6[..10])]).unwrap();
+    let report = seed::seed_with(&m, Some(&map_tsk5), Some(&keep_tsk6)).unwrap();
+    assert_eq!(report.registered.len(), 6);
+    assert_eq!(
+        report.kept,
+        vec![(RegId::parse("TSK-006").unwrap(), kept_tsk6.clone())]
+    );
+    let ledger = world.remote_ledger();
+    let entry6 = ledger.entry(&RegId::parse("TSK-006").unwrap()).unwrap();
+    assert!(
+        entry6.introduced.starts_with(&kept_tsk6),
+        "{}",
+        entry6.introduced
+    );
+    assert!(entry6.mapped.is_empty(), "{:?}", entry6.mapped);
+    assert!(
+        entry6.mapped_by.starts_with(&format!(
+            "keep:{} maintainer@example.test ",
+            &kept_tsk6[..12]
+        )),
+        "{}",
+        entry6.mapped_by
+    );
+
+    // Passing --keep for an already-registered ID fails closed.
+    let err = seed::seed_with(&m, None, Some(&keep_tsk6))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("is already registered"), "{err}");
 }
