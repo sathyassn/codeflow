@@ -1097,3 +1097,297 @@ fn task_new_issues_with_an_older_codeflow_first_on_path() {
     );
     assert!(listed.contains("ids/TSK/001.toml"), "{listed}");
 }
+
+/// Item 2457: `codeflow ids seed --keep <ID>=<sha>` resolves unrelated records
+/// sharing an id when seeding a repository without `codeflow/registry`, accepts
+/// repeatable flags and unambiguous SHA prefixes, records manager decision
+/// provenance, and fails closed without writing on unknown, ambiguous, or
+/// duplicate conflicting `--keep` specifications.
+#[test]
+#[allow(clippy::too_many_lines)] // End-to-end seed --keep journey: clash, fail-closed checks, seed, check.
+fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = dir.path().join("remote.git");
+    git(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    std::fs::write(root.join("readme"), "seed\n").unwrap();
+    commit(&root, "chore: root");
+    git(&root, &["push", "-q", "origin", "main"]);
+    let root_commit = git(&root, &["rev-parse", "HEAD"]);
+    let write_record = |id: &str, title: &str| {
+        let dir = root.join("project-management/tasks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{id}.md")),
+            format!("---\nid: {id}\ntitle: {title}\nstatus: todo\n---\n\n# {id}\n"),
+        )
+        .unwrap();
+    };
+
+    // Unrelated TSK-001 and TSK-002 landed on integration/workspace.
+    git(
+        &root,
+        &["switch", "-q", "-c", "integration/workspace", &root_commit],
+    );
+    write_record("TSK-001", "Workspace kept task one");
+    commit(&root, "docs: add workspace TSK-001");
+    let kept_1 = git(&root, &["rev-parse", "HEAD"]);
+    write_record("TSK-002", "Workspace kept task two");
+    commit(&root, "docs: add workspace TSK-002");
+    let kept_2 = git(&root, &["rev-parse", "HEAD"]);
+    git(&root, &["push", "-q", "origin", "integration/workspace"]);
+
+    // Competing unrelated TSK-001 and TSK-002 on an unmerged local branch.
+    git(
+        &root,
+        &["switch", "-q", "-c", "feat/competing", &root_commit],
+    );
+    write_record("TSK-001", "Competing unmerged task one");
+    commit(&root, "docs: add competing TSK-001");
+    let loser_1 = git(&root, &["rev-parse", "HEAD"]);
+    write_record("TSK-002", "Competing unmerged task two");
+    commit(&root, "docs: add competing TSK-002");
+    git(&root, &["switch", "-q", "main"]);
+
+    // Without --keep, seed refuses both clashes and writes nothing.
+    let refused = codeflow(&root, &["ids", "seed"]);
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(
+        text(&refused).contains("TSK-001") && text(&refused).contains("TSK-002"),
+        "{}",
+        text(&refused)
+    );
+    assert!(
+        !run_git(
+            &bare,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/heads/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "clash must write nothing"
+    );
+
+    // Fail-closed: unknown SHA refuses and writes nothing.
+    let bad_sha = codeflow(
+        &root,
+        &[
+            "ids",
+            "seed",
+            "--keep",
+            "TSK-001=deadbeef",
+            "--keep",
+            &format!("TSK-002={}", &kept_2[..8]),
+        ],
+    );
+    assert!(!bad_sha.status.success(), "{}", text(&bad_sha));
+    assert!(
+        !run_git(
+            &bare,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/heads/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "unknown sha must write nothing"
+    );
+
+    // Fail-closed: duplicate conflicting --keep for the same ID refuses.
+    let dup = codeflow(
+        &root,
+        &[
+            "ids",
+            "seed",
+            "--keep",
+            &format!("TSK-001={}", &kept_1[..8]),
+            "--keep",
+            &format!("TSK-001={}", &loser_1[..8]),
+            "--keep",
+            &format!("TSK-002={}", &kept_2[..8]),
+        ],
+    );
+    assert!(!dup.status.success(), "{}", text(&dup));
+
+    // Success: repeatable --keep with unambiguous prefix + full 40-hex SHA.
+    let seeded = ok(
+        &codeflow(
+            &root,
+            &[
+                "ids",
+                "seed",
+                "--keep",
+                &format!("TSK-001={}", &kept_1[..8]),
+                "--keep",
+                &format!("TSK-002={kept_2}"),
+            ],
+        ),
+        "ids seed --keep",
+    );
+    assert!(seeded.contains("registered 2 new id(s)"), "{seeded}");
+
+    let tsk1_toml = git(&bare, &["show", "codeflow/registry:ids/TSK/001.toml"]);
+    assert!(
+        tsk1_toml.contains(&format!("introduced = \"{kept_1}@integration/workspace\"")),
+        "{tsk1_toml}"
+    );
+    assert!(tsk1_toml.contains("mapped = []"), "{tsk1_toml}");
+    assert!(
+        tsk1_toml.contains(&format!("keep:{}", &kept_1[..12])),
+        "{tsk1_toml}"
+    );
+
+    let tsk2_toml = git(&bare, &["show", "codeflow/registry:ids/TSK/002.toml"]);
+    assert!(
+        tsk2_toml.contains(&format!("introduced = \"{kept_2}@integration/workspace\"")),
+        "{tsk2_toml}"
+    );
+    assert!(tsk2_toml.contains("mapped = []"), "{tsk2_toml}");
+    assert!(
+        tsk2_toml.contains(&format!("keep:{}", &kept_2[..12])),
+        "{tsk2_toml}"
+    );
+
+    let commit_msg = git(&bare, &["log", "-1", "--format=%s", "codeflow/registry"]);
+    assert!(
+        commit_msg.contains(&format!("TSK-001={}", &kept_1[..12]))
+            && commit_msg.contains(&format!("TSK-002={}", &kept_2[..12])),
+        "{commit_msg}"
+    );
+
+    // After seeding, `ids check` on the kept landing line passes and warns on
+    // the competing unmerged branch so its author can retarget it.
+    git(&root, &["switch", "-q", "integration/workspace"]);
+    let check = ok(&codeflow(&root, &["ids", "check"]), "ids check after keep");
+    assert!(
+        check.contains("collision: TSK-001 on feat/competing")
+            && check.contains("collision: TSK-002 on feat/competing"),
+        "{check}"
+    );
+}
+
+/// M-1: an invalid online `codeflow ids seed --keep` against a remote that
+/// already holds `codeflow/registry` must fail closed before fetching, leaving
+/// both the remote registry and local tracking ref / `FETCH_HEAD` untouched.
+#[test]
+fn ids_seed_keep_invalid_online_writes_no_local_git_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let bare = dir.path().join("remote.git");
+    git(
+        dir.path(),
+        &["init", "-q", "--bare", "-b", "main", "remote.git"],
+    );
+    let root = dir.path().join("proj");
+    std::fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    std::fs::write(root.join("readme"), "seed\n").unwrap();
+    commit(&root, "chore: root");
+    git(&root, &["push", "-q", "origin", "main"]);
+    let root_commit = git(&root, &["rev-parse", "HEAD"]);
+
+    // Seed a preexisting remote registry from a separate repo wired to `bare`
+    // so `root` has never fetched `codeflow/registry`.
+    let sibling = dir.path().join("sibling");
+    std::fs::create_dir(&sibling).unwrap();
+    git(&sibling, &["init", "-q", "-b", "main"]);
+    git(
+        &sibling,
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+    );
+    git(&sibling, &["fetch", "-q", "origin", "main"]);
+    git(&sibling, &["reset", "--hard", "-q", "origin/main"]);
+    let sibling_dir = sibling.join("project-management/tasks");
+    std::fs::create_dir_all(&sibling_dir).unwrap();
+    std::fs::write(
+        sibling_dir.join("TSK-010.md"),
+        "---\nid: TSK-010\ntitle: Existing\nstatus: todo\n---\n\n# TSK-010\n",
+    )
+    .unwrap();
+    commit(&sibling, "docs: add TSK-010");
+    git(&sibling, &["push", "-q", "origin", "main"]);
+    ok(&codeflow(&sibling, &["ids", "seed"]), "sibling seed");
+    let remote_tip_before = git(&bare, &["rev-parse", "refs/heads/codeflow/registry"]);
+
+    // Create a local conflict for TSK-001 in `root`.
+    let write_record = |id: &str, title: &str| {
+        let dir = root.join("project-management/tasks");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(format!("{id}.md")),
+            format!("---\nid: {id}\ntitle: {title}\nstatus: todo\n---\n\n# {id}\n"),
+        )
+        .unwrap();
+    };
+    git(
+        &root,
+        &["switch", "-q", "-c", "integration/workspace", &root_commit],
+    );
+    write_record("TSK-001", "Workspace task one");
+    commit(&root, "docs: add workspace TSK-001");
+    git(
+        &root,
+        &["switch", "-q", "-c", "feat/competing", &root_commit],
+    );
+    write_record("TSK-001", "Competing task one");
+    commit(&root, "docs: add competing TSK-001");
+    git(&root, &["switch", "-q", "main"]);
+
+    let fetch_head = root.join(".git/FETCH_HEAD");
+    if fetch_head.exists() {
+        std::fs::remove_file(&fetch_head).unwrap();
+    }
+    assert!(
+        !run_git(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/remotes/origin/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "tracking ref must start absent"
+    );
+
+    // Invalid SHA on online --keep must fail before fetching.
+    let bad = codeflow(&root, &["ids", "seed", "--keep", "TSK-001=deadbeef"]);
+    assert!(!bad.status.success(), "{}", text(&bad));
+    assert!(
+        !run_git(
+            &root,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "refs/remotes/origin/codeflow/registry"
+            ]
+        )
+        .status
+        .success(),
+        "invalid online --keep must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "invalid online --keep must not write local FETCH_HEAD"
+    );
+    assert_eq!(
+        git(&bare, &["rev-parse", "refs/heads/codeflow/registry"]),
+        remote_tip_before
+    );
+}

@@ -232,7 +232,8 @@ fn evaluate_rule(
                 && !runs
                 && !opaque
                 && outward::interpreter_bodies(line).is_empty()
-                && super::strict_readonly::certifies(spelled);
+                && (super::strict_readonly::certifies(spelled)
+                    || super::readonly_probes::certifies_text_guard(spelled));
             if !readonly_certified {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",

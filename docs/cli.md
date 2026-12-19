@@ -133,6 +133,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `<TITLE>` | Decision title. |
 | `codeflow ids seed` | | Register every id on every ref and in retained history, once (maintainer) |
 | | `--map <FILE>` | Map copies of one record that provenance cannot decide. |
+| | `--keep <ID=SHA>...` | Resolve unrelated conflicting records by choosing which introducing commit keeps an id (`<ID>=<sha>`); repeat for multiple ids. |
 | `codeflow ids backfill` | | Copy each registered uid into the records of the current line |
 | `codeflow ids sync` | | Publish pending reservations made offline |
 | `codeflow ids admit <RECORD>` | | Reserve the number of a fork or hand-written record for its uid (maintainer) |
@@ -438,6 +439,15 @@ pin before writing files.
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
+
+`codeflow ids seed --keep <ID>=<sha>` resolves unrelated record id collisions before
+`codeflow/registry` exists.
+
+| `--keep` case | Result |
+|---|---|
+| Accepted `<ID>=<sha>` (full 40-hex SHA or unambiguous prefix, repeatable) | Kept commit owns `<ID>`, records `mapped_by` (`keep:<short-sha> <email> <date>`) and the seed commit message, and leaves competing copies unmapped for `codeflow ids check` and `codeflow ids retarget` |
+| Locally invalid flag (syntax, conflicting duplicates, `--map` clash, unknown or non-conflicting id, unknown or ambiguous SHA prefix) | Fails closed before fetching, writing neither the authoritative registry nor local Git state |
+| Remote-discovered refusal (id already registered on authority, or clash found after reading remote registry) | Leaves the authoritative registry untouched; an online fetch may refresh the local registry tracking ref and `FETCH_HEAD` |
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and

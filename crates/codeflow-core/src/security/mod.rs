@@ -47,6 +47,7 @@ pub mod pattern;
 pub mod policy;
 pub mod privilege;
 pub mod prose;
+pub(crate) mod readonly_probes;
 pub(crate) mod search_pattern;
 pub(crate) mod sed_script;
 pub(crate) mod shell_lex;

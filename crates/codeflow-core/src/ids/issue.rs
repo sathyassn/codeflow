@@ -270,7 +270,7 @@ fn commit_local(
             // With no remote this clone is the authority: seeding it is
             // local and safe, so the first `new` seeds instead of refusing.
             Err(IdsError::NotSeeded) if standing == Standing::Local => {
-                super::seed::seed_locked(git, None)?;
+                super::seed::seed_locked(git, None, None)?;
             }
             Err(error) => return Err(error),
         }
