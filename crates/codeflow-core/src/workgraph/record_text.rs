@@ -577,6 +577,31 @@ pub fn has_section(body: &str, heading: &str) -> bool {
     section(body, heading).is_some()
 }
 
+/// Whether a level-two section contains a substantive entry. Comments,
+/// headings and placeholder entries do not count.
+#[must_use]
+pub fn has_section_content(body: &str, heading: &str) -> bool {
+    section_markdown(body, heading).is_some_and(|text| has_entry(&text, Form::Deliverables))
+}
+
+/// Read a bounded UTF-8 Markdown input if its path exists.
+///
+/// # Errors
+/// Returns an error for unreadable paths, non-regular files, invalid UTF-8,
+/// or files beyond the byte limit.
+pub fn read_markdown(
+    path: &std::path::Path,
+    maximum_bytes: u64,
+) -> std::io::Result<Option<String>> {
+    if crate::absence::proven_absent(path)? {
+        return Ok(None);
+    }
+    let bytes = crate::bounded_file::read_bounded_regular(path, maximum_bytes)?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 /// Whether a task record names what it delivers (sathyassn/codeflow#40):
 /// its `## Deliverables` section has a substantive entry, or its
 /// `## Description` names a path. Both are read as Markdown, and comments
