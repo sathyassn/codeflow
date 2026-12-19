@@ -233,66 +233,48 @@ fn target_names(report: &Value) -> Vec<&str> {
         .collect()
 }
 
+fn assert_single_surface_diff(
+    relative: &str,
+    content: &str,
+    expected_targets: &[&str],
+    strict_exit: i32,
+) {
+    let repo = seed_configured_repo();
+    write_file(repo.path(), relative, content);
+    let shadow = report(repo.path(), &[], 0);
+    assert_eq!(shadow["scanned_paths"], 1);
+    assert_eq!(shadow["affected_paths"], serde_json::json!([relative]));
+    assert_eq!(target_names(&shadow), expected_targets);
+    assert_eq!(shadow["unmapped_paths"], serde_json::json!([]));
+    let strict = report(repo.path(), &["--strict"], strict_exit);
+    assert_eq!(strict["configured_targets"], shadow["configured_targets"]);
+    assert!(!repo.path().join("ran-marker").exists());
+}
+
 #[test]
 fn configured_targets_cover_code_scaffold_docs_and_mixed_diffs_offline() {
     // 1. Code diff
-    let code_repo = seed_configured_repo();
-    write_file(code_repo.path(), "src/api/routes.rs", "pub fn route() {}\n");
-    let code_shadow = report(code_repo.path(), &[], 0);
-    assert_eq!(code_shadow["scanned_paths"], 1);
-    assert_eq!(
-        code_shadow["affected_paths"],
-        serde_json::json!(["src/api/routes.rs"])
+    assert_single_surface_diff(
+        "src/api/routes.rs",
+        "pub fn route() {}\n",
+        &["code-tests", "shared-lint"],
+        1,
     );
-    assert_eq!(target_names(&code_shadow), ["code-tests", "shared-lint"]);
-    assert_eq!(code_shadow["unmapped_paths"], serde_json::json!([]));
-    let code_strict = report(code_repo.path(), &["--strict"], 1);
-    assert_eq!(
-        code_strict["configured_targets"],
-        code_shadow["configured_targets"]
-    );
-    assert!(!code_repo.path().join("ran-marker").exists());
 
     // 2. Scaffold diff
-    let scaffold_repo = seed_configured_repo();
-    write_file(
-        scaffold_repo.path(),
+    assert_single_surface_diff(
         "assets/scaffold/templates/readme.md",
         "# template\n",
-    );
-    let scaffold_shadow = report(scaffold_repo.path(), &[], 0);
-    assert_eq!(scaffold_shadow["scanned_paths"], 1);
-    assert_eq!(
-        scaffold_shadow["affected_paths"],
-        serde_json::json!(["assets/scaffold/templates/readme.md"])
-    );
-    assert_eq!(
-        target_names(&scaffold_shadow),
-        ["scaffold-tests", "shared-lint"]
-    );
-    assert_eq!(scaffold_shadow["unmapped_paths"], serde_json::json!([]));
-    assert_eq!(
-        report(scaffold_repo.path(), &["--strict"], 0)["configured_targets"],
-        scaffold_shadow["configured_targets"]
+        &["scaffold-tests", "shared-lint"],
+        0,
     );
 
     // 3. Documentation diff (includes transitive prerequisite build-tool)
-    let docs_repo = seed_configured_repo();
-    write_file(docs_repo.path(), "docs/api.md", "# API\n");
-    let docs_shadow = report(docs_repo.path(), &[], 0);
-    assert_eq!(docs_shadow["scanned_paths"], 1);
-    assert_eq!(
-        docs_shadow["affected_paths"],
-        serde_json::json!(["docs/api.md"])
-    );
-    assert_eq!(
-        target_names(&docs_shadow),
-        ["build-tool", "docs-tests", "shared-lint"]
-    );
-    assert_eq!(docs_shadow["unmapped_paths"], serde_json::json!([]));
-    assert_eq!(
-        report(docs_repo.path(), &["--strict"], 0)["configured_targets"],
-        docs_shadow["configured_targets"]
+    assert_single_surface_diff(
+        "docs/api.md",
+        "# API\n",
+        &["build-tool", "docs-tests", "shared-lint"],
+        0,
     );
 
     // 4. Mixed diff: names all affected paths, deduplicates shared targets, stable across runs
