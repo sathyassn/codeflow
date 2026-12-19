@@ -574,12 +574,13 @@ and CI runs it again.
 | Captured output | Bounded, with truncation reported |
 | `test setup` | Detects only at the repository root; monorepos declare package `cwd` targets; never automatically replaces populated or malformed config |
 
-`codeflow test surface` classifies staged, unstaged and non-ignored untracked
-paths by whole words (case-insensitively, split on punctuation):
+Run `codeflow test surface` before committing. It classifies staged, unstaged
+and non-ignored untracked paths by whole words (case-insensitively, split on
+punctuation):
 
 | `test surface` rule | Behavior |
 |---|---|
-| Output and exit | JSON reports `scanned_paths` before filtering, plus changed paths, matching tests (class and path) and missing classes per surface; shadow mode exits 0 on gaps, `--strict` exits 1 and scan errors exit 2 |
+| Output and exit | JSON reports `scanned_paths` before filtering, `affected_paths`, deduplicated `configured_targets` from `.codeflow/test-config.json` (matched by `execution.run_everything`, `narrow` or unfiltered rules plus `requires`), `unmapped_paths`, and `findings` (changed paths, matching tests and missing classes per surface); shadow mode exits 0 on gaps, `--strict` exits 1 and scan or config errors exit 2 |
 | Test files | Recognizes code files under `tests/`, `__tests__/` or `test/` and names like `*_test.go`, `*.test.js`, `*.spec.ts`, `test_*.py`, `*_probe.rs` and `tests.rs`; Rust command directories named `test/` under `src/` alone do not qualify; deleted tests and files under `fixtures/`, `helpers/`, `testdata/` or `mocks/` supply no evidence |
 | Class words | `unit`, `integration` (also `contract` or `e2e`) and `adversarial` (also `probe`, `probes` or `negative`); without a class word, tests default to unit except Rust files under `tests/` outside `src/`, which default to integration |
 | Limits | Names cannot prove coverage and the scan excludes committed changes; inspect the diff and run tests separately |
