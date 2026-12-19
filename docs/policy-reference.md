@@ -2417,24 +2417,32 @@ Four narrow cases do not trip `git.policy_authority`:
 - **Literal string mentions in data:** both shell and non-shell scripts
   distinguish setting or exporting a `GIT_CONFIG*` variable (environment map or
   attribute writes, `putenv`/`setenv`/`setdefault`/`store`/`set`, dict/object
-  entries, keyword arguments, `update`/`dict` pairs, and shell-execution sinks
-  such as `os.system` or `subprocess.run`) from mentioning the variable name in
-  comments, docstrings, assertions, denylist sets or lists, reads, or
-  deletions. String concatenation (`"GIT_CONFIG_" + "GLOBAL"`) and simple
-  variable aliases (`key = "GIT_CONFIG_GLOBAL"; os.environ[key] = ...`) are
-  resolved and still refused.
-- **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file
-  (matching a test filename such as `test_*.py`, `*_test.py`, `test_*.sh`,
-  `*_test.sh`, `*.bats`, `*.test.js`, `*_spec.rb`, or `*.t` and containing test
-  definitions) that creates and acts on an isolated temporary repository
-  (`tempfile.TemporaryDirectory`, `mkdtemp`, pytest `tmp_path`/`tmpdir`,
-  `mktemp`, or equivalent alongside `git init` or `git clone`) may set
+  entries, keyword arguments, `update`/`dict` pairs, and call-form-aware
+  process execution sinks: shell-execution forms such as `os.system`,
+  `subprocess.run(..., shell=True)`, `execSync`, and single-string Ruby/Perl
+  `system`, plus direct argument vectors invoking `env`, a shell `-c` operand,
+  or inline interpreter code such as `python3 -c` or `node -e`) from mentioning
+  the variable name in comments, docstrings, assertions, denylist sets or
+  lists, reads, deletions, or literal arguments in a direct argument vector
+  with shell execution disabled. String concatenation (`"GIT_CONFIG_" +
+  "GLOBAL"`) and simple variable aliases (`key = "GIT_CONFIG_GLOBAL";
+  os.environ[key] = ...`) are resolved and still refused.
+- **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file read
+  completely within the 256 KiB cap (matching a test filename such as
+  `test_*.py`, `*_test.py`, `test_*.sh`, `*_test.sh`, `*.bats`, `*.test.js`,
+  `*_spec.rb`, or `*.t` and containing test definitions) that creates and binds
+  an isolated temporary repository (`tempfile.TemporaryDirectory`, `mkdtemp`,
+  `test_*` pytest `tmp_path`/`tmpdir` fixtures, `mktemp`, or equivalent with no
+  untrusted parent directory override or reassignment, paired with an actual
+  `git init` or `git clone` targeting that temporary directory) may set
   `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
-  override value points to null (`os.devnull`, `/dev/null`, `NUL`, or empty) or
-  a path derived directly from a test-created temporary directory with no `..`
-  traversal. Pointing `GIT_CONFIG_GLOBAL` at a home, system, repository, shared
-  `/tmp`, or opaque path, setting any other `GIT_CONFIG*` variable, or
-  borrowing a test-like path from a non-test script remains refused.
+  override value is provably null (`os.devnull`, `/dev/null`, `NUL`, or empty)
+  or derived directly from a test-created temporary directory with no `..`
+  traversal, and every `git` operation receiving the override targets a proven
+  temporary directory. Oversized tests, ambiguous or reassigned temporary
+  paths, unbound `git` calls, overrides targeting a home, system, repository,
+  shared `/tmp`, or opaque path, any other `GIT_CONFIG*` variable, and
+  non-test scripts borrowing a test-like path remain refused.
 
 Command-local reader environment entries are limited to `GIT_CONFIG_*`,
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `XDG_CONFIG_HOME` and

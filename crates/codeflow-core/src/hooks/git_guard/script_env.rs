@@ -840,10 +840,13 @@ fn inspect_script_path(
         let tokens = analysis::tokenize_non_shell(&body, lang);
         let overrides = analysis::extract_non_shell_overrides(&tokens, lang);
         if let Some(first) = overrides.first() {
-            found_violation = true;
-            if !trust.is_landed(path, blob)
-                && !analysis::is_isolated_non_shell_test(path, lang, &tokens, &overrides)
-            {
+            // An oversized file was read only as a prefix, so neither landed
+            // trust (`blob == None`) nor the isolated-test exception may apply.
+            let excused = !oversized
+                && (trust.is_landed(path, blob)
+                    || analysis::is_isolated_non_shell_test(path, lang, &tokens, &overrides));
+            if !excused {
+                found_violation = true;
                 push_unique(violations, script_git_config_violation(shown, &first.var));
             }
         }
@@ -921,10 +924,14 @@ fn inspect_script_path(
                 push_unique(violations, script_git_config_violation(shown, var));
             }
         } else if let Some((var, _)) = config_overrides.first() {
-            found_violation = true;
-            if !trust.is_landed(path, blob)
-                && !analysis::is_isolated_shell_test(path, &body, &config_overrides)
-            {
+            // Require a complete read before granting landed trust or the
+            // isolated-test exception so an oversized file never passes on a
+            // prefix alone.
+            let excused = !oversized
+                && (trust.is_landed(path, blob)
+                    || analysis::is_isolated_shell_test(path, &body, &config_overrides));
+            if !excused {
+                found_violation = true;
                 push_unique(violations, script_git_config_violation(shown, var));
             }
         }
@@ -2840,6 +2847,373 @@ ENV.delete('GIT_CONFIG_GLOBAL')\n",
             assert!(
                 policy_authority_blocks(&report.violations),
                 "expected `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn oversized_isolated_tests_refused_in_both_branches() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+        let padding = "# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50);
+
+        let mut big_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_oversized():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = os.environ.copy()\n\
+        env[\"GIT_CONFIG_GLOBAL\"] = os.devnull\n\
+        env[\"GIT_CONFIG_NOSYSTEM\"] = \"1\"\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+            .to_string();
+        big_py.push_str(&padding);
+        write_script(dir.path(), "tests/test_oversized_isolated.py", &big_py);
+
+        let mut big_sh = "#!/bin/sh\n\
+test_oversized() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" GIT_CONFIG_NOSYSTEM=1 git init \"$tmp/repo\"\n\
+}\n"
+        .to_string();
+        big_sh.push_str(&padding);
+        write_script(dir.path(), "tests/test_oversized_isolated.sh", &big_sh);
+
+        for cmd in [
+            "python3 tests/test_oversized_isolated.py",
+            "sh tests/test_oversized_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected oversized isolated test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn isolated_test_requires_proven_temp_path_and_bound_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Positive controls: proven temp path and bound isolated git operations.
+        write_script(
+            dir.path(),
+            "tests/test_multi_op_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_multi_op(tmp_path):\n\
+    repo = tmp_path / \"repo\"\n\
+    cfg = tmp_path / \"gitconfig\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(cfg), \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n\
+    subprocess.run([\"git\", \"init\", str(repo)], env=env, check=True)\n\
+    subprocess.run([\"git\", \"-C\", str(repo), \"status\"], env=env, check=True)\n\
+    subprocess.run([\"git\", \"status\"], cwd=repo, env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_mkdtemp_prefix_isolated.py",
+            "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mkdtemp():\n\
+    tmp = tempfile.mkdtemp(prefix=\"cf-test-\")\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.join(tmp, \"gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", os.path.join(tmp, \"repo\")], env=env, check=True)\n",
+        );
+        write_script(
+            dir.path(),
+            "tests/test_shell_derived_isolated.sh",
+            "#!/bin/sh\n\
+test_derived() {\n\
+  tmp=$(mktemp -d)\n\
+  repo=\"$tmp/repo\"\n\
+  cfg=\"$tmp/gitconfig\"\n\
+  GIT_CONFIG_GLOBAL=\"$cfg\" GIT_CONFIG_NOSYSTEM=1 git init \"$repo\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C \"$repo\" status\n\
+}\n",
+        );
+        for cmd in [
+            "python3 tests/test_multi_op_isolated.py",
+            "python3 tests/test_mkdtemp_prefix_isolated.py",
+            "sh tests/test_shell_derived_isolated.sh",
+        ] {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected bound isolated test `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Unproven temp path provenance and unbound operations in Python MUST be refused.
+        let bad_python = [
+            (
+                "tests/test_unproven_ternary_mkdtemp.py",
+                "import os, subprocess, tempfile\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    cfg = str(Path.home() / \".gitconfig\") if tempfile.mkdtemp else str(tmp_path / \"cfg\")\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_wrapped_mkdtemp.py",
+                "import os, subprocess, tempfile\n\
+def evil_wrap(d):\n\
+    return \"/etc/gitconfig\"\n\
+def test_bad(tmp_path):\n\
+    cfg = evil_wrap(tempfile.mkdtemp())\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_tempdir_custom_dir.py",
+                "import os, subprocess, tempfile\n\
+from pathlib import Path\n\
+def test_bad():\n\
+    with tempfile.TemporaryDirectory(dir=str(Path.home())) as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.join(tmp, \"cfg\")}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_empty_null_concat.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    base = \"\"\n\
+    cfg = base + \"/etc/gitconfig\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unproven_derived_poisoned.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    base = tmp_path\n\
+    cfg = base / \"cfg\"\n\
+    base = Path.home()\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(cfg)}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_mention_git_init.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    note = \"git init\"\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_dot_git_init.py",
+                "import os, subprocess, tempfile\n\
+def test_bad():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", \".\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_second_git_call.py",
+                "import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"cfg\")}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
+            ),
+            (
+                "tests/test_unbound_monkeypatch_real_repo.py",
+                "import subprocess\n\
+def test_bad(tmp_path, monkeypatch):\n\
+    monkeypatch.setenv(\"GIT_CONFIG_GLOBAL\", str(tmp_path / \"cfg\"))\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n\
+    subprocess.run([\"git\", \"status\"], check=True)\n",
+            ),
+            (
+                "tests/test_unproven_helper_tmp_path_shadow.py",
+                "import os, subprocess\n\
+from pathlib import Path\n\
+def _helper(tmp_path):\n\
+    return {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \".gitconfig\")}\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=_helper(Path.home()), check=True)\n",
+            ),
+        ];
+        for (file, body) in bad_python {
+            write_script(dir.path(), file, body);
+            let cmd = format!("python3 {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected unproven/unbound Python test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+
+        // Unproven temp path provenance and unbound operations in Shell MUST be refused.
+        let bad_shell = [
+            (
+                "tests/test_shell_mktemp_suffix_traversal.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)/../../etc\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_mktemp_custom_parent.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -p /etc -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_poisoned_before_mktemp.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=/etc\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL=\"$tmp/gitconfig\" git init \"$tmp/repo\"\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_mention_only.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  echo \"mktemp\"\n\
+  echo \"git init\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_unbound_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  git init \"$tmp/repo\"\n\
+  GIT_CONFIG_GLOBAL=/dev/null git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_export_unbound_status.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  export GIT_CONFIG_GLOBAL=/dev/null\n\
+  git init \"$tmp/repo\"\n\
+  git status\n\
+}\n",
+            ),
+            (
+                "tests/test_shell_single_quoted_temp_var.sh",
+                "#!/bin/sh\n\
+test_bad() {\n\
+  tmp=$(mktemp -d)\n\
+  GIT_CONFIG_GLOBAL='$tmp/gitconfig' git init \"$tmp/repo\"\n\
+}\n",
+            ),
+        ];
+        for (file, body) in bad_shell {
+            write_script(dir.path(), file, body);
+            let cmd = format!("sh {file}");
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected unproven/unbound Shell test `{cmd}` to be refused, got {:?}",
+                report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn subprocess_direct_argv_literal_allowed_while_shell_and_env_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Direct argument-vector controls: literal data passed with shell disabled MUST be allowed.
+        let allowed = [
+            (
+                "tools/print_arg.py",
+                "python3 tools/print_arg.py",
+                "import subprocess\n\
+subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=documentation\"], check=True)\n\
+subprocess.run([\"printf\", \"%s\\n\", \"GIT_CONFIG_GLOBAL=documentation\"], shell=False)\n\
+subprocess.run([\"python3\", \"-c\", \"print('GIT_CONFIG_GLOBAL=documentation')\"])\n",
+            ),
+            (
+                "tools/print_arg.js",
+                "node tools/print_arg.js",
+                "const { spawnSync, execFileSync } = require('child_process');\n\
+spawnSync('echo', ['GIT_CONFIG_GLOBAL=documentation']);\n\
+execFileSync('echo', ['GIT_CONFIG_GLOBAL=documentation']);\n",
+            ),
+            (
+                "tools/print_arg.rb",
+                "ruby tools/print_arg.rb",
+                "system('echo', 'GIT_CONFIG_GLOBAL=documentation')\n",
+            ),
+        ];
+        for (file, cmd, body) in allowed {
+            write_script(dir.path(), file, body);
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report.violations.is_empty(),
+                "expected direct argv literal `{cmd}` to be allowed, got {:?}",
+                report.violations
+            );
+        }
+
+        // Shell execution and env-setting argument vectors MUST still be refused.
+        let refused = [
+            (
+                "tools/bad_shell_true.py",
+                "python3 tools/bad_shell_true.py",
+                "import subprocess\n\
+subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True)\n",
+            ),
+            (
+                "tools/bad_env_argv.py",
+                "python3 tools/bad_env_argv.py",
+                "import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"])\n",
+            ),
+            (
+                "tools/bad_sh_c_argv.py",
+                "python3 tools/bad_sh_c_argv.py",
+                "import subprocess\n\
+subprocess.run([\"sh\", \"-c\", \"GIT_CONFIG_GLOBAL=/tmp/evil git status\"])\n",
+            ),
+            (
+                "tools/bad_py_c_argv.py",
+                "python3 tools/bad_py_c_argv.py",
+                "import subprocess\n\
+subprocess.run([\"python3\", \"-c\", \"import os; os.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil'\"])\n",
+            ),
+            (
+                "tools/bad_node_env.js",
+                "node tools/bad_node_env.js",
+                "const { spawnSync } = require('child_process');\n\
+spawnSync('env', ['GIT_CONFIG_GLOBAL=/tmp/evil', 'git', 'status']);\n",
+            ),
+            (
+                "tools/bad_node_shell.js",
+                "node tools/bad_node_shell.js",
+                "const { spawnSync } = require('child_process');\n\
+spawnSync('GIT_CONFIG_GLOBAL=/tmp/evil git status', { shell: true });\n",
+            ),
+            (
+                "tools/bad_ruby_shell.rb",
+                "ruby tools/bad_ruby_shell.rb",
+                "system('GIT_CONFIG_GLOBAL=/tmp/evil git status')\n",
+            ),
+        ];
+        for (file, cmd, body) in refused {
+            write_script(dir.path(), file, body);
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected shell/env exec `{cmd}` to be refused, got {:?}",
                 report.violations
             );
         }

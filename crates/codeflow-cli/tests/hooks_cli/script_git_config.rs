@@ -330,6 +330,7 @@ fn git_guard_allows_landed_tools_and_refuses_their_local_edits() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn git_guard_handles_item_2457_false_positive_classes_end_to_end() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "task/item-2457");
@@ -384,15 +385,58 @@ with tempfile.TemporaryDirectory() as tmp:\n\
     subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
     );
 
-    // Class 2: literal-string-in-data allowed; actual setter refused.
+    // Class 2: literal-string-in-data allowed (including direct argv literals); actual setter refused.
     write_script(
         dir.path(),
         "tools/repo/checks/tests/test_merge_queue_contract.py",
         "#!/usr/bin/env python3\n\
+import subprocess\n\
 FORBIDDEN = {\"GIT_CONFIG\", \"GIT_CONFIG_GLOBAL\"}\n\
 SAMPLE = \"export GIT_CONFIG_GLOBAL=/tmp/x\\n\"\n\
 def test_contract():\n\
-    assert \"GIT_CONFIG_GLOBAL\" in SAMPLE\n",
+    assert \"GIT_CONFIG_GLOBAL\" in SAMPLE\n\
+    subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=documentation\"], check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "tools/bad_env_argv.py",
+        "#!/usr/bin/env python3\n\
+import subprocess\n\
+subprocess.run([\"env\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"])\n",
+    );
+
+    // H-1: oversized isolated test with inert padding (>256 KiB) must be refused.
+    let mut big_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_oversized():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+        .to_string();
+    big_py.push_str(&"# padding\n".repeat(27_000));
+    write_script(dir.path(), "tests/test_oversized_isolated.py", &big_py);
+
+    // H-2: unproven temp path expression and unbound git call must be refused.
+    write_script(
+        dir.path(),
+        "tests/test_unproven_temp.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+from pathlib import Path\n\
+def test_bad(tmp_path):\n\
+    cfg = str(Path.home() / \".gitconfig\") if tempfile.mkdtemp else str(tmp_path / \"cfg\")\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": cfg}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], env=env, check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "tests/test_unbound_git.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"repo\")], check=True)\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": str(tmp_path / \"cfg\")}\n\
+    subprocess.run([\"git\", \"status\"], env=env, check=True)\n",
     );
 
     // Class 3: plain bash -n / sh -n allowed; execution and code-running flags refused.
@@ -419,6 +463,10 @@ def test_contract():\n\
 
     for refused in [
         "python3 tests/test_bad_home.py",
+        "python3 tests/test_oversized_isolated.py",
+        "python3 tests/test_unproven_temp.py",
+        "python3 tests/test_unbound_git.py",
+        "python3 tools/bad_env_argv.py",
         "python3 scripts/prepare_owner.py",
         "python3 tests/helper_runner.py",
         "python3 tests/test_top_level_script.py",
