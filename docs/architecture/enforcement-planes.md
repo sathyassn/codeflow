@@ -153,6 +153,8 @@ default branch at one commit, and nothing else (ADR-0091).
   pull into an explicit tracking destination or from another source, remote
   identity changes, writes to transport configuration, the global Git config
   files and the common Git directory's refs and config.
+- `git-guard` inspects executed scripts for `GIT_CONFIG*` overrides under
+  `git.policy_authority` ([executed scripts and Git configuration overrides](../policy-reference.md#executed-scripts-and-git-configuration-overrides)).
 - Fetch, pull and remote update compare each selected remote's effective URL
   with its configured URL.
 - Missing authority refuses and names `git fetch` or the operator's

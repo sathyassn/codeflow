@@ -267,11 +267,12 @@ fn git_guard_allows_landed_tools_and_refuses_their_local_edits() {
         );
     }
 
-    // A working-tree edit, an untracked copy and a new script stay refused.
+    // A working-tree edit of an env-setting landed script, an untracked copy,
+    // and a new script stay refused.
     write_script(
         &work,
-        "tools/repo/agent-auth/agent_auth.py",
-        &format!("{DENYLIST_TOOL}# local edit\n"),
+        "run_tests.py",
+        &format!("{FIXTURE_RUNNER}# local edit\n"),
     );
     write_script(&work, "tests/test_copy.py", FIXTURE_RUNNER);
     write_script(
@@ -280,7 +281,7 @@ fn git_guard_allows_landed_tools_and_refuses_their_local_edits() {
         "import os\nos.environ['GIT_CONFIG_GLOBAL'] = '/tmp/evil.cfg'\n",
     );
     for command in [
-        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
+        "python3 run_tests.py",
         "python3 tests/test_copy.py",
         "python3 evil.py",
     ] {
@@ -299,16 +300,142 @@ fn git_guard_allows_landed_tools_and_refuses_their_local_edits() {
 
     // An edit committed on the task branch is not landed until the
     // authority holds it.
-    git(&work, &["add", "tools/repo/agent-auth/agent_auth.py"]);
+    git(&work, &["add", "run_tests.py"]);
     git(&work, &["commit", "-q", "-m", "chore: local edit"]);
-    let out = run_git_guard(
-        &work,
-        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
-    );
+    let out = run_git_guard(&work, "python3 run_tests.py");
     assert_eq!(
         out.status.code(),
         Some(2),
         "expected a committed but unlanded edit to be refused, stderr:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+
+    // Editing a denylist tool that only mentions GIT_CONFIG as literal string
+    // data stays allowed (item 2457 class 2).
+    write_script(
+        &work,
+        "tools/repo/agent-auth/agent_auth.py",
+        &format!("{DENYLIST_TOOL}# local edit\n"),
+    );
+    let out = run_git_guard(
+        &work,
+        "python3 -I tools/repo/agent-auth/agent_auth.py pr create --help",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected literal-string denylist edit to pass, stderr:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn git_guard_handles_item_2457_false_positive_classes_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "task/item-2457");
+
+    // Class 1: isolated temp-repo test files allowed; adversarial (a) & (b) refused.
+    write_script(
+        dir.path(),
+        "tests/test_owner_preparation.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_owner_prep():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull, \"GIT_CONFIG_NOSYSTEM\": \"1\"}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "tests/test_bad_home.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess\n\
+def test_bad(tmp_path):\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.path.expanduser(\"~/.gitconfig\")}\n\
+    subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "scripts/prepare_owner.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_borrow():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "tests/helper_runner.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_borrow():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+    );
+    write_script(
+        dir.path(),
+        "tests/test_top_level_script.py",
+        "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+with tempfile.TemporaryDirectory() as tmp:\n\
+    env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+    subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n",
+    );
+
+    // Class 2: literal-string-in-data allowed; actual setter refused.
+    write_script(
+        dir.path(),
+        "tools/repo/checks/tests/test_merge_queue_contract.py",
+        "#!/usr/bin/env python3\n\
+FORBIDDEN = {\"GIT_CONFIG\", \"GIT_CONFIG_GLOBAL\"}\n\
+SAMPLE = \"export GIT_CONFIG_GLOBAL=/tmp/x\\n\"\n\
+def test_contract():\n\
+    assert \"GIT_CONFIG_GLOBAL\" in SAMPLE\n",
+    );
+
+    // Class 3: plain bash -n / sh -n allowed; execution and code-running flags refused.
+    write_script(
+        dir.path(),
+        "tsk274-person-push.sh",
+        "#!/usr/bin/env bash\nGIT_CONFIG_GLOBAL=/tmp/custom.cfg git status\n",
+    );
+
+    for allowed in [
+        "python3 tests/test_owner_preparation.py",
+        "python3 tools/repo/checks/tests/test_merge_queue_contract.py",
+        "bash -n tsk274-person-push.sh",
+        "sh -n tsk274-person-push.sh",
+    ] {
+        let out = run_git_guard(dir.path(), allowed);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for `{allowed}`, stderr:\n{stderr}"
+        );
+    }
+
+    for refused in [
+        "python3 tests/test_bad_home.py",
+        "python3 scripts/prepare_owner.py",
+        "python3 tests/helper_runner.py",
+        "python3 tests/test_top_level_script.py",
+        "bash tsk274-person-push.sh",
+        "bash -n -i tsk274-person-push.sh",
+        "bash -n +n tsk274-person-push.sh",
+    ] {
+        let out = run_git_guard(dir.path(), refused);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for `{refused}`, stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("git.policy_authority"),
+            "expected `git.policy_authority` for `{refused}`:\n{stderr}"
+        );
+    }
 }

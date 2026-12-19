@@ -2386,6 +2386,56 @@ configuration-dependent decisions unverifiable.
 Configuration or refs supplied as data through variables or xargs, such as
 `V=$(cat f); git push origin "$V"`, are not judged.
 
+### Executed scripts and Git configuration overrides
+
+When an agent command runs a script file through a shell (`sh`, `bash`, `zsh`,
+`dash`, `source`, `.`), a supported non-shell interpreter (`python`, `python3`,
+`perl`, `ruby`, `node`), or a direct executable path, `git-guard` inspects the
+script body (up to 256 KiB and nesting depth 4) and refuses under
+`git.policy_authority` if the script sets or exports `GIT_CONFIG`,
+`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`,
+`GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` or `GIT_CONFIG_PARAMETERS`, or exceeds
+the inspection size or depth cap. Setting `core.hooksPath` through
+`GIT_CONFIG_*` remains a `git.hook_integrity` finding. `GIT_CONFIG_NOSYSTEM`,
+`unset`, `env -u`, and bare `export VAR` without an assignment are allowed.
+
+Four narrow cases do not trip `git.policy_authority`:
+
+- **Landed repository scripts:** a regular, non-symlink script whose exact
+  bytes match the blob recorded at that repository-relative path by the session
+  repository's policy authority commit and tracked at stage 0 in the index is
+  not refused for its own `GIT_CONFIG*` overrides. Nested scripts it invokes
+  and any `core.hooksPath` injection are still judged.
+- **Plain read-only shell syntax checks:** `bash -n <file>`, `sh -n <file>`,
+  and `-o noexec` on POSIX/Bourne shells (`sh`, `bash`, `rbash`, `dash`, `zsh`,
+  `ksh`, `mksh`, `lksh`, `oksh`, `posh`, `yash`, `ash`) with at most `-v`,
+  `--posix`, and `--` before the file operand do not execute the script and are
+  not inspected. Execution without `-n`, any `+` option (`+n`, `+o noexec`),
+  flags that run code or cancel `-n` (`-c`, `--command`, `-i`, `-l`, `--login`,
+  `--rcfile`, `--init-file`), `BASH_ENV` or `ENV` startup overrides, and
+  non-POSIX shells such as `pwsh -n` remain inspected and refused.
+- **Literal string mentions in data:** both shell and non-shell scripts
+  distinguish setting or exporting a `GIT_CONFIG*` variable (environment map or
+  attribute writes, `putenv`/`setenv`/`setdefault`/`store`/`set`, dict/object
+  entries, keyword arguments, `update`/`dict` pairs, and shell-execution sinks
+  such as `os.system` or `subprocess.run`) from mentioning the variable name in
+  comments, docstrings, assertions, denylist sets or lists, reads, or
+  deletions. String concatenation (`"GIT_CONFIG_" + "GLOBAL"`) and simple
+  variable aliases (`key = "GIT_CONFIG_GLOBAL"; os.environ[key] = ...`) are
+  resolved and still refused.
+- **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file
+  (matching a test filename such as `test_*.py`, `*_test.py`, `test_*.sh`,
+  `*_test.sh`, `*.bats`, `*.test.js`, `*_spec.rb`, or `*.t` and containing test
+  definitions) that creates and acts on an isolated temporary repository
+  (`tempfile.TemporaryDirectory`, `mkdtemp`, pytest `tmp_path`/`tmpdir`,
+  `mktemp`, or equivalent alongside `git init` or `git clone`) may set
+  `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
+  override value points to null (`os.devnull`, `/dev/null`, `NUL`, or empty) or
+  a path derived directly from a test-created temporary directory with no `..`
+  traversal. Pointing `GIT_CONFIG_GLOBAL` at a home, system, repository, shared
+  `/tmp`, or opaque path, setting any other `GIT_CONFIG*` variable, or
+  borrowing a test-like path from a non-test script remains refused.
+
 Command-local reader environment entries are limited to `GIT_CONFIG_*`,
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `XDG_CONFIG_HOME` and
 `GIT_CEILING_DIRECTORIES`; other names are unverifiable. `--config-env` alias
