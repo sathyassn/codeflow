@@ -27,19 +27,11 @@ text = """
 - **Areas:** {{AREAS}}
 - **Tier:** {{TIER}}
 
-This file is the canonical instruction set for any agent or human working in
-this repo. The block between the codeflow markers below is maintained by
-`codeflow update`; everything outside it is project-owned, so extend it freely.
+`codeflow update` owns the marked block. Add project rules below it.
 
 <!-- codeflow:managed:begin scaffold={{SCAFFOLD_VERSION}} -->
-<!-- Owned by `codeflow update`; project text goes below the end marker. -->
-
-## How to use this map
-
-Each always rule is one line with a pointer; each row names what to do, and
-a `MUST OPEN` pointer is read before acting.
-Precedence: operator, nearest AGENTS.md, parent, skill defaults; safety
-floors and [enforced] rules hold under all.
+Open bare rule filenames under `.codeflow/rules/`; a `MUST OPEN` pointer is read before acting.
+Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors and [enforced] rules always hold.
 """
 
 [[agents]]
@@ -47,10 +39,7 @@ tiers = ["minimal"]
 text = """
 ## What this tier installs
 
-The **minimal** tier is the git-discipline enforcement floor plus working
-principles, without the method (skills, reviewer agents, knowledge docs,
-work records), so this map points only at files installed here.
-`codeflow init --standard` adds the method and rewrites this block.
+Minimal installs the git floor and rules. `codeflow init --standard` adds the method.
 """
 
 [[agents]]
@@ -84,8 +73,7 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
 [[agents]]
 tiers = ["minimal"]
 text = """
-**Mechanics:** the rows name each `codeflow` verb where it is used;
-`codeflow --help` lists them all.
+Use `codeflow --help` for commands.
 """
 
 [[agents]]
@@ -115,13 +103,13 @@ see = ["cf-model-orchestrator"]
 [[rule]]
 id = "outcome"
 title = "Work to the outcome."
-text = "Name the result, who uses it and the evidence that would establish it; a gate or criterion is evidence toward the result, never the result. Separate what is done here from what still depends on other work."
+text = "Name the result, user and proof. Gates are evidence. Separate finished work from dependencies."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "evidence"
 title = "Evidence, never assumption."
-text = "Every claim carries file:line, command output or a reproducible check; say what was not verified. State that can change is checked live when stated or acted on; an earlier result is a lead, never a fact. Another model's work counts only with native, recheckable provenance."
+text = "Cite file:line, output or a reproducible check. Verify live state, say what was not verified and require native provenance for peer work."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -140,54 +128,54 @@ see = ["cf-method/references/autonomy.md"]
 [[rule]]
 id = "challenge"
 title = "Challenge independently."
-text = "Evidence and honest analysis outrank agreement, the operator's included; say so when you see a better path; the operator decides."
+text = "Evidence and honest analysis outrank agreement. Offer the better path. The operator decides."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "materiality"
 title = "Find broadly; act by materiality."
-text = "Cosmetics never displace consequential work. A finding inside open work is fixed in its PR; a material issue nothing open covers gets one tracked item; nits are recorded, never farmed."
+text = "Fix findings in the open PR that owns them. Track uncovered material issues once. Record nits."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "proof"
 title = "Prove it where it runs."
-text = "Verify at the surface the change affects and what it touches upstream and downstream; disclose a mocked boundary."
+text = "Verify effects upstream, downstream and where users see them. Disclose mocks."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "plan"
 tiers = ["full"]
 title = "Plan once, at the breakdown."
-text = "A brief or spec is shaped once into an epic and outcome-sized tasks, or one standalone task (CodeFlow ADR-0076); work attaches to a task first and reuses the plan unless its outcome, interface, dependencies or safety change; one task is one PR."
+text = "Set outcome-sized tasks and criteria once (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One task per PR."
 see = ["cf-plan", "cf-method"]
 
 [[rule]]
 id = "plan"
 tiers = ["standard"]
 title = "Plan once, at the breakdown."
-text = "A brief is shaped once into outcome-sized units with criteria in the harness's task tools (CodeFlow ADR-0076); work attaches to a unit first and reuses the plan unless its outcome, interface, dependencies or safety change; one unit is one PR."
+text = "Set outcome-sized units and criteria in harness tasks (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One unit per PR."
 see = ["cf-plan", "cf-method"]
 
 [[rule]]
 id = "plan"
 tiers = ["minimal"]
 title = "Plan once, at the breakdown."
-text = "A request is shaped once into outcome-sized units with criteria in the harness's task tools (CodeFlow ADR-0076); work attaches to a unit first and reuses the plan unless its outcome, interface, dependencies or safety change; one unit is one PR."
+text = "Set outcome-sized units and criteria in harness tasks (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One unit per PR."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "owned"
 tiers = ["full"]
 title = "Change only work you own."
-text = "Every change that goes into a repository is part of a task, made by the session that owns that work; no ad hoc edits. A session that sees a needed change in work it does not own tells the owner."
+text = "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "owned"
 tiers = ["standard", "minimal"]
 title = "Change only work you own."
-text = "Every change that goes into a repository is part of a tracked unit of work, made by the session that owns that work; no ad hoc edits. A session that sees a needed change in work it does not own tells the owner."
+text = "Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -213,27 +201,27 @@ see = [".codeflow/rules/git-rules.md"]
 [[rule]]
 id = "process"
 title = "Only the operator adds process."
-text = "A rule adding a PR, approval, round or record to every piece of work, or a numeric cap, needs the operator's explicit approval with its protection and cost stated; reviewer agreement is never enough. Ranges here are orientation."
+text = "New recurring PRs, approvals, rounds, records or numeric caps require explicit operator approval of protection and cost."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
 id = "plain"
 tiers = ["standard", "full"]
 title = "Write plainly."
-text = "Everything you write, replies and status updates included, is simple, straightforward, clear and unambiguous, with the detail the reader needs and no more. Avoid mannered prose, writing that performs for effect: slogans, \"not X but Y\" turns, rhetorical triplets, dramatic fragments, stacked hedges, colon reveals, self-narration, ceremonial framing and walls of text. State the fact directly, and check what a reader could take it to mean."
+text = "Write plainly and briefly. Check what readers could take your words to mean."
 see = ["cf-editorial-review/references/editorial-smells.md"]
 
 [[rule]]
 id = "plain"
 tiers = ["minimal"]
 title = "Write plainly."
-text = "Everything you write, replies and status updates included, is simple, straightforward, clear and unambiguous, with the detail the reader needs and no more. Avoid mannered prose, writing that performs for effect: slogans, \"not X but Y\" turns, rhetorical triplets, dramatic fragments, stacked hedges, colon reveals, self-narration, ceremonial framing and walls of text. State the fact directly, and check what a reader could take it to mean."
+text = "Write plainly and briefly. Check what readers could take your words to mean."
 see = [".codeflow/rules/writing.md"]
 
 [[rule]]
 id = "writing"
 title = "Outcomes first, in words."
-text = "Replies, status and summaries lead with outcomes in plain words, with IDs and file names after: open with the result and where it stands, then what would change it and who resolves it, then what the reader must do; steps and tooling last. A summary anchors the reader in a few lines; titles name the subject in words; avoid em and en dashes in prose."
+text = "Replies, status and summaries lead with outcomes in plain words, with IDs and file names after. Anchor summaries. State what remains, who acts and what the reader must do, with steps last. Titles name the subject in words. Avoid em and en dashes in prose."
 see = [".codeflow/rules/writing.md"]
 
 [[rule]]
@@ -255,15 +243,15 @@ see = [".codeflow/rules/git-rules.md"]
 key = "session"
 group = "delivery"
 when = "start a session, or resume after compaction"
-action = "`codeflow orient`; re-read this block; state lives in its durable home, not chat"
+action = "Run `codeflow orient`, reread the map and recover durable state."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Sessions and state" }]
 
 [[moment]]
 key = "request"
 group = "delivery"
 tiers = ["full"]
-when = "take a new request or idea"
-action = "pick the outcome mode (research, plan, design, review, build, docs) and stop at its artifact; a build names outcome, user, proof and weight (one standalone task or an epic)"
+when = "take a request"
+action = "Name mode, outcome, user, proof and scope. Stop at the requested artifact."
 see = [
   { target = "cf-model-orchestrator", must_open = true, reason = "outcome mode, seats" },
   { target = "cf-method/references/workflow-lifecycle.md", must_open = true, reason = "the stage transitions" },
@@ -273,8 +261,8 @@ see = [
 key = "request"
 group = "delivery"
 tiers = ["standard"]
-when = "take a new request or idea"
-action = "pick the outcome mode (research, plan, design, review, build, docs) and stop at its artifact; a build names outcome, user, proof and weight (one tracked unit in one PR, or a body of units on an integration branch)"
+when = "take a request"
+action = "Name mode, outcome, user, proof and scope. Stop at the requested artifact."
 see = [
   { target = "cf-model-orchestrator", must_open = true, reason = "outcome mode, seats" },
   { target = "cf-method/references/workflow-lifecycle.md", must_open = true, reason = "the stage transitions" },
@@ -284,16 +272,16 @@ see = [
 key = "request"
 group = "delivery"
 tiers = ["minimal"]
-when = "take a new request or idea"
-action = "pick the outcome (research, plan, review, build, docs) and stop at its artifact; a build names outcome, user, proof and weight (one tracked unit in one PR, or a body of units on an integration branch)"
+when = "take a request"
+action = "Select mode. Name outcome, user, proof and scope."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Planning" }]
 
 [[moment]]
 key = "shape"
 group = "delivery"
 tiers = ["full"]
-when = "shape a brief or spec into an epic and tasks"
-action = "both lineages discover independently; one planning PR creates the epic and its tasks with criteria, edges, builders and reviewers; one other-lineage review; `codeflow validate --docs` green"
+when = "plan work"
+action = "Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Require other-lineage review and validate docs."
 see = [
   { target = "cf-plan", must_open = true, reason = "allocation verbs and the graph" },
 ]
@@ -302,8 +290,8 @@ see = [
 key = "shape"
 group = "delivery"
 tiers = ["standard"]
-when = "shape a brief or spec into units of work"
-action = "both lineages discover independently; one settled plan names each unit with criteria, dependencies, builder and reviewer; one other-lineage review"
+when = "plan work"
+action = "Set criteria, dependencies, builders and reviewers. Both lineages discover. Require other-lineage review."
 see = [
   { target = "cf-plan", must_open = true, reason = "the clarity gate and the plan form" },
 ]
@@ -312,8 +300,8 @@ see = [
 key = "shape"
 group = "delivery"
 tiers = ["minimal"]
-when = "shape a request into units of work"
-action = "plan once: criteria before building, in the harness's task tools; a multi-unit body lands on an integration branch cut from the target"
+when = "plan work"
+action = "Plan once, with criteria and dependencies."
 see = [
   { target = ".codeflow/rules/workflow-discipline.md", section = "Planning", note = "for sizing" },
   { target = ".codeflow/rules/git-rules.md", section = "Bodies of work" },
@@ -323,24 +311,24 @@ see = [
 key = "design"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "settle product, UX, UI or visual direction"
-action = "settle direction with evidence before building; a bounded change records `conform` or `N/A`"
+when = "settle design"
+action = "Settle direction with evidence. Record `conform` or `N/A` for bounded work."
 see = [{ target = "cf-design", note = "for a new user-facing surface", must_open = true, reason = "the DESIGN_INTENT record" }]
 
 [[moment]]
 key = "design"
 group = "delivery"
 tiers = ["minimal"]
-when = "settle product, UX, UI or visual direction"
-action = "settle direction with evidence before building; taste is the operator's"
+when = "settle design"
+action = "Settle direction before building."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Challenge decisions" }]
 
 [[moment]]
 key = "start"
 group = "delivery"
 tiers = ["full"]
-when = "start a task"
-action = "work-start check first (identity, intent-match, currency); one worktree per session; no task work at the root checkout; `codeflow work claim <id>` then `work start <id>` before edits; on an unlanded predecessor only at its reviewed SHA"
+when = "start work"
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Pin unlanded predecessors to their reviewed SHA."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
   { target = ".codeflow/rules/git-rules.md", must_open = true, reason = "the commit rules" },
@@ -350,8 +338,8 @@ see = [
 key = "start"
 group = "delivery"
 tiers = ["standard", "minimal"]
-when = "start a unit of work"
-action = "work-start check first (identity, intent-match, currency); one worktree per session; no task work at the root checkout; on an unlanded predecessor only at its reviewed SHA"
+when = "start work"
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Pin unlanded predecessors to their reviewed SHA."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
   { target = ".codeflow/rules/git-rules.md", must_open = true, reason = "the commit rules" },
@@ -362,9 +350,9 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "an adopted time-box profile holds each task to its band; the smallest durable change with its tests; a fix shows fail-before and pass-after; an incompatible commit carries `type!:` and a `BREAKING CHANGE:` footer; merge the current line in before review; cite targeted tests and `codeflow test --mode quick` once before ready; the full gate belongs to the landing candidate"
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Sync the line before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
 see = [
-  { target = "cf-develop", must_open = true, reason = "the build and verify loop; its naming step for every string a reader sees" },
+  { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },
 ]
 
@@ -373,31 +361,31 @@ key = "build"
 group = "delivery"
 tiers = ["minimal"]
 when = "build"
-action = "the smallest durable change with its tests; a fix shows fail-before and pass-after; an incompatible commit carries `type!:` and a `BREAKING CHANGE:` footer; push once, at ready; merge the current line in before review; cite targeted tests and `codeflow test --mode quick` once before ready; the full gate belongs to the landing candidate"
+action = "Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full gate belongs to the landing candidate."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Write only what earns its keep" }]
 
 [[moment]]
 key = "verify"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "verify before asking for review"
-action = "drive the real path of a changed journey; name what was not exercised; `codeflow validate --docs` for records or docs"
+when = "verify"
+action = "Drive the real journey. Report gaps. Run `codeflow validate --docs` for docs and records."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Prove it at every surface" }]
 
 [[moment]]
 key = "verify"
 group = "delivery"
 tiers = ["minimal"]
-when = "verify before asking for review"
-action = "drive the real path of a changed journey and name what was not exercised"
+when = "verify"
+action = "Exercise the real journey and disclose gaps."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Prove it at every surface" }]
 
 [[moment]]
 key = "pr"
 group = "delivery"
 tiers = ["full"]
-when = "open the PR"
-action = "one PR per task: code, tests, docs, criteria changes (a reason per removal), the acceptance completion last; update the truth it makes stale; checks follow effects, never labels; `Task: TSK-NNN` (the PR to main: its epic; planning PRs: epics); the PR stays draft until its required evidence exists; include the standing reviews `codeflow models resolve` owes for touched areas"
+when = "open a PR"
+action = "One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. Name `Task: TSK-NNN` or the epic. Complete acceptance last. Include standing reviews."
 see = [
   { target = "cf-ship", note = "steps 2 to 4", must_open = true, reason = "truth updates and release impact" },
   { target = "cf-ship/references/pr-evidence.md", must_open = true, reason = "the body `codeflow ci` reads" },
@@ -407,8 +395,8 @@ see = [
 key = "pr"
 group = "delivery"
 tiers = ["standard"]
-when = "open the PR"
-action = "one PR per unit: code, tests, docs, criteria changes (a reason per removal); update the truth it makes stale; checks follow effects, never labels; the `Task:` line names the tracked unit; the PR stays draft until its required evidence exists; include the standing reviews `codeflow models resolve` owes for touched areas"
+when = "open a PR"
+action = "One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. the `Task:` line names the tracked unit. Include standing reviews."
 see = [
   { target = "cf-ship", note = "steps 2 to 4", must_open = true, reason = "truth updates and release impact" },
   { target = "cf-ship/references/pr-evidence.md", must_open = true, reason = "the body `codeflow ci` reads" },
@@ -418,19 +406,19 @@ see = [
 key = "pr"
 group = "delivery"
 tiers = ["minimal"]
-when = "open the PR"
-action = "one PR per unit: code, tests, docs, criteria changes (a reason per removal); update the docs it makes stale; checks follow effects, never labels; the `Task:` line names the tracked unit; the PR stays draft until its required evidence exists"
-see = [{ target = ".codeflow/rules/git-rules.md", section = "PR bodies", must_open = true, reason = "the sections and evidence `codeflow ci` reads" }]
+when = "open a PR"
+action = "One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. the `Task:` line names the tracked unit."
+see = [{ target = ".codeflow/rules/git-rules.md", section = "PR bodies", must_open = true, reason = "CI evidence" }]
 
 [[moment]]
 key = "review"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "give a review"
-action = "review at four stages (plan settlement, PR ready, a landing candidate with a hand-resolved hunk, epic close); verdict: criteria with file:line, gates, findings by consequence (effort never lowers severity), nits with a disposition, what was not verified; only material findings block; include the standing reviews `codeflow models resolve` owes for touched areas"
+when = "review"
+action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Dispose of nits. Include standing reviews."
 see = [
-  { target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts", note = "for the stages, the sibling sweep and the security lens" },
-  { target = "cf-review", must_open = true, reason = "the unified pre-PR review standard, core lenses, test-quality bar and domain checklists" },
+  { target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts", note = "stages, sibling sweep and security" },
+  { target = "cf-review", must_open = true, reason = "review and test quality" },
   { target = "cf-reviewer", note = "for the same-family fallback agent and verdict format" },
   { target = "cf-consult", note = "for the other lineage" },
 ]
@@ -439,8 +427,8 @@ see = [
 key = "review"
 group = "delivery"
 tiers = ["minimal"]
-when = "give a review"
-action = "verdict: criteria with file:line, gates, findings by consequence (effort never lowers severity), nits with a disposition, what was not verified; only material findings block; look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change"
+when = "review"
+action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
@@ -448,7 +436,7 @@ key = "findings"
 group = "delivery"
 tiers = ["full"]
 when = "receive findings"
-action = "material findings are fixed in one batch in the open PR and confirmed by the finder; nits: `fix now`, `track once` (revisit event) or `drop` (reason); continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope"
+action = "Fix material findings together and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
 see = [{ target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -456,7 +444,7 @@ key = "findings"
 group = "delivery"
 tiers = ["standard"]
 when = "receive findings"
-action = "material findings are fixed in one batch in the open PR and confirmed by the finder; nits: `fix now`, `track once` (revisit event) or `drop` (reason); continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope"
+action = "Fix material findings together and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
 see = [{ target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -464,73 +452,73 @@ key = "findings"
 group = "delivery"
 tiers = ["minimal"]
 when = "receive findings"
-action = "material findings are fixed in one batch in the open PR and confirmed by the finder; nits: `fix now`, `track once` (revisit event) or `drop` (reason); continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope"
+action = "Batch material fixes and get finder confirmation."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
 key = "land"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "land a batch on the integration line"
-action = "one candidate per line at a time, lines in parallel, takes every PR reviewed and ready when the line lands, in dependency order; later ones join the next; a hand-resolved product hunk reopens that task's whole-unit review; one full gate and one hosted run on the exact candidate (a standalone PR is its own); red: diagnose first; drop a member only when evidence blames it; green: the line moves to the gated tree"
+when = "land a batch"
+action = "One ordered batch of all ready PRs per line. Re-review hand-resolved product hunks. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it."
 see = [{ target = "cf-method", section = "Managing a body of work", must_open = true, reason = "landing modes and drift control" }]
 
 [[moment]]
 key = "land"
 group = "delivery"
 tiers = ["minimal"]
-when = "land a batch on the integration line"
-action = "one candidate per line at a time, lines in parallel, takes every PR reviewed and ready when the line lands, in dependency order; later ones join the next; a hand-resolved product hunk reopens that task's whole-unit review; one full gate and one hosted run on the exact candidate (a standalone PR is its own); red: diagnose first; drop a member only when evidence blames it; green: the line moves to the gated tree"
+when = "land a batch"
+action = "One batch per line, all ready PRs in order. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Bodies of work" }]
 
 [[moment]]
 key = "close"
 group = "delivery"
 tiers = ["full"]
-when = "close an epic and open the PR to main"
-action = "prove the epic's criteria and journeys once on the final candidate, from task evidence; qualify once; `codeflow epic status <id> complete`; one PR to `main` naming the epic; the operator merges, never an agent"
+when = "close the body of work"
+action = "Prove the final epic, qualify once, then run `codeflow epic status <id> complete`. One epic PR to main, merged by the operator."
 see = [{ target = "cf-ship", note = "steps 5 to 9" }]
 
 [[moment]]
 key = "close"
 group = "delivery"
 tiers = ["standard"]
-when = "close a body of work and open the PR to main"
-action = "prove the body's criteria and journeys once on the final candidate, reusing settled unit evidence; one PR from the line to `main`; the operator merges, never an agent"
+when = "close the body of work"
+action = "Prove final criteria and journeys from unit evidence. One PR to main, merged by the operator."
 see = [{ target = "cf-ship", note = "steps 5 to 9" }]
 
 [[moment]]
 key = "close"
 group = "delivery"
 tiers = ["minimal"]
-when = "close a body of work and open the PR to main"
-action = "prove the body's criteria once on the final candidate, reusing each unit's settled evidence; one PR from the line to `main`; the operator merges, never an agent"
+when = "close the body of work"
+action = "Prove the final candidate. The operator merges the one PR to main."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Protected branches" }]
 
 [[moment]]
 key = "release"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "release or assess release impact"
-action = "follow the project's release policy and its one authoritative input; a reviewed merge is not publication; agents never publish or move tags"
+when = "assess or release"
+action = "Follow the project's release authority. Agents never publish or move tags."
 see = [{ target = "cf-ship/references/release-policy.md", note = "before impact, notes or publication" }]
 
 [[moment]]
 key = "release"
 group = "delivery"
 tiers = ["minimal"]
-when = "release"
-action = "follow the project's release policy and its one authoritative input; a reviewed merge is not publication; agents never publish or move tags"
+when = "assess or release"
+action = "Follow the project's release authority. Agents never publish or move tags."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Enforcement", note = "its release-policy paragraph" }]
 
 [[moment]]
 key = "cleanup"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "clean up after a landing"
-action = "whoever landed it cleans up in the same step; cleanup needs merge proof, an inactive owner and a clean worktree; remove the pushed branch and build output; never force-remove a dirty one; once a seat tab's unit lands, record its native resume id and close that tab only if this run created it"
+when = "clean up a landing"
+action = "Cleanup needs merge proof, inactive ownership and a clean worktree. The lander cleans up. Never force-remove dirty work."
 see = [
-  { target = ".codeflow/rules/worktrees.md", section = "Cleanup", must_open = true, reason = "what counts as proof and what to remove" },
+  { target = ".codeflow/rules/worktrees.md", section = "Cleanup", must_open = true, reason = "merge proof" },
   { target = "cf-herdr", section = "Cleanup" },
 ]
 
@@ -538,16 +526,16 @@ see = [
 key = "cleanup"
 group = "delivery"
 tiers = ["minimal"]
-when = "clean up after a landing"
-action = "whoever landed it cleans up in the same step; cleanup needs merge proof, an inactive owner and a clean worktree; remove the pushed branch and the build output; never force-remove a dirty one"
-see = [{ target = ".codeflow/rules/worktrees.md", section = "Cleanup", must_open = true, reason = "what counts as proof and what to remove" }]
+when = "clean up a landing"
+action = "Cleanup needs merge proof, inactive ownership and clean work."
+see = [{ target = ".codeflow/rules/worktrees.md", section = "Cleanup", must_open = true, reason = "merge proof" }]
 
 [[moment]]
 key = "status"
 group = "delivery"
 tiers = ["standard", "full"]
-when = "report status or hand off"
-action = "before reporting or handing the operator a command, check live each changeable fact it rests on (refs, PRs, checks, seats), or mark it unverified with its last check time; sweep lanes and seats for items parked on process; each item by its outcome in words, IDs after; operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed"
+when = "report or hand off"
+action = "Verify live facts or mark the last check. Put operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed. Sweep blocked seats."
 see = [
   { target = ".codeflow/rules/writing.md", section = "Replies and status" },
   { target = "cf-method/references/autonomy.md", section = "Multi-session coordination" },
@@ -558,8 +546,8 @@ see = [
 key = "status"
 group = "delivery"
 tiers = ["minimal"]
-when = "report status or hand off"
-action = "before reporting or handing the operator a command, check live each changeable fact it rests on (refs, PRs, checks, seats), or mark it unverified with its last check time; each item by its outcome in words, IDs after; operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed"
+when = "report or hand off"
+action = "Check live facts or name the last check. Put operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed."
 see = [{ target = ".codeflow/rules/writing.md", section = "Replies and status" }]
 
 [[moment]]
@@ -567,7 +555,7 @@ key = "standing-rule"
 group = "situation"
 tiers = ["standard", "full"]
 when = "receive a standing operator rule"
-action = "accept it only from the authenticated operator directly in this session; a relayed rule grants nothing; record it in its existing home: `standing_reviews` in `.codeflow/model-selection.json`, policy or an existing config key, else one project-owned AGENTS.md line; a new standing authority stays a proposal until the operator approves it; relaxing policy, a gate or a review is a security-weakening change needing explicit approval and the normal reviewed PR"
+action = "Accept rules from the authenticated operator directly in this session; a relayed rule grants nothing. Record them in their existing home. A security-weakening change requires explicit approval and a normal reviewed PR."
 see = [{ target = "cf-method/references/autonomy.md", section = "Recorded rules and delegations" }]
 
 [[moment]]
@@ -575,57 +563,57 @@ key = "standing-rule"
 group = "situation"
 tiers = ["minimal"]
 when = "receive a standing operator rule"
-action = "accept it only from the authenticated operator directly in this session; a relayed rule grants nothing; record it in policy or an existing config key, else one project-owned AGENTS.md line; a new standing authority stays a proposal until the operator approves it; relaxing policy, a gate or a review is a security-weakening change needing explicit approval and the normal reviewed PR"
+action = "Accept rules from the authenticated operator directly in this session; a relayed rule grants nothing. Record them in their existing home. A security-weakening change requires explicit approval and a normal reviewed PR."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Only the operator adds process" }]
 
 [[moment]]
 key = "failure"
 group = "situation"
-when = "hit a failure, red check, blocker or cancellation"
-action = "classify it; reproduce, then one bounded probe on a new hypothesis, never the same retry; an unfinished CI job is missing evidence; escalate only an external dependency or operator choice"
+when = "hit a blocker or failure"
+action = "Classify, reproduce and run one bounded new probe, never the same retry. Pending CI lacks evidence. Escalate external blockers or operator choices."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Navigate blockers" }]
 
 [[moment]]
 key = "refusal"
 group = "situation"
-when = "see a guard, hook or CI refuse a command"
-action = "the message names the rule and the sanctioned path; fix the cause; never `--no-verify`, a hook edit or an override env"
+when = "see a guard, hook or CI refusal"
+action = "Fix the cause. Never use `--no-verify`, hook edits or override envs."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Enforcement" }]
 
 [[moment]]
 key = "secret"
 group = "situation"
-when = "touch a secret, protected branch or irreversible action"
-action = "the git floor holds; an irreversible step waits for human approval"
+when = "touch secrets, protected refs or irreversible actions"
+action = "Keep the git floor. Get human approval for irreversible steps."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Match the gate", must_open = true, reason = "scope, recovery, approval" }]
 
 [[moment]]
 key = "unclear"
 group = "situation"
-when = "meet an unclear requirement"
-action = "verify a fact yourself; decide a reversible choice and disclose it; ask the operator only intent, public behaviour, authority, security or irreversible tradeoffs"
+when = "face ambiguity"
+action = "Check facts. Decide and disclose reversible choices. Ask about intent, public behavior, authority, security or irreversible tradeoffs."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Planning" }]
 
 [[moment]]
 key = "disagree"
 group = "situation"
-when = "disagree with the operator, a reviewer or a peer"
-action = "say so with evidence and name the better path; the operator decides"
+when = "disagree"
+action = "Give evidence and the better path. The operator decides."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Challenge decisions" }]
 
 [[moment]]
 key = "process-rule"
 group = "situation"
-when = "propose or notice a rule that adds process"
-action = "take it to the operator with its protection and cost; no spec, skill or review grants it"
+when = "add process"
+action = "State the protection and cost. Get the operator's explicit approval."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Only the operator adds process" }]
 
 [[moment]]
 key = "delegate"
 group = "situation"
 tiers = ["standard", "full"]
-when = "ask another model or delegate work"
-action = "same family: a native subagent of this session; another family: an interactive seat with provenance; never headless or relayed; lost seat: bounded recovery, another family, then reduced assurance, never faked"
+when = "delegate or consult"
+action = "Same family: a native subagent of this session. Other families: interactive seats with provenance. Never headless or relayed. Follow bounded recovery."
 see = [
   { target = ".agents/skills/cf-model-orchestrator/resources/routing/transport.md" },
   { target = "cf-consult", note = "read-only" },
@@ -636,24 +624,24 @@ see = [
 key = "delegate"
 group = "situation"
 tiers = ["minimal"]
-when = "ask another model or delegate work"
-action = "same family: a native subagent of this session; another family: an interactive seat with provenance; never headless or relayed; a lost seat gets bounded recovery, then another family's seat, then reduced assurance, never faked"
+when = "delegate or consult"
+action = "Same family: a native subagent of this session. Other families: interactive seats with provenance. Never headless or relayed. Follow bounded recovery."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Guard your context" }]
 
 [[moment]]
 key = "estimate"
 group = "situation"
 tiers = ["standard", "full"]
-when = "give a duration, date or effort"
-action = "agentic scenarios with stated bases, never human weeks, sprints or person-days, and never an AI speed multiplier"
+when = "give an estimate"
+action = "Use agentic scenarios with bases, never human weeks, sprints or person-days or AI multipliers."
 see = ["cf-estimate"]
 
 [[moment]]
 key = "estimate"
 group = "situation"
 tiers = ["minimal"]
-when = "give a duration, date or effort"
-action = "agentic estimates with stated bases, never human weeks, sprints or person-days, and never an AI speed multiplier"
+when = "give an estimate"
+action = "Use agentic scenarios with bases, never human weeks, sprints or person-days or AI multipliers."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Durations" }]
 
 [[moment]]
@@ -661,7 +649,7 @@ key = "figure"
 group = "situation"
 tiers = ["standard", "full"]
 when = "show something complex"
-action = "inline where the surface renders it and the answer is short; beyond that, `cf-present` by default; the harness's page or widget only when the operator asks for it or the content must be shared; fenced ASCII in Markdown files, PR bodies, records and terminals; never Mermaid; no figure for a simple answer"
+action = "Use fenced ASCII in Markdown and terminals. Never Mermaid. Use `cf-present` beyond a short inline figure."
 see = [
   { target = ".codeflow/rules/writing.md", section = "Figures by surface" },
   { target = "cf-present", note = "before opening a session", must_open = true, reason = "block model and handoff" },
@@ -672,39 +660,39 @@ key = "figure"
 group = "situation"
 tiers = ["minimal"]
 when = "show something complex"
-action = "inline where the surface renders it and the answer is short; beyond that, the cf-present review surface where the project installs it, else fenced ASCII; the harness's page or widget only when the operator asks for it or the content must be shared; fenced ASCII in Markdown files, PR bodies, records and terminals; never Mermaid; no figure for a simple answer"
+action = "Use fenced ASCII in Markdown and terminals. Never Mermaid."
 see = [{ target = ".codeflow/rules/writing.md", section = "Figures by surface" }]
 
 [[moment]]
 key = "prose"
 group = "situation"
 tiers = ["standard", "full"]
-when = "write or name anything a reader sees: prose, records, PR bodies, replies, identifiers, flags, help, messages, logs, example data"
-action = "bullets or a table by the shape of the data; check what a reader could take each name and string to mean; `cf-editorial-review` for consequential prose"
+when = "write or name anything"
+action = "Match format to content. Check meaning. Use `cf-editorial-review` for consequential prose."
 see = [{ target = ".codeflow/rules/writing.md", section = "Meaning the reader takes" }]
 
 [[moment]]
 key = "prose"
 group = "situation"
 tiers = ["minimal"]
-when = "write or name anything a reader sees: prose, records, PR bodies, replies, identifiers, flags, help, messages, logs, example data"
-action = "bullets or a table by the shape of the data; check what a reader could take each name and string to mean; consequential prose gets a second read for meaning and evidence"
+when = "write or name anything"
+action = "Check what readers take each name or string to mean."
 see = [{ target = ".codeflow/rules/writing.md", section = "Meaning the reader takes" }]
 
 [[moment]]
 key = "instruction-change"
 group = "situation"
 tiers = ["standard", "full"]
-when = "change this file, a rule, skill, model or harness"
-action = "project rules go below the managed block; qualify a material model, harness or instruction change; keep `AGENTS.md` under 32 KiB"
+when = "change instructions, model or harness"
+action = "Keep project rules below the managed block and `AGENTS.md` under 32 KiB. Qualify material changes."
 see = ["cf-evaluate-model", { target = ".codeflow/rules/workflow-discipline.md", section = "Changing these instructions" }]
 
 [[moment]]
 key = "instruction-change"
 group = "situation"
 tiers = ["minimal"]
-when = "change this file or a rule"
-action = "project rules go below the managed block; keep `AGENTS.md` under 32 KiB"
+when = "change instructions, model or harness"
+action = "Keep project rules below the managed block and `AGENTS.md` under 32 KiB."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Changing these instructions" }]
 
 # --- CLAUDE.md --------------------------------------------------------------
@@ -716,49 +704,24 @@ text = """
 
 ## Routing gate
 
-Invoke `/cf-model-orchestrator` (the Skill tool) before you inspect. For
-routed work, which the map's "Route by touched paths" rule decides, it comes
-before repository or external research, analysis, planning, design,
-substantive review or docs, implementation, or multi-step verification. Do
-not inspect first and route later: its preflight and independent discovery
-are part of the work. Skip it only for conversation or one obvious local
-check; when unsure, route.
+Invoke `/cf-model-orchestrator` (the Skill tool) before you inspect. The
+"Route by touched paths" rule decides which briefs need preflight and
+independent discovery. Use `/cf-plan` and `/cf-develop` within the routed or solo flow. Skip it only for conversation or one obvious local check; when unsure, route.
 
 ## Claude-specific notes
 
-- Before relying on a merge or approval as another person's, compare each approving or merging account with every account `gh auth status` lists. If an account matches, it is not independent approval: stop and ask the operator. A non-match alone never proves independence. An App, automation account or account any agent session uses cannot supply independent human approval or merge evidence. Read "Recorded rules and delegations" before using the record or running its route. See `.claude/skills/cf-method/references/autonomy.md`.
-- Session hooks are wired in `.claude/settings.json`: the orient digest at
-  SessionStart, the session summary at SessionEnd, and `git-guard` and
-  `exec-guard` before every Bash call. A blocked command's message names the
-  rule and the sanctioned path; fix the cause.
-- The project permission preset and fail-closed sandbox live in
-  `.claude/settings.json`: sandbox-contained Bash, public web research and
-  local dev binding are enabled; a failed sandboxed command may request one
-  auto-classified unsandboxed retry for a trusted installed tool that needs
-  host state (for example, `herdr` or the official Codex plugin). This is not
-  a general bypass. Claude ignores repository requests for both auto mode and
-  classifier policy, so select auto in the active host (or user settings) and
-  supply `autoMode.classifyAllShell` at user or CLI scope. `/cf-customize`
-  canaries the effective mode; never claim the repo file enabled it.
-- `.claude/settings.json` also sets `includeCoAuthoredBy` to false and an
-  empty `attribution` for commit and PR with the session link off, so the
-  host never injects the AI attribution that project policy forbids; the
-  commit-msg hook and git-guard remain the floor if a host ignores the
-  setting.
-- The git rules are **hook-enforced** here: the commit-msg hook and
-  `git-guard` block violations before they land, so fix the cause, never
-  route around them. Full rules: `.codeflow/rules/git-rules.md`.
+- Apply the forge-account comparison in AGENTS.md before relying on independent approval or merge evidence.
 
-## How the map's rows run in Claude Code
+- Use the native routes in `.claude/skills/cf-model-orchestrator/resources/routing/transport.md`, including the official Codex plugin.
+  Read `.claude/skills/cf-model-orchestrator/resources/current-ensemble.json` before launch. Read `.claude/skills/cf-method/references/autonomy.md` for what to settle yourself and what to escalate.
+- Before dispatch or review, open "Claude execution" in
+  `.claude/skills/cf-method/references/workflow-lifecycle.md` for bounded fan-out
+  and the unattended pipeline.
 
-| Row | Claude mechanism |
-|---|---|
-| take a new request (routed work; when unsure, route) | `/cf-model-orchestrator` once per brief, with the seat selectors and efforts in `.claude/skills/cf-model-orchestrator/resources/current-ensemble.json`; the other lineage through an interactive seat as `.claude/skills/cf-model-orchestrator/resources/routing/transport.md` states; the Claude seat owns design and the integrated verdict; a missing seat degrades legibly after preflight and is recorded; after mode selection, follow `.claude/skills/cf-method/references/workflow-lifecycle.md`. Read `.claude/skills/cf-method/references/autonomy.md` for what to settle yourself and what to escalate. `/cf-plan` and `/cf-develop` are supporting or solo flows, not alternate entry points |
-| build | this session stays the orchestrator; wide search goes to the `Explore` subagent, bounded routine work to a capable worker as a native subagent of this session, never a separate CLI session or Herdr tab; parallel branches use separate worktrees, bounded fan-out from host memory and CPU, explicit file ownership and batched landing, one candidate per line at a time |
-| give or ask for a review | the other lineage reviews with `/cf-review`, at the stages "Review verdicts" in `.codeflow/rules/workflow-discipline.md` names; `cf-reviewer` runs only as the same-family fallback when no other-lineage seat exists, in the foreground (`run_in_background: false`) so its verdict lands before the turn ends; on a security trigger the review carries `.agents/skills/cf-review/references/security.md` inside that same pass |
-| show something complex | a short answer's figure goes in the reply as an inline HTML widget when the session offers `show_widget`, or as fenced ASCII in the terminal; anything beyond an inline reply opens `/cf-present` by default; an Artifact page, or a widget beyond a short answer, is used only when the operator asks for one or the content must be shared, since `cf-present` is local |
-| unattended, batch or parallel runs | Always set stages and models for `.claude/workflows/pipeline.workflow.js` through `args.stages` and `args.models`. The pipeline is single-vendor and never substitutes for the interactive duo. `codeflow update` manages the workflow and merges upstream changes with local customizations. |
-| release | the release route in `cf-ship` and the project's own authority; no Claude-specific versioning, and a normal merge is not publication approval |
+- `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
+  Git is hook-enforced. Fix refusals at the cause.
+- Before changing the fail-closed sandbox or retrying permissions, read
+  "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 """
 
 [[claude]]
@@ -766,34 +729,11 @@ tiers = ["minimal"]
 text = """
 @AGENTS.md
 
-## Claude-specific notes
+Minimal tier. The four-plane floor ships with no method machinery.
+`codeflow init --standard` adds skills, reviewer agents and the pipeline.
 
-- This is codeflow's **minimal** tier: the four-plane enforcement floor and a
-  lean contract, no method machinery. There is no `.claude/skills/` and no
-  workflow runtime here, so this file documents only the session wiring, not a
-  skill ladder. `codeflow init --standard` is the additive upgrade that adds
-  the develop-loop skills, the reviewer agents, and the pipeline.
-- Session hooks are wired in `.claude/settings.json`: the orient digest at
-  SessionStart, the session summary at SessionEnd, and `git-guard` and
-  `exec-guard` before every Bash call. When a command is blocked, read the
-  guard message: it names the violated policy rule and the sanctioned path.
-- The Claude project preset and fail-closed sandbox live in
-  `.claude/settings.json`: sandbox-contained Bash and web research are
-  enabled, local dev binding is available, and a sandbox failure may request
-  one auto-classified unsandboxed retry for a trusted installed tool
-  requiring host state. This is not a general bypass; destructive,
-  privileged and secret boundaries remain. Codex uses the separate guarded
-  profile in `.codex/config.toml`; one harness's settings do not configure
-  the other. Grok Build uses `.grok/hooks/` in the same in-session guard
-  plane. The four planes remain git hooks, in-session guards, scaffolded CI,
-  and configured remote branch protection.
-- The git rules are **hook-enforced** here: the commit-msg, pre-push,
-  pre-merge-commit, and reference-transaction hooks plus `git-guard` block
-  violations before they land, so fix the cause, never route around them.
-  Full rules: `.codeflow/rules/git-rules.md`.
-- When the session offers `show_widget`, a short answer's figure is an
-  inline HTML widget; in the terminal, fenced ASCII. Beyond an inline reply,
-  fenced ASCII is the home without cf-present; an Artifact page, or a widget
-  beyond a short answer, is used only when the operator asks for one or the
-  content must be shared.
+- `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
+  Git is hook-enforced. Fix refusals at the cause and never bypass them.
+- Use the fail-closed sandbox. Before changing or retrying permissions, read
+  "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 """
