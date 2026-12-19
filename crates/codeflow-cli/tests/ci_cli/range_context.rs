@@ -1402,3 +1402,249 @@ fn a_full_upstream_ref_is_read_exactly_as_written() {
     );
     assert_eq!(out.status.code(), Some(1), "{text}");
 }
+
+/// Build a fixture with an epic `epic_id`, a diverged `origin/integration/<epic>-<slug>`
+/// line carrying unmerged commits, and `main` (and `origin/main`) advanced past the
+/// fork point. Returns `(fixture, line_name, main_tip)`.
+fn diverged_epic_fixture(epic_id: &str, slug: &str) -> (Line, String, String) {
+    let f = Line::new();
+    let line = format!("integration/{epic_id}-{slug}");
+    f.git(&["switch", "-q", "main"]);
+    f.write(
+        &format!("project-management/epics/{epic_id}.md"),
+        &format!("---\nid: {epic_id}\ntitle: {slug}\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# {slug}\n"),
+    );
+    f.write(
+        "project-management/tasks/TSK-010.md",
+        &format!("---\nid: TSK-010\nepic_id: {epic_id}\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+    );
+    let fork = f.commit("docs: plan epic and line task");
+    f.git(&["switch", "-qc", &line, &fork]);
+    f.write("src/diverged.rs", "pub fn diverged() {}\n");
+    let diverged_tip = f.commit("feat: diverged epic line work");
+    f.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{line}"),
+        &diverged_tip,
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    f.write("main-advance.md", "Main moved ahead.\n");
+    let main_tip = f.commit("docs: advance main past fork");
+    f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+    (f, line, main_tip)
+}
+
+#[test]
+fn planning_epc002_records_only_targeting_main_beats_diverged_epic_line() {
+    let (f, line, main_tip) = diverged_epic_fixture("EPC-002", "infra");
+    f.git(&["switch", "-qc", "plan/EPC-002-followup", &main_tip]);
+    f.write("docs/plan/epc-002-followup.md", "# Follow-up plan\n");
+    f.commit("docs(plan): add EPC-002 follow-up plan");
+    let out = ci(&f, &["--branch", "plan/EPC-002-followup"], None);
+    let text = output(&out);
+    passes(&out);
+    assert!(
+        text.contains("acceptance target 'main' (branch declared target)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("range {}..", &main_tip[..8])),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("acceptance target '{line}'")),
+        "{text}"
+    );
+}
+
+#[test]
+fn planning_epc023_explicit_main_task_beats_diverged_epic_line() {
+    let (f, line, _main_tip) = diverged_epic_fixture("EPC-023", "platform");
+    f.git(&["switch", "-q", "main"]);
+    f.write(
+        "project-management/tasks/TSK-021.md",
+        "---\nid: TSK-021\nepic_id: EPC-023\ntitle: Platform task on main\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: \"main\"\ncreated: 2026-10-06\n---\n\n# Platform task on main\n",
+    );
+    let main_tip = f.commit("docs: record TSK-021 on main");
+    f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+    f.git(&["switch", "-qc", "plan/EPC-023-main-task", &main_tip]);
+    f.write(
+        "project-management/tasks/TSK-021.md",
+        "---\nid: TSK-021\nepic_id: EPC-023\ntitle: Platform task on main\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: \"main\"\ncreated: 2026-10-06\n---\n\n# Platform task on main\n\nClarify scope.\n",
+    );
+    f.commit("docs(plan): update TSK-021 targeting main");
+    let out = ci(&f, &["--branch", "plan/EPC-023-main-task"], None);
+    let text = output(&out);
+    passes(&out);
+    assert!(
+        text.contains("acceptance target 'main' (branch declared target)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("range {}..", &main_tip[..8])),
+        "{text}"
+    );
+    assert!(
+        !text.contains(&format!("acceptance target '{line}'")),
+        "{text}"
+    );
+}
+
+#[test]
+fn planning_ambiguous_or_non_main_target_fails_closed() {
+    // 1. Conflicting task targets on a planning branch fail closed with exit 2.
+    {
+        let (f, line, main_tip) = diverged_epic_fixture("EPC-023", "platform");
+        f.git(&["switch", "-qc", "plan/EPC-023-ambiguous", &main_tip]);
+        f.write(
+            "project-management/tasks/TSK-021.md",
+            "---\nid: TSK-021\nepic_id: EPC-023\ntitle: Main task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task\n",
+        );
+        f.write(
+            "project-management/tasks/TSK-022.md",
+            &format!("---\nid: TSK-022\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+        );
+        f.commit("docs(plan): conflicting targets");
+        let out = ci(&f, &["--branch", "plan/EPC-023-ambiguous"], None);
+        let text = output(&out);
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains("conflicting targets"), "{text}");
+    }
+
+    // 2. Non-main mismatched target fails closed with exit 2.
+    {
+        let (f, _line, main_tip) = diverged_epic_fixture("EPC-023", "platform");
+        f.git(&["switch", "-qc", "plan/EPC-023-wrong-target", &main_tip]);
+        f.write(
+            "project-management/tasks/TSK-023.md",
+            "---\nid: TSK-023\nepic_id: EPC-023\ntitle: Release task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: release/v1\ncreated: 2026-10-06\n---\n\n# Release task\n",
+        );
+        f.commit("docs(plan): mismatched target");
+        let out = ci(&f, &["--branch", "plan/EPC-023-wrong-target"], None);
+        let text = output(&out);
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains("non-default target 'release/v1'"), "{text}");
+    }
+
+    // 3. Plan branch that merges a diverged epic line and then targets main fails closed.
+    {
+        let f = Line::new();
+        let line = "integration/EPC-023-platform";
+        f.git(&["switch", "-q", "main"]);
+        f.write(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# platform\n",
+        );
+        f.write(
+            "project-management/tasks/TSK-010.md",
+            &format!("---\nid: TSK-010\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+        );
+        let fork = f.commit("docs: plan EPC-023 and line task");
+        f.git(&["switch", "-qc", line, &fork]);
+        f.write("docs/plan/diverged-line.md", "# Diverged line plan\n");
+        let diverged_tip = f.commit("docs(plan): diverged epic line commit");
+        f.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+        f.git(&["switch", "-q", "main"]);
+        f.write("main-advance.md", "Main moved ahead.\n");
+        let main_tip = f.commit("docs: advance main past fork");
+        f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+
+        f.git(&["switch", "-qc", "plan/EPC-023-merged-line", &main_tip]);
+        f.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge: pull in diverged epic line",
+            &diverged_tip,
+        ]);
+        f.write(
+            "project-management/tasks/TSK-026.md",
+            "---\nid: TSK-026\nepic_id: EPC-023\ntitle: Main task after merge\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task after merge\n",
+        );
+        f.commit("docs(plan): add TSK-026 targeting main");
+        let out = ci(&f, &["--branch", "plan/EPC-023-merged-line"], None);
+        let text = output(&out);
+        assert_eq!(out.status.code(), Some(2), "{text}");
+        assert!(text.contains("outside 'main'"), "{text}");
+    }
+}
+
+#[test]
+fn planning_multiple_epic_lines_select_main_for_explicit_and_records_only() {
+    let (f, line_a, _main_tip) = diverged_epic_fixture("EPC-024", "alpha");
+    let line_b = "integration/EPC-024-beta";
+    let fork = f.git(&["merge-base", "main", &line_a]);
+    f.git(&["switch", "-qc", line_b, &fork]);
+    f.write("src/diverged_beta.rs", "pub fn diverged_beta() {}\n");
+    let beta_tip = f.commit("feat: diverged second epic line");
+    f.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{line_b}"),
+        &beta_tip,
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    f.write(
+        "project-management/tasks/TSK-024.md",
+        "---\nid: TSK-024\nepic_id: EPC-024\ntitle: Main task across lines\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task across lines\n",
+    );
+    let main_tip = f.commit("docs: record TSK-024 on main");
+    f.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+
+    // 1. ExplicitDefault selects main across 2+ epic lines.
+    f.git(&["switch", "-qc", "plan/EPC-024-explicit-main", &main_tip]);
+    f.write(
+        "project-management/tasks/TSK-024.md",
+        "---\nid: TSK-024\nepic_id: EPC-024\ntitle: Main task across lines\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task across lines\n\nClarify scope.\n",
+    );
+    f.commit("docs(plan): update TSK-024 targeting main");
+    let explicit = ci(&f, &["--branch", "plan/EPC-024-explicit-main"], None);
+    let explicit_text = output(&explicit);
+    passes(&explicit);
+    assert!(
+        explicit_text.contains("acceptance target 'main' (branch declared target)"),
+        "{explicit_text}"
+    );
+    assert!(
+        explicit_text.contains(&format!("range {}..", &main_tip[..8])),
+        "{explicit_text}"
+    );
+
+    // 2. RecordsOnlyNoExplicitTarget selects main when main is ahead of all epic lines.
+    f.git(&["switch", "-qc", "plan/EPC-024-records-only", &main_tip]);
+    f.write("docs/plan/epc-024-followup.md", "# Follow-up plan\n");
+    f.commit("docs(plan): add EPC-024 follow-up plan");
+    let records_only = ci(&f, &["--branch", "plan/EPC-024-records-only"], None);
+    let records_only_text = output(&records_only);
+    passes(&records_only);
+    assert!(
+        records_only_text.contains("acceptance target 'main' (branch declared target)"),
+        "{records_only_text}"
+    );
+    assert!(
+        records_only_text.contains(&format!("range {}..", &main_tip[..8])),
+        "{records_only_text}"
+    );
+}
+
+#[test]
+fn planning_corrupt_changed_task_record_surfaces_error() {
+    let (f, _line, main_tip) = diverged_epic_fixture("EPC-025", "corrupt");
+    f.git(&["switch", "-qc", "plan/EPC-025-corrupt", &main_tip]);
+    f.write(
+        "project-management/tasks/TSK-025.md",
+        "---\nid: [unterminated\n---\n\n# Broken task\n",
+    );
+    f.commit("docs(plan): add corrupt task record");
+    let out = ci(&f, &["--branch", "plan/EPC-025-corrupt"], None);
+    let text = output(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("project-management/tasks/TSK-025.md") && text.contains("invalid YAML"),
+        "{text}"
+    );
+}

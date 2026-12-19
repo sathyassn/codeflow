@@ -71,7 +71,14 @@ pub struct CiArgs {
     /// Branch context for naming policy and acceptance binding (frozen or amendable).
     /// Defaults to CI metadata, then the checkout. Without --into, its declared target selects
     /// the base when no --base or CI base exists: a task's `integration_target`,
-    /// a plan/EPC-NNN branch's epic line, or the default branch for integration/*.
+    /// a plan/EPC-NNN branch's epic line (or the default branch for a records-only planning
+    /// branch whose changed own-epic tasks declare the default branch, or declare no target
+    /// while its default merge-base is ahead of every competing epic line), or the default
+    /// branch for integration/*.
+    /// A planning branch refuses and requires --into and --base when changed own-epic tasks
+    /// declare conflicting targets, declare a non-default target that does not match the sole
+    /// epic line, or declare the default branch while including commits from a diverged epic
+    /// line outside it.
     /// Only protected branches and bound epic lines may supply a declared target: records on a
     /// protected branch or at the line's `origin/<line>` ref must bind the line to its epic,
     /// and the branch's task must belong to that epic or be a standalone task that declares the line.
