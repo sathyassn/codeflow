@@ -1,0 +1,11 @@
+id = "TSK-1727"
+uid = "2b9b908b-cae9-4e80-ac64-4748d245656e"
+kind = "TSK"
+title = "Certify read-only git loops under strict text_guard"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T07:24:37Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
