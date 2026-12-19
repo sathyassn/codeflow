@@ -276,6 +276,20 @@ pub fn merge_base(repo: &Repository, left: Oid, right: Oid) -> Result<Oid, Error
     result
 }
 
+/// The common base of two commits from verified ancestry, or `None` when the
+/// histories are proven unrelated.
+///
+/// # Errors
+/// Refuses overlays, a shallow cut in the compared history, or unreadable
+/// history.
+pub fn merge_base_opt(repo: &Repository, left: Oid, right: Oid) -> Result<Option<Oid>, Error> {
+    match merge_base(repo, left, right) {
+        Ok(oid) => Ok(Some(oid)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Every best common base of two commits, from verified ancestry: more
 /// than one after a criss-cross merge.
 ///
