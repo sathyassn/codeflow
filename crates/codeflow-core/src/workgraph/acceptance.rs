@@ -1955,6 +1955,36 @@ pub enum MergeReading {
 /// is a merged entry.
 const STAGE: u16 = 0x3000;
 
+/// Verify that every descendant tree object referenced by `trees` exists and
+/// can be read from the repository object database, preserving the fail-closed
+/// refusal that `git2::Index::read_tree` and `merge_commits` enforce when a
+/// referenced subtree object is missing.
+fn verify_subtrees_readable(
+    repo: &Repository,
+    trees: &[&git2::Tree<'_>],
+) -> Result<(), git2::Error> {
+    let mut seen = std::collections::HashSet::new();
+    let mut stack = Vec::new();
+    for tree in trees {
+        if seen.insert(tree.id()) {
+            for entry in *tree {
+                if entry.kind() == Some(git2::ObjectType::Tree) && seen.insert(entry.id()) {
+                    stack.push(entry.id());
+                }
+            }
+        }
+    }
+    while let Some(oid) = stack.pop() {
+        let current = repo.find_tree(oid)?;
+        for entry in &current {
+            if entry.kind() == Some(git2::ObjectType::Tree) && seen.insert(entry.id()) {
+                stack.push(entry.id());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Raw paths differing between two trees (including mode and type changes).
 fn diff_tree_paths(
     repo: &Repository,
@@ -2066,6 +2096,52 @@ fn compare_remerged_index_to_tree(
     Ok(changed)
 }
 
+/// Fast paths for `read_merge` when the remerge can be proven exact without
+/// materializing a full `git2::Index`: identical parent trees, or a single
+/// merge base with an ancestor parent or completely disjoint side changes.
+/// Every fast path verifies descendant subtrees are readable before returning.
+fn try_read_merge_fast_path(
+    repo: &Repository,
+    first_tree: &git2::Tree<'_>,
+    second_tree: &git2::Tree<'_>,
+    merge_tree: &git2::Tree<'_>,
+    bases: &[Oid],
+) -> Result<Option<std::collections::BTreeSet<Vec<u8>>>, git2::Error> {
+    // Fast path 1: identical parent trees always remerge cleanly to that tree.
+    if first_tree.id() == second_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, merge_tree])?;
+        return diff_tree_paths(repo, first_tree, merge_tree).map(Some);
+    }
+    // Fast path 2: single merge base with either a no-op side or completely
+    // disjoint changes (no common path and no file/directory prefix overlap).
+    let [base_oid] = bases else {
+        return Ok(None);
+    };
+    let base_tree = repo.find_commit(*base_oid)?.tree()?;
+    if base_tree.id() == first_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, second_tree, merge_tree])?;
+        return diff_tree_paths(repo, second_tree, merge_tree).map(Some);
+    }
+    if base_tree.id() == second_tree.id() {
+        verify_subtrees_readable(repo, &[first_tree, second_tree, merge_tree])?;
+        return diff_tree_paths(repo, first_tree, merge_tree).map(Some);
+    }
+    let d1 = diff_tree_paths(repo, &base_tree, first_tree)?;
+    let d2 = diff_tree_paths(repo, &base_tree, second_tree)?;
+    if !paths_are_disjoint(&d1, &d2) {
+        return Ok(None);
+    }
+    verify_subtrees_readable(repo, &[&base_tree, first_tree, second_tree, merge_tree])?;
+    let dm1 = diff_tree_paths(repo, first_tree, merge_tree)?;
+    let dm2 = diff_tree_paths(repo, second_tree, merge_tree)?;
+    let changed = dm1
+        .into_iter()
+        .filter(|path| !d2.contains(path))
+        .chain(dm2.into_iter().filter(|path| !d1.contains(path)))
+        .collect();
+    Ok(Some(changed))
+}
+
 /// Read `merge` against the clean automatic remerge of its two parents.
 pub(crate) fn read_merge(repo: &Repository, merge: &git2::Commit<'_>) -> MergeReading {
     let _judgment = history::judgment();
@@ -2111,54 +2187,10 @@ pub(crate) fn read_merge(repo: &Repository, merge: &git2::Commit<'_>) -> MergeRe
             MergeReading::Changed(changed.into_iter().collect())
         }
     };
-    // Fast path 1: identical parent trees always remerge cleanly to that tree.
-    if first_tree.id() == second_tree.id() {
-        return match diff_tree_paths(repo, &first_tree, &merge_tree) {
-            Ok(changed) => finish(changed),
-            Err(error) => unreadable(error),
-        };
-    }
-    // Fast path 2: single merge base with either a no-op side or completely
-    // disjoint changes (no common path and no file/directory prefix overlap).
-    if let [base_oid] = bases.as_slice() {
-        let base_tree = match repo.find_commit(*base_oid).and_then(|c| c.tree()) {
-            Ok(tree) => tree,
-            Err(error) => return unreadable(error),
-        };
-        if base_tree.id() == first_tree.id() {
-            return match diff_tree_paths(repo, &second_tree, &merge_tree) {
-                Ok(changed) => finish(changed),
-                Err(error) => unreadable(error),
-            };
-        }
-        if base_tree.id() == second_tree.id() {
-            return match diff_tree_paths(repo, &first_tree, &merge_tree) {
-                Ok(changed) => finish(changed),
-                Err(error) => unreadable(error),
-            };
-        }
-        let (d1, d2) = match (
-            diff_tree_paths(repo, &base_tree, &first_tree),
-            diff_tree_paths(repo, &base_tree, &second_tree),
-        ) {
-            (Ok(d1), Ok(d2)) => (d1, d2),
-            (Err(error), _) | (_, Err(error)) => return unreadable(error),
-        };
-        if paths_are_disjoint(&d1, &d2) {
-            let (dm1, dm2) = match (
-                diff_tree_paths(repo, &first_tree, &merge_tree),
-                diff_tree_paths(repo, &second_tree, &merge_tree),
-            ) {
-                (Ok(dm1), Ok(dm2)) => (dm1, dm2),
-                (Err(error), _) | (_, Err(error)) => return unreadable(error),
-            };
-            let changed = dm1
-                .into_iter()
-                .filter(|path| !d2.contains(path))
-                .chain(dm2.into_iter().filter(|path| !d1.contains(path)))
-                .collect();
-            return finish(changed);
-        }
+    match try_read_merge_fast_path(repo, &first_tree, &second_tree, &merge_tree, &bases) {
+        Ok(Some(changed)) => return finish(changed),
+        Ok(None) => {}
+        Err(error) => return unreadable(error),
     }
     // Slow path: overlapping changes, criss-cross bases, or unrelated histories.
     let merged = match history::merge_commits(repo, &first, &second) {
@@ -6769,15 +6801,37 @@ mod tests {
     /// `recorded.read_tree` for differential equivalence testing.
     fn read_merge_reference(repo: &Repository, merge: &git2::Commit<'_>) -> MergeReading {
         let id = merge.id();
-        let parents = history::parents(repo, merge).unwrap();
+        let parents = match history::parents(repo, merge) {
+            Ok(parents) => parents,
+            Err(error) => return MergeReading::Unknown(error.to_string()),
+        };
         if parents.len() != 2 {
             return MergeReading::Unknown(format!("merge {id:.9} has {} parents", parents.len()));
         }
-        let first = history::parent(repo, merge, 0).unwrap();
-        let second = history::parent(repo, merge, 1).unwrap();
-        let merged = history::merge_commits(repo, &first, &second).unwrap();
-        let mut recorded = git2::Index::new().unwrap();
-        recorded.read_tree(&merge.tree().unwrap()).unwrap();
+        let unreadable = |error: git2::Error| {
+            MergeReading::Unknown(format!(
+                "merge {id:.9} cannot be remerged: {}",
+                error.message()
+            ))
+        };
+        let (first, second) = match (
+            history::parent(repo, merge, 0),
+            history::parent(repo, merge, 1),
+        ) {
+            (Ok(first), Ok(second)) => (first, second),
+            (Err(error), _) | (_, Err(error)) => return unreadable(error),
+        };
+        let merged = match history::merge_commits(repo, &first, &second) {
+            Ok(merged) => merged,
+            Err(error) => return unreadable(error),
+        };
+        let mut recorded = match git2::Index::new() {
+            Ok(index) => index,
+            Err(error) => return unreadable(error),
+        };
+        if let Err(error) = merge.tree().and_then(|tree| recorded.read_tree(&tree)) {
+            return unreadable(error);
+        }
         let entries = |index: &git2::Index| {
             index
                 .iter()
@@ -7103,5 +7157,95 @@ mod tests {
             &[cc_m1, cc_m2],
         );
         assert_same("criss-cross merge", criss_cross);
+
+        // 9. Missing referenced descendant subtree must fail closed (Unknown),
+        // never fast-path to Clean on equal root or unchanged subtree IDs.
+        let m_base = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[],
+        );
+        let m_p1 = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_p1_dup = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_p2 = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side2.txt", 0o100_644, b"s2\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base],
+        );
+        let m_identical = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_p1, m_p1_dup],
+        );
+        let m_anc = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_base, m_p1],
+        );
+        let m_disjoint = make_commit(
+            &[
+                (b"keep.txt", 0o100_644, b"k0\n"),
+                (b"side1.txt", 0o100_644, b"s1\n"),
+                (b"side2.txt", 0o100_644, b"s2\n"),
+                (b"missing_sub/nested.txt", 0o100_644, b"nested\n"),
+            ],
+            &[m_p1, m_p2],
+        );
+        let sub_oid = repo
+            .find_commit(m_base)
+            .unwrap()
+            .tree()
+            .unwrap()
+            .get_name("missing_sub")
+            .unwrap()
+            .id();
+        let hex = sub_oid.to_string();
+        let obj_path = repo.path().join("objects").join(&hex[..2]).join(&hex[2..]);
+        std::fs::remove_file(&obj_path).unwrap();
+
+        // Re-open the repository so libgit2 does not serve the deleted subtree from cache.
+        let fresh_repo = Repository::open(dir.path()).unwrap();
+        for (label, commit_id) in [
+            ("identical parents with missing subtree", m_identical),
+            ("ancestor merge with missing subtree", m_anc),
+            ("disjoint merge with missing unchanged subtree", m_disjoint),
+        ] {
+            let commit = fresh_repo.find_commit(commit_id).unwrap();
+            let fast = read_merge(&fresh_repo, &commit);
+            let reference = read_merge_reference(&fresh_repo, &commit);
+            assert!(
+                matches!(reference, MergeReading::Unknown(_)),
+                "reference should fail closed on {label}: {reference:?}"
+            );
+            assert!(
+                matches!(fast, MergeReading::Unknown(_)),
+                "fast path must fail closed on {label}, got {fast:?} (reference: {reference:?})"
+            );
+        }
     }
 }

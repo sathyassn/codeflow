@@ -247,6 +247,19 @@ fn flush_stdout() {
     let _ = std::io::stdout().flush();
 }
 
+fn resolve_step_timeout_env(environment: &BTreeMap<String, String>) -> Result<Duration, String> {
+    if let Some(raw) = environment.get(STEP_TIMEOUT_ENV) {
+        let parsed = raw.parse::<u64>().ok().filter(|secs| *secs >= 1);
+        return parsed.map(Duration::from_secs).ok_or_else(|| {
+            format!(
+                "{STEP_TIMEOUT_ENV} must be a whole number of seconds, at least 1 (got '{}')",
+                codeflow_core::git::display_text(raw)
+            )
+        });
+    }
+    Ok(Duration::from_secs(DEFAULT_STEP_TIMEOUT_SECONDS))
+}
+
 fn resolve_step_timeout(
     args: &CiArgs,
     environment: &BTreeMap<String, String>,
@@ -260,16 +273,7 @@ fn resolve_step_timeout(
         }
         return Ok(Duration::from_secs(secs));
     }
-    if let Some(raw) = environment.get(STEP_TIMEOUT_ENV) {
-        let parsed = raw.parse::<u64>().ok().filter(|secs| *secs >= 1);
-        return parsed.map(Duration::from_secs).ok_or_else(|| {
-            format!(
-                "{STEP_TIMEOUT_ENV} must be a whole number of seconds, at least 1 (got '{}')",
-                codeflow_core::git::display_text(raw)
-            )
-        });
-    }
-    Ok(Duration::from_secs(DEFAULT_STEP_TIMEOUT_SECONDS))
+    resolve_step_timeout_env(environment)
 }
 
 fn step_timeout_violation(
@@ -303,6 +307,7 @@ struct StepGuard {
     limit: Duration,
     signal: Option<Arc<(Mutex<bool>, Condvar)>>,
     watchdog: Option<std::thread::JoinHandle<()>>,
+    emit_lifecycle: bool,
     finished: bool,
 }
 
@@ -314,7 +319,44 @@ impl StepGuard {
         watchdog_grace: Duration,
         blocking_rules_out: Option<&Path>,
     ) -> Self {
-        emit_progress(&format!("codeflow ci: step {name}: starting"));
+        Self::start_with_mode(
+            name,
+            limit,
+            arm_watchdog,
+            watchdog_grace,
+            blocking_rules_out,
+            true,
+        )
+    }
+
+    fn start_quiet(
+        name: &'static str,
+        limit: Duration,
+        arm_watchdog: bool,
+        watchdog_grace: Duration,
+        blocking_rules_out: Option<&Path>,
+    ) -> Self {
+        Self::start_with_mode(
+            name,
+            limit,
+            arm_watchdog,
+            watchdog_grace,
+            blocking_rules_out,
+            false,
+        )
+    }
+
+    fn start_with_mode(
+        name: &'static str,
+        limit: Duration,
+        arm_watchdog: bool,
+        watchdog_grace: Duration,
+        blocking_rules_out: Option<&Path>,
+        emit_lifecycle: bool,
+    ) -> Self {
+        if emit_lifecycle {
+            emit_progress(&format!("codeflow ci: step {name}: starting"));
+        }
         let started = Instant::now();
         let (signal, watchdog) = if arm_watchdog {
             let pair = Arc::new((Mutex::new(false), Condvar::new()));
@@ -372,6 +414,7 @@ impl StepGuard {
             limit,
             signal,
             watchdog,
+            emit_lifecycle,
             finished: false,
         }
     }
@@ -409,12 +452,14 @@ impl StepGuard {
                 self.limit,
             ));
         }
-        let suffix = detail.map_or_else(String::new, |text| format!(" ({text})"));
-        emit_progress(&format!(
-            "codeflow ci: step {}: completed in {}{suffix}",
-            self.name,
-            format_elapsed(elapsed)
-        ));
+        if self.emit_lifecycle {
+            let suffix = detail.map_or_else(String::new, |text| format!(" ({text})"));
+            emit_progress(&format!(
+                "codeflow ci: step {}: completed in {}{suffix}",
+                self.name,
+                format_elapsed(elapsed)
+            ));
+        }
         Ok(())
     }
 
@@ -695,14 +740,39 @@ fn run_checks(args: &CiArgs) -> i32 {
         return code;
     }
 
-    let pr_body = match resolve_pr_body(args, &environment) {
-        Ok(body) => body,
-        Err(e) => {
-            // The flag explicitly requested the check — failing open would
-            // silently skip what the caller asked to verify.
-            eprintln!("codeflow ci: error: {e}", e = crate::cmd::shown(&e));
-            return 2;
+    let pr_body = {
+        let step = args.pr_body_file.as_ref().map(|_| {
+            StepGuard::start(
+                "pr-body-input",
+                step_timeout,
+                arm_watchdog,
+                Duration::ZERO,
+                args.blocking_rules_out.as_deref(),
+            )
+        });
+        let body = match resolve_pr_body(args, &environment) {
+            Ok(body) => body,
+            Err(e) => {
+                // The flag explicitly requested the check — failing open would
+                // silently skip what the caller asked to verify.
+                eprintln!("codeflow ci: error: {e}", e = crate::cmd::shown(&e));
+                return 2;
+            }
+        };
+        if let Some(step) = step {
+            if let Err(violation) = step.finish(None) {
+                let tagged = [TaggedViolation {
+                    sha: None,
+                    violation,
+                }];
+                if let Some(out) = &args.blocking_rules_out {
+                    write_blocking_rules(out, &tagged);
+                }
+                flush_stdout();
+                return report(&tagged, &[], &[]);
+            }
         }
+        body
     };
 
     // Every range reader below, including body-less, task-less CI, shares
@@ -980,6 +1050,13 @@ fn run_checks(args: &CiArgs) -> i32 {
         }
     }
 
+    let step = StepGuard::start(
+        "destination-scope",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     let destination = match args.destination.clone() {
         Some(destination) => Some(destination),
         None => match origin_url(&root) {
@@ -1042,13 +1119,6 @@ fn run_checks(args: &CiArgs) -> i32 {
         head: &head,
         target: &line_target,
     });
-    let step = StepGuard::start(
-        "destination-scope",
-        step_timeout,
-        arm_watchdog,
-        Duration::ZERO,
-        args.blocking_rules_out.as_deref(),
-    );
     let scope_ready = match release_of(&root, &names, scope_range.as_ref()) {
         Ok(_) => true,
         Err(violation) => {
@@ -3981,6 +4051,36 @@ const READ_PROTOCOL: u32 = 1;
 /// body with one parser (TSK-147 F4). Exit 2 on input that is not a JSON
 /// array of strings.
 fn read_release_impact() -> i32 {
+    let step_timeout = match std::env::var_os(STEP_TIMEOUT_ENV) {
+        Some(raw) => {
+            let Ok(text) = raw.into_string() else {
+                eprintln!(
+                    "codeflow ci --read-release-impact: cannot read {STEP_TIMEOUT_ENV} as UTF-8"
+                );
+                return 2;
+            };
+            let mut env = BTreeMap::new();
+            env.insert(STEP_TIMEOUT_ENV.to_string(), text);
+            match resolve_step_timeout_env(&env) {
+                Ok(limit) => limit,
+                Err(error) => {
+                    eprintln!(
+                        "codeflow ci --read-release-impact: {}",
+                        codeflow_core::git::display_message(&error)
+                    );
+                    return 2;
+                }
+            }
+        }
+        None => Duration::from_secs(DEFAULT_STEP_TIMEOUT_SECONDS),
+    };
+    let step = StepGuard::start_quiet(
+        "read-release-impact",
+        step_timeout,
+        true,
+        Duration::ZERO,
+        None,
+    );
     let mut input = String::new();
     if let Err(error) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut input) {
         eprintln!(
@@ -4003,6 +4103,10 @@ fn read_release_impact() -> i32 {
     let answer = serde_json::json!({ "protocol": READ_PROTOCOL, "readings": readings });
     // Values exact, no hidden character in the bytes (TSK-388).
     let text = codeflow_core::git::display_json(&answer.to_string());
+    if let Err(violation) = step.finish(None) {
+        emit_progress(&violation.render("ci"));
+        return 1;
+    }
     match std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes()) {
         Ok(()) => 0,
         Err(error) => {
