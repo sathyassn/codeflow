@@ -223,7 +223,7 @@ fn ship_returns_failures_to_their_owner_without_waiving_configured_gates() {
 #[test]
 fn reviewer_labels_axis_and_disposition() {
     assert_contains(
-        "assets/base/claude/agents/cf-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
         &["axis: standards", "axis: spec", "fix now", "track once"],
     );
 }
@@ -233,9 +233,9 @@ fn reviewer_labels_axis_and_disposition() {
 #[test]
 fn reviewer_cites_the_rule_for_an_enforcement_surface_finding() {
     assert_contains(
-        "assets/base/claude/agents/cf-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
         &[
-            "A finding that asks for a change to policy, hooks, CI, templates, schema or managed instructions cites the repository rule it applies, with file:line. A precedent commit is evidence, not the rule.",
+            "For a requested policy, hook, CI, template, schema, or instruction change, cite the applicable rule. Use a precedent commit only as supporting evidence.",
         ],
     );
 }
@@ -246,9 +246,9 @@ fn reviewer_cites_the_rule_for_an_enforcement_surface_finding() {
 #[test]
 fn reviewer_and_ship_state_the_acceptance_binding() {
     assert_contains(
-        "assets/base/claude/agents/cf-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
         &[
-            "`reviewed` is this head, or an ancestor after which only this record's status and Closeout changed",
+            "`reviewed` names this head or an ancestor followed only by that record's status and Closeout changes",
         ],
     );
     assert_contains(
@@ -262,7 +262,7 @@ fn reviewer_and_ship_state_the_acceptance_binding() {
         ],
     );
     for path in [
-        "assets/base/claude/agents/cf-reviewer.md",
+        "assets/base/agents/skills/cf-review/SKILL.md",
         "assets/base/agents/skills/cf-ship/SKILL.md",
     ] {
         assert!(!read(path).contains("must be this head"), "{path}");
