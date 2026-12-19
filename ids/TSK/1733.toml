@@ -1,0 +1,11 @@
+id = "TSK-1733"
+uid = "5279fcd0-e990-4698-a3ba-2f5ead6e2d72"
+kind = "TSK"
+title = "Bound CI steps, stream pre-push progress, and optimize path-policy scans"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T16:57:05Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
