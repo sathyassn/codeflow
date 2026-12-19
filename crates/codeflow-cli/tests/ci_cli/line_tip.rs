@@ -452,3 +452,48 @@ fn the_same_run_into_main_passes_with_its_role() {
     assert!(!text.contains("line tip:"), "{text}");
     assert!(!text.contains("work.epic_line"), "{text}");
 }
+
+/// TSK-1721: fast-forwarding a stale epic line to `origin/main` (even across
+/// single-parent squash commits landed on `main`) passes `codeflow ci --line-tip`
+/// and the pre-push hook, while a direct commit on top of `origin/main` stays
+/// refused under `work.epic_line`.
+#[test]
+fn stale_line_fast_forward_to_main_passes_ci_line_tip_and_hook() {
+    let f = Line::new();
+    f.git(&["push", "-q", "origin", "main", LINE]);
+    let stale_tip = f.git(&["rev-parse", LINE]);
+
+    // Advance `main` with a single-parent commit and publish it to `origin/main`.
+    f.git(&["switch", "-q", "main"]);
+    f.write("docs/main-advance.md", "Landed on main.\n");
+    let main_tip = f.commit("docs: landed squash on main");
+    f.git(&["push", "-q", "origin", "main"]);
+
+    // Pure fast-forward of the stale epic line to `origin/main`.
+    f.git(&["switch", "-q", LINE]);
+    f.git(&["merge", "--ff-only", "-q", "origin/main"]);
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), main_tip);
+
+    let ff_ci = ci(
+        &f,
+        &["--base", &stale_tip, "--head", "HEAD", "--line-tip", LINE],
+    );
+    passes(&ff_ci);
+    assert!(
+        output(&ff_ci).contains("line tip: no unadopted direct commit"),
+        "{}",
+        output(&ff_ci)
+    );
+    passes(&f.push(&stale_tip));
+
+    // A direct commit on top of `origin/main` stays refused by both CI and hook.
+    let direct = f.direct();
+    refused_by_rule(
+        &ci(
+            &f,
+            &["--base", &stale_tip, "--head", "HEAD", "--line-tip", LINE],
+        ),
+        &direct[..9],
+    );
+    blocks(&f.push(&stale_tip), &direct[..9]);
+}
