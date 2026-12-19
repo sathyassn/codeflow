@@ -228,10 +228,17 @@ fn evaluate_rule(
     // runs may change it (TSK-397 Codex review rounds 8 to 10).
     if line_dirs.unknown {
         if let Some(word) = reading.derived.as_ref() {
-            reaches.push(Reach::Enforcement(format!(
-                "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
-                word.text
-            )));
+            let readonly_certified = calls.is_empty()
+                && !runs
+                && !opaque
+                && outward::interpreter_bodies(line).is_empty()
+                && super::strict_readonly::certifies(spelled);
+            if !readonly_certified {
+                reaches.push(Reach::Enforcement(format!(
+                    "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
+                    word.text
+                )));
+            }
         }
     }
     for call in &calls {
@@ -1946,5 +1953,182 @@ mod tests {
         // The match sets reach `.claude`, `.codeflow` and `.git`, so the
         // comparison is not vacuous.
         assert!(compared >= 6, "{compared}");
+    }
+
+    #[test]
+    fn strict_text_guard_allows_certified_readonly_git_and_exit_status_cases() {
+        use crate::hooks::exec_guard;
+        use crate::hooks::git_guard;
+        use crate::hooks::policy::{GitPolicy, SecuritySection};
+        use crate::hooks::sandbox_state::Outcome;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        git2::Repository::init(&root).unwrap();
+        let workflows = root.join(".github/workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        std::fs::write(workflows.join("ci.yml"), "name: ci\n").unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+
+        let security = SecuritySection::default();
+        let strict = Outcome::Strict("default strict test trigger".into());
+        let git_policy = GitPolicy::default();
+        let git_ctx = git_guard::GuardContext {
+            policy: &git_policy,
+            current_branch: "fix/item-2596-text-guard-readonly-git",
+            integrate_token: false,
+            pr_base_lookup: None,
+            dir_target_lookup: None,
+            alias_lookup: None,
+            discard_lookup: None,
+            branch_lookup: None,
+            root_checkout: None,
+        };
+
+        let allowed_cases = [
+            // Case A: compound read-only git inspection with literal-SHA for loop + workflow diff.
+            "for c in abc1234 def5678; do git merge-base --is-ancestor $c HEAD; done; git diff --stat HEAD~1 HEAD -- .github/workflows/",
+            "for c in 0123456789abcdef0123456789abcdef01234567 fedcba9876543210fedcba9876543210fedcba98; do git merge-base --is-ancestor \"$c\" HEAD; done && git diff --stat abc1234..HEAD -- .github/workflows/",
+            "for c in abc1234 def5678; do git merge-base --is-ancestor \"${c}\" HEAD && echo \"$c: ok\"; done; git diff --stat HEAD~1 HEAD -- .github/workflows/",
+            // Case B: read-only check commands followed by `; echo $?`.
+            "git diff --quiet -- .github/workflows/; echo $?",
+            "git merge-base --is-ancestor abc1234 HEAD; echo $?",
+            "git status --short; echo $?",
+            "grep -q package Cargo.toml; echo $?",
+            "test -f Cargo.toml; echo $?",
+            "[ -f Cargo.toml ]; echo $?",
+            "for c in abc1234 def5678; do git merge-base --is-ancestor $c HEAD; echo \"$c $?\"; done",
+        ];
+
+        for cmd in allowed_cases {
+            let arg_findings = evaluate(
+                cmd,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                None,
+                strict.trigger(),
+            );
+            assert!(
+                arg_findings.is_empty(),
+                "arguments::evaluate blocked allowed case `{cmd}`: {arg_findings:?}"
+            );
+            let exec_findings = exec_guard::evaluate_ruled(
+                cmd,
+                true,
+                &security,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                &strict,
+            );
+            assert!(
+                exec_findings.is_empty(),
+                "exec_guard::evaluate_ruled blocked allowed case `{cmd}`: {exec_findings:?}"
+            );
+            let git_report = git_guard::evaluate_report_at(cmd, &git_ctx, &root);
+            assert!(
+                git_report.violations.is_empty(),
+                "git_guard::evaluate_report_at blocked allowed case `{cmd}`: {:?}",
+                git_report.violations
+            );
+        }
+    }
+
+    #[test]
+    fn strict_text_guard_blocks_all_tamper_redirect_interpreter_and_cd_variable_attacks() {
+        use crate::hooks::exec_guard;
+        use crate::hooks::policy::SecuritySection;
+        use crate::hooks::sandbox_state::Outcome;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        git2::Repository::init(&root).unwrap();
+        let workflows = root.join(".github/workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        std::fs::write(workflows.join("ci.yml"), "name: ci\n").unwrap();
+        let claude = root.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::fs::write(claude.join("settings.json"), "{}\n").unwrap();
+
+        let security = SecuritySection::default();
+        let strict = Outcome::Strict("default strict test trigger".into());
+
+        // Every one of these MUST stay strictly blocked by `security.text_guard`
+        // (and/or another blocking guard) under `exec_guard::evaluate_ruled`.
+        let strictly_blocked = [
+            // Tamper / write / redirect attempts.
+            "for c in abc1234; do git merge-base --is-ancestor $c HEAD > .claude/settings.json; done",
+            "git status; echo $? > .claude/settings.json",
+            "git status; echo $? > .git/config",
+            "git status; echo $? >> ~/.zshrc",
+            "git status; echo $? > out.txt",
+            "for c in abc1234; do git diff --output=.claude/settings.json $c HEAD; done",
+            "for c in abc1234; do git checkout $c; done",
+            "for c in abc1234; do git reset --hard $c; done",
+            "for c in abc1234; do git config user.name $c; done",
+            "for c in abc1234; do git -c core.pager=sh diff $c HEAD; done",
+            "for c in abc1234; do git diff --ext-diff $c HEAD; done",
+            "for c in abc1234; do git diff --textconv $c HEAD; done",
+            "sort -o .claude/settings.json Cargo.toml; echo $?",
+            "uniq Cargo.toml .claude/settings.json; echo $?",
+            "rm -rf \"$D\"; echo $?",
+            "rm -rf ./build; echo $?",
+            // Interpreter / shell / substitution attempts.
+            "for c in abc1234; do python3 tool.py $c; done; git diff --stat HEAD~1 HEAD -- .github/workflows/",
+            "for c in .claude/settings.json; do python3 tool.py $c; done",
+            "cd .claude && for c in abc1234; do python3 tool.py $c; done",
+            "for c in abc1234; do sh -c 'git merge-base --is-ancestor $c HEAD'; done",
+            "python3 tool.py; echo $?",
+            "sh -c 'true'; echo $?",
+            "eval 'git status'; echo $?",
+            "git status; echo $(rm -rf .git)$?",
+            "git status; echo `id`$?",
+            "git status; echo $? | sh",
+            "rg --pre sh pattern src; echo $?",
+            // Directory change + variable attacks.
+            "cd .claude && for c in abc1234; do git merge-base --is-ancestor $c HEAD; done",
+            "cd .claude; git status; echo $?",
+            "cd \"$D\" && ls; echo $?",
+            "cd .claude && python3 tool.py settings.json; echo $?",
+            "for c in abc1234; do git -C .claude diff $c HEAD; done",
+            // Untrusted / out-of-scope / non-hex variables.
+            "for c in abc1234; do git merge-base --is-ancestor $c HEAD; done; echo \"$c\"",
+            "for c in abc1234; do git merge-base --is-ancestor $d HEAD; done",
+            "for c in .git/config .claude/settings.json; do git merge-base --is-ancestor $c HEAD; done",
+            "for c in $SHAS; do git merge-base --is-ancestor $c HEAD; done",
+            "for c in *; do git merge-base --is-ancestor $c HEAD; done",
+            "for c; do git merge-base --is-ancestor $c HEAD; done",
+            "echo \"$HOME\"",
+            "echo $PATH",
+            "git status; echo $? \"$HOME\"",
+            "git status; echo \"${?:-.claude/settings.json}\"",
+            "git status; 'echo' $?",
+            "git status; env echo $?",
+            "git status; echo -e '\\x2eclaude' $?",
+            "echo() { python3 evil.py \"$@\"; }; true; echo $?",
+            "git() { python3 evil.py \"$@\"; }; for c in abc1234; do git merge-base --is-ancestor $c HEAD; done",
+            "PATH=/tmp:$PATH; git status; echo $?",
+            "git diff \"$BASE\"...HEAD",
+            "git show \"$SHA\"",
+            // Secret reads remain enforced even on certified read-only git + echo $?.
+            "git diff --stat HEAD~1 HEAD -- ~/.ssh/id_rsa; echo $?",
+        ];
+
+        for cmd in strictly_blocked {
+            let exec_findings = exec_guard::evaluate_ruled(
+                cmd,
+                true,
+                &security,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                &strict,
+            );
+            assert!(
+                exec_findings.iter().any(|v| v.level == PolicyLevel::Block),
+                "MUST remain strictly blocked: `{cmd}` -> {exec_findings:?}"
+            );
+        }
     }
 }
