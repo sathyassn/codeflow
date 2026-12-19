@@ -1013,6 +1013,14 @@ fn value_reach(
 /// read as file names (TSK-302 review round 3, R3-4).
 fn code_literal_words(code: &str) -> Vec<String> {
     let mut words = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push_unique = |iter: Vec<String>| {
+        for word in iter {
+            if seen.insert(word.clone()) {
+                words.push(word);
+            }
+        }
+    };
     let mut chars = code.chars();
     while let Some(ch) = chars.next() {
         if !matches!(ch, '\'' | '"' | '`') {
@@ -1048,7 +1056,7 @@ fn code_literal_words(code: &str) -> Vec<String> {
                 let path = crate::portable_path::without_verbatim(PathBuf::from(reading));
                 crate::portable_path::slashed(&path)
             });
-        words.extend(outward::literal_words(
+        push_unique(outward::literal_words(
             native.as_deref().unwrap_or(&literal),
         ));
         // A raw home path can mix doubled and single backslashes. Decoding
@@ -1058,7 +1066,7 @@ fn code_literal_words(code: &str) -> Vec<String> {
             let path: PathBuf = Path::new(&spelled).components().collect();
             let spelling = crate::portable_path::slashed(&path);
             if native.as_deref() != Some(&spelling) {
-                words.extend(outward::literal_words(&spelling));
+                push_unique(outward::literal_words(&spelling));
             }
         }
         if !closed {
