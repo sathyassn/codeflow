@@ -1,0 +1,11 @@
+id = "TSK-1730"
+uid = "7d186976-5d49-41b7-b041-5f4972406033"
+kind = "TSK"
+title = "Fix git.policy_authority script_env false positives"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T16:17:44Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
