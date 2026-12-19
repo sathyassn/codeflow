@@ -437,21 +437,14 @@ pin before writing files.
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 
-`codeflow ids seed` accepts repeatable `--keep <ID>=<sha>` flags when two
-unrelated records share an id before `codeflow/registry` exists. Each flag
-takes a full 40-hex commit SHA or an unambiguous prefix of one of the
-conflicting introducing commits for `<ID>`. Locally invalid flags (malformed
-syntax, duplicate conflicting `--keep` entries, `--map`-conflicting ids,
-unknown or non-conflicting ids, and unknown or ambiguous SHA prefixes) fail
-closed before fetching, writing neither the authoritative registry nor local
-Git state. Refusals that depend on remote registry state (such as an id
-already registered on the authority or an undecided clash discovered after
-reading the remote registry) leave the authoritative registry untouched
-while an online fetch may refresh the local registry tracking ref and
-`FETCH_HEAD`. When accepted, the kept commit owns `<ID>`, the manager
-decision is recorded in `mapped_by` (`keep:<short-sha> <email> <date>`) and
-the seed commit message, and unrelated copies stay unmapped so `codeflow ids
-check` flags them for `codeflow ids retarget`.
+`codeflow ids seed --keep <ID>=<sha>` resolves unrelated record id collisions before
+`codeflow/registry` exists.
+
+| `--keep` case | Result |
+|---|---|
+| Accepted `<ID>=<sha>` (full 40-hex SHA or unambiguous prefix, repeatable) | Kept commit owns `<ID>`, records `mapped_by` (`keep:<short-sha> <email> <date>`) and the seed commit message, and leaves competing copies unmapped for `codeflow ids check` and `codeflow ids retarget` |
+| Locally invalid flag (syntax, conflicting duplicates, `--map` clash, unknown or non-conflicting id, unknown or ambiguous SHA prefix) | Fails closed before fetching, writing neither the authoritative registry nor local Git state |
+| Remote-discovered refusal (id already registered on authority, or clash found after reading remote registry) | Leaves the authoritative registry untouched; an online fetch may refresh the local registry tracking ref and `FETCH_HEAD` |
 
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and
