@@ -1086,6 +1086,7 @@ pub const PROJECT_REFERENCES: &[&str] = &[
     ".codeflow/estimate.json",
     ".codeflow/manifest.json",
     ".codeflow/policy.json",
+    ".codeflow/review-notes.md",
     ".codeflow/test-config.json",
     // The writing reference the rule map loads at every tier, installed
     // beside the kernel rather than in a skill tree; skills cite it for the
