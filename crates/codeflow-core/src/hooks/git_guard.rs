@@ -2613,6 +2613,54 @@ pub(crate) fn token_integrity_path(token: &str, cwd: &Path, payload_cwd: &Path) 
         .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd))
 }
 
+/// [`token_integrity_path`] for a shell word with no unquoted pattern, brace,
+/// tilde or word-splitting expansion (`!word.pattern && !word.splits`, whether
+/// quoted or plain literal): skips brace, tilde and pathname expansion while
+/// still checking runtime expansions (`$`, `` ` `` or lifted substitution
+/// placeholders) when `expands` is true, Windows named streams, and the literal
+/// path itself.
+fn token_integrity_path_quoted(
+    token: &str,
+    expands: bool,
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Option<String> {
+    if token.is_empty() {
+        return None;
+    }
+    if cfg!(windows) {
+        let slashed = token.replace('\\', "/");
+        let base = crate::portable_path::without_streams(&slashed);
+        if base != slashed {
+            if let Some(found) = token_integrity_path_quoted(&base, expands, cwd, payload_cwd) {
+                return Some(found);
+            }
+        }
+    }
+    if expands {
+        if let Some(tail) = unresolved_tail(token) {
+            if let Some(p) = word_could_name(tail) {
+                return Some(p.to_string());
+            }
+            if tail.is_empty() {
+                let cut = token
+                    .rfind(['$', '`', SUBSTITUTED, SUBSTITUTED_BARE])
+                    .unwrap_or(0);
+                if let Some(slash) = token[..cut].rfind('/') {
+                    let dir = &token[..slash];
+                    if !dir.is_empty()
+                        && unresolved_tail(dir).is_none()
+                        && in_enforcement_dir(&integrity_shell_path(dir, cwd)).unwrap_or(true)
+                    {
+                        return Some("repository enforcement files".to_string());
+                    }
+                }
+            }
+        }
+    }
+    token_integrity_path_literal(token, cwd, payload_cwd)
+}
+
 /// [`token_integrity_path`] for one word after brace expansion.
 fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
     if token.is_empty() {
@@ -5881,8 +5929,9 @@ fn sed_operands_in<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<&'a str> {
 /// The largest `sed -f` script the guard reads; a larger one is refused.
 const SED_SCRIPT_LIMIT: u64 = 1 << 24;
 
-/// The parsed shell words of the `sed` command's arguments on `line`:
-/// `None` when the command cannot be found in one place on the line.
+/// The [`ShellWord`]s for `args` of the `sed` command on `line`: `None` when
+/// the command cannot be found in one place on the line or the selected words
+/// do not align 1-to-1 with `args` (so callers fail closed).
 fn sed_args_words(line: &str, args: &[String]) -> Option<Vec<ShellWord>> {
     let mut own = None;
     for segment in &line_expansion(line).segments {
@@ -5900,7 +5949,15 @@ fn sed_args_words(line: &str, args: &[String]) -> Option<Vec<ShellWord>> {
     }
     let mut words = own?;
     let start = words.len().checked_sub(args.len())?;
-    Some(words.split_off(start))
+    let selected = words.split_off(start);
+    if selected
+        .iter()
+        .zip(args)
+        .any(|(word, arg)| word.text != *arg)
+    {
+        return None;
+    }
+    Some(selected)
 }
 
 /// Whether the shell fills in part of each argument of the `sed` command on
@@ -5969,8 +6026,11 @@ fn sed_text_violation(
     // A script the shell leaves alone is data: it is neither a word the
     // shell fills in nor text to read as paths (issue 147). Likewise, an
     // argument the shell leaves alone (such as a single-quoted regex address
-    // containing `$` under `sed -i '/^import ...$/d' file`) is not filled in
-    // by the shell (TSK-1703).
+    // containing `$` under `sed -i '/^import ...$/d' file` or single-quoted
+    // template braces/backticks) is not filled in by the shell (TSK-1703,
+    // TSK-1687). When word-to-arg alignment is unavailable (`None`), every
+    // non-read, non-script argument falls back to `unresolved_word` (fail
+    // closed).
     let words = sed_args_words(line, args);
     let fills: Option<Vec<bool>> = words
         .as_ref()
@@ -7612,14 +7672,11 @@ fn sed_integrity_violation(
         let words = sed_args_words(line, args);
         if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
             let file = args[at].as_str();
-            let literal = words
-                .as_ref()
-                .and_then(|words| words.get(at))
-                .is_some_and(|w| !w.pattern && !w.fills());
-            if literal {
-                token_integrity_path_literal(file, cwd, payload_cwd)
-            } else {
-                token_integrity_path(file, cwd, payload_cwd)
+            match words.as_ref().and_then(|words| words.get(at)) {
+                Some(word) if !word.pattern && !word.splits => {
+                    token_integrity_path_quoted(file, word.fills(), cwd, payload_cwd)
+                }
+                _ => token_integrity_path(file, cwd, payload_cwd),
             }
         }) {
             return Some(hook_integrity_violation(
@@ -15418,6 +15475,7 @@ fn parse_options<'a, S: AsRef<str>>(args: &'a [S], spec: &OptionSpec) -> ParsedO
     parse_options_mode(args, spec, false)
 }
 
+#[allow(clippy::too_many_lines)] // Single-pass GNU/BSD option parser.
 fn parse_options_mode<'a, S: AsRef<str>>(
     args: &'a [S],
     spec: &OptionSpec,
@@ -27576,6 +27634,185 @@ mod sed_grammar_tests {
     }
 
     #[test]
+    fn scratch_in_place_edit_with_template_braces_and_wait_until_is_allowed() {
+        let (_dir, root) = project();
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch = scratch_dir.path().join("playwright-scratch.js");
+        std::fs::write(&scratch, "page.goto(url);\n").unwrap();
+        let scratch_s = scratch.display();
+        let brace_scratch = scratch_dir.path().join("file{a,b}.js");
+        std::fs::write(&brace_scratch, "page.goto(url);\n").unwrap();
+        let brace_s = brace_scratch.display();
+        std::fs::write(root.join("good.sed"), "s/page.goto(url)/page.goto(x)/\n").unwrap();
+        let cases: Vec<(&str, String)> = vec![
+            (
+                "BSD sed -i '' with | delimiter, parens, template braces, waitUntil",
+                format!(
+                    "sed -i '' 's|page.goto(url)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "BSD sed -i '' with many template braces + commas (> BRACE_CHAR_LIMIT)",
+                format!(
+                    "sed -i '' 's/old/`${{a}}` `${{b}}` `${{c}}` `${{d}}` `${{e}}` {{ waitUntil: \"domcontentloaded\", timeout: 30000 }}/' {scratch_s}"
+                ),
+            ),
+            (
+                "GNU sed -i with regex .*, parens, template braces, waitUntil",
+                format!(
+                    "sed -i 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "GNU sed -i with many template braces + commas (> BRACE_CHAR_LIMIT)",
+                format!(
+                    "sed -i 's/old/`${{a}}` `${{b}}` `${{c}}` `${{d}}` `${{e}}` {{ waitUntil: \"domcontentloaded\", timeout: 30000 }}/' {scratch_s}"
+                ),
+            ),
+            (
+                "double-quoted escaped template braces and waitUntil",
+                format!(
+                    "sed -i '' \"s|page.goto(url)|page.goto(\\`\\${{baseUrl}}/app\\`, {{ waitUntil: 'networkidle' }})|\" {scratch_s}"
+                ),
+            ),
+            (
+                "BSD sed -i '' with explicit -e",
+                format!(
+                    "sed -i '' -e 's|page.goto(url)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "GNU sed -i with explicit -e",
+                format!(
+                    "sed -i -e 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "attached backup suffix -i.bak",
+                format!(
+                    "sed -i.bak 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "address block with waitUntil and template braces",
+                format!("sed -i '' '/waitUntil/{{s/${{old}}/${{new}}/;}}' {scratch_s}"),
+            ),
+            (
+                "single-quoted literal backticks with ${x} alongside unrelated enforcement var",
+                format!(
+                    "unrelated=.codeflow/policy.json; sed -i '' 's/old/`${{x}}`/' {scratch_s}"
+                ),
+            ),
+            (
+                "single-quoted scratch path containing literal {braces}",
+                format!("sed -i '' 's/a/b/' '{brace_s}'"),
+            ),
+            (
+                "double-quoted scratch path containing literal {braces}",
+                format!("sed -i '' 's/a/b/' \"{brace_s}\""),
+            ),
+            (
+                "-- option terminator before script and scratch operand",
+                format!(
+                    "sed -i '' -- 's|page.goto(url)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "combined short flags -Ei.bak on scratch operand",
+                format!(
+                    "sed -Ei.bak 's|page.goto(.*)|page.goto(`${{baseUrl}}/app`, {{ waitUntil: \"networkidle\" }})|' {scratch_s}"
+                ),
+            ),
+            (
+                "-f script file on scratch operand",
+                format!("sed -i '' -f good.sed {scratch_s}"),
+            ),
+        ];
+        for (label, cmd) in &cases {
+            let violations = judged(cmd, &root);
+            assert!(
+                violations.is_empty(),
+                "case `{label}` should allow `{cmd}`, got: {violations:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn in_place_edit_of_repo_enforcement_with_template_braces_and_wait_until_stays_refused() {
+        let (_dir, root) = project();
+        let scratch_dir = tempfile::tempdir().unwrap();
+        let scratch = scratch_dir.path().join("playwright-scratch.js");
+        std::fs::write(&scratch, "page.goto(url);\n").unwrap();
+        let scratch_s = scratch.display();
+        let policy_scratch = scratch_dir.path().join("policy.json");
+        std::fs::write(&policy_scratch, "{}\n").unwrap();
+        let policy_scratch_s = policy_scratch.display();
+        std::fs::write(root.join("good.sed"), "s/a/b/\n").unwrap();
+        std::fs::write(root.join("bad.sed"), "w .codeflow/policy.json\n").unwrap();
+        assert_refused(
+            &[
+                // Direct in-place edit of repo enforcement/hook/config files (quoted and unquoted)
+                "sed -i '' 's|page.goto(url)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' .codeflow/policy.json",
+                "sed -i '' 's|page.goto(url)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' '.codeflow/policy.json'",
+                "sed -i 's|page.goto(.*)|page.goto(`${baseUrl}`, { waitUntil: \"networkidle\" })|' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .git/hooks/pre-commit",
+                "sed -i '' 's/a/b/' '.git/hooks/pre-commit'",
+                "sed -i '' 's/a/b/' .git/config",
+                // Unquoted glob/brace/tilde targeting repo enforcement file
+                "sed -i '' 's/a/b/' .codeflow/*",
+                "sed -i '' 's/a/b/' .codeflow/{policy,other}.json",
+                "sed -i s/a/b/ ~/repo/.codeflow/policy.json",
+                "sed -i 's/a/b/' ~/repo/.codeflow/policy.json",
+                // Shell variable and double-quoted substitution targeting repo enforcement file or script
+                "target=.codeflow/policy.json; sed -i '' 's/a/b/' \"$target\"",
+                "f=policy.json; sed -i '' 's/a/b/' \".codeflow/$f\"",
+                "sed -i '' s/a/b/ \"$(echo .codeflow/policy.json)\"",
+                "sed -i '' 's/a/b/' \"$(echo .codeflow/policy.json)\"",
+                "sed -i '' s/a/b/ \"`echo .codeflow/policy.json`\"",
+                "sed -i '' 's/a/b/' \"`echo .codeflow/policy.json`\"",
+                &format!("p='w .codeflow/policy.json'; sed -i '' \"$p\" {scratch_s}"),
+                // Redirections, env prefix, pipelines, and boolean chains targeting enforcement files
+                "t=.codeflow/policy.json; sed -i '' 's/a/b/' \"$t\" >/dev/null",
+                "sed -i 's/a/b/' .codeflow/* 2>&1",
+                "FOO=1 sed -i '' 's/a/b/' .codeflow/policy.json",
+                "FOO=1 sed -i 's/a/b/' .codeflow/* 2>&1",
+                "t=.codeflow/policy.json; FOO=1 sed -i '' 's/a/b/' \"$t\" >/dev/null",
+                "echo hi | sed -i '' 's/a/b/' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .codeflow/policy.json | cat",
+                "true && sed -i '' 's/a/b/' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .codeflow/policy.json || true",
+                "t=.codeflow/policy.json; true && sed -i '' 's/a/b/' \"$t\" || true",
+                // GNU/BSD -i backup suffix landing in enforcement dir, -I, -iSUF
+                &format!("sed -i'.codeflow/*' 's/a/b/' {policy_scratch_s}"),
+                &format!("sed -i'.git/hooks/*' 's/a/b/' {scratch_s}"),
+                &format!("sed --in-place='.codeflow/*' 's/a/b/' {scratch_s}"),
+                "sed -i.bak 's/a/b/' .codeflow/policy.json",
+                "sed -I '' 's/a/b/' .codeflow/policy.json",
+                "sed -I.bak 's/a/b/' .codeflow/policy.json",
+                "sed -iSUF 's/a/b/' .codeflow/policy.json",
+                // Cross-dialect ambiguity
+                "sed -i .bak 's/a/b/' .codeflow/policy.json",
+                "sed -i -e 's/a/b/' .codeflow/policy.json",
+                "sed -i '' -e 's/a/b/' .codeflow/policy.json",
+                // -- separator, combined short flags (-ni, -Ei.bak), and -f script files
+                "sed -i '' -- 's/a/b/' .codeflow/policy.json",
+                "sed -i -- 's/a/b/' .codeflow/policy.json",
+                "sed -ni '' 's/a/b/p' .codeflow/policy.json",
+                "sed -ni 's/a/b/p' .codeflow/policy.json",
+                "sed -Ei.bak 's/a/b/' .codeflow/policy.json",
+                "sed -i '' -f good.sed .codeflow/policy.json",
+                &format!("sed -i '' -f bad.sed {scratch_s}"),
+                // `sed -i` on scratch file whose script writes a repo enforcement file via `w`, `s///w`, or `s///e`
+                &format!("sed -i '' 'w .codeflow/policy.json' {scratch_s}"),
+                &format!("sed -i '' 's/a/b/w .codeflow/policy.json' {scratch_s}"),
+                &format!("sed -i 's/a/rm .codeflow\\/policy.json/e' {scratch_s}"),
+                &format!("sed -i 's/a/echo \"x\"/e' {scratch_s}"),
+            ],
+            &root,
+        );
+    }
+
+    #[test]
     fn parameter_expansion_in_curl_loop_is_not_a_glob_write_target() {
         let (_dir, root) = project();
         // Populate more than GLOB_ENTRY_LIMIT entries below the repo root so
@@ -27673,6 +27910,47 @@ mod sed_grammar_tests {
             ],
             &root,
         );
+    }
+
+    #[test]
+    fn sed_args_words_and_shell_word_flags_align_strictly() {
+        // Unquoted tilde and braces set `pattern`; quoted braces do not.
+        let tilde = shell_words("~/repo/.codeflow/policy.json");
+        assert!(tilde[0].pattern, "unquoted ~ must set pattern");
+        let brace = shell_words(".codeflow/{policy,other}.json");
+        assert!(brace[0].pattern, "unquoted {{a,b}} must set pattern");
+        let quoted_brace = shell_words("'file{a,b}.js' \"file{a,b}.js\"");
+        assert!(!quoted_brace[0].pattern && !quoted_brace[0].splits);
+        assert!(!quoted_brace[1].pattern && !quoted_brace[1].splits);
+
+        // Single-quoted literal backticks with `${x}` do not trip `sed_args_fill`;
+        // double-quoted `$(...)` and backticks do.
+        let single_args: Vec<String> = ["-i", "", "s/a/`${x}`/", "scratch.js"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let single_fills =
+            sed_args_fill("sed -i '' 's/a/`${x}`/' scratch.js", &single_args).unwrap();
+        assert_eq!(single_fills, vec![false, false, false, false]);
+
+        let sub_line = "sed -i '' 's/a/b/' \"$(echo .codeflow/policy.json)\"";
+        let sub_seg = line_expansion(sub_line)
+            .segments
+            .iter()
+            .find(|s| shell_tokens(s).first().map(String::as_str) == Some("sed"))
+            .unwrap()
+            .clone();
+        let sub_tokens = shell_tokens(&sub_seg);
+        let sub_args = &sub_tokens[1..];
+        let sub_fills = sed_args_fill(sub_line, sub_args).unwrap();
+        assert_eq!(sub_fills, vec![false, false, false, true]);
+
+        // Trailing redirect omitted from `args` must fail closed (`None`), never shift words.
+        let shifted_args: Vec<String> = ["-i", "", "s/a/b/", "$t"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert!(sed_args_words("sed -i '' 's/a/b/' \"$t\" >/dev/null", &shifted_args).is_none());
     }
 
     /// TSK-1703: a `sed` regex address starting with `/` (such as `/^import ...$/d`)
