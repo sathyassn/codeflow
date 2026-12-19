@@ -1,0 +1,11 @@
+id = "TSK-1732"
+uid = "1554ffab-d7b9-4ad1-93c9-7210d8906f4e"
+kind = "TSK"
+title = "Fix contract-scans regressions in git_guard and exec_guard"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-19T16:51:50Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
