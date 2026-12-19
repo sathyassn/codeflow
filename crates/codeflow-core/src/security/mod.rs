@@ -51,6 +51,7 @@ pub(crate) mod search_pattern;
 pub(crate) mod sed_script;
 pub(crate) mod shell_lex;
 pub mod startup;
+pub(crate) mod strict_readonly;
 pub(crate) mod unresolved;
 
 pub use policy::SecurityPolicy;

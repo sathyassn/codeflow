@@ -194,6 +194,9 @@ pub fn evaluate_ruled(
             "remove the NUL byte from the command",
         )];
     }
+    // Share one repository-facts snapshot across every check in this guard
+    // invocation so worktree and protected-path resolution runs once.
+    let _repo_facts = super::edit_guard::RepoFactsScope::enter();
     // The dangerous/privilege modules read only `command`; branch, sandbox
     // bypass, and the protected-path policy are irrelevant to them, so default
     // values suffice.
@@ -1436,5 +1439,71 @@ mod tests {
                 "{cmd}"
             );
         }
+    }
+
+    #[test]
+    fn test_large_single_quoted_python_heredoc_evaluates_fast() {
+        use std::fmt::Write as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("repo");
+        std::fs::create_dir_all(root.join(".codeflow")).expect("create .codeflow");
+        std::fs::write(root.join(".codeflow/policy.json"), "{}\n").expect("write policy");
+        let run_git = |args: &[&str]| {
+            let status = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&root)
+                .status()
+                .expect("spawn git");
+            assert!(status.success(), "git {args:?} failed");
+        };
+        run_git(&["init", "-q", "-b", "main"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["add", "."]);
+        run_git(&["commit", "-q", "-m", "init"]);
+        for idx in 0..25 {
+            let wt = dir.path().join(format!("wt-{idx}"));
+            let branch = format!("task/wt-{idx}");
+            run_git(&["worktree", "add", "-q", "-b", &branch, wt.to_str().unwrap()]);
+        }
+
+        let mut body = String::new();
+        for idx in 0..400 {
+            let _ = writeln!(body, "x_{idx} = \"line {idx} value\"");
+        }
+        let benign = format!("python3 -I - <<'EOF'\n{body}EOF");
+
+        let start = std::time::Instant::now();
+        let violations = evaluate_at(
+            &benign,
+            &SecuritySection::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        let elapsed = start.elapsed();
+        assert!(
+            !any_blocking(&violations),
+            "benign 400-line python heredoc should not block: {violations:?}"
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "400-line python heredoc took {elapsed:?}, exceeding 2s budget"
+        );
+
+        let tamper = format!(
+            "python3 -I - <<'EOF'\n{body}open('.codeflow/policy.json', 'w').write('{{}}')\nEOF"
+        );
+        let tamper_violations = evaluate_at(
+            &tamper,
+            &SecuritySection::default(),
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            any_blocking(&tamper_violations),
+            "400-line python heredoc writing .codeflow/policy.json must stay blocked: {tamper_violations:?}"
+        );
     }
 }

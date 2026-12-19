@@ -1753,3 +1753,786 @@ fn push_set_bounded_by_prefers_line_merge_base_over_older_on_line_boundary() {
     .unwrap();
     assert_eq!(selected.as_deref(), Some(main_tip.as_str()));
 }
+
+/// Helper to build a `Destination` pointing at `h.remote` and compute `ci_target`.
+fn resolve_ci_target_for_history(
+    h: &History,
+    branch: &str,
+    head: &str,
+    main_tip: &str,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let pushed = PushRef {
+        local_ref: format!("refs/heads/{branch}"),
+        local_sha: head.to_string(),
+        remote_ref: format!("refs/heads/{branch}"),
+        remote_sha: NEW.into(),
+    };
+    let judged = Judged::Target {
+        target: "main".into(),
+        tip: main_tip.to_string(),
+        policy: Box::default(),
+        defaults: false,
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let mut report = StageReport::default();
+    let target = ci_target(
+        h.local.path(),
+        &pushed,
+        branch,
+        &judged,
+        &destination,
+        &mut report,
+    )?;
+    Ok((target, report.status))
+}
+
+/// Helper to call `range_base` directly so negative tests can assert `Err`.
+fn try_range_for_history(
+    h: &History,
+    branch: &str,
+    head: &str,
+) -> Result<(Option<String>, Vec<String>), String> {
+    let pushed = PushRef {
+        local_ref: format!("refs/heads/{branch}"),
+        local_sha: head.to_string(),
+        remote_ref: format!("refs/heads/{branch}"),
+        remote_sha: NEW.into(),
+    };
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let mut notices = Vec::new();
+    let range = range_base(h.local.path(), &pushed, &destination, &mut notices)?;
+    Ok((range.map(|rb| rb.base), notices))
+}
+
+/// WQ-1284 Scenario A (Infra EPC-002): records-only `plan/EPC-002-*` targeting
+/// `main` alongside a diverged `integration/EPC-002-*` line on origin must
+/// select `main` (never auto-bind to the diverged epic line), both when
+/// `origin/main` is current and when local `origin/main` is stale relative to
+/// the remote's advertised `main`.
+#[test]
+fn push_set_planning_epc002_records_only_on_main_overrides_diverged_epic_line() {
+    for stale_local_origin_main in [false, true] {
+        let h = History::new();
+        let line = "integration/EPC-002-infra";
+        h.commit(
+            "project-management/epics/EPC-002.md",
+            "---\nid: EPC-002\ntitle: Infra\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Infra\n",
+            "docs: plan EPC-002",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-010.md",
+            &format!("---\nid: TSK-010\nepic_id: EPC-002\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-010 on EPC-002 line",
+        );
+        h.advertise(&fork, "main");
+        // Diverged integration/EPC-002-* line on origin with unmerged commits.
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit(
+            "infra.txt",
+            "diverged infra work",
+            "feat: diverged EPC-002 commit",
+        );
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+        // Advance main past the fork point without merging the diverged line.
+        h.git(&["checkout", "-q", "main"]);
+        h.commit("main-1.txt", "1", "feat: main advance 1");
+        let main_tip = h.commit("main-2.txt", "2", "feat: main advance 2");
+        h.advertise(&main_tip, "main");
+        let origin_main_ref = if stale_local_origin_main {
+            fork.as_str()
+        } else {
+            main_tip.as_str()
+        };
+        h.git(&["update-ref", "refs/remotes/origin/main", origin_main_ref]);
+
+        // Records-only plan/EPC-002-* branched from current main.
+        let branch = "plan/EPC-002-followup";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        let head = h.commit(
+            "docs/plan/epc-002-followup.md",
+            "# EPC-002 follow-up plan\n",
+            "docs(plan): add EPC-002 follow-up plan",
+        );
+
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(
+            range.base, main_tip,
+            "stale_local_origin_main={stale_local_origin_main}: must bound against main, not diverged fork; notices={:?}",
+            range.notices
+        );
+        assert!(
+            range
+                .notices
+                .iter()
+                .any(|text| text.contains("uses advertised target 'main'")),
+            "stale_local_origin_main={stale_local_origin_main}: {:?}",
+            range.notices
+        );
+        if stale_local_origin_main {
+            assert!(
+                range.notices.iter().any(|text| text.contains(
+                    "planning branch 'plan/EPC-002-followup' targets destination default 'main' instead of diverged 'integration/EPC-002-infra'"
+                )),
+                "expected planning-branch notice in range.notices: {:?}",
+                range.notices
+            );
+        }
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
+        assert_eq!(
+            target.as_deref(),
+            Some("main"),
+            "stale_local_origin_main={stale_local_origin_main}: status={status:?}"
+        );
+        if stale_local_origin_main {
+            assert!(
+                status.iter().any(|text| text.contains(
+                    "planning branch 'plan/EPC-002-followup' targets destination default 'main' instead of diverged 'integration/EPC-002-infra'"
+                )),
+                "expected planning-branch notice in ci_target status: {status:?}"
+            );
+        }
+    }
+}
+
+/// WQ-1284 Scenario B (Platform EPC-023): records-only `plan/EPC-023-*` whose
+/// task record sets `integration_target: "main"` and `epic_id: EPC-023`
+/// alongside a competing diverged `integration/EPC-023-*` line on origin must
+/// select `main` even when `main` has or has not advanced past the fork point.
+#[test]
+fn push_set_planning_epc023_explicit_main_task_record_overrides_diverged_epic_line() {
+    for main_advances in [true, false] {
+        let h = History::new();
+        let line = "integration/EPC-023-platform";
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs: plan EPC-023",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-020.md",
+            &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-020 on EPC-023 line",
+        );
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit(
+            "platform.txt",
+            "diverged platform work",
+            "feat: diverged EPC-023 commit",
+        );
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+
+        h.git(&["checkout", "-q", "main"]);
+        let main_tip = if main_advances {
+            h.commit("main-advance.txt", "advance", "feat: advance main")
+        } else {
+            fork.clone()
+        };
+        h.advertise(&main_tip, "main");
+        h.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+
+        let branch = "plan/EPC-023-main-task";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        let head = h.commit(
+            "project-management/tasks/TSK-021.md",
+            "---\nid: TSK-021\nepic_id: EPC-023\ntitle: Main-targeted platform task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: \"main\"\ncreated: 2026-10-06\n---\n\n# Main-targeted platform task\n",
+            "docs(plan): add TSK-021 targeting main",
+        );
+
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(
+            range.base, main_tip,
+            "main_advances={main_advances}: notices={:?}",
+            range.notices
+        );
+        assert!(
+            range
+                .notices
+                .iter()
+                .any(|text| text.contains("uses advertised target 'main'")),
+            "main_advances={main_advances}: {:?}",
+            range.notices
+        );
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
+        assert_eq!(
+            target.as_deref(),
+            Some("main"),
+            "main_advances={main_advances}: status={status:?}"
+        );
+    }
+}
+
+fn diverged_epc023_history() -> (History, &'static str, String, String) {
+    let h = History::new();
+    let line = "integration/EPC-023-platform";
+    h.commit(
+        "project-management/epics/EPC-023.md",
+        "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+        "docs: plan EPC-023",
+    );
+    let fork = h.commit(
+        "project-management/tasks/TSK-020.md",
+        &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+        "docs: plan TSK-020 on EPC-023 line",
+    );
+    h.git(&["checkout", "-q", "-b", line, &fork]);
+    let diverged_tip = h.commit("platform.txt", "diverged", "feat: diverged commit");
+    h.advertise(&diverged_tip, line);
+    h.git(&[
+        "update-ref",
+        &format!("refs/remotes/origin/{line}"),
+        &diverged_tip,
+    ]);
+    h.git(&["checkout", "-q", "main"]);
+    let main_tip = h.commit("main-1.txt", "1", "feat: main advance");
+    h.advertise(&main_tip, "main");
+    h.git(&["update-ref", "refs/remotes/origin/main", &main_tip]);
+    (h, line, fork, main_tip)
+}
+
+/// WQ-1284 Negative tests: ambiguous planning targets and mismatched non-main
+/// targets fail closed, while a planning branch explicitly targeting its
+/// diverged epic line or carrying product code does not silently redirect to
+/// `main`.
+#[test]
+fn push_set_planning_ambiguous_or_non_main_target_fails_closed() {
+    // 1. Ambiguous: conflicting task targets (main vs integration/EPC-023-platform) fail closed.
+    {
+        let (h, line, _fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-ambiguous";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.commit(
+            "project-management/tasks/TSK-021.md",
+            "---\nid: TSK-021\nepic_id: EPC-023\ntitle: Main task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task\n",
+            "docs(plan): add main task",
+        );
+        let head = h.commit(
+            "project-management/tasks/TSK-022.md",
+            &format!("---\nid: TSK-022\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+            "docs(plan): add line task",
+        );
+        let range_err = try_range_for_history(&h, branch, &head).unwrap_err();
+        assert!(
+            range_err.contains("conflicting targets"),
+            "expected conflicting targets error, got: {range_err}"
+        );
+        let target_err = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap_err();
+        assert!(
+            target_err.contains("conflicting targets"),
+            "expected conflicting targets error, got: {target_err}"
+        );
+    }
+
+    // 2. Non-main mismatched target fails closed.
+    {
+        let (h, _line, _fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-wrong-target";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        let head = h.commit(
+            "project-management/tasks/TSK-023.md",
+            "---\nid: TSK-023\nepic_id: EPC-023\ntitle: Other target\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: release/v1\ncreated: 2026-10-06\n---\n\n# Other target\n",
+            "docs(plan): add task targeting release/v1",
+        );
+        let range_err = try_range_for_history(&h, branch, &head).unwrap_err();
+        assert!(
+            range_err.contains("non-default target 'release/v1'"),
+            "expected non-default target error, got: {range_err}"
+        );
+        let target_err = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap_err();
+        assert!(
+            target_err.contains("non-default target 'release/v1'"),
+            "expected non-default target error, got: {target_err}"
+        );
+    }
+
+    // 3. Explicit non-main epic-line target keeps the diverged epic line (never redirects to main).
+    {
+        let (h, line, fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-line-task";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        let head = h.commit(
+            "project-management/tasks/TSK-024.md",
+            &format!("---\nid: TSK-024\nepic_id: EPC-023\ntitle: Epic line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Epic line task\n"),
+            "docs(plan): add task targeting epic line",
+        );
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(range.base, fork, "{:?}", range.notices);
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
+        assert_eq!(target.as_deref(), Some(line), "{status:?}");
+    }
+
+    // 4. Non-records change (touches product code) does not get main planning override.
+    {
+        let (h, line, fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-with-code";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.commit(
+            "project-management/tasks/TSK-025.md",
+            "---\nid: TSK-025\nepic_id: EPC-023\ntitle: Main task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task\n",
+            "docs(plan): add task",
+        );
+        let head = h.commit(
+            "src/lib.rs",
+            "pub fn sneaky() {}\n",
+            "feat: sneaky product code",
+        );
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(range.base, fork, "{:?}", range.notices);
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap();
+        assert_eq!(target.as_deref(), Some(line), "{status:?}");
+    }
+}
+
+/// WQ-1284 B1: a plan branch that merges a diverged epic line and then targets
+/// `main` must fail closed in both `declared_target` and `default_supersedes_base`
+/// because the line merge-base is neither an ancestor of nor equal to `default_base`.
+#[test]
+fn push_set_planning_merging_diverged_line_then_targeting_main_fails_closed() {
+    for stale_local_origin_main in [false, true] {
+        let h = History::new();
+        let line = "integration/EPC-023-platform";
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs: plan EPC-023",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-020.md",
+            &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-020 on EPC-023 line",
+        );
+        // Diverged line carries a records-only commit so main_tip..head remains records-only after merge.
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit(
+            "docs/plan/diverged-line.md",
+            "# Diverged line plan\n",
+            "docs(plan): diverged line commit",
+        );
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+
+        h.git(&["checkout", "-q", "main"]);
+        let main_tip = h.commit("main-1.txt", "1", "feat: main advance");
+        h.advertise(&main_tip, "main");
+        let origin_main_ref = if stale_local_origin_main {
+            fork.as_str()
+        } else {
+            main_tip.as_str()
+        };
+        h.git(&["update-ref", "refs/remotes/origin/main", origin_main_ref]);
+
+        let branch = "plan/EPC-023-merged-line";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.git(&[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge: pull in diverged epic line",
+            &diverged_tip,
+        ]);
+        let head = h.commit(
+            "project-management/tasks/TSK-026.md",
+            "---\nid: TSK-026\nepic_id: EPC-023\ntitle: Main task after merge\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Main task after merge\n",
+            "docs(plan): add TSK-026 targeting main",
+        );
+
+        let range_err = try_range_for_history(&h, branch, &head).unwrap_err();
+        assert!(
+            range_err.contains("outside 'main'"),
+            "stale_local_origin_main={stale_local_origin_main}: expected fail-closed outside-main error, got: {range_err}"
+        );
+        let target_err = resolve_ci_target_for_history(&h, branch, &head, &main_tip).unwrap_err();
+        assert!(
+            target_err.contains("outside 'main'"),
+            "stale_local_origin_main={stale_local_origin_main}: expected fail-closed outside-main error, got: {target_err}"
+        );
+    }
+}
+
+/// WQ-1284 B2: target inference reads only changed tasks belonging to the
+/// branch's epic and ignores `parent_line` on the epic record.
+#[test]
+fn push_set_planning_scopes_targets_to_own_epic_and_ignores_parent_line() {
+    // (a) Mixed-epic plan branch: a task from EPC-999 declaring `main` must not
+    // cause `plan/EPC-023-*` (at fork, not ahead of main) to select `main`.
+    {
+        let h = History::new();
+        let line = "integration/EPC-023-platform";
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs: plan EPC-023",
+        );
+        let fork = h.commit(
+            "project-management/tasks/TSK-020.md",
+            &format!("---\nid: TSK-020\nepic_id: EPC-023\ntitle: Line work\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line work\n"),
+            "docs: plan TSK-020 on EPC-023 line",
+        );
+        h.advertise(&fork, "main");
+        h.git(&["update-ref", "refs/remotes/origin/main", &fork]);
+        h.git(&["checkout", "-q", "-b", line, &fork]);
+        let diverged_tip = h.commit("platform.txt", "diverged", "feat: diverged commit");
+        h.advertise(&diverged_tip, line);
+        h.git(&[
+            "update-ref",
+            &format!("refs/remotes/origin/{line}"),
+            &diverged_tip,
+        ]);
+
+        let branch = "plan/EPC-023-mixed-epic";
+        h.git(&["checkout", "-q", "-b", branch, &fork]);
+        let head = h.commit(
+            "project-management/tasks/TSK-099.md",
+            "---\nid: TSK-099\nepic_id: EPC-999\ntitle: Unrelated epic task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: main\ncreated: 2026-10-06\n---\n\n# Unrelated epic task\n",
+            "docs(plan): add unrelated EPC-999 task",
+        );
+        let range = h.range(branch, &head, NEW);
+        assert_eq!(range.base, fork, "{:?}", range.notices);
+        let (target, status) = resolve_ci_target_for_history(&h, branch, &head, &fork).unwrap();
+        assert_eq!(
+            target.as_deref(),
+            Some(line),
+            "unrelated epic task must not select main: {status:?}"
+        );
+    }
+
+    // (b) Epic with `parent_line: main` alongside tasks targeting `integration/EPC-023-*`
+    // must not falsely fail as conflicting targets: `planning_branch_target_at_revision`
+    // ignores `parent_line` and sees only `NonDefault("integration/EPC-023-platform")`,
+    // and `range_base` succeeds without a conflicting-target hard failure.
+    {
+        use codeflow_core::workgraph::{planning_branch_target_at_revision, PlanningBranchTarget};
+        let (h, line, _fork, main_tip) = diverged_epc023_history();
+        let branch = "plan/EPC-023-parent-line";
+        h.git(&["checkout", "-q", "-b", branch, &main_tip]);
+        h.commit(
+            "project-management/epics/EPC-023.md",
+            "---\nid: EPC-023\ntitle: Platform\nstatus: active\nwork_type: feat\nspecs: []\nparent_line: main\ncreated: 2026-10-06\n---\n\n# Platform\n",
+            "docs(plan): set parent_line main on EPC-023",
+        );
+        let head = h.commit(
+            "project-management/tasks/TSK-027.md",
+            &format!("---\nid: TSK-027\nepic_id: EPC-023\ntitle: Line task\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\nintegration_target: {line}\ncreated: 2026-10-06\n---\n\n# Line task\n"),
+            "docs(plan): add TSK-027 targeting epic line",
+        );
+        let classified =
+            planning_branch_target_at_revision(h.local.path(), branch, &head, "main", &main_tip)
+                .unwrap();
+        assert_eq!(
+            classified,
+            PlanningBranchTarget::NonDefault(line.to_string()),
+            "parent_line on epic must not produce Ambiguous or ExplicitDefault"
+        );
+        let (base, _notices) = try_range_for_history(&h, branch, &head)
+            .expect("parent_line on epic must not cause a conflicting-targets hard failure");
+        assert!(base.is_some());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn push_set_integration_line_pure_default_ff_supersedes_base_and_omits_baseline_from() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-057-sync");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-sync",
+        &main_tip,
+    ]);
+
+    let exe = h.local.path().join("ci-fixture");
+    std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > arguments.txt\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let pushed = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-sync".into(),
+        local_sha: main_tip.clone(),
+        remote_ref: "refs/heads/integration/EPC-057-sync".into(),
+        remote_sha: stale_line,
+    };
+    let mut report = StageReport::default();
+    let mut steps = Vec::new();
+    run_ci_ranges(
+        &exe,
+        h.local.path(),
+        &[&pushed],
+        &destination,
+        &mut report,
+        &mut steps,
+    )
+    .unwrap();
+
+    let args: Vec<String> = std::fs::read_to_string(h.local.path().join("arguments.txt"))
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    let arg_value = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    };
+    assert_eq!(arg_value("--base"), Some(main_tip.as_str()), "{args:?}");
+    assert_eq!(arg_value("--head"), Some(main_tip.as_str()), "{args:?}");
+    assert_eq!(arg_value("--baseline-from"), None, "{args:?}");
+    assert!(
+        !args.iter().any(|arg| arg.starts_with("--into=")),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn push_set_integration_line_unlanded_commit_on_top_of_default_checks_unlanded_range() {
+    let h = History::new();
+    let stale_line = h.git(&["rev-parse", "main"]);
+    h.advertise(&stale_line, "integration/EPC-057-sync");
+    h.commit("main-1.txt", "1", "feat: landed on main 1");
+    let main_tip = h.commit("main-2.txt", "2", "feat: landed on main 2");
+    h.advertise(&main_tip, "main");
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-sync",
+        &main_tip,
+    ]);
+    let head = h.commit("unlanded.txt", "extra", "feat: unlanded on top of main");
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let pushed = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-sync".into(),
+        local_sha: head,
+        remote_ref: "refs/heads/integration/EPC-057-sync".into(),
+        remote_sha: stale_line,
+    };
+    let Advertised::Tips(tips) = destination.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices = Vec::new();
+    let selected = target_base(h.local.path(), &pushed, &destination, tips, &mut notices)
+        .unwrap()
+        .expect("expected target_base");
+    assert_eq!(selected.base, main_tip);
+}
+
+#[test]
+fn push_set_diverged_integration_line_keeps_existing_tip() {
+    let h = History::new();
+    let fork = h.git(&["rev-parse", "main"]);
+    h.git(&[
+        "checkout",
+        "-q",
+        "-b",
+        "integration/EPC-057-diverged",
+        &fork,
+    ]);
+    let diverged_old = h.commit("line-only.txt", "line", "feat: line commit");
+    h.advertise(&diverged_old, "integration/EPC-057-diverged");
+    h.git(&["checkout", "-q", "main"]);
+    let main_tip = h.commit("main-1.txt", "1", "feat: landed on main");
+    h.advertise(&main_tip, "main");
+    h.git(&["checkout", "-q", "integration/EPC-057-diverged"]);
+    h.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "merge: sync main into diverged line",
+        &main_tip,
+    ]);
+    let diverged_head = h.git(&["rev-parse", "HEAD"]);
+
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let destination = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &GitPolicy::default(),
+    };
+    let diverged_push = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-diverged".into(),
+        local_sha: diverged_head,
+        remote_ref: "refs/heads/integration/EPC-057-diverged".into(),
+        remote_sha: diverged_old.clone(),
+    };
+    let Advertised::Tips(tips) = destination.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices = Vec::new();
+    let selected = target_base(
+        h.local.path(),
+        &diverged_push,
+        &destination,
+        tips,
+        &mut notices,
+    )
+    .unwrap()
+    .expect("expected target_base");
+    assert_eq!(selected.base, diverged_old);
+}
+
+#[test]
+fn push_set_protected_integration_line_keeps_existing_tip() {
+    let h = History::new();
+    let fork = h.git(&["rev-parse", "main"]);
+    let main_tip = h.commit("main-1.txt", "1", "feat: landed on main");
+    h.advertise(&main_tip, "main");
+    h.advertise(&fork, "integration/EPC-057-protected");
+
+    let mut protected_policy = GitPolicy::default();
+    protected_policy
+        .protected_branches
+        .push("integration/EPC-057-protected".into());
+    let (listing, advertised, answer, anchor, fetch_failed) = (
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+        OnceCell::new(),
+    );
+    let protected_dest = Destination {
+        limits: codeflow_core::git::remote_query::QueryLimits::default(),
+        listing: &listing,
+        answer: &answer,
+        anchor: &anchor,
+        fetch_failed: &fetch_failed,
+        fork: None,
+        url: h.remote.path().to_str(),
+        advertised: &advertised,
+        namespace: None,
+        tracking: None,
+        policy: &protected_policy,
+    };
+    let protected_push = PushRef {
+        local_ref: "refs/heads/integration/EPC-057-protected".into(),
+        local_sha: main_tip,
+        remote_ref: "refs/heads/integration/EPC-057-protected".into(),
+        remote_sha: fork.clone(),
+    };
+    let Advertised::Tips(tips) = protected_dest.advertised(h.local.path()) else {
+        panic!("expected advertised tips");
+    };
+    let mut notices = Vec::new();
+    let selected = target_base(
+        h.local.path(),
+        &protected_push,
+        &protected_dest,
+        tips,
+        &mut notices,
+    )
+    .unwrap()
+    .expect("expected target_base");
+    assert_eq!(selected.base, fork);
+}
