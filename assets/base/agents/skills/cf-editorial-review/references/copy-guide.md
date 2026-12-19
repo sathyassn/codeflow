@@ -327,8 +327,8 @@ the reader takes").
 Example, a test named for what it pins (source: `crates/codeflow-cli/tests/init_e2e.rs`):
 > init_and_update_bring_the_plain_writing_rule_at_every_tier
 
-Example, the refusal rule every message follows (source: `assets/base/AGENTS.md.tmpl`):
-> the message names the rule and the sanctioned path; fix the cause
+Example, the refusal rule every message follows (source: `.codeflow/rules/git-rules.md`):
+> A guard's refusal names the policy rule it applied and the sanctioned path.
 
 Example, a boundary stated so the reader does not fear worse (source: `.codeflow/rules/writing.md`):
 > the check reports and does not block

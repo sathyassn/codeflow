@@ -755,7 +755,7 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "work-start check first (identity, intent-match, currency)"
+            "Work-start check first (identity, intent-match, currency)"
           ]
         }
       ]
@@ -943,7 +943,7 @@
           "path": "CLAUDE.md",
           "markers": [
             "before you inspect",
-            "are supporting or solo flows, not alternate entry points"
+            "Use `/cf-plan` and `/cf-develop` within the routed or solo flow."
           ]
         },
         {
@@ -2998,7 +2998,7 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "each item by its outcome in words, IDs after"
+            "Replies, status and summaries lead with outcomes in plain words, with IDs and file names after"
           ]
         },
         {
@@ -3018,9 +3018,9 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "a gate or criterion is evidence toward the result, never the result",
-            "Separate what is done here from what still depends on other work",
-            "open with the result and where it stands, then what would change it and who resolves it",
+            "Name the result, user and proof. Gates are evidence.",
+            "Separate finished work from dependencies.",
+            "State what remains, who acts and what the reader must do, with steps last.",
             "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed"
           ]
         },
@@ -3082,8 +3082,8 @@
         {
           "path": "AGENTS.md",
           "markers": [
-            "simple, straightforward, clear and unambiguous",
-            "State the fact directly, and check what a reader could take it to mean."
+            "Write plainly and briefly.",
+            "Check what readers could take your words to mean."
           ]
         },
         {
@@ -3152,7 +3152,7 @@
           ]
         },
         {
-          "path": "AGENTS.md",
+          "path": ".codeflow/rules/git-rules.md",
           "markers": [
             "one full gate and one hosted run on the exact candidate"
           ]

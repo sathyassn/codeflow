@@ -366,11 +366,15 @@ fn render_pointers(see: &[String]) -> String {
 /// the reason in parentheses.
 #[must_use]
 pub fn render_moment_pointer(pointer: &Pointer) -> String {
+    render_moment_pointer_at(pointer, &render_pointer(&pointer.target))
+}
+
+fn render_moment_pointer_at(pointer: &Pointer, target: &str) -> String {
     let mut out = String::new();
     if pointer.must_open {
         out.push_str("MUST OPEN ");
     }
-    out.push_str(&render_pointer(&pointer.target));
+    out.push_str(target);
     if let Some(section) = &pointer.section {
         let _ = write!(out, " \"{section}\"");
     }
@@ -387,7 +391,13 @@ pub fn render_moment_pointer(pointer: &Pointer) -> String {
 /// may hold a comma.
 fn render_moment_pointers(see: &[Pointer]) -> String {
     see.iter()
-        .map(render_moment_pointer)
+        .map(|pointer| {
+            let target = pointer.target.strip_prefix(".codeflow/rules/").map_or_else(
+                || render_pointer(&pointer.target),
+                |filename| format!("`{filename}`"),
+            );
+            render_moment_pointer_at(pointer, &target)
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -681,7 +691,8 @@ see = [{ target = "cf-plan", must_open = true, reason = "the verbs" }, ".codeflo
 "###;
 
     /// TSK-184 WP1: delivery rows and situation rows render as two tables,
-    /// each after its lead sentence.
+    /// each after its lead sentence, with `.codeflow/rules/` pointers
+    /// rendered as bare filenames.
     #[test]
     fn moments_render_as_two_tables_with_their_leads() {
         let kernel = Kernel::parse(TWO_GROUPS).unwrap();
@@ -690,10 +701,10 @@ see = [{ target = "cf-plan", must_open = true, reason = "the verbs" }, ".codeflo
             kernel.render(&OUTPUTS[1]),
             format!(
                 "## When you are about to\n\n{DELIVERY_LEAD}\n\n{header}\
-                 | start a task | check first | `.codeflow/rules/worktrees.md` |\n\n\
+                 | start a task | check first | `worktrees.md` |\n\n\
                  {SITUATION_LEAD}\n\n{header}\
                  | meet a refusal | fix the cause | MUST OPEN `/cf-plan` (the verbs); \
-                 `.codeflow/rules/git-rules.md` |\n"
+                 `git-rules.md` |\n"
             )
         );
         assert_eq!(kernel.moments[0].group, Group::Delivery);
