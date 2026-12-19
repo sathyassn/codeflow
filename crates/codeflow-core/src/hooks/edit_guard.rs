@@ -1103,7 +1103,158 @@ struct ProtectedPath {
     resolved_base: [std::cell::OnceCell<Result<PathBuf, String>>; 2],
 }
 
-type Protected = std::rc::Rc<Vec<ProtectedPath>>;
+struct ProtectedIndex {
+    exact: std::collections::HashSet<PathBuf>,
+    dirs: std::collections::HashSet<PathBuf>,
+    git_owned: Vec<usize>,
+    ancestors: std::cell::OnceCell<Result<std::collections::HashSet<PathBuf>, String>>,
+}
+
+struct ProtectedSet {
+    entries: Vec<ProtectedPath>,
+    /// Per-reading lookup index (`0` = lexical, `1` = resolved), built lazily
+    /// when every entry normalized cleanly. `None` falls back to the linear
+    /// scan to preserve exact fail-closed error handling.
+    index: [std::cell::OnceCell<Option<ProtectedIndex>>; 2],
+}
+
+impl ProtectedSet {
+    fn new(entries: Vec<ProtectedPath>) -> Self {
+        Self {
+            entries,
+            index: Default::default(),
+        }
+    }
+
+    fn matches(
+        &self,
+        target: &Path,
+        reading: usize,
+        resolve: bool,
+        ancestors: bool,
+    ) -> Result<bool, String> {
+        let index = self.index[reading].get_or_init(|| {
+            let mut exact = std::collections::HashSet::with_capacity(self.entries.len());
+            let mut dirs = std::collections::HashSet::new();
+            let mut git_owned = Vec::new();
+            for (idx, entry) in self.entries.iter().enumerate() {
+                let Ok(path) = entry.path[reading].as_ref() else {
+                    return None;
+                };
+                if entry.git_owned {
+                    git_owned.push(idx);
+                } else {
+                    exact.insert(path.clone());
+                    if entry.directory {
+                        dirs.insert(path.clone());
+                    }
+                }
+            }
+            Some(ProtectedIndex {
+                exact,
+                dirs,
+                git_owned,
+                ancestors: std::cell::OnceCell::new(),
+            })
+        });
+        let Some(index) = index else {
+            return self.matches_linear(target, reading, resolve, ancestors);
+        };
+        if index.exact.contains(target) || target.ancestors().any(|a| index.dirs.contains(a)) {
+            return Ok(true);
+        }
+        if ancestors {
+            let anc = index
+                .ancestors
+                .get_or_init(|| {
+                    let mut set = std::collections::HashSet::new();
+                    for entry in &self.entries {
+                        if entry.git_owned {
+                            continue;
+                        }
+                        let path = entry.path[reading].as_ref().map_err(Clone::clone)?;
+                        let base = entry.resolved_base[reading]
+                            .get_or_init(|| {
+                                normalized(&entry.base, resolve).map_err(|error| error.to_string())
+                            })
+                            .as_ref()
+                            .map_err(Clone::clone)?;
+                        for ancestor in path.ancestors().take_while(|a| a.starts_with(base)) {
+                            set.insert(ancestor.to_path_buf());
+                        }
+                    }
+                    Ok(set)
+                })
+                .as_ref()
+                .map_err(Clone::clone)?;
+            if anc.contains(target) {
+                return Ok(true);
+            }
+        }
+        for &idx in &index.git_owned {
+            let entry = &self.entries[idx];
+            let path = entry.path[reading].as_ref().map_err(Clone::clone)?;
+            let base = entry.resolved_base[reading]
+                .get_or_init(|| normalized(&entry.base, resolve).map_err(|error| error.to_string()))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            if non_ascii_below(target, base)
+                || same_ignoring_case(target, path)
+                || (entry.directory && under_ignoring_case(target, path))
+                || (ancestors
+                    && under_ignoring_case(path, target)
+                    && under_ignoring_case(target, base))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn matches_linear(
+        &self,
+        target: &Path,
+        reading: usize,
+        resolve: bool,
+        ancestors: bool,
+    ) -> Result<bool, String> {
+        for entry in &self.entries {
+            let path = entry.path[reading].as_ref().map_err(Clone::clone)?;
+            let under = |inner: &Path, outer: &Path| {
+                if entry.git_owned {
+                    under_ignoring_case(inner, outer)
+                } else {
+                    inner.starts_with(outer)
+                }
+            };
+            let same = if entry.git_owned {
+                same_ignoring_case(target, path)
+            } else {
+                target == *path
+            };
+            let base = || {
+                entry.resolved_base[reading]
+                    .get_or_init(|| {
+                        normalized(&entry.base, resolve).map_err(|error| error.to_string())
+                    })
+                    .as_ref()
+                    .map_err(Clone::clone)
+            };
+            if entry.git_owned && non_ascii_below(target, base()?) {
+                return Ok(true);
+            }
+            if same
+                || (entry.directory && under(target, path))
+                || (ancestors && under(path, target) && under(target, base()?))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+type Protected = std::rc::Rc<ProtectedSet>;
 
 type ProtectedCache = std::collections::HashMap<PathBuf, Result<Option<Protected>, String>>;
 
@@ -1303,7 +1454,7 @@ fn protected_at(root: &Path) -> Result<Option<Protected>, String> {
                 resolved_base: Default::default(),
             })
             .collect();
-        let value = Ok(Some(std::rc::Rc::new(resolved)));
+        let value = Ok(Some(std::rc::Rc::new(ProtectedSet::new(resolved))));
         PROTECTED.with(|cache| {
             if let Some(map) = cache.borrow_mut().as_mut() {
                 map.insert(common, value.clone());
@@ -1347,37 +1498,8 @@ pub(crate) fn repository_enforcement_target(
         };
         for (reading, resolve) in [false, true].into_iter().enumerate() {
             let target = normalized(target, resolve).map_err(|error| error.to_string())?;
-            for entry in protected.iter() {
-                let path = entry.path[reading].as_ref().map_err(Clone::clone)?;
-                let under = |inner: &Path, outer: &Path| {
-                    if entry.git_owned {
-                        under_ignoring_case(inner, outer)
-                    } else {
-                        inner.starts_with(outer)
-                    }
-                };
-                let same = if entry.git_owned {
-                    same_ignoring_case(&target, path)
-                } else {
-                    target == *path
-                };
-                let base = || {
-                    entry.resolved_base[reading]
-                        .get_or_init(|| {
-                            normalized(&entry.base, resolve).map_err(|error| error.to_string())
-                        })
-                        .as_ref()
-                        .map_err(Clone::clone)
-                };
-                if entry.git_owned && non_ascii_below(&target, base()?) {
-                    return Ok(true);
-                }
-                if same
-                    || (entry.directory && under(&target, path))
-                    || (ancestors && under(path, &target) && under(&target, base()?))
-                {
-                    return Ok(true);
-                }
+            if protected.matches(&target, reading, resolve, ancestors)? {
+                return Ok(true);
             }
         }
         Ok(false)
@@ -1416,6 +1538,7 @@ pub(crate) fn find_candidates(start: &Path, root: &Path) -> Result<Vec<PathBuf>,
             }
         };
         let mut held: Vec<(PathBuf, bool)> = protected
+            .entries
             .iter()
             .map(|entry| entry.path[1].clone().map(|path| (path, entry.directory)))
             .collect::<Result<_, _>>()?;
@@ -1557,7 +1680,7 @@ pub(crate) fn holds_enforcement_files(target: &Path, root: &Path) -> Result<bool
         };
         for (reading, resolve) in [false, true].into_iter().enumerate() {
             let target = normalized(target, resolve).map_err(|e| e.to_string())?;
-            for entry in protected.iter() {
+            for entry in &protected.entries {
                 if entry.path[reading]
                     .as_ref()
                     .map_err(Clone::clone)?
