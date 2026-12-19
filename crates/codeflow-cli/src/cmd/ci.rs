@@ -17,6 +17,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 mod acceptance;
 mod adopter;
@@ -202,6 +204,238 @@ pub struct CiArgs {
     /// a landing candidate, and the hook itself judges a push to a line.
     #[arg(long, value_name = "REF", hide = true)]
     pub pushed_ref: Option<String>,
+
+    /// Maximum wall-clock seconds any single verification step may run before
+    /// failing closed. Overrides `CODEFLOW_CI_STEP_TIMEOUT_SECONDS`. Must be
+    /// a whole number of seconds, at least 1. Default 300.
+    #[arg(long, value_name = "SECONDS")]
+    pub step_timeout_seconds: Option<u64>,
+}
+
+/// Environment variable setting the per-step wall-clock timeout in seconds
+/// when `--step-timeout-seconds` is omitted. Must be a whole number >= 1.
+const STEP_TIMEOUT_ENV: &str = "CODEFLOW_CI_STEP_TIMEOUT_SECONDS";
+
+/// Default per-step wall-clock timeout in seconds (5 minutes).
+const DEFAULT_STEP_TIMEOUT_SECONDS: u64 = 300;
+
+/// Always-blocking rule id reported when a verification step exceeds its
+/// wall-clock deadline.
+const STEP_TIMEOUT_RULE: &str = "git.ci_step_timeout";
+
+/// Remediation printed when a verification step exceeds its wall-clock limit.
+const STEP_TIMEOUT_REMEDY: &str = "re-run with a higher --step-timeout-seconds or CODEFLOW_CI_STEP_TIMEOUT_SECONDS, narrow the judged range with --base, or inspect large merges in the range";
+
+/// Grace buffer added to the process-level watchdog for steps that enforce
+/// the deadline cooperatively, so the cooperative timeout reports exact
+/// commit counts first while a blocked call still cannot hang.
+const COOPERATIVE_WATCHDOG_GRACE: Duration = Duration::from_secs(2);
+
+fn format_elapsed(elapsed: Duration) -> String {
+    format!("{:.2}s", elapsed.as_secs_f64())
+}
+
+fn emit_progress(line: &str) {
+    use std::io::Write as _;
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{line}");
+    let _ = err.flush();
+}
+
+fn flush_stdout() {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+}
+
+fn resolve_step_timeout(
+    args: &CiArgs,
+    environment: &BTreeMap<String, String>,
+) -> Result<Duration, String> {
+    if let Some(secs) = args.step_timeout_seconds {
+        if secs == 0 {
+            return Err(
+                "--step-timeout-seconds must be a whole number of seconds, at least 1 (got 0)"
+                    .to_string(),
+            );
+        }
+        return Ok(Duration::from_secs(secs));
+    }
+    if let Some(raw) = environment.get(STEP_TIMEOUT_ENV) {
+        let parsed = raw.parse::<u64>().ok().filter(|secs| *secs >= 1);
+        return parsed.map(Duration::from_secs).ok_or_else(|| {
+            format!(
+                "{STEP_TIMEOUT_ENV} must be a whole number of seconds, at least 1 (got '{}')",
+                codeflow_core::git::display_text(raw)
+            )
+        });
+    }
+    Ok(Duration::from_secs(DEFAULT_STEP_TIMEOUT_SECONDS))
+}
+
+fn step_timeout_violation(
+    rule: &str,
+    step: &str,
+    commits: Option<(usize, usize)>,
+    elapsed: Duration,
+    limit: Duration,
+) -> Violation {
+    let progress = match commits {
+        Some((processed, total)) => format!("; {processed}/{total} commits processed"),
+        None => String::new(),
+    };
+    Violation::always_blocking(
+        rule,
+        format!(
+            "step {step} timed out after {} (limit {}{progress})",
+            format_elapsed(elapsed),
+            format_elapsed(limit)
+        ),
+        STEP_TIMEOUT_REMEDY,
+    )
+}
+
+/// Emits flushed stderr progress on step start and completion, enforces the
+/// per-step deadline, and optionally arms a process-level watchdog so no step
+/// can hang silently.
+struct StepGuard {
+    name: &'static str,
+    started: Instant,
+    limit: Duration,
+    signal: Option<Arc<(Mutex<bool>, Condvar)>>,
+    watchdog: Option<std::thread::JoinHandle<()>>,
+    finished: bool,
+}
+
+impl StepGuard {
+    fn start(
+        name: &'static str,
+        limit: Duration,
+        arm_watchdog: bool,
+        watchdog_grace: Duration,
+        blocking_rules_out: Option<&Path>,
+    ) -> Self {
+        emit_progress(&format!("codeflow ci: step {name}: starting"));
+        let started = Instant::now();
+        let (signal, watchdog) = if arm_watchdog {
+            let pair = Arc::new((Mutex::new(false), Condvar::new()));
+            let thread_pair = Arc::clone(&pair);
+            let wait_for = limit.saturating_add(watchdog_grace);
+            let out_path = blocking_rules_out.map(Path::to_path_buf);
+            let handle = std::thread::spawn(move || {
+                let (lock, cvar) = &*thread_pair;
+                let mut done = lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut remaining = wait_for;
+                while !*done {
+                    let before = Instant::now();
+                    let (guard, timeout) = cvar
+                        .wait_timeout(done, remaining)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    done = guard;
+                    if *done {
+                        return;
+                    }
+                    let waited = before.elapsed();
+                    if timeout.timed_out() || waited >= remaining {
+                        let elapsed = started.elapsed();
+                        let violation =
+                            step_timeout_violation(STEP_TIMEOUT_RULE, name, None, elapsed, limit);
+                        emit_progress(&format!(
+                            "codeflow ci: step {name}: timed out after {} (limit {})",
+                            format_elapsed(elapsed),
+                            format_elapsed(limit)
+                        ));
+                        emit_progress(&violation.render("ci"));
+                        emit_progress("codeflow ci: FAILED — 1 blocking, 0 warning(s)");
+                        if let Some(out) = out_path.as_deref() {
+                            write_blocking_rules(
+                                out,
+                                &[TaggedViolation {
+                                    sha: None,
+                                    violation,
+                                }],
+                            );
+                        }
+                        std::process::exit(1);
+                    }
+                    remaining = remaining.saturating_sub(waited);
+                }
+            });
+            (Some(pair), Some(handle))
+        } else {
+            (None, None)
+        };
+        Self {
+            name,
+            started,
+            limit,
+            signal,
+            watchdog,
+            finished: false,
+        }
+    }
+
+    fn disarm(&mut self) {
+        if let Some(pair) = self.signal.take() {
+            let (lock, cvar) = &*pair;
+            let mut done = lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *done = true;
+            cvar.notify_all();
+        }
+        if let Some(handle) = self.watchdog.take() {
+            let _ = handle.join();
+        }
+    }
+
+    fn finish(mut self, detail: Option<&str>) -> Result<(), Violation> {
+        self.disarm();
+        self.finished = true;
+        let elapsed = self.started.elapsed();
+        if elapsed >= self.limit {
+            emit_progress(&format!(
+                "codeflow ci: step {}: timed out after {} (limit {})",
+                self.name,
+                format_elapsed(elapsed),
+                format_elapsed(self.limit)
+            ));
+            return Err(step_timeout_violation(
+                STEP_TIMEOUT_RULE,
+                self.name,
+                None,
+                elapsed,
+                self.limit,
+            ));
+        }
+        let suffix = detail.map_or_else(String::new, |text| format!(" ({text})"));
+        emit_progress(&format!(
+            "codeflow ci: step {}: completed in {}{suffix}",
+            self.name,
+            format_elapsed(elapsed)
+        ));
+        Ok(())
+    }
+
+    fn finish_timed_out(mut self, elapsed: Duration) {
+        self.disarm();
+        self.finished = true;
+        emit_progress(&format!(
+            "codeflow ci: step {}: timed out after {} (limit {})",
+            self.name,
+            format_elapsed(elapsed),
+            format_elapsed(self.limit)
+        ));
+    }
+}
+
+impl Drop for StepGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.disarm();
+        }
+    }
 }
 
 /// Environment variable holding the PR/MR body, consulted when neither
@@ -295,6 +529,8 @@ struct CommitRangeEvaluation {
     /// not (unresolved range or a failed diff), which is not a pass.
     added_lines_ran: Option<bool>,
     breaking_commit: bool,
+    /// Set when the step deadline expired mid-range: `(processed, total, elapsed)`.
+    timed_out: Option<(usize, usize, Duration)>,
 }
 
 /// One line a commit range adds under a policy-character tree (ADR-0067).
@@ -351,6 +587,7 @@ fn ci_environment(
         "GITHUB_EVENT_PATH",
         PR_DRAFT_ENV,
         PR_BODY_ENV,
+        STEP_TIMEOUT_ENV,
     ] {
         if let Some(value) = env(key) {
             let value = value
@@ -368,6 +605,7 @@ fn ci_environment(
 pub fn run(args: &CiArgs) -> i32 {
     let code = run_checks(args);
     authority_line::print_from_env();
+    flush_stdout();
     code
 }
 
@@ -390,6 +628,17 @@ fn run_checks(args: &CiArgs) -> i32 {
             return 2;
         }
     };
+    let step_timeout = match resolve_step_timeout(args, &environment) {
+        Ok(limit) => limit,
+        Err(error) => {
+            eprintln!(
+                "codeflow ci: {}",
+                codeflow_core::git::display_message(&error)
+            );
+            return 2;
+        }
+    };
+    let arm_watchdog = true;
     let root = match super::repo_root() {
         Ok(root) => root,
         Err(error) => {
@@ -528,6 +777,25 @@ fn run_checks(args: &CiArgs) -> i32 {
     let mut ran: Vec<&str> = Vec::new();
     let mut skipped: Vec<&str> = Vec::new();
 
+    let fail_on_timeout = |tagged: &mut Vec<TaggedViolation>,
+                           ran: &[&str],
+                           skipped: &[&str],
+                           violation: Violation|
+     -> i32 {
+        tagged.push(TaggedViolation {
+            sha: None,
+            violation,
+        });
+        if let Some(running) = args.run_level {
+            run_under(running, &judging.raw, tagged);
+        }
+        if let Some(out) = &args.blocking_rules_out {
+            write_blocking_rules(out, tagged);
+        }
+        flush_stdout();
+        report(tagged, ran, skipped)
+    };
+
     // --- commit-range checks ---------------------------------------------
     // Every path the range touches, for the PR-structure docs-only test.
     // `None` = the range could not be resolved (unknown = code, conservative).
@@ -551,12 +819,39 @@ fn run_checks(args: &CiArgs) -> i32 {
             "codeflow ci: the commit checks run over {}..{head} (--commits-from), the other checks over {others}",
             short(&from)
         );
+        flush_stdout();
     }
     let (commit_bases, commit_source) = args.commits_from.clone().map_or_else(
         || (base_candidates.clone(), range_source.clone()),
         |from| (vec![from], "--commits-from".to_string()),
     );
-    let range = evaluate_commit_range(&root, &commit_bases, &head, &commit_source, git);
+    let step = StepGuard::start(
+        "commit-range",
+        step_timeout,
+        arm_watchdog,
+        COOPERATIVE_WATCHDOG_GRACE,
+        args.blocking_rules_out.as_deref(),
+    );
+    let range = evaluate_commit_range(
+        &root,
+        &commit_bases,
+        &head,
+        &commit_source,
+        git,
+        step_timeout,
+    );
+    flush_stdout();
+    if let Some((processed, total, elapsed)) = range.timed_out {
+        step.finish_timed_out(elapsed);
+        let violation = step_timeout_violation(
+            STEP_TIMEOUT_RULE,
+            "commit-range",
+            Some((processed, total)),
+            elapsed,
+            step_timeout,
+        );
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
     tagged.extend(range.violations);
     if range.ran {
         ran.push("commit");
@@ -568,6 +863,17 @@ fn run_checks(args: &CiArgs) -> i32 {
         Some(false) => skipped.push("added-lines"),
         None => {}
     }
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
+
+    let step = StepGuard::start(
+        "conflict-markers",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     conflict_markers::dispatch(
         &root,
         git,
@@ -576,21 +882,59 @@ fn run_checks(args: &CiArgs) -> i32 {
         &mut tagged,
         &mut ran,
     );
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
+
     // What this change does to the workflows is base..head; the wider
     // commit range `--commits-from` selects (pre-push) also holds commits
     // the target already carries, whose workflow edits are not this one's.
+    let step = StepGuard::start(
+        "workflow-change",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     workflow_change::dispatch(&root, base_sha.as_deref(), &head, &mut tagged, &mut ran);
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
 
-    match codeflow_core::hooks::path_policy::PathPolicy::from_git(configured).and_then(|paths| {
-        let size_and_ignore = judging::content_rules(&root, authority.as_ref())?;
-        codeflow_core::hooks::path_policy::range_with(
-            &root,
-            range.base_sha.as_deref(),
-            &head,
-            &paths,
-            Some(&size_and_ignore),
-        )
-    }) {
+    let step = StepGuard::start(
+        "path-policy",
+        step_timeout,
+        arm_watchdog,
+        COOPERATIVE_WATCHDOG_GRACE,
+        args.blocking_rules_out.as_deref(),
+    );
+    let path_result = codeflow_core::hooks::path_policy::PathPolicy::from_git(configured)
+        .map_err(codeflow_core::hooks::path_policy::RangeError::Failed)
+        .and_then(|paths| {
+            let size_and_ignore = judging::content_rules(&root, authority.as_ref())
+                .map_err(codeflow_core::hooks::path_policy::RangeError::Failed)?;
+            let options = codeflow_core::hooks::path_policy::RangeOptions {
+                timeout: Some(step_timeout),
+                on_progress: Some(&|progress| {
+                    emit_progress(&format!(
+                        "codeflow ci: progress: path-policy {}/{} commits ({})",
+                        progress.processed,
+                        progress.total,
+                        format_elapsed(progress.elapsed)
+                    ));
+                }),
+                ..codeflow_core::hooks::path_policy::RangeOptions::default()
+            };
+            codeflow_core::hooks::path_policy::range_with_options(
+                &root,
+                range.base_sha.as_deref(),
+                &head,
+                &paths,
+                Some(&size_and_ignore),
+                &options,
+            )
+        });
+    match path_result {
         Ok(paths) => {
             for note in paths.notes {
                 eprintln!("codeflow ci: {}", super::shown(&note));
@@ -608,15 +952,32 @@ fn run_checks(args: &CiArgs) -> i32 {
                 ran.push("path-policy");
             }
             ran.push("size-and-ignore");
+            if let Err(violation) = step.finish(None) {
+                return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+            }
         }
-        Err(error) => tagged.push(TaggedViolation {
-            sha: None,
-            violation: Violation::always_blocking(
+        Err(codeflow_core::hooks::path_policy::RangeError::TimedOut(detail)) => {
+            step.finish_timed_out(detail.elapsed);
+            let violation = Violation::always_blocking(
                 "git.path_policy",
-                format!("cannot verify introduced paths: {error}"),
-                "repair the named policy source or Git object, then retry",
-            ),
-        }),
+                format!("cannot verify introduced paths: {detail}"),
+                STEP_TIMEOUT_REMEDY,
+            );
+            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+        }
+        Err(codeflow_core::hooks::path_policy::RangeError::Failed(error)) => {
+            tagged.push(TaggedViolation {
+                sha: None,
+                violation: Violation::always_blocking(
+                    "git.path_policy",
+                    format!("cannot verify introduced paths: {error}"),
+                    "repair the named policy source or Git object, then retry",
+                ),
+            });
+            if let Err(violation) = step.finish(None) {
+                return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+            }
+        }
     }
 
     let destination = match args.destination.clone() {
@@ -681,6 +1042,13 @@ fn run_checks(args: &CiArgs) -> i32 {
         head: &head,
         target: &line_target,
     });
+    let step = StepGuard::start(
+        "destination-scope",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     let scope_ready = match release_of(&root, &names, scope_range.as_ref()) {
         Ok(_) => true,
         Err(violation) => {
@@ -691,8 +1059,18 @@ fn run_checks(args: &CiArgs) -> i32 {
             false
         }
     };
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
 
     // --- work records: transitions (TSK-102), id binding and scan (TSK-101)
+    let step = StepGuard::start(
+        "work-records",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     let target_tip = target_tip(
         &root,
         &line_target,
@@ -724,8 +1102,18 @@ fn run_checks(args: &CiArgs) -> i32 {
             &mut ran,
         );
     }
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
 
     // --- branch-naming check ---------------------------------------------
+    let step = StepGuard::start(
+        "branch-naming",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     if branch.is_empty() {
         let finding = codeflow_core::remedy::Finding::new(
             "no branch name resolved; branch-naming check skipped",
@@ -743,8 +1131,19 @@ fn run_checks(args: &CiArgs) -> i32 {
         }
         ran.push("branch-naming");
     }
+    flush_stdout();
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
 
     // --- pull request classification (TSK-104) -----------------------------
+    let step = StepGuard::start(
+        "work-checks",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
     // Every product pull request has one class; tracked work runs the
     // anchored preflight for the task it names, whatever its branch.
     // The hook also supplies --into, with its advisory advertisement hand-off.
@@ -847,6 +1246,10 @@ fn run_checks(args: &CiArgs) -> i32 {
     {
         visible_graph_check(&root, level, &mut tagged, &mut ran);
     }
+    flush_stdout();
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
 
     // --- PR-body check ----------------------------------------------------
     // A Bitbucket PR without a body channel was warned about when resolving
@@ -859,6 +1262,13 @@ fn run_checks(args: &CiArgs) -> i32 {
         skipped.push("PR-body");
     }
     if let Some(body) = &pr_body {
+        let step = StepGuard::start(
+            "pr-body",
+            step_timeout,
+            arm_watchdog,
+            Duration::ZERO,
+            args.blocking_rules_out.as_deref(),
+        );
         let body = adopter::supply_sections(adoption.profile.as_ref(), body);
         let class = change.unwrap_or(ChangeClass::CODE);
         // The hosted workflows pass the base as a commit id, so the branch
@@ -904,6 +1314,9 @@ fn run_checks(args: &CiArgs) -> i32 {
                 }),
         );
         ran.push("PR-body");
+        if let Err(violation) = step.finish(None) {
+            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+        }
     }
 
     settle_watched_paths(&mut tagged, pr_body.as_deref());
@@ -913,6 +1326,7 @@ fn run_checks(args: &CiArgs) -> i32 {
     if let Some(out) = &args.blocking_rules_out {
         write_blocking_rules(out, &tagged);
     }
+    flush_stdout();
     report(&tagged, &ran, &skipped)
 }
 
@@ -1661,13 +2075,97 @@ fn release_required(protected: bool, breaking: bool) -> bool {
     protected || breaking
 }
 
+#[allow(clippy::too_many_arguments)]
+fn evaluate_enumerated_commits(
+    root: &Path,
+    base_sha: String,
+    head: &str,
+    range_source: &str,
+    git: &codeflow_core::hooks::policy::GitPolicy,
+    commits: &[CommitRecord],
+    started: Instant,
+    deadline: Instant,
+) -> CommitRangeEvaluation {
+    let total = commits.len();
+    let merges = commits.iter().filter(|c| c.is_merge).count();
+    println!(
+        "codeflow ci: range {}..{} ({}) — {} non-merge commit(s), {} merge(s)",
+        short(&base_sha),
+        head,
+        range_source,
+        total - merges,
+        merges
+    );
+    let mut violations = Vec::new();
+    for (idx, commit) in commits.iter().enumerate() {
+        if Instant::now() >= deadline {
+            return CommitRangeEvaluation {
+                base_sha: Some(base_sha),
+                violations,
+                ran: false,
+                added_lines_ran: git.policy_characters.is_active().then_some(false),
+                breaking_commit: false,
+                timed_out: Some((idx, total, started.elapsed())),
+            };
+        }
+        violations.extend(evaluate_commits(git, std::slice::from_ref(commit)));
+    }
+    if Instant::now() >= deadline {
+        return CommitRangeEvaluation {
+            base_sha: Some(base_sha),
+            violations,
+            ran: false,
+            added_lines_ran: git.policy_characters.is_active().then_some(false),
+            breaking_commit: false,
+            timed_out: Some((total, total, started.elapsed())),
+        };
+    }
+    let added_lines_ran =
+        if git.policy_characters.is_active() {
+            match added_lines(root, &base_sha, head) {
+                Ok(lines) => {
+                    violations.extend(evaluate_added_lines(git, &lines).into_iter().map(
+                        |violation| TaggedViolation {
+                            sha: None,
+                            violation,
+                        },
+                    ));
+                    Some(true)
+                }
+                Err(error) => {
+                    let finding = codeflow_core::remedy::Finding::new(
+                        format!("could not diff the range ({error}); added-lines check skipped"),
+                        codeflow_core::remedy::CI_RANGE_UNREADABLE.remedy(),
+                    );
+                    eprintln!("{}", finding.line("codeflow ci", "warning"));
+                    Some(false)
+                }
+            }
+        } else {
+            None
+        };
+    CommitRangeEvaluation {
+        base_sha: Some(base_sha),
+        violations,
+        ran: true,
+        breaking_commit: commits
+            .iter()
+            .any(|commit| breaking_marker(&commit.message)),
+        added_lines_ran,
+        timed_out: None,
+    }
+}
+
 fn evaluate_commit_range(
     root: &Path,
     base_candidates: &[String],
     head: &str,
     range_source: &str,
     git: &codeflow_core::hooks::policy::GitPolicy,
+    step_timeout: Duration,
 ) -> CommitRangeEvaluation {
+    let started = Instant::now();
+    let deadline = started.checked_add(step_timeout).unwrap_or(started);
     let base_sha = match resolve_base(root, base_candidates) {
         Ok(value) => value,
         Err(error) => {
@@ -1680,6 +2178,7 @@ fn evaluate_commit_range(
                 ran: false,
                 added_lines_ran: git.policy_characters.is_active().then_some(false),
                 breaking_commit: false,
+                timed_out: None,
             };
         }
     };
@@ -1704,55 +2203,20 @@ fn evaluate_commit_range(
             ran: false,
             added_lines_ran: git.policy_characters.is_active().then_some(false),
             breaking_commit: false,
+            timed_out: None,
         };
     };
     match enumerate_commits(root, &base_sha, head) {
-        Ok(commits) => {
-            let merges = commits.iter().filter(|c| c.is_merge).count();
-            println!(
-                "codeflow ci: range {}..{} ({}) — {} non-merge commit(s), {} merge(s)",
-                short(&base_sha),
-                head,
-                range_source,
-                commits.len() - merges,
-                merges
-            );
-            let mut violations = evaluate_commits(git, &commits);
-            let added_lines_ran = if git.policy_characters.is_active() {
-                match added_lines(root, &base_sha, head) {
-                    Ok(lines) => {
-                        violations.extend(evaluate_added_lines(git, &lines).into_iter().map(
-                            |violation| TaggedViolation {
-                                sha: None,
-                                violation,
-                            },
-                        ));
-                        Some(true)
-                    }
-                    Err(error) => {
-                        let finding = codeflow_core::remedy::Finding::new(
-                            format!(
-                                "could not diff the range ({error}); added-lines check skipped"
-                            ),
-                            codeflow_core::remedy::CI_RANGE_UNREADABLE.remedy(),
-                        );
-                        eprintln!("{}", finding.line("codeflow ci", "warning"));
-                        Some(false)
-                    }
-                }
-            } else {
-                None
-            };
-            CommitRangeEvaluation {
-                base_sha: Some(base_sha.clone()),
-                violations,
-                ran: true,
-                breaking_commit: commits
-                    .iter()
-                    .any(|commit| breaking_marker(&commit.message)),
-                added_lines_ran,
-            }
-        }
+        Ok(commits) => evaluate_enumerated_commits(
+            root,
+            base_sha,
+            head,
+            range_source,
+            git,
+            &commits,
+            started,
+            deadline,
+        ),
         Err(error) => {
             let finding = codeflow_core::remedy::Finding::new(
                 format!("could not enumerate commits ({error}); commit checks skipped"),
@@ -1765,6 +2229,7 @@ fn evaluate_commit_range(
                 ran: false,
                 added_lines_ran: git.policy_characters.is_active().then_some(false),
                 breaking_commit: false,
+                timed_out: None,
             }
         }
     }
@@ -5513,5 +5978,125 @@ mod tests {
         assert_eq!(listed.len(), 2, "{listed:?}");
         assert!(listed.contains(&"caf\u{fffd}".to_string()));
         assert!(listed.contains(&codeflow_core::git::GitName::from_bytes(b"caf\xe9").storage_key()));
+    }
+
+    fn blank_ci_args() -> CiArgs {
+        CiArgs {
+            base: None,
+            head: None,
+            branch: None,
+            pr_body: None,
+            pr_body_file: None,
+            actor: "unknown".into(),
+            baseline_from: None,
+            policy_from: None,
+            commits_from: None,
+            run_level: None,
+            blocking_rules_out: None,
+            read_release_impact: false,
+            into: None,
+            destination: None,
+            advertisement_stdin: false,
+            line_tip: None,
+            pushed_ref: None,
+            step_timeout_seconds: None,
+        }
+    }
+
+    #[test]
+    fn resolve_step_timeout_precedence_and_fail_closed_validation() {
+        let mut args = blank_ci_args();
+        let mut env = BTreeMap::new();
+        assert_eq!(
+            resolve_step_timeout(&args, &env).unwrap(),
+            Duration::from_secs(DEFAULT_STEP_TIMEOUT_SECONDS)
+        );
+
+        env.insert(STEP_TIMEOUT_ENV.into(), "45".into());
+        assert_eq!(
+            resolve_step_timeout(&args, &env).unwrap(),
+            Duration::from_secs(45)
+        );
+
+        args.step_timeout_seconds = Some(15);
+        assert_eq!(
+            resolve_step_timeout(&args, &env).unwrap(),
+            Duration::from_secs(15)
+        );
+
+        args.step_timeout_seconds = Some(0);
+        let err = resolve_step_timeout(&args, &env).unwrap_err();
+        assert!(err.contains("--step-timeout-seconds"), "{err}");
+
+        args.step_timeout_seconds = None;
+        for bad in ["0", "-1", "abc", ""] {
+            env.insert(STEP_TIMEOUT_ENV.into(), bad.into());
+            let err = resolve_step_timeout(&args, &env).unwrap_err();
+            assert!(err.contains(STEP_TIMEOUT_ENV), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn step_timeout_violation_and_commit_range_timeout_fail_closed() {
+        let v = step_timeout_violation(
+            STEP_TIMEOUT_RULE,
+            "path-policy",
+            Some((12, 100)),
+            Duration::from_millis(500),
+            Duration::from_millis(250),
+        );
+        assert_eq!(v.level, PolicyLevel::Block);
+        assert!(
+            v.message.contains("step path-policy timed out"),
+            "{}",
+            v.message
+        );
+        assert!(
+            v.message.contains("12/100 commits processed"),
+            "{}",
+            v.message
+        );
+        assert!(v.message.contains("0.50s"), "{}", v.message);
+        assert!(v.message.contains("0.25s"), "{}", v.message);
+        let rendered = v.render("ci");
+        assert!(rendered.contains("--step-timeout-seconds"), "{rendered}");
+        assert!(codeflow_core::hooks::is_rule_id(STEP_TIMEOUT_RULE));
+
+        let dir = tempfile::tempdir().unwrap();
+        let base = repo_with_commit(dir.path(), &[b"a.txt"]);
+        stage_paths(dir.path(), &[b"b.txt"]);
+        run_git(
+            dir.path(),
+            &[
+                std::ffi::OsStr::new("commit"),
+                std::ffi::OsStr::new("--quiet"),
+                std::ffi::OsStr::new("-m"),
+                std::ffi::OsStr::new("feat: add b"),
+            ],
+            b"",
+        );
+        let head = run_git(
+            dir.path(),
+            &[
+                std::ffi::OsStr::new("rev-parse"),
+                std::ffi::OsStr::new("HEAD"),
+            ],
+            b"",
+        );
+        let eval = evaluate_commit_range(
+            dir.path(),
+            &[base],
+            &head,
+            "test",
+            &GitPolicy::default(),
+            Duration::ZERO,
+        );
+        assert!(
+            eval.timed_out.is_some(),
+            "zero step timeout must fail closed during commit-range"
+        );
+        let (processed, total, _) = eval.timed_out.unwrap();
+        assert_eq!(total, 1);
+        assert!(processed <= total);
     }
 }

@@ -878,3 +878,121 @@ mod content_rules {
         );
     }
 }
+
+#[test]
+fn ci_emits_flushed_step_progress_and_periodic_path_policy_progress() {
+    let f = Adopter::new(&json!({}));
+    let mut tip = f.base;
+    for i in 0..60 {
+        f.stage(&format!("src/file_{i}.txt"), 0o100_644, b"ok\n");
+        tip = f.commit(&[tip]);
+    }
+    f.head(tip);
+    let out = f.ci(tip);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "expected clean ci run: stdout={}, stderr={stderr}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        stderr.contains("codeflow ci: step commit-range: starting"),
+        "missing commit-range start progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step commit-range: completed in "),
+        "missing commit-range completion progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step path-policy: starting"),
+        "missing path-policy start progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: progress: path-policy 50/60 commits ("),
+        "missing periodic per-commit path-policy progress: {stderr}"
+    );
+    assert!(
+        stderr.contains("codeflow ci: step path-policy: completed in "),
+        "missing path-policy completion progress: {stderr}"
+    );
+}
+
+#[test]
+fn ci_step_timeout_flag_and_env_reject_invalid_values_fail_closed() {
+    let f = Adopter::new(&json!({}));
+    f.stage("src/ok.txt", 0o100_644, b"ok\n");
+    let head = f.commit(&[f.base]);
+    f.head(head);
+
+    let zero_flag = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--step-timeout-seconds",
+            "0",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        zero_flag.status.code(),
+        Some(2),
+        "zero flag must fail closed: {}",
+        said(&zero_flag)
+    );
+    assert!(
+        said(&zero_flag).contains("--step-timeout-seconds"),
+        "{}",
+        said(&zero_flag)
+    );
+
+    for bad_env in ["0", "not-a-number", "-5"] {
+        let out = f
+            .command(env!("CARGO_BIN_EXE_codeflow"))
+            .env("CODEFLOW_CI_STEP_TIMEOUT_SECONDS", bad_env)
+            .args([
+                "ci",
+                "--base",
+                &f.base.to_string(),
+                "--head",
+                &head.to_string(),
+                "--branch",
+                "feat/paths",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "bad env {bad_env} must fail closed: {}",
+            said(&out)
+        );
+        assert!(
+            said(&out).contains("CODEFLOW_CI_STEP_TIMEOUT_SECONDS"),
+            "{}",
+            said(&out)
+        );
+    }
+
+    let valid = f
+        .command(env!("CARGO_BIN_EXE_codeflow"))
+        .args([
+            "ci",
+            "--base",
+            &f.base.to_string(),
+            "--head",
+            &head.to_string(),
+            "--branch",
+            "feat/paths",
+            "--step-timeout-seconds",
+            "60",
+        ])
+        .output()
+        .unwrap();
+    assert!(valid.status.success(), "{}", said(&valid));
+}

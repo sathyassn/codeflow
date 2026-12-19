@@ -355,7 +355,10 @@ pub fn blob_id_at(
 
 pub use ci::{wait_for_ci_green, CiOutcome, CiWaitConfig, CiWaitError};
 pub use conflict::{attempt_rebase, check_merge_conflicts, ConflictResult, RebaseResult};
-pub use stdin::{output_with_input, spawn_with_input, spawn_with_input_stopping, InputWriter};
+pub use stdin::{
+    output_with_input, output_with_input_streaming_stderr, spawn_with_input,
+    spawn_with_input_stopping, InputWriter,
+};
 
 /// Whether local commit objects prove that a tip contains `sha`.
 /// Git reads commit objects with commit-graph, replace refs and grafts disabled,
