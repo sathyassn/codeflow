@@ -271,11 +271,14 @@ erratum below, never an edit of the section.
   Narrowed `git-guard` speculative `unread_starts` script inspection and
   trailing-`$` program-word expansion handling so plain non-executable data
   files over the 256 KiB `SCRIPT_INSPECT_LIMIT` passed to `grep`, `egrep`,
-  `fgrep`, or `rg` (including unquoted `$` regex anchors and unread-launcher
-  wrappers) are no longer misclassified as executed scripts. Explicit shells
+  `fgrep`, or `rg` (including unquoted `$` regex anchors and single-segment
+  unread-launcher wrappers without write redirections or substitutions) are no
+  longer misclassified as executed scripts. On non-Unix platforms, skipping
+  requires an explicit allowlisted plain data-file extension. Explicit shells
   and interpreters (`sh`, `bash`, `python3`, `node`, `perl`, `ruby`, `source`),
-  direct executable or `#!` scripts, `rg --pre` preprocessors, `chmod` chains,
-  and unresolved command substitutions (`$(...)`) remain inspected fail-closed.
+  direct executable or `#!` scripts, `rg --pre` preprocessors, multi-segment
+  and quoted/escaped/path-qualified `chmod` chains, and unresolved command
+  substitutions (`$(...)`) remain inspected fail-closed.
 
 ## [4.0.0]
 

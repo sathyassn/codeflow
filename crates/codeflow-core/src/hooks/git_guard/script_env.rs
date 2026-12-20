@@ -111,12 +111,12 @@ pub(super) fn check_segment(
 ///
 /// When `skip_non_executable_data_file` is `true` (used strictly for
 /// speculative `unread_starts` candidates in `grep`/`egrep`/`fgrep`/`rg`
-/// data-file operand positions with no `chmod` on the line; `TSK-1751`), a
-/// direct-path (`ScriptKind::Auto`) operand that opens as a plain
-/// non-executable regular file with no `#!` shebang is skipped rather than
-/// misclassified as an executed script. Explicit shells, interpreters,
-/// `source`/`.`, executable files, and `#!` scripts remain inspected
-/// fail-closed.
+/// data-file operand positions on a single clean segment with no write
+/// redirections or substitutions; `TSK-1751`), a direct-path
+/// (`ScriptKind::Auto`) operand that opens as a plain non-executable regular
+/// file with no `#!` shebang is skipped rather than misclassified as an
+/// executed script. Explicit shells, interpreters, `source`/`.`, executable
+/// files, and `#!` scripts remain inspected fail-closed.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_segment_with_options(
     segment: &str,
@@ -712,10 +712,38 @@ fn is_compiled_binary(bytes: &[u8]) -> bool {
     valid_header && !prefix_has_git_config_assignment(bytes)
 }
 
+/// Explicit allowlist of plain non-executable data-file extensions used on
+/// non-Unix platforms (where POSIX execute mode bits do not exist), failing
+/// closed on unknown or extensionless paths (`TSK-1751`).
+#[cfg(any(not(unix), test))]
+fn is_plain_data_extension(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        ext.as_deref(),
+        Some(
+            "txt"
+                | "log"
+                | "json"
+                | "jsonl"
+                | "md"
+                | "csv"
+                | "tsv"
+                | "xml"
+                | "yaml"
+                | "yml"
+                | "toml"
+        )
+    )
+}
+
 /// Whether an opened regular file is a plain non-executable data file (no `#!`
-/// shebang, and on Unix no execute bits set; on non-Unix, not an executable or
-/// script file extension). Used strictly for speculative `unread_starts`
-/// `grep`-family data-file arguments (`TSK-1751`).
+/// shebang, and on Unix no execute bits set; on non-Unix, an explicit plain
+/// data-file extension from [`is_plain_data_extension`], failing closed
+/// otherwise). Used strictly for speculative `unread_starts` `grep`-family
+/// data-file arguments (`TSK-1751`).
 fn is_non_executable_data_file(meta: &std::fs::Metadata, bytes: &[u8], path: &Path) -> bool {
     if bytes.starts_with(b"#!") {
         return false;
@@ -729,33 +757,7 @@ fn is_non_executable_data_file(meta: &std::fs::Metadata, bytes: &[u8], path: &Pa
     #[cfg(not(unix))]
     {
         let _ = meta;
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase);
-        !matches!(
-            ext.as_deref(),
-            Some(
-                "sh" | "bash"
-                    | "zsh"
-                    | "dash"
-                    | "ksh"
-                    | "py"
-                    | "pyw"
-                    | "pl"
-                    | "rb"
-                    | "js"
-                    | "mjs"
-                    | "cjs"
-                    | "bat"
-                    | "cmd"
-                    | "ps1"
-                    | "vbs"
-                    | "wsf"
-                    | "exe"
-                    | "com"
-            )
-        )
+        is_plain_data_extension(path)
     }
 }
 
@@ -3746,6 +3748,7 @@ subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executabl
             format!("flock /tmp/x ggrep -e foo$ {big_data_s}"),
             format!("flock /tmp/x grep -f {big_data_s} /dev/null"),
             format!("flock /tmp/x grep -n -- foo$ {big_data_s}"),
+            format!("flock /tmp/x grep chmod {big_data_s}"),
             format!("xargs -P4 grep foo$ {big_data_s}"),
             format!("xargs -I{{}} grep -e foo$ {big_data_s}"),
             format!("timeout --bad 10 grep foo$ {big_data_s}"),
@@ -3789,6 +3792,15 @@ subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executabl
             format!("grep $({big_sh_s}) {big_data_s}"),
             format!("grep $(python3 {big_py_s}) {big_data_s}"),
             format!("chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("'ch'mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("ch\\mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("c\"\"hmod +x {big_data_s}; flock /tmp/x grep foo$ {big_data_s}"),
+            format!("/bin/chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("flock /tmp/x 'ch'mod +x grep foo$ {big_data_s}"),
+            format!("sh -c \"'ch'mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}\""),
+            format!("echo '#!/bin/sh' > {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("flock /tmp/x grep foo$ {big_data_s} > {big_data_s}"),
+            format!("cat <('ch'mod +x {big_data_s}) && flock /tmp/x grep foo$ {big_data_s}"),
             format!("grep -E ^foo|$CMD {big_data_s}"),
         ] {
             let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
@@ -3796,6 +3808,62 @@ subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executabl
                 policy_authority_blocks(&report.violations),
                 "expected git.policy_authority refusal for `{cmd}`, got {:?}",
                 report.violations
+            );
+        }
+
+        // Inline process substitution before grep is also blocked fail-closed.
+        let proc_sub = format!("flock /tmp/x <('ch'mod +x {big_data_s}) grep foo$ {big_data_s}");
+        let default_report = evaluate_report_at(&proc_sub, &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            default_report
+                .violations
+                .iter()
+                .any(|v| v.level == PolicyLevel::Block),
+            "expected blocking refusal for `{proc_sub}`, got {:?}",
+            default_report.violations
+        );
+    }
+
+    #[test]
+    fn non_unix_plain_data_extension_uses_explicit_allowlist() {
+        for allowed in [
+            "report.txt",
+            "REPORT.TXT",
+            "app.log",
+            "events.json",
+            "trace.jsonl",
+            "README.md",
+            "rows.csv",
+            "rows.tsv",
+            "feed.xml",
+            "config.yaml",
+            "config.yml",
+            "Cargo.toml",
+        ] {
+            assert!(
+                super::is_plain_data_extension(std::path::Path::new(allowed)),
+                "expected plain data extension to be allowed: {allowed}"
+            );
+        }
+        for refused in [
+            "script",
+            "script.sh",
+            "script.py",
+            "script.ps1",
+            "script.bat",
+            "script.cmd",
+            "script.exe",
+            "payload.hta",
+            "payload.msi",
+            "payload.awk",
+            "payload.lua",
+            "payload.php",
+            "payload.ts",
+            "payload.unknown",
+        ] {
+            assert!(
+                !super::is_plain_data_extension(std::path::Path::new(refused)),
+                "expected non-allowlisted extension to fail closed: {refused}"
             );
         }
     }

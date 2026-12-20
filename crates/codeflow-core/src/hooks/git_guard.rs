@@ -1269,6 +1269,8 @@ fn evaluate_report_with_runners(
         // (TSK-1490).
         let chosen = words.len() - args.len() - 1;
         let unread = launch_walk(&words).1;
+        let allow_unread_grep_data = unread.is_some()
+            && line_allows_unread_grep_data_skip(command, &expanded, idx, segment, &words);
         for at in unread_starts_from(&words, unread) {
             if at == chosen {
                 continue;
@@ -1290,9 +1292,10 @@ fn evaluate_report_with_runners(
                 }
                 ProgramKind::Gh => check_gh(args, ctx, violations),
                 ProgramKind::Other => {
-                    let unread_grep_data = unread.is_some_and(|unread_at| {
-                        is_unread_grep_data_file_arg(&words, unread_at, at)
-                    }) && !command.contains("chmod");
+                    let unread_grep_data = allow_unread_grep_data
+                        && unread.is_some_and(|unread_at| {
+                            is_unread_grep_data_file_arg(&words, unread_at, at)
+                        });
                     script_env::check_segment_with_options(
                         segment,
                         &words,
@@ -16513,14 +16516,126 @@ fn step_grep_short_cluster(
     GrepShortStep::Continue(idx + 1)
 }
 
+/// Whether the parsed command line is a single clean command that cannot
+/// mutate file modes or contents via another segment, carried body, write
+/// redirection, or command/process substitution before or alongside
+/// speculative `unread_starts` `grep`-family data-file inspection (`TSK-1751`).
+///
+/// Fails closed on any multi-segment command (including quoted, escaped, or
+/// path-qualified `chmod` or any other prior/chained command), any carried
+/// non-`grep` body (such as `sh -c` or `flock -c` wrapping `chmod`), any write
+/// redirection, any unread command/reading expansion, or any substitution.
+fn line_allows_unread_grep_data_skip(
+    command: &str,
+    expanded: &Expanded,
+    segment_idx: usize,
+    segment: &str,
+    words: &[String],
+) -> bool {
+    if command_segments(command).len() != 1
+        || !expanded.unread_commands.is_empty()
+        || !expanded.readings.is_empty()
+    {
+        return false;
+    }
+    if command.contains("<(")
+        || command.contains(">(")
+        || command.contains("=(")
+        || segment.contains("<(")
+        || segment.contains(">(")
+        || segment.contains("=(")
+    {
+        return false;
+    }
+    let redirects = redirect_writes(segment);
+    if !redirects.targets.is_empty()
+        || !redirects.patterns.is_empty()
+        || !redirects.unread.is_empty()
+    {
+        return false;
+    }
+    if words.iter().any(|w| has_substitution(w)) {
+        return false;
+    }
+    // Every other expanded segment must be either a synthetic `cd -` directory
+    // reset / unread-option refusal marker produced by the runner grammar, or
+    // the carried read-only `grep`-family body itself. Any other segment (e.g.
+    // `sh -c`, `eval`, `'ch'mod`, `/bin/chmod`, `python3`, or an unread marker)
+    // fails closed.
+    expanded
+        .segments
+        .iter()
+        .enumerate()
+        .all(|(other_idx, other_seg)| {
+            if other_idx == segment_idx
+                || other_seg == "cd -"
+                || crate::security::option_commands::refusal_marker(other_seg).is_some()
+            {
+                return true;
+            }
+            if other_seg.contains("<(") || other_seg.contains(">(") || other_seg.contains("=(") {
+                return false;
+            }
+            let other_redirects = redirect_writes(other_seg);
+            if !other_redirects.targets.is_empty()
+                || !other_redirects.patterns.is_empty()
+                || !other_redirects.unread.is_empty()
+            {
+                return false;
+            }
+            let mut other_words = command_argv(other_seg);
+            strip_reserved_words(&mut other_words);
+            !other_words.iter().any(|w| has_substitution(w))
+                && strip_launchers(&other_words)
+                    .is_some_and(|(prog, _)| is_grep_family_command(prog))
+        })
+}
+
+/// Whether `word` names a mode-changing, file-writing, shell, or interpreter
+/// program that must prevent `is_unread_grep_data_file_arg` from treating
+/// later tokens on the same segment as plain `grep` data-file operands.
+fn is_mode_or_exec_program(word: &str) -> bool {
+    let name = basename(word);
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    is_shell(name)
+        || matches!(
+            name,
+            "chmod"
+                | "install"
+                | "cp"
+                | "mv"
+                | "ln"
+                | "dd"
+                | "tee"
+                | "rsync"
+                | "tar"
+                | "eval"
+                | "source"
+                | "python"
+                | "python3"
+                | "perl"
+                | "ruby"
+                | "node"
+                | "nodejs"
+        )
+        || name
+            .strip_prefix("python3.")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Whether `tokens[at]` (discovered by [`unread_starts`] after `unread`) sits
 /// in a data-file operand position of a preceding `grep`/`egrep`/`fgrep`/`rg`
 /// invocation (`TSK-1751`).
 ///
 /// Fails closed (returns `false`) when `tokens[at]` contains a command
-/// substitution, when no `grep`-family command precedes `at`, when `rg` uses
-/// `--pre` or `--pre-glob` (which executes an external program), or when `at`
-/// is the first positional argument with no preceding pattern (`-e`/`-f` or a
+/// substitution, when no `grep`-family command precedes `at`, when a
+/// mode-changing, file-writing, shell, or interpreter word sits between
+/// `unread` and the `grep`-family command, when `rg` uses `--pre` or
+/// `--pre-glob` (which executes an external program), or when `at` is the
+/// first positional argument with no preceding pattern (`-e`/`-f` or a
 /// positional regex).
 fn is_unread_grep_data_file_arg(tokens: &[String], unread: usize, at: usize) -> bool {
     if at <= unread + 1 || at >= tokens.len() || has_substitution(&tokens[at]) {
@@ -16529,6 +16644,12 @@ fn is_unread_grep_data_file_arg(tokens: &[String], unread: usize, at: usize) -> 
     let Some(grep_at) = (unread + 1..at).find(|&idx| is_grep_family_command(&tokens[idx])) else {
         return false;
     };
+    if tokens[unread + 1..grep_at]
+        .iter()
+        .any(|tok| is_mode_or_exec_program(tok))
+    {
+        return false;
+    }
     let name = basename(&tokens[grep_at]);
     let is_rg = name
         .strip_suffix(".exe")

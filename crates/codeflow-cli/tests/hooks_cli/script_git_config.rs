@@ -631,6 +631,7 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
     // misclassify the >256 KiB plain data file under git.policy_authority.
     for no_policy_authority in [
         format!("flock /tmp/x grep foo$ {big_data_s}"),
+        format!("flock /tmp/x grep chmod {big_data_s}"),
         format!("xargs -P4 grep -n ^foo$ {big_data_s}"),
         format!("timeout --bad 10 rg foo$ {big_data_s}"),
         format!("env --bad egrep foo$ {big_data_s}"),
@@ -658,6 +659,11 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         format!("flock /tmp/x rg --pre {big_sh_s} foo$ {big_data_s}"),
         format!("grep $({big_sh_s}) {big_data_s}"),
         format!("grep $(python3 {big_py_s}) {big_data_s}"),
+        format!("chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+        format!("'ch'mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+        format!("ch\\mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+        format!("/bin/chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+        format!("flock /tmp/x 'ch'mod +x grep foo$ {big_data_s}"),
     ] {
         let out = run_git_guard(dir.path(), &refused);
         let stderr = String::from_utf8_lossy(&out.stderr);
