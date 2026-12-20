@@ -1,0 +1,11 @@
+id = "TSK-1738"
+uid = "bfa7d2a8-5ea1-46ea-98b7-ad00f11b5162"
+kind = "TSK"
+title = "Fix main full-gate failures and enforce main-push full gate"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T10:23:21Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
