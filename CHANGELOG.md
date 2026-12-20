@@ -279,19 +279,6 @@ erratum below, never an edit of the section.
   CI workflow to run full Linux, Windows, coverage, and release gates on every
   push to `main` under unique per-push concurrency groups.
 
-<!-- codeflow:release-impact patch -->
-- **Dedicated Grep-tool refusal remedy and read-only `flock --version`/`flock --help` allowlist (`TSK-1752`).**
-  Added the catalogued `GREP_SEARCH` remedy for `security.text_guard` and
-  `security.secret_reads` refusals on `grep`, `egrep`, `fgrep`, `rg`, and
-  `git grep` commands so agents are directed to the harness Grep tool or
-  literal single-quoted patterns and paths instead of generic interpreter
-  boilerplate, without weakening any refusal or changing direct secret-store
-  `OUTWARD_ACTION` handling. Allowed strictly read-only `flock --version` and
-  `flock --help` invocations (with no lock file, `-c`/`--command`, or
-  positional inner command) so they do not trip
-  `git.agent_push_refused_branches`, while every `flock <lock> <cmd>` or
-  extra-argument form remains fail-closed.
-
 ## [4.0.0]
 
 ### Added
