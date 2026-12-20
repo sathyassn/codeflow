@@ -699,6 +699,186 @@ fn sandbox_allows_writes_only_to_present_state_and_the_gate_directories() {
     }
 }
 
+/// TSK-1746 AC-1 & AC-2: every shipped preset, this repository's live
+/// `.claude/settings.json`, and its managed baseline protect `.git/config`
+/// without placing any ephemeral lock/tmp file (such as `.git/config.lock`,
+/// `.git/index.lock`, or `write.tmp`) in `sandbox.filesystem.denyWrite` or
+/// `permissions.deny`.
+#[test]
+fn presets_and_repository_settings_carry_no_ephemeral_bwrap_placeholder_entries() {
+    let mut copies: Vec<(String, serde_json::Value)> = preset_files()
+        .into_iter()
+        .map(|name| {
+            let value = load(&name);
+            (name, value)
+        })
+        .collect();
+    let repo_settings = repo_root().join(".claude/settings.json");
+    copies.push((
+        repo_settings.display().to_string(),
+        read_json(&repo_settings),
+    ));
+    let baseline = repo_root().join(".codeflow/.baseline/.claude/settings.json");
+    copies.push((baseline.display().to_string(), read_json(&baseline)));
+
+    for (name, value) in copies {
+        let deny_write: Vec<&str> = value["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: sandbox.filesystem.denyWrite missing"))
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(
+            deny_write
+                .iter()
+                .any(|path| actions::is_git_config_deny_write_path(path)),
+            "{name}: sandbox.filesystem.denyWrite must protect .git/config"
+        );
+        let hazardous_write: Vec<&&str> = deny_write
+            .iter()
+            .filter(|path| actions::is_ephemeral_bwrap_placeholder_path(path))
+            .collect();
+        assert!(
+            hazardous_write.is_empty(),
+            "{name}: sandbox.filesystem.denyWrite contains ephemeral lock/tmp entries: {hazardous_write:?}"
+        );
+        assert!(
+            value["sandbox"].get("denyWrite").is_none(),
+            "{name}: unexpected legacy sandbox.denyWrite"
+        );
+
+        let deny = perm_array(&value, "deny");
+        assert!(
+            deny.iter()
+                .any(|rule| actions::is_git_config_edit_deny_permission(rule)),
+            "{name}: permissions.deny must protect Edit(/.git/config)"
+        );
+        let hazardous_perm: Vec<&String> = deny
+            .iter()
+            .filter(|rule| actions::is_ephemeral_bwrap_placeholder_permission(rule))
+            .collect();
+        assert!(
+            hazardous_perm.is_empty(),
+            "{name}: permissions.deny contains ephemeral lock/tmp write rules: {hazardous_perm:?}"
+        );
+    }
+}
+
+/// TSK-1746 AC-1 & AC-2: `codeflow doctor --check startup-files` flags
+/// legacy/custom `.git/config.lock` and other ephemeral lock/tmp entries in
+/// `.claude/settings.json`, `codeflow update` strips them while keeping
+/// `/**/.git/config`, `./.git/config`, `Edit(/.git/config)` and durable user
+/// entries intact, and `codeflow doctor --check startup-files` passes after
+/// the update.
+#[test]
+fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    run_in_home(&root, &home, &["init", "--yes"]);
+
+    let settings_path = root.join(".claude/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+        .as_array_mut()
+        .unwrap();
+    deny_write.retain(|entry| entry != "./.git/config");
+    deny_write.push("/**/.git/config.lock".into());
+    deny_write.push("./.git/config.lock".into());
+    deny_write.push("/**/.git/index.lock".into());
+    deny_write.push("/**/write.tmp".into());
+    deny_write.push("./Cargo.lock".into());
+    deny_write.push("./custom-protected.txt".into());
+
+    let perms_deny = settings["permissions"]["deny"].as_array_mut().unwrap();
+    perms_deny.retain(|entry| entry != "Edit(/.git/config)");
+    perms_deny.push("Edit(/**/.git/config.lock)".into());
+    perms_deny.push("Write(./.git/write.tmp)".into());
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&settings).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let before = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
+    assert!(
+        before.contains("warn")
+            && before.contains("/**/.git/config.lock")
+            && before.contains("/**/write.tmp")
+            && before.contains("bwrap"),
+        "doctor should warn on ephemeral lock/tmp entries:\n{before}"
+    );
+    assert!(
+        !before.contains("Cargo.lock"),
+        "doctor should not flag durable package lockfiles:\n{before}"
+    );
+
+    let update_out = run_in_home(&root, &home, &["update"]);
+    assert!(
+        update_out.contains("ephemeral .git/config.lock"),
+        "update should report stripping .git/config.lock:\n{update_out}"
+    );
+
+    let updated: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let updated_deny_write: Vec<&str> = updated["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    assert!(
+        updated_deny_write
+            .iter()
+            .all(|p| !actions::is_ephemeral_bwrap_placeholder_path(p)),
+        "ephemeral lock/tmp survived update: {updated_deny_write:?}"
+    );
+    assert!(
+        updated_deny_write.contains(&"/**/.git/config"),
+        "update must ensure /**/.git/config when stripping /**/.git/config.lock: {updated_deny_write:?}"
+    );
+    assert!(
+        updated_deny_write.contains(&"./.git/config"),
+        "update must keep ./.git/config protected: {updated_deny_write:?}"
+    );
+    assert!(
+        updated_deny_write.contains(&"./Cargo.lock"),
+        "update must keep durable package lockfile: {updated_deny_write:?}"
+    );
+    assert!(
+        updated_deny_write.contains(&"./custom-protected.txt"),
+        "update must keep unrelated user denyWrite entry: {updated_deny_write:?}"
+    );
+
+    let updated_deny = perm_array(&updated, "deny");
+    assert!(
+        updated_deny
+            .iter()
+            .all(|r| !actions::is_ephemeral_bwrap_placeholder_permission(r)),
+        "ephemeral permission rule survived update"
+    );
+    assert!(
+        updated_deny.contains(&"Edit(/.git/config)".to_string()),
+        "update must preserve Edit(/.git/config)"
+    );
+
+    let after = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
+    let passed = after
+        .lines()
+        .any(|line| line.contains("startup-files") && line.contains("ok"));
+    assert!(
+        passed && !after.contains("config.lock") && !after.contains("write.tmp"),
+        "doctor should pass after update:\n{after}"
+    );
+
+    let snap = snapshot(&root);
+    run_in_home(&root, &home, &["update"]);
+    assert_eq!(snapshot(&root), snap, "second update must be idempotent");
+}
+
 /// The shell state a harness or terminal tool saves for its later commands,
 /// by hand and not from the action table, so a dropped table entry fails
 /// here: Claude Code's `session-env` and `shell-snapshots`, Codex's

@@ -310,6 +310,89 @@ fn claude_edit_guard_gap(root: &Path) -> Option<String> {
     ))
 }
 
+/// Ephemeral lock/tmp entries in `.claude/settings.json` (such as
+/// `/**/.git/config.lock`, `./.git/config.lock`, `/**/.git/index.lock`, or
+/// `/**/write.tmp`) that trigger Linux `bwrap` placeholder create/unlink races
+/// across linked worktrees sharing one `.git` directory, plus any missing
+/// `.git/config` write protection (TSK-1746). Returns findings only when
+/// `.claude/settings.json` exists and parses; absent or malformed files are
+/// already reported by [`missing_rules`].
+fn claude_bwrap_sandbox_findings(root: &Path) -> Vec<String> {
+    let claude_file = ".claude/settings.json";
+    let Ok(text) = std::fs::read_to_string(root.join(claude_file)) else {
+        return Vec::new();
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return Vec::new();
+    };
+    let mut findings = Vec::new();
+
+    let mut ephemeral = Vec::new();
+    for (location, entries) in [
+        (
+            "sandbox.filesystem.denyWrite",
+            value["sandbox"]["filesystem"]["denyWrite"].as_array(),
+        ),
+        (
+            "sandbox.denyWrite",
+            value["sandbox"]["denyWrite"].as_array(),
+        ),
+    ] {
+        if let Some(entries) = entries {
+            for entry in entries.iter().filter_map(serde_json::Value::as_str) {
+                if actions::is_ephemeral_bwrap_placeholder_path(entry) {
+                    ephemeral.push(format!("{location} `{}`", crate::git::display_key(entry)));
+                }
+            }
+        }
+    }
+    if let Some(entries) = value["permissions"]["deny"].as_array() {
+        for entry in entries.iter().filter_map(serde_json::Value::as_str) {
+            if actions::is_ephemeral_bwrap_placeholder_permission(entry) {
+                ephemeral.push(format!(
+                    "permissions.deny `{}`",
+                    crate::git::display_key(entry)
+                ));
+            }
+        }
+    }
+    if !ephemeral.is_empty() {
+        findings.push(format!(
+            "{claude_file} lists ephemeral lock/tmp path(s) in {}; on Linux, Claude Code's bwrap sandbox creates and unlinks zero-byte placeholders for missing denyWrite entries and races across linked worktrees sharing one `.git` directory",
+            ephemeral.join(", ")
+        ));
+    }
+
+    let has_git_config_deny_write = value["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(actions::is_git_config_deny_write_path)
+        });
+    if !has_git_config_deny_write {
+        findings.push(format!(
+            "{claude_file} lacks `.git/config` in `sandbox.filesystem.denyWrite`"
+        ));
+    }
+    let has_git_config_edit_deny = value["permissions"]["deny"]
+        .as_array()
+        .is_some_and(|entries| {
+            entries
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .any(actions::is_git_config_edit_deny_permission)
+        });
+    if !has_git_config_edit_deny {
+        findings.push(format!(
+            "{claude_file} lacks `Edit(/.git/config)` in `permissions.deny`"
+        ));
+    }
+
+    findings
+}
+
 /// The class paths the selected Codex profile leaves writable, read
 /// through its `extends` chain with the nearest profile's entry winning,
 /// and any `write` grant in that chain on a path above a class entry, which
@@ -567,6 +650,7 @@ pub(super) fn check(opts: &Options) -> CheckResult {
     let places = Places::from_process();
     let missing = missing_rules(&root);
     let unguarded = claude_edit_guard_gap(&root);
+    let bwrap_findings = claude_bwrap_sandbox_findings(&root);
     let moved = relocated(&places);
     let sourced = sourced_files(&places.startup);
     // Every finding is reported together; the remedy is the first one's.
@@ -583,6 +667,10 @@ pub(super) fn check(opts: &Options) -> CheckResult {
         parts.push(format!(
             "{gap}, so such an edit of a shell startup file or saved shell state is refused only where a preset `Edit` deny names it"
         ));
+        remedy.get_or_insert(remedy::DOCTOR_STARTUP_PRESETS.remedy());
+    }
+    if !bwrap_findings.is_empty() {
+        parts.push(bwrap_findings.join("; "));
         remedy.get_or_insert(remedy::DOCTOR_STARTUP_PRESETS.remedy());
     }
     if !moved.is_empty() {
@@ -988,5 +1076,86 @@ mod tests {
             inside_project(&inside, &project),
             ["CLAUDE_CONFIG_DIR is /fixture/work/project/.harness/claude"]
         );
+    }
+
+    #[test]
+    fn claude_bwrap_sandbox_findings_flag_ephemeral_locks_and_missing_git_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        // Absent settings are reported by `missing_rules`, not here.
+        assert!(claude_bwrap_sandbox_findings(root).is_empty());
+
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base/settings");
+        for name in ["default.json", "acceptEdits.json", "bypass-sandboxed.json"] {
+            std::fs::copy(shipped.join(name), root.join(".claude/settings.json")).unwrap();
+            assert!(
+                claude_bwrap_sandbox_findings(root).is_empty(),
+                "{name}: {:?}",
+                claude_bwrap_sandbox_findings(root)
+            );
+        }
+
+        // Adding ephemeral lock/tmp entries in denyWrite or permissions.deny
+        // produces clear bwrap race warnings, while keeping durable package
+        // lockfiles clean.
+        let mut settings: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join(".claude/settings.json")).unwrap(),
+        )
+        .unwrap();
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array_mut()
+            .unwrap()
+            .push("/**/.git/config.lock".into());
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array_mut()
+            .unwrap()
+            .push("/**/write.tmp".into());
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array_mut()
+            .unwrap()
+            .push("./Cargo.lock".into());
+        settings["permissions"]["deny"]
+            .as_array_mut()
+            .unwrap()
+            .push("Edit(/**/.git/config.lock)".into());
+        std::fs::write(
+            root.join(".claude/settings.json"),
+            serde_json::to_string_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+        let findings = claude_bwrap_sandbox_findings(root);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("/**/.git/config.lock"), "{findings:?}");
+        assert!(findings[0].contains("/**/write.tmp"), "{findings:?}");
+        assert!(
+            findings[0].contains("Edit(/**/.git/config.lock)"),
+            "{findings:?}"
+        );
+        assert!(findings[0].contains("bwrap"), "{findings:?}");
+        assert!(!findings[0].contains("Cargo.lock"), "{findings:?}");
+
+        // Removing .git/config protection is flagged too.
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| {
+                v != "./.git/config" && v != "/**/.git/config.lock" && v != "/**/write.tmp"
+            });
+        settings["permissions"]["deny"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|v| v != "Edit(/.git/config)" && v != "Edit(/**/.git/config.lock)");
+        std::fs::write(
+            root.join(".claude/settings.json"),
+            serde_json::to_string_pretty(&settings).unwrap(),
+        )
+        .unwrap();
+        let findings = claude_bwrap_sandbox_findings(root);
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        assert!(findings
+            .iter()
+            .any(|f| f.contains("sandbox.filesystem.denyWrite")));
+        assert!(findings.iter().any(|f| f.contains("Edit(/.git/config)")));
     }
 }

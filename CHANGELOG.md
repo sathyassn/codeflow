@@ -257,6 +257,20 @@ erratum below, never an edit of the section.
   `-O`, `-c`, `-C`), interpreter, directory-change, untrusted-variable, and
   secret-read protections remain strictly blocked (item 2596).
 
+<!-- codeflow:release-impact patch -->
+- **Claude Linux `bwrap` `.git/config.lock` multi-worktree placeholder race (`settings_merge`, `actions`, `doctor`, TSK-1746).**
+  Updated `ActionTable::apply_to_claude_preset` and `edit_deny_write_path` to
+  never emit ephemeral lock or temporary file paths (such as `.git/config.lock`,
+  `.git/index.lock`, non-package-manager `*.lock`, or `*.tmp` / `write.tmp`)
+  into `sandbox.filesystem.denyWrite`, updated `settings_merge` so `codeflow
+  update` and `codeflow init` strip legacy or custom ephemeral lock/tmp entries
+  from `sandbox.filesystem.denyWrite`, legacy `sandbox.denyWrite`, and
+  `permissions.deny` while keeping `.git/config` protected (adding
+  `/**/.git/config` when stripping `/**/.git/config.lock`, alongside
+  `./.git/config` and `Edit(/.git/config)`), and added a `codeflow doctor
+  --check startup-files` warning when `.claude/settings.json` carries
+  ephemeral lock/tmp write-deny entries or omits `.git/config` protection.
+
 ## [4.0.0]
 
 ### Added

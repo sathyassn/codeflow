@@ -1113,3 +1113,238 @@ fn installed_claude_settings_deny_shell_startup_edits() {
         assert!(has(write, path), "{path}");
     }
 }
+
+/// Resolve every `.git/*` entry in `.claude/settings.json`'s
+/// `sandbox.filesystem.denyWrite` against the repository's shared common
+/// `.git` directory, modeling how Linux `bwrap` handles missing vs existing
+/// deny targets.
+fn shared_git_deny_targets(settings: &Value, common_git_dir: &std::path::Path) -> Vec<PathBuf> {
+    settings["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter_map(|entry| {
+            let normalized = entry.replace('\\', "/");
+            let suffix = normalized
+                .strip_prefix("/**/.git/")
+                .or_else(|| normalized.strip_prefix("./.git/"))
+                .or_else(|| normalized.strip_prefix("/.git/"))
+                .or_else(|| normalized.strip_prefix(".git/"))?;
+            Some(common_git_dir.join(suffix))
+        })
+        .collect()
+}
+
+/// Deterministically simulate two concurrent linked-worktree Linux `bwrap`
+/// sandbox invocations sharing one common `.git` directory.
+///
+/// For any `denyWrite` target that already exists (such as `.git/config`),
+/// `bwrap` bind-mounts it read-only directly without creating or unlinking a
+/// placeholder. For a missing target (such as `.git/config.lock`), `bwrap`
+/// creates a zero-byte placeholder before mounting and unlinks it on exit;
+/// synchronized across two linked worktrees, Seat B unlinks the shared
+/// placeholder before Seat A's bind-mount check, reproducing the exact race.
+fn simulate_concurrent_worktree_bwrap(
+    settings: &Value,
+    common_git_dir: &std::path::Path,
+) -> Result<(), String> {
+    use std::sync::{Arc, Barrier};
+
+    let targets = shared_git_deny_targets(settings, common_git_dir);
+    let missing_targets: Vec<PathBuf> = targets
+        .iter()
+        .filter(|path| !path.exists())
+        .cloned()
+        .collect();
+    if missing_targets.is_empty() {
+        // Every shared `.git/*` target exists on disk -> read-only bind only,
+        // zero placeholder creates or unlinks across concurrent worktrees.
+        for path in &targets {
+            if !path.exists() {
+                return Err(format!("expected existing bind target {}", path.display()));
+            }
+        }
+        return Ok(());
+    }
+
+    let created_barrier = Arc::new(Barrier::new(2));
+    let unlinked_barrier = Arc::new(Barrier::new(2));
+
+    let targets_a = missing_targets.clone();
+    let b_created_a = Arc::clone(&created_barrier);
+    let b_unlinked_a = Arc::clone(&unlinked_barrier);
+    let seat_a = std::thread::spawn(move || -> Result<(), String> {
+        // Seat A creates zero-byte placeholders in the shared `.git/` dir.
+        for target in &targets_a {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(target)
+                .map_err(|e| format!("seat A create placeholder {}: {e}", target.display()))?;
+        }
+        b_created_a.wait();
+        // Wait while Seat B finishes its command and unlinks the shared placeholder.
+        b_unlinked_a.wait();
+        // Seat A attempts `bwrap --ro-bind` on the placeholder it just created.
+        for target in &targets_a {
+            if !target.exists() {
+                return Err(format!(
+                    "bwrap race: seat A placeholder {} disappeared (unlinked by sibling worktree)",
+                    target.display()
+                ));
+            }
+            std::fs::remove_file(target)
+                .map_err(|e| format!("seat A unlink {}: {e}", target.display()))?;
+        }
+        Ok(())
+    });
+
+    let targets_b = missing_targets;
+    let b_created_b = Arc::clone(&created_barrier);
+    let b_unlinked_b = Arc::clone(&unlinked_barrier);
+    let seat_b = std::thread::spawn(move || -> Result<(), String> {
+        b_created_b.wait();
+        // Seat B finishes its Bash call and unlinks the shared placeholder.
+        for target in &targets_b {
+            std::fs::remove_file(target)
+                .map_err(|e| format!("seat B unlink {}: {e}", target.display()))?;
+        }
+        b_unlinked_b.wait();
+        Ok(())
+    });
+
+    let res_a = seat_a.join().map_err(|_| "seat A panicked".to_string())?;
+    let res_b = seat_b.join().map_err(|_| "seat B panicked".to_string())?;
+    res_b?;
+    res_a
+}
+
+fn common_git_dir_of(project: &Project, dir: &std::path::Path) -> PathBuf {
+    let out = project
+        .command("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .unwrap();
+    success(&out);
+    let raw = String::from_utf8(out.stdout).unwrap();
+    std::fs::canonicalize(dir.join(raw.trim())).unwrap()
+}
+
+/// TSK-1746 AC-2 & AC-4 journey: in a real multi-worktree repository sharing
+/// one common `.git` directory, reproduce the `.git/config.lock` bwrap
+/// placeholder unlink race (fail-before), apply `codeflow update`, prove the
+/// concurrent multi-worktree simulation passes cleanly (pass-after), and prove
+/// writes to `.git/config` remain blocked across sandbox, permissions, and
+/// installed hooks.
+#[test]
+fn multi_worktree_bwrap_config_lock_race_fails_before_and_passes_after_update() {
+    let project = Project::new();
+    let wt_a = project.temp.path().join("wt-a");
+    let wt_b = project.temp.path().join("wt-b");
+    project.git(&["worktree", "add", "-b", "task/wt-a", wt_a.to_str().unwrap()]);
+    project.git(&["worktree", "add", "-b", "task/wt-b", wt_b.to_str().unwrap()]);
+
+    // Both linked worktrees share the exact same common `.git` directory.
+    let common_a = common_git_dir_of(&project, &wt_a);
+    let common_b = common_git_dir_of(&project, &wt_b);
+    assert_eq!(common_a, common_b, "linked worktrees share one common .git");
+    assert!(
+        common_a.join("config").is_file(),
+        "shared .git/config exists"
+    );
+    assert!(
+        !common_a.join("config.lock").exists(),
+        "shared .git/config.lock does not exist at rest"
+    );
+
+    // Fail-before: plant legacy/custom `/**/.git/config.lock` in
+    // `.claude/settings.json` (and omit `./.git/config`) before `codeflow update`.
+    let settings_path = project.root.join(".claude/settings.json");
+    let mut pre_fix: Value =
+        serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    let deny_write = pre_fix["sandbox"]["filesystem"]["denyWrite"]
+        .as_array_mut()
+        .unwrap();
+    deny_write.retain(|v| v != "./.git/config");
+    deny_write.push(json!("/**/.git/config.lock"));
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&pre_fix).unwrap() + "\n",
+    )
+    .unwrap();
+
+    let before_race = simulate_concurrent_worktree_bwrap(&pre_fix, &common_a);
+    let err = before_race.expect_err("must reproduce bwrap race before update");
+    assert!(
+        err.contains("bwrap race") && err.contains("config.lock"),
+        "unexpected pre-fix race error: {err}"
+    );
+    assert!(!common_a.join("config.lock").exists());
+
+    // Apply the fix via `codeflow update`.
+    let update = project
+        .command("codeflow")
+        .args(["update"])
+        .output()
+        .unwrap();
+    success(&update);
+
+    let post_fix: Value = serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    let post_deny_write: Vec<&str> = post_fix["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        post_deny_write.iter().all(|p| !p.contains("config.lock")),
+        "update must strip .git/config.lock: {post_deny_write:?}"
+    );
+    assert!(
+        post_deny_write.contains(&"/**/.git/config") && post_deny_write.contains(&"./.git/config"),
+        "update must keep .git/config protected in denyWrite: {post_deny_write:?}"
+    );
+    assert!(
+        post_fix["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "Edit(/.git/config)"),
+        "update must keep Edit(/.git/config) in permissions.deny"
+    );
+
+    // Pass-after: concurrent multi-worktree simulation succeeds cleanly with
+    // zero placeholder creates or unlinks.
+    for _ in 0..5 {
+        simulate_concurrent_worktree_bwrap(&post_fix, &common_a)
+            .expect("concurrent multi-worktree bwrap must pass after update");
+        assert!(
+            !common_a.join("config.lock").exists(),
+            "shared .git/config.lock must never be created by sandbox startup"
+        );
+    }
+
+    // Prove `.git/config` writes remain blocked by installed hooks from both
+    // the main checkout and a linked worktree.
+    project.check_shell(&project.root, "printf x > .git/config", true);
+    project.check_shell(
+        &wt_a,
+        &format!("printf x > {}", common_a.join("config").display()),
+        true,
+    );
+    let edit_outputs = project.replay(
+        "claude",
+        "Write",
+        json!({
+            "file_path": common_a.join("config"),
+            "content": "[core]\n\thooksPath = /tmp/evil\n"
+        }),
+    );
+    assert!(
+        refused_with(&edit_outputs, "git.hook_integrity"),
+        "edit-guard must still refuse direct Write to .git/config: {edit_outputs:?}"
+    );
+}
