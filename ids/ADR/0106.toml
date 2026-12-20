@@ -1,0 +1,11 @@
+id = "ADR-0106"
+uid = "b63649e4-9aec-4841-82e8-1a22cb0c61a2"
+kind = "ADR"
+title = "Coordination roles and external mode"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T08:48:40Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
