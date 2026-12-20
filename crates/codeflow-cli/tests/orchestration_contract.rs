@@ -1062,7 +1062,8 @@ fn readme_distinguishes_installed_and_effective_discipline() {
 #[test]
 fn design_review_and_security_roles_cannot_silently_drift() {
     let skill = read_orchestrator_skill();
-    let reviewer = read("assets/base/claude/agents/cf-reviewer.md");
+    let reviewer_agent = read("assets/base/claude/agents/cf-reviewer.md");
+    let reviewer = read("assets/base/agents/skills/cf-review/SKILL.md");
     let security = read("assets/base/agents/skills/cf-review/references/security.md");
     let quality = read_quality_contract();
     let normalized = normalize_whitespace(&skill);
@@ -1086,13 +1087,19 @@ fn design_review_and_security_roles_cannot_silently_drift() {
         "local convention must not waive independent design options"
     );
 
+    assert!(
+        normalize_whitespace(&reviewer_agent)
+            .contains("Open `.agents/skills/cf-review/SKILL.md` or the installed `.claude/skills/cf-review/SKILL.md` mirror."),
+        "cf-reviewer wrapper must point to the single cf-review spec"
+    );
     for required in [
-        // TSK-184: the reviewer applies the project's configured floor; the
-        // quality contract keeps the 80% floor and 90% target (below).
-        "coverage against the project's configured floor",
-        "the approved design",
-        "Anything less is `changes_requested`.",
-        "Material avoidable complexity or brittleness is major even when tests pass",
+        // TSK-184 / TSK-1717: the unified review spec applies the project's
+        // configured floor; the quality contract keeps the 80% floor and 90%
+        // target (below).
+        "Check the configured coverage floor",
+        "Check the approved design",
+        "Otherwise return `changes_requested`.",
+        "Material avoidable complexity or brittleness is major.",
     ] {
         assert!(
             normalize_whitespace(&reviewer).contains(required),
@@ -1325,9 +1332,8 @@ fn every_non_trivial_task_is_stage_aware_and_uses_effective_autonomy() {
     let claude_normalized = normalize_whitespace(&claude);
     for required in [
         "@AGENTS.md ## Routing gate Invoke `/cf-model-orchestrator` (the Skill tool) before you inspect.",
-        "Do not inspect first and route later",
-        "`/cf-model-orchestrator` once per brief",
-        "are supporting or solo flows, not alternate entry points",
+        "\"Route by touched paths\" rule decides which briefs need preflight and independent discovery",
+        "Use `/cf-plan` and `/cf-develop` within the routed or solo flow.",
         "when unsure, route",
     ] {
         assert!(
@@ -1790,6 +1796,7 @@ const TSK131_QUALITY_INDEX: &str =
 const TSK131_ORCHESTRATOR: &str = "assets/base/agents/skills/cf-model-orchestrator/SKILL.md";
 const TSK131_DEVELOP: &str = "assets/base/agents/skills/cf-develop/SKILL.md";
 const TSK131_REVIEWER: &str = "assets/base/claude/agents/cf-reviewer.md";
+const TSK131_REVIEW_SPEC: &str = "assets/base/agents/skills/cf-review/SKILL.md";
 const TSK131_CONSULT: &str = "assets/base/agents/skills/cf-consult/SKILL.md";
 const TSK131_DISCIPLINE: &str = "assets/base/rules/workflow-discipline.md";
 const TSK131_MAP: &str = "assets/base/AGENTS.md.tmpl";
@@ -1808,7 +1815,8 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D19 probe citation", "For a defect that resists a first glance, run the probe in [blocker navigation](blockers-and-gates.md) before hypothesising.", TSK131_FINDINGS),
     ("D19 develop", "When the change fixes a defect, apply Repair in `cf-model-orchestrator/resources/quality/findings.md`: state the evidenced mechanism and add a regression test that fails before the fix and passes after", TSK131_DEVELOP),
     ("D19 develop probe", "for a defect that resists a first glance, first run one command that fails on the exact reported symptom", TSK131_DEVELOP),
-    ("D19 reviewer", "the mechanism sentence and a regression test that fails before the fix and passes after", TSK131_REVIEWER),
+    ("D19 reviewer pointer", "Open `.agents/skills/cf-review/SKILL.md` or the installed `.claude/skills/cf-review/SKILL.md` mirror.", TSK131_REVIEWER),
+    ("D19 reviewer", "the mechanism of each fix, and a regression test with fail-before/pass-after evidence or a stated reproduction limit", TSK131_REVIEW_SPEC),
     ("D20 every task", "Before selecting a fix or a design, name the bounded impact set (callers, consumers, inputs, effects, same-mechanism siblings, data, configuration, tests, docs)", TSK131_DESIGN),
     ("D20 adjacent", "verify the adjacent behavior the change could disturb as well as the changed path.", TSK131_DESIGN),
     ("D20 candidate set", "candidate impact set (callers, consumers, upstream inputs, downstream effects, sibling code with the same mechanism, data and schema, configuration, tests, docs)", TSK131_FINDINGS),
@@ -1819,9 +1827,9 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D20 stacking", "separately authorized work stacks only where a dependency justifies it", TSK131_FINDINGS),
     ("D20 selection body", "Run the tests of the change's dependents and consumers and of the journey the change sits in", TSK131_FINDINGS),
     ("D20 selection scope", "verify each same-mechanism sibling repaired with it", TSK131_FINDINGS),
-    ("D20 agents pointer", "what it touches upstream and downstream", TSK131_MAP),
+    ("D20 agents pointer", "Verify effects upstream, downstream and where users see them.", TSK131_MAP),
     ("D20 develop", "name the bounded impact set (quality contract)", TSK131_DEVELOP),
-    ("D20 reviewer", "Require the named impact set", TSK131_REVIEWER),
+    ("D20 reviewer", "Check the named impact set,", TSK131_REVIEW_SPEC),
     ("D21 pre-apply", "the departure form, for a change that newly departs from the approved contract, scope, authority or risk boundary (a public contract break, a moved security boundary, growth of the change's scope, an irreversible action)", TSK131_BLOCKERS),
     ("D21 form", "situation with evidence, the boundary crossed, options with cost and reversibility, and one recommendation", TSK131_BLOCKERS),
     ("D21 withheld", "the dependent action waits while authorized independent work continues", TSK131_DISCIPLINE),
@@ -1836,7 +1844,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D22 minor", "A missing remedy on a minor is not incompleteness.", TSK131_FINDINGS),
     ("D22 no second flag", "Blocking is derived from the existing severity, confidence and gate policy; no second flag.", TSK131_FINDINGS),
     ("D22 security", "The security reviewer's `remediation` field is the same duty under its existing name.", TSK131_FINDINGS),
-    ("D22 reviewer field", "remedy: <blocker and major: smallest evidenced fix and its verification criterion", TSK131_REVIEWER),
+    ("D22 reviewer field", "smallest evidenced remedy, and verification criterion.", TSK131_REVIEW_SPEC),
     ("D22 routing brief", "the remedy expected on every blocker and major finding, and the provenance the reply must carry", TSK131_FINDINGS),
     ("D22 routing return", "returns the verdict, the findings with their remedy, what was verified and what was not verified", TSK131_FINDINGS),
     // TSK-213: the brief contract now covers every review and consult brief
@@ -2475,9 +2483,12 @@ fn mechanics_row_matches_the_registered_subcommands() {
         "AGENTS.md",
     ] {
         let named = kernel_subcommands(&read(template));
+        let needs_ci = template != "assets/base/AGENTS.minimal.md.tmpl";
         assert!(
-            named.contains("update") && named.contains("ci"),
-            "{template}: the kernel names no codeflow verbs: {named:?}"
+            named.contains("update")
+                && named.contains("orient")
+                && (!needs_ci || named.contains("ci")),
+            "{template}: the kernel names too few codeflow verbs: {named:?}"
         );
         let unregistered: Vec<&String> = named.difference(&registered).collect();
         assert!(
@@ -2497,11 +2508,10 @@ const GUARD_PLANES: [&str; 4] = [
 ];
 
 /// The contract surfaces that inventory the guard planes: the git rules
-/// reference every tier installs (the kernel points at it), the minimal
-/// CLAUDE contract and the manifest.
-const PLANE_INVENTORY_FILES: [&str; 3] = [
+/// reference every tier installs (the minimal CLAUDE contract points there)
+/// and the manifest.
+const PLANE_INVENTORY_FILES: [&str; 2] = [
     "assets/base/rules/git-rules.md",
-    "assets/base/CLAUDE.minimal.md.tmpl",
     "assets/base/scaffold-manifest.toml",
 ];
 
@@ -2524,6 +2534,11 @@ fn grok_hooks_join_the_in_session_plane_rather_than_adding_one() {
             );
         }
     }
+    let minimal = normalize_whitespace(&read("assets/base/CLAUDE.minimal.md.tmpl"));
+    assert!(
+        minimal.contains(".codeflow/rules/git-rules.md"),
+        "CLAUDE.minimal.md.tmpl must point to .codeflow/rules/git-rules.md for the plane inventory"
+    );
 }
 
 /// DEFECT 3 (negative): the plane count stays four. A fifth plane, or a
@@ -2545,20 +2560,15 @@ fn guard_plane_count_stays_four() {
             "the git rules reference lost guard plane: {plane}"
         );
     }
-    for minimal in [
-        "assets/base/rules/git-rules.md",
-        "assets/base/CLAUDE.minimal.md.tmpl",
-    ] {
-        let text = normalize_whitespace(&read(minimal)).to_lowercase();
-        assert!(
-            text.contains("four planes"),
-            "{minimal}: minimal-tier inventory no longer names four planes"
-        );
-        assert!(
-            !text.contains("five planes"),
-            "{minimal}: a fifth guard plane appeared"
-        );
-    }
+    let minimal = normalize_whitespace(&read("assets/base/CLAUDE.minimal.md.tmpl")).to_lowercase();
+    assert!(
+        minimal.contains("four-plane") || minimal.contains("four planes"),
+        "assets/base/CLAUDE.minimal.md.tmpl: minimal-tier contract no longer names four planes"
+    );
+    assert!(
+        !minimal.contains("five planes") && !minimal.contains("five-plane"),
+        "assets/base/CLAUDE.minimal.md.tmpl: a fifth guard plane appeared"
+    );
 }
 
 /// Issue 43 (TSK-236): the one rule that keeps a same-family design approval
@@ -2674,11 +2684,11 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
         }
     }
     for (path, required) in [
-        ("assets/base/claude/agents/cf-reviewer.md", "head: <the block's reviewed commit in full; an earlier head's approval never carries>"),
-        ("assets/base/claude/agents/cf-reviewer.md", "widened: <what the pass read beyond the brief, and why | none>"),
-        ("assets/base/claude/agents/cf-reviewer.md", "not_verified: <what this pass did not establish>"),
-        ("assets/base/claude/agents/cf-reviewer.md", "and the `head` line naming this head. Anything less is `changes_requested`."),
-        ("assets/base/claude/agents/cf-reviewer.md", "`.codeflow/rules/workflow-discipline.md` \"Review verdicts\" and \"Ground it in evidence\" define"),
+        ("assets/base/claude/agents/cf-reviewer.md", "Follow that skill as the same-family fallback, including its triggered reads and verdict format."),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Return one verdict for the full commit SHA. Include `head`, `widened`, `checklists_loaded`, `test_quality`, `not_verified`"),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Use `approved` only when all non-deferred criteria and required gates"),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Otherwise return `changes_requested`."),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Follow `.codeflow/rules/workflow-discipline.md` (\"Review verdicts\" and \"Ground it in evidence\")"),
         ("assets/base/agents/skills/cf-consult/SKILL.md", "`VERDICT: approved|changes_requested at <head>`"),
         ("assets/base/agents/skills/cf-herdr/references/review-and-harvest.md", "a verdict that names another head, a narrower range, or carries an earlier approval forward is not the unit's verdict"),
         ("assets/base/agents/skills/cf-model-orchestrator/resources/quality/research-planning.md", "the scope as briefed and as widened with why"),
@@ -2746,10 +2756,10 @@ fn planned_work_band_rule_has_one_home_and_pointers() {
         ),
         (
             "assets/base/rule-map.toml",
-            &["an adopted time-box profile holds each task to its band;", "section = \"Planned work keeps to its band\""],
+            &["Honor the task band.", "section = \"Planned work keeps to its band\""],
         ),
-        ("assets/base/AGENTS.md.tmpl", &["an adopted time-box profile holds each task to its band;"]),
-        ("assets/base/AGENTS.full.md.tmpl", &["an adopted time-box profile holds each task to its band;"]),
+        ("assets/base/AGENTS.md.tmpl", &["Honor the task band."]),
+        ("assets/base/AGENTS.full.md.tmpl", &["Honor the task band."]),
     ];
     for (path, required) in pointers {
         let text = normalize_whitespace(&read(path));
@@ -2856,14 +2866,17 @@ fn review_cadence_and_security_lens_are_stated_once() {
     assert!(discipline.contains(
         "an extra-family review on the routing policy's security trigger joins that one review as another lineage, not a pass on top."
     ));
-    let reviewer = normalize_whitespace(&read("assets/base/claude/agents/cf-reviewer.md"));
+    let reviewer_agent = normalize_whitespace(&read("assets/base/claude/agents/cf-reviewer.md"));
+    assert!(reviewer_agent.contains(".agents/skills/cf-review/SKILL.md"));
+    let reviewer_spec = normalize_whitespace(&read("assets/base/agents/skills/cf-review/SKILL.md"));
     assert!(
-        reviewer.contains("Confirm a fix to your own finding on the delta plus the affected tests")
+        reviewer_spec.contains("Confirm material fixes on the repair delta and affected tests.")
     );
     let map = normalize_whitespace(&read("assets/base/rule-map.toml"));
-    assert!(map.contains(
-        "`cf-reviewer` runs only as the same-family fallback when no other-lineage seat exists"
-    ));
+    assert!(
+        map.contains("`cf-reviewer` with reduced assurance recorded")
+            && map.contains("for the same-family fallback agent and verdict format")
+    );
     let policy: serde_json::Value = serde_json::from_str(&read(
         "assets/base/agents/skills/cf-model-orchestrator/resources/routing-policy.json",
     ))
@@ -2918,8 +2931,9 @@ fn changeable_state_is_checked_live_and_stated_once() {
         );
     }
 
-    // The always rule carries the short clause, in the map and every render.
-    let clause = "State that can change is checked live when stated or acted on; an earlier result is a lead, never a fact.";
+    // The always rule carries the short live-state clause, in the map and every render.
+    let clause =
+        "Verify live state, say what was not verified and require native provenance for peer work.";
     for path in [
         "assets/base/rule-map.toml",
         "assets/base/AGENTS.md.tmpl",
@@ -3304,12 +3318,20 @@ fn every_sentence_of_the_live_state_home_is_accounted_for() {
 /// visible change) is gone from every copy and baseline.
 #[test]
 fn status_rows_name_live_checked_facts_and_preflight_expires() {
-    let status = "check live each changeable fact it rests on (refs, PRs, checks, seats), or mark it unverified with its last check time";
-    for path in [
-        "assets/base/AGENTS.md.tmpl",
-        "assets/base/AGENTS.full.md.tmpl",
-        "assets/base/AGENTS.minimal.md.tmpl",
-        "AGENTS.md",
+    for (path, status) in [
+        (
+            "assets/base/AGENTS.md.tmpl",
+            "Verify live facts or mark the last check.",
+        ),
+        (
+            "assets/base/AGENTS.full.md.tmpl",
+            "Verify live facts or mark the last check.",
+        ),
+        (
+            "assets/base/AGENTS.minimal.md.tmpl",
+            "Check live facts or name the last check.",
+        ),
+        ("AGENTS.md", "Verify live facts or mark the last check."),
     ] {
         assert!(
             normalize_whitespace(&read(path)).contains(status),
