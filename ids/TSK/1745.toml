@@ -1,0 +1,11 @@
+id = "TSK-1745"
+uid = "a0860c40-3a15-4529-a5be-03766e9c0970"
+kind = "TSK"
+title = "Validate docs: exempt standalone tasks completed before SPC-013 R-66 took effect"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T13:43:32Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
