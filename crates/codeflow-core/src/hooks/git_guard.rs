@@ -2779,11 +2779,18 @@ fn in_enforcement_dir(dir: &Path) -> Result<bool, String> {
                 }
             }
             Some(std::path::Component::Normal(name)) => {
-                let lowered = name.to_string_lossy().to_lowercase();
-                if matches!(
-                    lowered.as_str(),
-                    ".codeflow" | ".claude" | ".git" | ".github" | ".codex" | ".grok"
-                ) {
+                let bytes = name.as_encoded_bytes();
+                if [
+                    b".codeflow".as_slice(),
+                    b".claude".as_slice(),
+                    b".git".as_slice(),
+                    b".github".as_slice(),
+                    b".codex".as_slice(),
+                    b".grok".as_slice(),
+                ]
+                .iter()
+                .any(|dir| bytes.eq_ignore_ascii_case(dir))
+                {
                     return Ok(true);
                 }
                 tail.push(name.to_os_string());
@@ -6118,21 +6125,28 @@ fn sed_operand_outside_repo_and_enforcement(file: &str, cwd: &Path, payload_cwd:
         return false;
     }
     let mut probe = integrity_shell_path(file, cwd);
-    while !probe.exists() {
-        match probe.components().next_back() {
-            Some(std::path::Component::Normal(_) | std::path::Component::CurDir) => {
-                if !probe.pop() {
-                    return false;
+    loop {
+        match crate::absence::cannot_exist(&probe) {
+            Ok(false) => break,
+            Ok(true) => match probe.components().next_back() {
+                Some(std::path::Component::Normal(_) | std::path::Component::CurDir) => {
+                    if !probe.pop() {
+                        return false;
+                    }
                 }
-            }
-            // Fail closed on `..` (ParentDir), root, prefix, or empty paths.
-            _ => return false,
+                // Fail closed on `..` (ParentDir), root, prefix, or empty paths.
+                _ => return false,
+            },
+            Err(_) => return false,
         }
     }
     let Ok(real) = std::fs::canonicalize(&probe) else {
         return false;
     };
-    let dir = if real.is_file() {
+    let Some(is_file) = crate::absence::is_kind(&real, false) else {
+        return false;
+    };
+    let dir = if is_file {
         real.parent().unwrap_or(&real)
     } else {
         &real

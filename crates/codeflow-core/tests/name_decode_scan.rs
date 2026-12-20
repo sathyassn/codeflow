@@ -4214,6 +4214,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // None means the canonicalized path is not valid UTF-8 and cannot be judged as text, failing closed on scratch-directory and $HOME containment checks (TSK-1621).
+    (
+        "crates/codeflow-core/src/security/dangerous.rs",
+        "canonical_operand",
+        "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
     // None fails closed to untrusted (script is not exempt as landed, so any GIT_CONFIG* finding blocks).
     (
         "crates/codeflow-core/src/hooks/git_guard/script_env.rs",
@@ -7279,6 +7287,7 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/hooks/git_guard/path_writers.rs", "read_patch", "is_file", 1, "Type check on metadata obtained with its error propagated as a refusal; a patch that is not a regular file also refuses, so a FIFO is never opened and nothing is read as absent (TSK-1390)."),
     ("crates/codeflow-core/src/hooks/git_guard.rs", "glob_prefix_is_contained", "is_dir", 2, "Both calls inspect FileType returned by entry.file_type(); its error returns false, which refuses the glob fallback. The calls choose canonicalization and directory traversal, never infer absence. Canonicalization and directory-read errors also refuse containment."),
     ("crates/codeflow-core/src/security/git_config.rs", "parse", "is_file", 1, "Type check on successfully obtained metadata; an existing non-file returns cannot verify. Missing includes are separately inventoried to match Git's empty contribution."),
+    ("crates/codeflow-core/src/security/dangerous.rs", "is_user_owned_scratch_below_system_dir", "is_dir", 1, "Type check on symlink_metadata; an error, link, or non-directory returns false, refusing the scratch exemption (TSK-1621)."),
     ("crates/codeflow-core/src/security/git_config.rs", "parse", "ErrorKind::NotFound", 1, "Only native NotFound marks an include missing; Git silently skips that file and doctor retains and names its missing inventory entry. Other metadata errors remain cannot verify."),
     ("crates/codeflow-core/src/hooks/ref_authority.rs", "no_index_change_hook", "ErrorKind::NotFound", 1, "Only native NotFound on symlink_metadata of the hook file lets an unresolved-authority read-only call pass; a present file, a dangling link and every other error refuse, and the hooks directory comes from the configuration Git lists (TSK-1104)."),
     ("crates/codeflow-core/src/workgraph/history.rs", "check_command", "ErrorKind::NotFound", 1, "Git treats an absent GIT_SHALLOW_FILE as no boundary, including a dangling path; other read errors refuse. The installed CLI test compares relative, missing and empty overrides with native Git."),

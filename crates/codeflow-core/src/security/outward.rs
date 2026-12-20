@@ -128,7 +128,7 @@ fn parse_plain_string_literal(s: &str) -> Option<(String, &str)> {
 /// Whether a single source line is proven to be passive output or plain-file
 /// write of string literals only (allowlist; fails closed on everything else).
 fn is_passive_interpreter_statement(line: &str) -> bool {
-    let s = line.trim();
+    let s = line.trim_matches([' ', '\t', '\r']);
     if s.is_empty() || s.starts_with('#') {
         return true;
     }
@@ -156,7 +156,10 @@ fn is_passive_interpreter_statement(line: &str) -> bool {
                 return false;
             };
             let rest = rest.trim_start_matches([' ', '\t']);
-            let rest = rest.strip_suffix(';').unwrap_or(rest).trim();
+            let rest = rest
+                .strip_suffix(';')
+                .unwrap_or(rest)
+                .trim_matches([' ', '\t', '\r']);
             return rest.is_empty();
         }
     }
@@ -202,7 +205,10 @@ fn is_passive_interpreter_statement(line: &str) -> bool {
             return false;
         };
         let rest = rest.trim_start_matches([' ', '\t']);
-        let rest = rest.strip_suffix(';').unwrap_or(rest).trim();
+        let rest = rest
+            .strip_suffix(';')
+            .unwrap_or(rest)
+            .trim_matches([' ', '\t', '\r']);
         return rest.is_empty();
     }
     false
@@ -220,9 +226,16 @@ fn interpreter_code_proves_no_process_execution(
     if code.is_empty() || code.contains("__unresolved_shell_code") {
         return false;
     }
-    let mut lines: Vec<&str> = code.lines().collect();
+    let mut lines: Vec<&str> = code
+        .strip_suffix('\n')
+        .unwrap_or(code)
+        .split('\n')
+        .collect();
     if let Some((delim, strip_tabs)) = heredoc_closing {
-        while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        while lines
+            .last()
+            .is_some_and(|l| l.trim_matches([' ', '\t', '\r']).is_empty())
+        {
             lines.pop();
         }
         let Some(last) = lines.last().copied() else {
