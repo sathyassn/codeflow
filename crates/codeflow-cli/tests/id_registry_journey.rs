@@ -1130,10 +1130,11 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
         .unwrap();
     };
 
-    // Unrelated TSK-001 and TSK-002 landed on integration/workspace.
+    // Unrelated TSK-001 and TSK-002 landed on the root workspace integration branch.
+    let workspace_branch = codeflow_core::root_checkout::WORKSPACE_ROOT_BRANCH;
     git(
         &root,
-        &["switch", "-q", "-c", "integration/workspace", &root_commit],
+        &["switch", "-q", "-c", workspace_branch, &root_commit],
     );
     write_record("TSK-001", "Workspace kept task one");
     commit(&root, "docs: add workspace TSK-001");
@@ -1141,7 +1142,7 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
     write_record("TSK-002", "Workspace kept task two");
     commit(&root, "docs: add workspace TSK-002");
     let kept_2 = git(&root, &["rev-parse", "HEAD"]);
-    git(&root, &["push", "-q", "origin", "integration/workspace"]);
+    git(&root, &["push", "-q", "origin", workspace_branch]);
 
     // Competing unrelated TSK-001 and TSK-002 on an unmerged local branch.
     git(
@@ -1241,7 +1242,7 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
 
     let tsk1_toml = git(&bare, &["show", "codeflow/registry:ids/TSK/001.toml"]);
     assert!(
-        tsk1_toml.contains(&format!("introduced = \"{kept_1}@integration/workspace\"")),
+        tsk1_toml.contains(&format!("introduced = \"{kept_1}@{workspace_branch}\"")),
         "{tsk1_toml}"
     );
     assert!(tsk1_toml.contains("mapped = []"), "{tsk1_toml}");
@@ -1252,7 +1253,7 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
 
     let tsk2_toml = git(&bare, &["show", "codeflow/registry:ids/TSK/002.toml"]);
     assert!(
-        tsk2_toml.contains(&format!("introduced = \"{kept_2}@integration/workspace\"")),
+        tsk2_toml.contains(&format!("introduced = \"{kept_2}@{workspace_branch}\"")),
         "{tsk2_toml}"
     );
     assert!(tsk2_toml.contains("mapped = []"), "{tsk2_toml}");
@@ -1270,7 +1271,7 @@ fn ids_seed_keep_resolves_unrelated_conflicts_and_fails_closed() {
 
     // After seeding, `ids check` on the kept landing line passes and warns on
     // the competing unmerged branch so its author can retarget it.
-    git(&root, &["switch", "-q", "integration/workspace"]);
+    git(&root, &["switch", "-q", workspace_branch]);
     let check = ok(&codeflow(&root, &["ids", "check"]), "ids check after keep");
     assert!(
         check.contains("collision: TSK-001 on feat/competing")
@@ -1332,9 +1333,10 @@ fn ids_seed_keep_invalid_online_writes_no_local_git_state() {
         )
         .unwrap();
     };
+    let workspace_branch = codeflow_core::root_checkout::WORKSPACE_ROOT_BRANCH;
     git(
         &root,
-        &["switch", "-q", "-c", "integration/workspace", &root_commit],
+        &["switch", "-q", "-c", workspace_branch, &root_commit],
     );
     write_record("TSK-001", "Workspace task one");
     commit(&root, "docs: add workspace TSK-001");

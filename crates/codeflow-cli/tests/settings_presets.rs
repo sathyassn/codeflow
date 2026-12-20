@@ -1124,14 +1124,24 @@ fn top_level_keys_stay_within_the_pinned_union() {
 
 #[test]
 fn minimal_claude_guidance_matches_the_classified_retry_setting() {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base/CLAUDE.minimal.md.tmpl");
-    let guidance = std::fs::read_to_string(&path)
-        .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
-    assert!(guidance.contains("auto-classified unsandboxed retry"));
-    assert!(guidance.contains("trusted installed tool"));
-    assert!(guidance.contains("This is not a general bypass"));
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base");
+    let guidance_path = base.join("CLAUDE.minimal.md.tmpl");
+    let guidance = std::fs::read_to_string(&guidance_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", guidance_path.display()));
+    assert!(guidance.contains("\"Claude settings\""));
+    assert!(guidance.contains(".codeflow/rules/git-rules.md"));
     assert!(!guidance.contains("unsandboxed retry is disabled"));
+
+    let git_rules_path = base.join("rules/git-rules.md");
+    let git_rules: String = std::fs::read_to_string(&git_rules_path)
+        .unwrap_or_else(|error| panic!("read {}: {error}", git_rules_path.display()))
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(git_rules.contains("auto-classified unsandboxed retry"));
+    assert!(git_rules.contains("trusted installed tool"));
+    assert!(git_rules.contains("Destructive, privileged and secret boundaries still apply."));
+    assert!(!git_rules.contains("unsandboxed retry is disabled"));
 }
 
 /// A project settings file ignores `auto` and `bypassPermissions`, while its

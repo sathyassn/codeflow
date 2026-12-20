@@ -148,14 +148,11 @@ fn assert_scaffold_carries_map_and_hooks(case: &str, record: &Value, fixture: &P
         std::fs::read_to_string(fixture.join(".codeflow/project.toml")).expect("project.toml");
     assert!(project.contains("standard"), "{case}: {project}");
     let agents = std::fs::read_to_string(fixture.join("AGENTS.md")).expect("AGENTS.md");
-    // TSK-184: the map carries these duties as moment rows.
+    // TSK-184 / TSK-1714: the map carries these duties as moment rows and always rules.
+    assert!(agents.contains("| give an estimate |"), "{case}");
     assert!(
-        agents.contains("| give a duration, date or effort |"),
-        "{case}"
-    );
-    assert!(
-        agents.contains("| report status or hand off |")
-            && agents.contains("each item by its outcome in words, IDs after"),
+        agents.contains("| report or hand off |")
+            && agents.contains("lead with outcomes in plain words, with IDs and file names after"),
         "{case}"
     );
     assert!(agents.contains("| show something complex |"), "{case}");
@@ -207,11 +204,8 @@ fn assert_local_window_and_reinjection(case: &str, plan: &Value, fixture: &Path,
         }),
     );
     assert!(block.contains(GUIDANCE_HEADING), "{case}: {block}");
-    // TSK-184: the duty is a moment row of the map, re-injected as such.
-    assert!(
-        block.contains("give a duration, date or effort: /cf-estimate"),
-        "{block}"
-    );
+    // TSK-184 / TSK-1714: the duty is a moment row of the map, re-injected as such.
+    assert!(block.contains("give an estimate: /cf-estimate"), "{block}");
     assert!(block.contains("cf-present"), "{block}");
     let reminder = hook(
         fixture,

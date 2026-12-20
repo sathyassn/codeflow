@@ -258,6 +258,15 @@ erratum below, never an edit of the section.
   secret-read protections remain strictly blocked (item 2596).
 
 <!-- codeflow:release-impact patch -->
+- **Windows build portability, guard regressions, and main-push full-gate enforcement (`TSK-1738`).**
+  Resolved Windows `cfg(unix)` helper and CI step-timeout test portability
+  errors, restored runner directory-change wrapping and unbraced zsh length
+  expansion handling in the composed security guard, drained child pipes and
+  aligned CLI documentation and contract test pins, and updated the repository
+  CI workflow to run full Linux, Windows, coverage, and release gates on every
+  push to `main` under unique per-push concurrency groups.
+
+<!-- codeflow:release-impact patch -->
 - **Guard checks read parsed commands and paths instead of quoted or heredoc text (TSK-1621).**
   `git.hook_integrity` now preserves shell quote provenance in line-wide name scans,
   disambiguates GNU and BSD `sed -i` script and backup arguments, allows passive

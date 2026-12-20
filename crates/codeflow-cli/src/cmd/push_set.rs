@@ -832,7 +832,7 @@ fn run_push_command(
                     .display()
                     .to_string();
                 let mut err = std::io::stderr().lock();
-                let _ = writeln!(err, "  {}", relayed_text(&shown));
+                let _ = term_writeln!(err, "  {}", relayed_text(&shown));
                 let _ = err.flush();
             }
         })

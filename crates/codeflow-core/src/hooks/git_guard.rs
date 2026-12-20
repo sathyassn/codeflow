@@ -1336,25 +1336,21 @@ fn evaluate_report_with_runners(
         match runners::read(command, cwd) {
             Ok(bodies) => {
                 for body in bodies {
-                    let judged = if body.directory == cwd {
-                        evaluate_report_with_runners(&body.command, ctx, cwd, false)
-                    } else {
-                        let Some(directory) = body.directory.to_str() else {
-                            violations.push(Violation::always_blocking(
-                                "git.policy_authority",
-                                "cannot represent the Git runner directory without losing path bytes"
-                                    .to_string(),
-                                "use a checkout path the command reader can represent exactly",
-                            ));
-                            continue;
-                        };
-                        let nested = format!(
-                            "cd {} && {}",
-                            requote(&literal_word(directory)),
-                            body.command
-                        );
-                        evaluate_report_with_runners(&nested, ctx, cwd, false)
+                    let Some(directory) = body.directory.to_str() else {
+                        violations.push(Violation::always_blocking(
+                            "git.policy_authority",
+                            "cannot represent the Git runner directory without losing path bytes"
+                                .to_string(),
+                            "use a checkout path the command reader can represent exactly",
+                        ));
+                        continue;
                     };
+                    let nested = format!(
+                        "cd {} && {}",
+                        requote(&literal_word(directory)),
+                        body.command
+                    );
+                    let judged = evaluate_report_with_runners(&nested, ctx, cwd, false);
                     violations.extend(judged.violations);
                     notes.extend(judged.notes);
                 }
@@ -23798,6 +23794,7 @@ mod tests {
     }
 
     /// The blocking verdicts the guard gives `command` run in `root`.
+    #[cfg(unix)]
     fn glob_reading_blocks(command: &str, root: &Path) -> Vec<Violation> {
         let policy = GitPolicy::default();
         let context = GuardContext {

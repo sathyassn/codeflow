@@ -270,15 +270,15 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
     assert!(trigger.contains(
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n  push:"
     ));
-    // Rulings of 2026-11-11: no line push runs (operator, permanent), and no
-    // pull request or push runs a gate job (a line pull request until the
-    // line gate ships, by the Director; main's while main is relaxed, by the
-    // operator); the gates run on the daily schedule and a manual dispatch.
+    // Permanent placement: no line push runs; every push to main/master, the
+    // daily schedule, and manual dispatch run the full Linux and Windows gates
+    // and both verdicts so main cannot sit latently red.
     assert!(!trigger.contains("integration/**"));
-    let condition = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
+    let condition = "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
     for id in [
         "gates-build",
         "gates",
+        "gates-release",
         "gates-coverage",
         "gates-coverage-report",
         "windows-build",
@@ -289,7 +289,7 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
     ] {
         assert!(
             job(&workflow, id).contains(condition),
-            "{id} must run for schedules and manual dispatch"
+            "{id} must run for pushes to main, schedules and manual dispatch"
         );
     }
     for id in ["gates-verdict", "windows-verdict"] {
@@ -297,8 +297,8 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
             job(&workflow, id)
                 .lines()
                 .any(|line| line
-                    == "    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"),
-            "{id} must report the selected gate results on schedules and manual dispatch"
+                    == "    if: ${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"),
+            "{id} must report the selected gate results on pushes to main, schedules and manual dispatch"
         );
     }
     for id in ["secret-scan", "gitleaks-canary", "security-review"] {
