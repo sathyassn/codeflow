@@ -2769,10 +2769,11 @@ tokenizer (`security/prose.rs`) certifies all of it:
   case-exact; a `printf` format holds only `%s`, `%%` and the escapes `\n`, `\t` and
   `\\`; `git grep` takes no global option between `git` and `grep`, only
   options written in full from a fixed list that runs no program (so never
-  `-O`, `--open-files-in-pager`, `--textconv` or an abbreviated long option),
-  and no tree-ish or object revision operands before `--` (working-tree,
-  `--cached`, `--untracked` and `--no-index` searches only, with any pathspecs
-  placed after `--`, so partial-clone lazy fetches cannot trigger);
+  `-O`, `--open-files-in-pager`, `--textconv`, `--cached`, `-f`, or an
+  abbreviated long option), and no tree-ish or object revision operands before
+  `--` (working-tree, `--untracked` and `--no-index` searches only, with any
+  pathspecs placed after `--`, so partial-clone lazy fetches and
+  empty-pattern-file revision parsing cannot trigger);
 - every argument is a plain word, a single-quoted string, or a double-quoted
   string with no backslash, `$` or backtick (inside quotes any other text is
   data, so a launcher word there is fine; outside quotes `$`, a backtick, `#`,

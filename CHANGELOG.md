@@ -271,13 +271,14 @@ erratum below, never an edit of the section.
   Extended the strict certified-prose tokenizer (`security::prose`) to
   certify read-only `git grep` searches with no global Git options, only
   full-word allowlisted options (keeping `-O`, `--open-files-in-pager`,
-  `--textconv`, and abbreviated long options uncertified), and no tree-ish or
-  object revision operands before `--` (restricting certification to
-  working-tree, `--cached`, `--untracked`, and `--no-index` searches so
-  partial-clone lazy fetches cannot trigger). Quoted alternations containing
-  `|su` or launcher text in certified `git grep` searches now pass
-  `exec-guard`, while real unquoted pipes to `su`, unsafe options, and
-  tree-ish searches keep the raw `security.privilege_escalation` floor.
+  `--textconv`, `--cached`, `-f`, and abbreviated long options uncertified),
+  and no tree-ish or object revision operands before `--` (restricting
+  certification to working-tree, `--untracked`, and `--no-index` searches so
+  partial-clone lazy fetches and empty-pattern-file revision parsing cannot
+  trigger). Quoted alternations containing `|su` or launcher text in
+  certified `git grep` searches now pass `exec-guard`, while real unquoted
+  pipes to `su`, unsafe options, and tree-ish searches keep the raw
+  `security.privilege_escalation` floor.
 
 ## [4.0.0]
 

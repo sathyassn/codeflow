@@ -2990,6 +2990,8 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
         ("printf '%s\\n' 'first; such as this' > note.md", false),
         ("grep -n '; su' file.txt", true),
         ("git grep -E 'foo|suite.*' -- crates/", true),
+        ("git grep --untracked -E 'foo|suite.*' -- crates/", true),
+        ("git grep --no-index -E 'foo|suite.*' -- crates/", true),
         (
             "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
             false,
@@ -3260,6 +3262,8 @@ fn exec_guard_blocks_unquoted_pipe_and_unsafe_options_on_git_grep() {
         "git grep -O 'foo|su -' -- crates/",
         "git grep --open 'foo|su -' -- crates/",
         "git -c core.pager=less grep -E 'foo|su -'",
+        "git grep --cached -E 'foo|suite.*' -- crates/",
+        "git grep -f patterns.txt -e 'foo|suite.*' -- crates/",
         "git grep -E 'foo|suite.*' HEAD -- crates/",
         "git grep -e 'foo|suite.*' HEAD -- crates/",
     ] {
