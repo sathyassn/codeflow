@@ -478,10 +478,10 @@ class GateContracts(unittest.TestCase):
         self.assertEqual(named('gates-release'), set(release_targets))
         condition = re.search(r'^    if: (.+)$', jobs['gates-release'], re.M).group(1)
         self.assertNotIn('integration/', condition)
-        # Temporary relaxation (operator decision, 2026-11-11): the release
-        # parts run only on the daily schedule and a manual dispatch.
+        # Every push to main/master, the daily schedule, and manual dispatch run
+        # the release parts; pull requests remain relaxed.
         self.assertNotIn('pull_request', condition)
-        for event in ("github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
+        for event in ("github.event_name == 'push'", "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(event, condition)
         self.assertIn('    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n',
                       jobs['gates-verdict'])

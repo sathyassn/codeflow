@@ -508,7 +508,7 @@ class GatePartControls(unittest.TestCase):
     # Rulings of 2026-11-11 (lines until the line gate ships, the Director's;
     # main while main is relaxed, the operator's): verdicts run only on the
     # daily schedule and a manual dispatch.
-    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
     VERDICT_IF = (f"    if: {DRAFT_NEUTRAL}\n"
                   "    name: codeflow gates\n")
     EXACT = "must be exactly the verdict job"
@@ -723,7 +723,7 @@ class HostedEventParityControls(unittest.TestCase):
     # Director and operator rulings, 2026-11-11: no PR or push runs a gate job.
     # Restoring main's checks adds clauses for a pull request into main and
     # a push to main only; no line clause comes back.
-    READY = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    READY = "github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 
     def test_both_verdicts_run_for_every_event_but_a_draft(self):
         # TSK-449 AC-6: a draft's verdicts are skipped (neutral); every
@@ -756,12 +756,35 @@ class HostedEventParityControls(unittest.TestCase):
             self.assertNotIn("    needs:", job, name)
 
     def test_schedule_and_dispatch_select_every_expensive_job(self):
-        for name in ("gates", "gates-coverage", "gates-coverage-report", "windows-build",
-                     "windows-tests", "windows", "windows-release-journey", "windows-journeys"):
+        for name in ("gates-build", "gates", "gates-release", "gates-coverage", "gates-coverage-report",
+                     "windows-build", "windows-tests", "windows", "windows-release-journey", "windows-journeys"):
             job = parity.workflow_jobs(WORKFLOW)[name]
             condition = re.search(r"^ {4}if:\s*(.+?)\s*$", job, re.M).group(1)
-            for event in ("schedule", "workflow_dispatch"):
+            for event in ("push", "schedule", "workflow_dispatch"):
                 self.assertIn(f"github.event_name == '{event}'", condition, name)
+
+    def test_push_to_main_triggers_the_full_gate_and_fails_if_reverted(self):
+        trigger = WORKFLOW.split("permissions:", 1)[0]
+        self.assertIn("  push:\n    branches: [main, master]", trigger)
+        full_gate_jobs = (
+            "gates-build", "gates", "gates-release", "gates-coverage", "gates-coverage-report",
+            "gates-verdict", "windows-build", "windows-tests", "windows",
+            "windows-release-journey", "windows-journeys", "windows-verdict",
+        )
+        jobs = parity.workflow_jobs(WORKFLOW)
+        for name in full_gate_jobs:
+            condition = re.search(r"^ {4}if:\s*(.+?)\s*$", jobs[name], re.M).group(1)
+            self.assertIn("github.event_name == 'push'", condition, name)
+        reverted = WORKFLOW.replace("github.event_name == 'push' || ", "")
+        self.assertNotEqual(reverted, WORKFLOW)
+        self.assertTrue(
+            parity.gate_part_problems(CONFIG, reverted),
+            "reverting push-to-main full-gate selection must fail gate_part_problems",
+        )
+        self.assertTrue(
+            parity.windows_verdict_problems(reverted),
+            "reverting push-to-main full-gate selection must fail windows_verdict_problems",
+        )
 
     def ready_workflow(self):
         return WORKFLOW.replace(gate_event_condition(WORKFLOW), self.READY)

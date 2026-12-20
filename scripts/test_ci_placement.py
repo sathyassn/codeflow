@@ -91,18 +91,18 @@ ubuntu-image              ci        -        -              -        -          
 windows-image             ci        -        -              -        -              -         -          yes        -          -       -
 reuse                     ci        -        -              -        -              -         -          yes        -          -       -
 provenance                ci        -        -              yes      yes            yes       -          -          -          -       -
-gates-build               ci        -        -              -        -              -         -          -          yes        yes     -
-gates                     ci        -        -              -        -              -         -          -          yes        yes     -
-gates-release             ci        -        -              -        -              -         -          -          yes        yes     -
-gates-coverage            ci        -        -              -        -              -         -          -          yes        yes     -
-gates-coverage-report     ci        -        -              -        -              -         -          -          yes        yes     -
-gates-verdict             ci        -        -              -        -              -         -          -          yes        yes     -
-windows-build             ci        -        -              -        -              -         -          -          yes        yes     -
-windows-tests             ci        -        -              -        -              -         -          -          yes        yes     -
-windows                   ci        -        -              -        -              -         -          -          yes        yes     -
-windows-release-journey   ci        -        -              -        -              -         -          -          yes        yes     -
-windows-journeys          ci        -        -              -        -              -         -          -          yes        yes     -
-windows-verdict           ci        -        -              -        -              -         -          -          yes        yes     -
+gates-build               ci        -        -              -        -              -         -          yes        yes        yes     -
+gates                     ci        -        -              -        -              -         -          yes        yes        yes     -
+gates-release             ci        -        -              -        -              -         -          yes        yes        yes     -
+gates-coverage            ci        -        -              -        -              -         -          yes        yes        yes     -
+gates-coverage-report     ci        -        -              -        -              -         -          yes        yes        yes     -
+gates-verdict             ci        -        -              -        -              -         -          yes        yes        yes     -
+windows-build             ci        -        -              -        -              -         -          yes        yes        yes     -
+windows-tests             ci        -        -              -        -              -         -          yes        yes        yes     -
+windows                   ci        -        -              -        -              -         -          yes        yes        yes     -
+windows-release-journey   ci        -        -              -        -              -         -          yes        yes        yes     -
+windows-journeys          ci        -        -              -        -              -         -          yes        yes        yes     -
+windows-verdict           ci        -        -              -        -              -         -          yes        yes        yes     -
 secret-scan               ci        -        -              yes      yes            yes       -          yes        yes        yes     -
 gitleaks-canary           ci        -        -              yes      yes            yes       -          yes        yes        yes     -
 security-review           ci        -        -              yes      yes            yes       -          yes        yes        yes     -
@@ -1243,7 +1243,7 @@ class CancelledRunTests(unittest.TestCase):
     # `always()`. Those runs are never cancelled by a newer one, since only a
     # pull request run cancels in progress, so no new head waits on them. The
     # `!cancelled()` form returns with main's checks.
-    RELAXED = "${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    RELAXED = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
 
     @staticmethod
     def conditions(file: str) -> dict[str, str]:

@@ -317,7 +317,7 @@ The table below is what the workflows run today, while `main` is relaxed.
 | Ready pull request into an integration line | yes | no | no | no |
 | Push to an integration line | no run | no run | no run | no run |
 | Ready pull request into `main`, while `main` is relaxed | yes | no | no | no |
-| Push to `main` | secret scan, security review, image and reuse jobs, and `release state` | no | no | no |
+| Push to `main` | secret scan, security review, image and reuse jobs, and `release state` | reused when the tree matches, else yes | reused when the tree matches, else yes | reused when the tree matches, else yes |
 | Daily run, `main`'s tip | secret scan of the full history and dependency audit | yes | yes | yes |
 | Manual dispatch | as the daily run | yes | yes | yes |
 

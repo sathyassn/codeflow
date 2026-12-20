@@ -450,7 +450,7 @@ REUSE_JOB = """\
 # selection skips the work.
 WINDOWS_VERDICT = "windows"
 WINDOWS_VERDICT_JOB = """\
-    if: ${{{{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
+    if: ${{{{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
     name: windows
     needs: [reuse, windows, windows-build, windows-tests, windows-journeys, windows-release-journey]
     runs-on: ubuntu-24.04
@@ -579,7 +579,7 @@ def reuse_job_problems(jobs: dict[str, str]) -> list[str]:
 # run only on the daily schedule and a manual dispatch, and admission names
 # the security jobs instead (codeflow-policy.yml).
 VERDICT_JOB = """\
-    if: ${{{{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
+    if: ${{{{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
     name: codeflow gates
     needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]
     runs-on: ubuntu-24.04
@@ -655,7 +655,7 @@ RELEASE_TARGETS = ("prose-exhaustive", "read-benchmark", "present-browser", "pre
 # Temporary relaxation (operator decision, 2026-11-11): the release parts,
 # like every gate job, run only on the daily schedule and a manual dispatch.
 RELEASE_IF = ("${{ !cancelled() && needs.reuse.outputs.run == '' && "
-              "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}")
+              "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}")
 
 
 def release_job_problems(release: str, gate: str, workflow: str, released: list[str]) -> list[str]:
