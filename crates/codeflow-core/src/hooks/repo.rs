@@ -223,6 +223,35 @@ fn config_files_readable(git_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Cross-check a linked checkout's discovery against its own registration.
+///
+/// Git discovers the checkout at its .git pointer, not at the location
+/// claimed by the administrative registration. Read that registration with
+/// native semantics only to cross-check discovery (libgit2 can report `./`
+/// for Windows backslashes). The running checkout's own registration must be
+/// live: one whose `gitdir` went away after libgit2 opened it as a linked
+/// worktree refuses here, never passes as withdrawn (TSK-1737).
+fn own_registration_matches(repo: &Repository, discovered: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    interleave("before-own-registration");
+    let registration = super::edit_guard::registration_at(repo.path())
+        .map_err(|error| registration_error(&error))?;
+    if registration.marker.is_none() {
+        return Err(registration_error(
+            "discovered checkout's worktree registration has no gitdir file",
+        ));
+    }
+    let registered = registration.checkout.ok_or_else(|| {
+        registration_error("discovered checkout has an absent registration target")
+    })?;
+    if registered != discovered {
+        return Err(registration_error(
+            "worktree registration disagrees with the discovered checkout",
+        ));
+    }
+    Ok(())
+}
+
 /// Open the repository at or above `start`; only a proven non-repository is absent.
 ///
 /// # Errors
@@ -255,18 +284,7 @@ pub fn open(start: &Path) -> Result<Option<Repository>, String> {
                 return Err(format!("repository at {} reports no work tree; its checkout enforcement cannot be verified", repo.commondir().display()));
             }
             if repo.is_worktree() {
-                // Git discovers the checkout at its .git pointer, not at the
-                // location claimed by the administrative registration. Read
-                // that registration with native semantics only to cross-check
-                // discovery (libgit2 can report `./` for Windows backslashes).
-                let registered = checked_registration(repo.path())?.ok_or_else(|| {
-                    registration_error("discovered checkout has an absent registration target")
-                })?;
-                if registered != discovered {
-                    return Err(registration_error(
-                        "worktree registration disagrees with the discovered checkout",
-                    ));
-                }
+                own_registration_matches(&repo, &discovered)?;
             } else if !repo.is_bare()
                 && discovered != canonical(repo.path(), "git directory")?
                 && claims_work_directory(&repo)?
@@ -1164,14 +1182,38 @@ fn list_registrations(repo: &Repository) -> Result<Vec<PathBuf>, String> {
         .collect()
 }
 
-/// The normalized marker named by a regular registration file.
-pub(super) fn registered_marker(admin: &Path) -> Result<PathBuf, String> {
+/// The normalized marker named by a regular registration file, or `None`
+/// when the registration was withdrawn after it was listed (TSK-1737).
+///
+/// The listing is read once per guard evaluation, and libgit2 lists an
+/// administrative directory only while it holds `commondir`, `gitdir` and
+/// `HEAD`. `git worktree remove` and `git worktree prune` run by another
+/// session can delete the directory, or its `gitdir` file first, after that
+/// listing. Git itself calls a registration without `gitdir` prunable, and a
+/// listing taken now would omit it, so a `gitdir` proven absent beneath a
+/// directory that resolves is not a registration. Every other failure,
+/// including a `gitdir` that is a link, a directory, unreadable or present
+/// again, still refuses. The administrative directory stays protected with
+/// the whole `worktrees` namespace. The running checkout's own registration
+/// never takes this path as a pass: [`open`] refuses a withdrawn one.
+pub(super) fn registered_marker(admin: &Path) -> Result<Option<PathBuf>, String> {
+    let file = admin.join("gitdir");
     // One bounded read: no link followed, no wait on a pipe, the type checked
     // on the opened descriptor (a path inspected and then reopened could be
     // swapped in between).
-    let text = crate::bounded_file::read_bounded_regular(&admin.join("gitdir"), 4096)
-        .map_err(|error| format!("cannot read worktree registration: {error}"))?;
-    registered_marker_from(admin, &text)
+    let text = match crate::bounded_file::read_bounded_regular(&file, 4096) {
+        Ok(text) => text,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && crate::absence::proven_absent(&file).map_err(|failure| {
+                    format!("cannot inspect worktree registration: {failure}")
+                })? =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(format!("cannot read worktree registration: {error}")),
+    };
+    registered_marker_from(admin, &text).map(Some)
 }
 
 /// The normalized marker a registration's text names, relative to `admin`
@@ -1222,19 +1264,27 @@ pub(super) fn checked_registration(admin: &Path) -> Result<Option<PathBuf>, Stri
 
 #[derive(Clone)]
 pub(super) struct CheckedRegistration {
-    pub marker: PathBuf,
+    /// The checkout marker the registration names; `None` when the
+    /// registration was withdrawn after it was listed (see
+    /// [`registered_marker`]).
+    pub marker: Option<PathBuf>,
     pub checkout: Option<PathBuf>,
 }
 
 pub(super) fn read_registration(admin: &Path) -> Result<CheckedRegistration, String> {
     #[cfg(test)]
     VALIDATION_READS.with(|reads| reads.set(reads.get() + 1));
-    let registered = registered_marker(admin)?;
+    let Some(registered) = registered_marker(admin)? else {
+        return Ok(CheckedRegistration {
+            marker: None,
+            checkout: None,
+        });
+    };
     if crate::absence::proven_absent(&registered)
         .map_err(|error| format!("cannot inspect registered target: {error}"))?
     {
         return Ok(CheckedRegistration {
-            marker: registered,
+            marker: Some(registered),
             checkout: None,
         });
     }
@@ -1277,7 +1327,7 @@ pub(super) fn read_registration(admin: &Path) -> Result<CheckedRegistration, Str
                     interleave("after-sibling-skipped");
                 }
                 return Ok(CheckedRegistration {
-                    marker: registered,
+                    marker: Some(registered),
                     checkout: Some(root),
                 });
             }
@@ -1302,7 +1352,7 @@ pub(super) fn read_registration(admin: &Path) -> Result<CheckedRegistration, Str
         judge_shared_files(admin, common, before);
     }
     Ok(CheckedRegistration {
-        marker: registered,
+        marker: Some(registered),
         checkout: Some(root),
     })
 }
@@ -1870,7 +1920,10 @@ pub(super) fn absent_registered_checkout(repo: &Repository, target: &Path) -> Re
         return Ok(false);
     }
     for admin in registrations(repo)? {
-        let marker = registered_marker(&admin)?;
+        // A registration withdrawn after the listing records no path.
+        let Some(marker) = registered_marker(&admin)? else {
+            continue;
+        };
         let root = marker
             .parent()
             .ok_or("registration has no checkout parent")?;
@@ -2629,6 +2682,155 @@ mod tests {
         drop(scope);
         let _next = crate::hooks::edit_guard::RepoFactsScope::enter();
         assert_eq!(super::registrations(&repo).unwrap().len(), 2);
+    }
+
+    /// Two linked checkouts, `one` and `two`, with the registration listing
+    /// read from `one` inside the returned scope, as a guard evaluation reads
+    /// it before it validates each registration.
+    fn listed_siblings(
+        dir: &Path,
+    ) -> (
+        crate::hooks::edit_guard::RepoFactsScope,
+        PathBuf,
+        PathBuf,
+        PathBuf,
+    ) {
+        init_repo(dir);
+        git(dir, &["worktree", "add", "-b", "task/one", "one"]);
+        git(dir, &["worktree", "add", "-b", "task/two", "two"]);
+        let one = dir.join("one");
+        let admin = dir
+            .canonicalize()
+            .unwrap()
+            .join(".git")
+            .join("worktrees")
+            .join("two");
+        let scope = crate::hooks::edit_guard::RepoFactsScope::enter();
+        let repo = super::open(&one).unwrap().unwrap();
+        assert_eq!(super::registrations(&repo).unwrap().len(), 2);
+        (scope, one, dir.join("two"), admin)
+    }
+
+    /// TSK-1737 AC-1: a sibling removed by `git worktree remove` after the
+    /// listing was read, as another session's cleanup does, leaves the next
+    /// discovery working instead of failing on its vanished `gitdir`.
+    #[test]
+    fn a_sibling_removed_after_the_listing_does_not_fail_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_scope, one, _two, admin) = listed_siblings(dir.path());
+        git(dir.path(), &["worktree", "remove", "two"]);
+        assert!(!admin.exists(), "git removed the registration");
+        let info = super::RepoInfo::discover(&one)
+            .expect("a vanished sibling registration does not fail discovery")
+            .unwrap();
+        assert!(info.is_worktree);
+        let repo = super::open(&one).unwrap().unwrap();
+        let roots = crate::hooks::edit_guard::checkout_roots(&repo).unwrap();
+        assert!(roots.iter().all(|root| !root.ends_with("two")));
+    }
+
+    /// TSK-1737 AC-1: the removal's partial state, an administrative
+    /// directory whose `gitdir` was deleted first while `HEAD` and
+    /// `commondir` remain, reads as the prunable state Git gives it.
+    #[test]
+    fn a_sibling_whose_gitdir_vanished_after_the_listing_is_not_a_registration() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_scope, one, _two, admin) = listed_siblings(dir.path());
+        std::fs::remove_file(admin.join("gitdir")).unwrap();
+        assert!(admin.join("HEAD").is_file() && admin.join("commondir").is_file());
+        let registration = super::read_registration(&admin).unwrap();
+        assert!(registration.marker.is_none() && registration.checkout.is_none());
+        assert_eq!(super::checked_registration(&admin).unwrap(), None);
+        super::RepoInfo::discover(&one).expect("discovery from the sibling still works");
+        let repo = super::open(&one).unwrap().unwrap();
+        assert!(!super::absent_registered_checkout(&repo, &dir.path().join("gone")).unwrap());
+    }
+
+    /// TSK-1737 AC-2: the running checkout's own registration never passes
+    /// as withdrawn. A `gitdir` that goes away after libgit2 opened the
+    /// checkout as a linked worktree refuses, naming the missing file.
+    #[cfg(unix)]
+    #[test]
+    fn a_checkout_whose_own_gitdir_vanishes_while_it_opens_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_scope, _one, two, admin) = listed_siblings(dir.path());
+        let gitdir = admin.join("gitdir");
+        let fired = interleave_once("before-own-registration", move || {
+            std::fs::remove_file(&gitdir).unwrap();
+        });
+        let opened = super::open(&two);
+        super::INTERLEAVE.with(|slot| *slot.borrow_mut() = None);
+        assert!(fired.get(), "the own registration was read after the open");
+        let Err(refused) = opened else {
+            panic!("a checkout whose registration lost its gitdir must refuse");
+        };
+        assert!(
+            refused.contains("no gitdir file") && refused.contains("git worktree repair"),
+            "unexpected refusal: {refused}"
+        );
+    }
+
+    /// TSK-1737 AC-2: a withdrawn registration's administrative directory
+    /// stays protected with the whole `worktrees` namespace, so a session
+    /// can neither remove a sibling's `gitdir` nor write one back.
+    #[test]
+    fn a_withdrawn_registration_keeps_its_directory_protected() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_scope, one, _two, admin) = listed_siblings(dir.path());
+        let gitdir = admin.join("gitdir");
+        let judge = |target: &Path| {
+            crate::hooks::edit_guard::repository_enforcement_target(target, &one, false)
+        };
+        // Removed after the listing and before the protection set is built,
+        // so the set is built from the withdrawn registration.
+        std::fs::remove_file(&gitdir).unwrap();
+        assert_eq!(super::checked_registration(&admin).unwrap(), None);
+        assert_eq!(judge(&gitdir), Ok(true), "a withdrawn sibling's gitdir");
+        assert_eq!(judge(&admin), Ok(true), "a withdrawn sibling's directory");
+        assert_eq!(judge(&admin.join("HEAD")), Ok(true));
+    }
+
+    /// TSK-1737 AC-2: a `gitdir` replaced after the listing by anything but
+    /// a missing file still refuses: a link, a directory, an empty file and
+    /// one naming another checkout.
+    #[cfg(unix)]
+    #[test]
+    fn a_sibling_gitdir_replaced_after_the_listing_still_refuses() {
+        type Replace = fn(&Path, &Path);
+        let cases: [(&str, Replace); 4] = [
+            ("link", |admin, root| {
+                std::fs::remove_file(admin.join("gitdir")).unwrap();
+                std::os::unix::fs::symlink(root.join("two").join(".git"), admin.join("gitdir"))
+                    .unwrap();
+            }),
+            ("directory", |admin, _| {
+                std::fs::remove_file(admin.join("gitdir")).unwrap();
+                std::fs::create_dir(admin.join("gitdir")).unwrap();
+            }),
+            ("empty", |admin, _| {
+                std::fs::write(admin.join("gitdir"), "").unwrap();
+            }),
+            ("other checkout", |admin, root| {
+                std::fs::write(
+                    admin.join("gitdir"),
+                    format!("{}\n", root.join("one").join(".git").display()),
+                )
+                .unwrap();
+            }),
+        ];
+        for (name, replace) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let (_scope, one, _two, admin) = listed_siblings(dir.path());
+            replace(&admin, &dir.path().canonicalize().unwrap());
+            assert!(
+                super::read_registration(&admin).is_err(),
+                "{name}: a replaced gitdir must refuse"
+            );
+            assert!(
+                super::RepoInfo::discover(&one).is_err(),
+                "{name}: discovery must refuse"
+            );
+        }
     }
 
     /// Runs `action` once, the first time the sibling gate reaches `stage`
