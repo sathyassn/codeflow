@@ -1,0 +1,11 @@
+id = "TSK-1741"
+uid = "5f03a871-e3a8-4453-a587-aaeef8d45700"
+kind = "TSK"
+title = "Work boards: codeflow board export and board check (store/readiness reuse, per-target stamp, PR linkage, --offline, canonical SHA-256 digest, golden tests)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T12:08:49Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
