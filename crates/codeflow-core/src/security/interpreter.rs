@@ -2135,6 +2135,13 @@ fn conservative_read_roots(
         return None;
     }
     let rest = args.get(1..).unwrap_or_default();
+    if name == "go"
+        && rest
+            .first()
+            .is_some_and(|sub| matches!(sub.as_str(), "list" | "test" | "vet" | "env" | "version"))
+    {
+        return None;
+    }
     let program_args = outward::recursive_arguments(name, rest);
     let effects = super::unresolved::writer_effects(name, rest, &[]);
     let flags = program_args.as_deref().unwrap_or_else(|| {
@@ -7611,5 +7618,71 @@ mod tests {
                 "{level:?}: {strict:?}"
             );
         }
+    }
+
+    #[test]
+    fn readonly_go_subcommands_skip_conservative_archive_and_glob_probes() {
+        let repo = repo();
+        std::fs::write(repo.root.join(".env"), "API_KEY=secret\n").unwrap();
+
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "go list -json ./...; echo exit=$?",
+                &["go", "list", "-json", "./..."],
+            ),
+            ("go list -json .", &["go", "list", "-json", "."]),
+            ("go list -json '.\\...'", &["go", "list", "-json", r".\..."]),
+            (
+                "go test -v -count=1 -mod=readonly ./...; echo exit=$?",
+                &["go", "test", "-v", "-count=1", "-mod=readonly", "./..."],
+            ),
+            ("go vet -json ./...", &["go", "vet", "-json", "./..."]),
+            ("go env -json", &["go", "env", "-json"]),
+            ("go version", &["go", "version"]),
+        ];
+
+        for (command, argv) in cases {
+            let owned: Vec<String> = argv.iter().map(|s| (*s).to_string()).collect();
+            let line = CommandLine::new(command);
+            let roots = conservative_read_roots(
+                "go",
+                &owned,
+                None,
+                &repo.root,
+                Some(&repo.home),
+                &line,
+                &[],
+            );
+            assert!(
+                roots.is_none(),
+                "read-only go subcommand `{command}` should not trigger conservative_read_roots: {roots:?}"
+            );
+            let findings = judge_in(&repo, &repo.root, &repo.root, command, PolicyLevel::Block);
+            assert!(
+                findings.is_empty(),
+                "read-only go subcommand `{command}` should stay allowed: {findings:?}"
+            );
+        }
+
+        // Non-read-only Go subcommands remain conservatively checked when
+        // archive-like flags and directory operands appear.
+        let build_args: Vec<String> = ["go", "build", "-o", "out.bin", "."]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let build_line = CommandLine::new("go build -o out.bin .");
+        assert!(
+            conservative_read_roots(
+                "go",
+                &build_args,
+                None,
+                &repo.root,
+                Some(&repo.home),
+                &build_line,
+                &[],
+            )
+            .is_some(),
+            "non-read-only `go build -o out.bin .` should still be conservatively inspected"
+        );
     }
 }
