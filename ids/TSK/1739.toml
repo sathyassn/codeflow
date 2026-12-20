@@ -1,0 +1,11 @@
+id = "TSK-1739"
+uid = "e3a0fa0c-7b94-4ea0-9746-edb167f629cc"
+kind = "TSK"
+title = "Clarify cf-design boundary and design system v7.2 rollout"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T10:31:19Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
