@@ -124,21 +124,30 @@ naming both valid values.
   commands, and its session/turn-end surfaces work as before with the
   aligned role names (`lead`, `developer`, `reviewer`, `operator`).
   Projects can use CodeFlow standalone with no Agent Fleet dependency.
-- **`external` (with Agent Fleet):** **Every local `FU` ledger write is
-  OFF.** CodeFlow appends no `item_*` follow-up events, maintains **no**
+- **`external` (with Agent Fleet):** **Every local `FU` ledger write and
+  mutation is OFF.** CodeFlow appends no `item_*` follow-up events,
+  refuses non-item commands or events that mutate local `FU` state
+  (specifically `codeflow lane hand-over` / `lane_handed_over`, which
+  reassigns open follow-ups held by a lane across streams in
+  `crates/codeflow-core/src/coord/transition.rs:844-869`), maintains **no**
   read-only duplicate copy or mirror of Agent Fleet items in
   `.git/codeflow/coord/`, and writes no local follow-up heartbeat or
   tracking state. Mutating `codeflow follow` write commands (`add`,
-  `update`, `check`, `hand-over`, `close`, `drop`, `reopen`, `purge`)
-  refuse (exit 1) with an explicit diagnostic stating that
-  `[coord].mode = "external"` delegates coordination tracking to the
-  external system (Agent Fleet) and writes no local follow-up ledger.
+  `update`, `check`, `hand-over`, `close`, `drop`, `reopen`, `purge`) and
+  `codeflow lane hand-over` (`lane_handed_over`) fail closed (exit 1) with
+  an explicit diagnostic stating that `[coord].mode = "external"` delegates
+  coordination tracking to the external system (Agent Fleet) and disables
+  all local `FU` ledger writes and mutations. When a clone switches from
+  `standalone` to `external` with an already-populated
+  `.git/codeflow/coord/` ledger, every disabled command refuses without
+  modifying `events.jsonl`, `counters.json`, or existing folded `FU` state.
   Read-only surfaces (`codeflow hook session-orient`,
   `codeflow coord status`, and the turn-end check) report external mode
   cleanly without creating or modifying `.git/codeflow/coord/` and without
-  emitting overdue or unlogged-follow-up warnings. Only one authoritative
-  coordination record exists (in Agent Fleet), while CodeFlow continues to
-  own repository-local work records (`EPC-NNN`, `TSK-NNN`, `ADR-NNN`,
+  emitting overdue or unlogged-follow-up warnings (including for any
+  pre-existing standalone `FU` items). Only one authoritative coordination
+  record exists (in Agent Fleet), while CodeFlow continues to own
+  repository-local work records (`EPC-NNN`, `TSK-NNN`, `ADR-NNN`,
   `SPC-NNN`), PR contracts, git guards, policy, and test/CI gates.
 
 This amends ADR-0086 and ADR-0094 on role names, schema version 2 event
@@ -168,9 +177,11 @@ Harder:
 - Schema version 2 validation and replay must enforce per-field rules
   rather than one shared enum and must fold legacy v1 values
   (`coordinator`, `lane`, `review`, `coordinator_*`) deterministically.
-- Every follow-up write command, status view, and hook surface must check
-  effective `[coord].mode` (`.codeflow/project.toml` plus
-  `CODEFLOW_COORD_MODE`) before writing or warning.
+- Every follow-up write command, non-item `FU`-mutating command
+  (`codeflow lane hand-over` / `lane_handed_over`), status view, and hook
+  surface must check effective `[coord].mode` (`.codeflow/project.toml`
+  plus `CODEFLOW_COORD_MODE`) before writing or warning, and must be tested
+  on both a fresh repository and an already-populated standalone ledger.
 
 Ruled out:
 
