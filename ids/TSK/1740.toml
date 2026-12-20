@@ -1,0 +1,11 @@
+id = "TSK-1740"
+uid = "6cd4c286-d5d6-4c16-a7b6-c3873199b3d9"
+kind = "TSK"
+title = "Work boards: ADR, board/v1 and board-change-set/v1 schemas embedded in binary, ontology mapping table, and capability registry entry"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T12:07:58Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
