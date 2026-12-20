@@ -1,0 +1,11 @@
+id = "TSK-1752"
+uid = "870a5fb3-6328-429f-bfd2-9a16b9380812"
+kind = "TSK"
+title = "Add Grep-tool remedy on exec-guard grep refusals and allow read-only flock --version/--help"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T20:00:09Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
