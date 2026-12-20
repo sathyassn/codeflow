@@ -27264,11 +27264,12 @@ mod sed_grammar_tests {
         assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
     }
 
+    fn portable_slashed(path: &Path) -> String {
+        crate::portable_path::slashed(&crate::portable_path::without_verbatim(path.to_path_buf()))
+    }
+
     fn shell_quote_path(path: &Path) -> String {
-        let slashed = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
-            path.to_path_buf(),
-        ));
-        format!("'{}'", slashed.replace('\'', "'\\''"))
+        format!("'{}'", portable_slashed(path).replace('\'', "'\\''"))
     }
 
     fn assert_refused(commands: &[&str], root: &Path) {
@@ -27765,10 +27766,10 @@ mod sed_grammar_tests {
         let scratch_dir = tempfile::tempdir().unwrap();
         let scratch = scratch_dir.path().join("playwright-scratch.js");
         std::fs::write(&scratch, "page.goto(url);\n").unwrap();
-        let scratch_s = scratch.display();
+        let scratch_s = shell_quote_path(&scratch);
         let brace_scratch = scratch_dir.path().join("file{a,b}.js");
         std::fs::write(&brace_scratch, "page.goto(url);\n").unwrap();
-        let brace_s = brace_scratch.display();
+        let brace_s = portable_slashed(&brace_scratch);
         std::fs::write(root.join("good.sed"), "s/page.goto(url)/page.goto(x)/\n").unwrap();
         let cases: Vec<(&str, String)> = vec![
             (
@@ -27831,7 +27832,7 @@ mod sed_grammar_tests {
             ),
             (
                 "single-quoted scratch path containing literal {braces}",
-                format!("sed -i '' 's/a/b/' '{brace_s}'"),
+                format!("sed -i '' 's/a/b/' {}", shell_quote_path(&brace_scratch)),
             ),
             (
                 "double-quoted scratch path containing literal {braces}",
@@ -27869,10 +27870,10 @@ mod sed_grammar_tests {
         let scratch_dir = tempfile::tempdir().unwrap();
         let scratch = scratch_dir.path().join("playwright-scratch.js");
         std::fs::write(&scratch, "page.goto(url);\n").unwrap();
-        let scratch_s = scratch.display();
+        let scratch_s = shell_quote_path(&scratch);
         let policy_scratch = scratch_dir.path().join("policy.json");
         std::fs::write(&policy_scratch, "{}\n").unwrap();
-        let policy_scratch_s = policy_scratch.display();
+        let policy_scratch_s = shell_quote_path(&policy_scratch);
         std::fs::write(root.join("good.sed"), "s/a/b/\n").unwrap();
         std::fs::write(root.join("bad.sed"), "w .codeflow/policy.json\n").unwrap();
         assert_refused(
