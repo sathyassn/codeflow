@@ -1,0 +1,11 @@
+id = "TSK-1746"
+uid = "45322115-5b4c-4369-80a6-e60297bc474c"
+kind = "TSK"
+title = "Fix Claude Linux bwrap sandbox .git/config.lock race in multi-worktree repos"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T14:01:55Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
