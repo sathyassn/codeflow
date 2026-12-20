@@ -561,21 +561,14 @@ remote-perimeter` reads the default branch's live rules back.
 
 ### Verify notes
 
-Run `codeflow pr preflight --spec path/to/task.md` before opening a pull
-request. It reads local Git state and reports findings as `SHADOW` warnings
-with exit status 0. Use `--strict` for exit status 1 when a check reports a
-finding. For a pull request into an integration branch, use `--base <REF>`
-to select its local ref.
+`codeflow pr preflight --spec path/to/task.md` reports local pull request
+readiness from Git state.
 
-The report checks for a clean worktree, branch and commit message hygiene,
-and a `.codeflow/review-notes.md` file of at most 50 lines. The Markdown
-check looks for content under `Outcome`, `Outcomes` or `Behavior` and
-under `Failure boundaries` or `Edge cases`. Review the content to verify
-that it states observable results and what happens on failure.
-
-Diff size counts the files and added plus removed lines in committed
-changes since the merge base. More than 15 files or 1,500 lines calls
-for two-pass review.
+| Preflight check | Behavior |
+|---|---|
+| Mode and base | Reports `SHADOW` warnings with exit status 0 by default; `--strict` exits 1 on findings; `--base <REF>` selects an integration branch ref |
+| Hygiene and notes | Checks a clean worktree, branch and commit hygiene, and `.codeflow/review-notes.md` (at most 50 lines) |
+| Spec and diff size | Checks content under `Outcome`/`Outcomes`/`Behavior` and `Failure boundaries`/`Edge cases` for observable results and failure handling; committed diffs over 15 files or 1,500 added/removed lines call for two-pass review |
 
 `codeflow test` runs the configured targets, or the tests of a detected stack,
 and CI runs it again.

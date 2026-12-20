@@ -29,6 +29,7 @@ fn hook(root: &Path, name: &str, command: &str) -> Output {
     run_with_stdin(&mut cmd, &guard_payload(command, root))
 }
 
+#[cfg(unix)]
 fn hook_with_path(root: &Path, name: &str, command: &str, extra_bin: &Path) -> Output {
     let mut cmd = codeflow();
     let existing = std::env::var_os("PATH").unwrap_or_default();
