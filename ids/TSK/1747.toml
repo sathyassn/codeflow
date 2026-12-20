@@ -1,0 +1,11 @@
+id = "TSK-1747"
+uid = "a4f6134e-78d4-4fec-8d60-901300e079b3"
+kind = "TSK"
+title = "Work boards: extend board/v1 and board-diff/v1 for status review views (state_since_utc, repo-local waiting_on, diff --since 7d)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T16:02:03Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
