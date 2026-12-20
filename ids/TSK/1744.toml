@@ -1,0 +1,11 @@
+id = "TSK-1744"
+uid = "2370b3e0-5ae6-4d2d-9f20-fa8b9ff0aa2f"
+kind = "TSK"
+title = "Work boards: codeflow board apply (check/write modes, stale-base refusal, status-verb reuse, one branch/commit, PR body; gated on owner decision 3)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T12:09:26Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
