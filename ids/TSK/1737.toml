@@ -1,0 +1,11 @@
+id = "TSK-1737"
+uid = "80040da3-058c-4ec2-b02e-c00c1d283c44"
+kind = "TSK"
+title = "Handle bwrap file-level bind-mount ENOENT on worktree HEAD after branch switch in hooks/repo.rs"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T01:50:23Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
