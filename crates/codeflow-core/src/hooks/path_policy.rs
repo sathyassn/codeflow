@@ -1,5 +1,8 @@
 //! Object-only path checks shared by staged changes and commit ranges.
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use git2::{Delta, Repository};
 use serde::{Deserialize, Serialize};
@@ -201,6 +204,7 @@ impl PathPolicy {
         })
     }
 
+    #[cfg(test)]
     fn name_hit(&self, path: &str) -> bool {
         let folded = fold(path);
         self.names.iter().any(|rule| {
@@ -209,6 +213,7 @@ impl PathPolicy {
         })
     }
 
+    #[cfg(test)]
     fn protected_hit(&self, path: &str) -> bool {
         let folded = fold(path);
         self.protected.iter().any(|rule| {
@@ -233,6 +238,7 @@ impl PathPolicy {
     }
 }
 
+#[cfg(test)]
 fn pattern_matches(pattern: &str, path: &str) -> bool {
     let components: Vec<_> = path.split('/').collect();
     let pattern: Vec<_> = pattern.split('/').collect();
@@ -246,6 +252,60 @@ fn pattern_matches(pattern: &str, path: &str) -> bool {
         matches(&components[components.len() - 1..])
     } else {
         components.windows(pattern.len()).any(matches)
+    }
+}
+
+/// Pre-compiled name rule for repeated path matching without recompiling globs.
+struct CompiledNameRule<'a> {
+    components: Vec<glob::Pattern>,
+    except_under: &'a [String],
+}
+
+/// Pre-compiled view of a [`PathPolicy`] shared across commits and worker threads.
+struct CompiledPathPolicy<'a> {
+    policy: &'a PathPolicy,
+    names: Vec<CompiledNameRule<'a>>,
+}
+
+impl<'a> CompiledPathPolicy<'a> {
+    fn new(policy: &'a PathPolicy) -> Result<Self, String> {
+        let mut names = Vec::with_capacity(policy.names.len());
+        for rule in &policy.names {
+            let mut components = Vec::new();
+            for component in rule.pattern.split('/') {
+                components.push(glob::Pattern::new(component).map_err(|e| e.to_string())?);
+            }
+            names.push(CompiledNameRule {
+                components,
+                except_under: &rule.except_under,
+            });
+        }
+        Ok(Self { policy, names })
+    }
+
+    fn name_hit(&self, path: &str, folded: &str) -> bool {
+        let path_components: Vec<&str> = folded.split('/').collect();
+        self.names.iter().any(|rule| {
+            let matched = if rule.components.len() == 1 {
+                path_components
+                    .last()
+                    .is_some_and(|last| rule.components[0].matches(last))
+            } else {
+                path_components.windows(rule.components.len()).any(|parts| {
+                    rule.components
+                        .iter()
+                        .zip(parts)
+                        .all(|(pattern, component)| pattern.matches(component))
+                })
+            };
+            matched && !rule.except_under.iter().any(|p| under(path, p))
+        })
+    }
+
+    fn protected_hit(&self, path: &str, folded: &str) -> bool {
+        self.policy.protected.iter().any(|rule| {
+            under(folded, &rule.prefix) && !rule.allow.iter().any(|a| under(path, &a.path))
+        })
     }
 }
 
@@ -288,6 +348,14 @@ impl Report {
 const LINK: u32 = 0o120_000;
 const GITLINK: u32 = 0o160_000;
 
+/// Cached SHA-1 OID of an empty Git blob (`e69de29...`).
+fn empty_blob_oid() -> git2::Oid {
+    static EMPTY_BLOB: OnceLock<git2::Oid> = OnceLock::new();
+    *EMPTY_BLOB.get_or_init(|| {
+        git2::Oid::hash_object(git2::ObjectType::Blob, b"").expect("empty blob oid")
+    })
+}
+
 /// One entry a change introduces, as the index or a commit tree records it.
 struct Entry<'a> {
     raw: &'a [u8],
@@ -298,7 +366,8 @@ struct Entry<'a> {
 
 fn check_entry(
     repo: &Repository,
-    policy: &PathPolicy,
+    odb: &git2::Odb<'_>,
+    compiled: &CompiledPathPolicy<'_>,
     content: Option<&ContentRules>,
     report: &mut Report,
     entry: &Entry<'_>,
@@ -307,17 +376,17 @@ fn check_entry(
         .display()
         .to_string();
     let exact_path = exact(entry.raw);
-    if policy.level.is_active() {
-        check_path(repo, policy, report, &shown, exact_path.as_deref(), entry)?;
+    if compiled.policy.level.is_active() {
+        check_path(repo, compiled, report, &shown, exact_path.as_deref(), entry)?;
     }
     if let Some(content) = content {
-        content.check(repo, report, &shown, exact_path.as_deref(), entry)?;
+        content.check(odb, report, &shown, exact_path.as_deref(), entry)?;
     }
     Ok(())
 }
 
 fn check_content(
-    repo: &Repository,
+    odb: &git2::Odb<'_>,
     content: &ContentRules,
     report: &mut Report,
     entry: &Entry<'_>,
@@ -325,7 +394,7 @@ fn check_content(
     let shown = crate::git::GitName::from_bytes(entry.raw)
         .display()
         .to_string();
-    content.check(repo, report, &shown, exact(entry.raw).as_deref(), entry)
+    content.check(odb, report, &shown, exact(entry.raw).as_deref(), entry)
 }
 
 /// The files a merge commit records that no parent holds at that path with
@@ -342,8 +411,15 @@ fn merge_introduced(
             .find_commit(*parent)
             .and_then(|c| c.tree())
             .map_err(|e| e.to_string())?;
+        // A merge tree identical to any parent introduces no blob of its own.
+        if parent.id() == tree.id() {
+            return Ok(std::collections::BTreeMap::new());
+        }
         let mut options = git2::DiffOptions::new();
-        options.include_typechange(true);
+        options
+            .include_typechange(true)
+            .skip_binary_check(true)
+            .disable_pathspec_match(true);
         let diff = repo
             .diff_tree_to_tree(Some(&parent), Some(tree), Some(&mut options))
             .map_err(|e| e.to_string())?;
@@ -360,18 +436,62 @@ fn merge_introduced(
                 kept
             }
         });
+        if introduced
+            .as_ref()
+            .is_some_and(std::collections::BTreeMap::is_empty)
+        {
+            return Ok(std::collections::BTreeMap::new());
+        }
     }
     Ok(introduced.unwrap_or_default())
 }
 
+/// Look up one raw path in `tree` by exact byte components, matching
+/// `git2::Index::read_tree` (which stores only non-tree leaf entries).
+fn lookup_tree_entry(
+    repo: &Repository,
+    tree: &git2::Tree<'_>,
+    raw_path: &[u8],
+) -> Result<Option<(u32, git2::Oid)>, String> {
+    let mut parts = raw_path.split(|b| *b == b'/').peekable();
+    let mut current_owned: Option<git2::Tree<'_>> = None;
+    while let Some(part) = parts.next() {
+        if part.is_empty() {
+            return Ok(None);
+        }
+        let found = {
+            let current = current_owned.as_ref().unwrap_or(tree);
+            current
+                .get_name_bytes(part)
+                .map(|entry| (entry.kind(), entry.id(), entry.filemode()))
+        };
+        let Some((kind, id, filemode)) = found else {
+            return Ok(None);
+        };
+        if parts.peek().is_some() {
+            if kind != Some(git2::ObjectType::Tree) {
+                return Ok(None);
+            }
+            current_owned = Some(repo.find_tree(id).map_err(|e| e.to_string())?);
+        } else {
+            if kind == Some(git2::ObjectType::Tree) {
+                return Ok(None);
+            }
+            return Ok(Some((u32::try_from(filemode).unwrap_or(0), id)));
+        }
+    }
+    Ok(None)
+}
+
 fn check_path(
     repo: &Repository,
-    policy: &PathPolicy,
+    compiled: &CompiledPathPolicy<'_>,
     report: &mut Report,
     shown: &str,
     path: Result<&str, &String>,
     entry: &Entry<'_>,
 ) -> Result<(), String> {
+    let policy = compiled.policy;
     let Entry {
         deleted, mode, id, ..
     } = *entry;
@@ -398,16 +518,19 @@ fn check_path(
         );
         return Ok(());
     }
-    if !input && policy.protected_hit(&path) {
-        report.refuse(policy, format!("protected path changed: {shown}"));
-    }
-    if !input && policy.name_hit(&path) {
-        if deleted {
-            report.notes.push(format!(
-                "deleted blocked name {shown}; its earlier content remains in history"
-            ));
-        } else {
-            report.refuse(policy, format!("blocked name changed: {shown}"));
+    if !input {
+        let folded = fold(&path);
+        if compiled.protected_hit(&path, &folded) {
+            report.refuse(policy, format!("protected path changed: {shown}"));
+        }
+        if compiled.name_hit(&path, &folded) {
+            if deleted {
+                report.notes.push(format!(
+                    "deleted blocked name {shown}; its earlier content remains in history"
+                ));
+            } else {
+                report.refuse(policy, format!("blocked name changed: {shown}"));
+            }
         }
     }
     if !deleted && mode == LINK {
@@ -428,13 +551,16 @@ fn check_path(
                     || target.clone(),
                     |(parent, _)| format!("{parent}/{target}"),
                 );
-                if !exempt(&resolved)
-                    && (policy.name_hit(&resolved) || policy.protected_hit(&resolved))
-                {
-                    report.refuse(
-                        policy,
-                        format!("symlink {shown} targets blocked path {resolved}"),
-                    );
+                if !exempt(&resolved) {
+                    let resolved_folded = fold(&resolved);
+                    if compiled.name_hit(&resolved, &resolved_folded)
+                        || compiled.protected_hit(&resolved, &resolved_folded)
+                    {
+                        report.refuse(
+                            policy,
+                            format!("symlink {shown} targets blocked path {resolved}"),
+                        );
+                    }
                 }
             }
             _ => report.refuse(
@@ -448,7 +574,8 @@ fn check_path(
 
 fn check_diff(
     repo: &Repository,
-    policy: &PathPolicy,
+    odb: &git2::Odb<'_>,
+    compiled: &CompiledPathPolicy<'_>,
     content: Option<&ContentRules>,
     report: &mut Report,
     diff: &git2::Diff<'_>,
@@ -466,7 +593,7 @@ fn check_diff(
             mode: file.mode().into(),
             id: file.id(),
         };
-        check_entry(repo, policy, content, report, &entry)?;
+        check_entry(repo, odb, compiled, content, report, &entry)?;
     }
     Ok(())
 }
@@ -492,6 +619,7 @@ pub fn staged_with(
     if !policy.level.is_active() && content.is_none() {
         return Ok(report);
     }
+    let compiled = CompiledPathPolicy::new(policy)?;
     if let Some(content) = content {
         content.preamble(&mut report);
     }
@@ -503,11 +631,230 @@ pub fn staged_with(
         Err(e) => return Err(e.to_string()),
     };
     let mut options = git2::DiffOptions::new();
-    options.include_typechange(true);
+    options
+        .include_typechange(true)
+        .skip_binary_check(true)
+        .disable_pathspec_match(true);
     let diff = repo
         .diff_tree_to_index(tree.as_ref(), Some(&index), Some(&mut options))
         .map_err(|e| e.to_string())?;
-    check_diff(repo, policy, content, &mut report, &diff)?;
+    let odb = repo.odb().map_err(|e| e.to_string())?;
+    check_diff(repo, &odb, &compiled, content, &mut report, &diff)?;
+    Ok(report)
+}
+
+/// Default commit cadence for periodic progress reporting during [`range_with_options`].
+pub const DEFAULT_PROGRESS_EVERY_COMMITS: usize = 50;
+
+/// Default time cadence for periodic progress reporting during [`range_with_options`].
+pub const DEFAULT_PROGRESS_EVERY_DURATION: Duration = Duration::from_secs(5);
+
+/// Minimum commit count before [`range_with_options`] fans out across worker threads.
+const PARALLEL_THRESHOLD: usize = 8;
+
+/// Maximum worker threads used by [`range_with_options`].
+const MAX_WORKERS: usize = 8;
+
+/// Progress snapshot emitted periodically during [`range_with_options`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RangeProgress {
+    pub processed: usize,
+    pub total: usize,
+    pub elapsed: Duration,
+}
+
+/// Detail of a fail-closed deadline timeout during [`range_with_options`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RangeTimeout {
+    pub step: &'static str,
+    pub processed: usize,
+    pub total: usize,
+    pub elapsed: Duration,
+    pub limit: Duration,
+}
+
+impl std::fmt::Display for RangeTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "step {} timed out after {:.2}s (limit {:.2}s; {}/{} commits processed); \
+             re-run with a higher --step-timeout-seconds or CODEFLOW_CI_STEP_TIMEOUT_SECONDS, \
+             narrow the judged range with --base, or inspect large merges in the range",
+            self.step,
+            self.elapsed.as_secs_f64(),
+            self.limit.as_secs_f64(),
+            self.processed,
+            self.total
+        )
+    }
+}
+
+/// Failure from [`range_with_options`]: an unreadable policy/object/merge or a
+/// fail-closed deadline timeout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RangeError {
+    Failed(String),
+    TimedOut(RangeTimeout),
+}
+
+impl std::fmt::Display for RangeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Failed(message) => f.write_str(message),
+            Self::TimedOut(timeout) => write!(f, "{timeout}"),
+        }
+    }
+}
+
+/// Options controlling progress reporting and fail-closed timeout for [`range_with_options`].
+pub struct RangeOptions<'a> {
+    /// Fail-closed wall-clock limit for the range scan; `None` runs unbounded.
+    pub timeout: Option<Duration>,
+    /// Minimum commits processed between periodic progress callbacks (0 disables commit cadence).
+    pub progress_every_commits: usize,
+    /// Minimum elapsed time between periodic progress callbacks.
+    pub progress_every_duration: Duration,
+    /// Optional progress callback invoked periodically while scanning commits.
+    pub on_progress: Option<&'a (dyn Fn(RangeProgress) + Sync)>,
+}
+
+impl Default for RangeOptions<'_> {
+    fn default() -> Self {
+        Self {
+            timeout: None,
+            progress_every_commits: DEFAULT_PROGRESS_EVERY_COMMITS,
+            progress_every_duration: DEFAULT_PROGRESS_EVERY_DURATION,
+            on_progress: None,
+        }
+    }
+}
+
+struct ProgressTracker<'a> {
+    total: usize,
+    started: Instant,
+    every_commits: usize,
+    every_duration: Duration,
+    on_progress: Option<&'a (dyn Fn(RangeProgress) + Sync)>,
+    state: Mutex<(usize, Instant)>,
+}
+
+impl<'a> ProgressTracker<'a> {
+    fn new(total: usize, started: Instant, options: &RangeOptions<'a>) -> Self {
+        Self {
+            total,
+            started,
+            every_commits: options.progress_every_commits,
+            every_duration: options.progress_every_duration,
+            on_progress: options.on_progress,
+            state: Mutex::new((0, started)),
+        }
+    }
+
+    fn record(&self, processed: usize) {
+        let Some(callback) = self.on_progress else {
+            return;
+        };
+        if processed == 0 || processed >= self.total {
+            return;
+        }
+        let now = Instant::now();
+        let should_emit = {
+            let mut guard = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (last_count, last_time) = *guard;
+            let hit_commits = self.every_commits > 0
+                && processed.saturating_sub(last_count) >= self.every_commits;
+            let hit_duration = !self.every_duration.is_zero()
+                && now.duration_since(last_time) >= self.every_duration;
+            if hit_commits || hit_duration {
+                *guard = (processed, now);
+                true
+            } else {
+                false
+            }
+        };
+        if should_emit {
+            callback(RangeProgress {
+                processed,
+                total: self.total,
+                elapsed: now.duration_since(self.started),
+            });
+        }
+    }
+}
+
+/// Judge a single commit's introduced paths and content rules.
+fn judge_commit(
+    repo: &Repository,
+    odb: &git2::Odb<'_>,
+    compiled: &CompiledPathPolicy<'_>,
+    content: Option<&ContentRules>,
+    commit_id: git2::Oid,
+) -> Result<Report, String> {
+    let mut report = Report::default();
+    let commit = repo.find_commit(commit_id).map_err(|e| e.to_string())?;
+    let tree = commit.tree().map_err(|e| e.to_string())?;
+    let parents = history::parents(repo, &commit).map_err(|e| e.to_string())?;
+    if parents.len() > 1 {
+        let reading = read_merge(repo, &commit);
+        if let MergeReading::Unknown(error) = &reading {
+            return Err(error.clone());
+        }
+        // Content is judged on every file the merge records that no
+        // parent holds, which a clean automatic merge can produce too,
+        // and on every path a hand resolution chose, even where it took
+        // one parent's blob.
+        let mut judged = if content.is_some() {
+            merge_introduced(repo, &tree, &parents)?
+        } else {
+            std::collections::BTreeMap::new()
+        };
+        if let MergeReading::Changed(paths) = reading {
+            for path in paths {
+                let found = lookup_tree_entry(repo, &tree, &path)?;
+                let entry = Entry {
+                    raw: &path,
+                    deleted: found.is_none(),
+                    mode: found.map_or(0, |(mode, _)| mode),
+                    id: found.map_or(git2::Oid::ZERO_SHA1, |(_, id)| id),
+                };
+                if compiled.policy.level.is_active() {
+                    check_entry(repo, odb, compiled, None, &mut report, &entry)?;
+                }
+                if let Some((mode, id)) = found {
+                    judged.insert(path, (mode, id));
+                }
+            }
+        }
+        if let Some(content) = content {
+            for (raw, (mode, id)) in &judged {
+                let entry = Entry {
+                    raw,
+                    deleted: false,
+                    mode: *mode,
+                    id: *id,
+                };
+                check_content(odb, content, &mut report, &entry)?;
+            }
+        }
+    } else {
+        let parent = parents
+            .first()
+            .map(|id| repo.find_commit(*id).and_then(|c| c.tree()))
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let mut options = git2::DiffOptions::new();
+        options
+            .include_typechange(true)
+            .skip_binary_check(true)
+            .disable_pathspec_match(true);
+        let diff = repo
+            .diff_tree_to_tree(parent.as_ref(), Some(&tree), Some(&mut options))
+            .map_err(|e| e.to_string())?;
+        check_diff(repo, odb, compiled, content, &mut report, &diff)?;
+    }
     Ok(report)
 }
 
@@ -536,93 +883,259 @@ pub fn range_with(
     policy: &PathPolicy,
     content: Option<&ContentRules>,
 ) -> Result<Report, String> {
+    range_with_options(root, base, head, policy, content, &RangeOptions::default())
+        .map_err(|error| error.to_string())
+}
+
+/// [`range_with`] with configurable progress reporting and a fail-closed
+/// wall-clock deadline.
+///
+/// # Errors
+/// Returns [`RangeError::TimedOut`] when the deadline expires before every
+/// commit is judged, or [`RangeError::Failed`] on unreadable history, objects,
+/// or merges.
+pub fn range_with_options(
+    root: &Path,
+    base: Option<&str>,
+    head: &str,
+    policy: &PathPolicy,
+    content: Option<&ContentRules>,
+    options: &RangeOptions<'_>,
+) -> Result<Report, RangeError> {
+    let started = Instant::now();
+    let deadline = options
+        .timeout
+        .map(|limit| (limit, started.checked_add(limit).unwrap_or(started)));
     let mut report = Report::default();
     if !policy.level.is_active() && content.is_none() {
         return Ok(report);
     }
+    let compiled = CompiledPathPolicy::new(policy).map_err(RangeError::Failed)?;
     if let Some(content) = content {
         content.preamble(&mut report);
     }
     let _judgment = history::judgment();
-    let repo = Repository::discover(root).map_err(|e| e.to_string())?;
+    let repo = Repository::discover(root).map_err(|e| RangeError::Failed(e.to_string()))?;
     let oid = |rev: &str| {
         repo.revparse_single(rev)
             .and_then(|o| o.peel_to_commit())
             .map(|c| c.id())
-            .map_err(|e| e.to_string())
+            .map_err(|e| RangeError::Failed(e.to_string()))
     };
-    let mut walk = history::revwalk(&repo).map_err(|e| e.to_string())?;
-    walk.push(oid(head)?).map_err(|e| e.to_string())?;
+    let mut walk = history::revwalk(&repo).map_err(|e| RangeError::Failed(e.to_string()))?;
+    walk.push(oid(head)?)
+        .map_err(|e| RangeError::Failed(e.to_string()))?;
     if let Some(base) = base {
-        walk.hide(oid(base)?).map_err(|e| e.to_string())?;
+        walk.hide(oid(base)?)
+            .map_err(|e| RangeError::Failed(e.to_string()))?;
     }
+    let mut commits = Vec::new();
     for id in walk {
-        let commit = repo
-            .find_commit(id.map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        let tree = commit.tree().map_err(|e| e.to_string())?;
-        let parents = history::parents(&repo, &commit).map_err(|e| e.to_string())?;
-        if parents.len() > 1 {
-            let reading = read_merge(&repo, &commit);
-            if let MergeReading::Unknown(error) = &reading {
-                return Err(error.clone());
+        if let Some((limit, cutoff)) = deadline {
+            if Instant::now() >= cutoff {
+                return Err(RangeError::TimedOut(RangeTimeout {
+                    step: "path-policy",
+                    processed: 0,
+                    total: commits.len(),
+                    elapsed: started.elapsed(),
+                    limit,
+                }));
             }
-            // Content is judged on every file the merge records that no
-            // parent holds, which a clean automatic merge can produce too,
-            // and on every path a hand resolution chose, even where it took
-            // one parent's blob.
-            let mut judged = if content.is_some() {
-                merge_introduced(&repo, &tree, &parents)?
-            } else {
-                std::collections::BTreeMap::new()
-            };
-            if let MergeReading::Changed(paths) = reading {
-                let mut index = git2::Index::new().map_err(|e| e.to_string())?;
-                index.read_tree(&tree).map_err(|e| e.to_string())?;
-                let entries: std::collections::BTreeMap<_, _> =
-                    index.iter().map(|e| (e.path.clone(), e)).collect();
-                for path in paths {
-                    let found = entries.get(&path);
-                    let entry = Entry {
-                        raw: &path,
-                        deleted: found.is_none(),
-                        mode: found.map_or(0, |e| e.mode),
-                        id: found.map_or(git2::Oid::ZERO_SHA1, |e| e.id),
-                    };
-                    if policy.level.is_active() {
-                        check_entry(&repo, policy, None, &mut report, &entry)?;
-                    }
-                    if let Some(found) = found {
-                        judged.insert(path.clone(), (found.mode, found.id));
-                    }
+        }
+        commits.push(id.map_err(|e| RangeError::Failed(e.to_string()))?);
+    }
+    let total = commits.len();
+    if total == 0 {
+        return Ok(report);
+    }
+    let tracker = ProgressTracker::new(total, started, options);
+    let workers = if total >= PARALLEL_THRESHOLD {
+        std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1)
+            .clamp(1, MAX_WORKERS)
+            .min(total)
+    } else {
+        1
+    };
+
+    if workers == 1 {
+        let odb = repo.odb().map_err(|e| RangeError::Failed(e.to_string()))?;
+        for (idx, commit_id) in commits.iter().copied().enumerate() {
+            if let Some((limit, cutoff)) = deadline {
+                if Instant::now() >= cutoff {
+                    return Err(RangeError::TimedOut(RangeTimeout {
+                        step: "path-policy",
+                        processed: idx,
+                        total,
+                        elapsed: started.elapsed(),
+                        limit,
+                    }));
                 }
             }
-            if let Some(content) = content {
-                for (raw, (mode, id)) in &judged {
-                    let entry = Entry {
-                        raw,
-                        deleted: false,
-                        mode: *mode,
-                        id: *id,
-                    };
-                    check_content(&repo, content, &mut report, &entry)?;
-                }
-            }
-        } else {
-            let parent = parents
-                .first()
-                .map(|id| repo.find_commit(*id).and_then(|c| c.tree()))
-                .transpose()
-                .map_err(|e| e.to_string())?;
-            let mut options = git2::DiffOptions::new();
-            options.include_typechange(true);
-            let diff = repo
-                .diff_tree_to_tree(parent.as_ref(), Some(&tree), Some(&mut options))
-                .map_err(|e| e.to_string())?;
-            check_diff(&repo, policy, content, &mut report, &diff)?;
+            let one = judge_commit(&repo, &odb, &compiled, content, commit_id)
+                .map_err(RangeError::Failed)?;
+            report.violations.extend(one.violations);
+            report.notes.extend(one.notes);
+            tracker.record(idx + 1);
+        }
+        return Ok(report);
+    }
+
+    scan_commits_parallel(
+        repo.path(),
+        &commits,
+        workers,
+        &compiled,
+        content,
+        &tracker,
+        started,
+        deadline,
+        &mut report,
+    )?;
+    Ok(report)
+}
+
+struct ParallelState<'a> {
+    git_dir: &'a Path,
+    commits: &'a [git2::Oid],
+    compiled: &'a CompiledPathPolicy<'a>,
+    content: Option<&'a ContentRules>,
+    tracker: &'a ProgressTracker<'a>,
+    deadline: Option<(Duration, Instant)>,
+    next_index: AtomicUsize,
+    completed: AtomicUsize,
+    cancelled: AtomicBool,
+    timed_out: AtomicBool,
+    first_error: Mutex<Option<(usize, String)>>,
+    collected: Mutex<Vec<(usize, Report)>>,
+}
+
+impl ParallelState<'_> {
+    fn record_error(&self, idx: usize, error: String) {
+        self.cancelled.store(true, Ordering::Relaxed);
+        let mut guard = self
+            .first_error
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match guard.as_mut() {
+            Some((best_idx, _)) if *best_idx <= idx => {}
+            _ => *guard = Some((idx, error)),
         }
     }
-    Ok(report)
+
+    fn run_worker(&self) {
+        let _worker_judgment = history::judgment();
+        let worker_repo = match Repository::open(self.git_dir) {
+            Ok(repo) => repo,
+            Err(error) => return self.record_error(0, error.to_string()),
+        };
+        let worker_odb = match worker_repo.odb() {
+            Ok(odb) => odb,
+            Err(error) => return self.record_error(0, error.to_string()),
+        };
+        let mut local_reports: Vec<(usize, Report)> = Vec::new();
+        while !self.cancelled.load(Ordering::Relaxed) {
+            if let Some((_, cutoff)) = self.deadline {
+                if Instant::now() >= cutoff {
+                    self.timed_out.store(true, Ordering::Relaxed);
+                    self.cancelled.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            let idx = self.next_index.fetch_add(1, Ordering::Relaxed);
+            if idx >= self.commits.len() {
+                break;
+            }
+            match judge_commit(
+                &worker_repo,
+                &worker_odb,
+                self.compiled,
+                self.content,
+                self.commits[idx],
+            ) {
+                Ok(one) => {
+                    if !one.violations.is_empty() || !one.notes.is_empty() {
+                        local_reports.push((idx, one));
+                    }
+                    let done = self.completed.fetch_add(1, Ordering::Relaxed) + 1;
+                    self.tracker.record(done);
+                }
+                Err(error) => {
+                    self.record_error(idx, error);
+                    break;
+                }
+            }
+        }
+        if !local_reports.is_empty() {
+            let mut guard = self
+                .collected
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            guard.extend(local_reports);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_commits_parallel(
+    git_dir: &Path,
+    commits: &[git2::Oid],
+    workers: usize,
+    compiled: &CompiledPathPolicy<'_>,
+    content: Option<&ContentRules>,
+    tracker: &ProgressTracker<'_>,
+    started: Instant,
+    deadline: Option<(Duration, Instant)>,
+    report: &mut Report,
+) -> Result<(), RangeError> {
+    let state = ParallelState {
+        git_dir,
+        commits,
+        compiled,
+        content,
+        tracker,
+        deadline,
+        next_index: AtomicUsize::new(0),
+        completed: AtomicUsize::new(0),
+        cancelled: AtomicBool::new(false),
+        timed_out: AtomicBool::new(false),
+        first_error: Mutex::new(None),
+        collected: Mutex::new(Vec::new()),
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| state.run_worker());
+        }
+    });
+    if state.timed_out.load(Ordering::Relaxed) {
+        if let Some((limit, _)) = deadline {
+            return Err(RangeError::TimedOut(RangeTimeout {
+                step: "path-policy",
+                processed: state.completed.load(Ordering::Relaxed),
+                total: commits.len(),
+                elapsed: started.elapsed(),
+                limit,
+            }));
+        }
+    }
+    if let Some((_, error)) = state
+        .first_error
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
+        return Err(RangeError::Failed(error));
+    }
+    let mut parts = state
+        .collected
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    parts.sort_by_key(|(idx, _)| *idx);
+    for (_, one) in parts {
+        report.violations.extend(one.violations);
+        report.notes.extend(one.notes);
+    }
+    Ok(())
 }
 
 /// A new or changed file larger than this is reported: 1 MiB.
@@ -947,7 +1460,7 @@ impl ContentRules {
 
     fn check(
         &self,
-        repo: &Repository,
+        odb: &git2::Odb<'_>,
         report: &mut Report,
         shown: &str,
         exact_path: Result<&str, &String>,
@@ -974,14 +1487,12 @@ impl ContentRules {
         }
         // The blob git records: for a Git LFS path, the pointer. An empty
         // blob need not be stored (`git add -N` names it), so it sizes as 0.
-        let empty =
-            git2::Oid::hash_object(git2::ObjectType::Blob, b"").map_err(|e| e.to_string())?;
+        let empty = empty_blob_oid();
         let size = if entry.id == empty {
             0
         } else {
-            let (size, _) = repo
-                .odb()
-                .and_then(|odb| odb.read_header(entry.id))
+            let (size, _) = odb
+                .read_header(entry.id)
                 .map_err(|e| format!("cannot size {shown}: {e}"))?;
             u64::try_from(size).unwrap_or(u64::MAX)
         };

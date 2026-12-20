@@ -133,6 +133,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `<TITLE>` | Decision title. |
 | `codeflow ids seed` | | Register every id on every ref and in retained history, once (maintainer) |
 | | `--map <FILE>` | Map copies of one record that provenance cannot decide. |
+| | `--keep <ID=SHA>...` | Resolve unrelated conflicting records by choosing which introducing commit keeps an id (`<ID>=<sha>`); repeat for multiple ids. |
 | `codeflow ids backfill` | | Copy each registered uid into the records of the current line |
 | `codeflow ids sync` | | Publish pending reservations made offline |
 | `codeflow ids admit <RECORD>` | | Reserve the number of a fork or hand-written record for its uid (maintainer) |
@@ -196,6 +197,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--actor <ACTOR>` | The actor or app id that opened or updated the pull request, as the CI workflow passes it for trusted automation profiles (SPC-013 R-82). It is trusted only in a GitHub Actions pull request event from the same repository whose actor it names; a local run, another CI or a fork is `unknown` whatever is given. Default `unknown`. |
 | | `--into <BRANCH>` | The branch a pull request merges into (default: the CI-provided target branch, the branch's declared target, a named --base, a unique protected or eligible epic line at the base commit, then the repository default). An ambiguous commit-ID base requires --into or --branch. A range whose head or target matches the release pattern is judged as a release range (SPC-013 R-120). Deciding that asks the destination for its default branch and that branch's policy, so on a private repository the job running codeflow ci needs read access to it. On GitHub Actions, pass the run's token to the codeflow ci step only (`CODEFLOW_CI_TOKEN: ${{ github.token }}`, with `permissions: contents: read`); it is sent only to this run's repository over HTTPS, and the checkout keeps `persist-credentials: false`. |
 | | `--line-tip <LINE>` | Judge the head as the next tip of this integration line, as a landing candidate is: every commit on the head's first-parent chain from the line's fetched tip (`origin/<LINE>`) must be a merge or a direct commit a landed `line_adoptions` entry names, the rule the pre-push hook applies to a push to the line (`work.epic_line`). Without it, a run with no pull request and no push context whose base is the fetched tip of exactly one epic line cannot tell how the head reaches the line and refuses when the head would add a direct commit; pass `--into <LINE>` or the body for a pull request head that lands by merge. |
+| | `--step-timeout-seconds <SECONDS>` | Maximum wall-clock seconds any single verification step may run before failing closed. Overrides `CODEFLOW_CI_STEP_TIMEOUT_SECONDS`. Must be a whole number of seconds, at least 1. Default 300. |
 | `codeflow policy explain` | | Print the complete policy.json key schema: every key's type, default, valid values, and purpose |
 | `codeflow policy show` | | Print the effective policy: each key's current value, its source (project file or built-in default), and any invalid values |
 | `codeflow remote protect` | | Write the rulesets codeflow owns: "codeflow authority updates" and "codeflow authority checks" on the default branch, "codeflow line checks" on the integration lines, and `codeflow protect <pattern>` for each other protected branch in policy.json |
@@ -223,6 +225,8 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--template <NAME>` | Write an embedded test-config template by name. |
 | | `--replace` | Explicitly replace an existing config when applying --template. |
 | | `--add-target` | Interactively append one target to the existing config. |
+| `codeflow test surface` | | Report missing test classes for changed paths as JSON without running the gate |
+| | `--strict` | Exit 1 for missing classes. Shadow mode reports gaps and exits 0. |
 | `codeflow reserve <COMMAND>...` | | Run a direct heavy command in a heavy-run slot, beside other heavy runs |
 | | `--wait-seconds <WAIT_SECONDS>` | Maximum seconds to wait while a host-exclusive target holds the host. Zero refuses immediately. Other heavy runs never make a reserve wait. Default `0`. |
 | | `--timeout-seconds <TIMEOUT_SECONDS>` | Stop the command and its descendants after this many seconds. Default `3600`. |
@@ -436,6 +440,15 @@ pin before writing files.
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 
+`codeflow ids seed --keep <ID>=<sha>` resolves unrelated record id collisions before
+`codeflow/registry` exists.
+
+| `--keep` case | Result |
+|---|---|
+| Accepted `<ID>=<sha>` (full 40-hex SHA or unambiguous prefix, repeatable) | Kept commit owns `<ID>`, records `mapped_by` (`keep:<short-sha> <email> <date>`) and the seed commit message, and leaves competing copies unmapped for `codeflow ids check` and `codeflow ids retarget` |
+| Locally invalid flag (syntax, conflicting duplicates, `--map` clash, unknown or non-conflicting id, unknown or ambiguous SHA prefix) | Fails closed before fetching, writing neither the authoritative registry nor local Git state |
+| Remote-discovered refusal (id already registered on authority, or clash found after reading remote registry) | Leaves the authoritative registry untouched; an online fetch may refresh the local registry tracking ref and `FETCH_HEAD` |
+
 `codeflow estimate check` serves the optional cf-estimate method defined by
 specification SPC-007. The checker is read-only: it checks allocations and
 pinned evidence, and it makes no calibrated delivery prediction. Profiles,
@@ -476,6 +489,9 @@ Read stderr, not the exit code, to tell an advisory failure from a clean pass.
 `codeflow ci` pins revisions and prints branch context and source.
 `--branch` selects frozen or amendable acceptance binding; `--head` selects
 no branch. Detached candidates need `--branch`.
+Steps write flushed stderr progress (relayed live during `pre-push`) and fail
+closed with exit 1 on `--step-timeout-seconds` /
+`CODEFLOW_CI_STEP_TIMEOUT_SECONDS` (default 300 s; invalid values exit 2).
 
 Without `--base`: CI metadata, `CODEFLOW_DEFAULT_BRANCH`,
 `--into` or the declared target, then protected branches. Each is read by
@@ -571,6 +587,26 @@ and CI runs it again.
 | Coverage | File and aggregate thresholds count toward the verdict; `changed_files` rules are rejected until an explicit comparison base exists (ADR-0021) |
 | Captured output | Bounded, with truncation reported |
 | `test setup` | Detects only at the repository root; monorepos declare package `cwd` targets; never automatically replaces populated or malformed config |
+
+Run `codeflow test surface` before committing. It classifies staged, unstaged
+and non-ignored untracked paths by whole words (case-insensitively, split on
+punctuation):
+
+| `test surface` rule | Behavior |
+|---|---|
+| Output and exit | JSON reports `scanned_paths` before filtering, `affected_paths`, deduplicated `configured_targets` from `.codeflow/test-config.json` (matched by `execution.run_everything`, `narrow` or unfiltered rules plus `requires`), `unmapped_paths`, and `findings` (changed paths, matching tests and missing classes per surface); shadow mode exits 0 on gaps, `--strict` exits 1 and scan or config errors exit 2 |
+| Test files | Recognizes code files under `tests/`, `__tests__/` or `test/` and names like `*_test.go`, `*.test.js`, `*.spec.ts`, `test_*.py`, `*_probe.rs` and `tests.rs`; Rust command directories named `test/` under `src/` alone do not qualify; deleted tests and files under `fixtures/`, `helpers/`, `testdata/` or `mocks/` supply no evidence |
+| Class words | `unit`, `integration` (also `contract` or `e2e`) and `adversarial` (also `probe`, `probes` or `negative`); without a class word, tests default to unit except Rust files under `tests/` outside `src/`, which default to integration |
+| Limits | Names cannot prove coverage and the scan excludes committed changes; inspect the diff and run tests separately |
+
+| Surface | Matching words |
+| --- | --- |
+| API/contracts | api, apis, contract, contracts, endpoint, route, routes |
+| Persistence/state | db, database, persistence, state, storage, store |
+| Auth/policy | auth, authentication, authorization, policy, policies, permission, permissions |
+| CLI/flags | cli, cmd, flag, flags, args |
+| Config/migrations | config, configuration, migration, migrations, settings |
+| UI/flows | ui, component, components, flow, flows, views |
 
 Heavy runs share the host by capacity and start with fewer jobs past its
 budget; only a `host_exclusive` target runs alone

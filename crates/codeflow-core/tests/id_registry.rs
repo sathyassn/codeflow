@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 use codeflow_core::ids::check::{self, registry_ref};
 use codeflow_core::ids::issue::{self, Request};
-use codeflow_core::ids::seed::{self, SeedMap};
+use codeflow_core::ids::seed::{self, SeedKeep, SeedMap};
 use codeflow_core::ids::{
     new_uid, state, Git, IdsError, Kind, Ledger, RegId, Standing, REGISTRY_REF,
 };
@@ -2307,5 +2307,221 @@ fn retarget_keeps_former_ids_when_the_destination_is_tracked_but_absent() {
     assert!(
         text.contains("id: TSK-002") && text.contains("former_ids: [TSK-005]"),
         "{text}"
+    );
+}
+
+#[test]
+fn seed_keep_resolves_unrelated_conflict_and_validates_fail_closed() {
+    let world = World::new();
+    let (m, squash_intro, _) = seed_fixture(&world);
+    let main_tsk5 = git(
+        &m,
+        &[
+            "log",
+            "--format=%H",
+            "-1",
+            "--diff-filter=A",
+            "main",
+            "--",
+            "project-management/tasks/TSK-005.md",
+        ],
+    );
+    let kept_tsk6 = git(
+        &m,
+        &[
+            "log",
+            "--format=%H",
+            "-1",
+            "--diff-filter=A",
+            "task/x",
+            "--",
+            "project-management/tasks/TSK-006.md",
+        ],
+    );
+
+    // Unknown ID fails closed and writes nothing.
+    let unknown_id = SeedKeep::parse(&["TSK-999=deadbeef"]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&unknown_id))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("was not found on any ref"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Non-conflicting ID (TSK-003 is provably one record) fails closed.
+    let non_conflict = SeedKeep::parse(&[&format!("TSK-003={}", &main_tsk5[..8])]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&non_conflict))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no conflicting copies"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Combining --map and --keep for the same ID fails closed.
+    let map_tsk5 = SeedMap::parse(&format!(
+        "[ids.\"TSK-005\"]\ncopies = [\"{squash_intro}\", \"{main_tsk5}\"]\n"
+    ))
+    .unwrap();
+    let keep_both = SeedKeep::parse(&[
+        &format!("TSK-005={}", &main_tsk5[..8]),
+        &format!("TSK-006={}", &kept_tsk6[..8]),
+    ])
+    .unwrap();
+    let err = seed::seed_with(&m, Some(&map_tsk5), Some(&keep_both))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot combine --map and --keep"), "{err}");
+    assert!(world.remote_ledger().tip.is_none());
+
+    // Combine --map for TSK-005 (same record squashed) with --keep for TSK-006
+    // (two unrelated records): succeeds cleanly and records provenance.
+    let keep_tsk6 = SeedKeep::parse(&[&format!("TSK-006={}", &kept_tsk6[..10])]).unwrap();
+    let report = seed::seed_with(&m, Some(&map_tsk5), Some(&keep_tsk6)).unwrap();
+    assert_eq!(report.registered.len(), 6);
+    assert_eq!(
+        report.kept,
+        vec![(RegId::parse("TSK-006").unwrap(), kept_tsk6.clone())]
+    );
+    let ledger = world.remote_ledger();
+    let entry6 = ledger.entry(&RegId::parse("TSK-006").unwrap()).unwrap();
+    assert!(
+        entry6.introduced.starts_with(&kept_tsk6),
+        "{}",
+        entry6.introduced
+    );
+    assert!(entry6.mapped.is_empty(), "{:?}", entry6.mapped);
+    assert!(
+        entry6.mapped_by.starts_with(&format!(
+            "keep:{} maintainer@example.test ",
+            &kept_tsk6[..12]
+        )),
+        "{}",
+        entry6.mapped_by
+    );
+
+    // Passing --keep for an already-registered ID fails closed.
+    let err = seed::seed_with(&m, None, Some(&keep_tsk6))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("is already registered"), "{err}");
+}
+
+#[test]
+fn invalid_online_seed_keep_refuses_without_local_git_writes() {
+    let world = World::new();
+    // Seed a preexisting remote registry from a sibling clone first so `origin`
+    // holds `refs/heads/codeflow/registry` before `m` ever fetches it.
+    let sibling = world.clone_as("sibling", "sibling@example.test");
+    task(&sibling, "preexisting remote id").unwrap();
+    let remote_tip_before = world.remote_ledger().tip.clone().unwrap();
+
+    // Clone `m` after remote registry exists; `git clone` fetches only default
+    // refspec (branches), wait — check if clone fetched codeflow/registry, and
+    // create a fresh repo wired to `origin` without fetching codeflow/registry.
+    let m = world.clone_as("maintainer", "maintainer@example.test");
+    let tracking = codeflow_core::ids::tracking_ref("origin");
+    // Delete any tracking ref created by clone so we can prove `seed_with`
+    // does not re-fetch it on an invalid `--keep`.
+    let _ = git(&m, &["update-ref", "-d", &tracking]);
+    let root_commit = git(&m, &["rev-parse", "HEAD"]);
+
+    // Non-conflicting TSK-003 on main.
+    write_record(&m, "TSK-003", None);
+    commit_all(&m, "add TSK-003");
+    let tsk3_intro = git(&m, &["rev-parse", "HEAD"]);
+
+    // Conflicting TSK-006 on two branches (main vs task/x).
+    write_record(&m, "TSK-006", None);
+    commit_all(&m, "add main TSK-006");
+    let main_tsk6 = git(&m, &["rev-parse", "HEAD"]);
+    git(&m, &["checkout", "-q", "-b", "task/x", &root_commit]);
+    let task_x_path = m.join("project-management/tasks/TSK-006.md");
+    std::fs::create_dir_all(task_x_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &task_x_path,
+        record_text("TSK-006", None).replace("record", "competing"),
+    )
+    .unwrap();
+    commit_all(&m, "add branch TSK-006");
+    let branch_tsk6 = git(&m, &["rev-parse", "HEAD"]);
+    git(&m, &["checkout", "-q", "main"]);
+
+    let fetch_head = m.join(".git/FETCH_HEAD");
+    if fetch_head.exists() {
+        std::fs::remove_file(&fetch_head).unwrap();
+    }
+    assert!(
+        Git::new(&m).rev(&tracking).unwrap().is_none(),
+        "tracking ref starts absent"
+    );
+
+    // 1. Unknown SHA for a conflicting ID.
+    let bad_sha = SeedKeep::parse(&["TSK-006=deadbeef"]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&bad_sha))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("does not match any conflicting copy"), "{err}");
+    assert!(
+        Git::new(&m).rev(&tracking).unwrap().is_none(),
+        "invalid --keep must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "invalid --keep must not write local FETCH_HEAD"
+    );
+    assert_eq!(
+        world.remote_ledger().tip.as_deref(),
+        Some(remote_tip_before.as_str())
+    );
+
+    // 2. Unknown ID.
+    let unknown_id = SeedKeep::parse(&["TSK-999=deadbeef"]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&unknown_id))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("was not found on any ref"), "{err}");
+    assert!(
+        Git::new(&m).rev(&tracking).unwrap().is_none(),
+        "unknown-id --keep must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "unknown-id --keep must not write local FETCH_HEAD"
+    );
+
+    // 3. Non-conflicting ID.
+    let non_conflict = SeedKeep::parse(&[&format!("TSK-003={}", &tsk3_intro[..8])]).unwrap();
+    let err = seed::seed_with(&m, None, Some(&non_conflict))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no conflicting copies"), "{err}");
+    assert!(
+        Git::new(&m).rev(&tracking).unwrap().is_none(),
+        "non-conflicting --keep must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "non-conflicting --keep must not write local FETCH_HEAD"
+    );
+
+    // 4. --map and --keep targeting the same ID.
+    let map_tsk6 = SeedMap::parse(&format!(
+        "[ids.\"TSK-006\"]\ncopies = [\"{main_tsk6}\", \"{branch_tsk6}\"]\n"
+    ))
+    .unwrap();
+    let keep_tsk6 = SeedKeep::parse(&[&format!("TSK-006={}", &branch_tsk6[..8])]).unwrap();
+    let err = seed::seed_with(&m, Some(&map_tsk6), Some(&keep_tsk6))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot combine --map and --keep"), "{err}");
+    assert!(
+        Git::new(&m).rev(&tracking).unwrap().is_none(),
+        "map/keep conflict must not create local registry tracking ref"
+    );
+    assert!(
+        !fetch_head.exists(),
+        "map/keep conflict must not write local FETCH_HEAD"
+    );
+    assert_eq!(
+        world.remote_ledger().tip.as_deref(),
+        Some(remote_tip_before.as_str())
     );
 }

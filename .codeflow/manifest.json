@@ -491,7 +491,7 @@
     ".agents/skills/cf-editorial-review/references/copy-guide.md": {
       "src": "agents/skills/cf-editorial-review/references/copy-guide.md",
       "ownership": "managed",
-      "sha256": "d269dbf40a109005779123cc8838b3eecfc344c5455d928addfc40bafc18991e",
+      "sha256": "19760792c78ab5a60c63aa8970ba00a6b547b8332825ef807775ce7205e8f799",
       "exec": false
     },
     ".agents/skills/cf-editorial-review/references/editorial-smells.md": {
@@ -599,7 +599,7 @@
     ".agents/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "33692f49236d561264025ccde873c0c90443d60d16491b307228c7f7e99801a4",
+      "sha256": "6920f9cf26ce95b03f530579546115fbde36184eb9441952f1fc6f45f3848839",
       "exec": false
     },
     ".agents/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
@@ -707,7 +707,7 @@
     ".agents/skills/cf-method/references/workflow-lifecycle.md": {
       "src": "claude/skills/cf-method/references/workflow-lifecycle.md",
       "ownership": "managed",
-      "sha256": "705c526eeeae87c70a2cd0326ac491afb343a0f7151ad4c0a176e1421203fa75",
+      "sha256": "54e7a8bf76ed9d097958907bef056cda3b568ec44ccb178c72656e75132d1e26",
       "exec": false
     },
     ".agents/skills/cf-model-orchestrator/SKILL.md": {
@@ -1382,6 +1382,12 @@
       "sha256": "9467fbd4993dd869f0c1b192d5298e6ebda0695cc91bda9244b0f8af49ef4373",
       "exec": false
     },
+    ".agents/skills/cf-test/SKILL.md": {
+      "src": "agents/skills/cf-test/SKILL.md",
+      "ownership": "managed",
+      "sha256": "07aa0e95fa9dde3b18fe3871233e9d6421534fc8cf351786611ab31a99201a1d",
+      "exec": false
+    },
     ".claude/agents/cf-reviewer.md": {
       "src": "claude/agents/cf-reviewer.md",
       "ownership": "managed",
@@ -1883,7 +1889,7 @@
     ".claude/skills/cf-editorial-review/references/copy-guide.md": {
       "src": "agents/skills/cf-editorial-review/references/copy-guide.md",
       "ownership": "managed",
-      "sha256": "d269dbf40a109005779123cc8838b3eecfc344c5455d928addfc40bafc18991e",
+      "sha256": "19760792c78ab5a60c63aa8970ba00a6b547b8332825ef807775ce7205e8f799",
       "exec": false
     },
     ".claude/skills/cf-editorial-review/references/editorial-smells.md": {
@@ -1991,7 +1997,7 @@
     ".claude/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "33692f49236d561264025ccde873c0c90443d60d16491b307228c7f7e99801a4",
+      "sha256": "6920f9cf26ce95b03f530579546115fbde36184eb9441952f1fc6f45f3848839",
       "exec": false
     },
     ".claude/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
@@ -2099,7 +2105,7 @@
     ".claude/skills/cf-method/references/workflow-lifecycle.md": {
       "src": "claude/skills/cf-method/references/workflow-lifecycle.md",
       "ownership": "managed",
-      "sha256": "705c526eeeae87c70a2cd0326ac491afb343a0f7151ad4c0a176e1421203fa75",
+      "sha256": "54e7a8bf76ed9d097958907bef056cda3b568ec44ccb178c72656e75132d1e26",
       "exec": false
     },
     ".claude/skills/cf-model-orchestrator/SKILL.md": {
@@ -2774,6 +2780,12 @@
       "sha256": "9467fbd4993dd869f0c1b192d5298e6ebda0695cc91bda9244b0f8af49ef4373",
       "exec": false
     },
+    ".claude/skills/cf-test/SKILL.md": {
+      "src": "agents/skills/cf-test/SKILL.md",
+      "ownership": "managed",
+      "sha256": "07aa0e95fa9dde3b18fe3871233e9d6421534fc8cf351786611ab31a99201a1d",
+      "exec": false
+    },
     ".claude/workflows/pipeline.workflow.js": {
       "src": "claude/workflows/pipeline.workflow.js",
       "ownership": "managed",
@@ -2825,13 +2837,13 @@
     ".codeflow/rules/git-rules.md": {
       "src": "rules/git-rules.md",
       "ownership": "managed",
-      "sha256": "616e33de72b67be4a35471d4523210cc16124c61fc6239e2907b071779e4cf46",
+      "sha256": "81c15677963cebfd25ecb75eca9e085c1c3dd692bd54609a6d433678c2919890",
       "exec": false
     },
     ".codeflow/rules/workflow-discipline.md": {
       "src": "rules/workflow-discipline.md",
       "ownership": "managed",
-      "sha256": "783accdf9a4441da4c456005ddbf0174cda1438e77d80bf2240d5f89b6dac965",
+      "sha256": "6b9772dc9afe71ed27885fb91fbed6c093a0a32ce8ea792bc290efcfa496947e",
       "exec": false
     },
     ".codeflow/rules/worktrees.md": {
@@ -2945,13 +2957,13 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "afbb557ff25bca0193926dc73159c853ce72984c124dfc7d4a12dcd1724e2cc7",
+      "sha256": "cd942cb3eae4ca0d7649f68ff6df3410e03051e628c31da5b5b3d6382fdf1927",
       "exec": false
     },
     "CLAUDE.md": {
       "src": "CLAUDE.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "cbc58fc7dbf0f0f65d0fa97d72912731efa95c669b29f05e6a7e7a3be2fe4f8a",
+      "sha256": "1184b6ec36794e25a25c79d91cc5bdd7335335ad038b75607748e9448171db1a",
       "exec": false
     },
     "docs/architecture.md": {

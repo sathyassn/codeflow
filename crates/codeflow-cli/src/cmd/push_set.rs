@@ -745,9 +745,11 @@ fn run_check_with(
         command.arg("--blocking-rules-out").arg(&out.0);
     }
     let started = Instant::now();
-    let output = codeflow_core::git::output_with_input(
+    let stream_ci_progress = args.first() == Some(&"ci");
+    let output = run_push_command(
         command.current_dir(root).env_remove("CODEFLOW_PR_BODY"),
         input.unwrap_or_default().as_bytes(),
+        stream_ci_progress,
     );
     steps.push(PushStep {
         name: shown.clone(),
@@ -774,7 +776,9 @@ fn run_check_with(
             // line of it can pass as one of the hook's own (TSK-388).
             let stdout = remote_query::display_urls(&String::from_utf8_lossy(&out.stdout));
             eprint!("{}", codeflow_core::git::display_relay(&stdout));
-            let stderr = remote_query::display_urls(&String::from_utf8_lossy(&out.stderr));
+            let stderr_filtered =
+                filter_streamed_progress(&String::from_utf8_lossy(&out.stderr), stream_ci_progress);
+            let stderr = remote_query::display_urls(&stderr_filtered);
             eprint!("{}", codeflow_core::git::display_relay(&stderr));
             if let Some(rules) = &rules_out {
                 report.refused_by.extend(rules.read());
@@ -809,6 +813,45 @@ fn run_check_with(
             codeflow_core::remedy::PUSH_SET_BY_HAND.remedy(),
         )),
     }
+}
+
+fn is_ci_progress_bytes(raw: &[u8]) -> bool {
+    raw.starts_with(b"codeflow ci: step ") || raw.starts_with(b"codeflow ci: progress: ")
+}
+
+fn run_push_command(
+    command: &mut Command,
+    input: &[u8],
+    stream_ci_progress: bool,
+) -> std::io::Result<std::process::Output> {
+    if stream_ci_progress {
+        codeflow_core::git::output_with_input_streaming_stderr(command, input, |raw| {
+            if is_ci_progress_bytes(raw) {
+                use std::io::Write as _;
+                let shown = codeflow_core::git::GitName::from_bytes(raw)
+                    .display()
+                    .to_string();
+                let mut err = std::io::stderr().lock();
+                let _ = writeln!(err, "  {}", relayed_text(&shown));
+                let _ = err.flush();
+            }
+        })
+    } else {
+        codeflow_core::git::output_with_input(command, input)
+    }
+}
+
+fn filter_streamed_progress(stderr: &str, stream_ci_progress: bool) -> String {
+    if !stream_ci_progress {
+        return stderr.to_string();
+    }
+    let mut kept = String::new();
+    for line in stderr.split_inclusive('\n') {
+        if !is_ci_progress_bytes(line.as_bytes()) {
+            kept.push_str(line);
+        }
+    }
+    kept
 }
 
 /// A check's printed output as the hook shows it: URL credentials hidden,

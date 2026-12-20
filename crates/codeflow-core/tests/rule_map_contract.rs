@@ -369,10 +369,18 @@ fn every_quoted_section_is_a_heading_at_its_tier() {
                         file.display()
                     ));
                 }
-                assert!(
-                    block.contains(&format!("\"{section}\"")),
-                    "{tier}: the rendered map does not quote \"{section}\""
-                );
+                if let Some(filename) = pointer.target.strip_prefix(".codeflow/rules/") {
+                    assert!(block.contains("Open bare rule filenames under `.codeflow/rules/`"));
+                    assert!(
+                        block.contains(&format!("`{filename}` \"{section}\"")),
+                        "{tier}: the rendered rule pointer does not name {filename} and {section}"
+                    );
+                } else {
+                    assert!(
+                        block.contains(&format!("\"{section}\"")),
+                        "{tier}: the rendered map does not quote \"{section}\""
+                    );
+                }
             }
         }
         assert!(
@@ -396,7 +404,7 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "never human weeks, sprints or person-days",
         "Replies, status and summaries lead with outcomes in plain words, with IDs and file names after",
         "titles name the subject in words",
-        "avoid em and en dashes in prose",
+        "Avoid em and en dashes in prose",
         "Evidence and honest analysis outrank agreement",
         "say what was not verified",
         "Find broadly; act by materiality.",
@@ -416,7 +424,6 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "Plan once, at the breakdown.",
         "CodeFlow ADR-0076",
         "the full gate belongs to the landing candidate",
-        "continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope",
         "red: diagnose first; drop a member only when evidence blames it",
         "the PR stays draft until its required evidence exists",
         "work-start check first (identity, intent-match, currency)",
@@ -535,8 +542,7 @@ fn the_route_rule_leads_the_map_and_claude_states_its_gate_first() {
     let gate_text = normalized(&claude[gate..notes]);
     for needle in [
         "Invoke `/cf-model-orchestrator` (the Skill tool) before you inspect.",
-        "Do not inspect first and route later: its preflight and independent discovery are part of the work.",
-        "\"Route by touched paths\" rule decides",
+        "\"Route by touched paths\" rule decides which briefs need preflight and independent discovery",
         "Skip it only for conversation or one obvious local check; when unsure, route.",
     ] {
         assert!(gate_text.contains(needle), "the routing gate lost: {needle}");
@@ -560,14 +566,11 @@ fn the_route_rule_leads_the_map_and_claude_states_its_gate_first() {
 fn every_tier_map_carries_the_outcome_first_rules() {
     let kernel = Kernel::shipped();
     let pinned = [
-        "Name the result, who uses it and the evidence that would establish it",
-        "a gate or criterion is evidence toward the result, never the result",
-        "Separate what is done here from what still depends on other work",
-        "open with the result and where it stands, then what would change it and who \
-         resolves it, then what the reader must do; steps and tooling last",
-        "A summary anchors the reader in a few lines",
+        "Name the result, user and proof. Gates are evidence.",
+        "Separate finished work from dependencies.",
+        "Anchor summaries. State what remains, who acts and what the reader must do, with steps last.",
         "operator-owned items once under NEED YOUR ATTENTION, none when nothing is owed",
-        "avoid em and en dashes in prose",
+        "Avoid em and en dashes in prose",
     ];
     for tier in Kernel::tiers() {
         let block = normalized(
@@ -700,6 +703,11 @@ fn every_map_pointer_resolves_at_its_tier() {
             );
         }
         let claude = read(&root.join("CLAUDE.md"));
+        let startup = codeflow_core::reading::always_loaded(root)
+            .expect("read installed startup instructions")
+            .expect("scaffold installs startup instructions");
+        assert_eq!(startup.file, "CLAUDE.md");
+        assert_eq!(startup.imports, ["AGENTS.md"], "{tier} startup imports");
         let claude_failures: Vec<String> = path_tokens(&claude)
             .into_iter()
             .chain(skill_tokens(&claude))
@@ -1080,7 +1088,7 @@ fn every_rendered_map_path_opens_from_the_scaffold_root() {
             missing.is_empty(),
             "{tier}: map paths that do not open from the root: {missing:?}"
         );
-        for row in ["| take a new request", "| open the PR"] {
+        for row in ["| take a request", "| open a PR"] {
             let line = block
                 .lines()
                 .find(|line| line.starts_with(row))
@@ -1159,12 +1167,15 @@ fn no_skill_entry_widens_the_map_routing_rule() {
 /// writing reference that leads with the same rule.
 #[test]
 fn every_tier_map_states_the_plain_writing_rule() {
-    const RULE: &str = "**Write plainly.** Everything you write, replies and status updates \
+    const REFERENCE_RULE: &str =
+        "**Write plainly.** Everything you write, replies and status updates \
         included, is simple, straightforward, clear and unambiguous, with the detail the \
         reader needs and no more. Avoid mannered prose, writing that performs for effect: \
         slogans, \"not X but Y\" turns, rhetorical triplets, dramatic fragments, stacked \
         hedges, colon reveals, self-narration, ceremonial framing and walls of text. State \
         the fact directly, and check what a reader could take it to mean.";
+    const RULE: &str =
+        "Write plainly and briefly. Check what readers could take your words to mean.";
     let kernel = Kernel::shipped();
     for tier in Kernel::tiers() {
         let block = normalized(
@@ -1177,8 +1188,7 @@ fn every_tier_map_states_the_plain_writing_rule() {
         };
         // TSK-184: the figure row names Markdown files, PR bodies and
         // records as ASCII surfaces.
-        let figures = "fenced ASCII in Markdown files, PR bodies, records and terminals; never \
-                       Mermaid";
+        let figures = "fenced ASCII in Markdown and terminals. Never Mermaid.";
         let rule = format!("{} {pointer}", normalized(RULE));
         assert!(
             block.contains(&rule),
@@ -1198,7 +1208,7 @@ fn every_tier_map_states_the_plain_writing_rule() {
         assert!(installed.contains(&rule), "{tier} scaffold lacks the rule");
         let writing = normalized(&read(&project.path().join(".codeflow/rules/writing.md")));
         let lead = writing
-            .find(&normalized(RULE))
+            .find(&normalized(REFERENCE_RULE))
             .expect("writing reference states the rule");
         let first_section = writing.find("## ").expect("writing reference has sections");
         assert!(
@@ -1255,44 +1265,55 @@ fn multi_session_map_routes_cleanup_reviews_and_handoffs() {
     let kernel = Kernel::shipped();
     for tier in [Tier::Standard, Tier::Full] {
         let moments = kernel.moments_for(tier);
-        for (key, clauses) in [
+        for (key, target, section, clause) in [
             (
                 "cleanup",
-                vec![
-                    "native resume id",
-                    "close that tab only if this run created it",
-                ],
+                "cf-herdr",
+                Some("Cleanup"),
+                "Cleanup needs merge proof",
             ),
             (
                 "standing-rule",
-                vec![
-                    "standing operator rule",
-                    "standing_reviews",
-                    "project-owned",
-                ],
+                "cf-method/references/autonomy.md",
+                Some("Recorded rules and delegations"),
+                "Record them in their existing home",
             ),
             (
                 "status",
-                vec![
-                    "check live each changeable fact it rests on",
-                    "or mark it unverified with its last check time",
-                    "sweep lanes and seats",
-                ],
+                "cf-herdr",
+                Some("Blocked seats"),
+                "Sweep blocked seats",
+            ),
+            (
+                "status",
+                "cf-method/references/autonomy.md",
+                Some("Multi-session coordination"),
+                "Verify live facts",
             ),
             (
                 "pr",
-                vec!["standing reviews `codeflow models resolve` owes"],
+                "cf-ship/references/pr-evidence.md",
+                None,
+                "Include standing reviews",
             ),
             (
                 "review",
-                vec!["standing reviews `codeflow models resolve` owes"],
+                ".codeflow/rules/workflow-discipline.md",
+                Some("Review verdicts"),
+                "Include standing reviews",
             ),
         ] {
             let moment = moments.iter().find(|moment| moment.key == key).unwrap();
-            let row = format!("{} {}", moment.when, moment.action);
-            for clause in clauses {
-                assert!(row.contains(clause), "{tier}: {key} lost {clause}");
-            }
+            assert!(
+                moment.action.contains(clause),
+                "{tier}: {key} lost {clause}"
+            );
+            assert!(
+                moment.see.iter().any(|pointer| {
+                    pointer.target == target && pointer.section.as_deref() == section
+                }),
+                "{tier}: {key} lost its route to {target}"
+            );
         }
     }
 }
@@ -1476,14 +1497,12 @@ fn forge_account_comparison_is_always_loaded_before_recorded_routes() {
             tier,
             file: File::Claude,
         });
-        let notes = claude
-            .split_once("## Claude-specific notes")
-            .unwrap()
-            .1
-            .split_once("## How the map's rows run in Claude Code")
-            .unwrap()
-            .0;
-        assert!(normalized(notes).contains(&normalized(&rule.text)));
+        let notes = claude.split_once("## Claude-specific notes").unwrap().1;
+        assert!(notes.contains("Apply the forge-account comparison in AGENTS.md before relying on independent approval or merge evidence."));
+        assert!(
+            !notes.contains(&rule.text),
+            "the AGENTS import owns the full rule"
+        );
         assert!(notes.contains(".claude/skills/cf-method/references/autonomy.md"));
     }
 }

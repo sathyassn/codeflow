@@ -1,5 +1,7 @@
 //! `codeflow test` — the generic test gate (charter §3.1, AC #7).
 
+mod surface;
+
 use clap::{ArgGroup, Args, Subcommand};
 use codeflow_core::registry::codeflow_home;
 use codeflow_core::testing::gate::{
@@ -79,6 +81,12 @@ pub enum TestCommand {
     /// Configure `.codeflow/test-config.json` using root detection, an embedded
     /// template, or an appended target. Safe auto-detection is the default.
     Setup(SetupArgs),
+    /// Report missing test classes for changed paths as JSON without running the gate.
+    Surface {
+        /// Exit 1 for missing classes. Shadow mode reports gaps and exits 0.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 #[derive(Args)]
@@ -167,6 +175,20 @@ pub fn run(args: &TestArgs) -> i32 {
             return 2;
         }
     };
+    if let Some(TestCommand::Surface { strict }) = args.command {
+        if args.lock_status
+            || args.config.is_some()
+            || args.wait_seconds.is_some()
+            || args.mode != "full"
+            || args.since.is_some()
+            || args.all
+            || !args.only.is_empty()
+        {
+            eprintln!("codeflow test surface: gate options do not apply to a surface report");
+            return 2;
+        }
+        return surface::run(&root, strict || args.strict);
+    }
     if args.lock_status {
         return print_lock_status(&root);
     }

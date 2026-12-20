@@ -673,3 +673,260 @@ fn credentials_json_is_a_shipped_blocked_name_at_any_depth_and_case() {
         }
     }
 }
+
+/// Build a synthetic multi-commit history with a realistic multi-directory tree,
+/// disjoint merges, overlapping auto-merges, a conflict-resolved merge, and an
+/// evil merge introducing a blocked name.
+#[allow(clippy::too_many_lines)]
+fn synthetic_multi_merge_fixture() -> (Fixture, Oid, Oid, usize) {
+    use std::fmt::Write as _;
+
+    let f = Fixture::new();
+    let payload =
+        "const VALUE: &str = \"baseline content line for synthetic repository benchmark\";\n"
+            .repeat(12);
+    // Populate 400 baseline files across 20 directories.
+    {
+        let mut index = f.repo.index().unwrap();
+        let blob = f.repo.blob(payload.as_bytes()).unwrap();
+        let mut shared = String::new();
+        for line in 0..100 {
+            let _ = writeln!(shared, "row {line:03}: baseline");
+        }
+        let shared_blob = f.repo.blob(shared.as_bytes()).unwrap();
+        for dir in 0..20 {
+            for file in 0..20 {
+                let path = format!("pkg_{dir:02}/file_{file:02}.rs");
+                index
+                    .add(&git2::IndexEntry {
+                        ctime: git2::IndexTime::new(0, 0),
+                        mtime: git2::IndexTime::new(0, 0),
+                        dev: 0,
+                        ino: 0,
+                        mode: 0o100_644,
+                        uid: 0,
+                        gid: 0,
+                        file_size: u32::try_from(payload.len()).unwrap(),
+                        id: blob,
+                        flags: 0,
+                        flags_extended: 0,
+                        path: path.into_bytes(),
+                    })
+                    .unwrap();
+            }
+        }
+        index
+            .add(&git2::IndexEntry {
+                ctime: git2::IndexTime::new(0, 0),
+                mtime: git2::IndexTime::new(0, 0),
+                dev: 0,
+                ino: 0,
+                mode: 0o100_644,
+                uid: 0,
+                gid: 0,
+                file_size: u32::try_from(shared.len()).unwrap(),
+                id: shared_blob,
+                flags: 0,
+                flags_extended: 0,
+                path: b"shared/table.txt".to_vec(),
+            })
+            .unwrap();
+        index.write().unwrap();
+    }
+    let base = f.commit(&[]);
+    let mut tip = base;
+    let mut count = 0usize;
+
+    let set_tree = |repo: &Repository, commit: Oid| {
+        let tree = repo.find_commit(commit).unwrap().tree().unwrap();
+        let mut index = repo.index().unwrap();
+        index.read_tree(&tree).unwrap();
+        index.write().unwrap();
+    };
+
+    // 30 disjoint merge cycles (90 commits, 30 clean disjoint merges).
+    for cycle in 0..30 {
+        set_tree(&f.repo, tip);
+        let left_path = format!("pkg_01/left_{cycle:02}.rs");
+        f.stage(
+            &left_path,
+            0o100_644,
+            format!("// left {cycle}\n").as_bytes(),
+        );
+        let left = f.commit(&[tip]);
+
+        set_tree(&f.repo, tip);
+        let right_path = format!("pkg_02/right_{cycle:02}.rs");
+        f.stage(
+            &right_path,
+            0o100_644,
+            format!("// right {cycle}\n").as_bytes(),
+        );
+        let right = f.commit(&[tip]);
+
+        // Clean merge tree contains both left_path and right_path.
+        f.stage(
+            &left_path,
+            0o100_644,
+            format!("// left {cycle}\n").as_bytes(),
+        );
+        tip = f.commit(&[left, right]);
+        count += 3;
+    }
+
+    // 10 overlapping auto-merge cycles (30 commits, 10 clean overlapping merges).
+    for cycle in 0..10 {
+        let base_lines: Vec<String> = (0..100)
+            .map(|line| format!("row {line:03}: cycle {cycle}\n"))
+            .collect();
+        let mut left_lines = base_lines.clone();
+        left_lines[5] = format!("row 005: left {cycle}\n");
+        let mut right_lines = base_lines.clone();
+        right_lines[90] = format!("row 090: right {cycle}\n");
+        let mut merged_lines = left_lines.clone();
+        merged_lines[90] = format!("row 090: right {cycle}\n");
+
+        set_tree(&f.repo, tip);
+        f.stage(
+            "shared/table.txt",
+            0o100_644,
+            left_lines.concat().as_bytes(),
+        );
+        let left = f.commit(&[tip]);
+
+        set_tree(&f.repo, tip);
+        f.stage(
+            "shared/table.txt",
+            0o100_644,
+            right_lines.concat().as_bytes(),
+        );
+        let right = f.commit(&[tip]);
+
+        f.stage(
+            "shared/table.txt",
+            0o100_644,
+            merged_lines.concat().as_bytes(),
+        );
+        tip = f.commit(&[left, right]);
+        count += 3;
+    }
+
+    // 1 evil merge introducing a blocked name that neither parent touched.
+    set_tree(&f.repo, tip);
+    f.stage("pkg_03/clean_left.rs", 0o100_644, b"// clean left\n");
+    let left = f.commit(&[tip]);
+    set_tree(&f.repo, tip);
+    f.stage("pkg_04/clean_right.rs", 0o100_644, b"// clean right\n");
+    let right = f.commit(&[tip]);
+    f.stage("pkg_03/clean_left.rs", 0o100_644, b"// clean left\n");
+    f.stage("secrets/.env.prod", 0o100_644, b"SECRET=1\n");
+    tip = f.commit(&[left, right]);
+    count += 3;
+
+    // 1 regular commit that deletes the blocked name (still must be caught in range!).
+    f.delete("secrets/.env.prod");
+    tip = f.commit(&[tip]);
+    count += 1;
+
+    f.head(tip);
+    (f, base, tip, count)
+}
+
+#[test]
+fn synthetic_multi_merge_range_verdict_and_benchmark() {
+    let (f, base, head, expected_commits) = synthetic_multi_merge_fixture();
+    let p = Fixture::policy(json!({}));
+    let started = std::time::Instant::now();
+    let report = f.range(base, head, &p);
+    let elapsed = started.elapsed();
+    eprintln!(
+        "synthetic_multi_merge_range_verdict_and_benchmark: {expected_commits} commits (41 merges, 400-file tree) scanned in {:.3}s",
+        elapsed.as_secs_f64()
+    );
+    assert_eq!(
+        report.violations.len(),
+        1,
+        "evil merge secret must be caught exactly once: {report:?}"
+    );
+    assert!(
+        report.violations[0].message.contains("secrets/.env.prod"),
+        "{:?}",
+        report.violations
+    );
+    assert_eq!(
+        report.notes.len(),
+        1,
+        "subsequent deletion of blocked name must produce one history note: {report:?}"
+    );
+}
+
+#[test]
+fn range_with_options_emits_periodic_progress_and_fails_closed_on_timeout() {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    let (f, base, head, expected_commits) = synthetic_multi_merge_fixture();
+    let p = Fixture::policy(json!({}));
+
+    // 1. Periodic progress callbacks fire monotonically with exact total.
+    let seen: Mutex<Vec<path_policy::RangeProgress>> = Mutex::new(Vec::new());
+    let options = path_policy::RangeOptions {
+        timeout: Some(Duration::from_secs(60)),
+        progress_every_commits: 25,
+        progress_every_duration: Duration::from_secs(60),
+        on_progress: Some(&|snapshot| {
+            seen.lock().unwrap().push(snapshot);
+        }),
+    };
+    let report = path_policy::range_with_options(
+        f.dir.path(),
+        Some(&base.to_string()),
+        &head.to_string(),
+        &p,
+        None,
+        &options,
+    )
+    .unwrap();
+    assert_eq!(report.violations.len(), 1);
+    let snapshots = seen.into_inner().unwrap();
+    assert!(
+        snapshots.len() >= 4,
+        "expected >= 4 periodic snapshots over {expected_commits} commits at cadence 25, got {snapshots:?}"
+    );
+    let mut prev = 0usize;
+    for s in &snapshots {
+        assert_eq!(s.total, expected_commits);
+        assert!(s.processed > prev && s.processed < s.total, "{s:?}");
+        prev = s.processed;
+    }
+
+    // 2. Fail-closed timeout with zero budget names step, processed/total, elapsed, limit, remediation.
+    let timeout_options = path_policy::RangeOptions {
+        timeout: Some(Duration::ZERO),
+        ..path_policy::RangeOptions::default()
+    };
+    let err = path_policy::range_with_options(
+        f.dir.path(),
+        Some(&base.to_string()),
+        &head.to_string(),
+        &p,
+        None,
+        &timeout_options,
+    )
+    .unwrap_err();
+    match &err {
+        path_policy::RangeError::TimedOut(detail) => {
+            assert_eq!(detail.step, "path-policy");
+            assert_eq!(detail.limit, Duration::ZERO);
+            assert!(detail.processed <= detail.total);
+        }
+        path_policy::RangeError::Failed(other) => {
+            panic!("expected TimedOut, got Failed({other})")
+        }
+    }
+    let text = err.to_string();
+    assert!(text.contains("step path-policy timed out"), "{text}");
+    assert!(text.contains("commits processed"), "{text}");
+    assert!(text.contains("--step-timeout-seconds"), "{text}");
+    assert!(text.contains("CODEFLOW_CI_STEP_TIMEOUT_SECONDS"), "{text}");
+}

@@ -1442,7 +1442,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".codeflow")).expect("create .codeflow");
         std::fs::write(root.join(".codeflow/policy.json"), "{}\n").expect("write policy");
         let run_git = |args: &[&str]| {
-            let status = std::process::Command::new("git")
+            let status = crate::git::command()
                 .args(args)
                 .current_dir(&root)
                 .status()
