@@ -315,7 +315,7 @@ fn release_workflows_keep_same_pr_and_current_main_boundary() {
         "pattern: artifacts-*",
         "merge-multiple: true",
         "releases/tags/${tag}",
-        "commits/tags/${tag}",
+        "commits/refs/tags/${tag}",
         "contents: read",
     ] {
         assert!(
@@ -323,6 +323,12 @@ fn release_workflows_keep_same_pr_and_current_main_boundary() {
             "post-announce workflow is missing {required}"
         );
     }
+    // The short `commits/tags/<tag>` form returns HTTP 422 for an annotated
+    // tag (seen on v4.1.0); only the full ref form resolves it to its commit.
+    assert!(
+        !published.contains("commits/tags/"),
+        "post-announce workflow must resolve the tag through commits/refs/tags/"
+    );
 }
 
 #[test]
