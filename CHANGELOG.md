@@ -98,6 +98,19 @@ erratum below, never an edit of the section.
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
+- **Windows release-candidate guard and test portability (`TSK-1749`).**
+  Excluded read-only Go subcommands (`list`, `test`, `vet`, `env`, `version`)
+  from `conservative_read_roots` in `security/interpreter` so Go single-dash
+  flags (`-json`) are not misread as POSIX archive flags containing `o` and
+  `./...` is not probed as a recursive filesystem glob on Windows. Quoted
+  temporary scratch paths with `shell_quote_path` and portable slashed paths
+  in `git_guard` `sed_grammar_tests` so POSIX shell lexing does not strip
+  Windows backslashes, and calibrated the wall-clock ceiling of
+  `test_large_single_quoted_python_heredoc_evaluates_fast` to 15 seconds under
+  debug, Windows, and `LLVM_PROFILE_FILE` runs while keeping the 2-second
+  ceiling for release builds.
+
+<!-- codeflow:release-impact patch -->
 - **Nested Git runner bodies keep per-word quoting provenance across alias
   expansion.** When `git for-each-repo`, `git bisect run`, multi-word
   `git submodule foreach`, external `git-<name>` programs, or nested runner
