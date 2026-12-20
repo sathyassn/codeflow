@@ -78,15 +78,15 @@ fn clears_grep_search() {
     commit_all(root, "chore: add searchable fixture");
 
     // 1. `security.secret_reads` refusal on `git grep` pathspec magic.
-    let secret_printed = refused(
+    let reads_printed = refused(
         root,
         "exec-guard",
         "git grep token -- ':(exclude)src'",
         "security.secret_reads",
         "GREP_SEARCH",
     );
-    assert!(secret_printed.contains("Grep tool"), "{secret_printed}");
-    assert!(secret_printed.contains("single-quoted"), "{secret_printed}");
+    assert!(reads_printed.contains("Grep tool"), "{reads_printed}");
+    assert!(reads_printed.contains("single-quoted"), "{reads_printed}");
 
     // 2. `security.text_guard` strict refusals on `grep` and `git grep` with
     // run-time expansions name `GREP_SEARCH`, not `INTERPRETER_ARGUMENT`.

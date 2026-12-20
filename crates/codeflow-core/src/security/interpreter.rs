@@ -7742,27 +7742,31 @@ mod tests {
 
         for cmd in grep_cases {
             let violations = evaluate(cmd, &levels, PolicyLevel::Block, &root, &root, Some(&root));
-            let secret = violations
+            let reads_refusal = violations
                 .iter()
                 .find(|v| v.rule == "security.secret_reads")
                 .unwrap_or_else(|| {
                     panic!("expected security.secret_reads refusal for `{cmd}`: {violations:?}")
                 });
-            assert_eq!(secret.level, PolicyLevel::Block, "{cmd}: {secret:?}");
+            assert_eq!(
+                reads_refusal.level,
+                PolicyLevel::Block,
+                "{cmd}: {reads_refusal:?}"
+            );
             assert!(
-                secret.remedy.contains("Grep tool"),
+                reads_refusal.remedy.contains("Grep tool"),
                 "expected Grep tool remedy for `{cmd}`: {}",
-                secret.remedy
+                reads_refusal.remedy
             );
             assert!(
-                secret.remedy.contains("single-quoted"),
+                reads_refusal.remedy.contains("single-quoted"),
                 "expected single-quoted path guidance for `{cmd}`: {}",
-                secret.remedy
+                reads_refusal.remedy
             );
             assert!(
-                secret.remedy.to_ascii_lowercase().contains("narrow"),
+                reads_refusal.remedy.to_ascii_lowercase().contains("narrow"),
                 "expected narrowing guidance for `{cmd}`: {}",
-                secret.remedy
+                reads_refusal.remedy
             );
         }
 
