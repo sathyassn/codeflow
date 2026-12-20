@@ -228,32 +228,24 @@ impl StartupPaths {
     }
 }
 
-/// Whether a normalized filename (ASCII lowercase) is a durable committed
-/// package-manager or toolchain lockfile rather than an ephemeral runtime
-/// lock file.
-fn is_durable_package_lockfile(filename_lower: &str) -> bool {
-    matches!(
-        filename_lower,
-        "cargo.lock"
-            | "yarn.lock"
-            | "poetry.lock"
-            | "uv.lock"
-            | "gemfile.lock"
-            | "composer.lock"
-            | "flake.lock"
-            | "bun.lock"
-            | "pipfile.lock"
-            | "podfile.lock"
-            | "mix.lock"
-            | "pubspec.lock"
-            | "pdm.lock"
-            | "deno.lock"
-            | "gleam.lock"
-            | "paket.lock"
-            | "conan.lock"
-            | "berksfile.lock"
-            | "terraform.lock.hcl"
-    )
+/// Whether a normalized lockfile path (ASCII lowercase parent segments and
+/// filename with `.lock` extension) names a known ephemeral runtime or setup
+/// lockfile rather than an arbitrary user or package-manager lockfile (such as
+/// `Cargo.lock`, `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`).
+fn is_known_ephemeral_lockfile(parent_segments: &[&str], filename_lower: &str) -> bool {
+    // Git lockfiles under `.git/` (`.git/config.lock`, `.git/index.lock`,
+    // `.git/HEAD.lock`, `.git/refs/heads/main.lock`, `.git/*.lock`, etc.).
+    if parent_segments.contains(&".git") {
+        return true;
+    }
+    // CodeFlow runtime lockfiles under `.codeflow/` (such as
+    // `.codeflow/.docs-portal.lock` or `~/.codeflow/locks/full-gate.lock`).
+    if parent_segments.contains(&".codeflow") {
+        return true;
+    }
+    // CodeFlow/agent ephemeral setup locks (such as
+    // `agent-push-identity.setup.lock` or `*.setup.lock`).
+    filename_lower.ends_with(".setup.lock")
 }
 
 /// Strip leading and trailing ASCII space, tab, CR and LF bytes without
@@ -300,11 +292,17 @@ pub fn is_ephemeral_git_config_lock_path(path: &str) -> bool {
     lower == ".git/config.lock" || lower.ends_with("/.git/config.lock")
 }
 
-/// Whether a sandbox path names any ephemeral non-existent lock or temporary
-/// file (such as `.git/config.lock`, `.git/index.lock`, `*.lock` outside
-/// durable package-manager lockfiles, or `*.tmp` / `write.tmp`) that can
-/// trigger Linux `bwrap` placeholder create/unlink races across linked
-/// worktrees (TSK-1746).
+/// Whether a sandbox path names a known ephemeral non-existent lock or
+/// temporary file that can trigger Linux `bwrap` placeholder create/unlink
+/// races across linked worktrees (TSK-1746):
+/// - Git lockfiles (`.git/**/*.lock`, `.git/config.lock`, `.git/index.lock`, etc.)
+/// - CodeFlow/agent ephemeral runtime or setup locks (`.codeflow/**/*.lock`,
+///   `*.setup.lock` such as `agent-push-identity.setup.lock`)
+/// - Ephemeral temporary files (`*.tmp`, such as `write.tmp`)
+///
+/// Arbitrary repository or package-manager lockfiles (such as `Cargo.lock`,
+/// `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`) return `false` and are
+/// never stripped automatically.
 #[must_use]
 pub fn is_ephemeral_bwrap_placeholder_path(path: &str) -> bool {
     if is_ephemeral_git_config_lock_path(path) {
@@ -328,8 +326,8 @@ pub fn is_ephemeral_bwrap_placeholder_path(path: &str) -> bool {
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
     {
-        let under_git = segments[..segments.len().saturating_sub(1)].contains(&".git");
-        return under_git || !is_durable_package_lockfile(filename);
+        let parent_segments = &segments[..segments.len().saturating_sub(1)];
+        return is_known_ephemeral_lockfile(parent_segments, filename);
     }
     false
 }
@@ -757,6 +755,9 @@ mod tests {
             "./.git/config.tmp",
             "./state.tmp",
             ".codeflow/.docs-portal.lock",
+            "~/.codeflow/locks/full-gate.lock",
+            "/**/agent-push-identity.setup.lock",
+            "./agent-push-identity.setup.lock",
         ] {
             assert!(
                 is_ephemeral_bwrap_placeholder_path(hazardous),
@@ -789,7 +790,13 @@ mod tests {
             "./poetry.lock",
             "./Gemfile.lock",
             "./flake.lock",
+            "./pixi.lock",
+            "**/pixi.lock",
+            "./rebar.lock",
+            "./stack.yaml.lock",
+            "./custom-user.lock",
             "./src/not.git/config",
+            "./src/not.git/config.lock",
         ] {
             assert!(
                 !is_ephemeral_bwrap_placeholder_path(safe),
@@ -850,5 +857,53 @@ mod tests {
         assert!(deny_write
             .iter()
             .all(|p| !p.as_str().is_some_and(is_ephemeral_bwrap_placeholder_path)));
+    }
+
+    #[test]
+    fn user_package_lockfiles_like_pixi_lock_are_preserved_while_git_config_lock_is_stripped() {
+        let mut preset = serde_json::json!({
+            "permissions": {"allow": []},
+            "sandbox": {
+                "filesystem": {
+                    "denyWrite": [
+                        "./pixi.lock",
+                        "./rebar.lock",
+                        "./stack.yaml.lock",
+                        "/**/.git/config.lock",
+                        "./.git/config.lock",
+                        "/**/agent-push-identity.setup.lock"
+                    ]
+                }
+            }
+        });
+        table().apply_to_claude_preset(&mut preset);
+        let deny_write = preset["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap();
+        assert!(
+            deny_write.iter().any(|p| p == "./pixi.lock"),
+            "user lockfile pixi.lock must be preserved: {deny_write:?}"
+        );
+        assert!(
+            deny_write.iter().any(|p| p == "./rebar.lock"),
+            "user lockfile rebar.lock must be preserved: {deny_write:?}"
+        );
+        assert!(
+            deny_write.iter().any(|p| p == "./stack.yaml.lock"),
+            "user lockfile stack.yaml.lock must be preserved: {deny_write:?}"
+        );
+        assert!(
+            !deny_write
+                .iter()
+                .any(|p| p == "/**/.git/config.lock" || p == "./.git/config.lock"),
+            ".git/config.lock must be stripped: {deny_write:?}"
+        );
+        assert!(
+            !deny_write
+                .iter()
+                .any(|p| p == "/**/agent-push-identity.setup.lock"),
+            "agent setup lock must be stripped: {deny_write:?}"
+        );
+        assert!(deny_write.iter().any(|p| p == "./.git/config"));
     }
 }

@@ -1115,6 +1115,10 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push("./Cargo.lock".into());
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array_mut()
+            .unwrap()
+            .push("./pixi.lock".into());
         settings["permissions"]["deny"]
             .as_array_mut()
             .unwrap()
@@ -1134,6 +1138,7 @@ mod tests {
         );
         assert!(findings[0].contains("bwrap"), "{findings:?}");
         assert!(!findings[0].contains("Cargo.lock"), "{findings:?}");
+        assert!(!findings[0].contains("pixi.lock"), "{findings:?}");
 
         // Removing .git/config protection is flagged too.
         settings["sandbox"]["filesystem"]["denyWrite"]

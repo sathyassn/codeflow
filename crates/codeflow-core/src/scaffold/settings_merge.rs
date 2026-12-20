@@ -2122,8 +2122,10 @@ mod tests {
                         "/**/.git/config.lock",
                         "./.git/config.lock",
                         "/**/.git/index.lock",
+                        "/**/agent-push-identity.setup.lock",
                         "/**/write.tmp",
                         "./Cargo.lock",
+                        "./pixi.lock",
                         "./custom-protected.txt"
                     ]
                 },
@@ -2160,6 +2162,10 @@ mod tests {
             assert!(
                 deny_write.iter().any(|e| e == "./Cargo.lock"),
                 "durable package lockfile must stay: {deny_write:?}"
+            );
+            assert!(
+                deny_write.iter().any(|e| e == "./pixi.lock"),
+                "arbitrary user package lockfile (pixi.lock) must stay: {deny_write:?}"
             );
             assert!(
                 deny_write.iter().any(|e| e == "./custom-protected.txt"),
