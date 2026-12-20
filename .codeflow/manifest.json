@@ -71,7 +71,7 @@
     ".agents/skills/cf-design/SKILL.md": {
       "src": "agents/skills/cf-design/SKILL.md",
       "ownership": "managed",
-      "sha256": "e69331e3336e31aeb72668656d002fd0e918a16835fbfb0d3ce8f78a76b0f61e",
+      "sha256": "5d45d8ab18c58525f68984b796d6595011e0891bf81aab5af86eb79b46f3e04c",
       "exec": false
     },
     ".agents/skills/cf-design/agents/openai.yaml": {
@@ -107,7 +107,7 @@
     ".agents/skills/cf-docs-portal/SKILL.md": {
       "src": "agents/skills/cf-docs-portal/SKILL.md",
       "ownership": "managed",
-      "sha256": "1b34acaa034cb8cc82e36b6b59745777466074f924a655f4f2d82bf09cae6fcd",
+      "sha256": "c4c68fd36ea4bed30a2bba3cbc3bc61bff105f41f732e6afa1070976de50e660",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/agents/openai.yaml": {
@@ -143,7 +143,7 @@
     ".agents/skills/cf-docs-portal/resources/design-system/README.md": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "7853da0eb49b32787b278e1dcde868c8169e8eb875a3441121f9c79ecd986bb8",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/chrome.css": {
@@ -473,7 +473,7 @@
     ".agents/skills/cf-docs-portal/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-docs-portal/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b065327af79c406fe4bb5e831b19638d12d96e3d7059de967540762566c90e27",
       "exec": false
     },
     ".agents/skills/cf-editorial-review/SKILL.md": {
@@ -923,7 +923,7 @@
     ".agents/skills/cf-present/SKILL.md": {
       "src": "agents/skills/cf-present/SKILL.md",
       "ownership": "managed",
-      "sha256": "904f171385a6d6f04c29034f845acb63588b81bc6d7f97f179a84bba25f16071",
+      "sha256": "10d454f1416a0a3bbe00e34fdcc3cdee5898c8da6513c99672cfde2738105ea6",
       "exec": false
     },
     ".agents/skills/cf-present/agents/openai.yaml": {
@@ -971,7 +971,7 @@
     ".agents/skills/cf-present/resources/design-system/README.md": {
       "src": "agents/skills/cf-present/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "7853da0eb49b32787b278e1dcde868c8169e8eb875a3441121f9c79ecd986bb8",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/chrome.css": {
@@ -1307,7 +1307,7 @@
     ".agents/skills/cf-present/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-present/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b065327af79c406fe4bb5e831b19638d12d96e3d7059de967540762566c90e27",
       "exec": false
     },
     ".agents/skills/cf-review/SKILL.md": {
@@ -1469,7 +1469,7 @@
     ".claude/skills/cf-design/SKILL.md": {
       "src": "agents/skills/cf-design/SKILL.md",
       "ownership": "managed",
-      "sha256": "e69331e3336e31aeb72668656d002fd0e918a16835fbfb0d3ce8f78a76b0f61e",
+      "sha256": "5d45d8ab18c58525f68984b796d6595011e0891bf81aab5af86eb79b46f3e04c",
       "exec": false
     },
     ".claude/skills/cf-design/agents/openai.yaml": {
@@ -1505,7 +1505,7 @@
     ".claude/skills/cf-docs-portal/SKILL.md": {
       "src": "agents/skills/cf-docs-portal/SKILL.md",
       "ownership": "managed",
-      "sha256": "1b34acaa034cb8cc82e36b6b59745777466074f924a655f4f2d82bf09cae6fcd",
+      "sha256": "c4c68fd36ea4bed30a2bba3cbc3bc61bff105f41f732e6afa1070976de50e660",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/agents/openai.yaml": {
@@ -1541,7 +1541,7 @@
     ".claude/skills/cf-docs-portal/resources/design-system/README.md": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "7853da0eb49b32787b278e1dcde868c8169e8eb875a3441121f9c79ecd986bb8",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/chrome.css": {
@@ -1871,7 +1871,7 @@
     ".claude/skills/cf-docs-portal/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-docs-portal/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b065327af79c406fe4bb5e831b19638d12d96e3d7059de967540762566c90e27",
       "exec": false
     },
     ".claude/skills/cf-editorial-review/SKILL.md": {
@@ -2321,7 +2321,7 @@
     ".claude/skills/cf-present/SKILL.md": {
       "src": "agents/skills/cf-present/SKILL.md",
       "ownership": "managed",
-      "sha256": "904f171385a6d6f04c29034f845acb63588b81bc6d7f97f179a84bba25f16071",
+      "sha256": "10d454f1416a0a3bbe00e34fdcc3cdee5898c8da6513c99672cfde2738105ea6",
       "exec": false
     },
     ".claude/skills/cf-present/agents/openai.yaml": {
@@ -2369,7 +2369,7 @@
     ".claude/skills/cf-present/resources/design-system/README.md": {
       "src": "agents/skills/cf-present/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "7853da0eb49b32787b278e1dcde868c8169e8eb875a3441121f9c79ecd986bb8",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/chrome.css": {
@@ -2705,7 +2705,7 @@
     ".claude/skills/cf-present/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-present/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b065327af79c406fe4bb5e831b19638d12d96e3d7059de967540762566c90e27",
       "exec": false
     },
     ".claude/skills/cf-review/SKILL.md": {

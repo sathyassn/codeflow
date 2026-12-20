@@ -1,6 +1,6 @@
 ---
 name: cf-design
-description: Establish and settle proportionate product, UX, interaction, composition, and visual-design intent before implementing or materially reshaping a user-facing surface. Use for web, mobile, tablet, desktop, native, or other interfaces when work changes experience direction, hierarchy, composition, interaction, brand expression, typography, colour, layout, imagery, or motion, and for fidelity review against an accepted direction. Conform without ceremony for bounded changes and skip cosmetic edits with explicit design intent.
+description: Establish and settle proportionate product, UX, interaction, composition, and visual-design intent before implementing or materially reshaping a user-facing surface. Use for web, mobile, tablet, desktop, native, or other interfaces when work changes experience direction, hierarchy, composition, interaction, brand expression, typography, colour, layout, imagery, or motion, and for fidelity review against an accepted direction. Conform without ceremony for bounded changes and skip cosmetic edits with explicit design intent. For a consuming project's own product; never for the CodeFlow and Agent Fleet house design system that `cf-present` and `cf-docs-portal` use.
 ---
 
 # cf-design: design direction before implementation
@@ -8,6 +8,12 @@ description: Establish and settle proportionate product, UX, interaction, compos
 Produce the design intent that the quality contract later verifies, grounded in
 the creator, audience, context, subject, and systems in force. Design is a
 reasoned product decision, not decoration or a catalog of fashionable patterns.
+
+**Scope.** This skill designs a consuming project's own product surfaces. It
+is not the CodeFlow and Agent Fleet house design system: that shared system
+styles `cf-present`, `cf-docs-portal` and the surfaces built on them, and
+those skills own it and its kit. Do not use this skill to change the house
+system, and do not apply the house system to a product.
 
 This supports `cf-model-orchestrator`, which owns Plan vN and settlement. The
 role qualified as `claude-judgment-primary` **produces** design in its own
@@ -40,7 +46,7 @@ not settle a genuinely new explanation, collection, comparison, journey, or
 interaction. Resolve each at the rung its own evidence requires; neither
 promote a tweak into a redesign nor use an existing system to avoid resolving
 something new. Utility surfaces (portal, present) load `cf-docs-portal` or
-`cf-present` instead.
+`cf-present` instead. They follow the house design system, not this skill.
 
 ## 2. Inspect before inventing
 
@@ -102,7 +108,8 @@ Clarify when missing intent would materially change the outcome; otherwise use
 the safest established convention and disclose the assumption.
 
 The consuming product owns its themes, palettes, and tokens; CodeFlow supplies
-no preset and no house style. This skill never absorbs a CodeFlow utility's
+no preset and no house style for a product. The house design system covers
+only CodeFlow's own utility surfaces. This skill never absorbs a CodeFlow utility's
 runtime mechanics. A utility may use this reasoning for its own design, but its
 themes, components, and runtime choices never become a product's direction, and
 product evidence reaches a utility only by explicit project choice.

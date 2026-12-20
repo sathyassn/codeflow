@@ -5,6 +5,15 @@ reference page from this folder and the whole system works with no build step:
 three skins, light and dark, the Display panel, the panels, search, the figures
 and the present Comment flow. Both products consume generated files from the same modular token source.
 
+## Scope and ownership
+
+This kit is the CodeFlow and Agent Fleet house design system. It governs
+`cf-present`, `cf-docs-portal` and every surface built on them. Agent Fleet
+carries the same system in its `agent-fleet-design` skill, so a change to
+tokens or visual grammar is made and landed in both repositories together.
+It is not `cf-design`: that skill designs a consuming project's own product,
+and this kit is never that product's design authority.
+
 ## Files
 
 | File | What it is |

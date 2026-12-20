@@ -13,6 +13,14 @@ Each invocation **reuses the utility design system**. Author **this session's**
 subject into catalog blocks; the runtime owns chrome, themes, and Comment. Do
 not rebuild Comment UI or invent a second visual language.
 
+That system is the **CodeFlow and Agent Fleet house design system**. It
+governs this surface, `cf-docs-portal` and every surface built on them, and
+its kit is [resources/design-system/](resources/design-system/README.md).
+Agent Fleet carries the same system in its `agent-fleet-design` skill, so a
+change to tokens or visual grammar is made and landed in both repositories
+together. `cf-design` is a different skill: it designs a consuming project's
+own product and never governs this surface.
+
 A supporting flow inside `cf-model-orchestrator` for routed repository
 work: it changes how a result is reviewed, never the accepted plan, model
 seats, producer/reviewer duties, or evidence requirements. Invoke it at the
@@ -38,8 +46,8 @@ Use `cf-present` when at least one is true:
 
 Stay in chat for a short answer, a small list, one simple figure, or a status
 update that needs no interaction. Do not turn formatting preference into a
-runtime session. Use `cf-design` for a consuming product's design direction
-and `cf-docs-portal` for durable repository documentation; product UI never
+runtime session. Use `cf-design` only for a consuming product's design
+direction and `cf-docs-portal` for durable repository documentation; product UI never
 inherits this utility's themes or components; portal shares craft, not present
 chrome or Comment.
 

@@ -7,9 +7,12 @@ points to is `figure-grammar.md`, both also byte-identical; the
 profile-specific rules live in each skill's `references/visual-craft.md`. The
 durable architecture record is `docs/architecture/utility-presentation.md`
 (ADR-0053, ADR-0063, ADR-0068).
-**Product name:** CodeFlow **utility presentation system**.
-**Not:** product brand, consuming-app design system, free-form agent HTML, or
-internal exploration codenames.
+**Product name:** CodeFlow **utility presentation system**. Its tokens and
+visual grammar are the CodeFlow and Agent Fleet house design system, shared
+with Agent Fleet's `agent-fleet-design` skill; a change is made in both
+repositories together.
+**Not:** product brand, consuming-app design system (that is `cf-design`),
+free-form agent HTML, or internal exploration codenames.
 
 Stack boundaries: ADR-0049 (present: Rust document / Preact chrome), ADR-0048
 (portal: Starlight + Pagefind), ADR-0053 (shared utility craft).

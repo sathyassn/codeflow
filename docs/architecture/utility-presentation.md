@@ -13,6 +13,12 @@ altitude and figure grammar apply to a bounded review session and to a durable
 repository guide.
 
 It is not the design system of a product that consumes CodeFlow.
+That product's design direction belongs to `cf-design`, which never governs
+these surfaces.
+
+This system is the CodeFlow and Agent Fleet house design system. Agent Fleet
+carries the same tokens and visual grammar in its `agent-fleet-design` skill,
+so a change to either is made and landed in both repositories together.
 
 The two surfaces differ only in job.
 

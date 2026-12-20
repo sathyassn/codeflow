@@ -18,6 +18,12 @@ system as `cf-present`: author repository sources; the portal applies
 tokens, altitude and the figure grammar. Do not copy present Comment chrome
 or lifecycle.
 
+That system is the **CodeFlow and Agent Fleet house design system**. It
+governs the portal, `cf-present` and every surface built on them, and its
+kit is [resources/design-system/](resources/design-system/README.md). Agent
+Fleet carries the same system in its `agent-fleet-design` skill, so a change
+to tokens or visual grammar is made and landed in both repositories together.
+
 **Before theming, layering, or authoring portal pages, load in order:**
 
 1. [resources/explanation-method.md](resources/explanation-method.md):
@@ -35,7 +41,7 @@ wall, a marketing layout, or a page that is the source Markdown re-rendered
 fails this skill: the portal composes sources visually.
 
 Apply `cf-design` only when the **consuming product** needs experience
-direction, never to utility portal themes; utility tokens and Starlight
+direction, never to utility portal themes or the house design system; utility tokens and Starlight
 components are never product brand authority; product DS stays out of the
 portal. Apply `cf-editorial-review` by its trigger.
 

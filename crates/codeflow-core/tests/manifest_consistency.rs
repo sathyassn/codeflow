@@ -2435,6 +2435,51 @@ fn presentation_skills_load_the_explanation_method_first() {
     );
 }
 
+/// `cf-design` designs a consuming project's own product; the shared
+/// CodeFlow and Agent Fleet house design system governs `cf-present`,
+/// `cf-docs-portal` and their kit, and changes land in both repositories.
+#[test]
+fn house_design_system_and_cf_design_keep_their_boundary() {
+    let skills = repo_root().join("assets/base/agents/skills");
+    let read = |path: &str| {
+        normalized_whitespace(
+            &std::fs::read_to_string(skills.join(path))
+                .unwrap_or_else(|error| panic!("{path} is readable: {error}")),
+        )
+    };
+    let design = read("cf-design/SKILL.md");
+    // The first clause sits only in the frontmatter description, the
+    // trigger a harness reads before it loads the skill.
+    for clause in [
+        "For a consuming project's own product; never for the CodeFlow and Agent Fleet house design system",
+        "It is not the CodeFlow and Agent Fleet house design system",
+        "Do not use this skill to change the house system",
+    ] {
+        assert!(
+            design.contains(clause),
+            "cf-design must state its boundary: {clause}"
+        );
+    }
+    for path in [
+        "cf-present/SKILL.md",
+        "cf-docs-portal/SKILL.md",
+        "cf-present/resources/design-system/README.md",
+        "cf-docs-portal/resources/design-system/README.md",
+    ] {
+        let text = read(path);
+        for clause in [
+            "CodeFlow and Agent Fleet house design system",
+            "`agent-fleet-design`",
+            "landed in both repositories together",
+        ] {
+            assert!(
+                text.contains(clause),
+                "{path} must name the shared house design system: {clause}"
+            );
+        }
+    }
+}
+
 /// One measured count per family, read off the SVG specimen's facts: stop
 /// bars, copies, act markers, calls, states, covered cells, compares and
 /// critical edges.
