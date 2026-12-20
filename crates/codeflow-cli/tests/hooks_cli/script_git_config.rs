@@ -569,3 +569,106 @@ test_bad() {\n\
         );
     }
 }
+
+#[test]
+fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_real_scripts() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "task/tsk-1751");
+
+    // Plain non-executable >256 KiB data file (no shebang).
+    let big_data = dir.path().join("big_data.txt");
+    let data_body = "plain log line\n".repeat(20_000);
+    assert!(data_body.len() > 256 * 1024);
+    std::fs::write(&big_data, &data_body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&big_data, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let big_data_s = shell_path(&big_data);
+
+    // Oversized executable shell script (>256 KiB).
+    let mut big_sh_body = "#!/bin/sh\n".to_string();
+    big_sh_body.push_str(&"# padding\n".repeat(30_000));
+    let big_sh = write_script(dir.path(), "big.sh", &big_sh_body);
+    let big_sh_s = shell_path(&big_sh);
+
+    // Oversized Python script (>256 KiB, non-executable).
+    let big_py = dir.path().join("big.py");
+    let mut big_py_body = "print('ok')\n".to_string();
+    big_py_body.push_str(&"# padding\n".repeat(30_000));
+    std::fs::write(&big_py, &big_py_body).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&big_py, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let big_py_s = shell_path(&big_py);
+
+    // Direct grep/egrep/fgrep/rg with unquoted `$` regex anchors pass with exit 0.
+    for allowed in [
+        format!("grep foo$ {big_data_s}"),
+        format!("grep -E ^foo|bar$ {big_data_s}"),
+        format!("grep -E (foo|bar)$ {big_data_s}"),
+        format!("egrep ^foo|bar$ {big_data_s}"),
+        format!("fgrep foo$ {big_data_s}"),
+        format!("rg ^foo|bar$ {big_data_s}"),
+    ] {
+        let out = run_git_guard(dir.path(), &allowed);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "expected exit 0 for `{allowed}`, stderr:\n{stderr}"
+        );
+        assert!(
+            !stderr.contains("git.policy_authority"),
+            "unexpected `git.policy_authority` for `{allowed}`:\n{stderr}"
+        );
+    }
+
+    // Unread-launcher / unread-runner wrappers around grep/egrep/fgrep/rg do not
+    // misclassify the >256 KiB plain data file under git.policy_authority.
+    for no_policy_authority in [
+        format!("flock /tmp/x grep foo$ {big_data_s}"),
+        format!("xargs -P4 grep -n ^foo$ {big_data_s}"),
+        format!("timeout --bad 10 rg foo$ {big_data_s}"),
+        format!("env --bad egrep foo$ {big_data_s}"),
+        format!("busybox grep foo$ {big_data_s}"),
+    ] {
+        let out = run_git_guard(dir.path(), &no_policy_authority);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains("git.policy_authority"),
+            "unexpected `git.policy_authority` for `{no_policy_authority}`:\n{stderr}"
+        );
+    }
+
+    // Negative security checks: real executed >256 KiB scripts and substitutions
+    // still refuse under git.policy_authority.
+    for refused in [
+        format!("sh {big_sh_s}"),
+        format!("bash {big_sh_s}"),
+        format!("python3 {big_py_s}"),
+        "./big.sh".to_string(),
+        big_sh_s.clone(),
+        format!("flock /tmp/x {big_sh_s}"),
+        format!("flock /tmp/x grep foo$ python3 {big_py_s}"),
+        format!("timeout --bad grep 10 {big_sh_s}"),
+        format!("flock /tmp/x rg --pre {big_sh_s} foo$ {big_data_s}"),
+        format!("grep $({big_sh_s}) {big_data_s}"),
+        format!("grep $(python3 {big_py_s}) {big_data_s}"),
+    ] {
+        let out = run_git_guard(dir.path(), &refused);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "expected exit 2 for `{refused}`, stderr:\n{stderr}"
+        );
+        assert!(
+            stderr.contains("git.policy_authority"),
+            "expected `git.policy_authority` for `{refused}`:\n{stderr}"
+        );
+    }
+}

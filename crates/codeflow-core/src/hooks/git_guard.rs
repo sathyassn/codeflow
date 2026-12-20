@@ -1229,7 +1229,9 @@ fn evaluate_report_with_runners(
             ProgramKind::Other
                 if marks
                     .get(words.len() - args.len() - 1)
-                    .is_some_and(|marked| expands_marked(marked) || unread_pattern(marked)) =>
+                    .is_some_and(|marked| {
+                        expands_marked_live(marked) || unread_pattern(marked)
+                    }) =>
             {
                 let moved = line.moves_for(&shell, top_level, &tokens);
                 let from = violations.len();
@@ -1266,7 +1268,8 @@ fn evaluate_report_with_runners(
         // launcher, so each rule keeps its verdict with hook integrity off
         // (TSK-1490).
         let chosen = words.len() - args.len() - 1;
-        for at in unread_starts(&words) {
+        let unread = launch_walk(&words).1;
+        for at in unread_starts_from(&words, unread) {
             if at == chosen {
                 continue;
             }
@@ -1287,7 +1290,10 @@ fn evaluate_report_with_runners(
                 }
                 ProgramKind::Gh => check_gh(args, ctx, violations),
                 ProgramKind::Other => {
-                    script_env::check_segment(
+                    let unread_grep_data = unread.is_some_and(|unread_at| {
+                        is_unread_grep_data_file_arg(&words, unread_at, at)
+                    }) && !command.contains("chmod");
+                    script_env::check_segment_with_options(
                         segment,
                         &words,
                         program,
@@ -1296,6 +1302,7 @@ fn evaluate_report_with_runners(
                         cwd,
                         ctx.policy,
                         violations,
+                        unread_grep_data,
                     );
                 }
             }
@@ -8278,9 +8285,11 @@ fn expand_segments(
                     bodies.push(literals.fill_words(&words));
                 } else {
                     out.unread_commands.push(program.to_string());
-                    // A substitution keeps git-guard's own refusal, and a
-                    // `$` a quote made literal fills in nothing.
-                    if !program.contains(['`', '\u{1}', '\u{2}']) && expands_marked(marked) {
+                    // A substitution keeps git-guard's own refusal, a `$` a
+                    // quote made literal fills in nothing, and a lone trailing
+                    // `$` (such as an unquoted regex anchor `foo$` or `$`)
+                    // stays literal in POSIX sh, bash, and zsh (TSK-1751).
+                    if !program.contains(['`', '\u{1}', '\u{2}']) && expands_marked_live(marked) {
                         read_unread(&mut alternatives);
                     }
                 }
@@ -15836,6 +15845,29 @@ pub(crate) fn expands_marked(word: &str) -> bool {
     })
 }
 
+/// Whether a marked word holds a live shell expansion that can actually
+/// expand at run time, excluding a lone trailing `$` at the end of the word
+/// (such as an unquoted regex anchor `foo$` or `$`, which POSIX sh, bash, and
+/// zsh keep literal; `TSK-1751`). Any `$` followed by another character, any
+/// backtick, or any lifted substitution stays `true` (fail-closed).
+fn expands_marked_live(word: &str) -> bool {
+    let mut chars = word.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '`' | '\u{1}' | '\u{2}') {
+            return true;
+        }
+        let is_live_dollar = c == '$' || marked_char(c) == Some(('$', true));
+        let is_other_live = marked_char(c).is_some_and(|(ch, live)| live && ch != '$');
+        if is_other_live {
+            return true;
+        }
+        if is_live_dollar && chars.peek().is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 /// A marked word as shell text that reads back as the same marked word
 /// (TSK-1456): unquoted characters stay unquoted, so a brace, pattern or
 /// `=` reading still applies to them, and each stand-in goes back inside
@@ -16334,12 +16366,248 @@ pub(crate) fn strip_launchers(tokens: &[String]) -> Option<(&str, &[String])> {
 /// judge each one, with the repository left unresolved by that launcher
 /// (TSK-1490). Empty when every launcher is read.
 pub(crate) fn unread_starts(tokens: &[String]) -> Vec<usize> {
-    let Some(unread) = launch_walk(tokens).1 else {
+    unread_starts_from(tokens, launch_walk(tokens).1)
+}
+
+fn unread_starts_from(tokens: &[String], unread: Option<usize>) -> Vec<usize> {
+    let Some(unread) = unread else {
         return Vec::new();
     };
     (unread + 1..tokens.len())
         .filter(|&at| !tokens[at].starts_with('-'))
         .collect()
+}
+
+/// Whether `word` names a `grep`-family search command (`grep`, `egrep`,
+/// `fgrep`, `rg`, or GNU-prefixed `ggrep`/`gegrep`/`gfgrep`), either bare or
+/// from a standard `bin/` directory (`TSK-1751`). Paths outside `bin/` (such
+/// as a lockfile `/tmp/grep`) are excluded so they are never mistaken for the
+/// search command.
+fn is_grep_family_command(word: &str) -> bool {
+    if word.contains('/') || word.contains('\\') {
+        let Some(parent) = Path::new(word).parent().and_then(Path::file_name) else {
+            return false;
+        };
+        if !parent.eq_ignore_ascii_case("bin") {
+            return false;
+        }
+    }
+    let name = basename(word);
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    matches!(
+        name,
+        "grep" | "egrep" | "fgrep" | "rg" | "ggrep" | "gegrep" | "gfgrep"
+    )
+}
+
+fn grep_family_short_takes_value(is_rg: bool, ch: char) -> bool {
+    if is_rg {
+        matches!(
+            ch,
+            'A' | 'B' | 'C' | 'E' | 'g' | 'j' | 'M' | 'm' | 'r' | 't' | 'T'
+        )
+    } else {
+        matches!(ch, 'A' | 'B' | 'C' | 'm' | 'd' | 'D')
+    }
+}
+
+fn grep_family_long_takes_value(is_rg: bool, flag: &str) -> bool {
+    if is_rg {
+        matches!(
+            flag,
+            "--after-context"
+                | "--before-context"
+                | "--context"
+                | "--color"
+                | "--colors"
+                | "--context-separator"
+                | "--encoding"
+                | "--engine"
+                | "--field-context-separator"
+                | "--field-match-separator"
+                | "--glob"
+                | "--iglob"
+                | "--ignore-file"
+                | "--max-columns"
+                | "--max-count"
+                | "--max-depth"
+                | "--max-filesize"
+                | "--path-separator"
+                | "--replace"
+                | "--sort"
+                | "--sortr"
+                | "--threads"
+                | "--type"
+                | "--type-add"
+                | "--type-clear"
+                | "--type-not"
+        )
+    } else {
+        matches!(
+            flag,
+            "--after-context"
+                | "--before-context"
+                | "--context"
+                | "--binary-files"
+                | "--devices"
+                | "--directories"
+                | "--exclude"
+                | "--exclude-from"
+                | "--exclude-dir"
+                | "--include"
+                | "--label"
+                | "--max-count"
+                | "--color"
+                | "--colour"
+        )
+    }
+}
+
+enum GrepShortStep {
+    Continue(usize),
+    Decision(bool),
+}
+
+fn step_grep_short_cluster(
+    cluster: &str,
+    is_rg: bool,
+    idx: usize,
+    at: usize,
+    has_explicit_pattern: &mut bool,
+) -> GrepShortStep {
+    for (offset, ch) in cluster.char_indices() {
+        let at_end = offset + ch.len_utf8() == cluster.len();
+        if ch == 'e' {
+            *has_explicit_pattern = true;
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(false);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+        if ch == 'f' {
+            *has_explicit_pattern = true;
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(true);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+        if grep_family_short_takes_value(is_rg, ch) {
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(false);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+    }
+    GrepShortStep::Continue(idx + 1)
+}
+
+/// Whether `tokens[at]` (discovered by [`unread_starts`] after `unread`) sits
+/// in a data-file operand position of a preceding `grep`/`egrep`/`fgrep`/`rg`
+/// invocation (`TSK-1751`).
+///
+/// Fails closed (returns `false`) when `tokens[at]` contains a command
+/// substitution, when no `grep`-family command precedes `at`, when `rg` uses
+/// `--pre` or `--pre-glob` (which executes an external program), or when `at`
+/// is the first positional argument with no preceding pattern (`-e`/`-f` or a
+/// positional regex).
+fn is_unread_grep_data_file_arg(tokens: &[String], unread: usize, at: usize) -> bool {
+    if at <= unread + 1 || at >= tokens.len() || has_substitution(&tokens[at]) {
+        return false;
+    }
+    let Some(grep_at) = (unread + 1..at).find(|&idx| is_grep_family_command(&tokens[idx])) else {
+        return false;
+    };
+    let name = basename(&tokens[grep_at]);
+    let is_rg = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name)
+        == "rg";
+    if is_rg
+        && tokens[grep_at + 1..]
+            .iter()
+            .take_while(|opt| opt.as_str() != "--")
+            .any(|opt| {
+                opt == "--pre"
+                    || opt == "--pre-glob"
+                    || opt.starts_with("--pre=")
+                    || opt.starts_with("--pre-glob=")
+            })
+    {
+        return false;
+    }
+
+    let mut has_explicit_pattern = false;
+    let mut positional_count = 0usize;
+    let mut end_of_options = false;
+    let mut idx = grep_at + 1;
+    while idx <= at {
+        let word = tokens[idx].as_str();
+        if !end_of_options {
+            if word == "--" {
+                end_of_options = true;
+                idx += 1;
+                continue;
+            }
+            if matches!(word, "-e" | "--regexp") {
+                has_explicit_pattern = true;
+                if idx + 1 == at {
+                    return false;
+                }
+                idx += 2;
+                continue;
+            }
+            if matches!(word, "-f" | "--file") {
+                has_explicit_pattern = true;
+                if idx + 1 == at {
+                    return true;
+                }
+                idx += 2;
+                continue;
+            }
+            if word.starts_with("--regexp=") || word.starts_with("--file=") {
+                has_explicit_pattern = true;
+                idx += 1;
+                continue;
+            }
+            if word.starts_with("--") {
+                if !word.contains('=') && grep_family_long_takes_value(is_rg, word) {
+                    if idx + 1 == at {
+                        return false;
+                    }
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+                continue;
+            }
+            if let Some(cluster) = word.strip_prefix('-').filter(|rest| !rest.is_empty()) {
+                match step_grep_short_cluster(cluster, is_rg, idx, at, &mut has_explicit_pattern) {
+                    GrepShortStep::Continue(next) => idx = next,
+                    GrepShortStep::Decision(res) => return res,
+                }
+                continue;
+            }
+        }
+        if idx == at {
+            return has_explicit_pattern || positional_count >= 1;
+        }
+        positional_count += 1;
+        idx += 1;
+    }
+    false
 }
 
 /// [`strip_launchers`]' walk: the index of the program, `None` for `env

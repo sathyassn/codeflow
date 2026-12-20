@@ -266,6 +266,17 @@ erratum below, never an edit of the section.
   CI workflow to run full Linux, Windows, coverage, and release gates on every
   push to `main` under unique per-push concurrency groups.
 
+<!-- codeflow:release-impact patch -->
+- **Prevent `git.policy_authority` from scanning `grep` data file arguments as executed scripts (`TSK-1751`).**
+  Narrowed `git-guard` speculative `unread_starts` script inspection and
+  trailing-`$` program-word expansion handling so plain non-executable data
+  files over the 256 KiB `SCRIPT_INSPECT_LIMIT` passed to `grep`, `egrep`,
+  `fgrep`, or `rg` (including unquoted `$` regex anchors and unread-launcher
+  wrappers) are no longer misclassified as executed scripts. Explicit shells
+  and interpreters (`sh`, `bash`, `python3`, `node`, `perl`, `ruby`, `source`),
+  direct executable or `#!` scripts, `rg --pre` preprocessors, `chmod` chains,
+  and unresolved command substitutions (`$(...)`) remain inspected fail-closed.
+
 ## [4.0.0]
 
 ### Added
