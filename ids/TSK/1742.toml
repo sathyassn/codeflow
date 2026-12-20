@@ -1,0 +1,11 @@
+id = "TSK-1742"
+uid = "9113b51b-c69b-4c0e-b24c-12068af5e21f"
+kind = "TSK"
+title = "Work boards: codeflow board render (static offline page, cards, expansion, filters, stamp banner, cf-design v7.2 first)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T12:09:01Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
