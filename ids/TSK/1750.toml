@@ -1,0 +1,11 @@
+id = "TSK-1750"
+uid = "468cf080-78ce-42d7-a490-1f3aed685a21"
+kind = "TSK"
+title = "Ignore pipe characters inside quoted arguments in exec-guard"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T16:52:11Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
