@@ -236,10 +236,11 @@ Release impact rules for each PR:
 The event that starts a hosted run decides which suites it runs. A push to
 an integration line starts no hosted run (permanent placement, operator
 ruling 2026-11-11). Until the line gate ships, a pull request into a line
-runs only the short checks below (Director ruling, 2026-11-11). While
-`main` is relaxed (operator decision, 2026-11-11), a pull request into
-`main` runs the same short checks, and the full Linux and Windows suites
-run only on the daily run of `main`'s tip and on a manual dispatch.
+runs only the short checks below (Director ruling, 2026-11-11). While pull requests into `main` are relaxed (operator decision, 2026-11-11),
+a pull request into `main` runs the same short checks; every push to `main`
+runs the full Linux, Windows and release suites (reusing an exact-tree pull
+request run when both verdicts already passed), alongside the daily run of
+`main`'s tip and a manual dispatch.
 [ADR-0097](decisions/ADR-0097-ci-suite-placement-by-event.md) records the
 placement by event and its dated history, and
 [ADR-0102](decisions/ADR-0102-a-marked-epic-reaches-main-once-and-complete-and.md)
@@ -342,17 +343,23 @@ The table below is what the workflows run today, while `main` is relaxed.
   failing tests. Windows proof comes from the nightly (today, daily) run or
   a manual dispatch on `main`, and from any pull request into `main` that
   touches gate, build or workflow files.
-- Verdict reuse applies only to a push to `main`. While `main` is relaxed a
-  push runs no suite, so nothing is reused for now; the daily run and a
-  manual dispatch run the suites. After the restore, the push reuses every
-  check its pull request's run passed, the security, policy and admission
-  jobs included, only under strict equality (ruling 2).
+- Verdict reuse applies only to a push to `main`. Today a push to `main`
+  runs the full Linux, Windows and release suites whenever reuse does not
+  prove an exact-tree pull request run already passed both `codeflow gates`
+  and `windows` (while pull requests into `main` run only short checks, no
+  pull request supplies both verdicts, so every push to `main` runs the
+  suites in full alongside the daily run and a manual dispatch). After the
+  restore, the push reuses every check its pull request's run passed, the
+  security, policy and admission jobs included, only under strict equality
+  (ruling 2).
 - A push to an integration line starts no run (permanent placement,
   operator ruling 2026-11-11), so no line push run is cancelled. A newer
   pull request run on a ref cancels the older one (the `concurrency` block
-  in `codeflow-ci.yml`). A run for a push to `main`, a scheduled run or a
-  dispatched run is never cancelled in progress; GitHub may still replace a
-  pending run in the same group.
+  in `codeflow-ci.yml`). Each push to `main` gets its own concurrency group
+  (`run_id` and `run_attempt`), so neither an in-progress nor a pending push
+  run is cancelled or replaced; a scheduled run or a dispatched run is never
+  cancelled in progress, though GitHub may still replace a pending run in
+  the same group.
 - Local full gates keep coverage instrumentation whatever the event.
 
 The workflows apply the table as follows:
@@ -360,13 +367,15 @@ The workflows apply the table as follows:
 - `codeflow-ci.yml`, `codeflow-registry.yml` and `codeflow-release.yml`
   name no `integration/**` branch under `push`, so a line push starts none
   of them.
-- While `main` is relaxed, every Linux gate job, every full-suite Windows
-  job (the test build, the partitions, the checks and the journeys) and
-  both verdict jobs in `codeflow-ci.yml` run only on `schedule` and
-  `workflow_dispatch`. The reduced Windows tier is removed. The image
-  and provenance helper jobs keep their other events. The workflow's
-  header lists what restoring `main`'s checks adds back; the restore adds
-  no clause for a line push or a line pull request.
+- While pull requests into `main` remain relaxed, every Linux gate job
+  (including `gates-release`), every full-suite Windows job (the test build,
+  the partitions, the checks and the journeys) and both verdict jobs in
+  `codeflow-ci.yml` run on every `push` to `main` or `master` (unless reuse
+  proves an exact-tree pull request run already passed both verdicts), on
+  `schedule` and on `workflow_dispatch`. The reduced Windows tier is
+  removed. The image and provenance helper jobs keep their other events. The
+  workflow's header lists what restoring `main`'s checks adds back; the
+  restore adds no clause for a line push or a line pull request.
 - The scheduled run of `codeflow-ci.yml` is daily (05:37 UTC), tests
   `main`'s tip and does not block a merge. The separate daily Windows
   workflows (`windows-daily.yml`, `windows-daily-verdict.yml`) are switched

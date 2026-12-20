@@ -56,15 +56,16 @@ on:
 
 # Pull request runs, reruns included, keep one group per ref, and a newer
 # run cancels the older one. No other run is cancelled in progress or
-# cancels anything: a push to main or master, a schedule or a dispatch;
-# GitHub may still replace a pending run in the same group. The event is
-# part of the group, so runs of two events never share one.
-# A push rerun (run_attempt above 1) gets a group of its own run id and
-# attempt, so rerunning an old push cannot replace a newer pending run.
+# cancels anything: every push run (including every push rerun, via run_id
+# and run_attempt) gets its own unique group, so a newer push or push rerun
+# never cancels or replaces a pending push run; schedule and dispatch runs
+# are never cancelled in progress (GitHub may still replace a pending run in
+# the same schedule or dispatch group). The event is part of the group, so
+# runs of two events never share one.
 # A cancelled run is never a reuse source: scripts/ci-reuse.py reads only
 # pull_request runs.
 concurrency:
-  group: ${{ (github.event_name != 'push' || github.run_attempt == 1) && format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) || format('{0}-push-rerun-{1}-{2}', github.workflow, github.run_id, github.run_attempt) }}
+  group: ${{ github.event_name != 'push' && format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) || format('{0}-push-{1}-{2}-{3}', github.workflow, github.ref, github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -784,9 +785,10 @@ jobs:
             echo "::error::the full gate concluded parts=${PARTS} coverage shards=${SHARDS} coverage report=${REPORT}; see the codeflow gates jobs"
             exit 1
           fi
-          # The release parts run only on the release path; elsewhere their
-          # job is skipped by its own condition, never by a failure.
-          if [ "$RELEASE" != success ] && [ "$RELEASE" != skipped ]; then
+          # The release parts run on every event that reaches this verdict
+          # (push to main/master, schedule, workflow_dispatch), so without
+          # proven reuse `skipped` is not accepted.
+          if [ "$RELEASE" != success ]; then
             echo "::error::the release parts concluded ${RELEASE}; see the codeflow gates (release) jobs"
             exit 1
           fi

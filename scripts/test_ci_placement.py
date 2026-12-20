@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Where each job of .github/workflows/codeflow-ci.yml, of the line workflow
-(codeflow-line-pr.yml) and of the daily run (windows-daily-run.yml) runs
-(TSK-1321).
+"""Where each job of .github/workflows/codeflow-ci.yml and of the daily run
+(windows-daily-run.yml) runs (TSK-1321).
 
 Suite placement is an operator decision (2026-11-05, "A plus Linux off line
-PRs"; 2026-11-06 15:34; and 2026-11-11 19:40 to 20:35, which removed every
-line push run, kept Windows off line pull requests and relaxed `main` for a
-time). The placement ADR (ADR-0097, "CI suite placement by event") and the
-maintainer page (docs/releasing.md, "Where CI suites run") each hold it as one
-table, by event and suite. An accepted ADR is never rewritten, so a placement
-change is appended to it as a dated note: the ADR's table is the one in its
-latest dated note that carries one, else the one in its Decision. These
-tests read every workflow's triggers and every job's `if:` and `needs:` from
-the workflows themselves and evaluate them as GitHub does for each kind of
-run. They fail when:
+PRs"; 2026-11-06 15:34; 2026-11-11 19:40 to 20:35, which removed every line
+push run, kept Windows off line pull requests and relaxed `main` for a time;
+and 2026-12-20, which restored the full Linux, Windows and release suites on
+every push to `main` and `master`). The placement ADR (ADR-0097, "CI suite
+placement by event") and the maintainer page (docs/releasing.md, "Where CI
+suites run") each hold it as one table, by event and suite. An accepted ADR
+is never rewritten, so a placement change is appended to it as a dated note:
+the ADR's table is the one in its latest dated note that carries one, else
+the one in its Decision. These tests read every workflow's triggers and every
+job's `if:` and `needs:` from the workflows themselves and evaluate them as
+GitHub does for each kind of run. They fail when:
 
 - the doc table differs from that ADR table;
 - a cell of the doc table differs from what the workflows run for that event
@@ -23,9 +23,8 @@ run. They fail when:
   from the workflows or from the doc table;
 - a table, row, column or cell cannot be read, a job is in no suite, or a
   suite has no job (fail closed);
-- a pull request into an integration line starts a job named for a required
-  check of main, skipped or not, since GitHub counts a skipped required check
-  as a success, or a push to an integration line starts a run.
+- a pull request into an integration line runs a gate suite or main verdict,
+  or a push to an integration line starts a run.
 
 So a job added, removed or moved needs a visible edit to PLACEMENT, and a
 placement change needs the doc and ADR tables changed with it, which takes a
@@ -70,27 +69,25 @@ RUNS = {
 }
 
 # The placement table. `yes` runs, `-` does not. A push to an integration
-# line starts no run (permanent). Until the line gate ships, a pull request
-# into a line starts only the line workflow, which runs the short checks:
-# provenance, the secret scan, its canary and the security review (its commit
-# standards and release impact run in codeflow-policy.yml and
-# codeflow-release.yml), and on a ready run the line verdict over them. While
-# main is relaxed (operator decision, 2026-11-11), a pull request into main or
-# any other base runs the same short checks in codeflow-ci.yml, a push to main
-# adds the image and reuse jobs, and every Linux and Windows suite runs only
-# on the schedule and a manual run. The two required verdicts never run on a
-# line pull request, so they cannot pass there with their suites not
-# selected. The daily column describes the disabled windows-daily-run.yml
-# worker at the resolved commit: Linux and Windows without release gates.
-# AC-11's active-line scope remains owed to the Director; this table enables
-# no workflow. Each row names its jobs' workflow: ci for
-# codeflow-ci.yml, line for the line workflow, daily for the daily runner.
+# line starts no run (permanent). While pull requests are relaxed, every pull
+# request (into a line, main or any other base) runs only the short checks in
+# codeflow-ci.yml: provenance, the secret scan, its canary and the security
+# review (its commit standards and release impact run in codeflow-policy.yml
+# and codeflow-release.yml). Every push to main or master runs the image and
+# reuse jobs, the security jobs, every Linux, Windows and release suite, and
+# both verdicts (unless reuse proves an exact-tree PR already passed both
+# verdicts); the schedule and manual dispatch run the full suites and both
+# verdicts as well. The daily column describes the disabled
+# windows-daily-run.yml worker at the resolved commit: Linux and Windows
+# without release gates. AC-11's active-line scope remains owed to the
+# Director; this table enables no workflow. Each row names its jobs' workflow:
+# ci for codeflow-ci.yml, daily for the daily runner.
 PLACEMENT = """\
 job                       workflow  line PR  draft line PR  main PR  draft main PR  other PR  line push  main push  scheduled  manual  daily
 ubuntu-image              ci        -        -              -        -              -         -          yes        -          -       -
 windows-image             ci        -        -              -        -              -         -          yes        -          -       -
 reuse                     ci        -        -              -        -              -         -          yes        -          -       -
-provenance                ci        -        -              yes      yes            yes       -          -          -          -       -
+provenance                ci        yes      yes            yes      yes            yes       -          -          -          -       -
 gates-build               ci        -        -              -        -              -         -          yes        yes        yes     -
 gates                     ci        -        -              -        -              -         -          yes        yes        yes     -
 gates-release             ci        -        -              -        -              -         -          yes        yes        yes     -
@@ -103,14 +100,9 @@ windows                   ci        -        -              -        -          
 windows-release-journey   ci        -        -              -        -              -         -          yes        yes        yes     -
 windows-journeys          ci        -        -              -        -              -         -          yes        yes        yes     -
 windows-verdict           ci        -        -              -        -              -         -          yes        yes        yes     -
-secret-scan               ci        -        -              yes      yes            yes       -          yes        yes        yes     -
-gitleaks-canary           ci        -        -              yes      yes            yes       -          yes        yes        yes     -
-security-review           ci        -        -              yes      yes            yes       -          yes        yes        yes     -
-provenance                line      yes      yes            -        -              -         -          -          -          -       -
-gates-line-verdict        line      yes      -              -        -              -         -          -          -          -       -
-secret-scan               line      yes      yes            -        -              -         -          -          -          -       -
-gitleaks-canary           line      yes      yes            -        -              -         -          -          -          -       -
-security-review           line      yes      yes            -        -              -         -          -          -          -       -
+secret-scan               ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
+gitleaks-canary           ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
+security-review           ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
 gates-build               daily     -        -              -        -              -         -          -          -          -       yes
 gates                     daily     -        -              -        -              -         -          -          -          -       yes
 gates-coverage            daily     -        -              -        -              -         -          -          -          -       yes
@@ -121,7 +113,7 @@ windows                   daily     -        -              -        -          
 windows-release-journey   daily     -        -              -        -              -         -          -          -          -       yes
 windows-journeys          daily     -        -              -        -              -         -          -          -          -       yes
 """
-WORKFLOW_FILES = {"ci": "codeflow-ci.yml", "line": "codeflow-line-pr.yml", "daily": "windows-daily-run.yml"}
+WORKFLOW_FILES = {"ci": "codeflow-ci.yml", "daily": "windows-daily-run.yml"}
 
 # The short checks a line pull request keeps in the other workflows: commit
 # standards and the policy check, and release impact. Their only job
@@ -154,8 +146,8 @@ def workflow_text(name: str) -> str:
 
 def started_by(kind: str) -> set[str]:
     """The workflows a kind of run can start: the daily run only the daily
-    runner, any other ci and the line workflow, by their triggers."""
-    return {"daily"} if RUNS[kind].get("workflow") == WORKFLOW_FILES["daily"] else {"ci", "line"}
+    runner, any other ci, by its triggers."""
+    return {"daily"} if RUNS[kind].get("workflow") == WORKFLOW_FILES["daily"] else {"ci"}
 
 
 DISPATCHER = WORKFLOWS / "windows-daily.yml"
@@ -467,55 +459,30 @@ class PlacementTests(unittest.TestCase):
 
     def test_a_line_pull_request_runs_only_the_short_checks(self):
         ran = ran_by("line PR")
-        self.assertEqual(ran["ci"], set())
-        self.assertEqual(ran["line"], {"provenance", "gates-line-verdict", "secret-scan", "gitleaks-canary",
-                                       "security-review"})
+        self.assertEqual(ran["ci"], {"provenance", "secret-scan", "gitleaks-canary", "security-review"})
 
-    def test_a_line_pull_request_publishes_no_required_name_of_main(self):
-        # A job whose `if:` is false still leaves a skipped row, so this reads
-        # every job of every workflow the run starts, not only those that run.
-        texts = {name: workflow_text(name) for name in WORKFLOW_FILES}
+    def test_a_line_pull_request_runs_no_main_verdict_or_gate_suite(self):
+        gate_and_verdict_jobs = set().union(*SUITES.values()) | {"gates-verdict", "windows-verdict"}
         for kind in ("line PR", "draft line PR"):
-            started = [name for name in sorted(started_by(kind)) if triggered(texts[name], RUNS[kind])]
-            self.assertEqual(started, ["line"], kind)
-            for name in started:
-                published = {re.search(r"^ {4}name:\s*(.+?)\s*$", text, re.M).group(1)
-                             for text in parity.workflow_jobs(texts[name]).values()}
-                with self.subTest(run=kind, workflow=name):
-                    self.assertEqual(published & MAIN_ONLY_NAMES, set())
-
-    def test_a_workflow_widened_onto_line_pull_requests_is_caught(self):
-        # The widened run would leave skipped rows named for main's required
-        # checks on the line pull request.
-        ci = workflow_text("ci")
-        widened = ci.replace('    branches-ignore: ["integration/**"]\n', "", 1)
-        self.assertNotEqual(widened, ci)
-        self.assertTrue(triggered(widened, RUNS["line PR"]))
-        published = {re.search(r"^ {4}name:\s*(.+?)\s*$", text, re.M).group(1)
-                     for text in parity.workflow_jobs(widened).values()}
-        self.assertEqual(published & MAIN_ONLY_NAMES, MAIN_ONLY_NAMES)
+            with self.subTest(run=kind):
+                self.assertEqual(ran_by(kind)["ci"] & gate_and_verdict_jobs, set())
 
     def test_a_short_check_dropped_from_line_pull_requests_is_caught(self):
-        line = workflow_text("line")
-        moved = line.replace("\n  secret-scan:\n", "\n  secret-scan:\n    if: github.event_name == 'push'\n", 1)
-        self.assertNotEqual(moved, line)
+        ci = workflow_text("ci")
+        moved = ci.replace("\n  secret-scan:\n", "\n  secret-scan:\n    if: github.event_name == 'push'\n", 1)
+        self.assertNotEqual(moved, ci)
         self.assertNotIn("secret-scan", simulate(moved, RUNS["line PR"]))
 
-    def test_any_base_that_is_not_a_line_starts_the_full_workflow(self):
-        # Fail closed: only a base GitHub reads as integration/** avoids the
-        # full run. Nothing else can select the line workflow.
-        for base in ("main", "master", "feature/x", "task/integration/x", "integration", "Integration/x"):
+    def test_every_pull_request_base_starts_the_ci_workflow(self):
+        for base in ("main", "master", "feature/x", "integration/EPC-022-the-3-2-0-milestone-fixes", ""):
             with self.subTest(base=base):
                 run = {**RUNS["main PR"], "base": base}
                 self.assertTrue(triggered(workflow_text("ci"), run))
-                self.assertFalse(triggered(workflow_text("line"), run))
-        self.assertTrue(triggered(workflow_text("ci"), {**RUNS["main PR"], "base": ""}))
 
     def test_every_other_event_starts_the_full_workflow(self):
         for kind in ("main push", "scheduled", "manual"):
             with self.subTest(run=kind):
                 self.assertTrue(triggered(workflow_text("ci"), RUNS[kind]))
-                self.assertFalse(triggered(workflow_text("line"), RUNS[kind]))
 
 
 # The parity check (TSK-1321 AC-12). The placement table of docs/releasing.md,
@@ -555,7 +522,7 @@ SHORT_JOBS = {"secret scan": frozenset({"secret-scan", "gitleaks-canary"}),
 PR_ONLY_CHECKS = frozenset({"policy check", "commit standards", "release impact"})
 # Jobs that serve a run itself: images, reuse, provenance, verdicts.
 NOT_A_SUITE = frozenset({"ubuntu-image", "windows-image", "reuse", "provenance",
-                         "gates-verdict", "windows-verdict", "gates-line-verdict"})
+                         "gates-verdict", "windows-verdict"})
 # The verdicts that run only where their suites run (ADR-0097). A line pull
 # request must leave no row of these names, skipped or not.
 MAIN_ONLY_NAMES = frozenset({"codeflow gates", "windows"})
@@ -617,13 +584,13 @@ def placement_table(text: str, where: str) -> list[tuple[str, ...]]:
 
 
 def placement_adr(section: str) -> str:
-    links = set(re.findall(r"\]\((decisions/ADR-\d{4}-[a-z0-9-]+\.md)\)", section))
+    links = set(re.findall(r"\]\((decisions/ADR-\d{4}-ci-suite-placement[a-z0-9-]*\.md)\)", section))
     if len(links) != 1:
-        raise ValueError(f"the {SECTION!r} section links {len(links)} ADRs, not one: {sorted(links)}")
+        raise ValueError(f"the {SECTION!r} section links {len(links)} ADRs for CI suite placement, not one: {sorted(links)}")
     return links.pop()
 
 
-NOTE = re.compile(r"## Note, (\d{4}-\d{2}-\d{2})")
+NOTE = re.compile(r"## Note, (\d{4}-\d{2}-\d{2})(?:: .+)?")
 
 
 def adr_placement(text: str, where: str) -> list[tuple[str, ...]]:
@@ -751,17 +718,43 @@ class DocParityTests(unittest.TestCase):
     def test_placement_matches_the_doc_table(self):
         self.assertEqual(parity_problems(self.doc, lambda name: self.adr, self.texts, ran_by_table), [])
 
-    def change_row(self, text, event, column, cell):
-        # In an ADR, change the table of its latest note.
-        if "\n## Note, 2026-11-11\n" in text:
-            head, note = text.split("\n## Note, 2026-11-11\n", 1)
-            return head + "\n## Note, 2026-11-11\n" + self.change_row(note, event, column, cell)
+    FIRST_TABLE_NOTE = "\n## Note, 2026-11-18: current placement during relaxation\n"
+
+    @staticmethod
+    def raw_placement_table(text):
         lines = text.splitlines()
-        at = next(i for i, line in enumerate(lines) if line.startswith(f"| {event} |"))
+        start = next(i for i, line in enumerate(lines) if line.startswith("| Event |"))
+        out = []
+        for line in lines[start:]:
+            if not line.startswith("|"):
+                break
+            out.append(line)
+        return "\n".join(out)
+
+    @staticmethod
+    def _change_in_table(text, event, column, cell):
+        lines = text.splitlines()
+        start = next(i for i, line in enumerate(lines) if line.startswith("| Event |"))
+        at = next(i for i in range(start + 2, len(lines)) if lines[i].startswith(f"| {event} |"))
         cells = [part.strip() for part in lines[at].strip().strip("|").split("|")]
         cells[COLUMNS.index(column)] = cell
         lines[at] = "| " + " | ".join(cells) + " |"
-        return "\n".join(lines) + "\n"
+        return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+    def change_row(self, text, event, column, cell):
+        # In an ADR, change the table of its latest dated note that holds one.
+        sections = re.split(r"(?m)(?=^## )", text)
+        noted = []
+        for idx, section in enumerate(sections):
+            first = section.splitlines()[0].strip() if section.splitlines() else ""
+            match = NOTE.fullmatch(first)
+            if match and any(line.startswith("| Event |") for line in section.splitlines()):
+                noted.append((match.group(1), idx))
+        if noted:
+            _, latest = max(noted)
+            sections[latest] = self._change_in_table(sections[latest], event, column, cell)
+            return "".join(sections)
+        return self._change_in_table(text, event, column, cell)
 
     def test_a_doc_cell_changed_from_no_to_yes_fails(self):
         event, column = "Ready pull request into an integration line", "Windows checks, journeys and partitions"
@@ -772,8 +765,8 @@ class DocParityTests(unittest.TestCase):
     def test_a_job_condition_widened_to_line_pull_requests_fails(self):
         ci = self.texts["ci"]
         job = parity.workflow_jobs(ci)["windows-build"]
-        widened = ci.replace('    branches-ignore: ["integration/**"]\n', "", 1).replace(job, job.replace(
-            "(github.event_name == 'schedule'", "(github.event_name == 'pull_request' || github.event_name == 'schedule'",
+        widened = ci.replace(job, job.replace(
+            "(github.event_name == 'push'", "(github.event_name == 'pull_request' || github.event_name == 'push'",
             1))
         self.assertNotEqual(widened, ci)
         self.assertFails(self.problems(texts={**self.texts, "ci": widened}),
@@ -795,19 +788,20 @@ class DocParityTests(unittest.TestCase):
         self.assertFails(self.problems(adr=adr), "differs from", event)
 
     def test_the_adr_table_is_its_latest_dated_note_with_a_table(self):
-        # The 2026-11-06 table in the Decision is kept as written; the note of
-        # 2026-11-11 holds the placement in force.
+        # The 2026-11-06 table in the Decision is kept as written; the latest
+        # dated note holds the placement in force (2026-12-20).
         with self.assertRaisesRegex(ValueError, "Decision's placement table has the columns"):
-            adr_placement(self.adr.split("\n## Note, 2026-11-11\n", 1)[0], "ADR")
+            adr_placement(self.adr.split(self.FIRST_TABLE_NOTE, 1)[0], "ADR")
         self.assertEqual(adr_placement(self.adr, "ADR"), placement_table(placement_section(self.doc), "doc"))
         # A later note without a table changes nothing; a later note with a
-        # table is the one read, wherever it sits in the file.
-        plain = self.adr.rstrip("\n") + "\n\n## Note, 2099-01-01\n\nNo placement change.\n"
+        # table (with or without a title suffix) is the one read, wherever it
+        # sits in the file.
+        plain = self.adr.rstrip("\n") + "\n\n## Note, 2099-01-01: no table\n\nNo placement change.\n"
         self.assertEqual(self.problems(adr=plain), [])
         newer = self.change_row(placement_section(self.doc), "Manual dispatch", "Release gates", "no")
-        table = "\n".join(line for line in newer.splitlines() if line.startswith("|"))
-        first = self.adr.index("\n## Note, 2026-11-11\n")
-        earlier_in_file = self.adr[:first] + f"\n## Note, 2099-01-01\n\n{table}\n" + self.adr[first:]
+        table = self.raw_placement_table(newer)
+        first = self.adr.index(self.FIRST_TABLE_NOTE)
+        earlier_in_file = self.adr[:first] + f"\n## Note, 2099-01-01: future placement\n\n{table}\n" + self.adr[first:]
         self.assertFails(self.problems(adr=earlier_in_file), "differs from", "Manual dispatch")
 
     def test_a_note_table_that_differs_from_the_doc_fails(self):
@@ -817,13 +811,13 @@ class DocParityTests(unittest.TestCase):
 
     def test_a_note_table_that_cannot_be_read_fails(self):
         adr = self.adr.replace("| Release gates |", "| Release checks |")
-        self.assertFails(self.problems(adr=adr), "note of 2026-11-11", "columns")
+        self.assertFails(self.problems(adr=adr), "note of 2026-12-20", "columns")
 
     def test_an_adr_without_a_note_falls_back_to_its_decision_table(self):
-        table = "\n".join(line for line in placement_section(self.doc).splitlines() if line.startswith("|"))
+        table = self.raw_placement_table(placement_section(self.doc))
         adr = f"# ADR\n\n## Context\n\nText.\n\n## Decision\n\n{table}\n\n## Consequences\n\nText.\n"
         self.assertEqual(self.problems(adr=adr), [])
-        old = self.adr.split("\n## Note, 2026-11-11\n", 1)[0]
+        old = self.adr.split(self.FIRST_TABLE_NOTE, 1)[0]
         self.assertFails(self.problems(adr=old), "Decision", "columns")
         self.assertFails(self.problems(adr="# ADR\n\nNo table.\n"), "no dated note", "Decision")
 
@@ -852,22 +846,22 @@ class DocParityTests(unittest.TestCase):
     def test_an_appended_path_filter_is_refused(self):
         ci = self.texts["ci"]
         self.assertEqual(self.problems(), [])
+        pr_types = "    types: [opened, synchronize, reopened, ready_for_review]\n"
         for key in ("paths", "paths-ignore"):
-            filtered = ci.replace('    branches-ignore: ["integration/**"]\n',
-                                  f'    branches-ignore: ["integration/**"]\n    {key}: ["docs/**"]\n', 1)
+            filtered = ci.replace(pr_types, f'{pr_types}    {key}: ["docs/**"]\n', 1)
             self.assertNotEqual(filtered, ci)
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"pull_request.*{key}"):
                 self.problems(texts={**self.texts, "ci": filtered})
 
     def test_unmodelled_trigger_restrictions_are_refused(self):
         ci = self.texts["ci"]
+        pr_types = "    types: [opened, synchronize, reopened, ready_for_review]"
         for field in ('tags: [v*]', 'unknown: true', 'branches: main',
                       'types: [closed]', 'types: [opened, synchronize, reopened]'):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "trigger pull_request"):
-                triggers(ci.replace('    branches-ignore: ["integration/**"]', f'    {field}', 1))
-        duplicate = ci.replace('    branches-ignore: ["integration/**"]',
-                               '    branches-ignore: ["integration/**"]\n    branches-ignore: [main]', 1)
-        with self.assertRaisesRegex(ValueError, "duplicate restriction branches-ignore"):
+                triggers(ci.replace(pr_types, f'    {field}', 1))
+        duplicate = ci.replace(pr_types, f'{pr_types}\n    types: [opened, synchronize, reopened, ready_for_review]', 1)
+        with self.assertRaisesRegex(ValueError, "duplicate restriction types"):
             triggers(duplicate)
 
     def test_a_line_push_that_starts_a_run_fails(self):
@@ -885,14 +879,10 @@ class DocParityTests(unittest.TestCase):
         self.assertFails(self.problems(doc, adr), event, column, "reused run")
 
 class AdmissionTests(unittest.TestCase):
-    """AC-14: `commit standards` admits a line pull request on the line verdict
-    and the scans when the base line has the line workflow, and only the exact
-    sync of main into a line that has not. Anything else keeps the default
-    checks of codeflow-ci.yml: while main is relaxed, its secret scan and
-    security review. The step runs in a real repository, with a stand-in `gh`
-    and `python3` and the real `git`."""
+    """`commit standards` admits pull requests against codeflow-ci.yml's two
+    security checks (`secret scan` and `security review`), judging once against
+    the base without waiting (TSK-1239)."""
 
-    LINE_FILE = ".github/workflows/codeflow-line-pr.yml"
     NO_GH = 'echo "gh must not be called" >&2\nexit 9\n'
 
     @classmethod
@@ -911,316 +901,37 @@ class AdmissionTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.repo = Path(folder.name) / "repo"
         self.bin = Path(folder.name) / "bin"
-        self.repo.mkdir()
         self.bin.mkdir()
-        self.git("init", "-q", "-b", "main")
-        self.write("shared.txt", "one\ntwo\nthree\n")
-        self.commit("start")
-        self.git("switch", "-q", "-c", "integration/x")
-        self.write("line.txt", "line work\n")
-        self.line = self.commit("line work")
-        self.git("switch", "-q", "main")
-        self.write(self.LINE_FILE, "the line workflow\n")
-        self.write("main.txt", "main work\n")
-        self.main = self.commit("the placement")
 
-    def git(self, *args):
-        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.repo,
-                              capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        return done.stdout.strip()
-
-    def write(self, name, text):
-        path = self.repo / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-
-    def commit(self, message):
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", message)
-        return self.git("rev-parse", "HEAD")
-
-    def branch(self, name="sync", start=None):
-        self.git("switch", "-q", "-c", name, start or self.line)
-
-    def sync(self):
-        """The exact sync: main merged into the line, nothing added."""
-        self.branch()
-        self.git("merge", "-q", "--no-edit", self.main)
-        return self.git("rev-parse", "HEAD")
-
-    def gh(self, pull=None, tip=None, compare="echo ahead"):
-        """A stand-in `gh`: the live base, main's tip and their comparison."""
-        return (f'case "$*" in\n  *compare/*) {compare} ;;\n  *pulls/7*) {pull or "echo " + self.line} ;;\n'
-                f'  *commits/main*) {tip or "echo " + self.main} ;;\n  *) exit 9 ;;\nesac\n')
-
-    def admit(self, head, gh=None, base="integration/x", git=None, ready=True):
-        self.git("switch", "-q", "--detach", self.main)
-        self.git("update-ref", "refs/codeflow/pr-base", self.line)
-        self.git("update-ref", "refs/codeflow/pr-head", head)
+    def admit(self, head, base="main"):
         calls = self.bin / "calls"
         calls.unlink(missing_ok=True)
-        tools = {"gh": gh or self.gh(), "python3": 'printf "%s\\n" "$@" > "$CALLS"\n'}
-        real = subprocess.run(["which", "git"], capture_output=True, text=True).stdout.strip()
-        if git:
-            tools["git"] = git.replace("REAL", real)
-        for name, body in tools.items():
+        for name, body in (("gh", self.NO_GH), ("python3", 'printf "%s\\n" "$@" > "$CALLS"\n')):
             tool = self.bin / name
             tool.write_text("#!/bin/sh\n" + body, encoding="utf-8")
             tool.chmod(0o755)
-        env = {"PATH": f"{self.bin}:{Path(real).parent}:/usr/bin:/bin", "CALLS": str(calls), "REPOSITORY": "o/r",
-               "HEAD_SHA": head, "PR_NUMBER": "7", "DRAFT": "false" if ready else "true", "BASE_REF": base,
-               "BASE_SHA": self.line, "DEFAULT_BRANCH": "main", "GITHUB_SHA": self.main}
-        done = subprocess.run(["/bin/sh", "-eu", "-c", self.script], env=env, capture_output=True, text=True,
-                              cwd=self.repo)
-        (self.bin / "git").unlink(missing_ok=True)
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "CALLS": str(calls), "REPOSITORY": "o/r",
+               "HEAD_SHA": head, "PR_NUMBER": "7", "BASE_REF": base}
+        done = subprocess.run(["/bin/sh", "-eu", "-c", self.script], env=env, capture_output=True, text=True)
         return done.returncode, done.stdout + done.stderr, (calls.read_text(encoding="utf-8").splitlines()
                                                             if calls.exists() else None)
 
-    def assertDefault(self, result):
-        code, out, argv = result
-        self.assertEqual(code, 0, out)
-        self.assertEqual(argv[argv.index("--workflow") + 1], ".github/workflows/codeflow-ci.yml")
-        self.assertEqual([argv[at + 1] for at, word in enumerate(argv) if word == "--require"],
-                         ["secret scan", "security review"])
-
-    def assertLine(self, result):
-        code, out, argv = result
-        self.assertEqual(code, 0, out)
-        self.assertEqual(argv[argv.index("--workflow") + 1], self.LINE_FILE)
-        self.assertEqual([argv[at + 1] for at, word in enumerate(argv) if word == "--require"],
-                         ["codeflow gates (line)", "secret scan", "security review"])
-
-    def assertRefused(self, result):
-        code, out, argv = result
-        self.assertNotEqual(code, 0, out)
-        self.assertIsNone(argv, "the step went on to read a verdict")
-        self.assertIn("line workflow", out)
-
-    def test_a_pull_request_into_main_needs_the_default_checks(self):
-        head = self.sync()
-        for base in ("main", "master", "feature/x", "integration/", "integration", ""):
+    def test_pull_requests_on_every_base_use_codeflow_ci_security_checks(self):
+        head = "a" * 40
+        for base in ("main", "master", "integration/x", "feature/x"):
             with self.subTest(base=base):
-                self.assertDefault(self.admit(head, 'echo "gh must not be called" >&2\nexit 9\n', base=base))
-
-    def test_a_real_sync_needs_the_line_verdict(self):
-        self.assertLine(self.admit(self.sync()))
-
-    def test_a_sync_of_an_ancestor_of_main_s_tip_needs_the_line_verdict(self):
-        self.assertLine(self.admit(self.sync(), self.gh(tip=f"echo {'c' * 40}")))
-
-    def test_a_main_commit_that_is_not_on_main_keeps_the_default_checks(self):
-        for relation in ("diverged", "behind", "identical", "true"):
-            with self.subTest(relation=relation):
-                self.assertDefault(self.admit(self.sync() if relation == "diverged" else self.git("rev-parse", "sync"),
-                                           self.gh(tip=f"echo {'c' * 40}", compare=f"echo {relation}")))
-
-    def test_a_sync_plus_one_commit_keeps_the_default_checks(self):
-        self.sync()
-        self.write("extra.txt", "added\n")
-        self.assertDefault(self.admit(self.commit("one more")))
-
-    def test_a_task_branch_with_main_merged_in_keeps_the_default_checks(self):
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.commit("task work")
-        self.git("merge", "-q", "--no-edit", self.main)
-        self.assertDefault(self.admit(self.git("rev-parse", "HEAD")))
-
-    def test_a_hand_resolved_sync_keeps_the_default_checks(self):
-        self.git("switch", "-q", "integration/x")
-        self.write("shared.txt", "one\nLINE\nthree\n")
-        self.line = self.commit("line side")
-        self.git("switch", "-q", "main")
-        self.write("shared.txt", "one\nMAIN\nthree\n")
-        self.main = self.commit("main side")
-        self.branch()
-        merged = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", self.main],
-                                cwd=self.repo, capture_output=True, text=True)
-        self.assertNotEqual(merged.returncode, 0)
-        self.write("shared.txt", "one\nBOTH\nthree\n")
-        self.assertDefault(self.admit(self.commit("resolved")))
-
-    def test_an_ordinary_pull_request_into_an_unsynced_line_keeps_the_default_checks(self):
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.assertDefault(self.admit(self.commit("task work")))
-
-    def test_a_head_that_adds_main_s_file_without_main_keeps_the_default_checks(self):
-        self.branch("task")
-        self.write(self.LINE_FILE, "the line workflow\n")
-        self.assertDefault(self.admit(self.commit("copy the file")))
-
-    def test_an_adopter_with_no_line_workflow_on_main_keeps_the_default_checks(self):
-        head = self.sync()
-        self.git("switch", "-q", "main")
-        self.git("rm", "-q", self.LINE_FILE)
-        self.main = self.commit("no file")
-        self.assertDefault(self.admit(head))
-
-    def test_a_read_or_merge_that_fails_keeps_the_default_checks(self):
-        head = self.sync()
-        stale = f"echo {'d' * 40}"
-        failed = 'echo "gh: Server Error (HTTP 502)" >&2; exit 1'
-        for label, gh in (("a moved base", self.gh(pull=stale)), ("the base read", self.gh(pull=failed)),
-                          ("the tip read", self.gh(tip=failed)),
-                          ("the comparison", self.gh(tip=f"echo {'c' * 40}", compare=failed))):
-            with self.subTest(label):
-                self.assertDefault(self.admit(head, gh))
-        broken = 'if [ "$1" = merge-tree ]; then exit 2; fi\nexec REAL "$@"\n'
-        self.assertDefault(self.admit(head, git=broken))
-
-    def place_line(self, text="the line workflow\n"):
-        """The line has synced: it holds main's line workflow."""
-        self.git("switch", "-q", "integration/x")
-        self.write(self.LINE_FILE, text)
-        self.line = self.commit("synced")
-
-    def test_once_the_line_has_the_placement_the_exception_is_off(self):
-        # The base commit decides: a pull request is on the line verdict with
-        # no call to GitHub, whatever other files the head changes.
-        self.place_line()
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.assertLine(self.admit(self.commit("task work"), self.NO_GH))
-
-    def test_a_head_that_changes_a_line_workflow_is_refused(self):
-        # `pull_request` runs the workflow from the head's merge, so a head that
-        # edits it could post its own green verdict. It waits for no run.
-        name = self.LINE_FILE
-        for label, change in (("edited", lambda n: self.write(n, "steps: []\n")),
-                              ("deleted", lambda n: self.git("rm", "-q", n))):
-            with self.subTest(change=label):
-                self.place_line()
-                self.branch(f"task-{label}")
-                change(name)
-                self.assertRefused(self.admit(self.commit("weaken the proof"), self.NO_GH))
-                self.git("switch", "-q", "main")
-                self.git("branch", "-q", "-f", "integration/x", self.line + "~1")
-
-    def main_moves(self, text="a newer line workflow\n"):
-        """Main changes the line workflow after the line synced."""
-        self.git("switch", "-q", "main")
-        self.write(self.LINE_FILE, text)
-        self.main = self.commit("main changes the line workflows")
-
-    def test_a_line_with_an_older_main_copy_keeps_the_line_verdict(self):
-        # The base holds main's earlier copies: an ancestor of main's commit
-        # held them, so the line keeps its placement until it syncs again.
-        self.place_line()
-        self.main_moves()
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.assertLine(self.admit(self.commit("task work"), self.NO_GH))
-
-    def test_a_line_s_own_line_workflow_never_chooses_the_line_verdict(self):
-        # A line that landed its own copy, which main never held, is judged on
-        # the default checks of codeflow-ci.yml, as if it had none. Before
-        # TSK-1321's fix the base file's presence alone chose the line verdict.
-        self.git("switch", "-q", "integration/x")
-        self.write(self.LINE_FILE, "a line-made workflow\n")
-        self.line = self.commit("install its own")
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.assertDefault(self.admit(self.commit("task work"), self.NO_GH))
-
-    def test_a_history_read_that_fails_keeps_the_default_checks(self):
-        self.place_line()
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        broken = 'if [ "$1" = rev-list ]; then exit 2; fi\nexec REAL "$@"\n'
-        self.assertDefault(self.admit(self.commit("task work"), self.NO_GH, git=broken))
-
-    def test_a_head_may_bring_main_s_reviewed_line_workflows(self):
-        self.place_line()
-        self.main_moves()
-        self.branch("task")
-        self.write(self.LINE_FILE, "a newer line workflow\n")
-        self.assertLine(self.admit(self.commit("take main's copy"), self.NO_GH))
-
-    def test_a_head_that_matches_neither_base_nor_main_is_refused(self):
-        self.place_line()
-        self.main_moves()
-        self.branch("task")
-        self.write(self.LINE_FILE, "a third line workflow\n")
-        self.assertRefused(self.admit(self.commit("not reviewed"), self.NO_GH))
-
-    def resolve(self, text):
-        """Finish a merge that conflicted on the line workflow."""
-        self.write(self.LINE_FILE, text)
-        return self.commit("resolved")
-
-    def test_a_blob_only_a_merged_side_branch_held_keeps_the_default_checks(self):
-        # Main merged a side branch whose copy it never held itself. Only
-        # main's first-parent history counts, so a line that installs the side
-        # branch's copy is judged on the default checks.
-        self.git("switch", "-q", "-c", "side", self.main)
-        self.write(self.LINE_FILE, "a side-branch workflow\n")
-        side = self.commit("side copies")
-        self.git("switch", "-q", "main")
-        self.main_moves("main's next workflow\n")
-        merged = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "side"],
-                                cwd=self.repo, capture_output=True, text=True)
-        self.assertNotEqual(merged.returncode, 0)
-        self.main = self.resolve("the merged workflow\n")
-        self.assertIn(side, self.git("rev-list", self.main, "--", self.LINE_FILE).split())
-        self.assertNotIn(side, self.git("rev-list", "--first-parent", self.main, "--", self.LINE_FILE).split())
-        self.place_line("a side-branch workflow\n")
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        self.assertDefault(self.admit(self.commit("task work"), self.NO_GH))
-
-    def test_an_exact_sync_that_keeps_a_line_made_workflow_is_refused(self):
-        # The line once held main's copies, then changed them. Syncing main,
-        # which did not change them, merges clean and keeps the line's copies.
-        # The exact sync is judged on the line verdict only when its copies are
-        # main's.
-        self.git("switch", "-q", "integration/x")
-        self.git("merge", "-q", "--no-edit", self.main)
-        self.place_line("a line-made workflow\n")
-        self.git("switch", "-q", "main")
-        self.write("more.txt", "more main work\n")
-        self.main = self.commit("more main work")
-        head = self.sync()
-        self.assertEqual(self.git("rev-parse", f"{head}:{self.LINE_FILE}"),
-                         self.git("rev-parse", f"{self.line}:{self.LINE_FILE}"))
-        self.assertRefused(self.admit(head))
-
-    def test_a_clean_merge_of_two_reviewed_copies_into_a_third_is_refused(self):
-        # `pull_request` runs the merge of base and head. The base holds one of
-        # main's copies and the head another, from an older line commit, so the
-        # merge is a copy main never held.
-        first, top, bottom = ("a\nb\nc\nd\ne\nf\ng\n", "A\nb\nc\nd\ne\nf\ng\n", "a\nb\nc\nd\ne\nf\nG\n")
-        for text in (first, top, bottom):
-            self.main_moves(text)
-        self.place_line(first)
-        synced = self.line
-        self.place_line(top)
-        self.branch("task", synced)
-        self.write(self.LINE_FILE, bottom)
-        head = self.commit("take main's newest copies")
-        tree = self.git("merge-tree", "--write-tree", self.line, head)
-        self.assertEqual(self.git("cat-file", "-p", f"{tree}:{self.LINE_FILE}"), "A\nb\nc\nd\ne\nf\nG")
-        self.assertRefused(self.admit(head, self.NO_GH))
-
-    def test_a_blob_read_that_fails_is_refused(self):
-        self.place_line()
-        self.branch("task")
-        self.write("task.txt", "task work\n")
-        broken = 'case "$*" in rev-parse*refs/codeflow/pr-head:*) exit 2 ;; esac\nexec REAL "$@"\n'
-        self.assertRefused(self.admit(self.commit("task work"), self.NO_GH, git=broken))
-
-    def test_admission_judges_once_against_the_judged_base(self):
-        # TSK-1239: the step never waits; policy-admission.py rechecks the
-        # pull request's base against the one judged here.
-        for head, gh in ((self.sync(), None), (self.git("rev-parse", "sync"), self.NO_GH)):
-            code, out, argv = self.admit(head, gh) if gh is None else self.admit(head, gh, base="main")
-            self.assertEqual(code, 0, out)
-            self.assertEqual(argv[:2], ["-I", "scripts/policy-admission.py"])
-            self.assertEqual(argv[argv.index("--base") + 1], "integration/x" if gh is None else "main")
-            self.assertNotIn("--wait", argv)
+                code, out, argv = self.admit(head, base=base)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(argv[:3], ["-I", "scripts/policy-admission.py", "admit"])
+                self.assertEqual(argv[argv.index("--repo") + 1], "o/r")
+                self.assertEqual(argv[argv.index("--head") + 1], head)
+                self.assertEqual(argv[argv.index("--pull") + 1], "7")
+                self.assertEqual(argv[argv.index("--base") + 1], base)
+                self.assertEqual(argv[argv.index("--workflow") + 1], ".github/workflows/codeflow-ci.yml")
+                self.assertEqual([argv[at + 1] for at, word in enumerate(argv) if word == "--require"],
+                                 ["secret scan", "security review"])
+                self.assertNotIn("--wait", argv)
 
 
 class CancelledExpression(Expression):
@@ -1232,17 +943,12 @@ class CancelledExpression(Expression):
 
 class CancelledRunTests(unittest.TestCase):
     """A cancelled PR starts no always-running job that could hold its group.
-    Main's scheduled reports keep their existing always() behavior."""
+    Push, schedule and dispatch verdicts keep their always() behavior."""
 
     READY = {"github.event_name": "pull_request", "github.event.pull_request.draft": False}
+    PUSH = {"github.event_name": "push", "github.event.pull_request.draft": None}
     SCHEDULED = {"github.event_name": "schedule", "github.event.pull_request.draft": None}
-    VERDICTS = (("codeflow-ci.yml", "gates-verdict"), ("codeflow-ci.yml", "windows-verdict"),
-                ("codeflow-line-pr.yml", "gates-line-verdict"))
-    # While main is relaxed (operator decision, 2026-11-11), the two verdicts
-    # of codeflow-ci.yml run on the schedule and a manual run alone, under
-    # `always()`. Those runs are never cancelled by a newer one, since only a
-    # pull request run cancels in progress, so no new head waits on them. The
-    # `!cancelled()` form returns with main's checks.
+    VERDICTS = (("codeflow-ci.yml", "gates-verdict"), ("codeflow-ci.yml", "windows-verdict"))
     RELAXED = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
 
     @staticmethod
@@ -1278,8 +984,7 @@ class CancelledRunTests(unittest.TestCase):
                 self.check_cancelled_pr("codeflow-ci.yml", {job: widened})
 
     def test_no_job_of_a_workflow_that_cancels_starts_after_the_cancel(self):
-        for file in ("codeflow-ci.yml", "codeflow-line-pr.yml"):
-            self.check_cancelled_pr(file)
+        self.check_cancelled_pr("codeflow-ci.yml")
         self.assertIn("  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
                       (WORKFLOWS / "codeflow-ci.yml").read_text(encoding="utf-8"))
 
@@ -1287,9 +992,10 @@ class CancelledRunTests(unittest.TestCase):
         for file, job in self.VERDICTS:
             condition = self.conditions(file)[job]
             with self.subTest(file=file, job=job):
+                self.assertEqual(condition, self.RELAXED)
                 self.assertFalse(truthy(CancelledExpression(condition, self.READY, {}, []).evaluate()))
-                where = self.SCHEDULED if condition == self.RELAXED else self.READY
-                self.assertTrue(truthy(Expression(condition, where, {}, []).evaluate()))
+                for where in (self.PUSH, self.SCHEDULED):
+                    self.assertTrue(truthy(Expression(condition, where, {}, []).evaluate()))
 
 
 class OtherWorkflowTests(unittest.TestCase):
@@ -1416,22 +1122,18 @@ def checkout_problems(where: str, jobs: dict[str, str]) -> tuple[int, list[str]]
 
 
 class CheckoutCredentialTests(unittest.TestCase):
-    """A line pull request runs its own code (the canary runs
+    """A pull request runs its own code (the canary runs
     scripts/check-gitleaks-allowlist.sh from the checkout), so no checkout of
-    the line workflow, or of a codeflow-ci.yml job held equal to it, leaves
-    the job token behind, as the adopter template's checkouts do not."""
+    codeflow-ci.yml's pull-request jobs leaves the job token behind, as the
+    adopter template's checkouts do not."""
 
-    def test_no_line_checkout_or_paired_ci_checkout_keeps_the_token(self):
-        line = workflow_text("line")
-        count, problems = checkout_problems("codeflow-line-pr.yml", parity.workflow_jobs(line))
-        self.assertEqual(count, line.count("actions/checkout@"), "a checkout the step reader did not see")
-        self.assertGreaterEqual(count, len(PAIRED_JOBS))
+    def test_no_pr_ci_checkout_keeps_the_token(self):
         jobs = parity.workflow_jobs(WORKFLOW)
         paired = {name: jobs[name] for name in PAIRED_JOBS}
         ci_count, ci_problems = checkout_problems("codeflow-ci.yml", paired)
         self.assertEqual(ci_count, sum(text.count("actions/checkout@") for text in paired.values()))
         self.assertGreaterEqual(ci_count, len(PAIRED_JOBS))
-        self.assertEqual(problems + ci_problems, [])
+        self.assertEqual(ci_problems, [])
 
     def test_a_checkout_that_keeps_the_token_is_caught(self):
         job = ("    steps:\n"

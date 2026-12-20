@@ -542,6 +542,9 @@ class GatePartControls(unittest.TestCase):
                 '[ "$REUSE" = success ]'),
             "a reuse that needs only the parts skipped": WORKFLOW.replace(
                 '[ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ]', '[ "$PARTS" = skipped ]'),
+            "a verdict that accepts skipped release without reuse": WORKFLOW.replace(
+                'if [ "$RELEASE" != success ]; then',
+                'if [ "$RELEASE" != success ] && [ "$RELEASE" != skipped ]; then'),
         }
         for label, workflow in controls.items():
             with self.subTest(label):
@@ -673,7 +676,7 @@ class VerdictOutcomeControls(unittest.TestCase):
     when all succeeded or the reuse decision named a run and all were
     skipped. Each case runs the committed script in bash."""
 
-    def verdict(self, parts, shards, report, reuse="skipped", reused="", release="skipped"):
+    def verdict(self, parts, shards, report, reuse="skipped", reused="", release="success"):
         env = {"PATH": os.environ.get("PATH", ""), "PARTS": parts, "SHARDS": shards, "REPORT": report,
                "RELEASE": release,
                "REUSE": reuse, "REUSED": reused, "GITHUB_SERVER_URL": "https://github.com",
@@ -681,23 +684,27 @@ class VerdictOutcomeControls(unittest.TestCase):
         return subprocess.run(["bash", "-c", verdict_script()], env=env, capture_output=True, text=True).returncode
 
     def test_it_passes_only_when_every_job_passed(self):
-        self.assertEqual(self.verdict("success", "success", "success"), 0)
+        self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
 
-    def test_the_release_parts_pass_when_run_or_skipped_and_fail_otherwise(self):
-        # TSK-449 AC-4: the release parts are skipped by their own condition
-        # on a landing pull request; a failed or cancelled run fails.
-        for release in ("success", "skipped"):
-            self.assertEqual(self.verdict("success", "success", "success", release=release), 0, release)
-        for release in ("failure", "cancelled"):
-            self.assertEqual(self.verdict("success", "success", "success", release=release), 1, release)
+    def test_the_release_parts_require_success_without_proven_reuse(self):
+        # Without proven reuse, the release parts must conclude success;
+        # skipped, failure and cancelled all fail the verdict.
+        self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
+        for release in ("skipped", "failure", "cancelled"):
+            with self.subTest(release=release):
+                self.assertEqual(self.verdict("success", "success", "success", release=release), 1, release)
+        # Even when reuse succeeded without a valid numeric run id, skipped
+        # release parts fail.
+        self.assertEqual(self.verdict("success", "success", "success", reuse="success", reused="",
+                                      release="skipped"), 1)
 
     def test_a_failed_cancelled_or_skipped_job_fails_it(self):
         for outcome in ("failure", "cancelled", "skipped"):
-            for which in range(3):
-                results = ["success"] * 3
+            for which in range(4):
+                results = ["success"] * 4
                 results[which] = outcome
-                with self.subTest(outcome=outcome, job=("parts", "shards", "report")[which]):
-                    self.assertEqual(self.verdict(*results), 1)
+                with self.subTest(outcome=outcome, job=("parts", "shards", "report", "release")[which]):
+                    self.assertEqual(self.verdict(results[0], results[1], results[2], release=results[3]), 1)
 
     def test_the_gates_verdict_fails_clearly_when_the_gates_did_not_run(self):
         # The Python Windows verdict is exercised in test_windows_tier.py.
@@ -708,13 +715,19 @@ class VerdictOutcomeControls(unittest.TestCase):
         self.assertIn("gates did not run", result.stdout)
 
     def test_reuse_passes_only_when_every_job_was_skipped(self):
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "123"), 0)
-        for results in (("skipped", "success", "skipped"), ("skipped", "skipped", "failure"),
-                        ("success", "skipped", "skipped")):
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "123", release="skipped"), 0)
+        for results in (
+            ("skipped", "success", "skipped", "skipped"),
+            ("skipped", "skipped", "failure", "skipped"),
+            ("success", "skipped", "skipped", "skipped"),
+            ("skipped", "skipped", "skipped", "success"),
+            ("skipped", "skipped", "skipped", "failure"),
+        ):
             with self.subTest(results=results):
-                self.assertEqual(self.verdict(*results, "success", "123"), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", ""), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "failure", "123"), 1)
+                self.assertEqual(self.verdict(results[0], results[1], results[2], "success", "123",
+                                              release=results[3]), 1)
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "", release="skipped"), 1)
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "failure", "123", release="skipped"), 1)
 
 
 class HostedEventParityControls(unittest.TestCase):

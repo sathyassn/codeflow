@@ -607,7 +607,7 @@ VERDICT_JOB = """\
             echo "::error::the full gate concluded parts=${{PARTS}} coverage shards=${{SHARDS}} coverage report=${{REPORT}}; see the codeflow gates jobs"
             exit 1
           fi
-          if [ "$RELEASE" != success ] && [ "$RELEASE" != skipped ]; then
+          if [ "$RELEASE" != success ]; then
             echo "::error::the release parts concluded ${{RELEASE}}; see the codeflow gates (release) jobs"
             exit 1
           fi
