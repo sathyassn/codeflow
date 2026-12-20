@@ -1487,9 +1487,16 @@ mod tests {
             !any_blocking(&violations),
             "benign 400-line python heredoc should not block: {violations:?}"
         );
+        let budget = if cfg!(any(debug_assertions, windows))
+            || std::env::var_os("LLVM_PROFILE_FILE").is_some()
+        {
+            std::time::Duration::from_secs(15)
+        } else {
+            std::time::Duration::from_secs(2)
+        };
         assert!(
-            elapsed < std::time::Duration::from_secs(2),
-            "400-line python heredoc took {elapsed:?}, exceeding 2s budget"
+            elapsed < budget,
+            "400-line python heredoc took {elapsed:?}, exceeding {budget:?} budget"
         );
 
         let tamper = format!(
