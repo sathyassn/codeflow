@@ -183,10 +183,10 @@ erratum below, never an edit of the section.
   isolated temporary-repository `git` operations (`git init`/`git clone` and
   every receiving `git` call targeting a proven temporary directory) may set
   `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) when every override
-  value is provably null (`os.devnull`, `/dev/null`, `NUL`, or empty) or
+  value is provably null (`os.devnull`, the system null device, `NUL`, or empty) or
   derived directly from a test-created temporary directory with no `..`
   traversal; oversized tests, ambiguous values, unbound `git` calls, overrides
-  targeting real, home, repository, shared `/tmp`, or opaque paths, other
+  targeting real, home, repository, shared system temporary, or opaque paths, other
   `GIT_CONFIG*` variables, and non-test scripts borrowing test-like paths
   remain refused.
 
@@ -238,7 +238,7 @@ erratum below, never an edit of the section.
   path, merge, and content-rule semantics.
 
 <!-- codeflow:release-impact patch -->
-- **git-guard closes a fail-open bypass for line-continuation ANSI-C dollar-quoted redirects under `git.hook_integrity`.** `redirect_writes` and `redirect_reads` now decode ANSI-C and locale dollar-quotes (`$'...'`, `$"..."`) both before and after joining line continuations, so a write onto an enforcement file split across a line continuation (for example `$\` followed by a newline and `'\x2ecodeflow/\x70olicy.json'`) decodes to its target path and is refused instead of passing the guard. Added unit and hook-binary regression checks covering this fix alongside the already-shipped `#960` and `#953` behaviors for quoted `$'` or `$"` regexes near redirects and grammar-scoped `sed` backup suffix pairing.
+- **git-guard closes a fail-open bypass for line-continuation ANSI-C dollar-quoted redirects under `git.hook_integrity`.** Redirect target inspection now normalizes shell line continuations alongside ANSI-C and locale dollar-quoting before checking protected paths, ensuring obfuscated writes to repository enforcement files are refused. Added unit and hook-binary regression coverage for this fix alongside the already-shipped `#960` and `#953` redirect-parsing and `sed` backup-suffix behaviors.
 
 <!-- codeflow:release-impact patch -->
 - **Strict `security.text_guard` allows certified read-only Git inspection loops and exit-status checks.**
