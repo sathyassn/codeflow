@@ -899,6 +899,11 @@ catalog! {
     SECRET_SELECTION = Step::Edit(".codeflow/policy.json"),
         "narrow the search roots or file selection to paths the guard can inspect within its metadata budget, without including secret stores; the operator runs an intended secret read personally in a separate terminal; operator-owned relief is configured in `.codeflow/policy.json`; session policy relaxations take effect only after the operator lands them on the default branch and fetches it, or commits them to HEAD where the repository has no remote or its remote advertises no refs";
 
+    /// A `grep` or `git grep` search refused under `security.text_guard` or
+    /// `security.secret_reads` (TSK-1752).
+    GREP_SEARCH = Step::Git("git grep"),
+        "use the harness's Grep tool instead of shell grep or git grep, or narrow the search to literal single-quoted patterns and paths (`git grep '<pattern>' -- '<path>'` or `grep -rn '<pattern>' '<path>'`) without shell expansions, pathspec magic, or secret stores";
+
     /// A branch push that would include tags because of effective Git config.
     PUSH_WITHOUT_FOLLOW_TAGS = Step::Git("git push"),
         "push only the intended branch with `git push --no-follow-tags <remote> <branch>`; tag publication remains operator-owned";

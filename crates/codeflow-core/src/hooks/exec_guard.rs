@@ -372,7 +372,11 @@ fn program_violations(
             "security.secret_reads",
             levels.secret_reads,
             format!("cannot verify the program Git runs: {why}"),
-            crate::remedy::SECRET_SELECTION.remedy(),
+            if crate::security::arguments::is_grep_command_line(command) {
+                crate::remedy::GREP_SEARCH.remedy()
+            } else {
+                crate::remedy::SECRET_SELECTION.remedy()
+            },
         )],
     }
 }
@@ -539,7 +543,11 @@ fn runner_violations(
             "security.secret_reads",
             levels.secret_reads,
             format!("cannot verify the program Git runs: {why}"),
-            crate::remedy::SECRET_SELECTION.remedy(),
+            if crate::security::arguments::is_grep_command_line(command) {
+                crate::remedy::GREP_SEARCH.remedy()
+            } else {
+                crate::remedy::SECRET_SELECTION.remedy()
+            },
         )],
     }
 }

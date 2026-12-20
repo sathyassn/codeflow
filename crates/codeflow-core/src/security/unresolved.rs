@@ -884,6 +884,7 @@ fn segment_form(
                     command.first().map_or("", String::as_str)
                 )
             }),
+        "flock" if crate::hooks::git_guard::flock_readonly_info(args) => None,
         "flock" | "script" | "watch" | "setsid" | "unbuffer" => launcher_commands(name, args)
             .is_empty()
             .then(|| format!("`{name}` runs a command the guard does not read")),

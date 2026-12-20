@@ -322,10 +322,38 @@ fn protected_dirs() -> &'static [String] {
     })
 }
 
+/// Whether `call` invokes `grep` (including `egrep`, `fgrep`, `rg`) or
+/// `git grep`, so `security.secret_reads` selection and verification refusals
+/// name the Grep tool and single-quoted literal paths (TSK-1752).
+fn is_grep_call(call: &outward::Unwrapped) -> bool {
+    let Some((program, rest)) = call.args.split_first() else {
+        return false;
+    };
+    let name = super::unresolved::writer_name(program);
+    if matches!(name, "grep" | "egrep" | "fgrep" | "rg") {
+        return true;
+    }
+    crate::hooks::git_guard::git_arguments(program, rest).is_some_and(|git| {
+        crate::hooks::git_guard::git_subcommand(&git).is_some_and(|(sub, _)| sub == "grep")
+    })
+}
+
+/// The remedy for a `security.secret_reads` selection or verification refusal:
+/// [`GREP_SEARCH`] for `grep` / `git grep` calls, [`SECRET_SELECTION`]
+/// otherwise.
+fn secret_selection_remedy(grep_call: bool) -> crate::remedy::Remedy {
+    if grep_call {
+        crate::remedy::GREP_SEARCH.remedy()
+    } else {
+        crate::remedy::SECRET_SELECTION.remedy()
+    }
+}
+
 /// The refusal a Git input verdict makes, if any.
 fn git_input_violation(
     levels: &SecuritySection,
     result: Result<bool, &'static str>,
+    grep_call: bool,
 ) -> Option<Violation> {
     let reason = match result {
         Ok(false) => return None,
@@ -336,7 +364,7 @@ fn git_input_violation(
         "security.secret_reads",
         levels.secret_reads,
         reason,
-        crate::remedy::SECRET_SELECTION.remedy(),
+        secret_selection_remedy(grep_call),
     ))
 }
 
@@ -479,13 +507,15 @@ fn secret_reads_at(
         violations.extend(git_environment_violation(command, levels));
         let calls = outward::unwrapped_commands(command, cwd, home);
         for unwrapped in calls {
+            let mut grep_call = is_grep_call(&unwrapped);
             let mut unwrapped = match expanded_alias(unwrapped, command) {
                 Ok(unwrapped) => unwrapped,
                 Err(why) => {
-                    violations.extend(git_input_violation(levels, Err(why)));
+                    violations.extend(git_input_violation(levels, Err(why), grep_call));
                     continue;
                 }
             };
+            grep_call |= is_grep_call(&unwrapped);
             // A Git call reads its relative operands from the directory its
             // `-C` options move it to (TSK-1002 Fable review 15).
             if let Some(directory) = git_repository::call_directory(&unwrapped, home) {
@@ -517,7 +547,7 @@ fn secret_reads_at(
                                 format!("cannot verify the paths `{walker}` gives a command: {why}")
                             }
                         },
-                        crate::remedy::SECRET_SELECTION.remedy(),
+                        secret_selection_remedy(grep_call),
                     ));
                     continue;
                 }
@@ -541,7 +571,7 @@ fn secret_reads_at(
                             Ok(_) => "a recursive reader selects a secret file or store".into(),
                             Err(why) => format!("cannot verify every recursive read path: {why}"),
                         },
-                        crate::remedy::SECRET_SELECTION.remedy(),
+                        secret_selection_remedy(grep_call),
                     ));
                     continue;
                 }
@@ -558,13 +588,13 @@ fn secret_reads_at(
                 pattern: &pattern,
             };
             if let Some(violation) = git_reads::reads(&unwrapped, &judges)
-                .and_then(|result| git_input_violation(levels, result))
+                .and_then(|result| git_input_violation(levels, result, grep_call))
             {
                 violations.push(violation);
                 continue;
             }
             if let Some(why) = git_repository::moved_repository(&unwrapped, command) {
-                violations.extend(git_input_violation(levels, Err(why)));
+                violations.extend(git_input_violation(levels, Err(why), grep_call));
                 continue;
             }
             // A Git call that stages files it does not name is judged by
@@ -594,6 +624,7 @@ fn secret_reads_at(
                 let secret =
                     inspect_operand(&line, &unwrapped, (at, value, glob), reader_cwd, home);
                 if secret.as_ref().map_or(true, |value| *value) {
+                    let caret = secret.is_ok() && caret_pattern(&unwrapped, at, value);
                     violations.push(Violation::new(
                         "security.secret_reads",
                         levels.secret_reads,
@@ -603,15 +634,15 @@ fn secret_reads_at(
                                 Some(written) => format!("cannot verify `{written}`: {why}"),
                                 None => format!("cannot verify file operand `{value}`: {why}"),
                             },
-                            Ok(_) if caret_pattern(&unwrapped, at, value) => format!(
+                            Ok(_) if caret => format!(
                                 "the unquoted `{value}` is a zsh `^` negation glob that \
                                  matches a secret file or store; quote it when it is a \
                                  revision or a search pattern"
                             ),
                             Ok(_) => format!("file operand names a secret file or store `{value}`"),
                         },
-                        if secret.is_err() {
-                            crate::remedy::SECRET_SELECTION.remedy()
+                        if secret.is_err() || (grep_call && caret) {
+                            secret_selection_remedy(grep_call)
                         } else {
                             crate::remedy::OUTWARD_ACTION.remedy()
                         },
@@ -7609,6 +7640,97 @@ mod tests {
                         && v.level == PolicyLevel::Block
                         && v.level_fixed),
                 "{level:?}: {strict:?}"
+            );
+        }
+    }
+
+    /// TSK-1752: `security.secret_reads` refusals for `grep`, `rg`, and
+    /// `git grep` name the Grep tool and single-quoted literal paths without
+    /// weakening any refusal, while direct secret-store operands keep
+    /// `OUTWARD_ACTION` and non-grep readers keep `SECRET_SELECTION`.
+    #[test]
+    fn secret_reads_grep_refusals_name_grep_tool_without_weakening_block() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "token\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
+
+        let levels = SecuritySection::default();
+        let mut grep_cases = vec![
+            "grep token \"$FILE\"",
+            "git grep token -- ':(exclude)src'",
+            "grep -rn token ~",
+        ];
+        #[cfg(unix)]
+        grep_cases.push("grep -r token loop");
+
+        for cmd in grep_cases {
+            let violations = evaluate(cmd, &levels, PolicyLevel::Block, &root, &root, Some(&root));
+            let secret = violations
+                .iter()
+                .find(|v| v.rule == "security.secret_reads")
+                .unwrap_or_else(|| {
+                    panic!("expected security.secret_reads refusal for `{cmd}`: {violations:?}")
+                });
+            assert_eq!(secret.level, PolicyLevel::Block, "{cmd}: {secret:?}");
+            assert!(
+                secret.remedy.contains("Grep tool"),
+                "expected Grep tool remedy for `{cmd}`: {}",
+                secret.remedy
+            );
+            assert!(
+                secret.remedy.contains("single-quoted"),
+                "expected single-quoted path guidance for `{cmd}`: {}",
+                secret.remedy
+            );
+            assert!(
+                secret.remedy.to_ascii_lowercase().contains("narrow"),
+                "expected narrowing guidance for `{cmd}`: {}",
+                secret.remedy
+            );
+        }
+
+        // Direct secret-store operand keeps OUTWARD_ACTION (operator-only).
+        let direct = evaluate(
+            "grep token ~/.ssh/id_rsa",
+            &levels,
+            PolicyLevel::Block,
+            &root,
+            &root,
+            Some(&root),
+        );
+        let direct_secret = direct
+            .iter()
+            .find(|v| v.rule == "security.secret_reads")
+            .unwrap_or_else(|| panic!("expected secret_reads refusal: {direct:?}"));
+        assert_eq!(
+            direct_secret.remedy,
+            crate::remedy::OUTWARD_ACTION.remedy(),
+            "direct secret-store grep must keep OUTWARD_ACTION"
+        );
+
+        // Non-grep recursive reader keeps SECRET_SELECTION.
+        #[cfg(unix)]
+        {
+            let non_grep = evaluate(
+                "cp -r loop out",
+                &levels,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                Some(&root),
+            );
+            let non_grep_secret = non_grep
+                .iter()
+                .find(|v| v.rule == "security.secret_reads")
+                .unwrap_or_else(|| panic!("expected secret_reads refusal: {non_grep:?}"));
+            assert_eq!(
+                non_grep_secret.remedy,
+                crate::remedy::SECRET_SELECTION.remedy(),
+                "non-grep recursive reader must keep SECRET_SELECTION"
             );
         }
     }

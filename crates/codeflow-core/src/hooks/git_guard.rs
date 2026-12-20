@@ -16504,10 +16504,22 @@ pub(crate) const UNREAD_RUNNERS: &[&str] = &[
     "parallel", "watch", "flock", "script", "setsid", "unbuffer", "su", "runuser",
 ];
 
+/// Whether `flock` is invoked strictly as a read-only info query
+/// (`flock --version` or `flock --help`) with no lock file, no `-c`/`--command`,
+/// and no positional inner command (TSK-1752). Any other form stays
+/// fail-closed.
+pub(crate) fn flock_readonly_info(args: &[String]) -> bool {
+    matches!(
+        args,
+        [flag] if matches!(flag.as_str(), "--version" | "--help")
+    )
+}
+
 /// The [`RunnerMode`] of the program `name` with `args`. `xargs` and `find`
-/// keep a closed grammar for their daily forms; `fd` and `fdfind` with an
-/// exec option, and every runner of [`UNREAD_RUNNERS`], are unresolved
-/// whatever their options say.
+/// keep a closed grammar for their daily forms, and `flock --version` /
+/// `flock --help` (with no positional inner command) are read-only info
+/// queries; `fd` and `fdfind` with an exec option, and every other spelling
+/// of [`UNREAD_RUNNERS`], are unresolved whatever their options say.
 fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
     let short = |a: &str, letter: char| {
         a.strip_prefix('-')
@@ -16530,6 +16542,7 @@ fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
         _ => false,
     };
     match name {
+        "flock" if flock_readonly_info(args) => RunnerMode::Named,
         _ if UNREAD_RUNNERS.contains(&name) && reads_input => RunnerMode::InputShell,
         _ if UNREAD_RUNNERS.contains(&name) => RunnerMode::Unnamed,
         "fd" | "fdfind" if args.iter().any(|a| fd_exec(a)) => RunnerMode::Unnamed,

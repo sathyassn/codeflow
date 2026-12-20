@@ -2169,6 +2169,10 @@ pub const LAUNCHER_ORDINARY: &[&str] = &[
     "find . -name x -print",
     "xargs -n 1 wc -l <<< a",
     "xargs -n2 nice -n 5 wc -l <<< a",
+    "flock --version",
+    "flock --help",
+    "/usr/bin/flock --version",
+    "/usr/bin/flock --help",
 ];
 
 /// `xargs -n` forms whose command can delete, which git-guard passes and
