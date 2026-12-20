@@ -93,11 +93,15 @@ Hub), follow `resources/design-system/theme-contract-v7.2.json` and
   at least **`0.105` OKLab** distance from the five product brand colours
   (`project` themes are reported against `0.105` OKLab). Fixed layout
   geometry, type scale, spacing rhythm, and contrast floors cannot be set.
-- **Where theme files live:** keep a consuming project's theme in a committed
-  repository-relative file (for example `.codeflow/design/theme.json` or
-  `<portal-dir>/theme.json`, beside `<portal-dir>/primitive-tokens.json` when
-  using the portal v1 accent seam). Keep an Agent Fleet theme in the fleet
-  repository (for example `design/fleet-theme.json`).
+- **Where theme files live:** keep a consuming project's v7.2 reference-contract
+  theme file in a committed repository-relative path (for example
+  `codeflow-theme.json` or `.codeflow/codeflow-theme.json`) and keep an Agent
+  Fleet theme in the fleet repository (for example `design/fleet-theme.json`).
+  Do not point `portal.config.json`'s `primitive_tokens` field at a v7.2 theme
+  file: the portal's current v1 `primitive_tokens` build seam accepts only a
+  file with exact keys `schema_version: 1`, `light: {"accent": "#rrggbb"}`,
+  and `dark: {"accent": "#rrggbb"}` (such as `<portal-dir>/primitive-tokens.json`)
+  and fails closed on any other schema.
 - **JSON-to-CSS custom property mapping:** `light.<role>` and `dark.<role>`
   map to `--cf-<role>` on CodeFlow surfaces (`:root` /
   `[data-theme="dark"]` in the portal, `[data-cf-mode-resolved]` in

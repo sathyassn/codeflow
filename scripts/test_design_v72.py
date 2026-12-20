@@ -37,7 +37,11 @@ MIRROR_ROOTS = (
 )
 
 
-def run_validator(theme_path: Path, json_out: Path | None = None) -> subprocess.CompletedProcess[str]:
+def run_validator(
+    theme_path: Path,
+    json_out: Path | None = None,
+    contract_path: Path = CONTRACT_V72,
+) -> subprocess.CompletedProcess[str]:
     cmd = [
         sys.executable,
         "-B",
@@ -45,7 +49,7 @@ def run_validator(theme_path: Path, json_out: Path | None = None) -> subprocess.
         "--tokens",
         str(TOKENS_V72),
         "--contract",
-        str(CONTRACT_V72),
+        str(contract_path),
         "--theme",
         str(theme_path),
     ]
@@ -119,6 +123,21 @@ class DesignV72ContractTests(unittest.TestCase):
                 "Every required key is present",
             ),
             (
+                "wrong-contract-value",
+                lambda t: t.update({"contract": "theme-contract-v999.json"}),
+                "Theme file declares contract theme-contract-v7.2.json",
+            ),
+            (
+                "null-contract-value",
+                lambda t: t.update({"contract": None}),
+                "Theme file declares contract theme-contract-v7.2.json",
+            ),
+            (
+                "empty-contract-value",
+                lambda t: t.update({"contract": ""}),
+                "Theme file declares contract theme-contract-v7.2.json",
+            ),
+            (
                 "unknown-top-level-key",
                 lambda t: t.update({"extra": {}}),
                 "No unknown top-level key",
@@ -139,6 +158,61 @@ class DesignV72ContractTests(unittest.TestCase):
                     )
                     self.assertIn("RESULT: FAIL", result.stdout)
                     self.assertIn(expected_message, result.stdout)
+
+    def test_css_html_delimiters_rejected_in_name_id_and_typefaces(self):
+        base = json.loads(EXAMPLE_THEME.read_text(encoding="utf-8"))
+        delimiters = ("/*", "*/", ";", "{", "}", "<", ">", "\r", "\n", "\0", "\\")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            contract_with_id = json.loads(CONTRACT_V72.read_text(encoding="utf-8"))
+            contract_with_id["theme_file"]["optional"] = [
+                *contract_with_id["theme_file"]["optional"],
+                "id",
+            ]
+            contract_with_id_path = tmp_path / "contract-with-id.json"
+            contract_with_id_path.write_text(
+                json.dumps(contract_with_id, indent=2), encoding="utf-8"
+            )
+
+            for idx, delim in enumerate(delimiters):
+                with self.subTest(field="name", delimiter=repr(delim)):
+                    theme = json.loads(json.dumps(base))
+                    theme["name"] = f"Heather{delim}Theme"
+                    theme_path = tmp_path / f"bad-name-{idx}.json"
+                    theme_path.write_text(json.dumps(theme, indent=2), encoding="utf-8")
+                    result = run_validator(theme_path)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("RESULT: FAIL", result.stdout)
+                    self.assertIn(
+                        "Theme name is a non-empty string free of CSS/HTML delimiters",
+                        result.stdout,
+                    )
+
+                with self.subTest(field="id", delimiter=repr(delim)):
+                    theme = json.loads(json.dumps(base))
+                    theme["id"] = f"heather{delim}id"
+                    theme_path = tmp_path / f"bad-id-{idx}.json"
+                    theme_path.write_text(json.dumps(theme, indent=2), encoding="utf-8")
+                    result = run_validator(theme_path, contract_path=contract_with_id_path)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("RESULT: FAIL", result.stdout)
+                    self.assertIn(
+                        "Theme id is a non-empty string free of CSS/HTML delimiters",
+                        result.stdout,
+                    )
+
+                with self.subTest(field="typefaces", delimiter=repr(delim)):
+                    theme = json.loads(json.dumps(base))
+                    theme["typefaces"]["font-display"] = f"Georgia{delim}x, serif"
+                    theme_path = tmp_path / f"bad-face-{idx}.json"
+                    theme_path.write_text(json.dumps(theme, indent=2), encoding="utf-8")
+                    result = run_validator(theme_path)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("RESULT: FAIL", result.stdout)
+                    self.assertIn(
+                        "Every typeface value is free of CSS/HTML delimiters",
+                        result.stdout,
+                    )
 
     def test_generated_kit_tokens_carry_v72_default_look_values(self):
         v72 = json.loads(TOKENS_V72.read_text(encoding="utf-8"))

@@ -196,25 +196,34 @@ Design Systems v7.2 is the canonical palette and theme contract for this house
 design system (`resources/design-system/tokens-v7.2.json`,
 `theme-contract-v7.2.json`, `example-project-theme.json`, and
 `validate_theme_and_contrast.py`). Three kit skins, Graphite, Slate and Sage,
-each in light and dark, remain selectable through the single settings gear in
-the header alongside page width (Full width default), appearance
-(Light, Dark, System/Auto), and interface zoom/size. Skin and font are
-independent preferences; the unset font defaults to Inter. The kit's
-`design-system/tokens.json` and `tokens-v7.2.json` own the semantic colour
-roles, including control edges (`border-control`: `#848484` light / `#737373`
-dark), lifted soft figure lines (`fig-line-soft`: `#848484` light / `#737373`
-dark), light status inks (`positive` `#227848`, `warning` `#8c5c00`), and the
-darkest green `accent-strong` (`#07312e` light, 0.128 OKLab from the nearest
-product brand colour against the `0.105` OKLab floor), with zero contrast
-failures across all 3,480 checks and fixed opening/hero spacing
-(`padding-top: clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start`).
+each in light and dark with curated accents, are selectable in the runtime
+Display chrome alongside size (Compact, Default, Large), appearance
+(Light, Dark, System), and font. Skin and font are independent preferences;
+the unset font defaults to Inter. The kit's `design-system/tokens.json` and
+`tokens-v7.2.json` own the semantic colour roles, including control edges
+(`border-control`: `#848484` light / `#737373` dark), lifted soft figure lines
+(`fig-line-soft`: `#848484` light / `#737373` dark), light status inks
+(`positive` `#227848`, `warning` `#8c5c00`), and the darkest green
+`accent-strong` (`#07312e` light, 0.128 OKLab from the nearest product brand
+colour against the `0.105` OKLab floor). Across the vendored
+`tokens-v7.2.json` table, Design Systems v7.2 guarantees zero contrast
+failures across all 3,480 checks (266 default contract pairs, 22 added pairs,
+and 3,192 optional-theme checks).
 
-| Display control | Values | Token effect |
-|-----------------|--------|--------------|
+| Runtime Display control | Values | Token effect |
+|-------------------------|--------|--------------|
 | Font | Archivo, Inter, IBM Plex Sans | `--cf-font-sans`; bundled Latin variable faces, system fallbacks, no remote fonts |
-| Size / zoom | Compact 0.94 · Default 1.00 · Large 1.12 (and v7.2 zoom 90/100/110/125/150%) | `--cf-ui-scale`; floors below are never crossed |
-| Palette / look | Graphite (default), Slate, Sage (and optional v7.2 house themes Trellis Evolved, Mineral, Meridian, Foundry) | full semantic role set per skin |
-| Appearance | Light, Dark, System / Auto | root attributes; no wrong-mode flash before first paint |
+| Size | Compact 0.94 · Default 1.00 · Large 1.12 | `--cf-ui-scale`; floors below are never crossed |
+| Theme / Palette | Graphite (v7.2 default look), Slate, Sage (with curated Accent per theme) | full semantic role set per skin |
+| Mode / Appearance | Light, Dark, System | root attributes; no wrong-mode flash before first paint |
+
+The v7.2 reference page additionally specifies a single header settings gear
+carrying page width (`centered`, `full` default), percentage zoom
+(`90`, `100`, `110`, `125`, `150`%), four optional house themes (Trellis
+Evolved, Mineral, Meridian, Foundry), and compact opening/hero spacing
+(`padding-top: clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start`);
+those are v7.2 reference-page capabilities and are not yet wired into
+`cf-present` or `cf-docs-portal` runtime chrome.
 
 Custom project (`kind: "project"`) and fleet (`kind: "fleet"`) themes follow
 `resources/design-system/theme-contract-v7.2.json` and are validated with

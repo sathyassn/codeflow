@@ -433,15 +433,18 @@ example `resources/design-system/example-project-theme.json`):
 - **Brand-green OKLab floor:** `0.105` OKLab distance from product brand
   colours (gated for `fleet` themes, reported for `project` themes; default
   look darkest green `#07312e` measures `0.128` OKLab).
-- **Placement and CSS mapping:** store a consuming project theme in a
-  committed repository-relative path (for example
-  `.codeflow/present/theme.json` or `.codeflow/design/theme.json`) and an
-  Agent Fleet theme in the fleet repository (for example
-  `design/fleet-theme.json`). Keys map directly to `--cf-<role>` (CodeFlow)
-  and `--af-<role>` (Agent Fleet) for `light`/`dark`, `--cf-font-*` /
-  `--af-font-*` for `typefaces`, and `--cf-radius-*` / `--af-radius-*` for
-  `radii`. Fixed contrast floors, layout geometry, type scale, and spacing
-  rhythm are never overridable.
+- **Placement and CSS mapping:** store a consuming project's v7.2 reference-contract
+  theme file in a committed repository-relative path (for example
+  `codeflow-theme.json` or `.codeflow/codeflow-theme.json`) and an Agent Fleet
+  theme in the fleet repository (for example `design/fleet-theme.json`). Keys
+  map directly to `--cf-<role>` (CodeFlow) and `--af-<role>` (Agent Fleet) for
+  `light`/`dark`, `--cf-font-*` / `--af-font-*` for `typefaces`, and
+  `--cf-radius-*` / `--af-radius-*` for `radii`. Fixed contrast floors, layout
+  geometry, type scale, and spacing rhythm are never overridable. Do not point
+  `.codeflow/present/config.toml`'s `[primitive_tokens]` seam at a v7.2 theme
+  file: that runtime loader accepts only v1 `UtilityTokens` JSON matching
+  `.codeflow/schemas/present/utility-tokens-v1.schema.json` and rejects
+  unknown fields.
 - **Validation:** run `python3
   resources/design-system/validate_theme_and_contrast.py --theme <path>`
   before committing.

@@ -75,12 +75,12 @@ a consuming project's own product.
 
 | Area | v7.2 rule | Value / floor |
 |---|---|---|
-| Contrast floors | Text 4.5:1; marks (control edges, graphics, chart lines) and large text 3.0:1 (WCAG 2.x) | 0 of 3,480 checks below floor (0 of 266 default contract pairs, 0 of 22 added pairs, 0 of 3,192 optional-theme checks) |
+| Contrast floors | Text 4.5:1; marks (control edges, graphics, chart lines) and large text 3.0:1 (WCAG 2.x) | 0 of 3,480 checks below floor across the vendored `tokens-v7.2.json` table (0 of 266 default contract pairs, 0 of 22 added pairs, 0 of 3,192 optional-theme checks) |
 | Control edges and soft figure lines | Separate control-edge role (`border-control`) and lifted soft figure line (`fig-line-soft`) | `#848484` light, `#737373` dark (3.16:1+ on all five grounds); `border-strong` stays `#c4c4c4` light / `#474747` dark |
 | Status inks (light) | Darkened green and amber inks for 4.5:1 text contrast on all grounds and washes | `positive` and `fig-pass` `#227848`; `warning` and `fig-warn` `#8c5c00` |
 | Darkest green brand distance | `accent-strong` in light mode clears all five product brand colours by OKLab distance | `#07312e` (0.128 OKLab from nearest brand colour, floor `0.105` OKLab plus `0.015` clear margin; main accent `#12766e` stays declared in-band) |
-| Opening / hero spacing | Compact top padding and top-aligned grid; two columns only when wide enough (`1200px` default, `1320px` optional theme) and figure groups side by side from `690px` (`760px` optional theme) | `padding-top: clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start` (~70 px from header to headline at 1920 px) |
-| Settings gear | One gear in the header holding page width, theme/look and interface zoom | Width: `centered`, `full` (default `full`); Theme: `light`, `dark`, `auto` (default `auto`) plus default look and four house themes (Trellis Evolved, Mineral, Meridian, Foundry); Zoom: `90`, `100` (default), `110`, `125`, `150` percent |
+| Opening / hero spacing (v7.2 reference page) | Compact top padding and top-aligned grid; two columns only when wide enough (`1200px` default, `1320px` optional theme) and figure groups side by side from `690px` (`760px` optional theme) | `padding-top: clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start` (~70 px from header to headline at 1920 px); v7.2 reference-page rule, not yet wired into `cf-present` or `cf-docs-portal` runtime chrome |
+| Settings gear (v7.2 reference page) | One gear in the header holding page width, theme/look and interface zoom | Reference-page capability (not yet wired into `cf-present` or `cf-docs-portal` runtime chrome, which currently expose Graphite/Slate/Sage, Compact/Default/Large, Light/Dark/System, and Font): Width `centered`, `full` (default `full`); Theme `light`, `dark`, `auto` (default `auto`) plus default look and four optional house themes (Trellis Evolved, Mineral, Meridian, Foundry); Zoom `90`, `100` (default), `110`, `125`, `150` percent |
 
 ### Custom theme contract (`theme-contract-v7.2.json`)
 
@@ -96,13 +96,20 @@ a consuming project's own product.
 
 ### Custom theme file placement and CSS custom-property mapping
 
-**Where custom theme files live:**
+**Where custom theme files live (v7.2 reference contract vs. current v1 loader seams):**
 
-| Owner (`kind`) | File location | How the surface loads it |
+Do not point `primitive_tokens` in `.codeflow/present/config.toml` or
+`<portal-dir>/portal.config.json` at a `theme-contract-v7.2.json` file: both
+current v1 loaders enforce their strict v1 schemas and fail closed on v7.2
+keys. Keep the v7.2 reference-contract theme file separate from the v1
+`primitive_tokens` files below.
+
+| Seam / owner | File location | How the surface loads or validates it |
 |---|---|---|
-| Consuming project (`kind: "project"`), `cf-present` | Committed repository-relative file such as `.codeflow/present/theme.json` (v7.2 contract) or `.codeflow/present/primitive-tokens.json` (v1 closed primitive-token seam) | `.codeflow/present/config.toml` points `[primitive_tokens] path = "..."` at the repository-relative file; validate v7.2 themes with `python3 validate_theme_and_contrast.py --theme <path>` before committing |
-| Consuming project (`kind: "project"`), `cf-docs-portal` | Committed repository-relative file inside the repository or adopted portal root, such as `.codeflow/design/theme.json` (v7.2 contract) or `<portal-dir>/primitive-tokens.json` (v1 accent seam) | `<portal-dir>/portal.config.json` sets `"primitive_tokens": "<repo-relative-path>"`; validate v7.2 themes with `python3 validate_theme_and_contrast.py --theme <path>` |
-| Agent Fleet (`kind: "fleet"`) | Fleet-owned committed theme file (for example `design/fleet-theme.json` in the Agent Fleet repository) governing `agent-fleet-design` outputs and Fleet Hub | Loaded by the Agent Fleet theme build/runtime and gated by `python3 validate_theme_and_contrast.py --theme <path>` (enforcing the `0.105` OKLab brand-green floor) |
+| Consuming project (`kind: "project"`), v7.2 reference contract (`theme-contract-v7.2.json`) | Committed repository-relative file such as `codeflow-theme.json` or `.codeflow/codeflow-theme.json` | Validated with `python3 validate_theme_and_contrast.py --theme <path>` and mapped to `--cf-*` CSS custom properties (table below); not loaded by the v1 `primitive_tokens` seams |
+| Agent Fleet (`kind: "fleet"`), v7.2 reference contract (`theme-contract-v7.2.json`) | Fleet-owned committed theme file (for example `design/fleet-theme.json` in the Agent Fleet repository) governing `agent-fleet-design` outputs and Fleet Hub | Loaded by the Agent Fleet theme build/runtime into `--af-*` (and `--cf-*` aliases where shared kit sheets load) and gated by `python3 validate_theme_and_contrast.py --theme <path>` (enforcing the `0.105` OKLab brand-green floor) |
+| Consuming project, `cf-present` v1 runtime seam (`UtilityTokens`) | Committed repository-relative file such as `.codeflow/present/primitive-tokens.json` (`schema_version: 1` matching `.codeflow/schemas/present/utility-tokens-v1.schema.json`: optional `colors`, `typography`, `spacing`, `radius`, `identity`) | `.codeflow/present/config.toml` points `[primitive_tokens] path = "..."` at the v1 `UtilityTokens` JSON file (`deny_unknown_fields`; rejects v7.2 contract files) |
+| Consuming project, `cf-docs-portal` v1 build seam | Committed repository-relative file such as `<portal-dir>/primitive-tokens.json` (exact keys `schema_version: 1`, `light: {"accent": "#rrggbb"}`, `dark: {"accent": "#rrggbb"}`) | `<portal-dir>/portal.config.json` sets `"primitive_tokens": "<repo-relative-path>"` (strict v1 accent parser; rejects any other keys, including v7.2 contract files) |
 
 **How theme JSON keys map to CSS custom properties at runtime and build time:**
 

@@ -37,6 +37,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEX = re.compile(r"^#[0-9a-f]{6}$")
 GENERIC_FAMILIES = ("serif", "sans-serif", "monospace", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace")
+EXPECTED_CONTRACT = "theme-contract-v7.2.json"
+UNSAFE_CSS_HTML_DELIMITERS = ("/*", "*/", ";", "{", "}", "<", ">", "\r", "\n", "\0", "\\")
+
+
+def has_unsafe_delimiter(value):
+    return any(token in value for token in UNSAFE_CSS_HTML_DELIMITERS)
 
 
 # ---------------------------------------------------------------- colour maths
@@ -363,6 +369,22 @@ def check_theme(rep, tokens, contract, theme, label):
     roles = may["colour_roles"]["tokens"]
     data = {"name": theme.get("name"), "kind": theme.get("kind")}
     ok_shape = rep.check(theme.get("schema") == contract["theme_file"]["schema"], "Theme file declares schema %s" % contract["theme_file"]["schema"])
+    contract_val = theme.get("contract")
+    rep.check(
+        isinstance(contract_val, str) and contract_val == EXPECTED_CONTRACT,
+        "Theme file declares contract %s (got %r)" % (EXPECTED_CONTRACT, contract_val),
+    )
+    name_val = theme.get("name")
+    rep.check(
+        isinstance(name_val, str) and bool(name_val.strip()) and not has_unsafe_delimiter(name_val),
+        "Theme name is a non-empty string free of CSS/HTML delimiters (got %r)" % (name_val,),
+    )
+    if "id" in theme:
+        id_val = theme.get("id")
+        rep.check(
+            isinstance(id_val, str) and bool(id_val.strip()) and not has_unsafe_delimiter(id_val),
+            "Theme id is a non-empty string free of CSS/HTML delimiters (got %r)" % (id_val,),
+        )
     rep.check(theme.get("kind") in contract["scope"]["theme_kinds"], "Theme kind is one of: %s (got %r)"
               % (", ".join(contract["scope"]["theme_kinds"]), theme.get("kind")))
     allowed_top = set(contract["theme_file"]["required"]) | set(contract["theme_file"]["optional"])
@@ -375,6 +397,10 @@ def check_theme(rep, tokens, contract, theme, label):
         return
 
     light, dark = theme["light"], theme["dark"]
+    if not isinstance(light, dict) or not isinstance(dark, dict):
+        rep.check(False, "Theme light and dark maps must be JSON objects")
+        rep.data["theme"] = data
+        return
     # parity: the same roles in light and in dark
     only_l, only_d = sorted(set(light) - set(dark)), sorted(set(dark) - set(light))
     rep.check(not only_l and not only_d, "Parity: the same %d roles are set in light and in dark (light only: %s; dark only: %s)"
@@ -386,11 +412,28 @@ def check_theme(rep, tokens, contract, theme, label):
     rep.check(not badhex, "Every colour value is a six-digit lowercase hex (%s)" % (", ".join(badhex) or "all valid"))
     # typefaces and radii
     faces = theme.get("typefaces", {})
+    if not isinstance(faces, dict):
+        rep.check(False, "Theme typefaces must be a JSON object")
+        faces = {}
     badface = sorted(k for k in faces if k not in may["typefaces"]["tokens"])
     rep.check(not badface, "Typeface keys are within %s (%s)" % (", ".join(may["typefaces"]["tokens"]), ", ".join(badface) or "ok"))
-    nogeneric = sorted(k for k, v in faces.items() if not str(v).split(",")[-1].strip().strip("\"'") in GENERIC_FAMILIES)
+    badface_delims = sorted(
+        k for k, v in faces.items()
+        if not isinstance(v, str) or not v.strip() or has_unsafe_delimiter(v)
+    )
+    rep.check(
+        not badface_delims,
+        "Every typeface value is free of CSS/HTML delimiters (%s)" % (", ".join(badface_delims) or "ok"),
+    )
+    nogeneric = sorted(
+        k for k, v in faces.items()
+        if not isinstance(v, str) or str(v).split(",")[-1].strip().strip("\"'") not in GENERIC_FAMILIES
+    )
     rep.check(not nogeneric, "Every typeface list ends in a generic family (%s)" % (", ".join(nogeneric) or "ok"))
     radii = theme.get("radii", {})
+    if not isinstance(radii, dict):
+        rep.check(False, "Theme radii must be a JSON object")
+        radii = {}
     badr = sorted(k for k in radii if k not in may["radii"]["tokens"])
     rep.check(not badr, "Radius keys are within %s (%s)" % (", ".join(may["radii"]["tokens"]), ", ".join(badr) or "ok"))
     lo, hi = may["radii"]["min_px"], may["radii"]["max_px"]
