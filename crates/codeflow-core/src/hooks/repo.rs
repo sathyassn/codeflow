@@ -234,17 +234,33 @@ fn config_files_readable(git_dir: &Path) -> Result<(), String> {
 fn own_registration_matches(repo: &Repository, discovered: &Path) -> Result<(), String> {
     #[cfg(test)]
     interleave("before-own-registration");
-    let registration = super::edit_guard::registration_at(repo.path())
-        .map_err(|error| registration_error(&error))?;
-    if registration.marker.is_none() {
+    let admin = super::edit_guard::normalized(repo.path(), false)
+        .map_err(|error| registration_error(&error.to_string()))?;
+    let registration =
+        super::edit_guard::registration_at(&admin).map_err(|error| registration_error(&error))?;
+    let Some(cached_marker) = registration.marker else {
         return Err(registration_error(
             "discovered checkout's worktree registration has no gitdir file",
         ));
-    }
+    };
     let registered = registration.checkout.ok_or_else(|| {
         registration_error("discovered checkout has an absent registration target")
     })?;
     if registered != discovered {
+        return Err(registration_error(
+            "worktree registration disagrees with the discovered checkout",
+        ));
+    }
+    // `registration_at` may reuse a live entry cached earlier in the same
+    // `RepoFactsScope`; re-read only this checkout's `gitdir` so a missing or
+    // altered own registration still refuses without repeating full sibling
+    // validation (TSK-1737).
+    let live_marker = registered_marker(&admin)
+        .map_err(|error| registration_error(&error))?
+        .ok_or_else(|| {
+            registration_error("discovered checkout's worktree registration has no gitdir file")
+        })?;
+    if live_marker != cached_marker {
         return Err(registration_error(
             "worktree registration disagrees with the discovered checkout",
         ));
@@ -2739,7 +2755,7 @@ mod tests {
         std::fs::remove_file(admin.join("gitdir")).unwrap();
         assert!(admin.join("HEAD").is_file() && admin.join("commondir").is_file());
         let registration = super::read_registration(&admin).unwrap();
-        assert!(registration.marker.is_none() && registration.checkout.is_none());
+        assert!(registration.checkout.is_none());
         assert_eq!(super::checked_registration(&admin).unwrap(), None);
         super::RepoInfo::discover(&one).expect("discovery from the sibling still works");
         let repo = super::open(&one).unwrap().unwrap();
@@ -2747,27 +2763,42 @@ mod tests {
     }
 
     /// TSK-1737 AC-2: the running checkout's own registration never passes
-    /// as withdrawn. A `gitdir` that goes away after libgit2 opened the
-    /// checkout as a linked worktree refuses, naming the missing file.
+    /// as withdrawn, even when `registration_at` already cached a live
+    /// result earlier in the same `RepoFactsScope`. A `gitdir` that goes
+    /// away after libgit2 opened the checkout as a linked worktree refuses,
+    /// naming the missing file, without repeating full sibling validation.
     #[cfg(unix)]
     #[test]
     fn a_checkout_whose_own_gitdir_vanishes_while_it_opens_refuses() {
-        let dir = tempfile::tempdir().unwrap();
-        let (_scope, _one, two, admin) = listed_siblings(dir.path());
-        let gitdir = admin.join("gitdir");
-        let fired = interleave_once("before-own-registration", move || {
-            std::fs::remove_file(&gitdir).unwrap();
-        });
-        let opened = super::open(&two);
-        super::INTERLEAVE.with(|slot| *slot.borrow_mut() = None);
-        assert!(fired.get(), "the own registration was read after the open");
-        let Err(refused) = opened else {
-            panic!("a checkout whose registration lost its gitdir must refuse");
-        };
-        assert!(
-            refused.contains("no gitdir file") && refused.contains("git worktree repair"),
-            "unexpected refusal: {refused}"
-        );
+        for prime in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (_scope, _one, two, admin) = listed_siblings(dir.path());
+            if prime {
+                assert!(super::checked_registration(&admin).unwrap().is_some());
+            }
+            let reads_before = super::VALIDATION_READS.with(std::cell::Cell::get);
+            let gitdir = admin.join("gitdir");
+            let fired = interleave_once("before-own-registration", move || {
+                std::fs::remove_file(&gitdir).unwrap();
+            });
+            let opened = super::open(&two);
+            super::INTERLEAVE.with(|slot| *slot.borrow_mut() = None);
+            assert!(fired.get(), "the own registration was read after the open");
+            if prime {
+                assert_eq!(
+                    super::VALIDATION_READS.with(std::cell::Cell::get),
+                    reads_before,
+                    "own-registration recheck does not repeat full sibling validation"
+                );
+            }
+            let Err(refused) = opened else {
+                panic!("a checkout whose registration lost its gitdir must refuse");
+            };
+            assert!(
+                refused.contains("no gitdir file") && refused.contains("git worktree repair"),
+                "unexpected refusal (prime={prime}): {refused}"
+            );
+        }
     }
 
     /// TSK-1737 AC-2: a withdrawn registration's administrative directory
@@ -2784,6 +2815,7 @@ mod tests {
         // Removed after the listing and before the protection set is built,
         // so the set is built from the withdrawn registration.
         std::fs::remove_file(&gitdir).unwrap();
+        assert!(super::read_registration(&admin).unwrap().marker.is_none());
         assert_eq!(super::checked_registration(&admin).unwrap(), None);
         assert_eq!(judge(&gitdir), Ok(true), "a withdrawn sibling's gitdir");
         assert_eq!(judge(&admin), Ok(true), "a withdrawn sibling's directory");
