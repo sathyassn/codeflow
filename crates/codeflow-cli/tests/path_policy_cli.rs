@@ -1,4 +1,9 @@
 //! Scratch-adopter journeys through the shipped hook shim and real CI binary.
+#[allow(dead_code)]
+#[path = "support/drain_pipe.rs"]
+mod drain_pipe;
+
+use drain_pipe::drain_pipe;
 use git2::{Oid, Repository};
 use serde_json::json;
 use std::path::Path;
@@ -999,6 +1004,8 @@ fn ci_step_timeout_flag_and_env_reject_invalid_values_fail_closed() {
 
 fn wait_bounded(
     mut child: std::process::Child,
+    stdout: std::thread::JoinHandle<Vec<u8>>,
+    stderr: std::thread::JoinHandle<Vec<u8>>,
     limit: std::time::Duration,
 ) -> Option<(std::process::ExitStatus, String, String)> {
     let deadline = std::time::Instant::now() + limit;
@@ -1009,18 +1016,14 @@ fn wait_bounded(
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
             return None;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    if let Some(mut out) = child.stdout.take() {
-        let _ = std::io::Read::read_to_end(&mut out, &mut stdout);
-    }
-    if let Some(mut err) = child.stderr.take() {
-        let _ = std::io::Read::read_to_end(&mut err, &mut stderr);
-    }
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
     Some((
         status,
         String::from_utf8_lossy(&stdout).into_owned(),
@@ -1058,9 +1061,12 @@ fn ci_advertisement_stdin_timeout_fails_closed() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stdout = drain_pipe(child.stdout.take());
+    let stderr = drain_pipe(child.stderr.take());
     // Hold stdin open without EOF so the advertisement read stalls.
     let _keep_stdin_open = child.stdin.take();
-    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    let Some((status, stdout, stderr)) =
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
     else {
         panic!("stalled --advertisement-stdin exceeded step timeout without exiting");
     };
@@ -1089,7 +1095,7 @@ fn ci_pr_body_file_timeout_fails_closed() {
     let mkfifo = Command::new("mkfifo").arg(&fifo).status().unwrap();
     assert!(mkfifo.success(), "mkfifo failed");
 
-    let child = f
+    let mut child = f
         .command(env!("CARGO_BIN_EXE_codeflow"))
         .args([
             "ci",
@@ -1109,7 +1115,10 @@ fn ci_pr_body_file_timeout_fails_closed() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    let stdout = drain_pipe(child.stdout.take());
+    let stderr = drain_pipe(child.stderr.take());
+    let Some((status, stdout, stderr)) =
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
     else {
         panic!("stalled --pr-body-file exceeded step timeout without exiting");
     };
@@ -1138,9 +1147,12 @@ fn ci_read_release_impact_stdin_timeout_fails_closed() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    let stdout = drain_pipe(child.stdout.take());
+    let stderr = drain_pipe(child.stderr.take());
     // Hold stdin open without EOF so --read-release-impact stalls.
     let _keep_stdin_open = child.stdin.take();
-    let Some((status, stdout, stderr)) = wait_bounded(child, std::time::Duration::from_secs(5))
+    let Some((status, stdout, stderr)) =
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
     else {
         panic!("stalled --read-release-impact exceeded step timeout without exiting");
     };

@@ -1540,7 +1540,7 @@ fn record_as_installed(root: &Path, rel: &str, older: Option<&str>) {
 }
 
 /// The installed doctrine sentences a fresh scaffold must carry.
-const DOCTRINE_PINS: [(&str, &str); 9] = [
+const DOCTRINE_PINS: [(&str, &str); 10] = [
     (
         ".claude/skills/cf-model-orchestrator/resources/quality/findings.md",
         "Every blocker or major finding carries the smallest evidenced remedy",
@@ -1569,7 +1569,11 @@ const DOCTRINE_PINS: [(&str, &str); 9] = [
     ),
     (
         ".claude/agents/cf-reviewer.md",
-        "remedy: <blocker and major",
+        ".claude/skills/cf-review/SKILL.md",
+    ),
+    (
+        ".claude/skills/cf-review/SKILL.md",
+        "smallest evidenced remedy, and verification criterion.",
     ),
     (".codeflow/rules/writing.md", "## Copy guide"),
     (".codeflow/rules/writing.md", "### Microcopy"),
@@ -1981,7 +1985,7 @@ fn fresh_scaffolds_wire_rule_reinjection_at_every_tier() {
             let line = String::from_utf8(reminder.stdout).unwrap();
             assert_eq!(line.lines().count(), 1, "{flag} {harness}: {line}");
             assert!(
-                line.starts_with("codeflow reminder: When you give a duration"),
+                line.starts_with("codeflow reminder: When you give an estimate:"),
                 "{flag} {harness}: {line}"
             );
             for payload in [
@@ -2733,7 +2737,7 @@ fn a_refused_push_shows_in_the_ceremony_report_and_a_warned_push_does_not() {
 #[test]
 fn init_and_update_bring_the_plain_writing_rule_at_every_tier() {
     const RULE_LINE: &str =
-        "- **Write plainly.** Everything you write, replies and status updates included";
+        "- **Write plainly.** Write plainly and briefly. Check what readers could take your words to mean.";
     const LEAD: &str = "**Write plainly.** Everything you write, replies and status updates";
     const SHORT: &str = "Write the synthesis plainly:";
     for tier in ["--minimal", "--standard", "--full"] {

@@ -270,6 +270,15 @@ erratum below, never an edit of the section.
   `-O`, `-c`, `-C`), interpreter, directory-change, untrusted-variable, and
   secret-read protections remain strictly blocked (item 2596).
 
+<!-- codeflow:release-impact patch -->
+- **Windows build portability, guard regressions, and main-push full-gate enforcement (`TSK-1738`).**
+  Resolved Windows `cfg(unix)` helper and CI step-timeout test portability
+  errors, restored runner directory-change wrapping and unbraced zsh length
+  expansion handling in the composed security guard, drained child pipes and
+  aligned CLI documentation and contract test pins, and updated the repository
+  CI workflow to run full Linux, Windows, coverage, and release gates on every
+  push to `main` under unique per-push concurrency groups.
+
 ## [4.0.0]
 
 ### Added

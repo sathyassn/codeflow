@@ -4888,10 +4888,7 @@ fn session_orient_adds_the_guidance_block_after_compact_resume_and_fork() {
                 "Always: Route by touched paths. Work to the outcome."
             };
             assert!(block.contains(always), "{block}");
-            assert!(
-                block.contains("- give a duration, date or effort:"),
-                "{block}"
-            );
+            assert!(block.contains("- give an estimate:"), "{block}");
             if tier == "minimal" {
                 assert!(block.contains("Skills: none at this tier."), "{block}");
             } else {
@@ -5023,9 +5020,9 @@ fn prompt_reminder_follows_the_fixture_corpus() {
             assert!(stdout.starts_with("codeflow reminder: "), "{stdout}");
             longest = longest.max(stdout.trim_end().len());
             let title = match expect {
-                "duration" => "When you give a duration, date or effort:",
-                "status" if stdout.contains("When you report status or hand off:") => {
-                    "When you report status or hand off:"
+                "duration" => "When you give an estimate:",
+                "status" if stdout.contains("When you report or hand off:") => {
+                    "When you report or hand off:"
                 }
                 "status" => "When you report status or summarize work:",
                 "explanation" if stdout.contains("When you show something complex:") => {
