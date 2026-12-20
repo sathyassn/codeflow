@@ -1,0 +1,11 @@
+id = "TSK-1751"
+uid = "ebd7ca5a-0961-42f9-b9c3-2254f9b4c352"
+kind = "TSK"
+title = "Prevent git.policy_authority from scanning grep data file arguments as executed scripts"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T18:32:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
