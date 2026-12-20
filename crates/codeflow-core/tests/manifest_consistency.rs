@@ -2436,7 +2436,7 @@ fn presentation_skills_load_the_explanation_method_first() {
 }
 
 /// `cf-design` designs a consuming project's own product; the shared
-/// CodeFlow and Agent Fleet house design system governs `cf-present`,
+/// `CodeFlow` and Agent Fleet house design system governs `cf-present`,
 /// `cf-docs-portal` and their kit, and changes land in both repositories.
 #[test]
 fn house_design_system_and_cf_design_keep_their_boundary() {
@@ -2475,6 +2475,27 @@ fn house_design_system_and_cf_design_keep_their_boundary() {
             assert!(
                 text.contains(clause),
                 "{path} must name the shared house design system: {clause}"
+            );
+        }
+    }
+    for path in [
+        "cf-present/resources/design-system/README.md",
+        "cf-docs-portal/resources/design-system/README.md",
+    ] {
+        let text = read(path);
+        for clause in [
+            "tokens-v7.2.json",
+            "theme-contract-v7.2.json",
+            "example-project-theme.json",
+            "validate_theme_and_contrast.py",
+            "0.105",
+            "#07312e",
+            "--cf-<role>",
+            "--af-<role>",
+        ] {
+            assert!(
+                text.contains(clause),
+                "{path} must document the Design Systems v7.2 contract: {clause}"
             );
         }
     }
@@ -2802,8 +2823,8 @@ fn portal_utility_tokens_match_present_skins() {
             let roles = kit[&pair].as_object().expect("kit pair");
             assert_eq!(
                 roles.len(),
-                40,
-                "complete kit role set, including stage and accent-family roles"
+                41,
+                "complete kit role set, including border-control, stage and accent-family roles"
             );
             for (sheet, css, marker) in [
                 (

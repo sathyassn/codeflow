@@ -12,8 +12,14 @@ reasoned product decision, not decoration or a catalog of fashionable patterns.
 **Scope.** This skill designs a consuming project's own product surfaces. It
 is not the CodeFlow and Agent Fleet house design system: that shared system
 styles `cf-present`, `cf-docs-portal` and the surfaces built on them, and
-those skills own it and its kit. Do not use this skill to change the house
-system, and do not apply the house system to a product.
+those skills own it and its Design Systems v7.2 kit
+(`cf-present/resources/design-system/README.md` and
+`cf-docs-portal/resources/design-system/README.md`). The v7.2 custom theme
+contract (`cf-present/resources/design-system/theme-contract-v7.2.json`,
+validated by `validate_theme_and_contrast.py`) explicitly excludes
+`cf-design`: to theme CodeFlow or Agent Fleet surfaces, follow `cf-present` or
+`cf-docs-portal`. Do not use this skill to change the house system, and do not
+apply the house system to a product.
 
 This supports `cf-model-orchestrator`, which owns Plan vN and settlement. The
 role qualified as `claude-judgment-primary` **produces** design in its own

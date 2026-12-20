@@ -9,11 +9,20 @@ not open** the session.
 Author **this session's** subject and draw figures to
 `resources/figure-grammar.md`.
 
-Display chrome (runtime-owned, as the shared doctrine states): Font (Archivo,
-Inter, IBM Plex Sans; Inter when unset), Size (Compact /
-Default / Large), Palette (Graphite / Slate / Sage), Appearance (Light / Dark /
-System). Comment is one
-mode: gesture → float → composer; rail only while armed; Esc backs out.
+Display chrome (runtime-owned, as the shared doctrine states): one settings
+gear in the header holds Font (Archivo, Inter, IBM Plex Sans; Inter when
+unset), Size / zoom (Compact / Default / Large; v7.2 zoom 90, 100, 110, 125,
+150 percent), Palette / look (Graphite / Slate / Sage; optional v7.2 house
+themes Trellis Evolved, Mineral, Meridian, Foundry), Page width (Full width
+default), and Appearance (Light / Dark / System). Design Systems v7.2 keeps
+zero contrast failures across all 3,480 checks, control edges and soft figure
+lines at 3:1+ (`#848484` light / `#737373` dark), darkest green
+`accent-strong` `#07312e` light (0.128 OKLab off product brand colours, floor
+`0.105` OKLab), and compact opening/hero spacing (`padding-top: clamp(28px,
+calc(2 * var(--vw)), 36px)`, `align-items: start`). Custom themes validate
+with `python3 resources/design-system/validate_theme_and_contrast.py --theme
+<path>`. Comment is one mode: gesture → float → composer; rail only while
+armed; Esc backs out.
 
 ---
 

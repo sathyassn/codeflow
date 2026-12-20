@@ -13,13 +13,18 @@ Each invocation **reuses the utility design system**. Author **this session's**
 subject into catalog blocks; the runtime owns chrome, themes, and Comment. Do
 not rebuild Comment UI or invent a second visual language.
 
-That system is the **CodeFlow and Agent Fleet house design system**. It
-governs this surface, `cf-docs-portal` and every surface built on them, and
-its kit is [resources/design-system/](resources/design-system/README.md).
-Agent Fleet carries the same system in its `agent-fleet-design` skill, so a
-change to tokens or visual grammar is made and landed in both repositories
-together. `cf-design` is a different skill: it designs a consuming project's
-own product and never governs this surface.
+That system is the **CodeFlow and Agent Fleet house design system** (Design
+Systems v7.2). It governs this surface, `cf-docs-portal` and every surface
+built on them, and its kit is
+[resources/design-system/](resources/design-system/README.md) (carrying
+`tokens-v7.2.json`, `theme-contract-v7.2.json`, `example-project-theme.json`,
+and `validate_theme_and_contrast.py`: zero contrast failures, darkest green
+`#07312e` at least `0.105` OKLab off brand green, compact opening/hero
+spacing, and one header settings gear). Agent Fleet carries the same system in
+its `agent-fleet-design` skill, so a change to tokens or visual grammar is
+made and landed in both repositories together. `cf-design` is a different
+skill: it designs a consuming project's own product and never governs this
+surface.
 
 A supporting flow inside `cf-model-orchestrator` for routed repository
 work: it changes how a result is reviewed, never the accepted plan, model

@@ -5,6 +5,7 @@ export interface Colours {
   defaultAccent: string;
   themes: Record<string, string[]>;
   accents: Record<string, Record<string, string>>;
+  accentStrong?: Record<string, Record<string, string>>;
   palettes: Record<string, Record<string, string>>;
 }
 export interface Floors {
@@ -29,7 +30,7 @@ export function validateColours(source: Colours, floors: Floors): Finding[] {
       const context = `${theme}/${mode}`, roles = source.palettes[`${theme}-${mode}`];
       if (!roles) { findings.push({ context, rule: 'palette' }); continue; }
       if (theme === 'graphite') {
-        for (const role of ['canvas', 'surface', 'surface-raised', 'surface-subtle', 'paper', 'panel', 'chrome', 'text', 'text-muted', 'border', 'border-strong']) {
+        for (const role of ['canvas', 'surface', 'surface-raised', 'surface-subtle', 'paper', 'panel', 'chrome', 'text', 'text-muted', 'border', 'border-strong', 'border-control']) {
           const [r, g, b] = rgb(roles[role]!);
           if (r !== g || g !== b) findings.push({ context: `${context}/${role}`, rule: 'neutral' });
         }
@@ -43,7 +44,7 @@ export function validateColours(source: Colours, floors: Floors): Finding[] {
           below(`${context}/${option}/${surface}`, 'contrast', contrast(base, roles[surface]!), floors.textContrast);
           below(`${context}/${option}/focus/${surface}`, 'contrast', contrast(base, roles[surface]!), floors.uiContrast);
         }
-        const family = accentFamily(base, mode, roles.surface!, floors.textContrast);
+        const family = accentFamily(base, mode, roles.surface!, floors.textContrast, source.accentStrong?.[option]?.[mode]);
         below(`${context}/${option}/on-accent`, 'contrast', contrast(family['on-accent']!, base), floors.textContrast);
         below(`${context}/${option}/accent-wash`, 'contrast', contrast(base, family['accent-soft']!), floors.textContrast);
         for (const role of ['positive', 'warning', 'danger']) below(`${context}/${option}/${role}`, 'hue', hueGap(base, roles[role]!), floors.accentStatusHueGap);

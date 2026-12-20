@@ -136,12 +136,25 @@ loudly. A stage counts as a stage, never as the figure a panel demands.
 
 ## 4. Themes and type
 
-- Bundled skins via `portal.config.json`: **Graphite**, **Slate**, **Sage**;
-  light/dark from Display. Font is independent: Archivo, Inter (the unset
-  default), or IBM Plex Sans, bundled locally with system fallbacks.
+- Bundled skins via `portal.config.json`: **Graphite** (v7.2 default look),
+  **Slate**, **Sage**; one settings gear in the header holds page width (Full
+  width default), light/dark/auto appearance, look/palette, and interface
+  zoom/size. Font is independent: Archivo, Inter (the unset default), or IBM
+  Plex Sans, bundled locally with system fallbacks.
+- Design Systems v7.2 guarantees zero contrast failures across all 3,480
+  checks, control edges and soft figure lines at 3:1+ (`border-control` and
+  `fig-line-soft`: `#848484` light / `#737373` dark), darkest green
+  `accent-strong` `#07312e` light (0.128 OKLab off product brand colours,
+  floor `0.105` OKLab), and compact opening/hero spacing (`padding-top:
+  clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start`).
 - Author for type roles; Display controls face and scale separately from skin.
-- Project may adapt utility once from brand; never feed portal palette/type/
-  components back into the product design system.
+- A project or fleet custom theme follows
+  `resources/design-system/theme-contract-v7.2.json` (see
+  `resources/design-system/README.md` and
+  `references/operations.md#supported-customization`) and passes `python3
+  resources/design-system/validate_theme_and_contrast.py --theme <path>`.
+  Never feed portal palette/type/components back into the product design
+  system.
 
 ## 5. Motion
 

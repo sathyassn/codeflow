@@ -1115,6 +1115,15 @@ pub const PROJECT_REFERENCES: &[&str] = &[
     "docs/decisions/ADR-0064-portal-as-a-guide-to-the-project-as-it-stands.md",
     "docs/decisions/ADR-0067-written-content-policy.md",
     ".codeflow/schemas/present/document-v2.schema.json",
+    // Project-owned and fleet-owned custom theme files documented under the
+    // Design Systems v7.2 theme contract (TSK-1739).
+    ".codeflow/present/theme.json",
+    ".codeflow/present/primitive-tokens.json",
+    ".codeflow/design/theme.json",
+    "<portal-dir>/primitive-tokens.json",
+    "<portal-dir>/portal.config.json",
+    "<portal-dir>/theme.json",
+    "design/fleet-theme.json",
 ];
 
 /// The inventory the chain walk checks against. The shipped one is

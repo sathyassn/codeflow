@@ -18,11 +18,16 @@ system as `cf-present`: author repository sources; the portal applies
 tokens, altitude and the figure grammar. Do not copy present Comment chrome
 or lifecycle.
 
-That system is the **CodeFlow and Agent Fleet house design system**. It
-governs the portal, `cf-present` and every surface built on them, and its
-kit is [resources/design-system/](resources/design-system/README.md). Agent
-Fleet carries the same system in its `agent-fleet-design` skill, so a change
-to tokens or visual grammar is made and landed in both repositories together.
+That system is the **CodeFlow and Agent Fleet house design system** (Design
+Systems v7.2). It governs the portal, `cf-present` and every surface built on
+them, and its kit is
+[resources/design-system/](resources/design-system/README.md) (carrying
+`tokens-v7.2.json`, `theme-contract-v7.2.json`, `example-project-theme.json`,
+and `validate_theme_and_contrast.py`: zero contrast failures, darkest green
+`#07312e` at least `0.105` OKLab off brand green, compact opening/hero
+spacing, and one header settings gear). Agent Fleet carries the same system in
+its `agent-fleet-design` skill, so a change to tokens or visual grammar is
+made and landed in both repositories together.
 
 **Before theming, layering, or authoring portal pages, load in order:**
 
