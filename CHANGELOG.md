@@ -17,6 +17,263 @@ erratum below, never an edit of the section.
   the tag stays where it is. See "Public version baseline" in
   `docs/releasing.md`.
 
+## [4.1.0]
+
+### Added
+
+<!-- codeflow:release-impact minor -->
+- **Unified pre-PR/MR review standard (`cf-review` / `cf-reviewer`).** Added
+  the cross-family `cf-review` skill with an always-on security floor, three
+  mandatory core review lenses (red-team break-it interrogation, maintainer
+  perspective, and intentional development), a stack-neutral adversarial
+  test-quality bar with mandatory verdict disclosure, and five trigger-loaded
+  domain checklists (`security`, `frontend-ui` including the 4-lens adversarial
+  domain-logic and break-it interrogation, `backend-api-data`,
+  `infra-ci-scripts`, and `docs-artifacts`). Folded the former standalone
+  `cf-security-reviewer` agent into `cf-review/references/security.md` and
+  `cf-reviewer` so security review runs inside the single unified review pass
+  with zero duplicate drift.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow ids seed --keep <ID>=<sha>` resolves conflicting unrelated records.**
+  When seeding a repository without `codeflow/registry` and two unrelated
+  records share an id across refs, maintainers can pass repeatable
+  `--keep <ID>=<sha>` flags (full 40-hex SHA or unambiguous prefix) to record
+  which introducing commit keeps the id. Locally invalid entries (unknown,
+  non-conflicting, ambiguous, duplicate-conflicting, or `--map`-conflicting)
+  fail closed before fetching without writing local Git state or the
+  authoritative registry; refusals discovered against remote registry state
+  (such as already-registered ids) leave the authoritative registry untouched
+  while an online fetch may refresh local tracking state. Accepted decisions
+  record manager provenance in `mapped_by` and the seed commit message, and
+  leave competing records unmapped so `codeflow ids check` flags them for
+  `codeflow ids retarget`.
+
+<!-- codeflow:release-impact minor -->
+- **Local PR preflight (`codeflow pr preflight`) and `cf-develop` updates.**
+  Added `codeflow pr preflight` (`--strict`, `--base`, `--spec`) to report
+  local pull request readiness (worktree cleanliness, branch and commit
+  hygiene, diff size thresholds, optional `.codeflow/review-notes.md` line
+  limits, and Markdown outcome and failure-boundary checks) as advisory
+  `SHADOW` warnings by default. Updated `cf-develop` to record read specs,
+  tests, call sites, and optional review-notes invariants before editing,
+  verify observable outcomes and failure boundaries up front, and apply the
+  workspace `hill-climbing` skill when installed.
+
+<!-- codeflow:release-impact minor -->
+- **Test surface gap reporting (`codeflow test surface`) and `cf-test` skill.**
+  Added the `codeflow test surface` subcommand (with opt-in `--strict` mode) to
+  scan staged, unstaged, and untracked paths, classify changed surfaces, and
+  report missing test classes as JSON without running the gate. Shipped the
+  `cf-test` skill across the managed scaffold and mirrors with guidance for
+  fail-before/pass-after regression receipts, surface-to-test mapping,
+  mock/fake fidelity checks, and local vs. CI verification boundaries.
+
+### Changed
+
+<!-- codeflow:release-impact minor -->
+- **Tightened the `cf-review` standard into five layers and reduced
+  `cf-reviewer` to a fail-closed pointer.** Reorganized `cf-review` around
+  five explicit layers (mechanical and deterministic gates, goal, outcome, and
+  contract, cross-cutting review and call-site tracing, adversarial review,
+  and project-specific checks), adding tracker verification for every work-item
+  reference and a `Ticket-check` verdict section, requiring a dedicated
+  single-PR/MR deep review at each newly raised feature branch head against its
+  actual target tip, and loading user-owned `.codeflow/review-notes.md` checks
+  from the trusted target branch tip as add-only guidance that `codeflow
+  update` preserves. Simplified `cf-reviewer` into a read-only pointer to the
+  installed `cf-review/SKILL.md` standard so review rules stay in one place.
+
+<!-- codeflow:release-impact minor -->
+- **Trimmed always-loaded startup context and added tier ceilings.** Reduced
+  the combined `CLAUDE.md` and `AGENTS.md` startup templates by more than 40%
+  across all three tiers (Full: 20,927 to 12,534 bytes, Standard: 20,780 to
+  12,386 bytes, Minimal: 15,613 to 9,027 bytes) by moving bulky procedural
+  detail into on-demand references and rendering `.codeflow/rules/` moment
+  pointers as bare filenames while preserving all security floors,
+  tracked-work ownership and independent-review invariants. Amended ADR-0083
+  and added startup byte-ceiling checks in `artifact_budget_contract` so
+  shipped startup context stays within each tier budget.
+
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **Nested Git runner bodies keep per-word quoting provenance across alias
+  expansion.** When `git for-each-repo`, `git bisect run`, multi-word
+  `git submodule foreach`, external `git-<name>` programs, or nested runner
+  bodies (`git rebase --exec` and similar) expand a non-shell Git alias, each
+  alias-expanded word is now marked literal and re-quoted through
+  `requote_words` while caller arguments keep their original shell quoting
+  provenance. Metacharacters in alias arguments can no longer swallow
+  subsequent flags inside double quotes or falsely trigger shell command
+  substitutions in `git-guard` or `exec-guard`, and live caller expansions
+  stay live.
+
+<!-- codeflow:release-impact patch -->
+- **Authoritative `main` target selection for records-only `plan/EPC-NNN-*` branches.**
+  When a records-only `plan/EPC-NNN-*` branch targets `main` (either based on
+  `main` ahead of a competing diverged `integration/EPC-NNN-*` line or declaring
+  `integration_target: "main"` on changed own-epic task records), `codeflow ci`
+  (`declared_target`) and `codeflow git-hook pre-push` (`default_supersedes_base`)
+  now select `main` instead of auto-binding to the diverged epic line. Ambiguous
+  or conflicting own-epic task targets, mismatched non-default targets, and
+  planning branches merging commits from a diverged line outside `main` fail
+  closed.
+
+<!-- codeflow:release-impact patch -->
+- **Allow pure `origin/main` fast-forward sync of stale `integration/EPC-*` lines.**
+  Updated `line_adoption::check_range` and `push_set` so fast-forwarding a
+  stale unprotected epic integration line along `origin/<default>` passes
+  `work.epic_line` and `git.test_gate_on_push` (with `--baseline-from` omitted
+  when `base == head`), while direct commits outside `origin/<default>`,
+  diverged lines, and real CI/record failures remain blocked (TSK-1721).
+
+<!-- codeflow:release-impact patch -->
+- **POSIX parameter expansions in `git.hook_integrity` `curl` checks.**
+  Stop treating exact POSIX length (`${#var}`) and strip (`#`, `##`, `%`, `%%`)
+  parameter expansions as filesystem glob write targets when used in shell loops
+  with read-only `curl` commands, and scope `curl`'s current-directory write
+  fallback to remote-name flags (`-O`, `--remote-name`, `--remote-name-all`)
+  while keeping non-POSIX expansions and enforcement-path writes refused.
+
+<!-- codeflow:release-impact patch -->
+- **Git guard allows in-place `sed` edits on scratch files with quoted template braces.**
+  `git.hook_integrity` now inspects quoted, non-splitting `sed` file operands without
+  running brace, tilde, or pathname expansion, and requires 1-to-1 alignment between
+  parsed shell words and `sed` arguments before relying on quote provenance (failing
+  closed otherwise). This prevents false refusals on in-place `sed` edits of scratch
+  files whose scripts or quoted paths contain `${...}` or `{...}` template braces,
+  while continuing to refuse enforcement-path edits, script writes, backup targets,
+  and shell expansions targeting repository enforcement files.
+
+<!-- codeflow:release-impact patch -->
+- **Docs-portal state trailing newline.** Restored the missing trailing EOF
+  newline in `.codeflow/docs-portal.json` so
+  `node scripts/design-tokens-sync.ts --check` and
+  `codeflow test --only docs-portal` pass without token consumer drift
+  (TSK-1725).
+
+<!-- codeflow:release-impact patch -->
+- **Heredoc guard latency and quoted-body redirect parsing (`exec-guard` and `git-guard`).**
+  Indexed protected-path lookups, deduplicated literal code words, reused a
+  single repository facts scope, and replaced quadratic embedded-code scanning
+  in `exec-guard` so large single-quoted inline heredocs evaluate well within
+  the 20-second guard deadline while still blocking protected-path references.
+  Updated `git-guard` redirect scanning to skip terminated quoted heredoc
+  bodies so `>` characters inside quoted data (such as HTML tags) are no
+  longer misread as enforcement-file redirections, while real redirects outside
+  quoted bodies, unterminated heredocs, unquoted substitutions, and shell
+  heredocs remain blocked.
+
+<!-- codeflow:release-impact patch -->
+- **git-guard eliminates three `git.policy_authority` false-positive classes in executed script inspection (item 2457).**
+  Plain read-only shell syntax checks (`bash -n <file>`, `sh -n <file>`, and
+  `-o noexec` on POSIX/Bourne shells without `-i`, `-c`, `-l`, `+` options,
+  `--rcfile`/`--init-file`, or `BASH_ENV`/`ENV` overrides) no longer trip
+  `git.policy_authority`, while execution and code-running flags stay refused.
+  Non-shell script inspection (`python`, `perl`, `ruby`, `node`) now tokenizes
+  script bodies to distinguish actual `GIT_CONFIG*` environment writes,
+  exports, shell-execution forms, and `env`/inline-code argument vectors from
+  literal string mentions in comments, docstrings, assertions, denylists,
+  reads, deletions, or direct argument vectors with shell execution disabled.
+  Genuine test files read completely within the 256 KiB cap whose temporary
+  paths have proven constructor or `test_*` fixture provenance
+  (`TemporaryDirectory`, `mkdtemp`, `tmp_path`/`tmpdir`, or `mktemp` without
+  untrusted parent overrides or reassignment) and whose overrides are bound to
+  isolated temporary-repository `git` operations (`git init`/`git clone` and
+  every receiving `git` call targeting a proven temporary directory) may set
+  `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) when every override
+  value is provably null (`os.devnull`, the system null device, `NUL`, or empty) or
+  derived directly from a test-created temporary directory with no `..`
+  traversal; oversized tests, ambiguous values, unbound `git` calls, overrides
+  targeting real, home, repository, shared system temporary, or opaque paths, other
+  `GIT_CONFIG*` variables, and non-test scripts borrowing test-like paths
+  remain refused.
+
+<!-- codeflow:release-impact patch -->
+- **False positives in `git.hook_integrity`, `git.policy_authority`, `security.secret_reads`, and `security.text_guard` (guard batch Part 2).**
+  - Proven literal `git grep` search patterns starting with `":("` (such as
+    `git grep -n ":(foo)" src/`) are cleared as search text rather than
+    pathspec magic, while pathspec operands after the pattern or `--` and
+    unsafe pager or secret-read invocations stay blocked.
+  - Multi-word prose arguments mentioning `GIT_CONFIG*` variable names without
+    assignments, expansions, declarers, standalone tokens, or a shell or
+    interpreter on the line, direct non-variable-setting read/print segments
+    naming `HOME` or `GIT_CONFIG*` in data, and static quoted heredoc commit
+    messages (`git commit -m "$(cat <<'EOF' ...)"`) no longer trip false
+    guard refusals, while real writes, redirects, exports, and config
+    mutations remain blocked.
+  - Certified metadata-only `$(go env <KEY>)` cache and toolchain probes
+    (limited to checks that cannot read file contents, with allowlisted flags,
+    traversal-free non-secret literal suffixes, zero unquoted globs or tildes,
+    and no environment overrides) and allowlisted check or read-only commands
+    with strictly literal arguments followed by a final `; echo $?` or
+    `; echo exit=$?` pass `security.text_guard` (and metadata-only probes pass
+    `security.secret_reads`) without certifying content readers on unresolved
+    `$(go env ...)` targets or weakening secret-path or mutation enforcement.
+
+<!-- codeflow:release-impact patch -->
+- **Contract-scan compliance in `git-guard` and `exec-guard`.**
+  Resolve `curl` remote-name fallback targets in `GitWriter::places` using `"."`
+  against `self.cwd` without lossy UTF-8 decoding, and route `git` spawns in
+  the heredoc guard tests through `crate::git::command()` so
+  `name_decode_scan` and `git_spawn_contract` pass.
+
+<!-- codeflow:release-impact patch -->
+- **Unbounded commit-range path-policy scans and silent pre-push hangs (`codeflow ci`, `pre-push`, TSK-1733 / WQ-1398).**
+  Added flushed stderr step progress (`start` and elapsed completion) to
+  `codeflow ci`, periodic per-commit progress during `path_policy::range_with`,
+  and live stderr progress relay in the `pre-push` push-set runner so non-TTY
+  pushes report progress immediately. Enforced a configurable, fail-closed
+  per-step wall-clock timeout (`--step-timeout-seconds` or
+  `CODEFLOW_CI_STEP_TIMEOUT_SECONDS`, default 300 seconds) across all
+  verification steps and blocking input reads (`--pr-body-file`,
+  `--advertisement-stdin`, `--read-release-impact`) that exits non-zero with
+  step name, commits processed/total, elapsed vs limit, and remediation instead
+  of hanging silently. Reduced per-commit cost in `path_policy::range_with` and
+  `acceptance::read_merge` via disjoint-merge and identical/ancestor-parent
+  fast paths with descendant subtree verification, direct O(depth) tree lookups
+  without full-tree `index.read_tree` rebuilds, pre-compiled glob rules, and
+  deterministic parallel commit scanning while preserving identical fail-closed
+  path, merge, and content-rule semantics.
+
+<!-- codeflow:release-impact patch -->
+- **git-guard closes a fail-open bypass for line-continuation ANSI-C dollar-quoted redirects under `git.hook_integrity`.** Redirect target inspection now normalizes shell line continuations alongside ANSI-C and locale dollar-quoting before checking protected paths, ensuring obfuscated writes to repository enforcement files are refused. Added unit and hook-binary regression coverage for this fix alongside the already-shipped `#960` and `#953` redirect-parsing and `sed` backup-suffix behaviors.
+
+<!-- codeflow:release-impact patch -->
+- **Strict `security.text_guard` allows certified read-only Git inspection loops and exit-status checks.**
+  Under `security.text_guard: strict`, compound read-only Git inspection lines
+  that iterate a `for` variable over literal hexadecimal commit SHAs (such as
+  `for c in <SHAs>; do git merge-base --is-ancestor $c HEAD; done` combined
+  with `git diff --stat ... -- .github/workflows/`) and read-only check
+  commands followed by bare `echo $?` were refused as unverified run-time
+  arguments. A closed-world raw-text certifier (`strict_readonly`) now clears
+  only that strict run-time-argument check when the entire line has no
+  redirections, interpreters, shells, directory changes, assignments,
+  substitutions, or uncertified expansions, and runs only certified read-only
+  Git inspection, read-only check utilities, or bare `echo` of literal text,
+  active hex-SHA loop variables, and `$?`. All write, redirect, mutating Git,
+  dangerous Git option (`--output`, `--ext-diff`, `--textconv`, `--no-index`,
+  `-O`, `-c`, `-C`), interpreter, directory-change, untrusted-variable, and
+  secret-read protections remain strictly blocked (item 2596).
+
+<!-- codeflow:release-impact patch -->
+- **Guard checks read parsed commands and paths instead of quoted or heredoc text (TSK-1621).**
+  `git.hook_integrity` now preserves shell quote provenance in line-wide name scans,
+  disambiguates GNU and BSD `sed -i` script and backup arguments, allows passive
+  expression text in `sed` calls targeting files outside every repository and
+  enforcement path, and resolves absent parent directories by their longest existing
+  ancestor. `git.policy_authority`
+  no longer resolves `git -C` strings inside passive non-shell interpreter source
+  that is proven to only print or write string literals. `security.shell_startup`
+  recognizes read-only `date` calls and allows `patch -p1 --dry-run` on scratch
+  copies outside shell startup files, and
+  `security.dangerous_commands` allows recursive removal of a user-owned scratch
+  folder strictly below the working directory (or a verified scratch root) and
+  strictly below a system directory, while refusing `$HOME` and its ancestors.
+  All real enforcement writes, process-executing heredocs, startup writes, and
+  system directory removals remain refused.
+
 ## [4.0.0]
 
 ### Added
