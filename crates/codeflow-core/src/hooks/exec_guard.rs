@@ -1521,6 +1521,8 @@ mod tests {
                 "git grep -E 'foo|su|bar' -- crates/",
                 "git grep -rn -E 'foo|suite.*' -- crates/",
                 "git grep -n -E 'foo|suite.*' | grep -v tests",
+                "git grep --cached -E 'foo|suite.*' -- crates/",
+                "git grep --no-index -E 'foo|suite.*' -- crates/",
             ] {
                 let violations = evaluate_ruled(
                     cmd,
@@ -1547,11 +1549,15 @@ mod tests {
                 "/bin/sh -c 'echo ok | su -'",
                 "awk 'BEGIN { system(\"echo ok | su -\") }'",
                 "dash -c 'echo ok | su -'",
-                // A `git grep` that may run a program is not certified, so
-                // its quoted text keeps the raw rules.
+                // A `git grep` that may run a program or resolve a tree-ish
+                // revision is not certified, so its quoted text keeps the raw rules.
                 "git grep -O 'foo|su -' -- crates/",
                 "git grep --open 'foo|su -' -- crates/",
                 "git -c core.pager=less grep -E 'foo|su -'",
+                "git grep -E 'foo|suite.*' HEAD -- crates/",
+                "git grep -e 'foo|suite.*' HEAD -- crates/",
+                "git grep -E 'foo|suite.*' HEAD",
+                "git grep --cached -E 'foo|suite.*' HEAD -- crates/",
             ] {
                 let violations = evaluate_ruled(
                     cmd,

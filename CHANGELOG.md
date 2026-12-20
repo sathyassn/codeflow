@@ -266,6 +266,19 @@ erratum below, never an edit of the section.
   CI workflow to run full Linux, Windows, coverage, and release gates on every
   push to `main` under unique per-push concurrency groups.
 
+<!-- codeflow:release-impact patch -->
+- **Certified prose allows safe working-tree `git grep` quoted patterns (`TSK-1750`).**
+  Extended the strict certified-prose tokenizer (`security::prose`) to
+  certify read-only `git grep` searches with no global Git options, only
+  full-word allowlisted options (keeping `-O`, `--open-files-in-pager`,
+  `--textconv`, and abbreviated long options uncertified), and no tree-ish or
+  object revision operands before `--` (restricting certification to
+  working-tree, `--cached`, `--untracked`, and `--no-index` searches so
+  partial-clone lazy fetches cannot trigger). Quoted alternations containing
+  `|su` or launcher text in certified `git grep` searches now pass
+  `exec-guard`, while real unquoted pipes to `su`, unsafe options, and
+  tree-ish searches keep the raw `security.privilege_escalation` floor.
+
 ## [4.0.0]
 
 ### Added

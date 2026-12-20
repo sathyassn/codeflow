@@ -44,9 +44,12 @@
 //! first word, not start with `-`, and hold only `%s`, `%%` and those escapes.
 //! `rg` is not on the list: a config file or `--pre` can make it run a program.
 //! `git grep` is (TSK-1750), written exactly so, with no global option
-//! between `git` and `grep` and only options written in full from a fixed
-//! list: `-O`, `--open-files-in-pager` and `--textconv` run programs, and Git
-//! reads an abbreviated long option as the option it abbreviates.
+//! between `git` and `grep`, only options written in full from a fixed
+//! list (`-O`, `--open-files-in-pager` and `--textconv` run programs, and Git
+//! reads an abbreviated long option as the option it abbreviates), and no
+//! tree-ish or object revision operands before `--` (restricting searches to
+//! working-tree, `--cached`, `--untracked` and `--no-index` with any
+//! pathspecs after `--`, so partial-clone lazy fetches cannot trigger).
 //!
 //! A certified line may write a document file (`.md`, `.markdown`, `.txt`,
 //! `.rst` or `.log`) so an agent can write prose to a file and pass it by
@@ -514,21 +517,48 @@ const GIT_GREP_VALUED: &[&str] = &[
 const GIT_GREP_SHORT_FLAGS: &str = "EFGHILPWachilnopqrvwz";
 const GIT_GREP_SHORT_VALUED: &str = "ABCefm";
 
-/// Whether every option of a `git grep` call is one this module knows runs
-/// no program (TSK-1750). `git grep` matches its pattern and never runs it,
-/// but `-O` and `--open-files-in-pager` run a pager and `--textconv` runs
-/// the repository's conversion programs. Git also accepts any unambiguous
-/// prefix of a long option, so a long option certifies only when it is
-/// written in full and on the list; any other option word refuses and the
-/// line keeps the raw rules. Words after `--` are pathspecs.
+/// Whether every option and operand of a `git grep` call is one this module
+/// knows runs no program and triggers no implicit object fetch (TSK-1750).
+/// `git grep` matches its pattern and never runs it, but `-O` and
+/// `--open-files-in-pager` run a pager, `--textconv` runs the repository's
+/// conversion programs, and Git accepts any unambiguous prefix of a long
+/// option, so a long option certifies only when written in full and on the
+/// list. Any tree-ish or object revision operand (before `--`, or after the
+/// pattern without `--`) causes Git to resolve objects and can trigger a
+/// partial-clone lazy fetch (invoking transport or credential helpers) even
+/// when `--cached` is also passed. Certification therefore allows only
+/// working-tree, `--cached`, `--untracked` and `--no-index` searches with no
+/// tree-ish or unseparated operand: at most one positional `<pattern>` when
+/// neither `-e` nor `-f` supplied one, followed only by end-of-command or
+/// `--` and pathspecs. Any other option or operand refuses and the line keeps
+/// the raw rules.
 fn git_grep_allowed(args: &[String]) -> bool {
     let mut words = args.iter();
+    let mut has_pattern = false;
     while let Some(word) = words.next() {
         if word == "--" {
-            return true;
+            // When `-e` or `-f` already supplied a pattern, every word after
+            // `--` is strictly `<pathspec>...`. Otherwise Git reads the first
+            // word after `--` as `<pattern>` and any further word before a
+            // second `--` as `<tree>...`.
+            if has_pattern {
+                return true;
+            }
+            if words.next().is_none() {
+                return false;
+            }
+            return matches!(words.next().map(String::as_str), None | Some("--"));
         }
         let Some(option) = word.strip_prefix('-') else {
-            continue;
+            // `git grep` stops parsing options at the first non-option word.
+            // If `-e` or `-f` already supplied a pattern, a non-option word
+            // before `--` is a `<tree>` or unseparated operand, so refuse.
+            // Otherwise this single word is `<pattern>` and only end-of-command
+            // or `-- <pathspec>...` may follow.
+            if has_pattern {
+                return false;
+            }
+            return matches!(words.next().map(String::as_str), None | Some("--"));
         };
         let takes_value = if let Some(long) = option.strip_prefix('-') {
             let (name, attached) = match long.split_once('=') {
@@ -545,7 +575,10 @@ fn git_grep_allowed(args: &[String]) -> bool {
             }
         } else {
             match short_cluster(option) {
-                Some(takes_value) => takes_value,
+                Some((takes_value, supplies_pattern)) => {
+                    has_pattern |= supplies_pattern;
+                    takes_value
+                }
                 None => return false,
             }
         };
@@ -553,29 +586,31 @@ fn git_grep_allowed(args: &[String]) -> bool {
             return false;
         }
     }
-    true
+    has_pattern
 }
 
-/// A short option cluster such as `-nE`, `-A3` or `-ie`: `Some(true)` when
-/// its last option takes the next word as its value, `Some(false)` when it
-/// needs none, `None` when it holds an option not on the lists. A bare
-/// number (`-3`) is a context count.
-fn short_cluster(cluster: &str) -> Option<bool> {
+/// A short option cluster such as `-nE`, `-A3` or `-ie`:
+/// `Some((takes_next_word, supplies_pattern))` when every option is on the
+/// lists, `None` when it holds an option not on the lists. A bare number
+/// (`-3`) is a context count.
+fn short_cluster(cluster: &str) -> Option<(bool, bool)> {
     if cluster.is_empty() {
         return None;
     }
     if cluster.chars().all(|c| c.is_ascii_digit()) {
-        return Some(false);
+        return Some((false, false));
     }
     for (at, c) in cluster.char_indices() {
         if GIT_GREP_SHORT_VALUED.contains(c) {
-            return Some(at + c.len_utf8() == cluster.len());
+            let takes_next = at + c.len_utf8() == cluster.len();
+            let supplies_pattern = matches!(c, 'e' | 'f');
+            return Some((takes_next, supplies_pattern));
         }
         if !GIT_GREP_SHORT_FLAGS.contains(c) {
             return None;
         }
     }
-    Some(false)
+    Some((false, false))
 }
 
 #[cfg(test)]
@@ -824,18 +859,62 @@ mod tests {
             "git grep -E 'foo|suite' -- crates/",
             "git grep -E '(foo|suite[a-z]+)' -- crates/",
             "git grep -E \"foo|suite.*\" -- crates/",
-            "git grep -nE 'foo|su|bar' crates/",
+            "git grep -nE 'foo|su|bar' -- crates/",
             "git grep -rn -E 'foo|suite.*' -- crates/",
             "git grep -n -i -e 'foo|su' -e '; sudo id' -- docs/",
             "git grep --line-number --max-count=5 --max-depth 2 -e 'b|doas'",
             "git grep -A3 -B 2 -C1 -3 -m 5 --max-depth=2 -c 'x|su'",
             "git grep -ie 'x|su' -- '-O'",
-            "git grep -e '-O' crates/",
+            "git grep -e '-O' -- crates/",
+            "git grep -f patterns.txt -- crates/",
+            "git grep -- '-O|su'",
+            "git grep -- '-O|su' -- crates/",
             "git grep -l 'a|su' | grep -v tests",
             "git grep -n 'foo|su' > hits.txt",
+            "git grep --cached -E 'foo|suite' -- crates/",
+            "git grep --no-index -E 'foo|suite' -- crates/",
             "git grep --cached --untracked --no-index --full-name -w -v 'a|su'",
         ] {
             assert!(certify(line).is_some(), "should certify: {line:?}");
+        }
+    }
+
+    /// Tree-ish or object revision operands before `--` (and unseparated
+    /// operands after the pattern without `--`) can resolve objects and trigger
+    /// a partial-clone lazy fetch, so they are not certified; working-tree,
+    /// `--cached` and `--no-index` searches with `-- <path>` stay certified,
+    /// and a real unquoted `| su` still refuses.
+    #[test]
+    fn git_grep_tree_ish_operands_are_not_certified() {
+        for line in [
+            "git grep -E 'foo|suite.*' -- crates/",
+            "git grep --cached -E 'foo|suite.*' -- crates/",
+            "git grep --no-index -E 'foo|suite.*' -- crates/",
+        ] {
+            assert!(certify(line).is_some(), "should certify: {line:?}");
+        }
+        for line in [
+            "git grep -E 'foo|suite.*' HEAD -- crates/",
+            "git grep -E 'foo|suite.*' HEAD",
+            "git grep -e 'foo|suite.*' HEAD -- crates/",
+            "git grep -e 'foo|suite.*' HEAD",
+            "git grep --cached -E 'foo|suite.*' HEAD -- crates/",
+            "git grep -E 'foo|suite.*' origin/main -- crates/",
+            "git grep -E 'foo|suite.*' 4b825dc642cb6eb9a060e54bf8d69288fbee4904 -- crates/",
+            "git grep -E 'foo|suite.*' HEAD:crates/",
+            "git grep -- 'foo|suite.*' HEAD",
+            "git grep -- 'foo|suite.*' HEAD -- crates/",
+            "git grep -- -- HEAD",
+            "git grep -f patterns.txt HEAD -- crates/",
+            "git grep -nE 'foo|su|bar' crates/",
+            "git grep -e '-O' crates/",
+            "git grep --",
+            "git grep -E",
+            "git grep",
+            "git grep -E 'foo|suite.*' -- crates/ | su -",
+            "git grep -E 'foo|suite.*' | su",
+        ] {
+            assert!(certify(line).is_none(), "should not certify: {line:?}");
         }
     }
 

@@ -3260,6 +3260,8 @@ fn exec_guard_blocks_unquoted_pipe_and_unsafe_options_on_git_grep() {
         "git grep -O 'foo|su -' -- crates/",
         "git grep --open 'foo|su -' -- crates/",
         "git -c core.pager=less grep -E 'foo|su -'",
+        "git grep -E 'foo|suite.*' HEAD -- crates/",
+        "git grep -e 'foo|suite.*' HEAD -- crates/",
     ] {
         let out = exec_guard_tool(dir.path(), "Bash", command);
         let err = String::from_utf8_lossy(&out.stderr);
