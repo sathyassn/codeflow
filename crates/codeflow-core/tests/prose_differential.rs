@@ -88,6 +88,7 @@ const SEEDS: &[&str] = &[
     "echo a\necho b",
     "cat a.md b.md > c.md",
     "echo a 2> err.log",
+    "git grep -n -E 'foo|suite.*' -- crates/",
 ];
 const MUTATIONS: &str = "\\'\"`$()[]{}<>|&;*?~!#=%@ \t\n\r\u{a0}\u{0}";
 const OTHER: &[&str] = &[
@@ -110,6 +111,7 @@ const QUOTED: &[&str] = &[
     "echo '{w}'",
     "echo 'a; {w} b'",
     "grep -n '; {w}' f",
+    "git grep -E 'foo|{w}.*' -- crates/",
     "cat <<'EOF'\n; {w}\nEOF",
     "printf '%s' 'x && {w} y' > n.md",
     "echo a; {w}",

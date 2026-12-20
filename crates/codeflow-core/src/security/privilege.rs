@@ -484,4 +484,58 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_unquoted_pipe_and_quote_bypass_attacks_still_block() {
+        for cmd in [
+            "echo ok | su",
+            "echo ok | su -",
+            "echo ok | su root",
+            "echo ok |su -",
+            "echo ok | sudo tee file",
+            "echo ok | doas sh",
+            "echo ok | pkexec id",
+            "echo ok | runuser -u root id",
+            "echo ok | gsudo id",
+            "echo ok | su${IFS}-",
+            "echo ok | su\"\" -",
+            "echo ok | su\\ -",
+            // Earlier quoted alternation must never mask a later unquoted pipe.
+            "git grep -E 'foo|suite.*' | su -",
+            "echo 'foo|su' | su -",
+            "echo \"foo|suite.*\" | sudo id",
+            // Escaped quotes and backslashes must preserve real quote boundaries.
+            "echo \"\\\"\" | su -",
+            "echo \"\\\\\" | su -",
+            "echo \\' | su -",
+            "echo \\\" | su -",
+            // Unbalanced quotes fail closed.
+            "echo 'unclosed | su -",
+            "echo \"unclosed | su -",
+            // Command / parameter substitution inside quotes fails closed.
+            "echo \"$(echo ok | su -)\"",
+            "echo \"`echo ok | su -`\"",
+            "echo \"${ echo ok | su -; }\"",
+            "printf '%n' 'a[$(true | su -)]'",
+            // ANSI-C quotes fail closed and track escaped quotes accurately.
+            "echo $'foo\\' | su -'",
+            "echo $'foo\\'' | su -",
+            // Shell comments and heredocs with apostrophes must not hide pipes.
+            "echo hi # '\necho ok | su -\necho bye # '",
+            "cat <<EOF\ndon't\nEOF\necho ok | su -\ncat <<EOF\nwon't\nEOF",
+            // Multiline quoted pipe fails closed.
+            "echo 'a\n| su -'",
+            // Wrapped shells and eval still block.
+            "bash -c 'echo ok | su -'",
+            "sh -c 'echo ok | su -'",
+            "/bin/sh -c 'echo ok | su -'",
+            "zsh -c 'echo ok | su -'",
+            "eval 'echo ok | su -'",
+        ] {
+            assert!(
+                PrivilegeModule.check(&ctx(cmd)).is_some(),
+                "unquoted pipe or quote-bypass attack must still block: {cmd}"
+            );
+        }
+    }
 }

@@ -2765,9 +2765,11 @@ quotes such a word (for example "; supersedes" in a heredoc) is refused like a
 launch. A line is exempt from those checks only when a separate strict
 tokenizer (`security/prose.rs`) certifies all of it:
 
-- every command is `echo`, `printf`, `grep` or `cat`, written bare and
+- every command is `echo`, `printf`, `grep`, `cat` or `git grep`, written bare and
   case-exact; a `printf` format holds only `%s`, `%%` and the escapes `\n`, `\t` and
-  `\\`;
+  `\\`; `git grep` takes no global option between `git` and `grep`, and only
+  options written in full from a fixed list that runs no program (so never
+  `-O`, `--open-files-in-pager`, `--textconv` or an abbreviated long option);
 - every argument is a plain word, a single-quoted string, or a double-quoted
   string with no backslash, `$` or backtick (inside quotes any other text is
   data, so a launcher word there is fine; outside quotes `$`, a backtick, `#`,
@@ -2789,12 +2791,12 @@ certified. The `Bash` tool is certified by name; a `run_terminal_command` call
 runs in the user's own shell, so it is certified only on a Unix host whose
 `SHELL` names bash or zsh, and otherwise keeps the raw rules. A certified line skips the privilege, headless-peer and
 dangerous-command checks (the composed deletion check in the dangerous module
-included, since none of the four programs deletes); the outward, interpreter,
+included, since none of the five programs deletes); the outward, interpreter,
 edit and git checks still run on it. Text that cannot take this shape, such as a
 commit or pull request body, goes in a file written with the editor tool and is
 passed by path (`git commit -F`, `gh pr create --body-file`). Two limits are
 stated: a definition in a shell startup file that changes how a certified line
-runs (an alias or function that shadows one of the four programs, or a zsh
+runs (an alias or function that shadows one of the five programs, or a zsh
 global alias that expands an argument) is not seen; agents are blocked from
 writing such files where a filesystem sandbox exists and the guard refuses it on
 a best-effort basis elsewhere (issue 86). And a certified line can create a document

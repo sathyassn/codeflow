@@ -16,7 +16,7 @@
 //! line     := command (sep command)* [ws]
 //! sep      := ws* ( ';' | '&&' | '||' | '|' | NEWLINE ) ws*
 //! command  := program (ws (arg | redirect | heredoc))*
-//! program  := 'echo' | 'printf' | 'grep' | 'cat'   (bare, exact)
+//! program  := 'echo' | 'printf' | 'grep' | 'cat' | 'git' ws 'grep'   (bare, exact)
 //! arg      := bare | 'single quoted' | "double quoted"
 //! bare     := [A-Za-z0-9_./:,%=+@-]+   (not starting with '=')
 //! squote   := "'" [^']* "'"
@@ -43,6 +43,10 @@
 //! it is given an option (`-v` assigns a variable), so its format must be the
 //! first word, not start with `-`, and hold only `%s`, `%%` and those escapes.
 //! `rg` is not on the list: a config file or `--pre` can make it run a program.
+//! `git grep` is (TSK-1750), written exactly so, with no global option
+//! between `git` and `grep` and only options written in full from a fixed
+//! list: `-O`, `--open-files-in-pager` and `--textconv` run programs, and Git
+//! reads an abbreviated long option as the option it abbreviates.
 //!
 //! A certified line may write a document file (`.md`, `.markdown`, `.txt`,
 //! `.rst` or `.log`) so an agent can write prose to a file and pass it by
@@ -284,11 +288,22 @@ impl Parser<'_> {
     /// One simple command: a listed program and its words.
     fn command(&mut self) -> Option<()> {
         let program = self.bare()?;
-        if !matches!(program.as_str(), "echo" | "printf" | "grep" | "cat") {
+        if !matches!(program.as_str(), "echo" | "printf" | "grep" | "cat" | "git") {
             return None;
         }
         self.token_end()?;
         let mut argv = vec![program.clone()];
+        // `git` only as `git grep`, with no global option or assignment
+        // between them (TSK-1750).
+        if program == "git" {
+            let before = self.at;
+            self.skip_ws();
+            if self.at == before || self.bare()? != "grep" {
+                return None;
+            }
+            self.token_end()?;
+            argv.push("grep".to_string());
+        }
         loop {
             let before = self.at;
             self.skip_ws();
@@ -433,14 +448,134 @@ fn string_format(format: &str) -> bool {
     true
 }
 
-/// The per-program floor: a `printf` format of string conversions only.
+/// The per-program floor: a `printf` format of string conversions only, and
+/// `git grep` options that run no program.
 fn command_allowed(argv: &Argv) -> bool {
     match argv[0].as_str() {
         "printf" => argv
             .get(1)
             .is_some_and(|format| !format.starts_with('-') && string_format(format)),
+        "git" => git_grep_allowed(argv.get(2..).unwrap_or_default()),
         _ => true,
     }
+}
+
+/// `git grep` options that take no value: each only changes how text is
+/// matched, which files are searched or how results print.
+const GIT_GREP_FLAGS: &[&str] = &[
+    "--all-match",
+    "--and",
+    "--basic-regexp",
+    "--break",
+    "--cached",
+    "--column",
+    "--count",
+    "--exclude-standard",
+    "--extended-regexp",
+    "--files-with-matches",
+    "--files-without-match",
+    "--fixed-strings",
+    "--full-name",
+    "--function-context",
+    "--heading",
+    "--ignore-case",
+    "--invert-match",
+    "--line-number",
+    "--name-only",
+    "--no-color",
+    "--no-exclude-standard",
+    "--no-index",
+    "--no-recursive",
+    "--not",
+    "--null",
+    "--only-matching",
+    "--or",
+    "--perl-regexp",
+    "--quiet",
+    "--recursive",
+    "--show-function",
+    "--untracked",
+    "--word-regexp",
+];
+
+/// `git grep` long options whose value is a count or depth, given as the
+/// next word or after `=`. (`git grep` has `-e` and `-f`, not `--regexp`
+/// or `--file`.)
+const GIT_GREP_VALUED: &[&str] = &[
+    "--after-context",
+    "--before-context",
+    "--context",
+    "--max-count",
+    "--max-depth",
+];
+
+/// Short `git grep` flags that take no value, and those that take one
+/// (attached or as the next word).
+const GIT_GREP_SHORT_FLAGS: &str = "EFGHILPWachilnopqrvwz";
+const GIT_GREP_SHORT_VALUED: &str = "ABCefm";
+
+/// Whether every option of a `git grep` call is one this module knows runs
+/// no program (TSK-1750). `git grep` matches its pattern and never runs it,
+/// but `-O` and `--open-files-in-pager` run a pager and `--textconv` runs
+/// the repository's conversion programs. Git also accepts any unambiguous
+/// prefix of a long option, so a long option certifies only when it is
+/// written in full and on the list; any other option word refuses and the
+/// line keeps the raw rules. Words after `--` are pathspecs.
+fn git_grep_allowed(args: &[String]) -> bool {
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            return true;
+        }
+        let Some(option) = word.strip_prefix('-') else {
+            continue;
+        };
+        let takes_value = if let Some(long) = option.strip_prefix('-') {
+            let (name, attached) = match long.split_once('=') {
+                Some((name, _)) => (name, true),
+                None => (long, false),
+            };
+            let name = format!("--{name}");
+            if GIT_GREP_VALUED.contains(&name.as_str()) {
+                !attached
+            } else if !attached && GIT_GREP_FLAGS.contains(&name.as_str()) {
+                false
+            } else {
+                return false;
+            }
+        } else {
+            match short_cluster(option) {
+                Some(takes_value) => takes_value,
+                None => return false,
+            }
+        };
+        if takes_value && words.next().is_none() {
+            return false;
+        }
+    }
+    true
+}
+
+/// A short option cluster such as `-nE`, `-A3` or `-ie`: `Some(true)` when
+/// its last option takes the next word as its value, `Some(false)` when it
+/// needs none, `None` when it holds an option not on the lists. A bare
+/// number (`-3`) is a context count.
+fn short_cluster(cluster: &str) -> Option<bool> {
+    if cluster.is_empty() {
+        return None;
+    }
+    if cluster.chars().all(|c| c.is_ascii_digit()) {
+        return Some(false);
+    }
+    for (at, c) in cluster.char_indices() {
+        if GIT_GREP_SHORT_VALUED.contains(c) {
+            return Some(at + c.len_utf8() == cluster.len());
+        }
+        if !GIT_GREP_SHORT_FLAGS.contains(c) {
+            return None;
+        }
+    }
+    Some(false)
 }
 
 #[cfg(test)]
@@ -674,6 +809,73 @@ mod tests {
             "cat <<\"EOF\" > s.md\ntrue; sudo id\nEOF\n",
         ] {
             assert!(certify(line).is_some(), "should certify: {line:?}");
+        }
+    }
+
+    /// TSK-1750: `git grep` with a quoted alternation holding `|su` is
+    /// certified, so the pattern is data, not a pipe into `su`.
+    #[test]
+    fn git_grep_with_known_options_certifies_its_quoted_pattern() {
+        assert_eq!(
+            argv("git grep -E 'foo|suite.*' -- crates/"),
+            [["git", "grep", "-E", "foo|suite.*", "--", "crates/"]]
+        );
+        for line in [
+            "git grep -E 'foo|suite' -- crates/",
+            "git grep -E '(foo|suite[a-z]+)' -- crates/",
+            "git grep -E \"foo|suite.*\" -- crates/",
+            "git grep -nE 'foo|su|bar' crates/",
+            "git grep -rn -E 'foo|suite.*' -- crates/",
+            "git grep -n -i -e 'foo|su' -e '; sudo id' -- docs/",
+            "git grep --line-number --max-count=5 --max-depth 2 -e 'b|doas'",
+            "git grep -A3 -B 2 -C1 -3 -m 5 --max-depth=2 -c 'x|su'",
+            "git grep -ie 'x|su' -- '-O'",
+            "git grep -e '-O' crates/",
+            "git grep -l 'a|su' | grep -v tests",
+            "git grep -n 'foo|su' > hits.txt",
+            "git grep --cached --untracked --no-index --full-name -w -v 'a|su'",
+        ] {
+            assert!(certify(line).is_some(), "should certify: {line:?}");
+        }
+    }
+
+    /// An option that can run a program, one the list does not hold, an
+    /// abbreviated long option and any global option leave the line
+    /// uncertified, so it keeps the raw rules.
+    #[test]
+    fn git_grep_options_that_may_run_a_program_are_not_certified() {
+        for line in [
+            "git grep -O 'foo|su -'",
+            "git grep -Ovim 'foo|su -'",
+            "git grep -nO 'foo|su -'",
+            "git grep --open-files-in-pager 'foo|su -'",
+            "git grep --open-files-in-pager=vim 'foo|su -'",
+            "git grep --open 'foo|su -'",
+            "git grep --textconv 'foo|su -'",
+            "git grep --text 'foo|su -'",
+            "git grep --line 'foo|su -'",
+            "git grep --frobnicate 'foo|su -'",
+            "git grep --line-number=1 'foo|su -'",
+            "git grep - 'foo|su -'",
+            "git grep -e",
+            "git grep --max-depth",
+            "git grep --regexp 'foo|su -'",
+            "git grep --file 'foo|su -'",
+            "git grep 'foo|su -' '-O'",
+            "git -c core.pager=x grep 'foo|su -'",
+            "git --no-pager grep 'foo|su -'",
+            "git -C crates grep 'foo|su -'",
+            "git log --grep 'foo|su -'",
+            "git",
+            "git grep -E \"foo|su$\"",
+            "git grep -E 'foo|su' # note",
+            "GIT_PAGER=x git grep 'foo|su -'",
+            "/usr/bin/git grep 'foo|su -'",
+            "git grep<x",
+            "gitgrep 'foo|su -'",
+            "git  grep\\ x",
+        ] {
+            assert!(certify(line).is_none(), "should not certify: {line:?}");
         }
     }
 }

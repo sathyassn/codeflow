@@ -2989,6 +2989,7 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
     let allowed = [
         ("printf '%s\\n' 'first; such as this' > note.md", false),
         ("grep -n '; su' file.txt", true),
+        ("git grep -E 'foo|suite.*' -- crates/", true),
         (
             "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
             false,
@@ -3247,6 +3248,27 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
     let out = exec_guard_tool(dir.path(), "Bash", "git commit -m 'a; su b'");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("quoted heredoc delimiter"), "{err}");
+}
+
+#[test]
+fn exec_guard_blocks_unquoted_pipe_and_unsafe_options_on_git_grep() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "feat/x");
+    for command in [
+        "git grep -E 'foo|suite.*' | su -",
+        "git grep -E 'foo|suite.*' -- crates/ | su",
+        "git grep -O 'foo|su -' -- crates/",
+        "git grep --open 'foo|su -' -- crates/",
+        "git -c core.pager=less grep -E 'foo|su -'",
+    ] {
+        let out = exec_guard_tool(dir.path(), "Bash", command);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "should block: {command}: {err}");
+        assert!(
+            err.contains("security.privilege_escalation"),
+            "{command}: {err}"
+        );
+    }
 }
 
 /// Run the exec-guard on `command` with `TMPDIR` set, from `repo`.
