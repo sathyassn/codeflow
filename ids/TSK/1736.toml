@@ -1,0 +1,11 @@
+id = "TSK-1736"
+uid = "ca3edbb8-fed9-484e-b791-5572b3bc2e44"
+kind = "TSK"
+title = "Assemble v4.1.0 CHANGELOG from changelog.d fragments"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-20T01:10:25Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
