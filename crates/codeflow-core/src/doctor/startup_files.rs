@@ -310,22 +310,108 @@ fn claude_edit_guard_gap(root: &Path) -> Option<String> {
     ))
 }
 
-/// Ephemeral lock/tmp entries in `.claude/settings.json` (such as
-/// `/**/.git/config.lock`, `./.git/config.lock`, `/**/.git/index.lock`, or
-/// `/**/write.tmp`) that trigger Linux `bwrap` placeholder create/unlink races
-/// across linked worktrees sharing one `.git` directory, plus any missing
-/// `.git/config` write protection (TSK-1746). Returns findings only when
-/// `.claude/settings.json` exists and parses; absent or malformed files are
-/// already reported by [`missing_rules`].
-fn claude_bwrap_sandbox_findings(root: &Path) -> Vec<String> {
+/// Whether a normalized lockfile path (ASCII lowercase parent segments and
+/// filename with `.lock` extension) names a known ephemeral runtime or setup
+/// lockfile rather than an arbitrary user or package-manager lockfile (such as
+/// `Cargo.lock`, `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`).
+fn is_known_ephemeral_lockfile(parent_segments: &[&str], filename_lower: &str) -> bool {
+    // Git lockfiles under `.git/` (`.git/config.lock`, `.git/index.lock`,
+    // `.git/HEAD.lock`, `.git/refs/heads/main.lock`, `.git/*.lock`, etc.).
+    if parent_segments.contains(&".git") {
+        return true;
+    }
+    // CodeFlow runtime lockfiles under `.codeflow/` (such as
+    // `.codeflow/.docs-portal.lock` or `~/.codeflow/locks/full-gate.lock`).
+    if parent_segments.contains(&".codeflow") {
+        return true;
+    }
+    // CodeFlow/agent ephemeral setup locks (such as
+    // `agent-push-identity.setup.lock` or `*.setup.lock`).
+    filename_lower.ends_with(".setup.lock")
+}
+
+/// Strip leading and trailing ASCII space, tab, CR and LF bytes without
+/// touching non-ASCII characters.
+fn trim_ascii_blanks(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    let mut start = 0;
+    let mut end = bytes.len();
+    while start < end && matches!(bytes[start], b' ' | b'\t' | b'\r' | b'\n') {
+        start += 1;
+    }
+    while end > start && matches!(bytes[end - 1], b' ' | b'\t' | b'\r' | b'\n') {
+        end -= 1;
+    }
+    &text[start..end]
+}
+
+/// Normalize a sandbox path spelling for ephemeral-file checks: strip ASCII
+/// blanks around it, convert backslashes to forward slashes, drop any trailing
+/// `/**` or `/`, and fold ASCII case.
+fn normalize_sandbox_path(path: &str) -> String {
+    let mut normalized = trim_ascii_blanks(path).replace('\\', "/");
+    while let Some(prefix) = normalized.strip_suffix("/**") {
+        normalized = prefix.to_string();
+    }
+    while let Some(prefix) = normalized.strip_suffix('/') {
+        normalized = prefix.to_string();
+    }
+    normalized.to_ascii_lowercase()
+}
+
+/// Whether a sandbox `denyWrite` path names `.git/config.lock` or another
+/// known ephemeral lock/tmp file that can trigger Linux `bwrap` placeholder
+/// create/unlink races across linked worktrees sharing one `.git` directory
+/// (TSK-1746):
+/// - Git lockfiles (`.git/**/*.lock`, `.git/config.lock`, `.git/index.lock`)
+/// - CodeFlow/agent ephemeral runtime or setup locks (`.codeflow/**/*.lock`,
+///   `*.setup.lock`)
+/// - Ephemeral temporary files (`*.tmp`, such as `write.tmp`)
+///
+/// Arbitrary repository or package-manager lockfiles (such as `Cargo.lock`,
+/// `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`) return `false`.
+fn is_ephemeral_bwrap_placeholder_path(path: &str) -> bool {
+    let lower = normalize_sandbox_path(path);
+    if lower == ".git/config.lock" || lower.ends_with("/.git/config.lock") {
+        return true;
+    }
+    if lower.is_empty() {
+        return false;
+    }
+    let segments: Vec<&str> = lower.split('/').filter(|seg| !seg.is_empty()).collect();
+    let Some(&filename) = segments.last() else {
+        return false;
+    };
+    if Path::new(filename)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
+    {
+        return true;
+    }
+    if Path::new(filename)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
+    {
+        let parent_segments = &segments[..segments.len().saturating_sub(1)];
+        return is_known_ephemeral_lockfile(parent_segments, filename);
+    }
+    false
+}
+
+/// Non-destructive multi-worktree Linux `bwrap` placeholder race diagnostic
+/// (TSK-1746). Flags `.git/config.lock` and other known ephemeral lock/tmp
+/// entries in `.claude/settings.json` `denyWrite` arrays with guidance to keep
+/// `.git/config.lock` protection intact, cap concurrent Linux seats, and use
+/// retry/backoff. Returns `None` when `.claude/settings.json` is absent or
+/// malformed, which [`missing_rules`] already reports.
+fn claude_bwrap_sandbox_warning(root: &Path) -> Option<String> {
     let claude_file = ".claude/settings.json";
     let Ok(text) = std::fs::read_to_string(root.join(claude_file)) else {
-        return Vec::new();
+        return None;
     };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
-        return Vec::new();
+        return None;
     };
-    let mut findings = Vec::new();
 
     let mut ephemeral = Vec::new();
     for (location, entries) in [
@@ -340,57 +426,20 @@ fn claude_bwrap_sandbox_findings(root: &Path) -> Vec<String> {
     ] {
         if let Some(entries) = entries {
             for entry in entries.iter().filter_map(serde_json::Value::as_str) {
-                if actions::is_ephemeral_bwrap_placeholder_path(entry) {
+                if is_ephemeral_bwrap_placeholder_path(entry) {
                     ephemeral.push(format!("{location} `{}`", crate::git::display_key(entry)));
                 }
             }
         }
     }
-    if let Some(entries) = value["permissions"]["deny"].as_array() {
-        for entry in entries.iter().filter_map(serde_json::Value::as_str) {
-            if actions::is_ephemeral_bwrap_placeholder_permission(entry) {
-                ephemeral.push(format!(
-                    "permissions.deny `{}`",
-                    crate::git::display_key(entry)
-                ));
-            }
-        }
-    }
-    if !ephemeral.is_empty() {
-        findings.push(format!(
-            "{claude_file} lists ephemeral lock/tmp path(s) in {}; on Linux, Claude Code's bwrap sandbox creates and unlinks zero-byte placeholders for missing denyWrite entries and races across linked worktrees sharing one `.git` directory",
-            ephemeral.join(", ")
-        ));
+    if ephemeral.is_empty() {
+        return None;
     }
 
-    let has_git_config_deny_write = value["sandbox"]["filesystem"]["denyWrite"]
-        .as_array()
-        .is_some_and(|entries| {
-            entries
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .any(actions::is_git_config_deny_write_path)
-        });
-    if !has_git_config_deny_write {
-        findings.push(format!(
-            "{claude_file} lacks `.git/config` in `sandbox.filesystem.denyWrite`"
-        ));
-    }
-    let has_git_config_edit_deny = value["permissions"]["deny"]
-        .as_array()
-        .is_some_and(|entries| {
-            entries
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .any(actions::is_git_config_edit_deny_permission)
-        });
-    if !has_git_config_edit_deny {
-        findings.push(format!(
-            "{claude_file} lacks `Edit(/.git/config)` in `permissions.deny`"
-        ));
-    }
-
-    findings
+    Some(format!(
+        "{claude_file} lists ephemeral lock/tmp path(s) in {}; on Linux, Claude Code's bwrap sandbox creates and unlinks zero-byte placeholders for missing denyWrite entries and can race across linked worktrees sharing one `.git` directory; keep `.git/config.lock` protection intact, cap concurrent Linux seats, and use retry/backoff",
+        ephemeral.join(", ")
+    ))
 }
 
 /// The class paths the selected Codex profile leaves writable, read
@@ -650,7 +699,7 @@ pub(super) fn check(opts: &Options) -> CheckResult {
     let places = Places::from_process();
     let missing = missing_rules(&root);
     let unguarded = claude_edit_guard_gap(&root);
-    let bwrap_findings = claude_bwrap_sandbox_findings(&root);
+    let bwrap_warning = claude_bwrap_sandbox_warning(&root);
     let moved = relocated(&places);
     let sourced = sourced_files(&places.startup);
     // Every finding is reported together; the remedy is the first one's.
@@ -669,9 +718,9 @@ pub(super) fn check(opts: &Options) -> CheckResult {
         ));
         remedy.get_or_insert(remedy::DOCTOR_STARTUP_PRESETS.remedy());
     }
-    if !bwrap_findings.is_empty() {
-        parts.push(bwrap_findings.join("; "));
-        remedy.get_or_insert(remedy::DOCTOR_STARTUP_PRESETS.remedy());
+    if let Some(warning) = &bwrap_warning {
+        parts.push(warning.clone());
+        remedy.get_or_insert(remedy::DOCTOR_STARTUP_BWRAP_RACE.remedy());
     }
     if !moved.is_empty() {
         parts.push(format!(
@@ -1079,26 +1128,80 @@ mod tests {
     }
 
     #[test]
-    fn claude_bwrap_sandbox_findings_flag_ephemeral_locks_and_missing_git_config() {
+    fn ephemeral_bwrap_placeholder_paths_flag_ephemeral_locks_without_flagging_package_locks() {
+        for hazardous in [
+            "/**/.git/config.lock",
+            "./.git/config.lock",
+            ".git/config.lock",
+            "/.git/config.lock",
+            "**/.git/config.lock",
+            "/repo/.git/config.lock",
+            r".\.git\config.lock",
+            "/**/.git/CONFIG.LOCK",
+            "/**/.git/index.lock",
+            "./.git/HEAD.lock",
+            "/**/.git/refs/heads/main.lock",
+            "/**/.git/*.lock",
+            "/**/write.tmp",
+            "./.git/write.tmp",
+            "./.git/config.tmp",
+            "./state.tmp",
+            ".codeflow/.docs-portal.lock",
+            "~/.codeflow/locks/full-gate.lock",
+            "/**/agent-push-identity.setup.lock",
+            "./agent-push-identity.setup.lock",
+        ] {
+            assert!(
+                is_ephemeral_bwrap_placeholder_path(hazardous),
+                "expected ephemeral hazard: {hazardous}"
+            );
+        }
+        for safe in [
+            "./.git/config",
+            "/**/.git/config",
+            "./Cargo.lock",
+            "**/yarn.lock",
+            "./uv.lock",
+            "./poetry.lock",
+            "./Gemfile.lock",
+            "./flake.lock",
+            "./pixi.lock",
+            "**/pixi.lock",
+            "./rebar.lock",
+            "./stack.yaml.lock",
+            "./custom-user.lock",
+            "./src/not.git/config",
+            "./src/not.git/config.lock",
+        ] {
+            assert!(
+                !is_ephemeral_bwrap_placeholder_path(safe),
+                "expected safe path: {safe}"
+            );
+        }
+    }
+
+    #[test]
+    fn claude_bwrap_sandbox_warning_flags_ephemeral_deny_write_with_non_destructive_guidance() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         // Absent settings are reported by `missing_rules`, not here.
-        assert!(claude_bwrap_sandbox_findings(root).is_empty());
+        assert!(claude_bwrap_sandbox_warning(root).is_none());
 
         std::fs::create_dir_all(root.join(".claude")).unwrap();
         let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base/settings");
         for name in ["default.json", "acceptEdits.json", "bypass-sandboxed.json"] {
             std::fs::copy(shipped.join(name), root.join(".claude/settings.json")).unwrap();
             assert!(
-                claude_bwrap_sandbox_findings(root).is_empty(),
+                claude_bwrap_sandbox_warning(root).is_none(),
                 "{name}: {:?}",
-                claude_bwrap_sandbox_findings(root)
+                claude_bwrap_sandbox_warning(root)
             );
         }
 
-        // Adding ephemeral lock/tmp entries in denyWrite or permissions.deny
-        // produces clear bwrap race warnings, while keeping durable package
-        // lockfiles clean.
+        // Adding ephemeral lock/tmp entries in denyWrite emits a non-destructive
+        // bwrap race warning advising concurrency caps and retry/backoff without
+        // advising removal of `.git/config.lock` protection, while leaving
+        // durable package lockfiles clean.
         let mut settings: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(root.join(".claude/settings.json")).unwrap(),
         )
@@ -1119,48 +1222,34 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push("./pixi.lock".into());
-        settings["permissions"]["deny"]
-            .as_array_mut()
-            .unwrap()
-            .push("Edit(/**/.git/config.lock)".into());
+        settings["sandbox"]["denyWrite"] = serde_json::json!(["./.git/config.lock"]);
         std::fs::write(
             root.join(".claude/settings.json"),
             serde_json::to_string_pretty(&settings).unwrap(),
         )
         .unwrap();
-        let findings = claude_bwrap_sandbox_findings(root);
-        assert_eq!(findings.len(), 1, "{findings:?}");
-        assert!(findings[0].contains("/**/.git/config.lock"), "{findings:?}");
-        assert!(findings[0].contains("/**/write.tmp"), "{findings:?}");
-        assert!(
-            findings[0].contains("Edit(/**/.git/config.lock)"),
-            "{findings:?}"
-        );
-        assert!(findings[0].contains("bwrap"), "{findings:?}");
-        assert!(!findings[0].contains("Cargo.lock"), "{findings:?}");
-        assert!(!findings[0].contains("pixi.lock"), "{findings:?}");
 
-        // Removing .git/config protection is flagged too.
-        settings["sandbox"]["filesystem"]["denyWrite"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|v| {
-                v != "./.git/config" && v != "/**/.git/config.lock" && v != "/**/write.tmp"
-            });
-        settings["permissions"]["deny"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|v| v != "Edit(/.git/config)" && v != "Edit(/**/.git/config.lock)");
-        std::fs::write(
-            root.join(".claude/settings.json"),
-            serde_json::to_string_pretty(&settings).unwrap(),
-        )
-        .unwrap();
-        let findings = claude_bwrap_sandbox_findings(root);
-        assert_eq!(findings.len(), 2, "{findings:?}");
-        assert!(findings
-            .iter()
-            .any(|f| f.contains("sandbox.filesystem.denyWrite")));
-        assert!(findings.iter().any(|f| f.contains("Edit(/.git/config)")));
+        let warning = claude_bwrap_sandbox_warning(root).expect("expected bwrap warning");
+        assert!(warning.contains("/**/.git/config.lock"), "{warning}");
+        assert!(warning.contains("./.git/config.lock"), "{warning}");
+        assert!(warning.contains("/**/write.tmp"), "{warning}");
+        assert!(warning.contains("bwrap"), "{warning}");
+        assert!(warning.contains("cap concurrent Linux seats"), "{warning}");
+        assert!(warning.contains("retry/backoff"), "{warning}");
+        assert!(
+            warning.contains("keep `.git/config.lock` protection intact"),
+            "{warning}"
+        );
+        assert!(!warning.contains("Cargo.lock"), "{warning}");
+        assert!(!warning.contains("pixi.lock"), "{warning}");
+        assert!(!warning.contains("remove"), "{warning}");
+        assert!(!warning.contains("strip"), "{warning}");
+
+        let remedy = remedy::DOCTOR_STARTUP_BWRAP_RACE.remedy();
+        assert!(remedy.contains("keep .git/config.lock protection intact"));
+        assert!(remedy.contains("cap concurrent Linux seats and use retry/backoff"));
+        assert!(!remedy.contains("remove"));
+        assert!(!remedy.contains("strip"));
+        assert!(!remedy.contains("codeflow update"));
     }
 }

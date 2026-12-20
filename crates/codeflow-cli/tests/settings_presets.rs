@@ -699,13 +699,11 @@ fn sandbox_allows_writes_only_to_present_state_and_the_gate_directories() {
     }
 }
 
-/// TSK-1746 AC-1 & AC-2: every shipped preset, this repository's live
+/// TSK-1746: every shipped preset, this repository's live
 /// `.claude/settings.json`, and its managed baseline protect `.git/config`
-/// without placing any ephemeral lock/tmp file (such as `.git/config.lock`,
-/// `.git/index.lock`, or `write.tmp`) in `sandbox.filesystem.denyWrite` or
-/// `permissions.deny`.
+/// without shipping `.git/config.lock` entries in `sandbox.filesystem.denyWrite`.
 #[test]
-fn presets_and_repository_settings_carry_no_ephemeral_bwrap_placeholder_entries() {
+fn presets_and_repository_settings_protect_git_config_without_shipping_config_lock() {
     let mut copies: Vec<(String, serde_json::Value)> = preset_files()
         .into_iter()
         .map(|name| {
@@ -729,18 +727,12 @@ fn presets_and_repository_settings_carry_no_ephemeral_bwrap_placeholder_entries(
             .filter_map(serde_json::Value::as_str)
             .collect();
         assert!(
-            deny_write
-                .iter()
-                .any(|path| actions::is_git_config_deny_write_path(path)),
-            "{name}: sandbox.filesystem.denyWrite must protect .git/config"
+            deny_write.contains(&"./.git/config"),
+            "{name}: sandbox.filesystem.denyWrite must protect ./.git/config"
         );
-        let hazardous_write: Vec<&&str> = deny_write
-            .iter()
-            .filter(|path| actions::is_ephemeral_bwrap_placeholder_path(path))
-            .collect();
         assert!(
-            hazardous_write.is_empty(),
-            "{name}: sandbox.filesystem.denyWrite contains ephemeral lock/tmp entries: {hazardous_write:?}"
+            deny_write.iter().all(|path| !path.contains("config.lock")),
+            "{name}: shipped sandbox.filesystem.denyWrite unexpectedly includes config.lock"
         );
         assert!(
             value["sandbox"].get("denyWrite").is_none(),
@@ -749,29 +741,19 @@ fn presets_and_repository_settings_carry_no_ephemeral_bwrap_placeholder_entries(
 
         let deny = perm_array(&value, "deny");
         assert!(
-            deny.iter()
-                .any(|rule| actions::is_git_config_edit_deny_permission(rule)),
+            deny.iter().any(|rule| rule == "Edit(/.git/config)"),
             "{name}: permissions.deny must protect Edit(/.git/config)"
-        );
-        let hazardous_perm: Vec<&String> = deny
-            .iter()
-            .filter(|rule| actions::is_ephemeral_bwrap_placeholder_permission(rule))
-            .collect();
-        assert!(
-            hazardous_perm.is_empty(),
-            "{name}: permissions.deny contains ephemeral lock/tmp write rules: {hazardous_perm:?}"
         );
     }
 }
 
-/// TSK-1746 AC-1 & AC-2: `codeflow doctor --check startup-files` flags
-/// legacy/custom `.git/config.lock` and other ephemeral lock/tmp entries in
-/// `.claude/settings.json`, `codeflow update` strips them while keeping
-/// `/**/.git/config`, `./.git/config`, `Edit(/.git/config)` and durable user
-/// entries intact, and `codeflow doctor --check startup-files` passes after
-/// the update.
+/// TSK-1746: `codeflow update` preserves pre-existing `.git/config.lock` and
+/// other `denyWrite` / `permissions.deny` protections untouched (removing no
+/// protection), while `codeflow doctor --check startup-files` emits a
+/// non-blocking warning (exit 0) with guidance to keep `.git/config.lock`
+/// protection intact, cap concurrent Linux seats, and use retry/backoff.
 #[test]
-fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
+fn update_preserves_deny_write_protections_and_doctor_warns_without_blocking() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("proj");
     let home = dir.path().join("home");
@@ -785,7 +767,6 @@ fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
     let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
         .as_array_mut()
         .unwrap();
-    deny_write.retain(|entry| entry != "./.git/config");
     deny_write.push("/**/.git/config.lock".into());
     deny_write.push("./.git/config.lock".into());
     deny_write.push("/**/.git/index.lock".into());
@@ -794,7 +775,6 @@ fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
     deny_write.push("./custom-protected.txt".into());
 
     let perms_deny = settings["permissions"]["deny"].as_array_mut().unwrap();
-    perms_deny.retain(|entry| entry != "Edit(/.git/config)");
     perms_deny.push("Edit(/**/.git/config.lock)".into());
     perms_deny.push("Write(./.git/write.tmp)".into());
     std::fs::write(
@@ -803,24 +783,28 @@ fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
     )
     .unwrap();
 
+    // `run_in_home` asserts exit code 0, proving the warning is non-blocking.
     let before = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
     assert!(
         before.contains("warn")
             && before.contains("/**/.git/config.lock")
             && before.contains("/**/write.tmp")
-            && before.contains("bwrap"),
-        "doctor should warn on ephemeral lock/tmp entries:\n{before}"
+            && before.contains("bwrap")
+            && before.contains("cap concurrent Linux seats")
+            && before.contains("retry/backoff")
+            && before.contains("keep .git/config.lock protection intact"),
+        "doctor should emit non-blocking bwrap guidance:\n{before}"
     );
     assert!(
         !before.contains("Cargo.lock"),
         "doctor should not flag durable package lockfiles:\n{before}"
     );
-
-    let update_out = run_in_home(&root, &home, &["update"]);
     assert!(
-        update_out.contains("ephemeral .git/config.lock"),
-        "update should report stripping .git/config.lock:\n{update_out}"
+        !before.contains("codeflow update") && !before.contains("remove"),
+        "doctor must not advise stripping .git/config.lock protection:\n{before}"
     );
+
+    run_in_home(&root, &home, &["update"]);
 
     let updated: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
@@ -830,48 +814,42 @@ fn update_strips_ephemeral_git_config_lock_and_clears_doctor_warning() {
         .iter()
         .filter_map(serde_json::Value::as_str)
         .collect();
-    assert!(
-        updated_deny_write
-            .iter()
-            .all(|p| !actions::is_ephemeral_bwrap_placeholder_path(p)),
-        "ephemeral lock/tmp survived update: {updated_deny_write:?}"
-    );
-    assert!(
-        updated_deny_write.contains(&"/**/.git/config"),
-        "update must ensure /**/.git/config when stripping /**/.git/config.lock: {updated_deny_write:?}"
-    );
-    assert!(
-        updated_deny_write.contains(&"./.git/config"),
-        "update must keep ./.git/config protected: {updated_deny_write:?}"
-    );
-    assert!(
-        updated_deny_write.contains(&"./Cargo.lock"),
-        "update must keep durable package lockfile: {updated_deny_write:?}"
-    );
-    assert!(
-        updated_deny_write.contains(&"./custom-protected.txt"),
-        "update must keep unrelated user denyWrite entry: {updated_deny_write:?}"
-    );
+    for kept in [
+        "/**/.git/config.lock",
+        "./.git/config.lock",
+        "/**/.git/index.lock",
+        "/**/write.tmp",
+        "./Cargo.lock",
+        "./custom-protected.txt",
+        "./.git/config",
+    ] {
+        assert!(
+            updated_deny_write.contains(&kept),
+            "update must preserve {kept} untouched: {updated_deny_write:?}"
+        );
+    }
 
     let updated_deny = perm_array(&updated, "deny");
-    assert!(
-        updated_deny
-            .iter()
-            .all(|r| !actions::is_ephemeral_bwrap_placeholder_permission(r)),
-        "ephemeral permission rule survived update"
-    );
-    assert!(
-        updated_deny.contains(&"Edit(/.git/config)".to_string()),
-        "update must preserve Edit(/.git/config)"
-    );
+    for kept in [
+        "Edit(/**/.git/config.lock)",
+        "Write(./.git/write.tmp)",
+        "Edit(/.git/config)",
+    ] {
+        assert!(
+            updated_deny.contains(&kept.to_string()),
+            "update must preserve {kept} in permissions.deny"
+        );
+    }
 
+    // Doctor continues to emit the non-blocking warning after update because
+    // `.git/config.lock` protection was kept intact.
     let after = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
-    let passed = after
-        .lines()
-        .any(|line| line.contains("startup-files") && line.contains("ok"));
     assert!(
-        passed && !after.contains("config.lock") && !after.contains("write.tmp"),
-        "doctor should pass after update:\n{after}"
+        after.contains("warn")
+            && after.contains("/**/.git/config.lock")
+            && after.contains("cap concurrent Linux seats")
+            && after.contains("retry/backoff"),
+        "doctor should keep emitting the non-blocking warning after update:\n{after}"
     );
 
     let snap = snapshot(&root);

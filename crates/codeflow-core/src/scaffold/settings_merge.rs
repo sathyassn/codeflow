@@ -53,7 +53,6 @@ use serde_json::{Map, Value};
 
 use super::assets::Shipped;
 use super::{ScaffoldError, Shown};
-use crate::security::actions;
 use crate::shown;
 
 /// Commands with this prefix (or exactly equal to the binary name) are
@@ -485,7 +484,6 @@ fn merge_sandbox(
         ));
         return;
     };
-    strip_ephemeral_bwrap_sandbox_entries(cur_sandbox, inc_sandbox, report);
     if let Some(previous_sandbox) = previous_sandbox.and_then(Value::as_object) {
         remove_retired_array_entries(
             cur_sandbox,
@@ -503,157 +501,6 @@ fn merge_sandbox(
         preset,
         report,
     );
-}
-
-/// Strip legacy or custom ephemeral lock/tmp paths (such as `/**/.git/config.lock`,
-/// `./.git/config.lock`, `/**/.git/index.lock`, or `/**/write.tmp`) from
-/// `sandbox.filesystem.denyWrite` (and legacy `sandbox.denyWrite`) so Linux
-/// `bwrap` never creates and unlinks zero-byte placeholders that race across
-/// linked worktrees sharing one `.git` directory (TSK-1746). When stripping
-/// `.git/config.lock`, keep `.git/config` protection intact (preserving or
-/// adding `/**/.git/config` when a `/**/.git/config.lock` glob is stripped,
-/// alongside `./.git/config`).
-fn strip_ephemeral_bwrap_sandbox_entries(
-    cur_sandbox: &mut Map<String, Value>,
-    inc_sandbox: &Map<String, Value>,
-    report: &mut Vec<Shown>,
-) {
-    let inc_has_dot_git_config = inc_sandbox
-        .get("filesystem")
-        .and_then(Value::as_object)
-        .and_then(|fs| fs.get("denyWrite"))
-        .and_then(Value::as_array)
-        .is_some_and(|arr| {
-            arr.iter()
-                .any(|entry| entry.as_str() == Some("./.git/config"))
-        });
-
-    if let Some(deny_write) = cur_sandbox
-        .get_mut("filesystem")
-        .and_then(Value::as_object_mut)
-        .and_then(|fs| fs.get_mut("denyWrite"))
-        .and_then(Value::as_array_mut)
-    {
-        strip_ephemeral_deny_write_array(
-            deny_write,
-            "sandbox.filesystem.denyWrite",
-            inc_has_dot_git_config,
-            report,
-        );
-    }
-
-    if let Some(deny_write) = cur_sandbox
-        .get_mut("denyWrite")
-        .and_then(Value::as_array_mut)
-    {
-        strip_ephemeral_deny_write_array(deny_write, "sandbox.denyWrite", false, report);
-    }
-}
-
-fn strip_ephemeral_deny_write_array(
-    deny_write: &mut Vec<Value>,
-    location: &'static str,
-    incoming_adds_dot_git_config: bool,
-    report: &mut Vec<Shown>,
-) {
-    let mut stripped_git_config_lock = false;
-    let mut stripped_glob_git_config_lock = false;
-
-    deny_write.retain(|entry| {
-        let Some(path) = entry.as_str() else {
-            return true;
-        };
-        if !actions::is_ephemeral_bwrap_placeholder_path(path) {
-            return true;
-        }
-        if actions::is_ephemeral_git_config_lock_path(path) {
-            stripped_git_config_lock = true;
-            let trimmed = path.as_bytes();
-            let start = trimmed
-                .iter()
-                .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
-                .unwrap_or(trimmed.len());
-            let rest = &path[start..];
-            if rest.starts_with("/**/") || rest.starts_with("/**\\") {
-                stripped_glob_git_config_lock = true;
-            }
-            report.push(shown!(
-                "settings: removed hazardous {} entry for ephemeral .git/config.lock",
-                Shown::fixed(location)
-            ));
-        } else {
-            report.push(shown!(
-                "settings: removed hazardous {} entry for ephemeral lock/tmp file",
-                Shown::fixed(location)
-            ));
-        }
-        false
-    });
-
-    if stripped_glob_git_config_lock
-        && !deny_write
-            .iter()
-            .any(|entry| entry.as_str() == Some("/**/.git/config"))
-    {
-        deny_write.push(Value::String("/**/.git/config".to_string()));
-        report.push(shown!(
-            "settings: added {} entry \"/**/.git/config\" to protect .git/config without a placeholder race",
-            Shown::fixed(location)
-        ));
-    }
-
-    if stripped_git_config_lock
-        && !incoming_adds_dot_git_config
-        && !deny_write.iter().any(|entry| {
-            entry
-                .as_str()
-                .is_some_and(actions::is_git_config_deny_write_path)
-        })
-    {
-        deny_write.push(Value::String("./.git/config".to_string()));
-        report.push(shown!(
-            "settings: added {} entry \"./.git/config\" to protect .git/config without a placeholder race",
-            Shown::fixed(location)
-        ));
-    }
-}
-
-/// Strip legacy or custom `Edit(...)` / `Write(...)` deny rules targeting
-/// ephemeral lock/tmp files from `permissions.deny` so Claude Code's sandbox
-/// mirror never creates Linux `bwrap` placeholders for them (TSK-1746).
-fn strip_ephemeral_bwrap_permissions(cur_arr: &mut Vec<Value>, report: &mut Vec<Shown>) {
-    let mut stripped_git_config_lock = false;
-    cur_arr.retain(|entry| {
-        let Some(rule) = entry.as_str() else {
-            return true;
-        };
-        if !actions::is_ephemeral_bwrap_placeholder_permission(rule) {
-            return true;
-        }
-        if actions::is_ephemeral_git_config_lock_permission(rule) {
-            stripped_git_config_lock = true;
-            report.push(Shown::fixed(
-                "settings: removed hazardous permissions.deny entry for ephemeral .git/config.lock",
-            ));
-        } else {
-            report.push(Shown::fixed(
-                "settings: removed hazardous permissions.deny entry for ephemeral lock/tmp file",
-            ));
-        }
-        false
-    });
-
-    let cur_has_git_config_edit = cur_arr.iter().any(|entry| {
-        entry
-            .as_str()
-            .is_some_and(actions::is_git_config_edit_deny_permission)
-    });
-    if stripped_git_config_lock && !cur_has_git_config_edit {
-        cur_arr.push(Value::String("Edit(/.git/config)".to_string()));
-        report.push(Shown::fixed(
-            "settings: added permissions.deny entry \"Edit(/.git/config)\" to protect .git/config without a placeholder race",
-        ));
-    }
 }
 
 fn remove_retired_array_entries(
@@ -973,9 +820,6 @@ fn merge_permissions(
             .and_then(Value::as_array);
         match (cur_perms.get_mut(key), inc_val) {
             (Some(Value::Array(cur_arr)), Value::Array(inc_arr)) => {
-                if key == "deny" {
-                    strip_ephemeral_bwrap_permissions(cur_arr, report);
-                }
                 let previous = prev_arr
                     .filter(|_| kind == Previous::Recorded)
                     .map(Vec::as_slice);
@@ -2106,10 +1950,11 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_merge_strips_ephemeral_git_config_lock_and_keeps_git_config_protected() {
+    fn sandbox_merge_preserves_existing_deny_write_and_permission_protections_untouched() {
         let user = r#"{
             "permissions": {
                 "deny": [
+                    "Edit(/.git/config)",
                     "Edit(/**/.git/config.lock)",
                     "Edit(/.git/config.lock)",
                     "Write(./.git/write.tmp)",
@@ -2119,6 +1964,7 @@ mod tests {
             "sandbox": {
                 "filesystem": {
                     "denyWrite": [
+                        "./.git/config",
                         "/**/.git/config.lock",
                         "./.git/config.lock",
                         "/**/.git/index.lock",
@@ -2145,55 +1991,45 @@ mod tests {
             let deny_write = value["sandbox"]["filesystem"]["denyWrite"]
                 .as_array()
                 .unwrap();
-            assert!(
-                deny_write.iter().all(|e| !e
-                    .as_str()
-                    .is_some_and(actions::is_ephemeral_bwrap_placeholder_path)),
-                "ephemeral entry survived in sandbox.filesystem.denyWrite: {deny_write:?}"
-            );
-            assert!(
-                deny_write.iter().any(|e| e == "/**/.git/config"),
-                "/**/.git/config must be present after stripping /**/.git/config.lock: {deny_write:?}"
-            );
-            assert!(
-                deny_write.iter().any(|e| e == "./.git/config"),
-                "./.git/config must be present: {deny_write:?}"
-            );
-            assert!(
-                deny_write.iter().any(|e| e == "./Cargo.lock"),
-                "durable package lockfile must stay: {deny_write:?}"
-            );
-            assert!(
-                deny_write.iter().any(|e| e == "./pixi.lock"),
-                "arbitrary user package lockfile (pixi.lock) must stay: {deny_write:?}"
-            );
-            assert!(
-                deny_write.iter().any(|e| e == "./custom-protected.txt"),
-                "unrelated user denyWrite entry must stay: {deny_write:?}"
-            );
+            for kept in [
+                "/**/.git/config.lock",
+                "./.git/config.lock",
+                "/**/.git/index.lock",
+                "/**/agent-push-identity.setup.lock",
+                "/**/write.tmp",
+                "./Cargo.lock",
+                "./pixi.lock",
+                "./custom-protected.txt",
+                "./.git/config",
+            ] {
+                assert!(
+                    deny_write.iter().any(|e| e == kept),
+                    "expected sandbox.filesystem.denyWrite to preserve {kept}: {deny_write:?}"
+                );
+            }
 
             let legacy_deny_write = value["sandbox"]["denyWrite"].as_array().unwrap();
             assert_eq!(
                 legacy_deny_write,
-                &[Value::String("/**/.git/config".to_string())]
+                &[
+                    Value::String("/**/.git/config.lock".to_string()),
+                    Value::String("/**/write.tmp".to_string()),
+                ]
             );
 
             let perms_deny = value["permissions"]["deny"].as_array().unwrap();
-            assert!(
-                perms_deny.iter().all(|e| !e
-                    .as_str()
-                    .is_some_and(actions::is_ephemeral_bwrap_placeholder_permission)),
-                "ephemeral permission rule survived: {perms_deny:?}"
-            );
-            assert!(perms_deny.iter().any(|e| e == "Edit(/.git/config)"));
-            assert!(perms_deny.iter().any(|e| e == "Read(secrets/**)"));
-
-            assert!(report
-                .iter()
-                .any(|l| l.contains("removed hazardous sandbox.filesystem.denyWrite entry for ephemeral .git/config.lock")));
-            assert!(report.iter().any(|l| l.contains(
-                "removed hazardous permissions.deny entry for ephemeral .git/config.lock"
-            )));
+            for kept in [
+                "Edit(/**/.git/config.lock)",
+                "Edit(/.git/config.lock)",
+                "Write(./.git/write.tmp)",
+                "Read(secrets/**)",
+                "Edit(/.git/config)",
+            ] {
+                assert!(
+                    perms_deny.iter().any(|e| e == kept),
+                    "expected permissions.deny to preserve {kept}: {perms_deny:?}"
+                );
+            }
 
             // Re-merging is idempotent and produces no further mutations.
             let mut second_report = vec![];
@@ -2209,10 +2045,10 @@ mod tests {
     }
 
     #[test]
-    fn sandbox_merge_from_prior_release_strips_ephemeral_lock_entries() {
+    fn sandbox_merge_from_prior_release_preserves_existing_deny_write_entries() {
         let user = r#"{
             "permissions": {"deny": ["Edit(/**/.git/config.lock)"]},
-            "sandbox": {"filesystem": {"denyWrite": ["./.git/config.lock", "/**/write.tmp"]}}
+            "sandbox": {"filesystem": {"denyWrite": ["/**/.git/config.lock", "./.git/config.lock", "/**/write.tmp"]}}
         }"#;
         let prior = r#"{"permissions": {"ask": ["Bash(sudo *)"]}}"#;
         let mut report = vec![];
@@ -2221,14 +2057,19 @@ mod tests {
         let deny_write = value["sandbox"]["filesystem"]["denyWrite"]
             .as_array()
             .unwrap();
-        assert!(deny_write.iter().all(|e| !e
-            .as_str()
-            .is_some_and(actions::is_ephemeral_bwrap_placeholder_path)));
-        assert!(deny_write.iter().any(|e| e == "./.git/config"));
+        for kept in [
+            "/**/.git/config.lock",
+            "./.git/config.lock",
+            "/**/write.tmp",
+            "./.git/config",
+        ] {
+            assert!(
+                deny_write.iter().any(|e| e == kept),
+                "expected sandbox.filesystem.denyWrite to preserve {kept}: {deny_write:?}"
+            );
+        }
         let deny = value["permissions"]["deny"].as_array().unwrap();
-        assert!(deny.iter().all(|e| !e
-            .as_str()
-            .is_some_and(actions::is_ephemeral_bwrap_placeholder_permission)));
+        assert!(deny.iter().any(|e| e == "Edit(/**/.git/config.lock)"));
         assert!(deny.iter().any(|e| e == "Edit(/.git/config)"));
     }
 }

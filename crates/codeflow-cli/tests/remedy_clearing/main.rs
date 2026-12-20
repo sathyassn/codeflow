@@ -244,6 +244,8 @@ const ROWS: &[(&str, Proof)] = &[
     ("DOCTOR_ROOT_CHECKOUT", Runs),
     ("DOCTOR_TEST_CONFIG", Runs),
     ("DOCTOR_STARTUP_PRESETS", Runs),
+    // Capping concurrent Linux seats and configuring retry/backoff belong to the operator.
+    ("DOCTOR_STARTUP_BWRAP_RACE", Excluded(HumanAuthority)),
     ("DOCTOR_STARTUP_SOURCED", Runs),
     ("DOCTOR_STARTUP_RELOCATED", Excluded(HumanAuthority)),
     // The operator decides which configuration inputs to repair or remove.

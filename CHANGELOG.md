@@ -258,21 +258,17 @@ erratum below, never an edit of the section.
   secret-read protections remain strictly blocked (item 2596).
 
 <!-- codeflow:release-impact patch -->
-- **Claude Linux `bwrap` `.git/config.lock` multi-worktree placeholder race (`settings_merge`, `actions`, `doctor`, TSK-1746).**
-  Updated `ActionTable::apply_to_claude_preset` and `edit_deny_write_path` to
-  never emit ephemeral Git lockfiles (`.git/**/*.lock`, `.git/config.lock`,
-  `.git/index.lock`), CodeFlow/agent ephemeral runtime or setup locks
-  (`.codeflow/**/*.lock`, `*.setup.lock`), or `*.tmp` / `write.tmp` paths
-  into `sandbox.filesystem.denyWrite`, leaving arbitrary repository and
-  package-manager lockfiles (such as `Cargo.lock` or `pixi.lock`) intact.
-  Updated `settings_merge` so `codeflow update` and `codeflow init` strip
-  legacy or custom ephemeral lock/tmp entries from
-  `sandbox.filesystem.denyWrite`, legacy `sandbox.denyWrite`, and
-  `permissions.deny` while keeping `.git/config` protected (adding
-  `/**/.git/config` when stripping `/**/.git/config.lock`, alongside
-  `./.git/config` and `Edit(/.git/config)`), and added a `codeflow doctor
-  --check startup-files` warning when `.claude/settings.json` carries
-  ephemeral lock/tmp write-deny entries or omits `.git/config` protection.
+- **Non-blocking doctor warning for Linux `bwrap` `.git/config.lock` multi-worktree placeholder races (`doctor`, TSK-1746).**
+  Added a non-destructive `codeflow doctor --check startup-files` warning
+  (`DOCTOR_STARTUP_BWRAP_RACE`) when `.claude/settings.json` lists
+  `.git/config.lock` or other known ephemeral lock/tmp entries (`.git/**/*.lock`,
+  `.codeflow/**/*.lock`, `*.setup.lock`, or `*.tmp`) in
+  `sandbox.filesystem.denyWrite` or legacy `sandbox.denyWrite`, leaving durable
+  package-manager lockfiles (such as `Cargo.lock` or `pixi.lock`) unflagged.
+  The diagnostic guides operators to keep `.git/config.lock` protection intact,
+  cap concurrent Linux seats, and use retry/backoff across linked worktrees
+  sharing one `.git` directory; preset generation and `codeflow update` remove
+  no `denyWrite` or `permissions.deny` protections.
 
 ## [4.0.0]
 

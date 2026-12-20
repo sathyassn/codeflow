@@ -228,169 +228,11 @@ impl StartupPaths {
     }
 }
 
-/// Whether a normalized lockfile path (ASCII lowercase parent segments and
-/// filename with `.lock` extension) names a known ephemeral runtime or setup
-/// lockfile rather than an arbitrary user or package-manager lockfile (such as
-/// `Cargo.lock`, `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`).
-fn is_known_ephemeral_lockfile(parent_segments: &[&str], filename_lower: &str) -> bool {
-    // Git lockfiles under `.git/` (`.git/config.lock`, `.git/index.lock`,
-    // `.git/HEAD.lock`, `.git/refs/heads/main.lock`, `.git/*.lock`, etc.).
-    if parent_segments.contains(&".git") {
-        return true;
-    }
-    // CodeFlow runtime lockfiles under `.codeflow/` (such as
-    // `.codeflow/.docs-portal.lock` or `~/.codeflow/locks/full-gate.lock`).
-    if parent_segments.contains(&".codeflow") {
-        return true;
-    }
-    // CodeFlow/agent ephemeral setup locks (such as
-    // `agent-push-identity.setup.lock` or `*.setup.lock`).
-    filename_lower.ends_with(".setup.lock")
-}
-
-/// Strip leading and trailing ASCII space, tab, CR and LF bytes without
-/// touching non-ASCII characters.
-fn trim_ascii_blanks(text: &str) -> &str {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    let mut end = bytes.len();
-    while start < end && matches!(bytes[start], b' ' | b'\t' | b'\r' | b'\n') {
-        start += 1;
-    }
-    while end > start && matches!(bytes[end - 1], b' ' | b'\t' | b'\r' | b'\n') {
-        end -= 1;
-    }
-    &text[start..end]
-}
-
-/// Normalize a sandbox or permission path spelling for ephemeral-file checks:
-/// strip ASCII blanks around it, convert backslashes to forward slashes, drop
-/// any trailing `/**` or `/`, and fold ASCII case.
-fn normalize_sandbox_path(path: &str) -> String {
-    let mut normalized = trim_ascii_blanks(path).replace('\\', "/");
-    while let Some(prefix) = normalized.strip_suffix("/**") {
-        normalized = prefix.to_string();
-    }
-    while let Some(prefix) = normalized.strip_suffix('/') {
-        normalized = prefix.to_string();
-    }
-    normalized.to_ascii_lowercase()
-}
-
-/// Whether a sandbox path (such as a `sandbox.filesystem.denyWrite` entry)
-/// targets the ephemeral `.git/config.lock` file.
-///
-/// On Linux, Claude Code's `bwrap` sandbox creates and unlinks a zero-byte
-/// placeholder file for every missing `denyWrite` path on each Bash call.
-/// When concurrent sessions run in linked worktrees sharing one common `.git`
-/// directory, listing `.git/config.lock` (such as `/**/.git/config.lock` or
-/// `./.git/config.lock`) causes placeholder create/unlink races that break
-/// `bwrap` startup (TSK-1746).
-#[must_use]
-pub fn is_ephemeral_git_config_lock_path(path: &str) -> bool {
-    let lower = normalize_sandbox_path(path);
-    lower == ".git/config.lock" || lower.ends_with("/.git/config.lock")
-}
-
-/// Whether a sandbox path names a known ephemeral non-existent lock or
-/// temporary file that can trigger Linux `bwrap` placeholder create/unlink
-/// races across linked worktrees (TSK-1746):
-/// - Git lockfiles (`.git/**/*.lock`, `.git/config.lock`, `.git/index.lock`, etc.)
-/// - CodeFlow/agent ephemeral runtime or setup locks (`.codeflow/**/*.lock`,
-///   `*.setup.lock` such as `agent-push-identity.setup.lock`)
-/// - Ephemeral temporary files (`*.tmp`, such as `write.tmp`)
-///
-/// Arbitrary repository or package-manager lockfiles (such as `Cargo.lock`,
-/// `pixi.lock`, `rebar.lock`, or `stack.yaml.lock`) return `false` and are
-/// never stripped automatically.
-#[must_use]
-pub fn is_ephemeral_bwrap_placeholder_path(path: &str) -> bool {
-    if is_ephemeral_git_config_lock_path(path) {
-        return true;
-    }
-    let lower = normalize_sandbox_path(path);
-    if lower.is_empty() {
-        return false;
-    }
-    let segments: Vec<&str> = lower.split('/').filter(|seg| !seg.is_empty()).collect();
-    let Some(&filename) = segments.last() else {
-        return false;
-    };
-    if std::path::Path::new(filename)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("tmp"))
-    {
-        return true;
-    }
-    if std::path::Path::new(filename)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("lock"))
-    {
-        let parent_segments = &segments[..segments.len().saturating_sub(1)];
-        return is_known_ephemeral_lockfile(parent_segments, filename);
-    }
-    false
-}
-
-/// Whether a sandbox path targets `.git/config` itself (an existing file
-/// bind-mounted read-only without creating a placeholder), rather than an
-/// ephemeral lock file.
-#[must_use]
-pub fn is_git_config_deny_write_path(path: &str) -> bool {
-    let lower = normalize_sandbox_path(path);
-    lower == ".git/config" || lower.ends_with("/.git/config")
-}
-
-/// Whether a Claude `Edit(...)` or `Write(...)` deny rule targets the
-/// ephemeral `.git/config.lock` file.
-#[must_use]
-pub fn is_ephemeral_git_config_lock_permission(rule: &str) -> bool {
-    edit_or_write_rule_path(rule).is_some_and(is_ephemeral_git_config_lock_path)
-}
-
-/// Whether a Claude `Edit(...)` or `Write(...)` deny rule targets an ephemeral
-/// lock or temporary file that Claude Code's Linux `bwrap` sandbox would turn
-/// into a zero-byte placeholder (TSK-1746).
-#[must_use]
-pub fn is_ephemeral_bwrap_placeholder_permission(rule: &str) -> bool {
-    edit_or_write_rule_path(rule).is_some_and(is_ephemeral_bwrap_placeholder_path)
-}
-
-/// Whether a Claude `Edit(...)` deny rule protects `.git/config`.
-#[must_use]
-pub fn is_git_config_edit_deny_permission(rule: &str) -> bool {
-    let trimmed = trim_ascii_blanks(rule);
-    let Some(inner) = trimmed
-        .strip_prefix("Edit(")
-        .and_then(|r| r.strip_suffix(')'))
-    else {
-        return false;
-    };
-    if trim_ascii_blanks(inner).starts_with('!') {
-        return false;
-    }
-    is_git_config_deny_write_path(inner)
-}
-
-/// Extract the non-carveout path inside `Edit(...)` or `Write(...)`.
-fn edit_or_write_rule_path(rule: &str) -> Option<&str> {
-    let trimmed = trim_ascii_blanks(rule);
-    let inner = trimmed
-        .strip_prefix("Edit(")
-        .or_else(|| trimmed.strip_prefix("Write("))
-        .and_then(|rest| rest.strip_suffix(')'))?;
-    if trim_ascii_blanks(inner).starts_with('!') {
-        return None;
-    }
-    Some(inner)
-}
-
 /// The Claude sandbox `denyWrite` spelling of an `Edit(...)` deny: `~/` stays
 /// under the home, `//` is an absolute path, `/` (the permission-rule
 /// spelling of the project root) becomes `./`, and a trailing `/**` names
 /// the directory itself. `None` for a pattern with no plain path
-/// (`//**/name`), since the Linux sandbox skips an entry with a wildcard,
-/// and `None` for ephemeral lock or temporary files (TSK-1746).
+/// (`//**/name`), since the Linux sandbox skips an entry with a wildcard.
 #[must_use]
 pub fn edit_deny_write_path(rule: &str) -> Option<String> {
     let inner = rule.strip_prefix("Edit(")?.strip_suffix(')')?;
@@ -398,14 +240,13 @@ pub fn edit_deny_write_path(rule: &str) -> Option<String> {
     if inner.contains(['*', '?', '[', '{']) {
         return None;
     }
-    let path = if let Some(rest) = inner.strip_prefix("~/") {
-        format!("~/{rest}")
-    } else if let Some(rest) = inner.strip_prefix("//") {
-        format!("/{rest}")
-    } else {
-        format!("./{}", inner.strip_prefix('/')?)
-    };
-    (!is_ephemeral_bwrap_placeholder_path(&path)).then_some(path)
+    if let Some(rest) = inner.strip_prefix("~/") {
+        return Some(format!("~/{rest}"));
+    }
+    if let Some(rest) = inner.strip_prefix("//") {
+        return Some(format!("/{rest}"));
+    }
+    inner.strip_prefix('/').map(|rest| format!("./{rest}"))
 }
 
 /// The embedded action table, parsed once.
@@ -534,13 +375,6 @@ impl ActionTable {
             }
         }
         let deny_write = array_at(filesystem, "denyWrite");
-        // Strip any pre-existing ephemeral lock/tmp path so presets never carry
-        // a Linux bwrap placeholder hazard (TSK-1746).
-        deny_write.retain(|entry| {
-            !entry
-                .as_str()
-                .is_some_and(is_ephemeral_bwrap_placeholder_path)
-        });
         // The enforcement paths as explicit `denyWrite` entries (TSK-397
         // design D, H-4), so the floor does not rest on the `Edit(...)`
         // mirror alone and doctor can read it.
@@ -552,9 +386,6 @@ impl ActionTable {
             .chain(self.saved_state_paths.sandbox_write_denies())
             .chain(self.git_config_paths.sandbox_write_denies())
         {
-            if is_ephemeral_bwrap_placeholder_path(&path) {
-                continue;
-            }
             let path = Value::String(path);
             if !deny_write.contains(&path) {
                 deny_write.push(path);
@@ -732,178 +563,5 @@ mod tests {
             .unwrap()
             .iter()
             .any(|rule| ask.contains(rule)));
-    }
-
-    #[test]
-    fn ephemeral_bwrap_placeholder_paths_are_detected_without_touching_git_config_or_package_locks()
-    {
-        for hazardous in [
-            "/**/.git/config.lock",
-            "./.git/config.lock",
-            ".git/config.lock",
-            "/.git/config.lock",
-            "**/.git/config.lock",
-            "/repo/.git/config.lock",
-            r".\.git\config.lock",
-            "/**/.git/CONFIG.LOCK",
-            "/**/.git/index.lock",
-            "./.git/HEAD.lock",
-            "/**/.git/refs/heads/main.lock",
-            "/**/.git/*.lock",
-            "/**/write.tmp",
-            "./.git/write.tmp",
-            "./.git/config.tmp",
-            "./state.tmp",
-            ".codeflow/.docs-portal.lock",
-            "~/.codeflow/locks/full-gate.lock",
-            "/**/agent-push-identity.setup.lock",
-            "./agent-push-identity.setup.lock",
-        ] {
-            assert!(
-                is_ephemeral_bwrap_placeholder_path(hazardous),
-                "expected ephemeral hazard: {hazardous}"
-            );
-        }
-        for git_config_lock in [
-            "/**/.git/config.lock",
-            "./.git/config.lock",
-            ".git/config.lock",
-            "/.git/config.lock",
-            r".\.git\config.lock",
-        ] {
-            assert!(
-                is_ephemeral_git_config_lock_path(git_config_lock),
-                "expected .git/config.lock match: {git_config_lock}"
-            );
-        }
-        for safe in [
-            "./.git/config",
-            "/**/.git/config",
-            ".git/config",
-            "/.git/config",
-            "./.git/hooks",
-            "~/.gitconfig",
-            "~/.config/git/config",
-            "./Cargo.lock",
-            "**/yarn.lock",
-            "./uv.lock",
-            "./poetry.lock",
-            "./Gemfile.lock",
-            "./flake.lock",
-            "./pixi.lock",
-            "**/pixi.lock",
-            "./rebar.lock",
-            "./stack.yaml.lock",
-            "./custom-user.lock",
-            "./src/not.git/config",
-            "./src/not.git/config.lock",
-        ] {
-            assert!(
-                !is_ephemeral_bwrap_placeholder_path(safe),
-                "expected safe path: {safe}"
-            );
-        }
-        assert!(is_git_config_deny_write_path("./.git/config"));
-        assert!(is_git_config_deny_write_path("/**/.git/config"));
-        assert!(!is_git_config_deny_write_path("/**/.git/config.lock"));
-        assert!(is_ephemeral_git_config_lock_permission(
-            "Edit(/**/.git/config.lock)"
-        ));
-        assert!(is_ephemeral_git_config_lock_permission(
-            "Edit(/.git/config.lock)"
-        ));
-        assert!(is_ephemeral_bwrap_placeholder_permission(
-            "Write(./.git/write.tmp)"
-        ));
-        assert!(!is_ephemeral_bwrap_placeholder_permission(
-            "Edit(/.git/config)"
-        ));
-        assert!(!is_ephemeral_bwrap_placeholder_permission(
-            "Read(/**/.git/config.lock)"
-        ));
-        assert!(is_git_config_edit_deny_permission("Edit(/.git/config)"));
-        assert!(is_git_config_edit_deny_permission("Edit(/**/.git/config)"));
-        assert!(!is_git_config_edit_deny_permission(
-            "Edit(/.git/config.lock)"
-        ));
-        assert_eq!(edit_deny_write_path("Edit(/.git/config.lock)"), None);
-        assert_eq!(edit_deny_write_path("Edit(/.git/write.tmp)"), None);
-        assert_eq!(
-            edit_deny_write_path("Edit(/.git/config)"),
-            Some("./.git/config".to_string())
-        );
-    }
-
-    #[test]
-    fn action_table_protects_git_config_and_never_emits_ephemeral_locks() {
-        let mut preset = serde_json::json!({
-            "permissions": {"allow": []},
-            "sandbox": {
-                "filesystem": {
-                    "denyWrite": ["/**/.git/config.lock", "./.git/config.lock", "/**/write.tmp"]
-                }
-            }
-        });
-        table().apply_to_claude_preset(&mut preset);
-        let deny = preset["permissions"]["deny"].as_array().unwrap();
-        assert!(deny.iter().any(|r| r == "Edit(/.git/config)"));
-        assert!(deny.iter().all(|r| !r
-            .as_str()
-            .is_some_and(is_ephemeral_bwrap_placeholder_permission)));
-        let deny_write = preset["sandbox"]["filesystem"]["denyWrite"]
-            .as_array()
-            .unwrap();
-        assert!(deny_write.iter().any(|p| p == "./.git/config"));
-        assert!(deny_write
-            .iter()
-            .all(|p| !p.as_str().is_some_and(is_ephemeral_bwrap_placeholder_path)));
-    }
-
-    #[test]
-    fn user_package_lockfiles_like_pixi_lock_are_preserved_while_git_config_lock_is_stripped() {
-        let mut preset = serde_json::json!({
-            "permissions": {"allow": []},
-            "sandbox": {
-                "filesystem": {
-                    "denyWrite": [
-                        "./pixi.lock",
-                        "./rebar.lock",
-                        "./stack.yaml.lock",
-                        "/**/.git/config.lock",
-                        "./.git/config.lock",
-                        "/**/agent-push-identity.setup.lock"
-                    ]
-                }
-            }
-        });
-        table().apply_to_claude_preset(&mut preset);
-        let deny_write = preset["sandbox"]["filesystem"]["denyWrite"]
-            .as_array()
-            .unwrap();
-        assert!(
-            deny_write.iter().any(|p| p == "./pixi.lock"),
-            "user lockfile pixi.lock must be preserved: {deny_write:?}"
-        );
-        assert!(
-            deny_write.iter().any(|p| p == "./rebar.lock"),
-            "user lockfile rebar.lock must be preserved: {deny_write:?}"
-        );
-        assert!(
-            deny_write.iter().any(|p| p == "./stack.yaml.lock"),
-            "user lockfile stack.yaml.lock must be preserved: {deny_write:?}"
-        );
-        assert!(
-            !deny_write
-                .iter()
-                .any(|p| p == "/**/.git/config.lock" || p == "./.git/config.lock"),
-            ".git/config.lock must be stripped: {deny_write:?}"
-        );
-        assert!(
-            !deny_write
-                .iter()
-                .any(|p| p == "/**/agent-push-identity.setup.lock"),
-            "agent setup lock must be stripped: {deny_write:?}"
-        );
-        assert!(deny_write.iter().any(|p| p == "./.git/config"));
     }
 }

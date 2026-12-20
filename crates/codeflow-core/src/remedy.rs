@@ -811,6 +811,11 @@ catalog! {
     /// Harness settings without the shell startup class (TSK-242).
     DOCTOR_STARTUP_PRESETS = Step::Codeflow("codeflow update"),
         "run `codeflow update` so .claude/settings.json and .codex/config.toml carry the shell startup class and the Claude edit-guard hook, resolving any `.new` file it writes";
+    /// Multi-worktree Linux `bwrap` placeholder race advisory when
+    /// `.claude/settings.json` lists `.git/config.lock` or other ephemeral
+    /// lockfiles in `denyWrite` (TSK-1746).
+    DOCTOR_STARTUP_BWRAP_RACE = Step::Manual("cap concurrent Linux seats and use retry/backoff"),
+        "keep .git/config.lock protection intact; the operator should cap concurrent Linux seats and use retry/backoff across linked worktrees sharing one .git directory (doctor cannot verify runtime seat concurrency or harness bwrap scheduling here)";
     /// The text rule the exec guard applies (TSK-397, H-6).
     DOCTOR_TEXT_RULE_UNSEEN = Step::Edit(".codeflow/policy.json"),
         "nothing is needed for the strict rule; to relax it, the operator sets `security.text_guard` to `relaxed` in .codeflow/policy.json and lands it on every protected ref the hook reads, accepting that no sandbox is verified";
