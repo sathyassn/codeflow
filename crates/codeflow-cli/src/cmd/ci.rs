@@ -238,7 +238,7 @@ fn format_elapsed(elapsed: Duration) -> String {
 fn emit_progress(line: &str) {
     use std::io::Write as _;
     let mut err = std::io::stderr().lock();
-    let _ = writeln!(err, "{line}");
+    let _ = term_writeln!(err, "{line}");
     let _ = err.flush();
 }
 
@@ -1134,8 +1134,14 @@ fn run_checks(args: &CiArgs) -> i32 {
     }
 
     // --- work records: transitions (TSK-102), id binding and scan (TSK-101)
+    let records_step_name =
+        if codeflow_core::workgraph::durable_work_tracking_enabled(&root).unwrap_or(false) {
+            "work-records"
+        } else {
+            "outcome-marker"
+        };
     let step = StepGuard::start(
-        "work-records",
+        records_step_name,
         step_timeout,
         arm_watchdog,
         Duration::ZERO,
@@ -6167,26 +6173,31 @@ mod tests {
         assert!(codeflow_core::hooks::is_rule_id(STEP_TIMEOUT_RULE));
 
         let dir = tempfile::tempdir().unwrap();
-        let base = repo_with_commit(dir.path(), &[b"a.txt"]);
-        stage_paths(dir.path(), &[b"b.txt"]);
-        run_git(
-            dir.path(),
-            &[
-                std::ffi::OsStr::new("commit"),
-                std::ffi::OsStr::new("--quiet"),
-                std::ffi::OsStr::new("-m"),
-                std::ffi::OsStr::new("feat: add b"),
-            ],
-            b"",
-        );
-        let head = run_git(
-            dir.path(),
-            &[
-                std::ffi::OsStr::new("rev-parse"),
-                std::ffi::OsStr::new("HEAD"),
-            ],
-            b"",
-        );
+        let run = |args: &[&str]| {
+            let out = codeflow_core::git::command()
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.test"])
+                .args(args)
+                .current_dir(dir.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run(&["init", "--quiet"]);
+        std::fs::write(dir.path().join("a.txt"), "a\n").unwrap();
+        run(&["add", "a.txt"]);
+        run(&["commit", "--quiet", "-m", "feat: add a"]);
+        let base = run(&["rev-parse", "HEAD"]);
+        std::fs::write(dir.path().join("b.txt"), "b\n").unwrap();
+        run(&["add", "b.txt"]);
+        run(&["commit", "--quiet", "-m", "feat: add b"]);
+        let head = run(&["rev-parse", "HEAD"]);
         let eval = evaluate_commit_range(
             dir.path(),
             &[base],

@@ -508,7 +508,7 @@ class GatePartControls(unittest.TestCase):
     # Rulings of 2026-11-11 (lines until the line gate ships, the Director's;
     # main while main is relaxed, the operator's): verdicts run only on the
     # daily schedule and a manual dispatch.
-    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
     VERDICT_IF = (f"    if: {DRAFT_NEUTRAL}\n"
                   "    name: codeflow gates\n")
     EXACT = "must be exactly the verdict job"
@@ -542,6 +542,9 @@ class GatePartControls(unittest.TestCase):
                 '[ "$REUSE" = success ]'),
             "a reuse that needs only the parts skipped": WORKFLOW.replace(
                 '[ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ]', '[ "$PARTS" = skipped ]'),
+            "a verdict that accepts skipped release without reuse": WORKFLOW.replace(
+                'if [ "$RELEASE" != success ]; then',
+                'if [ "$RELEASE" != success ] && [ "$RELEASE" != skipped ]; then'),
         }
         for label, workflow in controls.items():
             with self.subTest(label):
@@ -673,7 +676,7 @@ class VerdictOutcomeControls(unittest.TestCase):
     when all succeeded or the reuse decision named a run and all were
     skipped. Each case runs the committed script in bash."""
 
-    def verdict(self, parts, shards, report, reuse="skipped", reused="", release="skipped"):
+    def verdict(self, parts, shards, report, reuse="skipped", reused="", release="success"):
         env = {"PATH": os.environ.get("PATH", ""), "PARTS": parts, "SHARDS": shards, "REPORT": report,
                "RELEASE": release,
                "REUSE": reuse, "REUSED": reused, "GITHUB_SERVER_URL": "https://github.com",
@@ -681,23 +684,27 @@ class VerdictOutcomeControls(unittest.TestCase):
         return subprocess.run(["bash", "-c", verdict_script()], env=env, capture_output=True, text=True).returncode
 
     def test_it_passes_only_when_every_job_passed(self):
-        self.assertEqual(self.verdict("success", "success", "success"), 0)
+        self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
 
-    def test_the_release_parts_pass_when_run_or_skipped_and_fail_otherwise(self):
-        # TSK-449 AC-4: the release parts are skipped by their own condition
-        # on a landing pull request; a failed or cancelled run fails.
-        for release in ("success", "skipped"):
-            self.assertEqual(self.verdict("success", "success", "success", release=release), 0, release)
-        for release in ("failure", "cancelled"):
-            self.assertEqual(self.verdict("success", "success", "success", release=release), 1, release)
+    def test_the_release_parts_require_success_without_proven_reuse(self):
+        # Without proven reuse, the release parts must conclude success;
+        # skipped, failure and cancelled all fail the verdict.
+        self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
+        for release in ("skipped", "failure", "cancelled"):
+            with self.subTest(release=release):
+                self.assertEqual(self.verdict("success", "success", "success", release=release), 1, release)
+        # Even when reuse succeeded without a valid numeric run id, skipped
+        # release parts fail.
+        self.assertEqual(self.verdict("success", "success", "success", reuse="success", reused="",
+                                      release="skipped"), 1)
 
     def test_a_failed_cancelled_or_skipped_job_fails_it(self):
         for outcome in ("failure", "cancelled", "skipped"):
-            for which in range(3):
-                results = ["success"] * 3
+            for which in range(4):
+                results = ["success"] * 4
                 results[which] = outcome
-                with self.subTest(outcome=outcome, job=("parts", "shards", "report")[which]):
-                    self.assertEqual(self.verdict(*results), 1)
+                with self.subTest(outcome=outcome, job=("parts", "shards", "report", "release")[which]):
+                    self.assertEqual(self.verdict(results[0], results[1], results[2], release=results[3]), 1)
 
     def test_the_gates_verdict_fails_clearly_when_the_gates_did_not_run(self):
         # The Python Windows verdict is exercised in test_windows_tier.py.
@@ -708,13 +715,19 @@ class VerdictOutcomeControls(unittest.TestCase):
         self.assertIn("gates did not run", result.stdout)
 
     def test_reuse_passes_only_when_every_job_was_skipped(self):
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "123"), 0)
-        for results in (("skipped", "success", "skipped"), ("skipped", "skipped", "failure"),
-                        ("success", "skipped", "skipped")):
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "123", release="skipped"), 0)
+        for results in (
+            ("skipped", "success", "skipped", "skipped"),
+            ("skipped", "skipped", "failure", "skipped"),
+            ("success", "skipped", "skipped", "skipped"),
+            ("skipped", "skipped", "skipped", "success"),
+            ("skipped", "skipped", "skipped", "failure"),
+        ):
             with self.subTest(results=results):
-                self.assertEqual(self.verdict(*results, "success", "123"), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", ""), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "failure", "123"), 1)
+                self.assertEqual(self.verdict(results[0], results[1], results[2], "success", "123",
+                                              release=results[3]), 1)
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "", release="skipped"), 1)
+        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "failure", "123", release="skipped"), 1)
 
 
 class HostedEventParityControls(unittest.TestCase):
@@ -723,7 +736,7 @@ class HostedEventParityControls(unittest.TestCase):
     # Director and operator rulings, 2026-11-11: no PR or push runs a gate job.
     # Restoring main's checks adds clauses for a pull request into main and
     # a push to main only; no line clause comes back.
-    READY = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    READY = "github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 
     def test_both_verdicts_run_for_every_event_but_a_draft(self):
         # TSK-449 AC-6: a draft's verdicts are skipped (neutral); every
@@ -756,12 +769,35 @@ class HostedEventParityControls(unittest.TestCase):
             self.assertNotIn("    needs:", job, name)
 
     def test_schedule_and_dispatch_select_every_expensive_job(self):
-        for name in ("gates", "gates-coverage", "gates-coverage-report", "windows-build",
-                     "windows-tests", "windows", "windows-release-journey", "windows-journeys"):
+        for name in ("gates-build", "gates", "gates-release", "gates-coverage", "gates-coverage-report",
+                     "windows-build", "windows-tests", "windows", "windows-release-journey", "windows-journeys"):
             job = parity.workflow_jobs(WORKFLOW)[name]
             condition = re.search(r"^ {4}if:\s*(.+?)\s*$", job, re.M).group(1)
-            for event in ("schedule", "workflow_dispatch"):
+            for event in ("push", "schedule", "workflow_dispatch"):
                 self.assertIn(f"github.event_name == '{event}'", condition, name)
+
+    def test_push_to_main_triggers_the_full_gate_and_fails_if_reverted(self):
+        trigger = WORKFLOW.split("permissions:", 1)[0]
+        self.assertIn("  push:\n    branches: [main, master]", trigger)
+        full_gate_jobs = (
+            "gates-build", "gates", "gates-release", "gates-coverage", "gates-coverage-report",
+            "gates-verdict", "windows-build", "windows-tests", "windows",
+            "windows-release-journey", "windows-journeys", "windows-verdict",
+        )
+        jobs = parity.workflow_jobs(WORKFLOW)
+        for name in full_gate_jobs:
+            condition = re.search(r"^ {4}if:\s*(.+?)\s*$", jobs[name], re.M).group(1)
+            self.assertIn("github.event_name == 'push'", condition, name)
+        reverted = WORKFLOW.replace("github.event_name == 'push' || ", "")
+        self.assertNotEqual(reverted, WORKFLOW)
+        self.assertTrue(
+            parity.gate_part_problems(CONFIG, reverted),
+            "reverting push-to-main full-gate selection must fail gate_part_problems",
+        )
+        self.assertTrue(
+            parity.windows_verdict_problems(reverted),
+            "reverting push-to-main full-gate selection must fail windows_verdict_problems",
+        )
 
     def ready_workflow(self):
         return WORKFLOW.replace(gate_event_condition(WORKFLOW), self.READY)

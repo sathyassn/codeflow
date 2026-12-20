@@ -246,3 +246,21 @@ hosted proof from the first daily or dispatch full run on main after merge.
 Its former criteria AC-14 and AC-15 and the active-line scope of AC-11 were
 removed on 2026-11-20, each with its reason in the task record. This note
 does not enable the separate daily dispatcher.
+
+## Note, 2026-12-20: full gate on every push to main
+
+Every `push` to `main` (and `master`) now runs the full Linux gates, Windows
+checks, journeys and partitions, release gates, and both verdicts (reusing
+only when an exact-tree pull request run already passed both `codeflow gates`
+and `windows`), so `main` cannot sit latently red between scheduled runs.
+Pull-request relaxation and line-push placement are unchanged.
+
+| Event | Short checks | Linux build, lint, tests and coverage | Windows checks, journeys and partitions | Release gates |
+|---|---|---|---|---|
+| Draft pull request, any base | yes; `commit standards` passes only on a ready run | no | no | no |
+| Ready pull request into an integration line | yes | no | no | no |
+| Push to an integration line | no run | no run | no run | no run |
+| Ready pull request into `main`, while `main` is relaxed | yes | no | no | no |
+| Push to `main` | secret scan, security review, image and reuse jobs, and `release state` | reused when the tree matches, else yes | reused when the tree matches, else yes | reused when the tree matches, else yes |
+| Daily run, `main`'s tip | secret scan of the full history and dependency audit | yes | yes | yes |
+| Manual dispatch | as the daily run | yes | yes | yes |

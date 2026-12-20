@@ -185,7 +185,7 @@ fn the_guide_and_the_contract_say_how_a_change_lands() {
 fn the_contract_every_tier_ships_states_the_rule() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let read = |file: &str| std::fs::read_to_string(repo.join(file)).unwrap();
-    let branch_row = "one worktree per session; no task work at the root checkout";
+    let branch_row = "Use one worktree per session, outside root.";
     for file in [
         "assets/base/AGENTS.md.tmpl",
         "assets/base/AGENTS.minimal.md.tmpl",
