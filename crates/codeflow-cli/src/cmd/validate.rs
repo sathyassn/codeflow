@@ -8,7 +8,8 @@ use codeflow_core::hooks::policy_schema;
 use codeflow_core::validate::docs::lint_docs;
 use codeflow_core::validate::portal::{validate_portal_with, LookupInputs};
 use codeflow_core::validate::{
-    validate_epic, validate_spec, validate_task, validate_workgraph, ValidateOptions,
+    validate_epic_with_cache, validate_spec, validate_task_with_cache, validate_workgraph,
+    ValidateOptions, ValidationCache,
 };
 
 #[derive(Args)]
@@ -229,15 +230,16 @@ fn validate_records(root: &Path, path: Option<&Path>) -> bool {
     }
 
     let opts = ValidateOptions::default();
+    let mut cache = ValidationCache::default();
     let mut clean = true;
     let mut checked = 0usize;
 
     for file in files {
         let name = file.file_name().unwrap_or_default().as_encoded_bytes();
         let result = if name.starts_with(b"TSK-") {
-            validate_task(&file, &opts)
+            validate_task_with_cache(&file, &opts, &mut cache)
         } else if name.starts_with(b"EPC-") {
-            validate_epic(&file, &opts)
+            validate_epic_with_cache(&file, &opts, &mut cache)
         } else if name.starts_with(b"SPC-") {
             validate_spec(&file, &opts)
         } else {
