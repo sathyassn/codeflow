@@ -1,0 +1,11 @@
+id = "TSK-1754"
+uid = "661f89a9-f0bf-4ce9-935e-8dadcbc7dd3f"
+kind = "TSK"
+title = "Allow Orca Unix sockets in Claude Code Linux bwrap sandbox"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T06:23:02Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
