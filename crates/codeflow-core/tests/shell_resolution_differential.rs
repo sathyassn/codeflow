@@ -188,12 +188,12 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
     (
         "assignment from expansion",
-        "U",
+        "R",
         r#"a=1733; b=${a%x}02; printf '%s\n' "$b""#,
     ),
     (
         "assignment from expansion",
-        "U",
+        "R",
         r#"a=173302; b=${#a}; printf '%s173302\n' "$b""#,
     ),
     // Family 2: declaration builtins and element assignments.

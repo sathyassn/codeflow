@@ -1336,25 +1336,21 @@ fn evaluate_report_with_runners(
         match runners::read(command, cwd) {
             Ok(bodies) => {
                 for body in bodies {
-                    let judged = if body.directory == cwd {
-                        evaluate_report_with_runners(&body.command, ctx, cwd, false)
-                    } else {
-                        let Some(directory) = body.directory.to_str() else {
-                            violations.push(Violation::always_blocking(
-                                "git.policy_authority",
-                                "cannot represent the Git runner directory without losing path bytes"
-                                    .to_string(),
-                                "use a checkout path the command reader can represent exactly",
-                            ));
-                            continue;
-                        };
-                        let nested = format!(
-                            "cd {} && {}",
-                            requote(&literal_word(directory)),
-                            body.command
-                        );
-                        evaluate_report_with_runners(&nested, ctx, cwd, false)
+                    let Some(directory) = body.directory.to_str() else {
+                        violations.push(Violation::always_blocking(
+                            "git.policy_authority",
+                            "cannot represent the Git runner directory without losing path bytes"
+                                .to_string(),
+                            "use a checkout path the command reader can represent exactly",
+                        ));
+                        continue;
                     };
+                    let nested = format!(
+                        "cd {} && {}",
+                        requote(&literal_word(directory)),
+                        body.command
+                    );
+                    let judged = evaluate_report_with_runners(&nested, ctx, cwd, false);
                     violations.extend(judged.violations);
                     notes.extend(judged.notes);
                 }
@@ -23631,6 +23627,7 @@ mod tests {
     }
 
     /// The blocking verdicts the guard gives `command` run in `root`.
+    #[cfg(unix)]
     fn glob_reading_blocks(command: &str, root: &Path) -> Vec<Violation> {
         let policy = GitPolicy::default();
         let context = GuardContext {
@@ -27267,11 +27264,12 @@ mod sed_grammar_tests {
         assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
     }
 
+    fn portable_slashed(path: &Path) -> String {
+        crate::portable_path::slashed(&crate::portable_path::without_verbatim(path.to_path_buf()))
+    }
+
     fn shell_quote_path(path: &Path) -> String {
-        let slashed = crate::portable_path::slashed(&crate::portable_path::without_verbatim(
-            path.to_path_buf(),
-        ));
-        format!("'{}'", slashed.replace('\'', "'\\''"))
+        format!("'{}'", portable_slashed(path).replace('\'', "'\\''"))
     }
 
     fn assert_refused(commands: &[&str], root: &Path) {
@@ -27768,10 +27766,10 @@ mod sed_grammar_tests {
         let scratch_dir = tempfile::tempdir().unwrap();
         let scratch = scratch_dir.path().join("playwright-scratch.js");
         std::fs::write(&scratch, "page.goto(url);\n").unwrap();
-        let scratch_s = scratch.display();
+        let scratch_s = shell_quote_path(&scratch);
         let brace_scratch = scratch_dir.path().join("file{a,b}.js");
         std::fs::write(&brace_scratch, "page.goto(url);\n").unwrap();
-        let brace_s = brace_scratch.display();
+        let brace_s = portable_slashed(&brace_scratch);
         std::fs::write(root.join("good.sed"), "s/page.goto(url)/page.goto(x)/\n").unwrap();
         let cases: Vec<(&str, String)> = vec![
             (
@@ -27834,7 +27832,7 @@ mod sed_grammar_tests {
             ),
             (
                 "single-quoted scratch path containing literal {braces}",
-                format!("sed -i '' 's/a/b/' '{brace_s}'"),
+                format!("sed -i '' 's/a/b/' {}", shell_quote_path(&brace_scratch)),
             ),
             (
                 "double-quoted scratch path containing literal {braces}",
@@ -27872,10 +27870,10 @@ mod sed_grammar_tests {
         let scratch_dir = tempfile::tempdir().unwrap();
         let scratch = scratch_dir.path().join("playwright-scratch.js");
         std::fs::write(&scratch, "page.goto(url);\n").unwrap();
-        let scratch_s = scratch.display();
+        let scratch_s = shell_quote_path(&scratch);
         let policy_scratch = scratch_dir.path().join("policy.json");
         std::fs::write(&policy_scratch, "{}\n").unwrap();
-        let policy_scratch_s = policy_scratch.display();
+        let policy_scratch_s = shell_quote_path(&policy_scratch);
         std::fs::write(root.join("good.sed"), "s/a/b/\n").unwrap();
         std::fs::write(root.join("bad.sed"), "w .codeflow/policy.json\n").unwrap();
         assert_refused(

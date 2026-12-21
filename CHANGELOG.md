@@ -98,6 +98,19 @@ erratum below, never an edit of the section.
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
+- **Windows release-candidate guard and test portability (`TSK-1749`).**
+  Excluded read-only Go subcommands (`list`, `test`, `vet`, `env`, `version`)
+  from `conservative_read_roots` in `security/interpreter` so Go single-dash
+  flags (`-json`) are not misread as POSIX archive flags containing `o` and
+  `./...` is not probed as a recursive filesystem glob on Windows. Quoted
+  temporary scratch paths with `shell_quote_path` and portable slashed paths
+  in `git_guard` `sed_grammar_tests` so POSIX shell lexing does not strip
+  Windows backslashes, and calibrated the wall-clock ceiling of
+  `test_large_single_quoted_python_heredoc_evaluates_fast` to 15 seconds under
+  debug, Windows, and `LLVM_PROFILE_FILE` runs while keeping the 2-second
+  ceiling for release builds.
+
+<!-- codeflow:release-impact patch -->
 - **Nested Git runner bodies keep per-word quoting provenance across alias
   expansion.** When `git for-each-repo`, `git bisect run`, multi-word
   `git submodule foreach`, external `git-<name>` programs, or nested runner
@@ -258,17 +271,22 @@ erratum below, never an edit of the section.
   secret-read protections remain strictly blocked (item 2596).
 
 <!-- codeflow:release-impact patch -->
-- **Non-blocking doctor warning for Linux `bwrap` `.git/config.lock` multi-worktree placeholder races (`doctor`, TSK-1746).**
-  Added a non-destructive `codeflow doctor --check startup-files` warning
-  (`DOCTOR_STARTUP_BWRAP_RACE`) when `.claude/settings.json` lists
-  `.git/config.lock` or other known ephemeral lock/tmp entries (`.git/**/*.lock`,
-  `.codeflow/**/*.lock`, `*.setup.lock`, or `*.tmp`) in
-  `sandbox.filesystem.denyWrite` or legacy `sandbox.denyWrite`, leaving durable
-  package-manager lockfiles (such as `Cargo.lock` or `pixi.lock`) unflagged.
-  The diagnostic guides operators to keep `.git/config.lock` protection intact,
-  cap concurrent Linux seats, and use retry/backoff across linked worktrees
-  sharing one `.git` directory; preset generation and `codeflow update` remove
-  no `denyWrite` or `permissions.deny` protections.
+- **Windows build portability, guard regressions, and main-push full-gate enforcement (`TSK-1738`).**
+  Resolved Windows `cfg(unix)` helper and CI step-timeout test portability
+  errors, restored runner directory-change wrapping and unbraced zsh length
+  expansion handling in the composed security guard, drained child pipes and
+  aligned CLI documentation and contract test pins, and updated the repository
+  CI workflow to run full Linux, Windows, coverage, and release gates on every
+  push to `main` under unique per-push concurrency groups.
+
+<!-- codeflow:release-impact patch -->
+- **Hooks keep working while another session removes its worktree.** A guard
+  evaluation no longer fails with `cannot read worktree registration: No such
+  file or directory` when a sibling linked worktree is removed or pruned
+  between reading the worktree list and reading that worktree's `gitdir`. A
+  registration whose `gitdir` is gone is read as Git reads it, as prunable;
+  its administrative directory stays protected, and every other broken
+  `gitdir` still refuses (TSK-1737).
 
 ## [4.0.0]
 

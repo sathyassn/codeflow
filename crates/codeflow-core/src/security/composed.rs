@@ -377,6 +377,18 @@ fn events(line: &str, dialect: Dialect) -> Vec<Event> {
 // Lexing
 // ---------------------------------------------------------------------------
 
+/// Syntactic form of a parameter expansion.
+#[derive(Clone, Copy, Debug)]
+enum ParamForm {
+    /// Unbraced `$a`; `zsh_tail` is true when zsh reads a subscript or modifier after it.
+    Plain { zsh_tail: bool },
+    /// Braced `${...}`.
+    Braced,
+    /// Unbraced zsh shorthand prefix (`$=a`, `$~a`, `$^a`, `$+a`, `$#a`),
+    /// which bash/sh/dash read differently from braced `${...}`.
+    ZshPrefix,
+}
+
 /// One piece of a shell word, as written.
 #[derive(Clone, Debug)]
 enum Part {
@@ -387,10 +399,8 @@ enum Part {
     /// A parameter expansion: the name or the text inside `${...}`.
     Param {
         body: String,
-        braced: bool,
+        form: ParamForm,
         quoted: bool,
-        /// zsh reads a subscript or a modifier after this unbraced name.
-        zsh_tail: bool,
     },
     /// Command or process substitution, with its body.
     Subst { body: String, quoted: bool },
@@ -944,9 +954,8 @@ impl Lexer {
                 let body = self.braced()?;
                 parts.push(Part::Param {
                     body,
-                    braced: true,
+                    form: ParamForm::Braced,
                     quoted,
-                    zsh_tail: false,
                 });
             }
             Some('(') => {
@@ -1019,13 +1028,14 @@ impl Lexer {
                 };
                 parts.push(Part::Param {
                     body: name,
-                    braced: false,
+                    form: ParamForm::Plain { zsh_tail },
                     quoted,
-                    zsh_tail,
                 });
             }
             // zsh reads `$=a`, `$~a`, `$^a`, `$+a` and `$#a` as flags or a
-            // length on `a`; read them as the braced form.
+            // length on `a`, while bash/sh/dash read `$#a` as `$#` + `a`;
+            // keep these marked as zsh shorthand so they never resolve as
+            // braced POSIX `${#a}`.
             Some(c @ ('=' | '~' | '^' | '+' | '#'))
                 if self
                     .peek_at(1)
@@ -1043,18 +1053,16 @@ impl Lexer {
                 }
                 parts.push(Part::Param {
                     body,
-                    braced: true,
+                    form: ParamForm::ZshPrefix,
                     quoted,
-                    zsh_tail: false,
                 });
             }
             Some(c) if c.is_ascii_digit() || "@*#?$!-".contains(c) => {
                 self.at += 1;
                 parts.push(Part::Param {
                     body: c.to_string(),
-                    braced: false,
+                    form: ParamForm::Plain { zsh_tail: false },
                     quoted,
-                    zsh_tail: false,
                 });
             }
             _ => push_lit(parts, '$', quoted),
@@ -1770,7 +1778,9 @@ fn assigned_names(toks: &[Tok]) -> Vec<(String, bool)> {
                             names.extend(arith_assigned(text).into_iter().map(|n| (n, false)));
                         }
                         Part::Param {
-                            body, braced: true, ..
+                            body,
+                            form: ParamForm::Braced,
+                            ..
                         } => names.extend(default_assigned(body).map(|n| (n, false))),
                         _ => {}
                     }
@@ -2485,7 +2495,9 @@ impl Run<'_> {
                     self.mark_unknown(names, "an arithmetic assignment");
                 }
                 Part::Param {
-                    body, braced: true, ..
+                    body,
+                    form: ParamForm::Braced,
+                    ..
                 } => {
                     if let Some(name) = default_assigned(body) {
                         self.set_unknown(&name, "a default assignment inside an expansion");
@@ -2627,13 +2639,8 @@ impl Run<'_> {
                     online |= on;
                     (value, *quoted)
                 }
-                Part::Param {
-                    body,
-                    braced,
-                    quoted,
-                    zsh_tail,
-                } => {
-                    let eval = self.param(body, *braced, *quoted, *zsh_tail);
+                Part::Param { body, form, quoted } => {
+                    let eval = self.param(body, *form, *quoted);
                     online |= eval.online;
                     match eval.value {
                         Err(reason) => (Err(reason), *quoted),
@@ -2879,16 +2886,27 @@ impl Run<'_> {
         }
     }
 
-    fn param(&mut self, body: &str, braced: bool, quoted: bool, zsh_tail: bool) -> ParamEval {
-        if !braced {
-            if zsh_tail && self.dialect == Dialect::Zsh {
-                return if self.state.vars.contains_key(body) {
-                    ParamEval::err("a zsh modifier or subscript after a parameter", true)
+    fn param(&mut self, body: &str, form: ParamForm, quoted: bool) -> ParamEval {
+        match form {
+            ParamForm::ZshPrefix => {
+                let name = body.get(1..).unwrap_or_default();
+                return if self.state.vars.contains_key(name) {
+                    ParamEval::err("a zsh shorthand parameter", true)
                 } else {
                     ParamEval::open()
                 };
             }
-            return self.plain(body, quoted);
+            ParamForm::Plain { zsh_tail } => {
+                if zsh_tail && self.dialect == Dialect::Zsh {
+                    return if self.state.vars.contains_key(body) {
+                        ParamEval::err("a zsh modifier or subscript after a parameter", true)
+                    } else {
+                        ParamEval::open()
+                    };
+                }
+                return self.plain(body, quoted);
+            }
+            ParamForm::Braced => {}
         }
         if let Some(flags) = body.strip_prefix('(') {
             return self.zsh_flags(flags);
@@ -4946,5 +4964,16 @@ mod tests {
             final_output("v=abc; set -o pipefail; printf '%s' \"${#v}\"", Dialect::Sh),
             Some(Composed::Unresolved(_))
         ));
+        // Unbraced `$#a` is zsh-only length shorthand (bash/sh/dash read `$#` + `a`),
+        // so it must never resolve as braced POSIX `${#a}`.
+        for d in [Dialect::Bash, Dialect::Zsh, Dialect::Sh] {
+            assert!(
+                matches!(
+                    final_output("a=173302; printf '%s173302\\n' $#a", d),
+                    Some(Composed::Unresolved(_))
+                ),
+                "{d:?}: unbraced $#a must stay unresolved"
+            );
+        }
     }
 }
