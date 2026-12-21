@@ -1,0 +1,11 @@
+id = "TSK-1760"
+uid = "ee4f96ee-31e9-4d57-bf22-d638a91d752d"
+kind = "TSK"
+title = "codeflow ci: optimize work-records step to avoid 300s timeout on 100-commit integration-line merges"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T14:38:38Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
