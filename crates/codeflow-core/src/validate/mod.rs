@@ -112,6 +112,24 @@ impl WorkgraphValidationReport {
     }
 }
 
+/// Per-run cache shared across every record validated by [`validate_workgraph`]
+/// or [`validate_task_with_cache`] so `.codeflow/project.toml` and
+/// `git log --merges --format=%s HEAD` are read once per repository instead of
+/// once per task file (TSK-1760).
+#[derive(Default)]
+pub struct ValidationCache {
+    adoptions: HashMap<std::path::PathBuf, crate::workgraph::outcome::Adoption>,
+    merge_sources: HashMap<std::path::PathBuf, Vec<String>>,
+}
+
+impl ValidationCache {
+    fn adoption(&mut self, root: &Path) -> &crate::workgraph::outcome::Adoption {
+        self.adoptions
+            .entry(root.to_path_buf())
+            .or_insert_with(|| crate::workgraph::outcome::Adoption::of(root))
+    }
+}
+
 /// Validate every durable record and every relationship in one pass.
 #[must_use]
 pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
@@ -119,6 +137,7 @@ pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
     let opts = ValidateOptions::default();
     let mut report = WorkgraphValidationReport::default();
     let mut identities = HashMap::<String, String>::new();
+    let mut cache = ValidationCache::default();
 
     let record_sets = [
         (
@@ -128,6 +147,7 @@ pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
                     &Path,
                     &ValidateOptions,
                     Frontmatter,
+                    Option<&mut ValidationCache>,
                 ) -> (Vec<ValidationError>, Vec<ValidationWarning>),
             is_valid_epic_format_id as fn(&str) -> bool,
         ),
@@ -173,7 +193,7 @@ pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
                     }
                 }
             }
-            match parsed.map(|frontmatter| validator(&path, &opts, frontmatter)) {
+            match parsed.map(|frontmatter| validator(&path, &opts, frontmatter, Some(&mut cache))) {
                 Ok((errors, warnings)) => {
                     report.issues.extend(
                         errors
@@ -247,6 +267,43 @@ type Frontmatter = (HashMap<String, serde_yaml::Value>, Vec<u8>);
 /// Returns the parsed YAML as a map and the remaining body content.
 /// The frontmatter must be enclosed between two `---` delimiter lines at
 /// the start of the content.
+/// Parse YAML frontmatter only, without allocating or returning the body.
+///
+/// # Errors
+///
+/// Returns `ValidateError::InvalidFrontmatter` if delimiters are missing
+/// or the YAML is invalid.
+pub fn parse_frontmatter_map(
+    content: &[u8],
+) -> Result<HashMap<String, serde_yaml::Value>, ValidateError> {
+    let s = std::str::from_utf8(content).map_err(|error| {
+        ValidateError::InvalidFrontmatter(format!("record is not valid UTF-8: {error}"))
+    })?;
+
+    // Strip BOM if present.
+    let s = s.strip_prefix('\u{FEFF}').unwrap_or(s);
+
+    if !s.starts_with("---") {
+        return Err(ValidateError::InvalidFrontmatter(
+            "missing opening delimiter".into(),
+        ));
+    }
+
+    let (after_opener, closing) = frontmatter_bounds(s)?;
+    let yaml_str = &after_opener[..closing];
+
+    let data: HashMap<String, serde_yaml::Value> =
+        serde_yaml::from_str(yaml_str).map_err(|e| ValidateError::Yaml(e.to_string()))?;
+
+    if data.is_empty() {
+        return Err(ValidateError::InvalidFrontmatter(
+            "empty YAML content".into(),
+        ));
+    }
+
+    Ok(data)
+}
+
 ///
 /// # Errors
 ///
@@ -588,6 +645,27 @@ pub fn validate_task(
         path,
         opts,
         parse_frontmatter(&content)?,
+        None,
+    ))
+}
+
+/// [`validate_task`] sharing a [`ValidationCache`] across multiple records in
+/// one validation run (TSK-1760).
+///
+/// # Errors
+///
+/// Returns `ValidateError` on I/O or frontmatter parsing failures.
+pub fn validate_task_with_cache(
+    path: &Path,
+    opts: &ValidateOptions,
+    cache: &mut ValidationCache,
+) -> Result<(Vec<ValidationError>, Vec<ValidationWarning>), ValidateError> {
+    let content = std::fs::read(path)?;
+    Ok(validate_task_frontmatter(
+        path,
+        opts,
+        parse_frontmatter(&content)?,
+        Some(cache),
     ))
 }
 
@@ -598,6 +676,7 @@ fn validate_task_frontmatter(
     path: &Path,
     opts: &ValidateOptions,
     (data, body): Frontmatter,
+    mut cache: Option<&mut ValidationCache>,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errs = Vec::new();
     let mut warns = Vec::new();
@@ -686,8 +765,13 @@ fn validate_task_frontmatter(
 
     warns.extend(deliverables_warning(&data, &body_text));
     let repo_root = record_repo_root(path);
-    let (outcome_errors, outcome_warnings) =
-        outcome_findings(&data, &body_text, repo_root.as_deref(), false);
+    let (outcome_errors, outcome_warnings) = outcome_findings(
+        &data,
+        &body_text,
+        repo_root.as_deref(),
+        false,
+        cache.as_deref_mut(),
+    );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
 
@@ -698,7 +782,7 @@ fn validate_task_frontmatter(
     ));
     if epic_id.is_empty() && get_string_field(&data, "status") == "complete" {
         if let Some(root) = repo_root.as_deref() {
-            let pulls = landed_pull_requests(root, &id);
+            let pulls = landed_pull_requests(root, &id, cache);
             if pulls > 1 {
                 warns.push(ValidationWarning {
                     field: "standalone_reason".into(),
@@ -744,6 +828,7 @@ fn outcome_findings(
     body: &str,
     repo_root: Option<&Path>,
     epic: bool,
+    cache: Option<&mut ValidationCache>,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     use crate::workgraph::outcome::{Adoption, MARKER_KEY};
     use crate::workgraph::record_text::{epic_names_deliverables, outcome_line, OutcomeLine};
@@ -757,9 +842,21 @@ fn outcome_findings(
     ) {
         return (errors, warnings);
     }
-    let adoption = repo_root.map_or(Adoption::Unmarked, Adoption::of);
+    let owned_adoption;
+    let adoption = match (repo_root, cache) {
+        (Some(root), Some(cache)) => cache.adoption(root),
+        (Some(root), None) => {
+            owned_adoption = Adoption::of(root);
+            &owned_adoption
+        }
+        (None, _) => {
+            owned_adoption = Adoption::Unmarked;
+            &owned_adoption
+        }
+    };
     let uid = get_string_field(data, "uid");
-    let later = matches!(&adoption, Adoption::Marked(present) if !uid.is_empty() && !present.contains(&uid));
+    let later =
+        matches!(adoption, Adoption::Marked(present) if !uid.is_empty() && !present.contains(&uid));
     let line = outcome_line(body);
     if line != OutcomeLine::Stated {
         let raw = line == OutcomeLine::RawToken;
@@ -772,7 +869,7 @@ fn outcome_findings(
             },
             clearing: &crate::remedy::RECORD_OUTCOME,
         };
-        match &adoption {
+        match adoption {
             Adoption::Unreadable(why) => errors.push(ValidationError {
                 field: "outcome".into(),
                 message: format!(
@@ -870,21 +967,42 @@ fn awaiting_selection_errors(
 /// an integration line still counts twice after that line lands on `main`.
 /// `codeflow integrate` fast-forwards and writes no merge, so its landings
 /// are not counted. Zero when git is unavailable.
-fn landed_pull_requests(repo_root: &Path, task_id: &str) -> usize {
-    let Ok(out) = crate::git::command()
-        .arg("-C")
-        .arg(repo_root)
-        .args(["log", "--merges", "--format=%s", "HEAD"])
-        .output()
-    else {
-        return 0;
-    };
+fn landed_pull_requests(
+    repo_root: &Path,
+    task_id: &str,
+    cache: Option<&mut ValidationCache>,
+) -> usize {
     let needle = format!("/{task_id}-");
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(merged_in)
-        .filter(|source| source.contains(&needle))
-        .count()
+    let read_sources = || -> Vec<String> {
+        let Ok(out) = crate::git::command()
+            .arg("-C")
+            .arg(repo_root)
+            .args(["log", "--merges", "--format=%s", "HEAD"])
+            .output()
+        else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(merged_in)
+            .map(str::to_owned)
+            .collect()
+    };
+    if let Some(cache) = cache {
+        let sources = cache
+            .merge_sources
+            .entry(repo_root.to_path_buf())
+            .or_insert_with(read_sources);
+        sources
+            .iter()
+            .filter(|source| source.contains(&needle))
+            .count()
+    } else {
+        read_sources()
+            .iter()
+            .filter(|source| source.contains(&needle))
+            .count()
+    }
 }
 
 /// The merged-in side of a merge subject: the text after `Merge ` and before
@@ -941,6 +1059,27 @@ pub fn validate_epic(
         path,
         opts,
         parse_frontmatter(&content)?,
+        None,
+    ))
+}
+
+/// [`validate_epic`] sharing a [`ValidationCache`] across multiple records in
+/// one validation run (TSK-1760).
+///
+/// # Errors
+///
+/// Returns `ValidateError` on I/O or frontmatter parsing failures.
+pub fn validate_epic_with_cache(
+    path: &Path,
+    opts: &ValidateOptions,
+    cache: &mut ValidationCache,
+) -> Result<(Vec<ValidationError>, Vec<ValidationWarning>), ValidateError> {
+    let content = std::fs::read(path)?;
+    Ok(validate_epic_frontmatter(
+        path,
+        opts,
+        parse_frontmatter(&content)?,
+        Some(cache),
     ))
 }
 
@@ -951,6 +1090,7 @@ fn validate_epic_frontmatter(
     path: &Path,
     opts: &ValidateOptions,
     (data, body): Frontmatter,
+    cache: Option<&mut ValidationCache>,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errs = Vec::new();
     let mut warns = Vec::new();
@@ -999,8 +1139,13 @@ fn validate_epic_frontmatter(
     }
 
     let body_text = String::from_utf8_lossy(&body);
-    let (outcome_errors, outcome_warnings) =
-        outcome_findings(&data, &body_text, record_repo_root(path).as_deref(), true);
+    let (outcome_errors, outcome_warnings) = outcome_findings(
+        &data,
+        &body_text,
+        record_repo_root(path).as_deref(),
+        true,
+        cache,
+    );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
 
@@ -1030,6 +1175,7 @@ pub fn validate_spec(
         path,
         opts,
         parse_frontmatter(&content)?,
+        None,
     ))
 }
 
@@ -1040,6 +1186,7 @@ fn validate_spec_frontmatter(
     path: &Path,
     opts: &ValidateOptions,
     (data, body): Frontmatter,
+    _cache: Option<&mut ValidationCache>,
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     let mut errors = validate_required_fields(&data, SPEC_REQUIRED_FIELDS);
     let mut warnings = Vec::new();

@@ -69,6 +69,56 @@ pub struct RecordView {
 }
 
 impl RecordView {
+    /// Parse only a record's validated `id` and `status` from YAML frontmatter,
+    /// skipping body/criteria parsing while preserving the exact error cases of
+    /// [`RecordView::parse`].
+    pub(crate) fn parse_id_and_status(
+        kind: RecordKind,
+        content: &str,
+    ) -> Result<(String, String), String> {
+        let data = crate::validate::parse_frontmatter_map(content.as_bytes())
+            .map_err(|error| error.to_string())?;
+        let field = |name: &str| {
+            let value = crate::validate::get_string_field(&data, name);
+            (!value.is_empty()).then_some(value)
+        };
+        let valid = |id: &str| match kind {
+            RecordKind::Task => super::is_valid_task_format_id(id),
+            RecordKind::Epic => is_valid_epic_format_id(id),
+            RecordKind::Spec => is_valid_spec_format_id(id),
+        };
+        let id = field("id")
+            .filter(|id| valid(id))
+            .or_else(|| field("format_id").filter(|id| valid(id)))
+            .ok_or_else(|| "record has no supported id".to_string())?;
+        Ok((id, field("status").unwrap_or_default()))
+    }
+
+    /// Parse only a record's validated `id` and optional `uid` from YAML
+    /// frontmatter, skipping body/criteria parsing while preserving the exact
+    /// error cases of [`RecordView::parse`].
+    pub(crate) fn parse_id_and_uid(
+        kind: RecordKind,
+        content: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let data = crate::validate::parse_frontmatter_map(content.as_bytes())
+            .map_err(|error| error.to_string())?;
+        let field = |name: &str| {
+            let value = crate::validate::get_string_field(&data, name);
+            (!value.is_empty()).then_some(value)
+        };
+        let valid = |id: &str| match kind {
+            RecordKind::Task => super::is_valid_task_format_id(id),
+            RecordKind::Epic => is_valid_epic_format_id(id),
+            RecordKind::Spec => is_valid_spec_format_id(id),
+        };
+        let id = field("id")
+            .filter(|id| valid(id))
+            .or_else(|| field("format_id").filter(|id| valid(id)))
+            .ok_or_else(|| "record has no supported id".to_string())?;
+        Ok((id, field("uid")))
+    }
+
     /// Parse one record's text.
     ///
     /// # Errors
@@ -214,6 +264,17 @@ impl Graph {
     ///
     /// Returns a message when the revision or its tree cannot be read.
     pub fn from_revision(repo: &Repository, revision: &str) -> Result<Self, String> {
+        let mut cache = HashMap::new();
+        Self::from_revision_cached(repo, revision, &mut cache)
+    }
+
+    /// Read the records of a commit's tree, skipping subtrees outside
+    /// `project-management/` and reusing parsed `RecordView`s by `(kind, blob)`.
+    pub(crate) fn from_revision_cached(
+        repo: &Repository,
+        revision: &str,
+        cache: &mut HashMap<(RecordKind, git2::Oid), RecordView>,
+    ) -> Result<Self, String> {
         let commit = repo
             .revparse_single(revision)
             .and_then(|object| object.peel_to_commit())
@@ -224,6 +285,16 @@ impl Graph {
         let mut graph = Self::default();
         let mut failure = None;
         crate::git::walk_tree(repo, &tree, &mut |name, entry| {
+            // Skip every directory outside `project-management/` while still
+            // descending into non-UTF-8 epic directories under it so
+            // `record_path_text` keeps its exact undecodable-path refusal.
+            if entry.kind() == Some(git2::ObjectType::Tree) {
+                let bytes = name.bytes();
+                if bytes != b"project-management" && !bytes.starts_with(b"project-management/") {
+                    return crate::git::Walk::SkipTree;
+                }
+                return crate::git::Walk::Continue;
+            }
             let path = match record_path_text(name) {
                 Ok(Some(path)) => path,
                 Ok(None) => return crate::git::Walk::Continue,
@@ -235,15 +306,41 @@ impl Graph {
             let Some(kind) = record_kind_for_tree_path(path) else {
                 return crate::git::Walk::Continue;
             };
-            match repo.find_blob(entry.id()) {
+            let blob_id = entry.id();
+            if let Some(cached) = cache.get(&(kind, blob_id)) {
+                let mut record = cached.clone();
+                record.path = path.to_string();
+                if graph.records.contains_key(&record.id) {
+                    failure = Some(format!("{path}: duplicate work id {}", record.id));
+                    return crate::git::Walk::Stop;
+                }
+                graph.records.insert(record.id.clone(), record);
+                return crate::git::Walk::Continue;
+            }
+            match repo.find_blob(blob_id) {
                 Ok(blob) => {
                     let loaded = std::str::from_utf8(blob.content())
                         .map_err(|error| error.to_string())
-                        .and_then(|content| graph.insert(kind, path, content));
+                        .and_then(|content| {
+                            RecordView::parse(kind, path, content)
+                                .map_err(|error| format!("{path}: {error}"))
+                        });
                     match loaded {
-                        Ok(()) => crate::git::Walk::Continue,
+                        Ok(record) => {
+                            if graph.records.contains_key(&record.id) {
+                                failure = Some(format!("{path}: duplicate work id {}", record.id));
+                                return crate::git::Walk::Stop;
+                            }
+                            cache.insert((kind, blob_id), record.clone());
+                            graph.records.insert(record.id.clone(), record);
+                            crate::git::Walk::Continue
+                        }
                         Err(error) => {
-                            failure = Some(format!("{path}: {error}"));
+                            failure = Some(if error.starts_with(&format!("{path}: ")) {
+                                error
+                            } else {
+                                format!("{path}: {error}")
+                            });
                             crate::git::Walk::Stop
                         }
                     }
@@ -361,13 +458,19 @@ impl Baseline {
             Ok(head) => head,
             Err(error) => return Self::Refused(vec![error]),
         };
-        Self::from_entries(&repo, &entries, head)
+        let mut cache = HashMap::new();
+        Self::from_entries(&repo, &entries, head, &mut cache)
     }
 
     /// Resolve baseline entries for judging the commit `head`. An entry is
     /// read only as a full object id, never as a ref, tag, abbreviation or
     /// revision expression, so a snapshot cannot move while its string stays.
-    fn from_entries(repo: &Repository, entries: &[String], head: Option<git2::Oid>) -> Self {
+    fn from_entries(
+        repo: &Repository,
+        entries: &[String],
+        head: Option<git2::Oid>,
+        cache: &mut HashMap<(RecordKind, git2::Oid), RecordView>,
+    ) -> Self {
         if entries.is_empty() {
             return Self::NotRecorded;
         }
@@ -422,7 +525,7 @@ impl Baseline {
         }
         let mut graphs = Vec::new();
         for (entry, oid) in &resolved {
-            match Graph::from_revision(repo, &oid.to_string()) {
+            match Graph::from_revision_cached(repo, &oid.to_string(), cache) {
                 Ok(graph) => graphs.push(graph),
                 Err(error) => {
                     return Self::Refused(vec![format!(
@@ -820,11 +923,23 @@ fn baseline_at(repo: &Repository, commit: git2::Oid) -> Result<Vec<String>, Stri
 /// first update, or a release into a target that predates the rules); the
 /// head's list governs, every entry must be an ancestor of the head, and
 /// every entry is named for the human reviewer.
+#[cfg(test)]
 fn range_baseline(
     repo_root: &Path,
     repo: &Repository,
     target: git2::Oid,
     head: Option<&str>,
+) -> (Baseline, Vec<Finding>) {
+    let mut cache = HashMap::new();
+    range_baseline_cached(repo_root, repo, target, head, &mut cache)
+}
+
+fn range_baseline_cached(
+    repo_root: &Path,
+    repo: &Repository,
+    target: git2::Oid,
+    head: Option<&str>,
+    cache: &mut HashMap<(RecordKind, git2::Oid), RecordView>,
 ) -> (Baseline, Vec<Finding>) {
     let refuse = |error: String| {
         (
@@ -865,7 +980,7 @@ fn range_baseline(
             ));
         }
         return (
-            Baseline::from_entries(repo, &head_list, head_commit),
+            Baseline::from_entries(repo, &head_list, head_commit, cache),
             notices,
         );
     }
@@ -897,7 +1012,7 @@ fn range_baseline(
             remedy::BASELINE_REVIEW.remedy(),
         ));
     }
-    let baseline = match Baseline::from_entries(repo, &base_list, head_commit) {
+    let baseline = match Baseline::from_entries(repo, &base_list, head_commit, cache) {
         Baseline::Refused(reasons) => Baseline::Refused(
             reasons
                 .into_iter()
@@ -1920,18 +2035,127 @@ fn frozen_spec_problems(
     )]
 }
 
-/// Whether `spec_id` was implemented at any commit reachable from `tip`
-/// (TSK-169). The state is derived only from the spec and the records that
-/// name it, and changes only at a commit that changes one of them. One
-/// `git log --raw -z` lists every record blob each commit wrote under
-/// `project-management/`; each distinct blob is parsed once, and a path is
-/// relevant when any version of it is the spec or lists it in `specs`, read
-/// as the judge reads it, never by searching the text for the id (an
-/// escaped YAML string names the spec too). The state is then derived at
-/// each commit that changed a relevant path, from those paths alone, and
-/// the walk stops at the first implemented state. Side branches count
-/// (`--full-history`); shallow clones refuse this judgment.
-fn shipped_in_history(repo: &Repository, tip: git2::Oid, spec_id: &str) -> Result<bool, String> {
+#[cfg(test)]
+fn spec_shipped_in_history(
+    repo: &Repository,
+    tip: git2::Oid,
+    spec_id: &str,
+) -> Result<bool, String> {
+    let spec_ids = BTreeSet::from([spec_id]);
+    let history = shipped_in_history(repo, tip, &spec_ids)?;
+    let relevant = history
+        .relevant_by_spec
+        .get(spec_id)
+        .cloned()
+        .unwrap_or_default();
+    let mut parsed = HashMap::new();
+    implemented_at_a_commit_cached(repo, &history.commits, &relevant, spec_id, &mut parsed)
+}
+
+/// The specs a range changes the text of that shipped at an earlier commit
+/// of `base`'s history but are not implemented at `base` itself, with a
+/// problem for each spec whose history cannot be read (TSK-169).
+///
+/// Shares a single full-history `git log --raw -z` walk and blob parse cache
+/// across every candidate spec in the range (TSK-1760).
+fn shipped_specs(
+    repo: &Repository,
+    base: &str,
+    before: &Graph,
+    after: &Graph,
+) -> (BTreeSet<String>, Vec<(String, String)>) {
+    let mut shipped = BTreeSet::new();
+    let mut problems = Vec::new();
+    let candidates: Vec<&RecordView> = after
+        .records
+        .values()
+        .filter(|record| {
+            let Some(old) = before.get(&record.id, RecordKind::Spec) else {
+                return false;
+            };
+            record.kind == RecordKind::Spec
+                && !same_text(&old.body, &record.body)
+                && !implemented_in(old, before)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return (shipped, problems);
+    }
+    let tip = match resolve_commit(repo, base)
+        .and_then(|tip| tip.ok_or_else(|| format!("no commit at spec history base {base}")))
+    {
+        Ok(tip) => tip,
+        Err(error) => {
+            for record in candidates {
+                problems.push((
+                    record.path.clone(),
+                    format!(
+                        "cannot read the history of {} to check whether it shipped: {error}",
+                        record.id
+                    ),
+                ));
+            }
+            return (shipped, problems);
+        }
+    };
+    let spec_ids: BTreeSet<&str> = candidates.iter().map(|record| record.id.as_str()).collect();
+    let history = match shipped_in_history(repo, tip, &spec_ids) {
+        Ok(history) => history,
+        Err(error) => {
+            for record in candidates {
+                problems.push((
+                    record.path.clone(),
+                    format!(
+                        "cannot read the history of {} to check whether it shipped: {error}",
+                        record.id
+                    ),
+                ));
+            }
+            return (shipped, problems);
+        }
+    };
+    let mut parsed_views: HashMap<git2::Oid, RecordView> = HashMap::new();
+    for record in candidates {
+        let relevant = history
+            .relevant_by_spec
+            .get(&record.id)
+            .cloned()
+            .unwrap_or_default();
+        match implemented_at_a_commit_cached(
+            repo,
+            &history.commits,
+            &relevant,
+            &record.id,
+            &mut parsed_views,
+        ) {
+            Ok(true) => {
+                shipped.insert(record.id.clone());
+            }
+            Ok(false) => {}
+            Err(error) => problems.push((
+                record.path.clone(),
+                format!(
+                    "cannot read the history of {} to check whether it shipped: {error}",
+                    record.id
+                ),
+            )),
+        }
+    }
+    (shipped, problems)
+}
+
+struct ShippedHistoryIndex {
+    commits: Vec<(git2::Oid, Vec<String>)>,
+    relevant_by_spec: HashMap<String, BTreeSet<String>>,
+}
+
+/// One `git log --raw -z` pass for all candidate specs in `spec_ids`, parsing
+/// each distinct record blob once.
+fn shipped_in_history(
+    repo: &Repository,
+    tip: git2::Oid,
+    spec_ids: &BTreeSet<&str>,
+) -> Result<ShippedHistoryIndex, String> {
     let message = |error: git2::Error| error.message().to_string();
     let root = repo.workdir().unwrap_or(repo.path());
     history::check_command(root)?;
@@ -1957,15 +2181,10 @@ fn shipped_in_history(repo: &Repository, tip: git2::Oid, spec_id: &str) -> Resul
         return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
     }
     let mut commits: Vec<(git2::Oid, Vec<String>)> = Vec::new();
-    let mut names: HashMap<git2::Oid, bool> = HashMap::new();
-    let mut relevant: BTreeSet<String> = BTreeSet::new();
-    // With `-z` every field ends in NUL and paths are never quoted:
-    // `commit <hash>`, then per change `:<old mode> <new mode> <old blob>
-    // <new blob> <status>` and its path as the next field. The first raw
-    // field of a commit starts with the newline that ends its header.
+    let mut matched_by_blob: HashMap<git2::Oid, Vec<String>> = HashMap::new();
+    let mut relevant_by_spec: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut fields = output.stdout.split(|byte| *byte == 0);
     while let Some(field) = fields.next() {
-        // Header fields are git's own ASCII (hashes, modes, status).
         let field = std::str::from_utf8(field)
             .map_err(|error| format!("cannot decode git log metadata: {error}"))?;
         let field = field.strip_prefix('\n').unwrap_or(field);
@@ -1997,36 +2216,46 @@ fn shipped_in_history(repo: &Repository, tip: git2::Oid, spec_id: &str) -> Resul
         if blob.is_zero() {
             continue;
         }
-        let names_spec = if let Some(names_spec) = names.get(&blob) {
-            *names_spec
+        let matched = if let Some(found) = matched_by_blob.get(&blob) {
+            found.clone()
         } else {
             let object = repo.find_blob(blob).map_err(message)?;
             let content =
                 std::str::from_utf8(object.content()).map_err(|error| error.to_string())?;
             let record = RecordView::parse(kind, path, content)?;
-            let names_spec =
-                record.id == spec_id || record.specs.iter().any(|spec| spec == spec_id);
-            names.insert(blob, names_spec);
-            names_spec
+            let mut found = Vec::new();
+            if spec_ids.contains(record.id.as_str()) {
+                found.push(record.id.clone());
+            }
+            for spec in &record.specs {
+                if spec_ids.contains(spec.as_str()) && !found.contains(spec) {
+                    found.push(spec.clone());
+                }
+            }
+            matched_by_blob.insert(blob, found.clone());
+            found
         };
-        if names_spec {
-            relevant.insert(path.to_string());
+        for spec_id in matched {
+            relevant_by_spec
+                .entry(spec_id)
+                .or_default()
+                .insert(path.to_string());
         }
     }
-    implemented_at_a_commit(repo, &commits, &relevant, spec_id)
+    Ok(ShippedHistoryIndex {
+        commits,
+        relevant_by_spec,
+    })
 }
 
-/// Whether `spec_id` is implemented at one of `commits` that changed a
-/// `relevant` path, derived from those paths alone and stopping at the
-/// first implemented state (TSK-169, see [`shipped_in_history`]).
-fn implemented_at_a_commit(
+fn implemented_at_a_commit_cached(
     repo: &Repository,
     commits: &[(git2::Oid, Vec<String>)],
     relevant: &BTreeSet<String>,
     spec_id: &str,
+    parsed: &mut HashMap<git2::Oid, RecordView>,
 ) -> Result<bool, String> {
     let message = |error: git2::Error| error.message().to_string();
-    let mut parsed: HashMap<git2::Oid, RecordView> = HashMap::new();
     for (oid, paths) in commits {
         if !paths.iter().any(|path| relevant.contains(path)) {
             continue;
@@ -2067,50 +2296,6 @@ fn implemented_at_a_commit(
         }
     }
     Ok(false)
-}
-
-/// The specs a range changes the text of that shipped at an earlier commit
-/// of `base`'s history but are not implemented at `base` itself, with a
-/// problem for each spec whose history cannot be read (TSK-169).
-fn shipped_specs(
-    repo: &Repository,
-    base: &str,
-    before: &Graph,
-    after: &Graph,
-) -> (BTreeSet<String>, Vec<(String, String)>) {
-    let mut shipped = BTreeSet::new();
-    let mut problems = Vec::new();
-    let tip = resolve_commit(repo, base)
-        .and_then(|tip| tip.ok_or_else(|| format!("no commit at spec history base {base}")));
-    for record in after.records.values() {
-        let Some(old) = before.get(&record.id, RecordKind::Spec) else {
-            continue;
-        };
-        if record.kind != RecordKind::Spec
-            || same_text(&old.body, &record.body)
-            || implemented_in(old, before)
-        {
-            continue;
-        }
-        match tip
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|tip| shipped_in_history(repo, *tip, &record.id))
-        {
-            Ok(true) => {
-                shipped.insert(record.id.clone());
-            }
-            Ok(false) => {}
-            Err(error) => problems.push((
-                record.path.clone(),
-                format!(
-                    "cannot read the history of {} to check whether it shipped: {error}",
-                    record.id
-                ),
-            )),
-        }
-    }
-    (shipped, problems)
 }
 
 // ---------------------------------------------------------------------------
@@ -2228,6 +2413,7 @@ fn with_outcome_marker(
 /// branch forked before the target's current tip. `on_line` says the range
 /// is a verified integration line (the caller proved it), whose landings
 /// are judged one by one; any other range is judged whole.
+#[allow(clippy::too_many_lines)] // Keep baseline, touched, status-step and spec checks in one range pass.
 fn judge_range_against(
     repo_root: &Path,
     base: &str,
@@ -2241,10 +2427,12 @@ fn judge_range_against(
     let repo = Repository::discover(repo_root).map_err(|error| error.message().to_string())?;
     let target_commit = resolve_commit(&repo, target)?
         .ok_or_else(|| format!("cannot resolve {target} to a commit"))?;
-    let (baseline, notices) = range_baseline(repo_root, &repo, target_commit, head);
-    let base_graph = Graph::from_revision(&repo, base)?;
+    let mut blob_cache: HashMap<(RecordKind, git2::Oid), RecordView> = HashMap::new();
+    let (baseline, notices) =
+        range_baseline_cached(repo_root, &repo, target_commit, head, &mut blob_cache);
+    let base_graph = Graph::from_revision_cached(&repo, base, &mut blob_cache)?;
     let after = match head {
-        Some(head) => Graph::from_revision(&repo, head)?,
+        Some(head) => Graph::from_revision_cached(&repo, head, &mut blob_cache)?,
         None => Graph::from_worktree(repo_root)?,
     };
     // The tree before the change, with each record the base lacks taken
@@ -2285,6 +2473,18 @@ fn judge_range_against(
     }
     verdict.warnings.extend(baseline.warning());
     verdict.errors.extend(baseline.errors());
+    // Lazily build one shared status-step index (and tip graph for working-tree
+    // runs) reused across every changed/touched record in this range (TSK-1760).
+    let base_oid = resolve_commit(&repo, base).ok().flatten();
+    let tip_oid = resolve_commit(&repo, head.unwrap_or("HEAD")).ok().flatten();
+    let mut status_index: Option<Result<super::status_steps::StatusIndex<'_>, String>> = None;
+    let tip_graph = if head.is_none() {
+        tip_oid.and_then(|tip| {
+            Graph::from_revision_cached(&repo, &tip.to_string(), &mut blob_cache).ok()
+        })
+    } else {
+        None
+    };
     for record in after.records.values() {
         if brought.is_some_and(|brought| brought.backfills.contains(&record.id)) {
             // A `uid` backfill landed on a line was judged there.
@@ -2296,7 +2496,17 @@ fn judge_range_against(
                 // range: a status left and returned is judged step by step
                 // (`todo -> cancelled -> todo`, TSK-1036 AC-7).
                 if touched.contains(&record.path) {
-                    let steps = range_steps(&repo, base, head, record, Some(old), false);
+                    let steps = range_steps_indexed(
+                        &repo,
+                        base_oid,
+                        tip_oid,
+                        head.is_none(),
+                        tip_graph.as_ref(),
+                        &mut status_index,
+                        record,
+                        Some(old),
+                        false,
+                    );
                     add_steps(&mut verdict, record, steps, None);
                 }
                 continue;
@@ -2322,7 +2532,17 @@ fn judge_range_against(
             None => context,
         };
         let at_base = base_graph.records.get(&record.id);
-        let steps = range_steps(&repo, base, head, record, at_base, olds.is_empty());
+        let steps = range_steps_indexed(
+            &repo,
+            base_oid,
+            tip_oid,
+            head.is_none(),
+            tip_graph.as_ref(),
+            &mut status_index,
+            record,
+            at_base,
+            olds.is_empty(),
+        );
         // The endpoints' status refusal, lifted when every step of the range
         // is read and legal (TSK-1036, issues #365, #400 and #424).
         let lifted = lifted_refusal(steps.as_ref(), at_base, record);
@@ -2381,9 +2601,25 @@ fn add_steps(
     }
 }
 
+/// The `project-management` subtree OID of `commit`, or `None` when absent
+/// or not a tree.
+fn pm_tree_oid(repo: &Repository, commit: git2::Oid) -> Result<Option<git2::Oid>, String> {
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| error.to_string())?;
+    Ok(tree
+        .get_name("project-management")
+        .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+        .map(|entry| entry.id()))
+}
+
 /// The record paths any commit of `base..head` changes against any of its
 /// parents (to `HEAD` when `head` is `None`), so a record whose endpoints
 /// match but whose history in the range moved is still judged.
+///
+/// Compares only the `project-management` subtree OID on each parent edge,
+/// skipping commits that leave `project-management/` unchanged in O(1).
 fn touched_in_range(
     repo: &Repository,
     base: &str,
@@ -2398,64 +2634,86 @@ fn touched_in_range(
     walk.push(tip)
         .and_then(|()| walk.hide(base))
         .map_err(|error| error.to_string())?;
+    let mut pm_cache: HashMap<git2::Oid, Option<git2::Oid>> = HashMap::new();
+    let mut pm_of = |oid: git2::Oid| -> Result<Option<git2::Oid>, String> {
+        if let Some(&cached) = pm_cache.get(&oid) {
+            return Ok(cached);
+        }
+        let pm = pm_tree_oid(repo, oid)?;
+        pm_cache.insert(oid, pm);
+        Ok(pm)
+    };
     let mut touched = BTreeSet::new();
+    let prefix = GitName::from_bytes(b"project-management").joined(b"/");
     for oid in walk {
         let oid = oid.map_err(|error| error.to_string())?;
         let commit = repo.find_commit(oid).map_err(|error| error.to_string())?;
-        let tree = commit.tree().map_err(|error| error.to_string())?;
+        let commit_pm = pm_of(oid)?;
         for parent in history::parents(repo, &commit).map_err(|error| error.to_string())? {
-            let parent_tree = repo
-                .find_commit(parent)
-                .and_then(|parent| parent.tree())
+            let parent_pm = pm_of(parent)?;
+            if parent_pm == commit_pm {
+                continue;
+            }
+            let parent_tree = parent_pm
+                .map(|id| repo.find_tree(id))
+                .transpose()
+                .map_err(|error| error.to_string())?;
+            let commit_tree = commit_pm
+                .map(|id| repo.find_tree(id))
+                .transpose()
                 .map_err(|error| error.to_string())?;
             let diff = repo
-                .diff_tree_to_tree(Some(&parent_tree), Some(&tree), None)
+                .diff_tree_to_tree(parent_tree.as_ref(), commit_tree.as_ref(), None)
                 .map_err(|error| error.to_string())?;
-            touched.extend(
-                crate::git::diff_paths(&diff)
-                    .iter()
-                    .map(GitName::storage_key)
-                    .filter(|path| path.starts_with("project-management/")),
-            );
+            for rel in crate::git::diff_paths(&diff) {
+                touched.insert(prefix.joined(rel.bytes()).storage_key());
+            }
         }
     }
     Ok(touched)
 }
 
-/// The status steps of `record` over `base..head`, judged per commit (see
-/// [`super::status_steps`]); with no `head`, the working tree's change from
-/// `HEAD` is the last step. The walk follows the record by its id, so a
-/// move between record paths is judged too. `None` when the endpoints
-/// alone judge the record: a record whose older copy comes from a
-/// migration baseline, or a revision that does not resolve, whose refusal
-/// the range read reports.
-fn range_steps(
-    repo: &Repository,
-    base: &str,
-    head: Option<&str>,
+/// The status steps of `record` over `base..tip` using a shared
+/// [`super::status_steps::StatusIndex`] across all records of the range
+/// (TSK-1760); when `working_tree` is true, the checkout's uncommitted change
+/// from `HEAD` is judged as one more step using the same index.
+#[allow(clippy::too_many_arguments)]
+fn range_steps_indexed<'r>(
+    repo: &'r Repository,
+    base_oid: Option<git2::Oid>,
+    tip_oid: Option<git2::Oid>,
+    working_tree: bool,
+    tip_graph: Option<&Graph>,
+    status_index: &mut Option<Result<super::status_steps::StatusIndex<'r>, String>>,
     record: &RecordView,
     at_base: Option<&RecordView>,
     created: bool,
 ) -> Option<super::status_steps::Steps> {
-    use super::status_steps::{judge, starts_at, step_allowed, Steps};
+    use super::status_steps::{step_allowed, StatusIndex, Steps};
     if at_base.is_none() && !created {
         return None;
     }
-    let base = resolve_commit(repo, base).ok().flatten()?;
-    let Some(head) = head else {
-        // The working tree: the commits to `HEAD`, then the uncommitted
-        // change as one more step.
-        let tip = resolve_commit(repo, "HEAD").ok().flatten()?;
-        let mut steps = judge(repo, base, tip, record.kind, &record.id);
-        let at_tip = Graph::from_revision(repo, &tip.to_string())
-            .ok()
-            .and_then(|graph| graph.records.get(&record.id).cloned());
+    let base = base_oid?;
+    let tip = tip_oid?;
+    let index = status_index.get_or_insert_with(|| {
+        StatusIndex::new(repo, base, tip).map_err(|unreadable| unreadable.message())
+    });
+    let index = match index {
+        Ok(index) => index,
+        Err(message) => {
+            return Some(Steps {
+                problems: vec![message.clone()],
+                proven: false,
+            })
+        }
+    };
+    if working_tree {
+        let (mut steps, starts) = index.judge_record_with_starts(record.kind, &record.id, tip);
+        let at_tip = tip_graph.and_then(|graph| graph.records.get(&record.id));
         if at_tip.is_none_or(|old| old.path != record.path) {
             steps.proven = false;
         }
-        // The checkout's step starts from the status at `HEAD`, or, when
-        // `HEAD` holds no record, from the status it last held before.
-        match starts_at(repo, base, tip, record.kind, &record.id) {
+        match starts {
             Ok(starts) => {
                 for from in starts.into_iter().flatten() {
                     if let Err(reason) = step_allowed(record.kind, Some(&from), &record.status) {
@@ -2473,10 +2731,8 @@ fn range_steps(
             }
         }
         return Some(steps);
-    };
-    let head = resolve_commit(repo, head).ok().flatten()?;
-    let steps: Steps = judge(repo, base, head, record.kind, &record.id);
-    Some(steps)
+    }
+    Some(index.judge_record(record.kind, &record.id))
 }
 
 /// The evidence a reviewer sees when a range unblocks a task: the Blocker
@@ -2576,19 +2832,25 @@ fn landing_paths(
 /// Complete tasks whose status left `complete` inside this range, including
 /// when its endpoint block is unchanged. Historical completions without a
 /// block are also walked so they cannot re-enter the migration exception.
+///
+/// Diffs only the `project-management/` subtree between each commit and its
+/// first parent and caches parsed blob statuses by OID (TSK-1760), turning
+/// `O(C * N_complete)` uncached parses into `O(C + E_pm)`.
+#[allow(clippy::too_many_lines)] // Keep range diff, blob cache and boundary checks in one pass.
 pub(super) fn reopened_in_range(
     repo: &Repository,
     base: &str,
     head: Option<&str>,
     after: &Graph,
 ) -> Result<BTreeSet<String>, String> {
-    let candidates: Vec<&RecordView> = after
+    let candidate_by_path: HashMap<&str, &RecordView> = after
         .records
         .values()
         .filter(|record| record.kind == RecordKind::Task && record.status == "complete")
+        .map(|record| (record.path.as_str(), record))
         .collect();
     let mut reopened = BTreeSet::new();
-    if candidates.is_empty() {
+    if candidate_by_path.is_empty() {
         return Ok(reopened);
     }
     let resolve = |revision: &str| {
@@ -2597,33 +2859,157 @@ pub(super) fn reopened_in_range(
             .map(|commit| commit.id())
             .map_err(|error| format!("cannot read reopen history at {revision}: {error}"))
     };
-    let base = resolve(base)?;
-    let tip = resolve(head.unwrap_or("HEAD"))?;
+    let base_oid = resolve(base)?;
+    let tip_oid = resolve(head.unwrap_or("HEAD"))?;
     let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
-    walk.push(tip)
-        .and_then(|()| walk.hide(base))
+    walk.push(tip_oid)
+        .and_then(|()| walk.hide(base_oid))
         .map_err(|error| error.to_string())?;
-    for oid in walk {
-        let oid = oid.map_err(|error| error.to_string())?;
+    let commits: Vec<git2::Oid> = walk
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    if commits.is_empty() {
+        return Ok(reopened);
+    }
+    let in_range: std::collections::HashSet<git2::Oid> = commits.iter().copied().collect();
+    let mut pm_cache: HashMap<git2::Oid, Option<git2::Oid>> = HashMap::new();
+    let mut pm_of = |oid: git2::Oid| -> Result<Option<git2::Oid>, String> {
+        if let Some(&cached) = pm_cache.get(&oid) {
+            return Ok(cached);
+        }
+        let pm = pm_tree_oid(repo, oid)?;
+        pm_cache.insert(oid, pm);
+        Ok(pm)
+    };
+    let mut status_cache: HashMap<git2::Oid, String> = HashMap::new();
+    let mut status_of_blob =
+        |oid: git2::Oid, commit: git2::Oid, path: &str| -> Result<String, String> {
+            if let Some(status) = status_cache.get(&oid) {
+                return Ok(status.clone());
+            }
+            let blob = repo
+                .find_blob(oid)
+                .map_err(|error| format!("cannot read {path} at {commit}: {error}"))?;
+            let text = std::str::from_utf8(blob.content())
+                .map_err(|error| format!("cannot decode {path} at {commit}: {error}"))?;
+            let (_, status) = RecordView::parse_id_and_status(RecordKind::Task, text)?;
+            status_cache.insert(oid, status.clone());
+            Ok(status)
+        };
+    // When `head.is_some()`, every candidate's blob at `tip_oid` already parsed
+    // cleanly into `after`; pre-seed `status_cache` from `tip_oid`'s pm_tree so
+    // entry-commit boundary validation skips unchanged blobs in O(1).
+    let tip_pm_oid = if head.is_some() {
+        pm_of(tip_oid)?
+    } else {
+        None
+    };
+    let mut checked_entry_pms: std::collections::HashSet<Option<git2::Oid>> =
+        std::collections::HashSet::new();
+    if head.is_some() {
+        checked_entry_pms.insert(tip_pm_oid);
+    }
+    let mut entry_commits: Vec<git2::Oid> = Vec::new();
+    for oid in commits {
         let commit = repo.find_commit(oid).map_err(|error| error.to_string())?;
-        for record in &candidates {
-            let Some(content) = super::acceptance::blob_at(repo, oid, &record.path)? else {
+        let first_parent = history::parents(repo, &commit)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .next();
+        if first_parent.is_none_or(|parent| !in_range.contains(&parent)) {
+            entry_commits.push(oid);
+        }
+        let Some(parent) = first_parent else {
+            continue;
+        };
+        let commit_pm = pm_of(oid)?;
+        let parent_pm = pm_of(parent)?;
+        if commit_pm == parent_pm {
+            continue;
+        }
+        let parent_tree = parent_pm
+            .map(|id| repo.find_tree(id))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        let commit_tree = commit_pm
+            .map(|id| repo.find_tree(id))
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        let diff = repo
+            .diff_tree_to_tree(parent_tree.as_ref(), commit_tree.as_ref(), None)
+            .map_err(|error| error.to_string())?;
+        for delta in diff.deltas() {
+            if delta.status() == git2::Delta::Deleted {
+                continue;
+            }
+            let new_file = delta.new_file();
+            let Some(rel_bytes) = new_file.path_bytes() else {
                 continue;
             };
-            let status = RecordView::parse(record.kind, &record.path, &content)?.status;
-            if status != "complete" {
-                if let Some(parent) = history::parents(repo, &commit)
-                    .map_err(|error| error.to_string())?
-                    .into_iter()
-                    .next()
-                {
-                    if let Some(content) = super::acceptance::blob_at(repo, parent, &record.path)? {
-                        if RecordView::parse(record.kind, &record.path, &content)?.status
-                            == "complete"
-                        {
-                            reopened.insert(record.id.clone());
-                        }
+            let Ok(rel) = std::str::from_utf8(rel_bytes) else {
+                continue;
+            };
+            let full_path = format!("project-management/{rel}");
+            let Some(record) = candidate_by_path.get(full_path.as_str()) else {
+                continue;
+            };
+            let status = status_of_blob(new_file.id(), oid, &record.path)?;
+            if status != "complete" && delta.status() != git2::Delta::Added {
+                let old_status = status_of_blob(delta.old_file().id(), parent, &record.path)?;
+                if old_status == "complete" {
+                    reopened.insert(record.id.clone());
+                }
+            }
+        }
+    }
+    // Preserve exact parse-error detection for any candidate blob inherited
+    // unchanged into an entry commit of `base..tip` (typically at most one
+    // commit, and only blobs that differ from `tip_oid` when `head.is_some()`).
+    for oid in entry_commits {
+        let entry_pm = pm_of(oid)?;
+        if !checked_entry_pms.insert(entry_pm) {
+            continue;
+        }
+        let Some(entry_pm_id) = entry_pm else {
+            continue;
+        };
+        let entry_tree = repo
+            .find_tree(entry_pm_id)
+            .map_err(|error| error.to_string())?;
+        if let Some(tip_pm_id) = tip_pm_oid {
+            let tip_tree = repo
+                .find_tree(tip_pm_id)
+                .map_err(|error| error.to_string())?;
+            let diff = repo
+                .diff_tree_to_tree(Some(&tip_tree), Some(&entry_tree), None)
+                .map_err(|error| error.to_string())?;
+            for delta in diff.deltas() {
+                if delta.status() == git2::Delta::Deleted {
+                    continue;
+                }
+                let new_file = delta.new_file();
+                let Some(rel_bytes) = new_file.path_bytes() else {
+                    continue;
+                };
+                let Ok(rel) = std::str::from_utf8(rel_bytes) else {
+                    continue;
+                };
+                let full_path = format!("project-management/{rel}");
+                if let Some(record) = candidate_by_path.get(full_path.as_str()) {
+                    let _ = status_of_blob(new_file.id(), oid, &record.path)?;
+                }
+            }
+        } else {
+            for (path, record) in &candidate_by_path {
+                let Some(rel) = path.strip_prefix("project-management/") else {
+                    continue;
+                };
+                match entry_tree.get_path(Path::new(rel)) {
+                    Ok(entry) => {
+                        let _ = status_of_blob(entry.id(), oid, &record.path)?;
                     }
+                    Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+                    Err(error) => return Err(format!("cannot read {path} at {oid}: {error}")),
                 }
             }
         }

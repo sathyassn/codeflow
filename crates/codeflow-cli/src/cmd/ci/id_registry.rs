@@ -48,6 +48,9 @@ pub(super) fn dispatch(
         return;
     };
     ran.push("id-registry");
+    // Reuse one overlay and commit-graph snapshot across every history query of
+    // this read-only range check (TSK-1520, TSK-1760).
+    let _judgment = codeflow_core::workgraph::history::judgment();
     match check::merge_rule(&Git::new(root), &base, head) {
         Ok(report) => {
             for line in &report.info {

@@ -587,9 +587,39 @@ fn task_reopen_history(
 /// anchor and the `criteria` bases (TSK-220). Both derive from the run's
 /// [`RunBases`], never from a local branch or its upstream configuration.
 #[allow(clippy::too_many_arguments)] // bind_completion's inputs, the own-range base and the two authorities.
-#[allow(clippy::too_many_lines)] // Keep reopened-range, review and waiver refusals in their judgment order.
 pub(crate) fn bind_completion_with_amendment(
     repo: &Repository,
+    task: &RecordView,
+    graph: &Graph,
+    landing: Landing<'_>,
+    default_target: Option<Oid>,
+    transport: Transport,
+    base: Option<Oid>,
+    own_range_base: Option<Oid>,
+    stacking: &StackingTips,
+    criteria: &CriteriaBases,
+) -> BindingResult {
+    let mut store = super::landing::RecordStore::new(repo);
+    bind_completion_with_amendment_in_store(
+        repo,
+        &mut store,
+        task,
+        graph,
+        landing,
+        default_target,
+        transport,
+        base,
+        own_range_base,
+        stacking,
+        criteria,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // bind_completion's inputs, the shared store, own-range base and authorities.
+#[allow(clippy::too_many_lines)] // Keep reopened-range, review and waiver refusals in their judgment order.
+fn bind_completion_with_amendment_in_store(
+    repo: &Repository,
+    store: &mut super::landing::RecordStore<'_>,
     task: &RecordView,
     graph: &Graph,
     landing: Landing<'_>,
@@ -627,33 +657,38 @@ pub(crate) fn bind_completion_with_amendment(
     // does not reopen the task, and the fix lands as any task does, so a
     // task landing may carry its review. Otherwise this range completed and
     // reopened the task itself.
-    let reopened_history = match task_reopen_history(repo, task, landing, anchor) {
-        Ok(history) => history,
-        Err(error) => return vec![finding(BINDING_RULE, error)].into(),
-    };
     let mut recovered = false;
     let mut planned = false;
     let mut unreadable = None;
-    let reopen = (!on_target).then_some(anchor).flatten().and_then(|anchor| {
-        // By identity, wherever the anchored target holds the record
-        // (TSK-220); unreadable falls to the recovery below, which keeps
-        // the completed criteria.
-        let uid = record_uid(&task.content);
-        let Presence::Present(old) =
-            presence_at(repo, anchor, &task.id, uid.as_deref(), &own_file_name(task))
-        else {
-            return None;
-        };
-        let reopened = old.status == "complete"
-            && (matches!(landing, Landing::Worktree { .. })
-                || super::lifecycle::is_recompletion(Some(&old), task)
-                || reopened_history.contains(&task.id));
-        reopened.then_some((anchor, *old))
-    });
+    let reopen = match (!on_target).then_some(anchor).flatten() {
+        Some(anchor) => {
+            // By identity, wherever the anchored target holds the record
+            // (TSK-220); unreadable falls to the recovery below, which keeps
+            // the completed criteria.
+            let uid = record_uid(&task.content);
+            match store.presence_at(anchor, &task.id, uid.as_deref()) {
+                Presence::Present(old) if old.status == "complete" => {
+                    let reopened = if matches!(landing, Landing::Worktree { .. })
+                        || super::lifecycle::is_recompletion(Some(&old), task)
+                    {
+                        true
+                    } else {
+                        match task_reopen_history(repo, task, landing, Some(anchor)) {
+                            Ok(history) => history.contains(&task.id),
+                            Err(error) => return vec![finding(BINDING_RULE, error)].into(),
+                        }
+                    };
+                    reopened.then_some((anchor, *old))
+                }
+                _ => None,
+            }
+        }
+        None => None,
+    };
     // A failed recovery is a finding, never a range with no reopen.
     let reopen = match reopen {
         Some(found) => Some(found),
-        None => match recovered_completion(repo, task, &block, landing, anchor, criteria) {
+        None => match recovered_completion(repo, store, task, &block, landing, anchor, criteria) {
             Ok(Some(found)) => {
                 unreadable = found.refusal;
                 recovered = true;
@@ -1304,6 +1339,19 @@ pub(super) fn epic_completions_in_range(
 /// Find the prior completed record when a range or target checkout starts
 /// after the task was reopened. The range base can be `todo`, so it cannot
 /// itself supply the acceptance block that the reopen must preserve.
+/// The blob OID at `path` in `commit`'s tree, or `None` when absent.
+fn blob_oid_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<Oid>, String> {
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| format!("cannot read {path} at {commit}: {error}"))?;
+    match tree.get_path(std::path::Path::new(path)) {
+        Ok(entry) => Ok(Some(entry.id())),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {path} at {commit}: {error}")),
+    }
+}
+
 fn previous_completion(
     repo: &Repository,
     task: &RecordView,
@@ -1329,12 +1377,30 @@ fn previous_completion(
         at = parent;
     }
     let mut crossed_reopen = false;
+    let mut status_cache: std::collections::HashMap<Oid, String> = std::collections::HashMap::new();
     loop {
-        let Some(record) = record_at(repo, at, task)? else {
+        let Some(oid) = blob_oid_at(repo, at, &task.path)? else {
             return Ok(None);
         };
-        if record.status == "complete" {
-            return Ok(crossed_reopen.then_some((at, record)));
+        let status = if let Some(cached) = status_cache.get(&oid) {
+            cached.clone()
+        } else {
+            let blob = repo
+                .find_blob(oid)
+                .map_err(|error| format!("cannot read {} at {at}: {error}", task.path))?;
+            let text = std::str::from_utf8(blob.content())
+                .map_err(|error| format!("cannot decode {} at {at}: {error}", task.path))?;
+            let (_, status) = RecordView::parse_id_and_status(task.kind, text)?;
+            status_cache.insert(oid, status.clone());
+            status
+        };
+        if status == "complete" {
+            if !crossed_reopen {
+                return Ok(None);
+            }
+            let record = record_at(repo, at, task)?
+                .ok_or_else(|| format!("cannot read {} at {at}", task.path))?;
+            return Ok(Some((at, record)));
         }
         crossed_reopen = true;
         let Some(parent) = first_parent(repo, at)? else {
@@ -2398,6 +2464,7 @@ fn task_target(
 /// own line can only make the answer stricter.
 fn recovered_completion(
     repo: &Repository,
+    store: &mut super::landing::RecordStore<'_>,
     task: &RecordView,
     block: &AcceptanceBlock,
     landing: Landing<'_>,
@@ -2415,7 +2482,7 @@ fn recovered_completion(
             anchor,
             head: landing.commit(),
         };
-        let judgement = judge_reopened(repo, task, range, &old, criteria, at);
+        let judgement = judge_reopened_in_store(repo, store, task, range, &old, criteria, at);
         let unknown = judgement.landing_unknown();
         let changed = |old: &RecordView| old.criteria.signature() != task.criteria.signature();
         match (judgement.landing, judgement.criteria) {
@@ -2497,7 +2564,7 @@ pub(super) struct Range {
 }
 
 /// Whether a tree holds a task, found by identity ([`presence_at`]).
-enum Presence {
+pub(super) enum Presence {
     /// No record there carries the task's id or uid.
     Absent,
     /// The record that carries it.
@@ -2529,6 +2596,7 @@ enum Presence {
 /// judgement unreadable, never planned. An import already proved at a
 /// published landing can supply its historical home tip when that ref was
 /// deleted; that tip is still outside evidence, never a new criteria base.
+#[cfg(test)]
 fn judge_reopened(
     repo: &Repository,
     task: &RecordView,
@@ -2537,9 +2605,21 @@ fn judge_reopened(
     criteria: &CriteriaBases,
     at: Oid,
 ) -> super::landing::TaskJudgement {
-    use super::landing::{Identity, Outside, RecordStore, TaskJudgement};
+    let mut store = super::landing::RecordStore::new(repo);
+    judge_reopened_in_store(repo, &mut store, task, range, recovered, criteria, at)
+}
+
+fn judge_reopened_in_store(
+    repo: &Repository,
+    store: &mut super::landing::RecordStore<'_>,
+    task: &RecordView,
+    range: Range,
+    recovered: &RecordView,
+    criteria: &CriteriaBases,
+    at: Oid,
+) -> super::landing::TaskJudgement {
+    use super::landing::{Identity, Outside, TaskJudgement};
     let identity = Identity::of(task);
-    let mut store = RecordStore::new(repo);
     let mut targets = Vec::new();
     let mut add = |name: Option<&str>| {
         let name = name.filter(|name| !name.is_empty());
@@ -2551,7 +2631,7 @@ fn judge_reopened(
     };
     add(task.integration_target.as_deref());
     add(recovered.integration_target.as_deref());
-    match named_targets(repo, &mut store, &identity, range) {
+    match named_targets(repo, store, &identity, range) {
         Ok(names) => names.iter().for_each(|name| add(Some(name))),
         Err(reason) => return TaskJudgement::unreadable(reason),
     }
@@ -3871,9 +3951,14 @@ impl Judging<'_> {
 }
 
 impl<'r> Judging<'r> {
-    pub(super) fn new(repo: &'r Repository, range: Range, criteria: CriteriaBases) -> Self {
+    pub(super) fn with_store(
+        repo: &'r Repository,
+        store: super::landing::RecordStore<'r>,
+        range: Range,
+        criteria: CriteriaBases,
+    ) -> Self {
         Self {
-            store: super::landing::RecordStore::new(repo),
+            store,
             repo,
             range,
             criteria,
@@ -3881,6 +3966,10 @@ impl<'r> Judging<'r> {
             replaced: None,
             anchor: std::cell::OnceCell::new(),
         }
+    }
+
+    pub(super) fn into_store(self) -> super::landing::RecordStore<'r> {
+        self.store
     }
 
     /// This judgement with the caller's verified `scope` (TSK-350).
@@ -4272,7 +4361,6 @@ pub(super) fn reopened_ids(
 /// The tasks the range reopened with changed criteria, and the tasks
 /// `base` no longer holds whose history cannot tell, with the reason
 /// ([`reopened_ids`]).
-#[allow(clippy::too_many_lines)] // Reads target recovery and transitions in one judged range.
 fn reopened_judged(
     repo: &Repository,
     base: &str,
@@ -4286,7 +4374,8 @@ fn reopened_judged(
     String,
 > {
     let _judgment = history::judgment();
-    let target = Graph::from_revision(repo, base)?;
+    let mut blob_cache = std::collections::HashMap::new();
+    let target = Graph::from_revision_cached(repo, base, &mut blob_cache)?;
     let oid = |rev: &str| {
         repo.revparse_single(rev)
             .and_then(|o| o.peel_to_commit())
@@ -4294,15 +4383,13 @@ fn reopened_judged(
             .map_err(|e| e.to_string())
     };
     let base_oid = oid(base)?;
-    // A reopen is the range's own change, so a task is a candidate only
-    // when the range's own diff (the merge-base through the head) changes
-    // its record from a complete one. A task the target changed after the
-    // merge-base, which the range does not touch, is not reopened by this
-    // range, whatever the target tip holds (R-119, as `records_correction`
-    // judges a correction). Without a merge-base nothing is excluded; a
-    // merge-base that cannot be read is an error, never none (issue 79).
-    let at_anchor = match history::merge_base(repo, base_oid, oid(head)?) {
-        Ok(anchor) => Some(Graph::from_revision(repo, &anchor.to_string())?),
+    let head_oid = oid(head)?;
+    let at_anchor = match history::merge_base(repo, base_oid, head_oid) {
+        Ok(anchor) => Some(Graph::from_revision_cached(
+            repo,
+            &anchor.to_string(),
+            &mut blob_cache,
+        )?),
         Err(error) if error.code() == git2::ErrorCode::NotFound => None,
         Err(error) => {
             return Err(format!(
@@ -4312,6 +4399,33 @@ fn reopened_judged(
         }
     };
     let mut store = super::landing::RecordStore::new(repo);
+    reopened_judged_with(
+        repo,
+        &mut store,
+        base_oid,
+        head_oid,
+        &target,
+        at_anchor.as_ref(),
+        after,
+    )
+}
+
+#[allow(clippy::too_many_lines)] // Reads target recovery and transitions in one judged range.
+fn reopened_judged_with(
+    repo: &Repository,
+    store: &mut super::landing::RecordStore<'_>,
+    base_oid: Oid,
+    head_oid: Oid,
+    target: &Graph,
+    at_anchor: Option<&Graph>,
+    after: &Graph,
+) -> Result<
+    (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeMap<String, String>,
+    ),
+    String,
+> {
     let mut unknown = std::collections::BTreeMap::new();
     let mut candidates: Vec<(&RecordView, RecordView)> = Vec::new();
     for record in after
@@ -4319,10 +4433,7 @@ fn reopened_judged(
         .values()
         .filter(|record| record.kind == RecordKind::Task)
     {
-        if let Some(before) = at_anchor
-            .as_ref()
-            .and_then(|graph| graph.records.get(&record.id))
-        {
+        if let Some(before) = at_anchor.and_then(|graph| graph.records.get(&record.id)) {
             let changed = before.content != record.content || before.path != record.path;
             if !changed || before.status != "complete" {
                 continue;
@@ -4354,7 +4465,7 @@ fn reopened_judged(
         return Ok((std::collections::BTreeSet::new(), unknown));
     }
     let mut walk = history::revwalk(repo).map_err(|e| e.to_string())?;
-    walk.push(oid(head)?).map_err(|e| e.to_string())?;
+    walk.push(head_oid).map_err(|e| e.to_string())?;
     walk.hide(base_oid).map_err(|e| e.to_string())?;
     let mut reopened = std::collections::BTreeSet::new();
     for (record, old) in &candidates {
@@ -4461,9 +4572,40 @@ fn receiving_line<'a>(branch: Option<&'a str>, into: Option<&'a str>) -> Option<
 /// policy authority, where a marked epic's `main_landing` is read
 /// ([`landed_review::marked`]).
 #[allow(clippy::too_many_arguments)] // The range, the run's authorities and the stacked heads.
-#[allow(clippy::too_many_lines)] // Keep import, reopening and local completion judgments in order.
 fn completions_received(
     repo: &Repository,
+    base: &str,
+    head: &str,
+    default_target: Option<Oid>,
+    criteria: &Criteria,
+    run: &RunBases,
+    line_and_sync: (Option<&str>, Option<&str>, Option<LineSyncTip>),
+    default_commit: Option<Oid>,
+    stacked: &[StackedHead],
+) -> Result<Vec<Finding>, String> {
+    let mut store = super::landing::RecordStore::new(repo);
+    let mut blob_cache = std::collections::HashMap::new();
+    completions_received_with(
+        repo,
+        &mut store,
+        &mut blob_cache,
+        base,
+        head,
+        default_target,
+        criteria,
+        run,
+        line_and_sync,
+        default_commit,
+        stacked,
+    )
+}
+
+#[allow(clippy::too_many_arguments)] // The range, shared caches, authorities and stacked heads.
+#[allow(clippy::too_many_lines)] // Keep import, reopening and local completion judgments in order.
+fn completions_received_with(
+    repo: &Repository,
+    store: &mut super::landing::RecordStore<'_>,
+    blob_cache: &mut std::collections::HashMap<(RecordKind, Oid), RecordView>,
     base: &str,
     head: &str,
     default_target: Option<Oid>,
@@ -4491,8 +4633,8 @@ fn completions_received(
     let base_oid = oid(base)?;
     let anchor = history::merge_base(repo, base_oid, head_oid)
         .map_err(|error| error.message().to_string())?;
-    let before = Graph::from_revision(repo, &anchor.to_string())?;
-    let after = Graph::from_revision(repo, &head_oid.to_string())?;
+    let before = Graph::from_revision_cached(repo, &anchor.to_string(), blob_cache)?;
+    let after = Graph::from_revision_cached(repo, &head_oid.to_string(), blob_cache)?;
     let imported = match imported_records(repo, base_oid, head_oid, &after) {
         Ok(imported) => imported,
         Err(reason) => return Ok(import_findings(&reason)),
@@ -4524,6 +4666,11 @@ fn completions_received(
     // branch and an unmarked line are judged as before.
     let landing_line = receiving_line(line, None);
     let mut marker: Option<Result<bool, String>> = None;
+    let range_graph = if amendable {
+        Some(RangeGraph::new(repo, anchor, head_oid)?)
+    } else {
+        None
+    };
     for task in after
         .records
         .values()
@@ -4582,7 +4729,10 @@ fn completions_received(
                 continue;
             }
             let source_base = if amendable {
-                source_landing_base(repo, head_oid, introduced)?
+                match &range_graph {
+                    Some(graph) => graph.source_landing_base(repo, head_oid, introduced)?,
+                    None => source_landing_base(repo, head_oid, introduced)?,
+                }
             } else {
                 None
             };
@@ -4599,8 +4749,9 @@ fn completions_received(
                     note: true,
                 });
             }
-            let bound = bind_completion_with_amendment(
+            let bound = bind_completion_with_amendment_in_store(
                 repo,
+                store,
                 task,
                 &after,
                 Landing::Commit(origin),
@@ -4830,6 +4981,88 @@ fn epic_line_proved(repo: &Repository, line: &str, tip: Oid) -> bool {
     .is_ok()
 }
 
+/// In-memory commit graph of `anchor..head` so `source_landing_base` answers
+/// reachability for commits inside the range in microseconds without calling
+/// full-history `graph_descendant_of` to the repository root (TSK-1760).
+struct RangeGraph {
+    parents_map: std::collections::HashMap<Oid, Vec<Oid>>,
+}
+
+impl RangeGraph {
+    fn new(repo: &Repository, anchor: Oid, head: Oid) -> Result<Self, String> {
+        let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
+        walk.push(head)
+            .and_then(|()| walk.hide(anchor))
+            .map_err(|error| error.to_string())?;
+        let mut parents_map = std::collections::HashMap::new();
+        for item in walk {
+            let oid = item.map_err(|error| error.to_string())?;
+            let commit = repo
+                .find_commit(oid)
+                .map_err(|error| format!("cannot read commit {oid}: {error}"))?;
+            let parents = history::parents(repo, &commit).map_err(|error| error.to_string())?;
+            parents_map.insert(oid, parents);
+        }
+        Ok(Self { parents_map })
+    }
+
+    /// Whether `ancestor` (which must be in `self.parents_map`) is reachable
+    /// from `of` following only edges inside `anchor..head`. Because
+    /// `ancestor` is not an ancestor of `anchor`, no path from `of` to
+    /// `ancestor` can ever leave `anchor..head`.
+    fn reaches_in_range(&self, of: Oid, ancestor: Oid) -> bool {
+        if of == ancestor {
+            return true;
+        }
+        if !self.parents_map.contains_key(&of) {
+            return false;
+        }
+        let mut stack = vec![of];
+        let mut seen = std::collections::HashSet::from([of]);
+        while let Some(cur) = stack.pop() {
+            if let Some(parents) = self.parents_map.get(&cur) {
+                for &parent in parents {
+                    if parent == ancestor {
+                        return true;
+                    }
+                    if self.parents_map.contains_key(&parent) && seen.insert(parent) {
+                        stack.push(parent);
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    fn source_landing_base(
+        &self,
+        repo: &Repository,
+        source: Oid,
+        introduced: Oid,
+    ) -> Result<Option<Oid>, String> {
+        if !self.parents_map.contains_key(&introduced) || !self.parents_map.contains_key(&source) {
+            return source_landing_base(repo, source, introduced);
+        }
+        let mut at = source;
+        while at != introduced {
+            let Some(parents) = self.parents_map.get(&at) else {
+                return source_landing_base(repo, at, introduced);
+            };
+            let Some(&first) = parents.first() else {
+                return Ok(None);
+            };
+            if !self.reaches_in_range(first, introduced) {
+                if parents.len() == 2 && self.reaches_in_range(parents[1], introduced) {
+                    return common_base(repo, first, introduced);
+                }
+                return Ok(None);
+            }
+            at = first;
+        }
+        Ok(None)
+    }
+}
+
 /// The anchored base of the task landing that carried `introduced` onto
 /// the source's first-parent chain. The caller supplies an ordinary line or
 /// an already verified import source; this never qualifies a release import.
@@ -4882,6 +5115,8 @@ pub(super) fn introduced_at(
     head: Oid,
 ) -> Result<Oid, String> {
     let _judgment = history::judgment();
+    let exact_oid = Oid::hash_object(git2::ObjectType::Blob, task.content.as_bytes()).ok();
+    let mut matches_cache: std::collections::HashMap<Oid, bool> = std::collections::HashMap::new();
     let mut at = head;
     loop {
         let commit = repo
@@ -4893,11 +5128,23 @@ pub(super) fn introduced_at(
             .into_iter()
             .take(2)
         {
-            if record_at(repo, parent, task)?.is_some_and(|record| {
-                record.status == "complete"
-                    && active_block(&record).as_ref() == Some(block)
-                    && record.superseded_blocks() == task.superseded_blocks()
-            }) {
+            let Some(oid) = blob_oid_at(repo, parent, &task.path)? else {
+                continue;
+            };
+            let matches = if exact_oid == Some(oid) {
+                true
+            } else if let Some(&cached) = matches_cache.get(&oid) {
+                cached
+            } else {
+                let is_match = record_at(repo, parent, task)?.is_some_and(|record| {
+                    record.status == "complete"
+                        && active_block(&record).as_ref() == Some(block)
+                        && record.superseded_blocks() == task.superseded_blocks()
+                });
+                matches_cache.insert(oid, is_match);
+                is_match
+            };
+            if matches {
                 previous = Some(parent);
                 break;
             }
@@ -5097,13 +5344,14 @@ pub fn pull_request_findings_into(
     };
     let run = RunBases::new(std::iter::once(target_tip).chain(candidate));
     let head_tip = oid(head)?;
-    let mut at_head = Graph::from_revision(&repo, head)?;
+    let mut blob_cache = std::collections::HashMap::new();
+    let mut at_head = Graph::from_revision_cached(&repo, head, &mut blob_cache)?;
     let imported = match imported_records(&repo, target_tip, head_tip, &at_head) {
         Ok(imported) => imported,
         Err(reason) => return Ok(import_findings(&reason)),
     };
     let anchor = history::merge_base(&repo, target_tip, head_tip).map_err(|e| e.to_string())?;
-    let before = Graph::from_revision(&repo, &anchor.to_string())?;
+    let before = Graph::from_revision_cached(&repo, &anchor.to_string(), &mut blob_cache)?;
     let (redacted, _) = super::redaction::judge_range(
         &repo,
         anchor,
@@ -5119,9 +5367,33 @@ pub fn pull_request_findings_into(
     for id in imported.keys() {
         local_head.records.remove(id);
     }
+    let at_target = Graph::from_revision_cached(&repo, base, &mut blob_cache)?;
+    // Share one RecordStore across reopened_judged, criteria judging, and
+    // completion binding (TSK-1760).
+    let mut store = super::landing::RecordStore::new(&repo);
+    let (reopened_set, reopened_unknown) = reopened_judged_with(
+        &repo,
+        &mut store,
+        target_tip,
+        head_tip,
+        &at_target,
+        Some(&before),
+        &local_head,
+    )?;
     // Resolution 43: a reopened task keeps its criteria, whatever the
     // range's class allows.
-    let mut found = reopened_criteria(&repo, base, head, &local_head)?;
+    let mut found: Vec<Finding> = reopened_set
+        .iter()
+        .map(|id| finding(FROZEN_RULE, reopened_message(id)))
+        .chain(reopened_unknown.iter().map(|(id, reason)| {
+            finding(
+                FROZEN_RULE,
+                format!(
+                    "{id}: the target does not hold this task, and whether a completion of it landed before cannot be told ({reason}); {REOPENED_CRITERIA}"
+                ),
+            )
+        }))
+        .collect();
     if *criteria == Criteria::Amendable {
         found.extend(line_landing_copies(&repo, target_tip, head_tip, anchor)?);
     } else {
@@ -5130,15 +5402,17 @@ pub fn pull_request_findings_into(
         // record has the default branch as its home, so it reads as imported.
         let all_paths = paths.clone();
         paths.retain(|path| !imported.values().any(|source| source.path == *path));
-        let at_target = Graph::from_revision(&repo, base)?;
         let range = Range {
             anchor,
             head: head_tip,
         };
-        let mut judging = Judging::new(&repo, range, run.criteria()).scoped(scope);
+        let mut judging = Judging::with_store(&repo, store, range, run.criteria()).scoped(scope);
         // ADR-0080: the named task, or the task it follows up, may have the
         // text of its completed standalone criteria corrected.
-        let reopened = reopened_ids(&repo, base, head, &local_head)?;
+        let reopened: std::collections::BTreeSet<String> = reopened_set
+            .into_iter()
+            .chain(reopened_unknown.into_keys())
+            .collect();
         let correcting = |named: &str| {
             correctable(
                 &repo,
@@ -5205,10 +5479,13 @@ pub fn pull_request_findings_into(
                 &mut judging,
             )),
         }
+        store = judging.into_store();
     }
     found.extend(stacked_records_kept(&at_head, &stacked));
-    found.extend(completions_received(
+    found.extend(completions_received_with(
         &repo,
+        &mut store,
+        &mut blob_cache,
         base,
         head,
         Some(target_tip),
@@ -7247,5 +7524,191 @@ mod tests {
                 "fast path must fail closed on {label}, got {fast:?} (reference: {reference:?})"
             );
         }
+    }
+
+    /// TSK-1760 (journey): `pull_request_findings_into` (`work-checks` core:
+    /// `imports::imported_records`, `reopened_judged`, `frozen_criteria`,
+    /// `completions_received_with`, `receiving_merges::findings`) finishes a
+    /// 100-commit integration-line merge with 50 properly reviewed landings
+    /// and 55 newly added records in seconds while preserving every binding
+    /// invariant.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn pull_request_findings_handles_hundred_commit_integration_line_fast_and_clean() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Bench", "bench@example.invalid").unwrap();
+
+        let epic_md = "---\nid: EPC-001\ntitle: Perf Epic\nstatus: in_progress\nwork_type: feat\n---\n\n# EPC-001\n\n## Outcome\n\nafter this merges, teams can land 100-commit lines quickly\n\n## Acceptance Criteria\n\n- AC-1 fast merge\n";
+
+        let task_md = |num: usize, status: &str, reviewed: Option<Oid>| -> String {
+            let uid = format!("00000000-0000-4000-8000-{num:012}");
+            let closeout = if status == "complete" {
+                let sha = reviewed.map_or_else(|| "a".repeat(40), |oid| oid.to_string());
+                format!(
+                    "\n## Closeout\n\n```yaml\nacceptance:\n  reviewed: {sha}\n  review: bench reviewer\n  criteria:\n    AC-1: verified | ok\n  journey: not applicable: bench\n  not_verified: none\n  follow_ups: none: bench\n  verdict: approved\n```\n"
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "---\nid: TSK-{num:03}\nuid: {uid}\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: integration/EPC-001-perf\ntitle: Task {num}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-12-01\n---\n\n# TSK-{num:03}\n\n## Outcome\n\nafter this merges, check {num} runs\n\n## Deliverables\n\n- `src/file_{num:03}.rs`\n\n## Acceptance Criteria\n\n- AC-1 check {num} passes\n{closeout}"
+            )
+        };
+
+        let write_tree = |tasks: &std::collections::BTreeMap<String, Oid>,
+                          src: &std::collections::BTreeMap<String, Oid>,
+                          epic_blob: Oid|
+         -> Oid {
+            let mut tasks_tb = repo.treebuilder(None).unwrap();
+            for (name, blob) in tasks {
+                tasks_tb.insert(name, *blob, 0o100_644).unwrap();
+            }
+            let tasks_oid = tasks_tb.write().unwrap();
+            let mut epics_tb = repo.treebuilder(None).unwrap();
+            epics_tb.insert("EPC-001.md", epic_blob, 0o100_644).unwrap();
+            let epics_oid = epics_tb.write().unwrap();
+            let mut pm_tb = repo.treebuilder(None).unwrap();
+            pm_tb.insert("tasks", tasks_oid, 0o040_000).unwrap();
+            pm_tb.insert("epics", epics_oid, 0o040_000).unwrap();
+            let pm_oid = pm_tb.write().unwrap();
+            let mut src_tb = repo.treebuilder(None).unwrap();
+            for (name, blob) in src {
+                src_tb.insert(name, *blob, 0o100_644).unwrap();
+            }
+            let src_oid = src_tb.write().unwrap();
+            let mut root_tb = repo.treebuilder(None).unwrap();
+            root_tb
+                .insert("project-management", pm_oid, 0o040_000)
+                .unwrap();
+            root_tb.insert("src", src_oid, 0o040_000).unwrap();
+            root_tb.write().unwrap()
+        };
+
+        let commit = |tree_oid: Oid, parents: &[Oid], msg: &str| -> Oid {
+            let tree = repo.find_tree(tree_oid).unwrap();
+            let ps: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let refs: Vec<&_> = ps.iter().collect();
+            repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+        };
+
+        let epic_blob = repo.blob(epic_md.as_bytes()).unwrap();
+        let mut tasks = std::collections::BTreeMap::new();
+        let mut src = std::collections::BTreeMap::new();
+        for i in 1..=80 {
+            let body = task_md(i, "complete", None);
+            tasks.insert(
+                format!("TSK-{i:03}.md"),
+                repo.blob(body.as_bytes()).unwrap(),
+            );
+        }
+        for i in 81..=130 {
+            let body = task_md(i, "todo", None);
+            tasks.insert(
+                format!("TSK-{i:03}.md"),
+                repo.blob(body.as_bytes()).unwrap(),
+            );
+        }
+        for i in 0..50 {
+            src.insert(
+                format!("file_{i:03}.rs"),
+                repo.blob(format!("pub fn f{i}() {{}}\n").as_bytes())
+                    .unwrap(),
+            );
+        }
+        let base = commit(write_tree(&tasks, &src, epic_blob), &[], "chore: base");
+        repo.reference("refs/heads/main", base, true, "main")
+            .unwrap();
+
+        // 50 landings: each has a reviewed code commit, a completion commit
+        // whose `reviewed:` points to that code commit, and a landing merge.
+        // The first landing also adds 55 new planned task records (TSK-201..TSK-255).
+        let mut line_tip = base;
+        for k in 0..50 {
+            let num = 81 + k;
+            let mut branch_tasks = tasks.clone();
+            let mut branch_src = src.clone();
+            branch_src.insert(
+                format!("file_{k:03}.rs"),
+                repo.blob(format!("pub fn f{k}() {{ let _ = {num}; }}\n").as_bytes())
+                    .unwrap(),
+            );
+            if k == 0 {
+                for extra in 201..=255 {
+                    let body = task_md(extra, "todo", None);
+                    branch_tasks.insert(
+                        format!("TSK-{extra:03}.md"),
+                        repo.blob(body.as_bytes()).unwrap(),
+                    );
+                }
+            }
+            let reviewed_commit = commit(
+                write_tree(&branch_tasks, &branch_src, epic_blob),
+                &[line_tip],
+                &format!("feat: implement TSK-{num:03}"),
+            );
+            let done_md = task_md(num, "complete", Some(reviewed_commit));
+            branch_tasks.insert(
+                format!("TSK-{num:03}.md"),
+                repo.blob(done_md.as_bytes()).unwrap(),
+            );
+            let complete_commit = commit(
+                write_tree(&branch_tasks, &branch_src, epic_blob),
+                &[reviewed_commit],
+                &format!("docs: complete TSK-{num:03}"),
+            );
+            tasks = branch_tasks;
+            src = branch_src;
+            line_tip = commit(
+                write_tree(&tasks, &src, epic_blob),
+                &[line_tip, complete_commit],
+                &format!("merge: land TSK-{num:03}"),
+            );
+        }
+        repo.reference(
+            "refs/heads/integration/EPC-001-perf",
+            line_tip,
+            true,
+            "line",
+        )
+        .unwrap();
+
+        let mut walk = repo.revwalk().unwrap();
+        walk.push(line_tip).unwrap();
+        walk.hide(base).unwrap();
+        assert_eq!(walk.count(), 150, "50 landings x 3 commits = 150 commits");
+
+        let start = std::time::Instant::now();
+        let findings = pull_request_findings_into(
+            dir.path(),
+            &base.to_string(),
+            &line_tip.to_string(),
+            &Criteria::Amendable,
+            Some(&base.to_string()),
+            (Some("integration/EPC-001-perf"), Some("main"), None),
+            &[],
+            Scope::default(),
+        )
+        .unwrap();
+        let elapsed = start.elapsed();
+        let blocking: Vec<_> = findings.iter().filter(|f| !f.note).collect();
+        eprintln!(
+            "TSK-1760 150-commit / 50-completion / 55-added-record work-checks regression: {:.3}s (notes={}, blocking={})",
+            elapsed.as_secs_f64(),
+            findings.len() - blocking.len(),
+            blocking.len()
+        );
+        assert!(
+            blocking.is_empty(),
+            "expected zero blocking findings on clean 50-landing line, got: {blocking:?}"
+        );
+        assert!(
+            elapsed.as_secs() < 10,
+            "150-commit / 55-added-record pull_request_findings_into took {:.2}s (must be well under 10s)",
+            elapsed.as_secs_f64()
+        );
     }
 }

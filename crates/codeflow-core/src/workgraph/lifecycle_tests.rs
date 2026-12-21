@@ -3662,7 +3662,7 @@ fn r16_unreadable_revision_record_refuses_graph_and_history() {
         )],
     );
     assert!(Graph::from_revision(&repo, &oid.to_string()).is_err());
-    assert!(super::shipped_in_history(&repo, oid, "SPC-001").is_err());
+    assert!(super::spec_shipped_in_history(&repo, oid, "SPC-001").is_err());
 }
 #[test]
 fn r17_working_context_distinguishes_no_repository_from_broken_repository() {
@@ -3732,11 +3732,11 @@ fn r22_baseline_refuses_unreadable_graph_but_keeps_missing_object() {
     let repo = Repository::open(fixture.root()).unwrap();
     let oid = git2::Oid::from_str(&head).unwrap();
     assert!(matches!(
-        Baseline::from_entries(&repo, &["1".repeat(40)], Some(oid)),
+        Baseline::from_entries(&repo, &["1".repeat(40)], Some(oid), &mut HashMap::new()),
         Baseline::Unavailable(_)
     ));
     assert!(matches!(
-        Baseline::from_entries(&repo, &[head], Some(oid)),
+        Baseline::from_entries(&repo, &[head], Some(oid), &mut HashMap::new()),
         Baseline::Refused(_)
     ));
 }
@@ -3755,7 +3755,7 @@ fn r22_baseline_refuses_corrupt_existing_object() {
     fs::write(object, b"not a zlib object").unwrap();
     let repo = Repository::open(fixture.root()).unwrap();
     assert!(matches!(
-        Baseline::from_entries(&repo, &[head], Some(oid)),
+        Baseline::from_entries(&repo, &[head], Some(oid), &mut HashMap::new()),
         Baseline::Refused(_)
     ));
 }
@@ -3796,7 +3796,7 @@ fn r22_non_utf8_epic_folder_cannot_hide_historical_records() {
         .commit(Some("HEAD"), &sig, &sig, "odd folder", &tree, &[])
         .unwrap();
     assert!(Graph::from_revision(&repo, &oid.to_string()).is_err());
-    assert!(shipped_in_history(&repo, oid, "SPC-001").is_err());
+    assert!(spec_shipped_in_history(&repo, oid, "SPC-001").is_err());
 }
 
 #[test]
@@ -3823,12 +3823,15 @@ fn r22_baseline_controls_keep_unborn_and_empty_graph() {
         .unwrap()
         .records
         .is_empty());
-    assert!(!shipped_in_history(&repo, git2::Oid::from_str(&head).unwrap(), "SPC-001").unwrap());
+    assert!(
+        !spec_shipped_in_history(&repo, git2::Oid::from_str(&head).unwrap(), "SPC-001").unwrap()
+    );
     assert!(matches!(
         Baseline::from_entries(
             &repo,
             std::slice::from_ref(&head),
-            Some(git2::Oid::from_str(&head).unwrap())
+            Some(git2::Oid::from_str(&head).unwrap()),
+            &mut HashMap::new(),
         ),
         Baseline::Available { .. }
     ));
@@ -3910,4 +3913,183 @@ fn follow_up_of_keeps_a_lookalike_apart_from_the_task() {
     )
     .unwrap();
     assert_eq!(record.follow_up_of.as_deref(), Some("TSK-001\u{a0}"));
+}
+
+/// TSK-1760 (journey): a 100-commit integration-line merge (50 landings of
+/// task + merge commits) over a repo with 150 existing complete tasks runs
+/// `judge_range` (`work-records`) accurately in seconds and still catches
+/// a planted illegal status transition.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn hundred_commit_integration_line_merge_judges_accurately_and_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repository::init(dir.path()).unwrap();
+    let sig = git2::Signature::now("Bench", "bench@example.invalid").unwrap();
+
+    let epic_md = "---\nid: EPC-001\ntitle: Perf Epic\nstatus: in_progress\nwork_type: feat\n---\n\n# EPC-001\n\n## Outcome\n\nafter this merges, teams can land 100-commit lines quickly\n\n## Acceptance Criteria\n\n- AC-1 fast merge\n";
+
+    let task_md = |num: usize, status: &str, reviewed: Option<git2::Oid>| -> String {
+        let closeout = if status == "complete" {
+            let sha = reviewed.map_or_else(|| "a".repeat(40), |oid| oid.to_string());
+            format!(
+                "\n## Closeout\n\n```yaml\nacceptance:\n  reviewed: {sha}\n  review: bench reviewer\n  criteria:\n    AC-1: verified | unit check\n  journey: verified | journey check\n  not_verified: none\n  follow_ups: none: bench\n  verdict: approved\n```\n"
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "---\nid: TSK-{num:03}\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: integration/EPC-001-perf\ntitle: Task {num}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-12-01\n---\n\n# TSK-{num:03}\n\n## Outcome\n\nafter this merges, check {num} runs\n\n## Deliverables\n\n- `src/file_{num:03}.rs`\n\n## Acceptance Criteria\n\n- AC-1 check {num} passes\n{closeout}"
+        )
+    };
+
+    let build_tree = |tasks: &std::collections::BTreeMap<String, git2::Oid>,
+                      src: &std::collections::BTreeMap<String, git2::Oid>,
+                      epic_blob: git2::Oid|
+     -> git2::Oid {
+        let mut tasks_tb = repo.treebuilder(None).unwrap();
+        for (name, blob) in tasks {
+            tasks_tb.insert(name, *blob, 0o100_644).unwrap();
+        }
+        let tasks_oid = tasks_tb.write().unwrap();
+        let mut epics_tb = repo.treebuilder(None).unwrap();
+        epics_tb.insert("EPC-001.md", epic_blob, 0o100_644).unwrap();
+        let epics_oid = epics_tb.write().unwrap();
+        let mut pm_tb = repo.treebuilder(None).unwrap();
+        pm_tb.insert("tasks", tasks_oid, 0o040_000).unwrap();
+        pm_tb.insert("epics", epics_oid, 0o040_000).unwrap();
+        let pm_oid = pm_tb.write().unwrap();
+        let mut src_tb = repo.treebuilder(None).unwrap();
+        for (name, blob) in src {
+            src_tb.insert(name, *blob, 0o100_644).unwrap();
+        }
+        let src_oid = src_tb.write().unwrap();
+        let mut root_tb = repo.treebuilder(None).unwrap();
+        root_tb
+            .insert("project-management", pm_oid, 0o040_000)
+            .unwrap();
+        root_tb.insert("src", src_oid, 0o040_000).unwrap();
+        root_tb.write().unwrap()
+    };
+
+    let commit_tree = |tree_oid: git2::Oid, parents: &[git2::Oid], msg: &str| -> git2::Oid {
+        let tree = repo.find_tree(tree_oid).unwrap();
+        let parent_commits: Vec<_> = parents
+            .iter()
+            .map(|oid| repo.find_commit(*oid).unwrap())
+            .collect();
+        let refs: Vec<&_> = parent_commits.iter().collect();
+        repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+    };
+
+    let epic_blob = repo.blob(epic_md.as_bytes()).unwrap();
+    let mut tasks = std::collections::BTreeMap::new();
+    let mut src = std::collections::BTreeMap::new();
+    // 150 existing complete tasks + 50 planned todo tasks + 1 blocked task for the negative probe.
+    for i in 1..=150 {
+        let content = task_md(i, "complete", None);
+        tasks.insert(
+            format!("TSK-{i:03}.md"),
+            repo.blob(content.as_bytes()).unwrap(),
+        );
+    }
+    for i in 151..=200 {
+        let content = task_md(i, "todo", None);
+        tasks.insert(
+            format!("TSK-{i:03}.md"),
+            repo.blob(content.as_bytes()).unwrap(),
+        );
+    }
+    let blocked_content = task_md(201, "blocked", None);
+    tasks.insert(
+        "TSK-201.md".to_string(),
+        repo.blob(blocked_content.as_bytes()).unwrap(),
+    );
+    for i in 0..100 {
+        src.insert(
+            format!("file_{i:03}.rs"),
+            repo.blob(format!("pub fn f{i}() {{}}\n").as_bytes())
+                .unwrap(),
+        );
+    }
+
+    let base = commit_tree(build_tree(&tasks, &src, epic_blob), &[], "chore: base");
+    let mut line_tip = base;
+
+    // 50 landings x 2 commits (task commit + merge commit) = 100 commits in base..head.
+    for k in 0..50 {
+        let num = 151 + k;
+        let mut task_tasks = tasks.clone();
+        let mut task_src = src.clone();
+        task_src.insert(
+            format!("file_{k:03}.rs"),
+            repo.blob(format!("pub fn f{k}() {{ let _ = {num}; }}\n").as_bytes())
+                .unwrap(),
+        );
+        let completed = task_md(num, "complete", Some(line_tip));
+        let completed_blob = repo.blob(completed.as_bytes()).unwrap();
+        task_tasks.insert(format!("TSK-{num:03}.md"), completed_blob);
+        let task_commit = commit_tree(
+            build_tree(&task_tasks, &task_src, epic_blob),
+            &[line_tip],
+            &format!("feat: complete TSK-{num:03}"),
+        );
+        tasks = task_tasks;
+        src = task_src;
+        line_tip = commit_tree(
+            build_tree(&tasks, &src, epic_blob),
+            &[line_tip, task_commit],
+            &format!("merge: land TSK-{num:03}"),
+        );
+    }
+
+    let mut walk = repo.revwalk().unwrap();
+    walk.push(line_tip).unwrap();
+    walk.hide(base).unwrap();
+    assert_eq!(
+        walk.count(),
+        100,
+        "fixture must contain exactly 100 commits"
+    );
+
+    let start = std::time::Instant::now();
+    let verdict = judge_range(dir.path(), &base.to_string(), Some(&line_tip.to_string())).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!(
+        "TSK-1760 100-commit work-records regression: {:.3}s (errors={})",
+        elapsed.as_secs_f64(),
+        verdict.errors.len()
+    );
+    assert!(
+        verdict.is_clean(),
+        "expected clean verdict, got: {:?}",
+        verdict.errors
+    );
+    assert!(
+        elapsed.as_secs() < 10,
+        "100-commit merge took {:.2}s (must be well under 10s)",
+        elapsed.as_secs_f64()
+    );
+
+    // Negative control: plant an illegal blocked -> complete skip on top of the 100 commits.
+    let illegal = task_md(201, "complete", Some(line_tip));
+    tasks.insert(
+        "TSK-201.md".to_string(),
+        repo.blob(illegal.as_bytes()).unwrap(),
+    );
+    let bad_head = commit_tree(
+        build_tree(&tasks, &src, epic_blob),
+        &[line_tip],
+        "feat: illegal skip on TSK-201",
+    );
+    let bad_verdict =
+        judge_range(dir.path(), &base.to_string(), Some(&bad_head.to_string())).unwrap();
+    assert!(
+        !bad_verdict.is_clean()
+            && bad_verdict
+                .errors
+                .iter()
+                .any(|err| err.contains("TSK-201") && err.contains("blocked -> complete")),
+        "illegal status transition must still be refused: {:?}",
+        bad_verdict.errors
+    );
 }
