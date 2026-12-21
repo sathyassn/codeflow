@@ -2067,9 +2067,14 @@ checked, so a symlink does not remove the target owner's protection.
   otherwise remains unread. Exec-guard refuses such a line when a command
   that uses the reassigned home writes an enforcement path, as git-guard
   judges the write; a read-only use such as a Git pathspec passes.
-- An honestly deleted checkout remains prunable. When registration and a
-  live checkout disagree, the operator runs `git worktree repair` in their
-  own terminal outside the harness.
+- An honestly deleted checkout remains prunable. So does a sibling
+  registration whose `gitdir` file is gone by the time the guard reads it,
+  as when another session runs `git worktree remove` during the evaluation:
+  Git no longer lists it, and the guard reads it the same way; its
+  administrative directory stays protected. The current checkout's own
+  registration refuses when its `gitdir` goes away while it opens. When
+  registration and a live checkout disagree, the operator runs
+  `git worktree repair` in their own terminal outside the harness.
 
 A target outside every repository and outside the session's protected paths
 does not acquire repository enforcement protection. Home startup and Git
