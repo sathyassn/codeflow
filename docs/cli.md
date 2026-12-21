@@ -650,10 +650,14 @@ git push origin integration/EPC-NNN-<slug>
 The default rebase mode does not fit an epic line: it lands each task commit
 as a single-parent commit on the line's first-parent chain, and the line
 check (`work.epic_line`) refuses a direct commit there unless a landed
-`line_adoptions` entry names it. The line itself must already be verified:
-its epic record and at least one task record with
-`integration_target: integration/EPC-NNN-<slug>` are on `main`. The full
-route, from planning records to the line's creation, is in
+`line_adoptions` entry names it. The line itself must already be a bound
+epic line: the records at the protected branch's tip, or at the pushed
+line's tip `origin/integration/EPC-NNN-<slug>`, hold its epic record (not
+cancelled or archived) and at least one task that targets this exact line,
+from that epic or from an epic declaring the line as its `parent_line`. A
+refusal at either tip wins, and a local-only line never counts. The full
+route, from creating the epic and its line to landing the planning records,
+is in
 [how work moves to main](delivery.md#landing-a-task-on-its-epic-line-without-a-pull-request).
 
 - It runs under a gate-context token that the git hooks and git-guard verify,

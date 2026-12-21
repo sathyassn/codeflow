@@ -197,33 +197,51 @@ A reviewed task lands on its epic's integration line with no pull request:
 push moves the line. Only the epic's pull request into `main` goes through a
 pull request. The route has three steps.
 
-1. **Land the planning records on `main` first.** The line counts as a
-   verified epic line only when `main` holds both of these records:
-   - the epic record `EPC-NNN`, with a status other than `cancelled` or
-     `archived`;
-   - at least one task record with `epic_id: EPC-NNN` and
-     `integration_target: integration/EPC-NNN-<slug>`.
-
-   The planning pull request that files them reaches `main` before the line
-   is created or receives a task. Without them, `work claim`, `work start`
-   and the line checks refuse with "names EPC-NNN, which has no epic record"
-   or "no task of EPC-NNN targets 'integration/EPC-NNN-<slug>'".
-
-2. **Create the line.** For a new epic, `codeflow epic new` allocates the
-   epic and cuts its line from `main` in one step, pushing it when `origin`
-   exists:
+1. **Create the epic and its line.** For a new epic, create the epic record
+   and its line in one step, on the planning branch:
 
    ```text
    codeflow epic new "<title>" --integration
    ```
 
-   For an epic whose planning records are already on `main`, cut the line
-   from the fetched `main` and push it:
+   This allocates `EPC-NNN`, writes its record in the working tree, cuts
+   `integration/EPC-NNN-<slug>` from `main` (or `master`) and pushes it when
+   `origin` exists. Running `codeflow epic new` again would allocate a
+   second epic, so it is never the step for an epic that already exists.
+
+   For an epic whose record already exists, create the line from the
+   fetched `main` and push it:
 
    ```text
    git branch integration/EPC-NNN-<slug> origin/main
    git push -u origin integration/EPC-NNN-<slug>
    ```
+
+2. **Land the planning records before any task targets the line.** The
+   planning pull request files the epic record and its task records, each
+   task with `epic_id: EPC-NNN` and
+   `integration_target: integration/EPC-NNN-<slug>`, and reaches `main`
+   before any task is claimed, started or landed on the line. Until then the
+   line exists but is not a bound epic line, so `work claim`, `work start`
+   and the line checks refuse it.
+
+   The binding is read from trusted records, never from the task branch
+   alone. It holds when the records at the protected branch's tip, or at
+   the pushed line's tip `origin/integration/EPC-NNN-<slug>`, show both:
+   - the epic record `EPC-NNN`, with a status other than `cancelled` or
+     `archived`;
+   - at least one task that targets this exact line: a task of `EPC-NNN`,
+     or a task of another epic whose record declares this line as its
+     `parent_line`.
+
+   Both anchors are read when they exist, and a refusal at either one wins.
+   A line that exists only locally never counts. The task record on the
+   task's own branch must name the line's epic or an epic that declares the
+   line, or be standalone with a reason and this exact target. The usual
+   route puts the records on `main` through the planning pull request. A
+   refusal names what is missing, such as "names EPC-NNN, which has no epic
+   record on the protected branch" or "is not the target of any task of
+   EPC-NNN".
 
 3. **Land each reviewed task by merge, then push the line once.** From a
    linked worktree (a root checkout is refused), with the task's reviewed
@@ -252,7 +270,7 @@ pull request. The route has three steps.
 When every task has landed this way, the epic reaches `main` through its
 one pull request, as [epic close](#technical) describes. The source of these
 checks in CodeFlow 4.1.0 is `crates/codeflow-core/src/workgraph/work_start.rs`
-(the verified-line proof) and
+(the line binding) and
 `crates/codeflow-core/src/workgraph/line_adoption.rs` (the direct-commit
 check).
 
