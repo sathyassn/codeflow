@@ -1,0 +1,11 @@
+id = "TSK-1753"
+uid = "4da55e19-2ae5-41f9-8919-89978d238108"
+kind = "TSK"
+title = "Fix exec-guard redirection parsing and docs-portal trailing newline (v4.1.1)"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T01:02:10Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
