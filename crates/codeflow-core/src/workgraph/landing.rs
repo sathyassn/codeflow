@@ -160,7 +160,7 @@ pub(super) struct Outside<'a> {
 }
 
 /// A remote-tracking ref a run replaces, by full name and exact tip.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Replaced {
     /// The full ref name, `refs/remotes/<remote>/<branch>`.
     pub name: Vec<u8>,
@@ -250,6 +250,59 @@ enum Read {
     Broken,
 }
 
+/// Lightweight frontmatter classification of one task blob, parsed once per
+/// blob OID across the entire run without allocating criteria or body text.
+#[derive(Clone)]
+enum BlobMeta {
+    /// Valid task record with parsed `id` and optional `uid`.
+    Valid { id: Rc<str>, uid: Option<Rc<str>> },
+    /// Missing blob or invalid UTF-8: causes doubt for every task.
+    Unreadable,
+    /// Valid UTF-8 that fails `RecordView::parse`: causes doubt only for tasks
+    /// whose own file or `may_spell` matches.
+    Broken,
+}
+
+type IdTreeEntries = HashMap<Rc<str>, Vec<(String, Oid, Option<Rc<str>>)>>;
+type UidTreeEntries = HashMap<Rc<str>, Vec<(String, Oid, Rc<str>)>>;
+
+/// Inverted task index of one `project-management` tree, built once per tree
+/// OID and shared across every task queried against that tree.
+struct TreeTaskIndex {
+    by_id: IdTreeEntries,
+    by_uid: UidTreeEntries,
+    unreadable: Vec<String>,
+    broken: Vec<(String, Oid)>,
+}
+
+/// Single-pass inverted summary of every task blob reachable from a set of
+/// judged tips (`hide.is_empty()`), used to answer absence and clean-history
+/// queries in O(1) across all tasks of a run (TSK-1760).
+struct HistorySummary {
+    /// True when any commit hits a shallow boundary, fails tree listing, or
+    /// holds an unreadable/broken task blob; callers fall back to the exact
+    /// per-commit walk so every refusal message is preserved verbatim.
+    has_anomaly: bool,
+    ids_seen: HashSet<Rc<str>>,
+    uids_seen: HashSet<Rc<str>>,
+    uids_by_id: HashMap<Rc<str>, BTreeSet<Rc<str>>>,
+    blobs_by_id: HashMap<Rc<str>, HashSet<Oid>>,
+    blobs_by_uid: HashMap<Rc<str>, HashSet<Oid>>,
+    paths_by_id: HashMap<Rc<str>, HashSet<String>>,
+    paths_by_uid: HashMap<Rc<str>, HashSet<String>>,
+}
+
+/// Cached index of outside-ref commits (`all_refs ^head`) that introduce or
+/// modify a completing task blob, built once per `(head, replaced)` pair.
+struct OutsideIndex {
+    refs: Vec<(crate::git::GitName, String, Oid)>,
+    /// Completing commits in `TOPOLOGICAL | REVERSE` order, indexed by id/uid.
+    by_id: HashMap<Rc<str>, Vec<Oid>>,
+    by_uid: HashMap<Rc<str>, Vec<Oid>>,
+    /// Position of each completing commit in `TOPOLOGICAL | REVERSE` order.
+    order: HashMap<Oid, usize>,
+}
+
 /// One run's reading of record history: trees, task entries and parsed
 /// records are read once per object and shared by every task judged.
 pub(super) struct RecordStore<'r> {
@@ -259,8 +312,16 @@ pub(super) struct RecordStore<'r> {
     entries: HashMap<Oid, Rc<[(String, Oid)]>>,
     /// Each task file's text, by blob (`None` when it cannot be read).
     texts: HashMap<Oid, Option<Rc<str>>>,
+    /// Lightweight frontmatter `(id, uid)` classification per blob OID.
+    blob_meta: HashMap<Oid, BlobMeta>,
+    /// Cached `shows_completion` result per valid task blob OID.
+    blob_completes: HashMap<Oid, bool>,
     /// Each task file parsed, by path and blob.
     read: HashMap<(String, Oid), Read>,
+    /// Inverted task index per `project-management` tree OID.
+    tree_indexes: HashMap<Oid, Rc<TreeTaskIndex>>,
+    /// Cached `project-management` subtree OID per commit.
+    pm_trees: HashMap<Oid, Option<Oid>>,
     /// What each `project-management` tree holds of each task identity.
     held: HashMap<(Oid, String, Option<String>), Held>,
     /// Per task identity, whether each blob may spell it ([`may_spell`]).
@@ -275,6 +336,10 @@ pub(super) struct RecordStore<'r> {
     /// store judges every task of a run, so the key carries the task's
     /// whole identity: another task's proof never answers (SEC-306-03).
     introduced: HashMap<Traced, Result<Vec<Oid>, String>>,
+    /// Single-pass history summaries keyed by canonical sorted tip list.
+    history_summaries: HashMap<Vec<Oid>, Rc<HistorySummary>>,
+    /// Outside-ref completion indexes keyed by `(head, replaced)`.
+    outside_indexes: HashMap<(Oid, Option<Replaced>), Result<Rc<OutsideIndex>, String>>,
 }
 
 impl<'r> RecordStore<'r> {
@@ -297,12 +362,153 @@ impl<'r> RecordStore<'r> {
             repo,
             entries: HashMap::new(),
             texts: HashMap::new(),
+            blob_meta: HashMap::new(),
+            blob_completes: HashMap::new(),
             read: HashMap::new(),
+            tree_indexes: HashMap::new(),
+            pm_trees: HashMap::new(),
             held: HashMap::new(),
             spells: HashMap::new(),
             overlay,
             boundary,
             introduced: HashMap::new(),
+            history_summaries: HashMap::new(),
+            outside_indexes: HashMap::new(),
+        }
+    }
+
+    fn pm_tree_of(&mut self, commit: Oid) -> Result<Option<Oid>, String> {
+        if let Some(&cached) = self.pm_trees.get(&commit) {
+            return Ok(cached);
+        }
+        let tree = self
+            .repo
+            .find_commit(commit)
+            .and_then(|commit| commit.tree())
+            .map_err(|error| format!("cannot read the tree of {commit}: {}", error.message()))?;
+        let pm = tree
+            .get_name("project-management")
+            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+            .map(|entry| entry.id());
+        self.pm_trees.insert(commit, pm);
+        Ok(pm)
+    }
+
+    fn blob_meta(&mut self, blob: Oid) -> BlobMeta {
+        if let Some(meta) = self.blob_meta.get(&blob) {
+            return meta.clone();
+        }
+        let meta = match self.text(blob) {
+            None => BlobMeta::Unreadable,
+            Some(text) => match RecordView::parse_id_and_uid(RecordKind::Task, &text) {
+                Ok((id, uid)) => BlobMeta::Valid {
+                    id: Rc::from(id),
+                    uid: uid.map(Rc::from),
+                },
+                Err(_) => BlobMeta::Broken,
+            },
+        };
+        self.blob_meta.insert(blob, meta.clone());
+        meta
+    }
+
+    fn blob_shows_completion(&mut self, blob: Oid, path: &str) -> bool {
+        if let Some(&known) = self.blob_completes.get(&blob) {
+            return known;
+        }
+        let Some(text) = self.text(blob) else {
+            return false;
+        };
+        let shows = match self.read(path, blob, &text) {
+            Read::Parsed(record, _) => super::acceptance::shows_completion(&record),
+            Read::Broken => false,
+        };
+        self.blob_completes.insert(blob, shows);
+        shows
+    }
+
+    fn tree_index_of(&mut self, commit: Oid, records: Oid) -> Result<Rc<TreeTaskIndex>, String> {
+        if let Some(index) = self.tree_indexes.get(&records) {
+            return Ok(Rc::clone(index));
+        }
+        let entries = self.entries_of(commit, records)?;
+        let mut by_id: IdTreeEntries = HashMap::new();
+        let mut uid_map: UidTreeEntries = HashMap::new();
+        let mut unreadable = Vec::new();
+        let mut broken = Vec::new();
+        for (path, blob) in entries.iter() {
+            match self.blob_meta(*blob) {
+                BlobMeta::Valid { id, uid } => {
+                    by_id.entry(Rc::clone(&id)).or_default().push((
+                        path.clone(),
+                        *blob,
+                        uid.clone(),
+                    ));
+                    if let Some(uid) = uid {
+                        uid_map
+                            .entry(uid)
+                            .or_default()
+                            .push((path.clone(), *blob, id));
+                    }
+                }
+                BlobMeta::Unreadable => unreadable.push(path.clone()),
+                BlobMeta::Broken => broken.push((path.clone(), *blob)),
+            }
+        }
+        let index = Rc::new(TreeTaskIndex {
+            by_id,
+            by_uid: uid_map,
+            unreadable,
+            broken,
+        });
+        self.tree_indexes.insert(records, Rc::clone(&index));
+        Ok(index)
+    }
+
+    /// Cached equivalent of `acceptance::presence_at`: any unreadable or
+    /// unparseable task record in the tree makes the answer `Unreadable`,
+    /// otherwise looks up `(id, uid)` in O(1) via [`TreeTaskIndex`].
+    pub(super) fn presence_at(
+        &mut self,
+        at: Oid,
+        id: &str,
+        uid: Option<&str>,
+    ) -> super::acceptance::Presence {
+        let Ok(pm) = self.pm_tree_of(at) else {
+            return super::acceptance::Presence::Unreadable;
+        };
+        let Some(records) = pm else {
+            return super::acceptance::Presence::Absent;
+        };
+        let Ok(index) = self.tree_index_of(at, records) else {
+            return super::acceptance::Presence::Unreadable;
+        };
+        if !index.unreadable.is_empty() || !index.broken.is_empty() {
+            return super::acceptance::Presence::Unreadable;
+        }
+        let found = index
+            .by_id
+            .get(id)
+            .and_then(|list| list.first().map(|(p, b, _)| (p.clone(), *b)))
+            .or_else(|| {
+                uid.and_then(|uid| {
+                    index
+                        .by_uid
+                        .get(uid)
+                        .and_then(|list| list.first().map(|(p, b, _)| (p.clone(), *b)))
+                })
+            });
+        let Some((path, blob)) = found else {
+            return super::acceptance::Presence::Absent;
+        };
+        let Some(text) = self.text(blob) else {
+            return super::acceptance::Presence::Unreadable;
+        };
+        match self.read(&path, blob, &text) {
+            Read::Parsed(record, _) => {
+                super::acceptance::Presence::Present(Box::new((*record).clone()))
+            }
+            Read::Broken => super::acceptance::Presence::Unreadable,
         }
     }
 
@@ -312,68 +518,87 @@ impl<'r> RecordStore<'r> {
     ///
     /// Returns a message when the commit or its tree cannot be read.
     fn held_at(&mut self, commit: Oid, task: &Identity) -> Result<Held, String> {
-        let tree = self
-            .repo
-            .find_commit(commit)
-            .and_then(|commit| commit.tree())
-            .map_err(|error| format!("cannot read the tree of {commit}: {}", error.message()))?;
-        let Some(records) = tree
-            .get_name("project-management")
-            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
-            .map(|entry| entry.id())
-        else {
+        let Some(records) = self.pm_tree_of(commit)? else {
             return Ok(Held::default());
         };
         let key = (records, task.id.clone(), task.uid.clone());
         if let Some(held) = self.held.get(&key) {
             return Ok(held.clone());
         }
-        let entries = self.entries_of(commit, records)?;
-        let identity = (task.id.clone(), task.uid.clone());
-        let mut spells = self.spells.remove(&identity).unwrap_or_default();
+        let tree_index = self.tree_index_of(commit, records)?;
         let mut held = Held::default();
-        for (path, blob) in entries.iter() {
-            let (path, blob) = (path.as_str(), *blob);
-            let own = path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case(&task.own_file));
+        if let Some(path) = tree_index.unreadable.first() {
+            held.doubt.get_or_insert(format!(
+                "{path} at {commit} cannot be read, so whether it is this task cannot be told"
+            ));
+        }
+        if held.doubt.is_none() && !tree_index.broken.is_empty() {
+            let identity = (task.id.clone(), task.uid.clone());
+            let mut spells = self.spells.remove(&identity).unwrap_or_default();
+            for (path, blob) in &tree_index.broken {
+                let own = path
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&task.own_file));
+                let Some(text) = self.text(*blob) else {
+                    held.doubt.get_or_insert(format!(
+                        "{path} at {commit} cannot be read, so whether it is this task cannot be told"
+                    ));
+                    break;
+                };
+                let spelled = *spells
+                    .entry(*blob)
+                    .or_insert_with(|| may_spell(&text, task));
+                if own || spelled {
+                    held.doubt.get_or_insert(format!(
+                        "{path} at {commit} does not parse, so whether it is this task cannot be told"
+                    ));
+                    break;
+                }
+            }
+            self.spells.insert(identity, spells);
+        }
+        // Collect matching valid entries from `by_id` and `by_uid` without
+        // scanning unrelated task files in this tree.
+        let mut matches: Vec<(String, Oid, bool, Option<Rc<str>>)> = Vec::new();
+        if let Some(by_id) = tree_index.by_id.get(task.id.as_str()) {
+            for (path, blob, uid) in by_id {
+                matches.push((path.clone(), *blob, true, uid.clone()));
+            }
+        }
+        if let Some(task_uid) = task.uid.as_deref() {
+            if let Some(by_uid) = tree_index.by_uid.get(task_uid) {
+                for (path, blob, id) in by_uid {
+                    if id.as_ref() != task.id.as_str()
+                        && !matches.iter().any(|(p, b, _, _)| p == path && b == blob)
+                    {
+                        matches.push((path.clone(), *blob, false, Some(Rc::from(task_uid))));
+                    }
+                }
+            }
+        }
+        for (path, blob, same_id, uid) in matches {
             let Some(text) = self.text(blob) else {
-                // Any task file may be this task under another name.
                 held.doubt.get_or_insert(format!(
                     "{path} at {commit} cannot be read, so whether it is this task cannot be told"
                 ));
                 continue;
             };
-            // Only a file that may spell the task's id or uid can parse as
-            // the task, so no other file is parsed for it. Each blob is
-            // searched once per task, however many trees hold it.
-            let spelled = *spells.entry(blob).or_insert_with(|| may_spell(&text, task));
-            if !(own || spelled) {
-                continue;
-            }
-            match self.read(path, blob, &text) {
-                // The same task by parsed identity (`is_same_task`), read
-                // with the uid parsed once per file.
-                Read::Parsed(record, uid)
-                    if record.id == task.id
-                        || (task.uid.is_some() && uid.as_deref() == task.uid.as_deref()) =>
-                {
-                    if record.id == task.id {
-                        if uid.is_some()
-                            && task.uid.is_some()
-                            && uid.as_deref() != task.uid.as_deref()
+            match self.read(&path, blob, &text) {
+                Read::Parsed(record, parsed_uid) => {
+                    if same_id {
+                        let uid_ref = parsed_uid.as_deref().or(uid.as_deref());
+                        if uid_ref.is_some() && task.uid.is_some() && uid_ref != task.uid.as_deref()
                         {
                             held.doubt.get_or_insert(format!(
                                 "{path} at {commit} carries the id {} with another uid, so which task it is cannot be told",
                                 task.id
                             ));
                         }
-                        held.uids.extend(uid.as_deref().map(str::to_string));
+                        held.uids.extend(uid_ref.map(str::to_string));
                     }
                     held.records.push((blob, Rc::clone(&record)));
                 }
-                Read::Parsed(..) => {}
                 Read::Broken => {
                     held.doubt.get_or_insert(format!(
                         "{path} at {commit} does not parse, so whether it is this task cannot be told"
@@ -381,7 +606,6 @@ impl<'r> RecordStore<'r> {
                 }
             }
         }
-        self.spells.insert(identity, spells);
         if held.records.len() > 1 {
             held.doubt.get_or_insert(format!(
                 "{commit} holds {} records of {}, so which one is the task cannot be told",
@@ -391,6 +615,339 @@ impl<'r> RecordStore<'r> {
         }
         self.held.insert(key, held.clone());
         Ok(held)
+    }
+
+    /// Build or fetch the single-pass [`HistorySummary`] for `tips` (`hide` empty).
+    fn history_summary(&mut self, tips: &[Oid]) -> Rc<HistorySummary> {
+        let mut key: Vec<Oid> = tips.to_vec();
+        key.sort();
+        key.dedup();
+        if let Some(summary) = self.history_summaries.get(&key) {
+            return Rc::clone(summary);
+        }
+        let summary = Rc::new(self.build_history_summary(&key));
+        self.history_summaries.insert(key, Rc::clone(&summary));
+        summary
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build_history_summary(&mut self, tips: &[Oid]) -> HistorySummary {
+        let mut summary = HistorySummary {
+            has_anomaly: false,
+            ids_seen: HashSet::new(),
+            uids_seen: HashSet::new(),
+            uids_by_id: HashMap::new(),
+            blobs_by_id: HashMap::new(),
+            blobs_by_uid: HashMap::new(),
+            paths_by_id: HashMap::new(),
+            paths_by_uid: HashMap::new(),
+        };
+        let Ok(mut walk) = history::revwalk(self.repo) else {
+            summary.has_anomaly = true;
+            return summary;
+        };
+        for tip in tips {
+            if walk.push(*tip).is_err() {
+                summary.has_anomaly = true;
+                return summary;
+            }
+        }
+        let mut commits = Vec::new();
+        for item in walk {
+            let Ok(commit) = item else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            if self.boundary.contains(&commit) {
+                summary.has_anomaly = true;
+                return summary;
+            }
+            commits.push(commit);
+        }
+        let record_blob =
+            |store: &mut Self, summary: &mut HistorySummary, path: &str, blob: Oid| -> bool {
+                match store.blob_meta(blob) {
+                    BlobMeta::Valid { id, uid } => {
+                        summary.ids_seen.insert(Rc::clone(&id));
+                        summary
+                            .blobs_by_id
+                            .entry(Rc::clone(&id))
+                            .or_default()
+                            .insert(blob);
+                        summary
+                            .paths_by_id
+                            .entry(Rc::clone(&id))
+                            .or_default()
+                            .insert(path.to_string());
+                        if let Some(uid) = uid {
+                            summary.uids_seen.insert(Rc::clone(&uid));
+                            summary
+                                .uids_by_id
+                                .entry(Rc::clone(&id))
+                                .or_default()
+                                .insert(Rc::clone(&uid));
+                            summary
+                                .blobs_by_uid
+                                .entry(Rc::clone(&uid))
+                                .or_default()
+                                .insert(blob);
+                            summary
+                                .paths_by_uid
+                                .entry(uid)
+                                .or_default()
+                                .insert(path.to_string());
+                        }
+                        true
+                    }
+                    BlobMeta::Unreadable | BlobMeta::Broken => {
+                        summary.has_anomaly = true;
+                        false
+                    }
+                }
+            };
+        // Seed from each tip's full task entries (catches unreadable task dirs
+        // and every file currently present at the tips).
+        let mut seen_pms: HashSet<Option<Oid>> = HashSet::new();
+        for &tip in tips {
+            let Ok(pm) = self.pm_tree_of(tip) else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            if !seen_pms.insert(pm) {
+                continue;
+            }
+            if let Some(pm_oid) = pm {
+                let Ok(entries) = self.entries_of(tip, pm_oid) else {
+                    summary.has_anomaly = true;
+                    return summary;
+                };
+                for (path, blob) in entries.iter() {
+                    if !record_blob(self, &mut summary, path, *blob) {
+                        return summary;
+                    }
+                }
+            }
+        }
+        // Diff only `project-management/` across commits whose `pm_tree` changed
+        // relative to their first parent (or root commits).
+        for commit_oid in commits {
+            let Ok(commit_pm) = self.pm_tree_of(commit_oid) else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            let Ok(commit) = self.repo.find_commit(commit_oid) else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            let Ok(parent_list) = history::parents(self.repo, &commit) else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            let first_parent_pm = if let Some(&parent) = parent_list.first() {
+                let Ok(pm) = self.pm_tree_of(parent) else {
+                    summary.has_anomaly = true;
+                    return summary;
+                };
+                pm
+            } else {
+                None
+            };
+            if commit_pm == first_parent_pm {
+                continue;
+            }
+            let Ok(parent_tree) = first_parent_pm
+                .map(|id| self.repo.find_tree(id))
+                .transpose()
+            else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            let Ok(commit_tree) = commit_pm.map(|id| self.repo.find_tree(id)).transpose() else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            let Ok(diff) =
+                self.repo
+                    .diff_tree_to_tree(parent_tree.as_ref(), commit_tree.as_ref(), None)
+            else {
+                summary.has_anomaly = true;
+                return summary;
+            };
+            for delta in diff.deltas() {
+                for (present, file) in [
+                    (delta.status() != git2::Delta::Added, delta.old_file()),
+                    (delta.status() != git2::Delta::Deleted, delta.new_file()),
+                ] {
+                    if !present {
+                        continue;
+                    }
+                    let Some(rel_bytes) = file.path_bytes() else {
+                        continue;
+                    };
+                    match task_path_from_pm_rel(rel_bytes) {
+                        TaskRelPath::NotTask => {}
+                        TaskRelPath::NonUtf8Epic => {
+                            summary.has_anomaly = true;
+                            return summary;
+                        }
+                        TaskRelPath::Task(full_path) => {
+                            if !record_blob(self, &mut summary, &full_path, file.id()) {
+                                return summary;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        summary
+    }
+
+    fn outside_index(
+        &mut self,
+        head: Oid,
+        replaced: Option<&Replaced>,
+    ) -> Result<Rc<OutsideIndex>, String> {
+        let key = (head, replaced.cloned());
+        if let Some(cached) = self.outside_indexes.get(&key) {
+            return cached.clone();
+        }
+        let built = self.build_outside_index(head, replaced);
+        self.outside_indexes.insert(key, built.clone());
+        built
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build_outside_index(
+        &mut self,
+        head: Oid,
+        replaced: Option<&Replaced>,
+    ) -> Result<Rc<OutsideIndex>, String> {
+        let unreadable =
+            |error: git2::Error| format!("cannot read the branches of this clone: {error}");
+        let mut refs = Vec::new();
+        for reference in self.repo.references().map_err(unreadable)? {
+            let reference = reference.map_err(unreadable)?;
+            let name = crate::git::name::reference_name(&reference);
+            let tracked = name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/");
+            if !tracked || reference.kind() == Some(git2::ReferenceType::Symbolic) {
+                continue;
+            }
+            let commit = reference.peel_to_commit().map_err(unreadable)?;
+            if replaced.is_some_and(|replaced| {
+                name.bytes() == replaced.name.as_slice() && commit.id() == replaced.tip
+            }) {
+                continue;
+            }
+            let short = crate::git::name::reference_shorthand(&reference)
+                .display()
+                .to_string();
+            refs.push((name, short, commit.id()));
+        }
+        refs.sort();
+        let mut walk = history::revwalk(self.repo).map_err(unreadable)?;
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
+            .map_err(unreadable)?;
+        for (_, _, tip) in &refs {
+            walk.push(*tip).map_err(unreadable)?;
+        }
+        walk.hide(head).map_err(unreadable)?;
+        let commits = walk.collect::<Result<Vec<_>, _>>().map_err(unreadable)?;
+        let mut by_id: HashMap<Rc<str>, Vec<Oid>> = HashMap::new();
+        let mut uid_commits: HashMap<Rc<str>, Vec<Oid>> = HashMap::new();
+        let mut order: HashMap<Oid, usize> = HashMap::new();
+        for (idx, commit_oid) in commits.into_iter().enumerate() {
+            let commit_pm = self.pm_tree_of(commit_oid)?;
+            let Some(commit_pm_oid) = commit_pm else {
+                continue;
+            };
+            let commit = self.repo.find_commit(commit_oid).map_err(unreadable)?;
+            let parent_list = history::parents(self.repo, &commit).map_err(unreadable)?;
+            // If any parent has the identical `project-management` tree, every
+            // task blob at `commit` is inherited from that parent.
+            let mut parent_pms = Vec::with_capacity(parent_list.len());
+            let mut matches_parent = false;
+            for parent in &parent_list {
+                let p_pm = self.pm_tree_of(*parent)?;
+                if p_pm == Some(commit_pm_oid) {
+                    matches_parent = true;
+                    break;
+                }
+                parent_pms.push(p_pm);
+            }
+            if matches_parent {
+                continue;
+            }
+            // Validate task_entries_in when diffing against first parent (so
+            // non-UTF-8 epic dirs or missing trees fail closed identically).
+            let first_pm = parent_pms.first().copied().flatten();
+            let parent_tree = first_pm
+                .map(|id| self.repo.find_tree(id))
+                .transpose()
+                .map_err(|error| {
+                    format!(
+                        "cannot read the records at {commit_oid}: {}",
+                        error.message()
+                    )
+                })?;
+            let commit_tree = self.repo.find_tree(commit_pm_oid).map_err(|error| {
+                format!(
+                    "cannot read the records at {commit_oid}: {}",
+                    error.message()
+                )
+            })?;
+            let diff = self
+                .repo
+                .diff_tree_to_tree(parent_tree.as_ref(), Some(&commit_tree), None)
+                .map_err(|error| {
+                    format!(
+                        "cannot read the records at {commit_oid}: {}",
+                        error.message()
+                    )
+                })?;
+            for delta in diff.deltas() {
+                if delta.status() == git2::Delta::Deleted {
+                    continue;
+                }
+                let new_file = delta.new_file();
+                let Some(rel_bytes) = new_file.path_bytes() else {
+                    continue;
+                };
+                let full_path = match task_path_from_pm_rel(rel_bytes) {
+                    TaskRelPath::NotTask => continue,
+                    TaskRelPath::NonUtf8Epic => {
+                        let name = crate::git::GitName::from_bytes(b"project-management/")
+                            .joined(rel_bytes);
+                        return Err(format!(
+                            "cannot read the records at {commit_oid}: the task record {} is in an epic directory whose name is not UTF-8, so its task records cannot be read",
+                            name.display()
+                        ));
+                    }
+                    TaskRelPath::Task(full_path) => full_path,
+                };
+                let blob = new_file.id();
+                if let BlobMeta::Valid { id, uid } = self.blob_meta(blob) {
+                    if self.blob_shows_completion(blob, &full_path) {
+                        order.entry(commit_oid).or_insert(idx);
+                        let list = by_id.entry(id).or_default();
+                        if list.last() != Some(&commit_oid) {
+                            list.push(commit_oid);
+                        }
+                        if let Some(uid) = uid {
+                            let ulist = uid_commits.entry(uid).or_default();
+                            if ulist.last() != Some(&commit_oid) {
+                                ulist.push(commit_oid);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Rc::new(OutsideIndex {
+            refs,
+            by_id,
+            by_uid: uid_commits,
+            order,
+        }))
     }
 
     /// The task entries of the `project-management` tree `records` at
@@ -470,6 +1027,7 @@ impl<'r> RecordStore<'r> {
     /// Walk the history `push` reaches and `hide` does not, newest first:
     /// the first commit whose version shows a completion (the walk stops
     /// there), and why the walk proves no absence, when it does not.
+    #[allow(clippy::too_many_lines)]
     fn walk(&mut self, task: &Identity, push: &[Oid], hide: &[Oid]) -> Walk {
         let mut found = Walk::default();
         if push.is_empty() {
@@ -477,6 +1035,62 @@ impl<'r> RecordStore<'r> {
             return found;
         }
         found.doubt.clone_from(&self.overlay);
+        // Fast path: when `hide` is empty and no overlay is active, check the
+        // single-pass `HistorySummary` for `push` before walking all commits.
+        if hide.is_empty() && self.overlay.is_none() {
+            let summary = self.history_summary(push);
+            if !summary.has_anomaly {
+                let id_present = summary.ids_seen.contains(task.id.as_str());
+                let uid_present = task
+                    .uid
+                    .as_deref()
+                    .is_some_and(|uid| summary.uids_seen.contains(uid));
+                if !id_present && !uid_present {
+                    return found;
+                }
+                // Present in history: prove clean absence of completions,
+                // duplicates, and uid reuse from the task's own blobs/paths.
+                let mut all_uids: BTreeSet<&str> = task.uid.as_deref().into_iter().collect();
+                if let Some(seen) = summary.uids_by_id.get(task.id.as_str()) {
+                    all_uids.extend(seen.iter().map(Rc::as_ref));
+                }
+                let mut all_paths: HashSet<&str> = HashSet::new();
+                if let Some(paths) = summary.paths_by_id.get(task.id.as_str()) {
+                    all_paths.extend(paths.iter().map(String::as_str));
+                }
+                if let Some(uid) = task.uid.as_deref() {
+                    if let Some(paths) = summary.paths_by_uid.get(uid) {
+                        all_paths.extend(paths.iter().map(String::as_str));
+                    }
+                }
+                if all_uids.len() <= 1 && all_paths.len() <= 1 {
+                    let sample_path = all_paths
+                        .iter()
+                        .next()
+                        .copied()
+                        .unwrap_or(task.own_file.as_str());
+                    let mut candidate_blobs: Vec<Oid> = Vec::new();
+                    if let Some(blobs) = summary.blobs_by_id.get(task.id.as_str()) {
+                        candidate_blobs.extend(blobs.iter().copied());
+                    }
+                    if let Some(uid) = task.uid.as_deref() {
+                        if let Some(blobs) = summary.blobs_by_uid.get(uid) {
+                            for blob in blobs {
+                                if !candidate_blobs.contains(blob) {
+                                    candidate_blobs.push(*blob);
+                                }
+                            }
+                        }
+                    }
+                    let any_completes = candidate_blobs
+                        .iter()
+                        .any(|blob| self.blob_shows_completion(*blob, sample_path));
+                    if !any_completes {
+                        return found;
+                    }
+                }
+            }
+        }
         let unreadable =
             |error: git2::Error| format!("cannot read the history: {}", error.message());
         let walk = match history::revwalk(self.repo)
@@ -1067,6 +1681,18 @@ impl<'r> RecordStore<'r> {
         judged: &[Oid],
         hide: &[Oid],
     ) -> Result<Option<(Oid, Oid, Rc<RecordView>)>, String> {
+        if hide.is_empty() && self.overlay.is_none() {
+            let summary = self.history_summary(judged);
+            if !summary.has_anomaly
+                && !summary.ids_seen.contains(task.id.as_str())
+                && task
+                    .uid
+                    .as_deref()
+                    .is_none_or(|uid| !summary.uids_seen.contains(uid))
+            {
+                return Ok(None);
+            }
+        }
         let unreadable =
             |error: git2::Error| format!("cannot read the history: {}", error.message());
         let mut walk = history::revwalk(self.repo).map_err(unreadable)?;
@@ -1177,40 +1803,27 @@ impl<'r> RecordStore<'r> {
     ) -> Result<Option<(String, Oid)>, String> {
         let unreadable =
             |error: git2::Error| format!("cannot read the branches of this clone: {error}");
-        let mut refs = Vec::new();
-        for reference in self.repo.references().map_err(unreadable)? {
-            let reference = reference.map_err(unreadable)?;
-            // OS text rule (issue 79): a ref that holds the task outside the
-            // range counts when its name is not UTF-8, and one that cannot be
-            // peeled refuses; only the holder named is the display form.
-            let name = crate::git::name::reference_name(&reference);
-            let tracked = name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/");
-            if !tracked || reference.kind() == Some(git2::ReferenceType::Symbolic) {
-                continue;
-            }
-            let commit = reference.peel_to_commit().map_err(unreadable)?;
-            // The ref the run replaces, only while it is still at the tip
-            // the run named: its own completions are what it removes.
-            if replaced.is_some_and(|replaced| {
-                name.bytes() == replaced.name.as_slice() && commit.id() == replaced.tip
-            }) {
-                continue;
-            }
-            let short = crate::git::name::reference_shorthand(&reference)
-                .display()
-                .to_string();
-            refs.push((name, short, commit.id()));
+        let outside = self.outside_index(head, replaced)?;
+        let mut candidates: Vec<Oid> = Vec::new();
+        if let Some(commits) = outside.by_id.get(task.id.as_str()) {
+            candidates.extend(commits.iter().copied());
         }
-        refs.sort();
-        let mut walk = history::revwalk(self.repo).map_err(unreadable)?;
-        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)
-            .map_err(unreadable)?;
-        for (_, _, tip) in &refs {
-            walk.push(*tip).map_err(unreadable)?;
+        if let Some(uid) = task.uid.as_deref() {
+            if let Some(commits) = outside.by_uid.get(uid) {
+                for commit in commits {
+                    if !candidates.contains(commit) {
+                        candidates.push(*commit);
+                    }
+                }
+            }
         }
-        walk.hide(head).map_err(unreadable)?;
-        let commits = walk.collect::<Result<Vec<_>, _>>().map_err(unreadable)?;
-        for commit in commits {
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        if candidates.len() > 1 {
+            candidates.sort_by_key(|oid| outside.order.get(oid).copied().unwrap_or(usize::MAX));
+        }
+        for commit in candidates {
             let found = self.held_at(commit, task)?;
             if found.records.is_empty() {
                 continue;
@@ -1236,7 +1849,7 @@ impl<'r> RecordStore<'r> {
                 continue;
             }
             let mut holder = commit.to_string();
-            for (_, short, tip) in &refs {
+            for (_, short, tip) in &outside.refs {
                 if super::acceptance::is_ancestor_or_same(self.repo, commit, *tip)? {
                     holder.clone_from(short);
                     break;
@@ -1245,6 +1858,48 @@ impl<'r> RecordStore<'r> {
             return Ok(Some((holder, commit)));
         }
         Ok(None)
+    }
+}
+
+enum TaskRelPath {
+    NotTask,
+    NonUtf8Epic,
+    Task(String),
+}
+
+/// Classify a path relative to `project-management/` using the exact same rules
+/// as `acceptance::task_entries_in`.
+fn task_path_from_pm_rel(rel_bytes: &[u8]) -> TaskRelPath {
+    let parts: Vec<&[u8]> = rel_bytes.split(|byte| *byte == b'/').collect();
+    match parts.as_slice() {
+        [b"tasks", file] => {
+            let file_name = crate::git::GitName::from_bytes(file);
+            let Ok(name) = file_name.rule_text() else {
+                return TaskRelPath::NotTask;
+            };
+            let full = format!("project-management/tasks/{name}");
+            if super::work_start::record_kind_for_tree_path(&full) == Some(RecordKind::Task) {
+                TaskRelPath::Task(full)
+            } else {
+                TaskRelPath::NotTask
+            }
+        }
+        [b"epics", epic, b"tasks", file] => {
+            let file_name = crate::git::GitName::from_bytes(file);
+            let Ok(name) = file_name.rule_text() else {
+                return TaskRelPath::NotTask;
+            };
+            let candidate = format!("project-management/tasks/{name}");
+            if super::work_start::record_kind_for_tree_path(&candidate) != Some(RecordKind::Task) {
+                return TaskRelPath::NotTask;
+            }
+            let epic_name = crate::git::GitName::from_bytes(epic);
+            let Ok(epic_text) = epic_name.rule_text() else {
+                return TaskRelPath::NonUtf8Epic;
+            };
+            TaskRelPath::Task(format!("project-management/epics/{epic_text}/tasks/{name}"))
+        }
+        _ => TaskRelPath::NotTask,
     }
 }
 
@@ -2650,5 +3305,251 @@ mod tests {
                 _ => panic!("overlaid history proved a landing answer"),
             }
         }
+    }
+
+    /// TSK-1760 (journey): 20-commit chunk merge adding 55 work records over
+    /// a multi-commit history completes `RecordStore::judge` (shared
+    /// `HistorySummary` + `OutsideIndex`) and `validate_workgraph` in well
+    /// under 10s while still catching an outside-ref completion of one of
+    /// the 55 tasks.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn twenty_commit_fifty_five_added_records_judge_and_validate_fast_and_catch_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Bench", "bench@example.invalid").unwrap();
+
+        let make_task = |num: usize, status: &str| -> String {
+            let uid = format!("00000000-0000-4000-8000-{num:012}");
+            let closeout = if status == "complete" {
+                format!(
+                    "\n## Closeout\n\n```yaml\nacceptance:\n  reviewed: {}\n  review: bench\n  criteria:\n    AC-1: verified | ok\n  journey: not applicable: bench\n  not_verified: none\n  follow_ups: none: bench\n  verdict: approved\n```\n",
+                    "a".repeat(40)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "---\nid: TSK-{num:03}\nuid: {uid}\nepic_id: null\nstandalone_reason: bench\nintegration_target: main\ntitle: Task {num}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-12-01\n---\n\n# TSK-{num:03}\n\n## Description\n\nUpdates `src/file_{num:03}.rs`.\n\n## Outcome\n\nafter this merges, check {num} runs\n\n## Acceptance Criteria\n\n- AC-1 check {num}\n{closeout}"
+            )
+        };
+
+        let write_tree = |tasks: &std::collections::BTreeMap<String, Oid>| -> Oid {
+            let mut tb = repo.treebuilder(None).unwrap();
+            for (name, blob) in tasks {
+                tb.insert(name, *blob, 0o100_644).unwrap();
+            }
+            let tasks_oid = tb.write().unwrap();
+            let mut pm = repo.treebuilder(None).unwrap();
+            pm.insert("tasks", tasks_oid, 0o040_000).unwrap();
+            let pm_oid = pm.write().unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("project-management", pm_oid, 0o040_000)
+                .unwrap();
+            root.write().unwrap()
+        };
+
+        let commit = |tree_oid: Oid, parents: &[Oid], msg: &str| -> Oid {
+            let tree = repo.find_tree(tree_oid).unwrap();
+            let ps: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let refs: Vec<&_> = ps.iter().collect();
+            repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+        };
+
+        let mut tasks = std::collections::BTreeMap::new();
+        for i in 1..=60 {
+            let body = make_task(i, "complete");
+            tasks.insert(
+                format!("TSK-{i:03}.md"),
+                repo.blob(body.as_bytes()).unwrap(),
+            );
+        }
+        let mut main_tip = commit(write_tree(&tasks), &[], "chore: seed 60 tasks");
+        // Build 40 historical commits on main so history walks are non-trivial.
+        for h in 1..=40 {
+            let note_blob = repo.blob(format!("hist {h}\n").as_bytes()).unwrap();
+            let mut root = repo
+                .treebuilder(Some(&repo.find_commit(main_tip).unwrap().tree().unwrap()))
+                .unwrap();
+            root.insert("README.md", note_blob, 0o100_644).unwrap();
+            main_tip = commit(root.write().unwrap(), &[main_tip], &format!("chore: h{h}"));
+        }
+        repo.reference("refs/heads/main", main_tip, true, "main")
+            .unwrap();
+
+        // Plant an outside branch holding a completion of TSK-090 (one of the 55 added tasks).
+        let mut outside_tasks = tasks.clone();
+        let outside_body = make_task(90, "complete");
+        outside_tasks.insert(
+            "TSK-090.md".to_string(),
+            repo.blob(outside_body.as_bytes()).unwrap(),
+        );
+        let outside_tip = commit(
+            write_tree(&outside_tasks),
+            &[main_tip],
+            "feat: outside TSK-090",
+        );
+        repo.reference("refs/heads/outside-complete", outside_tip, true, "outside")
+            .unwrap();
+
+        // Build a 20-commit branch adding 55 new tasks (TSK-061..TSK-115).
+        let mut branch_tip = main_tip;
+        let mut added_views = Vec::new();
+        for c in 0..20 {
+            let start_idx = 61 + (c * 55) / 20;
+            let end_idx = 61 + ((c + 1) * 55) / 20;
+            for num in start_idx..end_idx {
+                let body = make_task(num, "todo");
+                let path = format!("project-management/tasks/TSK-{num:03}.md");
+                tasks.insert(
+                    format!("TSK-{num:03}.md"),
+                    repo.blob(body.as_bytes()).unwrap(),
+                );
+                added_views.push(RecordView::parse(RecordKind::Task, &path, &body).unwrap());
+            }
+            branch_tip = commit(
+                write_tree(&tasks),
+                &[branch_tip],
+                &format!("docs: chunk commit {c}"),
+            );
+        }
+        repo.reference("refs/heads/chunk", branch_tip, true, "chunk")
+            .unwrap();
+        repo.set_head("refs/heads/chunk").unwrap();
+        repo.checkout_head(Some(git2::build::CheckoutBuilder::default().force()))
+            .unwrap();
+
+        let start = std::time::Instant::now();
+        let range = crate::workgraph::acceptance::Range {
+            anchor: main_tip,
+            head: branch_tip,
+        };
+        let criteria = crate::workgraph::acceptance::CriteriaBases::default();
+        let mut store = RecordStore::new(&repo);
+        let mut elsewhere_ids = Vec::new();
+        let mut planned_count = 0usize;
+        for task in &added_views {
+            let verdict = crate::workgraph::acceptance::judge_in_range(
+                &mut store,
+                &repo,
+                task,
+                range,
+                &criteria,
+                &crate::workgraph::acceptance::Scope::default(),
+            );
+            match verdict.landing {
+                Landing::Planned => planned_count += 1,
+                Landing::Elsewhere { holder, .. } => {
+                    assert!(holder.contains("outside-complete"), "{holder}");
+                    elsewhere_ids.push(task.id.clone());
+                }
+                _ => panic!("unexpected landing variant for {}", task.id),
+            }
+        }
+        let report = crate::validate::validate_workgraph(dir.path());
+        let elapsed = start.elapsed();
+        eprintln!(
+            "TSK-1760 20-commit / 55-added-record work-checks regression: {:.3}s (checked={})",
+            elapsed.as_secs_f64(),
+            report.checked_records
+        );
+        assert_eq!(elsewhere_ids, vec!["TSK-090".to_string()]);
+        assert_eq!(planned_count, 54);
+        assert!(
+            report.is_clean(),
+            "expected clean workgraph, got: {:?}",
+            report.issues
+        );
+        assert_eq!(report.checked_records, 115);
+        assert!(
+            elapsed.as_secs() < 10,
+            "20-commit / 55-record check took {:.2}s (must be well under 10s)",
+            elapsed.as_secs_f64()
+        );
+    }
+
+    /// TSK-1760: a malformed task record in a historical commit causes
+    /// `HistorySummary` to mark an anomaly and fall back to exact per-commit
+    /// verification, preserving `Landing::Unreadable` doubt instead of
+    /// silently answering `Planned`.
+    #[test]
+    fn history_summary_falls_back_on_broken_historical_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+
+        let broken = "---\nid: [TSK-001\n---\n";
+        let broken_blob = repo.blob(broken.as_bytes()).unwrap();
+        let mut tb1 = repo.treebuilder(None).unwrap();
+        tb1.insert("TSK-999.md", broken_blob, 0o100_644).unwrap();
+        let tasks1 = tb1.write().unwrap();
+        let mut pm1 = repo.treebuilder(None).unwrap();
+        pm1.insert("tasks", tasks1, 0o040_000).unwrap();
+        let pm1_oid = pm1.write().unwrap();
+        let mut root1 = repo.treebuilder(None).unwrap();
+        root1
+            .insert("project-management", pm1_oid, 0o040_000)
+            .unwrap();
+        let tree1 = repo.find_tree(root1.write().unwrap()).unwrap();
+        let c1 = repo
+            .commit(
+                Some("HEAD"),
+                &sig,
+                &sig,
+                "broken historical record",
+                &tree1,
+                &[],
+            )
+            .unwrap();
+
+        // Next commit removes the broken record (so tip looks clean).
+        let empty = repo.treebuilder(None).unwrap().write().unwrap();
+        let tree2 = repo.find_tree(empty).unwrap();
+        let p1 = repo.find_commit(c1).unwrap();
+        let base = repo
+            .commit(Some("HEAD"), &sig, &sig, "clean tip", &tree2, &[&p1])
+            .unwrap();
+
+        // Add TSK-001 on top of base.
+        let good = record(UID);
+        let good_blob = repo.blob(good.as_bytes()).unwrap();
+        let mut tb3 = repo.treebuilder(None).unwrap();
+        tb3.insert("TSK-001.md", good_blob, 0o100_644).unwrap();
+        let tasks3 = tb3.write().unwrap();
+        let mut pm3 = repo.treebuilder(None).unwrap();
+        pm3.insert("tasks", tasks3, 0o040_000).unwrap();
+        let pm3_oid = pm3.write().unwrap();
+        let mut root3 = repo.treebuilder(None).unwrap();
+        root3
+            .insert("project-management", pm3_oid, 0o040_000)
+            .unwrap();
+        let tree3 = repo.find_tree(root3.write().unwrap()).unwrap();
+        let p2 = repo.find_commit(base).unwrap();
+        let head = repo
+            .commit(Some("HEAD"), &sig, &sig, "add TSK-001", &tree3, &[&p2])
+            .unwrap();
+
+        let task = RecordView::parse(
+            RecordKind::Task,
+            "project-management/tasks/TSK-001.md",
+            &good,
+        )
+        .unwrap();
+        let mut store = RecordStore::new(&repo);
+        let verdict = crate::workgraph::acceptance::judge_in_range(
+            &mut store,
+            &repo,
+            &task,
+            crate::workgraph::acceptance::Range { anchor: base, head },
+            &crate::workgraph::acceptance::CriteriaBases::default(),
+            &crate::workgraph::acceptance::Scope::default(),
+        );
+        assert!(
+            matches!(verdict.landing, Landing::Unreadable(_)),
+            "broken historical record must force Unreadable doubt"
+        );
     }
 }

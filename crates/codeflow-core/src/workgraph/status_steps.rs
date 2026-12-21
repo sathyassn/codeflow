@@ -29,6 +29,7 @@
 //! only, never review or authorship.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use git2::{Oid, Repository};
 
@@ -139,12 +140,8 @@ pub struct Steps {
 #[must_use]
 pub fn judge(repo: &Repository, base: Oid, head: Oid, kind: RecordKind, id: &str) -> Steps {
     let _judgment = history::judgment();
-    let mut walker = Walker::new(repo, kind, id.to_string());
-    match walker.range(base, head) {
-        Ok(problems) => Steps {
-            proven: problems.is_empty() && !walker.absent,
-            problems,
-        },
+    match StatusIndex::new(repo, base, head) {
+        Ok(mut index) => index.judge_record(kind, id),
         Err(unreadable) => Steps {
             problems: vec![unreadable.message()],
             proven: false,
@@ -167,13 +164,9 @@ pub fn starts_at(
     id: &str,
 ) -> Result<Vec<Option<String>>, String> {
     let _judgment = history::judgment();
-    let mut walker = Walker::new(repo, kind, id.to_string());
-    walker
-        .range(base, tip)
-        .map_err(|unreadable| unreadable.message())?;
-    walker
-        .starts(tip)
-        .map_err(|unreadable| unreadable.message())
+    let mut index = StatusIndex::new(repo, base, tip).map_err(|unreadable| unreadable.message())?;
+    let (_, starts) = index.judge_record_with_starts(kind, id, tip);
+    starts
 }
 
 /// The status `kind` records start from when created.
@@ -206,19 +199,585 @@ type Parsed = Result<(String, String), String>;
 /// One tree entry: its name, object id and kind.
 type Entry = (String, Oid, Option<git2::ObjectType>);
 
-struct Walker<'r> {
+/// Full inventory of `base`'s `project-management/` tree for one `RecordKind`.
+struct BaseSnapshot {
+    pm_tree: Option<Oid>,
+    epics_tree: Option<Oid>,
+    by_id: HashMap<String, Vec<(Oid, String)>>,
+    unparsable_by_stem: HashMap<String, Vec<(String, String)>>,
+}
+
+/// Whether `base` could be indexed cleanly for a `RecordKind`, or whether
+/// commits must fall back to direct cached directory scanning.
+enum BaseKindState {
+    Clean(BaseSnapshot),
+    Fallback,
+}
+
+/// Incremental diff overlay from `base`'s `project-management/` tree to
+/// another commit's `project-management/` tree for one `RecordKind`.
+#[derive(Default)]
+struct TreeOverlay {
+    /// Non-UTF-8 record-directory entry `(dir, display)` found in this tree.
+    non_utf8: Option<(String, String)>,
+    /// Record paths from `base` that were modified or deleted in this tree.
+    replaced_paths: HashSet<String>,
+    /// Valid `(blob, path)` entries added or modified in this tree, by id.
+    added_to_id: HashMap<String, Vec<(Oid, String)>>,
+    /// Unparsable `(path, error)` entries added or modified, by filename stem.
+    added_unparsable_by_stem: HashMap<String, Vec<(String, String)>>,
+}
+
+/// Shared, incremental record-status index for judging one or many records
+/// over `base..head` (TSK-1760).
+///
+/// Walks `base..head` once, scans `base`'s record tree once per `RecordKind`,
+/// indexes every distinct `project-management/` tree as a diff overlay from
+/// `base`, and caches parsed `(id, status)` pairs by `(RecordKind, blob_oid)`.
+pub(crate) struct StatusIndex<'r> {
     repo: &'r Repository,
+    base: Oid,
+    commits: Vec<Oid>,
+    in_range: HashSet<Oid>,
+    parent_lists: HashMap<Oid, Vec<Oid>>,
+    pm_trees: HashMap<Oid, Option<Oid>>,
+    descendants: HashMap<(Oid, Oid), bool>,
+    parsed: HashMap<(RecordKind, Oid), Parsed>,
+    base_snapshots: HashMap<RecordKind, BaseKindState>,
+    overlays: HashMap<(RecordKind, Option<Oid>), Result<Rc<TreeOverlay>, Unreadable>>,
+    #[cfg(test)]
+    blob_parses: usize,
+}
+
+impl<'r> StatusIndex<'r> {
+    /// Build a shared index for `base..head`, reading the range walk once.
+    ///
+    /// # Errors
+    /// Returns [`Unreadable`] when history verification or the range walk fails.
+    pub(crate) fn new(repo: &'r Repository, base: Oid, head: Oid) -> Result<Self, Unreadable> {
+        let mut walk = history::revwalk(repo).map_err(|error| Unreadable::git(&error))?;
+        walk.push(head)
+            .and_then(|()| walk.hide(base))
+            .map_err(|error| Unreadable::git(&error))?;
+        let commits = walk
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| Unreadable::git(&error))?;
+        let in_range = commits.iter().copied().collect();
+        Ok(Self {
+            repo,
+            base,
+            commits,
+            in_range,
+            parent_lists: HashMap::new(),
+            pm_trees: HashMap::new(),
+            descendants: HashMap::new(),
+            parsed: HashMap::new(),
+            base_snapshots: HashMap::new(),
+            overlays: HashMap::new(),
+            #[cfg(test)]
+            blob_parses: 0,
+        })
+    }
+
+    /// Judge one record `id` of `kind` over the indexed range.
+    pub(crate) fn judge_record(&mut self, kind: RecordKind, id: &str) -> Steps {
+        let mut walker = RecordWalker::new(self, kind, id);
+        match walker.range() {
+            Ok(problems) => Steps {
+                proven: problems.is_empty() && !walker.absent,
+                problems,
+            },
+            Err(unreadable) => Steps {
+                problems: vec![unreadable.message()],
+                proven: false,
+            },
+        }
+    }
+
+    /// Judge one record `id` of `kind` over the indexed range and compute its
+    /// starting statuses at `tip` (for working-tree validation) in one pass.
+    pub(crate) fn judge_record_with_starts(
+        &mut self,
+        kind: RecordKind,
+        id: &str,
+        tip: Oid,
+    ) -> (Steps, Result<Vec<Option<String>>, String>) {
+        let mut walker = RecordWalker::new(self, kind, id);
+        let steps = match walker.range() {
+            Ok(problems) => Steps {
+                proven: problems.is_empty() && !walker.absent,
+                problems,
+            },
+            Err(unreadable) => {
+                let message = unreadable.message();
+                return (
+                    Steps {
+                        problems: vec![message.clone()],
+                        proven: false,
+                    },
+                    Err(message),
+                );
+            }
+        };
+        let starts = walker
+            .starts(tip)
+            .map_err(|unreadable| unreadable.message());
+        (steps, starts)
+    }
+
+    fn guarded_parents(&mut self, commit: Oid) -> Result<Vec<Oid>, Unreadable> {
+        if let Some(found) = self.parent_lists.get(&commit) {
+            return Ok(found.clone());
+        }
+        let found = self
+            .repo
+            .find_commit(commit)
+            .map_err(|error| Unreadable::new(Cause::MissingObject, error.message()))?;
+        let list = history::parents(self.repo, &found).map_err(|error| Unreadable::git(&error))?;
+        self.parent_lists.insert(commit, list.clone());
+        Ok(list)
+    }
+
+    fn descendant_of(&mut self, descendant: Oid, ancestor: Oid) -> Result<bool, Unreadable> {
+        if descendant == ancestor {
+            return Ok(true);
+        }
+        if let Some(&known) = self.descendants.get(&(descendant, ancestor)) {
+            return Ok(known);
+        }
+        let result = history::descendant_of(self.repo, descendant, ancestor)
+            .map_err(|error| Unreadable::git(&error))?;
+        self.descendants.insert((descendant, ancestor), result);
+        Ok(result)
+    }
+
+    fn pm_tree_of(&mut self, commit: Oid) -> Result<Option<Oid>, Unreadable> {
+        if let Some(&cached) = self.pm_trees.get(&commit) {
+            return Ok(cached);
+        }
+        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
+        let tree = self
+            .repo
+            .find_commit(commit)
+            .and_then(|found| found.tree())
+            .map_err(missing)?;
+        let pm = tree
+            .get_name("project-management")
+            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+            .map(|entry| entry.id());
+        self.pm_trees.insert(commit, pm);
+        Ok(pm)
+    }
+
+    fn parse_blob(&mut self, kind: RecordKind, blob: Oid) -> Result<Parsed, Unreadable> {
+        if let Some(parsed) = self.parsed.get(&(kind, blob)) {
+            return Ok(parsed.clone());
+        }
+        #[cfg(test)]
+        {
+            self.blob_parses += 1;
+        }
+        let found = self
+            .repo
+            .find_blob(blob)
+            .map_err(|error| Unreadable::new(Cause::MissingObject, error.message()))?;
+        let parsed = std::str::from_utf8(found.content())
+            .map_err(|error| error.to_string())
+            .and_then(|text| RecordView::parse_id_and_status(kind, text));
+        self.parsed.insert((kind, blob), parsed.clone());
+        Ok(parsed)
+    }
+
+    fn subtree(
+        &self,
+        tree: &git2::Tree<'_>,
+        path: &str,
+    ) -> Result<Option<git2::Tree<'r>>, Unreadable> {
+        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
+        let entry = match tree.get_path(std::path::Path::new(path)) {
+            Ok(entry) => entry,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+            Err(error) => return Err(missing(error)),
+        };
+        if entry.kind() != Some(git2::ObjectType::Tree) {
+            return Ok(None);
+        }
+        self.repo.find_tree(entry.id()).map(Some).map_err(missing)
+    }
+
+    /// Direct directory scan of `commit` for `kind` (used once for `base` and
+    /// as the fallback when `base` itself has unreadable record dirs/blobs).
+    fn record_files(
+        &self,
+        commit: Oid,
+        kind: RecordKind,
+    ) -> Result<Vec<(Oid, String)>, Unreadable> {
+        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
+        let tree = self
+            .repo
+            .find_commit(commit)
+            .and_then(|found| found.tree())
+            .map_err(missing)?;
+        let epics_dir = "project-management/epics";
+        let mut dirs = vec![
+            "project-management/tasks".to_string(),
+            "project-management/specs".to_string(),
+            epics_dir.to_string(),
+        ];
+        if let Some(epics) = self.subtree(&tree, epics_dir)? {
+            for (name, _, entry_kind) in entries(&epics, epics_dir, commit)? {
+                if entry_kind == Some(git2::ObjectType::Tree) {
+                    dirs.push(format!("{epics_dir}/{name}"));
+                    dirs.push(format!("{epics_dir}/{name}/tasks"));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        for dir in dirs {
+            let Some(sub) = self.subtree(&tree, &dir)? else {
+                continue;
+            };
+            for (name, blob, entry_kind) in entries(&sub, &dir, commit)? {
+                let path = format!("{dir}/{name}");
+                if entry_kind == Some(git2::ObjectType::Blob)
+                    && super::work_start::record_kind_for_tree_path(&path) == Some(kind)
+                {
+                    files.push((blob, path));
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    fn ensure_base_snapshot(&mut self, kind: RecordKind) {
+        if self.base_snapshots.contains_key(&kind) {
+            return;
+        }
+        let state = match self.build_base_snapshot(kind) {
+            Ok(snapshot) => BaseKindState::Clean(snapshot),
+            Err(_) => BaseKindState::Fallback,
+        };
+        self.base_snapshots.insert(kind, state);
+    }
+
+    fn build_base_snapshot(&mut self, kind: RecordKind) -> Result<BaseSnapshot, Unreadable> {
+        let pm_tree = self.pm_tree_of(self.base)?;
+        let epics_tree = match pm_tree {
+            Some(oid) => {
+                let missing =
+                    |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
+                let tree = self.repo.find_tree(oid).map_err(missing)?;
+                tree.get_name("epics")
+                    .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+                    .map(|entry| entry.id())
+            }
+            None => None,
+        };
+        let mut by_id: HashMap<String, Vec<(Oid, String)>> = HashMap::new();
+        let mut unparsable_by_stem: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for (blob, path) in self.record_files(self.base, kind)? {
+            match self.parse_blob(kind, blob)? {
+                Ok((id, _)) => by_id.entry(id).or_default().push((blob, path)),
+                Err(error) => {
+                    if let Some(stem) = path.rsplit('/').next().and_then(markdown_stem) {
+                        unparsable_by_stem
+                            .entry(stem.to_string())
+                            .or_default()
+                            .push((path, error));
+                    }
+                }
+            }
+        }
+        Ok(BaseSnapshot {
+            pm_tree,
+            epics_tree,
+            by_id,
+            unparsable_by_stem,
+        })
+    }
+
+    fn overlay_for(
+        &mut self,
+        kind: RecordKind,
+        pm_tree: Option<Oid>,
+        base_pm_tree: Option<Oid>,
+        base_epics_tree: Option<Oid>,
+    ) -> Result<Rc<TreeOverlay>, Unreadable> {
+        if let Some(cached) = self.overlays.get(&(kind, pm_tree)) {
+            return cached.clone();
+        }
+        let built = self.build_overlay(kind, pm_tree, base_pm_tree, base_epics_tree);
+        self.overlays.insert((kind, pm_tree), built.clone());
+        built
+    }
+
+    fn build_overlay(
+        &mut self,
+        kind: RecordKind,
+        pm_tree: Option<Oid>,
+        base_pm_tree: Option<Oid>,
+        base_epics_tree: Option<Oid>,
+    ) -> Result<Rc<TreeOverlay>, Unreadable> {
+        if pm_tree == base_pm_tree {
+            return Ok(Rc::new(TreeOverlay::default()));
+        }
+        let Some(commit_pm_oid) = pm_tree else {
+            return Ok(Rc::new(TreeOverlay::default()));
+        };
+        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
+        let commit_pm = self.repo.find_tree(commit_pm_oid).map_err(missing)?;
+        let base_pm = base_pm_tree
+            .map(|oid| self.repo.find_tree(oid))
+            .transpose()
+            .map_err(missing)?;
+
+        let mut overlay = TreeOverlay::default();
+        // Check `epics/` direct entries when that subtree changed so even an
+        // empty non-UTF-8 directory under `project-management/epics` is caught.
+        let commit_epics = commit_pm
+            .get_name("epics")
+            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+            .map(|entry| entry.id());
+        if commit_epics != base_epics_tree {
+            if let Some(epics_oid) = commit_epics {
+                let epics_tree = self.repo.find_tree(epics_oid).map_err(missing)?;
+                for entry in &epics_tree {
+                    let name = crate::git::GitName::from_bytes(entry.name_bytes());
+                    if name.rule_text().is_err() {
+                        overlay.non_utf8 = Some((
+                            "project-management/epics".to_string(),
+                            name.display().to_string(),
+                        ));
+                        return Ok(Rc::new(overlay));
+                    }
+                }
+            }
+        }
+
+        let diff = self
+            .repo
+            .diff_tree_to_tree(base_pm.as_ref(), Some(&commit_pm), None)
+            .map_err(missing)?;
+        for delta in diff.deltas() {
+            if delta.status() != git2::Delta::Added {
+                if let Some(old_bytes) = delta.old_file().path_bytes() {
+                    if let Ok(rel) = crate::git::GitName::from_bytes(old_bytes).rule_text() {
+                        let full = format!("project-management/{rel}");
+                        if super::work_start::record_kind_for_tree_path(&full) == Some(kind) {
+                            overlay.replaced_paths.insert(full);
+                        }
+                    }
+                }
+            }
+            if delta.status() != git2::Delta::Deleted {
+                let new_file = delta.new_file();
+                if let Some(new_bytes) = new_file.path_bytes() {
+                    if let Some(bad) = invalid_record_dir_component(new_bytes) {
+                        overlay.non_utf8 = Some(bad);
+                        return Ok(Rc::new(overlay));
+                    }
+                    if let Ok(rel) = crate::git::GitName::from_bytes(new_bytes).rule_text() {
+                        let full = format!("project-management/{rel}");
+                        if super::work_start::record_kind_for_tree_path(&full) == Some(kind) {
+                            let is_blob = match commit_pm.get_path(std::path::Path::new(rel)) {
+                                Ok(entry) => entry.kind() == Some(git2::ObjectType::Blob),
+                                Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+                                Err(error) => return Err(missing(error)),
+                            };
+                            if is_blob {
+                                let blob = new_file.id();
+                                match self.parse_blob(kind, blob)? {
+                                    Ok((id, _)) => {
+                                        overlay
+                                            .added_to_id
+                                            .entry(id)
+                                            .or_default()
+                                            .push((blob, full));
+                                    }
+                                    Err(error) => {
+                                        if let Some(stem) =
+                                            full.rsplit('/').next().and_then(markdown_stem)
+                                        {
+                                            overlay
+                                                .added_unparsable_by_stem
+                                                .entry(stem.to_string())
+                                                .or_default()
+                                                .push((full, error));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(Rc::new(overlay))
+    }
+
+    fn locate_direct(
+        &mut self,
+        commit: Oid,
+        kind: RecordKind,
+        target_id: &str,
+    ) -> Result<Option<(Oid, String)>, Unreadable> {
+        let mut holders = Vec::new();
+        for (blob, path) in self.record_files(commit, kind)? {
+            match self.parse_blob(kind, blob)? {
+                Ok((id, _)) if id == target_id => holders.push((blob, path)),
+                Ok(_) => {}
+                Err(error) => {
+                    let named = path
+                        .rsplit('/')
+                        .next()
+                        .and_then(markdown_stem)
+                        .is_some_and(|stem| stem == target_id);
+                    if named {
+                        return Err(Unreadable::new(
+                            Cause::Unparsable,
+                            format!("{path} at {}: {error}", short(commit)),
+                        ));
+                    }
+                }
+            }
+        }
+        if holders.len() > 1 {
+            let paths = holders
+                .iter()
+                .map(|(_, path)| path.as_str())
+                .collect::<Vec<_>>();
+            return Err(Unreadable::new(
+                Cause::Unparsable,
+                format!(
+                    "{target_id} is held by more than one record file at {}: {}",
+                    short(commit),
+                    paths.join(", ")
+                ),
+            ));
+        }
+        Ok(holders.pop())
+    }
+
+    /// Locate `(blob, path)` holding `(kind, target_id)` at `commit`, using the
+    /// shared `base` snapshot + per-`pm_tree` overlay in O(1) amortized time.
+    fn locate(
+        &mut self,
+        commit: Oid,
+        kind: RecordKind,
+        target_id: &str,
+    ) -> Result<Option<(Oid, String)>, Unreadable> {
+        self.ensure_base_snapshot(kind);
+        let (base_pm_tree, base_epics_tree) = match self.base_snapshots.get(&kind) {
+            Some(BaseKindState::Clean(snap)) => (snap.pm_tree, snap.epics_tree),
+            _ => return self.locate_direct(commit, kind, target_id),
+        };
+        let pm_tree = self.pm_tree_of(commit)?;
+        if pm_tree.is_none() {
+            return Ok(None);
+        }
+        let overlay = self.overlay_for(kind, pm_tree, base_pm_tree, base_epics_tree)?;
+        if let Some((dir, display)) = &overlay.non_utf8 {
+            return Err(Unreadable::new(
+                Cause::Unparsable,
+                format!(
+                    "a name under {dir} at {} is not UTF-8: {display}",
+                    short(commit)
+                ),
+            ));
+        }
+        let Some(BaseKindState::Clean(base_snap)) = self.base_snapshots.get(&kind) else {
+            return self.locate_direct(commit, kind, target_id);
+        };
+        if let Some(entries) = base_snap.unparsable_by_stem.get(target_id) {
+            for (path, error) in entries {
+                if !overlay.replaced_paths.contains(path) {
+                    return Err(Unreadable::new(
+                        Cause::Unparsable,
+                        format!("{path} at {}: {error}", short(commit)),
+                    ));
+                }
+            }
+        }
+        if let Some(entries) = overlay.added_unparsable_by_stem.get(target_id) {
+            if let Some((path, error)) = entries.first() {
+                return Err(Unreadable::new(
+                    Cause::Unparsable,
+                    format!("{path} at {}: {error}", short(commit)),
+                ));
+            }
+        }
+        let mut holders: Vec<(Oid, String)> = Vec::new();
+        if let Some(base_holders) = base_snap.by_id.get(target_id) {
+            for (blob, path) in base_holders {
+                if !overlay.replaced_paths.contains(path) {
+                    holders.push((*blob, path.clone()));
+                }
+            }
+        }
+        if let Some(added) = overlay.added_to_id.get(target_id) {
+            holders.extend(added.iter().cloned());
+        }
+        if holders.len() > 1 {
+            let paths = holders
+                .iter()
+                .map(|(_, path)| path.as_str())
+                .collect::<Vec<_>>();
+            return Err(Unreadable::new(
+                Cause::Unparsable,
+                format!(
+                    "{target_id} is held by more than one record file at {}: {}",
+                    short(commit),
+                    paths.join(", ")
+                ),
+            ));
+        }
+        Ok(holders.pop())
+    }
+}
+
+/// Check whether a path relative to `project-management/` contains a non-UTF-8
+/// component in any directory that [`StatusIndex::record_files`] inspects:
+/// `tasks/<X>`, `specs/<X>`, `epics/<X>`, `epics/<E>/<X>`, `epics/<E>/tasks/<X>`.
+fn invalid_record_dir_component(rel_bytes: &[u8]) -> Option<(String, String)> {
+    let parts: Vec<&[u8]> = rel_bytes.split(|byte| *byte == b'/').collect();
+    let check = |dir: String, comp: &[u8]| -> Option<(String, String)> {
+        let name = crate::git::GitName::from_bytes(comp);
+        name.rule_text()
+            .is_err()
+            .then(|| (dir, name.display().to_string()))
+    };
+    match parts.as_slice() {
+        [b"tasks", child, ..] => check("project-management/tasks".to_string(), child),
+        [b"specs", child, ..] => check("project-management/specs".to_string(), child),
+        [b"epics", epic] => check("project-management/epics".to_string(), epic),
+        [b"epics", epic, b"tasks", child, ..] => {
+            if let Some(bad) = check("project-management/epics".to_string(), epic) {
+                return Some(bad);
+            }
+            let epic_git = crate::git::GitName::from_bytes(epic);
+            let epic_name = epic_git.rule_text().ok()?;
+            check(format!("project-management/epics/{epic_name}/tasks"), child)
+        }
+        [b"epics", epic, child] | [b"epics", epic, child, ..] => {
+            if let Some(bad) = check("project-management/epics".to_string(), epic) {
+                return Some(bad);
+            }
+            let epic_git = crate::git::GitName::from_bytes(epic);
+            let epic_name = epic_git.rule_text().ok()?;
+            check(format!("project-management/epics/{epic_name}"), child)
+        }
+        _ => None,
+    }
+}
+
+struct RecordWalker<'a, 'r> {
+    index: &'a mut StatusIndex<'r>,
     kind: RecordKind,
-    id: String,
-    /// The record file (blob and path) holding the id at each commit.
+    id: &'a str,
     found: HashMap<Oid, Option<(Oid, String)>>,
-    /// What each record blob read states.
-    parsed: HashMap<Oid, Parsed>,
     steps: HashMap<(Oid, usize), bool>,
     /// Steps being judged, so a chain that reaches itself is refused.
     open: HashSet<(Oid, usize)>,
-    /// The commits of the range, which a gap's look-back walks through.
-    in_range: HashSet<Oid>,
     absent: bool,
 }
 
@@ -253,151 +812,30 @@ fn entries(tree: &git2::Tree<'_>, dir: &str, commit: Oid) -> Result<Vec<Entry>, 
     Ok(entries)
 }
 
-impl<'r> Walker<'r> {
-    fn new(repo: &'r Repository, kind: RecordKind, id: String) -> Self {
+impl<'a, 'r> RecordWalker<'a, 'r> {
+    fn new(index: &'a mut StatusIndex<'r>, kind: RecordKind, id: &'a str) -> Self {
         Self {
-            repo,
+            index,
             kind,
             id,
             found: HashMap::new(),
-            parsed: HashMap::new(),
             steps: HashMap::new(),
             open: HashSet::new(),
-            in_range: HashSet::new(),
             absent: false,
         }
     }
 
-    /// The subtree at `path` under `tree`, `None` when absent or not a tree.
-    fn subtree(
-        &self,
-        tree: &git2::Tree<'_>,
-        path: &str,
-    ) -> Result<Option<git2::Tree<'r>>, Unreadable> {
-        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
-        let entry = match tree.get_path(std::path::Path::new(path)) {
-            Ok(entry) => entry,
-            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
-            Err(error) => return Err(missing(error)),
-        };
-        if entry.kind() != Some(git2::ObjectType::Tree) {
-            return Ok(None);
-        }
-        self.repo.find_tree(entry.id()).map(Some).map_err(missing)
-    }
-
-    /// The files at record paths of this kind in `commit`'s tree, as blob
-    /// and path.
-    fn record_files(&self, commit: Oid) -> Result<Vec<(Oid, String)>, Unreadable> {
-        let missing = |error: git2::Error| Unreadable::new(Cause::MissingObject, error.message());
-        let tree = self
-            .repo
-            .find_commit(commit)
-            .and_then(|found| found.tree())
-            .map_err(missing)?;
-        let epics_dir = "project-management/epics";
-        let mut dirs = vec![
-            "project-management/tasks".to_string(),
-            "project-management/specs".to_string(),
-            epics_dir.to_string(),
-        ];
-        if let Some(epics) = self.subtree(&tree, epics_dir)? {
-            for (name, _, kind) in entries(&epics, epics_dir, commit)? {
-                if kind == Some(git2::ObjectType::Tree) {
-                    dirs.push(format!("{epics_dir}/{name}"));
-                    dirs.push(format!("{epics_dir}/{name}/tasks"));
-                }
-            }
-        }
-        let mut files = Vec::new();
-        for dir in dirs {
-            let Some(sub) = self.subtree(&tree, &dir)? else {
-                continue;
-            };
-            for (name, blob, kind) in entries(&sub, &dir, commit)? {
-                let path = format!("{dir}/{name}");
-                if kind == Some(git2::ObjectType::Blob)
-                    && super::work_start::record_kind_for_tree_path(&path) == Some(self.kind)
-                {
-                    files.push((blob, path));
-                }
-            }
-        }
-        Ok(files)
-    }
-
-    /// What the record blob at `path` states, read once per blob.
-    fn parse(&mut self, blob: Oid, path: &str) -> Result<Parsed, Unreadable> {
-        if let Some(parsed) = self.parsed.get(&blob) {
-            return Ok(parsed.clone());
-        }
-        let found = self
-            .repo
-            .find_blob(blob)
-            .map_err(|error| Unreadable::new(Cause::MissingObject, error.message()))?;
-        let parsed = std::str::from_utf8(found.content())
-            .map_err(|error| error.to_string())
-            .and_then(|text| RecordView::parse(self.kind, path, text))
-            .map(|record| (record.id, record.status));
-        self.parsed.insert(blob, parsed.clone());
-        Ok(parsed)
-    }
-
-    /// The record file holding the id at `commit`: a file at a record path
-    /// of this kind whose frontmatter states the id, as the record graph
-    /// keys it; `None` when no file does. A file named for the id that does
-    /// not parse, or two files stating one id, cannot be told apart from
-    /// the record, so they refuse.
     fn locate(&mut self, commit: Oid) -> Result<Option<(Oid, String)>, Unreadable> {
         if let Some(found) = self.found.get(&commit) {
             return Ok(found.clone());
         }
-        let mut holders = Vec::new();
-        for (blob, path) in self.record_files(commit)? {
-            match self.parse(blob, &path)? {
-                Ok((id, _)) if id == self.id => holders.push((blob, path)),
-                Ok(_) => {}
-                Err(error) => {
-                    let named = path
-                        .rsplit('/')
-                        .next()
-                        .and_then(markdown_stem)
-                        .is_some_and(|stem| stem == self.id);
-                    if named {
-                        return Err(Unreadable::new(
-                            Cause::Unparsable,
-                            format!("{path} at {}: {error}", short(commit)),
-                        ));
-                    }
-                }
-            }
-        }
-        if holders.len() > 1 {
-            let paths = holders
-                .iter()
-                .map(|(_, path)| path.as_str())
-                .collect::<Vec<_>>();
-            return Err(Unreadable::new(
-                Cause::Unparsable,
-                format!(
-                    "{} is held by more than one record file at {}: {}",
-                    self.id,
-                    short(commit),
-                    paths.join(", ")
-                ),
-            ));
-        }
-        let found = holders.pop();
+        let found = self.index.locate(commit, self.kind, self.id)?;
         self.found.insert(commit, found.clone());
         Ok(found)
     }
 
-    fn guarded_parents(&self, commit: Oid) -> Result<Vec<Oid>, Unreadable> {
-        let found = self
-            .repo
-            .find_commit(commit)
-            .map_err(|error| Unreadable::new(Cause::MissingObject, error.message()))?;
-        history::parents(self.repo, &found).map_err(|error| Unreadable::git(&error))
+    fn guarded_parents(&mut self, commit: Oid) -> Result<Vec<Oid>, Unreadable> {
+        self.index.guarded_parents(commit)
     }
 
     /// The record's blob at `commit`, `None` when no record holds the id.
@@ -411,7 +849,7 @@ impl<'r> Walker<'r> {
             self.absent = true;
             return Ok(None);
         };
-        match self.parse(blob, &path)? {
+        match self.index.parse_blob(self.kind, blob)? {
             Ok((_, status)) => Ok(Some(status)),
             Err(error) => Err(Unreadable::new(
                 Cause::Unparsable,
@@ -442,7 +880,7 @@ impl<'r> Walker<'r> {
                 }
                 continue;
             }
-            if self.in_range.contains(&commit) {
+            if self.index.in_range.contains(&commit) {
                 stack.extend(self.guarded_parents(commit)?);
             }
         }
@@ -468,15 +906,8 @@ impl<'r> Walker<'r> {
     }
 
     /// Every illegal step of `base..head`, judged per commit and parent.
-    fn range(&mut self, base: Oid, head: Oid) -> Result<Vec<String>, Unreadable> {
-        let mut walk = history::revwalk(self.repo).map_err(|error| Unreadable::git(&error))?;
-        walk.push(head)
-            .and_then(|()| walk.hide(base))
-            .map_err(|error| Unreadable::git(&error))?;
-        let commits = walk
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| Unreadable::git(&error))?;
-        self.in_range = commits.iter().copied().collect();
+    fn range(&mut self) -> Result<Vec<String>, Unreadable> {
+        let commits = self.index.commits.clone();
         let mut problems = Vec::new();
         for commit in commits {
             let parents = self.guarded_parents(commit)?;
@@ -551,9 +982,7 @@ impl<'r> Walker<'r> {
         let mut chain = Vec::new();
         let mut point = side;
         loop {
-            let reached = point == ours
-                || history::descendant_of(self.repo, ours, point)
-                    .map_err(|error| Unreadable::git(&error))?;
+            let reached = self.index.descendant_of(ours, point)?;
             if reached {
                 break;
             }
@@ -568,7 +997,8 @@ impl<'r> Walker<'r> {
             return Ok(false);
         }
         for step in chain {
-            if self.blob(step)? == self.blob(self.guarded_parents(step)?[0])? {
+            let first_parent = self.guarded_parents(step)?[0];
+            if self.blob(step)? == self.blob(first_parent)? {
                 continue;
             }
             if !self.step(step, 0)? {
@@ -1045,6 +1475,234 @@ mod tests {
                 problem.starts_with(UNREADABLE) && problem.contains("is not UTF-8")
             }),
             "{judged:?}"
+        );
+    }
+
+    /// Independent reference status-step judge that scans every commit's tree
+    /// directly without `StatusIndex`'s `BaseSnapshot` or `TreeOverlay` caches,
+    /// used to verify overlay parity in tests (TSK-1760 M3).
+    fn reference_judge(
+        repo: &Repository,
+        base: Oid,
+        head: Oid,
+        kind: RecordKind,
+        id: &str,
+    ) -> Steps {
+        let mut index = match StatusIndex::new(repo, base, head) {
+            Ok(index) => index,
+            Err(unreadable) => {
+                return Steps {
+                    problems: vec![unreadable.message()],
+                    proven: false,
+                };
+            }
+        };
+        // Force the uncached `locate_direct` path so every commit walks its
+        // record directories directly rather than reading `BaseSnapshot` or
+        // `TreeOverlay`.
+        index.base_snapshots.insert(kind, BaseKindState::Fallback);
+        index.judge_record(kind, id)
+    }
+
+    /// TSK-1760 (M3): `StatusIndex` shares one revwalk, tree overlay cache,
+    /// and blob parse cache across a batch of records while matching an
+    /// independent direct tree-walk reference on legal chains, illegal steps,
+    /// merge side-chains, reopens, and path moves.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn status_index_batch_matches_direct_reference_and_shares_blob_parses() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+
+        let make_task = |id: &str, status: &str| {
+            format!("---\nid: {id}\ntitle: {id}\nstatus: {status}\n---\n# {id}\n")
+        };
+
+        let write_tree = |entries: &[(String, String)]| -> Oid {
+            let mut tasks = repo.treebuilder(None).unwrap();
+            for (name, body) in entries {
+                let blob = repo.blob(body.as_bytes()).unwrap();
+                tasks.insert(name, blob, 0o100_644).unwrap();
+            }
+            let tasks_oid = tasks.write().unwrap();
+            let mut pm = repo.treebuilder(None).unwrap();
+            pm.insert("tasks", tasks_oid, 0o040_000).unwrap();
+            let pm_oid = pm.write().unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("project-management", pm_oid, 0o040_000)
+                .unwrap();
+            root.write().unwrap()
+        };
+
+        let commit_tree = |tree_oid: Oid, parents: &[Oid], msg: &str| -> Oid {
+            let tree = repo.find_tree(tree_oid).unwrap();
+            let parent_commits: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let refs: Vec<&_> = parent_commits.iter().collect();
+            repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+        };
+
+        // Seed 40 existing complete tasks + 5 tracked test tasks at base.
+        let mut state: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+        for i in 1..=40 {
+            let id = format!("TSK-{i:03}");
+            state.insert(format!("{id}.md"), make_task(&id, "complete"));
+        }
+        state.insert("TSK-101.md".into(), make_task("TSK-101", "blocked")); // legal chain
+        state.insert("TSK-102.md".into(), make_task("TSK-102", "blocked")); // illegal skip
+        state.insert("TSK-103.md".into(), make_task("TSK-103", "blocked")); // merge side-chain
+        state.insert("TSK-104.md".into(), make_task("TSK-104", "todo")); // cancelled then revived
+        state.insert("TSK-105.md".into(), make_task("TSK-105", "blocked")); // moved path + legal complete
+
+        let snapshot = |map: &std::collections::BTreeMap<String, String>| -> Vec<(String, String)> {
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let base = commit_tree(write_tree(&snapshot(&state)), &[], "chore: base");
+
+        // Side branch: legal chain for TSK-103 (blocked -> todo -> complete).
+        let mut side_state = state.clone();
+        side_state.insert("TSK-103.md".into(), make_task("TSK-103", "todo"));
+        let side_1 = commit_tree(write_tree(&snapshot(&side_state)), &[base], "side: unblock");
+        side_state.insert("TSK-103.md".into(), make_task("TSK-103", "complete"));
+        let side_2 = commit_tree(
+            write_tree(&snapshot(&side_state)),
+            &[side_1],
+            "side: complete",
+        );
+
+        // Mainline commits:
+        // 1. TSK-101 blocked -> todo; TSK-104 todo -> cancelled; TSK-105 blocked -> todo
+        state.insert("TSK-101.md".into(), make_task("TSK-101", "todo"));
+        state.insert("TSK-104.md".into(), make_task("TSK-104", "cancelled"));
+        state.insert("TSK-105.md".into(), make_task("TSK-105", "todo"));
+        let c1 = commit_tree(write_tree(&snapshot(&state)), &[base], "step 1");
+
+        // 2. Merge side_2 bringing TSK-103 complete.
+        state.insert("TSK-103.md".into(), make_task("TSK-103", "complete"));
+        let c2 = commit_tree(write_tree(&snapshot(&state)), &[c1, side_2], "merge side");
+
+        // 3. TSK-101 todo -> complete; TSK-102 blocked -> complete (illegal);
+        //    TSK-104 cancelled -> todo (illegal); TSK-105 moved filename + complete.
+        state.insert("TSK-101.md".into(), make_task("TSK-101", "complete"));
+        state.insert("TSK-102.md".into(), make_task("TSK-102", "complete"));
+        state.insert("TSK-104.md".into(), make_task("TSK-104", "todo"));
+        state.remove("TSK-105.md");
+        state.insert("TSK-199.md".into(), make_task("TSK-105", "complete"));
+        let head = commit_tree(write_tree(&snapshot(&state)), &[c2], "step 2");
+
+        let mut index = StatusIndex::new(&repo, base, head).unwrap();
+        let ids = ["TSK-101", "TSK-102", "TSK-103", "TSK-104", "TSK-105"];
+        for id in ids {
+            let direct = reference_judge(&repo, base, head, RecordKind::Task, id);
+            let batched = index.judge_record(RecordKind::Task, id);
+            assert_eq!(
+                batched.proven, direct.proven,
+                "{id}: proven mismatch ({batched:?} vs {direct:?})"
+            );
+            assert_eq!(batched.problems, direct.problems, "{id}: problems mismatch");
+        }
+        // Assert actual parse count directly (not just cache map size), and
+        // prove re-judging the same batch triggers zero additional blob parses.
+        let parses_after_batch = index.blob_parses;
+        assert_eq!(
+            parses_after_batch,
+            index.parsed.len(),
+            "every unique blob should be parsed once"
+        );
+        assert!(
+            parses_after_batch <= 60,
+            "expected shared blob_parses <= 60 across 5 records, got {parses_after_batch}"
+        );
+
+        // Legal chains pass, illegal ones fail, and second pass parses 0 blobs.
+        assert!(index
+            .judge_record(RecordKind::Task, "TSK-101")
+            .problems
+            .is_empty());
+        assert!(!index
+            .judge_record(RecordKind::Task, "TSK-102")
+            .problems
+            .is_empty());
+        assert!(index
+            .judge_record(RecordKind::Task, "TSK-103")
+            .problems
+            .is_empty());
+        assert!(!index
+            .judge_record(RecordKind::Task, "TSK-104")
+            .problems
+            .is_empty());
+        let t105 = index.judge_record(RecordKind::Task, "TSK-105");
+        assert!(
+            t105.problems.is_empty(),
+            "TSK-105 problems: {:?}",
+            t105.problems
+        );
+        assert_eq!(
+            index.blob_parses, parses_after_batch,
+            "second pass over the same batch must perform zero new blob parses"
+        );
+    }
+
+    /// TSK-1760 (M1): a historical tree entry carrying an odd blob mode
+    /// (such as `100664`, group-writable) is classified via `ObjectType::Blob`
+    /// without calling `DiffFile::mode()`, never panics, and is not silently
+    /// dropped by `TreeOverlay`.
+    #[test]
+    fn overlay_handles_odd_blob_mode_100664_without_dropping_or_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+
+        let blocked_blob = repo.blob(record("blocked").as_bytes()).unwrap();
+        let complete_blob = repo.blob(record("complete").as_bytes()).unwrap();
+
+        let commit_with_tasks_tree = |tasks_oid: Oid, parents: &[Oid], msg: &str| -> Oid {
+            let mut pm = repo.treebuilder(None).unwrap();
+            pm.insert("tasks", tasks_oid, 0o040_000).unwrap();
+            let pm_oid = pm.write().unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("project-management", pm_oid, 0o040_000)
+                .unwrap();
+            let tree = repo.find_tree(root.write().unwrap()).unwrap();
+            let ps: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let refs: Vec<&_> = ps.iter().collect();
+            repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+        };
+
+        let mut base_tasks = repo.treebuilder(None).unwrap();
+        base_tasks
+            .insert("TSK-001.md", blocked_blob, 0o100_644)
+            .unwrap();
+        let base = commit_with_tasks_tree(base_tasks.write().unwrap(), &[], "base blocked");
+
+        // Craft a raw Git tree object with legacy mode 100664 for TSK-001.md.
+        let mut raw_tree = Vec::new();
+        raw_tree.extend_from_slice(b"100664 TSK-001.md\0");
+        raw_tree.extend_from_slice(complete_blob.as_bytes());
+        let odd_tasks_oid = repo
+            .odb()
+            .unwrap()
+            .write(git2::ObjectType::Tree, &raw_tree)
+            .unwrap();
+        let head = commit_with_tasks_tree(odd_tasks_oid, &[base], "illegal skip with 100664 mode");
+
+        let direct = reference_judge(&repo, base, head, RecordKind::Task, "TSK-001");
+        let indexed = judge(&repo, base, head, RecordKind::Task, "TSK-001");
+        assert_eq!(indexed.proven, direct.proven);
+        assert_eq!(indexed.problems, direct.problems);
+        assert!(
+            indexed
+                .problems
+                .iter()
+                .any(|p| p.contains("blocked -> complete")),
+            "100664 blob must not be dropped; expected blocked -> complete refusal, got {indexed:?}"
         );
     }
 }

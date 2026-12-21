@@ -1,5 +1,5 @@
 //! Source attribution for unchanged records imported by an ordinary merge.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::{
     active_block, bind_completion_with_amendment, bind_epic_completion, commit_of,
@@ -107,7 +107,9 @@ fn compute_imports(
     let unenumerated = |error: String| format!("{UNENUMERATED}: {error}");
     let anchor =
         history::merge_base(repo, base, head).map_err(|error| unenumerated(error.to_string()))?;
-    let changed = merged_records(repo, anchor, head, graph).map_err(unenumerated)?;
+    let mut pm_cache = PmTreeCache::new(repo);
+    let changed =
+        merged_records_cached(repo, anchor, head, graph, &mut pm_cache).map_err(unenumerated)?;
     let root = repo.workdir().unwrap_or_else(|| repo.path());
     // A range that changes no record by a merge reads the default target
     // only to judge the records it leaves unchanged; without one, nothing
@@ -197,6 +199,8 @@ fn compute_imports(
         }
     }
     let mut imported = BTreeMap::new();
+    // Share one RecordStore across every imported record in this run (TSK-1760).
+    let mut store = super::super::landing::RecordStore::new(repo);
     for (home, tip) in homes {
         // A source already contained by the shared anchor supplies no new imports.
         let contained = match is_ancestor_or_same(repo, tip, anchor) {
@@ -222,6 +226,13 @@ fn compute_imports(
                 continue;
             }
         };
+        let home_range = match LandingRange::new(repo, tip, head, Some(anchor)) {
+            Ok(range) => range,
+            Err(reason) => {
+                refusals.push(unenumerated(reason));
+                continue;
+            }
+        };
         for record in &changed {
             if owned.contains(&record.path) {
                 continue;
@@ -239,7 +250,15 @@ fn compute_imports(
             }
             let landed = match retired.get(&record.id).filter(|_| home == default.name) {
                 Some(landing) => Ok(Some(*landing)),
-                None => matching_landing(repo, record, tip, head, Some(anchor)),
+                None => matching_landing_cached(
+                    repo,
+                    record,
+                    tip,
+                    head,
+                    Some(anchor),
+                    &home_range,
+                    &mut pm_cache,
+                ),
             };
             let landed = match landed {
                 Ok(Some(landed)) => landed,
@@ -271,6 +290,7 @@ fn compute_imports(
                     });
             match prove_record(
                 repo,
+                &mut store,
                 record,
                 &home,
                 tip,
@@ -458,13 +478,174 @@ fn home_source(
     .map_err(HomeRefusal::Line)
 }
 
-fn merged_records<'a>(
+/// Per-run cache of `project-management/` subtree OIDs, parent lists and
+/// relative record blob lookups shared across all changed records in
+/// `compute_imports` (TSK-1760).
+struct PmTreeCache<'r> {
+    repo: &'r Repository,
+    pm_trees: HashMap<Oid, Option<Oid>>,
+    parent_lists: HashMap<Oid, Vec<Oid>>,
+    entries: HashMap<(Oid, String), Option<Oid>>,
+}
+
+impl<'r> PmTreeCache<'r> {
+    fn new(repo: &'r Repository) -> Self {
+        Self {
+            repo,
+            pm_trees: HashMap::new(),
+            parent_lists: HashMap::new(),
+            entries: HashMap::new(),
+        }
+    }
+
+    fn commit_parents(&mut self, at: Oid) -> Result<Vec<Oid>, String> {
+        if let Some(parents) = self.parent_lists.get(&at) {
+            return Ok(parents.clone());
+        }
+        let commit = self
+            .repo
+            .find_commit(at)
+            .map_err(|error| error.to_string())?;
+        let parents = history::parents(self.repo, &commit).map_err(|error| error.to_string())?;
+        self.parent_lists.insert(at, parents.clone());
+        Ok(parents)
+    }
+
+    fn pm_tree_oid(&mut self, at: Oid) -> Result<Option<Oid>, String> {
+        if let Some(&cached) = self.pm_trees.get(&at) {
+            return Ok(cached);
+        }
+        let tree = self
+            .repo
+            .find_commit(at)
+            .and_then(|commit| commit.tree())
+            .map_err(|error| format!("cannot read {at}: {error}"))?;
+        let pm = match tree.get_name("project-management") {
+            Some(entry) if entry.kind() == Some(git2::ObjectType::Tree) => Some(entry.id()),
+            _ => None,
+        };
+        self.pm_trees.insert(at, pm);
+        Ok(pm)
+    }
+
+    fn entry_at(&mut self, at: Oid, path: &str) -> Result<Option<Oid>, String> {
+        let Some(rel) = path.strip_prefix("project-management/") else {
+            return home::entry_at(self.repo, at, path);
+        };
+        let Some(pm_oid) = self.pm_tree_oid(at)? else {
+            return Ok(None);
+        };
+        let key = (pm_oid, rel.to_string());
+        if let Some(&cached) = self.entries.get(&key) {
+            return Ok(cached);
+        }
+        let pm_tree = self
+            .repo
+            .find_tree(pm_oid)
+            .map_err(|error| format!("cannot read {at}: {error}"))?;
+        let found = match pm_tree.get_path(std::path::Path::new(rel)) {
+            Ok(entry) => Some(entry.id()),
+            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+            Err(error) => return Err(format!("cannot read {path} at {at}: {error}")),
+        };
+        self.entries.insert(key, found);
+        Ok(found)
+    }
+
+    fn exact_record_at(
+        &mut self,
+        at: Oid,
+        record: &RecordView,
+        expected_oid: Option<Oid>,
+    ) -> Result<bool, String> {
+        let Some(oid) = self.entry_at(at, &record.path)? else {
+            return Ok(false);
+        };
+        if expected_oid == Some(oid) {
+            return Ok(true);
+        }
+        Ok(record_at(self.repo, at, record)?.is_some_and(|old| old.content == record.content))
+    }
+}
+
+/// Precomputed commit-range membership sets for `matching_landing_cached` so
+/// walking `tip`'s chain never repeats full-history `graph_descendant_of`
+/// walks to the repository root for every changed record (TSK-1760).
+struct LandingRange {
+    not_in_base: Option<HashSet<Oid>>,
+    not_in_head: HashSet<Oid>,
+    is_shallow: bool,
+}
+
+impl LandingRange {
+    fn new(repo: &Repository, tip: Oid, head: Oid, base: Option<Oid>) -> Result<Self, String> {
+        let collect = |hide: Oid| -> Result<HashSet<Oid>, String> {
+            let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
+            walk.push(tip)
+                .and_then(|()| walk.hide(hide))
+                .map_err(|error| error.to_string())?;
+            let mut set = HashSet::new();
+            for item in walk {
+                set.insert(item.map_err(|error| error.to_string())?);
+            }
+            Ok(set)
+        };
+        let not_in_base = base.map(collect).transpose()?;
+        let not_in_head = collect(head)?;
+        Ok(Self {
+            not_in_base,
+            not_in_head,
+            is_shallow: repo.is_shallow(),
+        })
+    }
+
+    /// Whether `at` (reachable from `tip`) is an ancestor of `base`.
+    fn in_base(&self, repo: &Repository, at: Oid, base: Option<Oid>) -> Result<bool, String> {
+        let Some(base) = base else {
+            return Ok(false);
+        };
+        if let Some(not_in_base) = &self.not_in_base {
+            if not_in_base.contains(&at) {
+                return Ok(false);
+            }
+            if !self.is_shallow {
+                return Ok(true);
+            }
+        }
+        is_ancestor_or_same(repo, at, base)
+    }
+
+    /// Whether `at` (reachable from `tip`) is an ancestor of `head`.
+    fn in_head(&self, repo: &Repository, at: Oid, head: Oid) -> Result<bool, String> {
+        if self.not_in_head.contains(&at) {
+            return Ok(false);
+        }
+        if !self.is_shallow {
+            return Ok(true);
+        }
+        is_ancestor_or_same(repo, at, head)
+    }
+}
+
+fn merged_records_cached<'a>(
     repo: &Repository,
     base: Oid,
     head: Oid,
     graph: &'a Graph,
+    pm_cache: &mut PmTreeCache<'_>,
 ) -> Result<Vec<&'a RecordView>, String> {
-    let before = Graph::from_revision(repo, &base.to_string())?;
+    // Pre-seed the revision blob cache with `graph`'s already-parsed records so
+    // loading `base` only parses records whose blob changed in `base..head`.
+    let mut blob_cache: HashMap<(RecordKind, Oid), RecordView> = graph
+        .records
+        .values()
+        .filter_map(|record| {
+            Oid::hash_object(git2::ObjectType::Blob, record.content.as_bytes())
+                .ok()
+                .map(|oid| ((record.kind, oid), record.clone()))
+        })
+        .collect();
+    let before = Graph::from_revision_cached(repo, &base.to_string(), &mut blob_cache)?;
     let changed: Vec<_> = graph
         .records
         .values()
@@ -475,9 +656,23 @@ fn merged_records<'a>(
                 .is_some_and(|old| old.path == record.path && old.content == record.content)
         })
         .collect();
+    if changed.is_empty() {
+        return Ok(Vec::new());
+    }
+    // One O(|base..head|) revwalk determines which commits on `head`'s chain
+    // are strictly newer than `base` without repeated full-history ancestry
+    // queries to the repository root (TSK-1760).
+    let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
+    walk.push(head)
+        .and_then(|()| walk.hide(base))
+        .map_err(|error| error.to_string())?;
+    let mut in_range = HashSet::new();
+    for item in walk {
+        in_range.insert(item.map_err(|error| error.to_string())?);
+    }
     let mut merged = Vec::new();
     for record in changed {
-        if arrived_by_merge(repo, record, head, base)? {
+        if arrived_by_merge_cached(repo, record, head, base, &in_range, pm_cache)? {
             merged.push(record);
         }
     }
@@ -773,27 +968,36 @@ fn on_home_chain(repo: &Repository, head: Oid, mut tip: Oid) -> Result<bool, Str
 
 /// Whether the current record was introduced by a merge's other parent,
 /// rather than written on the receiver's first-parent path.
-fn arrived_by_merge(
+fn arrived_by_merge_cached(
     repo: &Repository,
     record: &RecordView,
     mut at: Oid,
     base: Oid,
+    in_range: &HashSet<Oid>,
+    pm_cache: &mut PmTreeCache<'_>,
 ) -> Result<bool, String> {
+    let expected = Oid::hash_object(git2::ObjectType::Blob, record.content.as_bytes()).ok();
+    let under_pm = record.path.starts_with("project-management/");
     loop {
-        if is_ancestor_or_same(repo, at, base)? {
+        if !in_range.contains(&at) && is_ancestor_or_same(repo, at, base)? {
             return Ok(false);
         }
-        let commit = repo.find_commit(at).map_err(|error| error.to_string())?;
-        let parents = history::parents(repo, &commit).map_err(|error| error.to_string())?;
-        let Some(first) = parents.first() else {
+        let parents = pm_cache.commit_parents(at)?;
+        let Some(&first) = parents.first() else {
             return Ok(false);
         };
-        if record_at(repo, *first, record)?.is_some_and(|old| old.content == record.content) {
-            at = *first;
+        // By induction `at` holds `record`; if `first` has the identical
+        // `project-management/` subtree OID it holds `record` too.
+        if under_pm && pm_cache.pm_tree_oid(at)? == pm_cache.pm_tree_oid(first)? {
+            at = first;
             continue;
         }
-        for parent in parents.iter().skip(1) {
-            if record_at(repo, *parent, record)?.is_some_and(|old| old.content == record.content) {
+        if pm_cache.exact_record_at(first, record, expected)? {
+            at = first;
+            continue;
+        }
+        for &parent in parents.iter().skip(1) {
+            if pm_cache.exact_record_at(parent, record, expected)? {
                 return Ok(true);
             }
         }
@@ -805,34 +1009,43 @@ fn arrived_by_merge(
 fn matching_landing(
     repo: &Repository,
     record: &RecordView,
-    mut at: Oid,
+    at: Oid,
     head: Oid,
     base: Option<Oid>,
 ) -> Result<Option<Oid>, String> {
+    let range = LandingRange::new(repo, at, head, base)?;
+    let mut pm_cache = PmTreeCache::new(repo);
+    matching_landing_cached(repo, record, at, head, base, &range, &mut pm_cache)
+}
+
+fn matching_landing_cached(
+    repo: &Repository,
+    record: &RecordView,
+    mut at: Oid,
+    head: Oid,
+    base: Option<Oid>,
+    range: &LandingRange,
+    pm_cache: &mut PmTreeCache<'_>,
+) -> Result<Option<Oid>, String> {
+    let expected = Oid::hash_object(git2::ObjectType::Blob, record.content.as_bytes()).ok();
     let mut found = None;
     loop {
-        if base
-            .map(|base| is_ancestor_or_same(repo, at, base))
-            .transpose()?
-            .unwrap_or(false)
-        {
+        if range.in_base(repo, at, base)? {
             // A contiguous matching version that began before the range is not a new import.
-            return if found.is_some()
-                && record_at(repo, at, record)?.is_some_and(|old| old.content == record.content)
-            {
+            return if found.is_some() && pm_cache.exact_record_at(at, record, expected)? {
                 Ok(None)
             } else {
                 Ok(found)
             };
         }
-        let same =
-            record_at(repo, at, record)?.is_some_and(|other| other.content == record.content);
-        if same && is_ancestor_or_same(repo, at, head)? {
+        let same = pm_cache.exact_record_at(at, record, expected)?;
+        if same && range.in_head(repo, at, head)? {
             found = Some(at);
         } else if found.is_some() {
             break;
         }
-        let Some(parent) = first_parent(repo, at)? else {
+        let parents = pm_cache.commit_parents(at)?;
+        let Some(&parent) = parents.first() else {
             break;
         };
         at = parent;
@@ -843,6 +1056,7 @@ fn matching_landing(
 #[allow(clippy::too_many_arguments)] // The same guarded landing inputs as prove_record.
 fn prove_retired_record(
     repo: &Repository,
+    store: &mut super::super::landing::RecordStore<'_>,
     record: &RecordView,
     home: &str,
     default_tip: Oid,
@@ -882,6 +1096,7 @@ fn prove_retired_record(
         .ok_or("the retired home's source chain has no exact record landing")?;
     let proof = prove_record(
         repo,
+        store,
         record,
         declared,
         *source,
@@ -1051,6 +1266,7 @@ impl<'r> Cutover<'r> {
 #[allow(clippy::too_many_arguments)]
 fn prove_record(
     repo: &Repository,
+    store: &mut super::super::landing::RecordStore<'_>,
     record: &RecordView,
     home: &str,
     tip: Oid,
@@ -1068,9 +1284,12 @@ fn prove_record(
     if parents.len() > 1 && !is_clean_remerge(repo, &commit).map_err(|error| error.to_string())? {
         return Err("the home landing contains an unreviewed merge resolution".into());
     }
-    let home_anchor = verify_record_home(repo, record, home, landed, &parents, base, head, walk)?;
+    let home_anchor = verify_record_home(
+        repo, store, record, home, landed, &parents, base, head, walk,
+    )?;
     if let Some(proof) = prove_retired_record(
         repo,
+        store,
         record,
         home,
         default_tip,
@@ -1096,6 +1315,7 @@ fn prove_record(
             .ok_or("the original record has no landing on the home")?;
         prove_record(
             repo,
+            store,
             &original,
             home,
             tip,
@@ -1162,6 +1382,7 @@ fn prove_record(
 #[allow(clippy::too_many_arguments)] // The landing, the range and the walk.
 fn verify_record_home(
     repo: &Repository,
+    store: &mut super::super::landing::RecordStore<'_>,
     record: &RecordView,
     home: &str,
     landed: Oid,
@@ -1173,13 +1394,7 @@ fn verify_record_home(
     let mut anchor = None;
     if record.kind == RecordKind::Task {
         let uid = record_uid(&record.content);
-        match presence_at(
-            repo,
-            landed,
-            &record.id,
-            uid.as_deref(),
-            &own_file_name(record),
-        ) {
+        match store.presence_at(landed, &record.id, uid.as_deref()) {
             Presence::Present(source) if source.content == record.content => {}
             _ => return Err("the home record identity is ambiguous or changed".into()),
         }
@@ -1214,7 +1429,7 @@ fn verify_record_home(
     // included, refuses, and so does a base that amended and restored the
     // criteria.
     if record.kind == RecordKind::Task {
-        use super::super::landing::{Authority, Identity, Outside, RecordStore};
+        use super::super::landing::{Authority, Identity, Outside};
         let identity = Identity::of(record);
         let outside = Outside {
             head,
@@ -1223,7 +1438,6 @@ fn verify_record_home(
             own: &[],
             replaced: None,
         };
-        let mut store = RecordStore::new(repo);
         let full = store.judge(&identity, &[base, landed], &outside);
         let mut criteria = full.criteria;
         if full.diverged
