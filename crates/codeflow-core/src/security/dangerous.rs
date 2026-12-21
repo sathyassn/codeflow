@@ -1205,7 +1205,10 @@ fn without_redirections(segment: &str) -> String {
                 if chars[op_start..index] == ['<', '<'] && chars.get(index) == Some(&'-') {
                     index += 1;
                 }
-                while chars.get(index).is_some_and(|c| c.is_whitespace()) {
+                while chars
+                    .get(index)
+                    .is_some_and(|c| crate::hooks::git_guard::shell_blank(*c))
+                {
                     index += 1;
                 }
                 let mut target_quote: Option<char> = None;
@@ -1215,7 +1218,12 @@ fn without_redirections(segment: &str) -> String {
                         Some(active) if next == active => target_quote = None,
                         None if next == '\'' || next == '"' => target_quote = Some(next),
                         None if next == '\\' => index += 1,
-                        None if next.is_whitespace() || next == '<' || next == '>' => break,
+                        None if crate::hooks::git_guard::shell_blank(next)
+                            || next == '<'
+                            || next == '>' =>
+                        {
+                            break
+                        }
                         Some(_) | None => {}
                     }
                     index += 1;
@@ -1223,7 +1231,7 @@ fn without_redirections(segment: &str) -> String {
                 out.push(' ');
                 word_start = out.len();
             }
-            c if c.is_whitespace() => {
+            c if crate::hooks::git_guard::shell_blank(c) => {
                 out.push(c);
                 word_start = out.len();
             }
