@@ -1,0 +1,11 @@
+id = "TSK-1761"
+uid = "f86adaa1-79ae-4ae6-8526-82f220555aa4"
+kind = "TSK"
+title = "Gate stale work records: fail PR/CI on landed-but-open tasks, flag stale in_progress epics, and support superseded lifecycle state"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T17:13:58Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
