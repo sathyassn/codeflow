@@ -1145,6 +1145,90 @@ fn check_disk_operations(cmd: &str) -> Option<Verdict> {
     None
 }
 
+/// Remove the unquoted redirections from one command segment, so the
+/// permission check reads only the operands the command receives.
+///
+/// The shell hands a redirection target to no program: in
+/// `chmod -R u+w build > /dev/null` the operand is `build`, and `/dev/null`
+/// only receives output. Read as an operand, that target was refused as a
+/// system directory. An operator is a `<` or `>` outside quotes and not
+/// escaped by a backslash, with an all-digit word before it as the
+/// redirected descriptor; its target word is removed with it. A quoted or
+/// escaped `>` is a literal argument and stays, so the operand after it is
+/// still judged. A redirection fused to an operand (`/etc>/dev/null`) is split
+/// off, so the operand is judged on its own. Segments arrive already split on
+/// `&` and `|` by [`command_segments`], so `>&` and `>|` forms reach here
+/// without their `&` or `|`.
+fn without_redirections(segment: &str) -> String {
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len());
+    let mut word_start = 0;
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        index += 1;
+        if let Some(active) = quote {
+            out.push(ch);
+            if ch == active {
+                quote = None;
+            } else if ch == '\\' && active == '"' {
+                if let Some(&next) = chars.get(index) {
+                    out.push(next);
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => {
+                quote = Some(ch);
+                out.push(ch);
+            }
+            '\\' => {
+                out.push(ch);
+                if let Some(&next) = chars.get(index) {
+                    out.push(next);
+                    index += 1;
+                }
+            }
+            '<' | '>' => {
+                if out[word_start..].chars().all(|c| c.is_ascii_digit()) {
+                    out.truncate(word_start);
+                }
+                while matches!(chars.get(index), Some('<' | '>')) {
+                    index += 1;
+                }
+                if chars.get(index) == Some(&'-') {
+                    index += 1;
+                }
+                while chars.get(index).is_some_and(|c| c.is_whitespace()) {
+                    index += 1;
+                }
+                let mut target_quote: Option<char> = None;
+                while let Some(&next) = chars.get(index) {
+                    match target_quote {
+                        Some(active) if next == active => target_quote = None,
+                        None if next == '\'' || next == '"' => target_quote = Some(next),
+                        None if next == '\\' => index += 1,
+                        None if next.is_whitespace() || next == '<' || next == '>' => break,
+                        Some(_) | None => {}
+                    }
+                    index += 1;
+                }
+                out.push(' ');
+                word_start = out.len();
+            }
+            c if c.is_whitespace() => {
+                out.push(c);
+                word_start = out.len();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn check_permission_changes(cmd: &str) -> Option<Verdict> {
     if chmod_777_re().is_match(cmd) {
         return Some(block(
@@ -1168,7 +1252,7 @@ fn check_permission_changes(cmd: &str) -> Option<Verdict> {
         ));
     }
     for segment in command_segments(cmd) {
-        let tokens = effective_invocation(&command_tokens(segment));
+        let tokens = effective_invocation(&command_tokens(&without_redirections(segment)));
         let Some(program) = tokens.first().map(|token| program_name(token)) else {
             continue;
         };
@@ -1678,6 +1762,83 @@ mod tests {
         assert!(DangerousModule
             .check(&ctx("chmod -R 755 ~/code/app/target"))
             .is_none());
+    }
+
+    /// A redirection target is not an operand: `> /dev/null` on a recursive
+    /// `chmod` of a worktree lane was refused as a system directory (v4.1.1).
+    #[test]
+    fn recursive_permission_change_ignores_redirection_targets() {
+        let lane = format!(
+            "{}/.dev/lanes/page-viewer/work/L1",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        for cmd in [
+            format!("chmod -R u+w {lane}"),
+            format!("chmod -R u+w {lane} 2> /dev/null"),
+            format!("chmod -R u+w {lane} > /dev/null 2>&1 || true"),
+            format!("chmod -R u+w {lane} >> /dev/null"),
+            format!("chmod -R u+w {lane} < /dev/null"),
+            format!("chmod -R u+w {lane} 2>/dev/null"),
+            "chmod -R u+w .dev/lanes/page-viewer/work/L1 2> /dev/null".to_string(),
+            "chown -R \"$USER\" .dev/lanes 1> /dev/null".to_string(),
+        ] {
+            assert!(
+                DangerousModule.check(&ctx(&cmd)).is_none(),
+                "should allow: {cmd}"
+            );
+        }
+    }
+
+    /// System directories stay refused whatever redirection surrounds them,
+    /// and a quoted or escaped `>` is a literal argument, never a redirection.
+    #[test]
+    fn recursive_permission_change_on_system_directories_still_blocks() {
+        for cmd in [
+            "chmod -R u+w /dev",
+            "chmod -R u+w /etc",
+            "chmod -R u+w /usr",
+            "chmod -R u+w /dev 2> /dev/null",
+            "chmod -R 755 /etc > /dev/null 2>&1",
+            "chmod -R 755 /etc>/dev/null",
+            "chmod -R 755 2>/dev/null /usr",
+            "chmod -R 755 > /dev/null /var",
+            "chmod -R 755 \">\" /etc",
+            "chmod -R 755 '>' /etc",
+            "chmod -R 755 \\> /etc",
+            "chown -R root /dev 2> /dev/null",
+            "sudo chgrp -R staff /bin < /dev/null",
+        ] {
+            let verdict = DangerousModule.check(&ctx(cmd));
+            assert!(verdict.is_some(), "should block: {cmd}");
+        }
+    }
+
+    #[test]
+    fn without_redirections_removes_only_unquoted_operators_and_targets() {
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R u+w a 2> /dev/null")),
+            ["chmod", "-R", "u+w", "a"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R u+w a >/dev/null b")),
+            ["chmod", "-R", "u+w", "a", "b"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 /etc>/dev/null")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("cat <<-EOF x")),
+            ["cat", "x"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 \">\" /etc")),
+            ["chmod", "-R", "755", ">", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 > \"/dev/x y\" /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
     }
 
     #[test]
