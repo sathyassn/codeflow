@@ -1,0 +1,11 @@
+id = "TSK-1756"
+uid = "cbebb0d2-2060-4472-8d48-4f2e505b6681"
+kind = "TSK"
+title = "fix(release): use refs/tags/ in release-post-announce tag lookup"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T07:25:26Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
