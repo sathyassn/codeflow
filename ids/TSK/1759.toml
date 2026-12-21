@@ -1,0 +1,11 @@
+id = "TSK-1759"
+uid = "500e11ba-bccc-459d-91c4-e284b9ba7bce"
+kind = "TSK"
+title = "Refresh text-guard-invariant corpus baseline against current main"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T14:02:36Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
