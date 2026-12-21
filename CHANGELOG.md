@@ -280,18 +280,13 @@ erratum below, never an edit of the section.
   push to `main` under unique per-push concurrency groups.
 
 <!-- codeflow:release-impact patch -->
-- **Prevent `git.policy_authority` from scanning `grep` data file arguments as executed scripts (`TSK-1751`).**
-  Narrowed `git-guard` speculative `unread_starts` script inspection and
-  trailing-`$` program-word expansion handling so plain non-executable data
-  files over the 256 KiB `SCRIPT_INSPECT_LIMIT` passed to `grep`, `egrep`,
-  `fgrep`, or `rg` (including unquoted `$` regex anchors and single-segment
-  unread-launcher wrappers without write redirections or substitutions) are no
-  longer misclassified as executed scripts. On non-Unix platforms, skipping
-  requires an explicit allowlisted plain data-file extension. Explicit shells
-  and interpreters (`sh`, `bash`, `python3`, `node`, `perl`, `ruby`, `source`),
-  direct executable or `#!` scripts, `rg --pre` preprocessors, multi-segment
-  and quoted/escaped/path-qualified `chmod` chains, and unresolved command
-  substitutions (`$(...)`) remain inspected fail-closed.
+- **Hooks keep working while another session removes its worktree.** A guard
+  evaluation no longer fails with `cannot read worktree registration: No such
+  file or directory` when a sibling linked worktree is removed or pruned
+  between reading the worktree list and reading that worktree's `gitdir`. A
+  registration whose `gitdir` is gone is read as Git reads it, as prunable;
+  its administrative directory stays protected, and every other broken
+  `gitdir` still refuses (TSK-1737).
 
 ## [4.0.0]
 
