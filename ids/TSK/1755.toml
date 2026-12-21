@@ -1,0 +1,11 @@
+id = "TSK-1755"
+uid = "82a6c1f8-dd83-43bb-a27b-b7364f85fe08"
+kind = "TSK"
+title = "docs: document non-PR epic-line landing via integrate --merge"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T07:25:07Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
