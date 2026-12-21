@@ -197,7 +197,9 @@ pub fn check_gate_grant_with(
     }))
 }
 
-/// Which source requires a grant, or `None` when neither does.
+/// Which source requires a grant, or `None` when neither does. Both
+/// sources are read and validated before either decides, so a malformed
+/// value in one refuses even when the other requires a grant.
 fn required_by(
     root: &Path,
     var: &impl Fn(&str) -> Option<std::ffi::OsString>,
@@ -214,9 +216,6 @@ fn required_by(
             }
         },
     };
-    if from_env {
-        return Ok(Some(REQUIRE_ENV));
-    }
     let project = crate::hooks::policy::read_project_toml(root)
         .map_err(|e| format!("gate grant check refused: {e}"))?;
     let setting = project
@@ -231,17 +230,22 @@ fn required_by(
         .transpose()
         .map_err(|e| format!("gate grant check refused: {e}"))?
         .flatten();
-    match setting {
-        None | Some(toml::Value::Boolean(false)) => Ok(None),
-        Some(toml::Value::Boolean(true)) => Ok(Some(
-            "[testing] require_gate_grant in .codeflow/project.toml",
-        )),
-        Some(_) => Err(
-            "gate grant check refused: [testing] require_gate_grant in .codeflow/project.toml \
-             must be true or false"
-                .to_string(),
-        ),
-    }
+    let from_project = match setting {
+        None | Some(toml::Value::Boolean(false)) => false,
+        Some(toml::Value::Boolean(true)) => true,
+        Some(_) => {
+            return Err("gate grant check refused: [testing] require_gate_grant in \
+                 .codeflow/project.toml must be true or false"
+                .to_string())
+        }
+    };
+    Ok(if from_env {
+        Some(REQUIRE_ENV)
+    } else if from_project {
+        Some("[testing] require_gate_grant in .codeflow/project.toml")
+    } else {
+        None
+    })
 }
 
 /// Refuse a grant path inside the gated repository, comparing resolved
@@ -520,5 +524,41 @@ mod tests {
                 "{text}: {error}"
             );
         }
+    }
+
+    // Both sources are validated: a malformed project setting refuses even
+    // when the environment requires a grant and a valid grant is named, and
+    // an unreadable environment value refuses even when the project
+    // requires a grant.
+    #[test]
+    fn each_source_is_validated_when_the_other_requires() {
+        let on = OsString::from("1");
+        for text in [
+            "[testing\n",
+            "testing = 1\n",
+            "[testing]\nrequire_gate_grant = \"yes\"\n",
+        ] {
+            let f = fixture(Some(text));
+            let grant = write_grant(&f, &grant_json(&f.head, NOW + 600));
+            let file = grant.as_os_str().to_owned();
+            let error =
+                check(&f, "full", &[(REQUIRE_ENV, &on), (GRANT_FILE_ENV, &file)]).unwrap_err();
+            assert!(
+                error.contains("gate grant check refused"),
+                "{text}: {error}"
+            );
+        }
+
+        let f = fixture(Some("[testing]\nrequire_gate_grant = true\n"));
+        let grant = write_grant(&f, &grant_json(&f.head, NOW + 600));
+        let file = grant.as_os_str().to_owned();
+        let maybe = OsString::from("yes");
+        let error = check(
+            &f,
+            "full",
+            &[(REQUIRE_ENV, &maybe), (GRANT_FILE_ENV, &file)],
+        )
+        .unwrap_err();
+        assert!(error.contains("must be 1, true, 0 or false"), "{error}");
     }
 }

@@ -165,3 +165,25 @@ fn quick_runs_need_no_grant() {
     assert!(out.status.success(), "{}", text(&out));
     assert!(dir.path().join("ran.txt").exists(), "{}", text(&out));
 }
+
+/// A malformed `[testing] require_gate_grant` refuses even when the
+/// environment requires a grant and a valid grant is named: both sources
+/// are validated before either decides.
+#[test]
+fn a_malformed_project_setting_refuses_even_when_the_environment_requires() {
+    let dir = repo(CONFIG);
+    std::fs::write(
+        dir.path().join(".codeflow/project.toml"),
+        "[testing]\nrequire_gate_grant = \"yes\"\n",
+    )
+    .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let grants = tempfile::tempdir().unwrap();
+    let grant = write_grant(grants.path(), &head(dir.path()), now() + 600);
+    let out = full(dir.path(), home.path(), true, Some(&grant));
+    let text = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("gate grant check refused"), "{text}");
+    assert!(text.contains("must be true or false"), "{text}");
+    assert!(!dir.path().join("ran.txt").exists(), "a target ran: {text}");
+}
