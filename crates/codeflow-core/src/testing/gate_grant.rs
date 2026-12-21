@@ -104,7 +104,7 @@ pub fn check_gate_grant(root: &Path, mode: &str) -> Result<Option<Admitted>, Str
     check_gate_grant_with(root, mode, |name| std::env::var_os(name), now)
 }
 
-/// [`check_gate_grant`] with the environment read through `env` and the
+/// [`check_gate_grant`] with the environment read through `var` and the
 /// time given as `now` in Unix seconds.
 ///
 /// # Errors
@@ -112,13 +112,13 @@ pub fn check_gate_grant(root: &Path, mode: &str) -> Result<Option<Admitted>, Str
 pub fn check_gate_grant_with(
     root: &Path,
     mode: &str,
-    env: impl Fn(&str) -> Option<std::ffi::OsString>,
+    var: impl Fn(&str) -> Option<std::ffi::OsString>,
     now: u64,
 ) -> Result<Option<Admitted>, String> {
     if mode != GRANTED_MODE {
         return Ok(None);
     }
-    let Some(source) = required_by(root, &env)? else {
+    let Some(source) = required_by(root, &var)? else {
         return Ok(None);
     };
     let refuse = |reason: String| {
@@ -128,7 +128,7 @@ pub fn check_gate_grant_with(
              to its path"
         )
     };
-    let file = match env(GRANT_FILE_ENV) {
+    let file = match var(GRANT_FILE_ENV) {
         Some(value) if !value.is_empty() => PathBuf::from(value),
         _ => return Err(refuse(format!("{GRANT_FILE_ENV} is not set"))),
     };
@@ -200,9 +200,9 @@ pub fn check_gate_grant_with(
 /// Which source requires a grant, or `None` when neither does.
 fn required_by(
     root: &Path,
-    env: &impl Fn(&str) -> Option<std::ffi::OsString>,
+    var: &impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Option<&'static str>, String> {
-    let from_env = match env(REQUIRE_ENV) {
+    let from_env = match var(REQUIRE_ENV) {
         None => false,
         Some(value) => match value.to_str() {
             Some("1" | "true") => true,
