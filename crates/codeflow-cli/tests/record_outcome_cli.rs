@@ -227,7 +227,7 @@ fn fill_worked_import_records(root: &Path) {
         )
         .replacen(
             "\n## Edge cases\n",
-            "\nA row with no email stops the import, the caller sees the line number of the row, and stored customers stay unchanged.\n\n## Edge cases\n",
+            "\nA row with no email stops the import, the caller sees the line number of the row, and stored customers stay unchanged. Evidence: `failed_import_keeps_existing_customers`.\n\n## Edge cases\n",
             1,
         )
         .replacen(
@@ -340,7 +340,12 @@ fn worked_brief_negative_example_and_review_notes_journey() {
     let spec_saved = read(root, "project-management/specs/SPC-001.md");
     let epic_saved = read(root, "project-management/epics/EPC-001.md");
     let task_saved = read(root, "project-management/tasks/TSK-001.md");
-    assert!(spec_saved.contains("support agent") && spec_saved.contains("line number"));
+    assert!(
+        spec_saved.contains("support agent")
+            && spec_saved.contains("line number")
+            && spec_saved.contains("Evidence: `failed_import_keeps_existing_customers`."),
+        "spec must link its failure boundary to observable evidence: {spec_saved}"
+    );
     assert!(
         epic_saved.contains("support agent")
             && epic_saved.contains("failed_import_keeps_existing_customers")
