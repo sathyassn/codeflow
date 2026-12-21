@@ -98,6 +98,19 @@ erratum below, never an edit of the section.
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
+- **Windows release-candidate guard and test portability (`TSK-1749`).**
+  Excluded read-only Go subcommands (`list`, `test`, `vet`, `env`, `version`)
+  from `conservative_read_roots` in `security/interpreter` so Go single-dash
+  flags (`-json`) are not misread as POSIX archive flags containing `o` and
+  `./...` is not probed as a recursive filesystem glob on Windows. Quoted
+  temporary scratch paths with `shell_quote_path` and portable slashed paths
+  in `git_guard` `sed_grammar_tests` so POSIX shell lexing does not strip
+  Windows backslashes, and calibrated the wall-clock ceiling of
+  `test_large_single_quoted_python_heredoc_evaluates_fast` to 15 seconds under
+  debug, Windows, and `LLVM_PROFILE_FILE` runs while keeping the 2-second
+  ceiling for release builds.
+
+<!-- codeflow:release-impact patch -->
 - **Nested Git runner bodies keep per-word quoting provenance across alias
   expansion.** When `git for-each-repo`, `git bisect run`, multi-word
   `git submodule foreach`, external `git-<name>` programs, or nested runner
@@ -267,21 +280,13 @@ erratum below, never an edit of the section.
   push to `main` under unique per-push concurrency groups.
 
 <!-- codeflow:release-impact patch -->
-- **Guard checks read parsed commands and paths instead of quoted or heredoc text (TSK-1621).**
-  `git.hook_integrity` now preserves shell quote provenance in line-wide name scans,
-  disambiguates GNU and BSD `sed -i` script and backup arguments, allows passive
-  expression text in `sed` calls targeting files outside every repository and
-  enforcement path, and resolves absent parent directories by their longest existing
-  ancestor. `git.policy_authority`
-  no longer resolves `git -C` strings inside passive non-shell interpreter source
-  that is proven to only print or write string literals. `security.shell_startup`
-  recognizes read-only `date` calls and allows `patch -p1 --dry-run` on scratch
-  copies outside shell startup files, and
-  `security.dangerous_commands` allows recursive removal of a user-owned scratch
-  folder strictly below the working directory (or a verified scratch root) and
-  strictly below a system directory, while refusing `$HOME` and its ancestors.
-  All real enforcement writes, process-executing heredocs, startup writes, and
-  system directory removals remain refused.
+- **Hooks keep working while another session removes its worktree.** A guard
+  evaluation no longer fails with `cannot read worktree registration: No such
+  file or directory` when a sibling linked worktree is removed or pruned
+  between reading the worktree list and reading that worktree's `gitdir`. A
+  registration whose `gitdir` is gone is read as Git reads it, as prunable;
+  its administrative directory stays protected, and every other broken
+  `gitdir` still refuses (TSK-1737).
 
 ## [4.0.0]
 
