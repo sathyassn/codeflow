@@ -109,6 +109,19 @@ erratum below, never an edit of the section.
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
+- **Windows release-candidate guard and test portability (`TSK-1749`).**
+  Excluded read-only Go subcommands (`list`, `test`, `vet`, `env`, `version`)
+  from `conservative_read_roots` in `security/interpreter` so Go single-dash
+  flags (`-json`) are not misread as POSIX archive flags containing `o` and
+  `./...` is not probed as a recursive filesystem glob on Windows. Quoted
+  temporary scratch paths with `shell_quote_path` and portable slashed paths
+  in `git_guard` `sed_grammar_tests` so POSIX shell lexing does not strip
+  Windows backslashes, and calibrated the wall-clock ceiling of
+  `test_large_single_quoted_python_heredoc_evaluates_fast` to 15 seconds under
+  debug, Windows, and `LLVM_PROFILE_FILE` runs while keeping the 2-second
+  ceiling for release builds.
+
+<!-- codeflow:release-impact patch -->
 - **Nested Git runner bodies keep per-word quoting provenance across alias
   expansion.** When `git for-each-repo`, `git bisect run`, multi-word
   `git submodule foreach`, external `git-<name>` programs, or nested runner
@@ -267,6 +280,15 @@ erratum below, never an edit of the section.
   dangerous Git option (`--output`, `--ext-diff`, `--textconv`, `--no-index`,
   `-O`, `-c`, `-C`), interpreter, directory-change, untrusted-variable, and
   secret-read protections remain strictly blocked (item 2596).
+
+<!-- codeflow:release-impact patch -->
+- **Windows build portability, guard regressions, and main-push full-gate enforcement (`TSK-1738`).**
+  Resolved Windows `cfg(unix)` helper and CI step-timeout test portability
+  errors, restored runner directory-change wrapping and unbraced zsh length
+  expansion handling in the composed security guard, drained child pipes and
+  aligned CLI documentation and contract test pins, and updated the repository
+  CI workflow to run full Linux, Windows, coverage, and release gates on every
+  push to `main` under unique per-push concurrency groups.
 
 ## [4.0.0]
 

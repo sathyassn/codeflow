@@ -196,7 +196,7 @@ class GatesVerdictTests(BashVerdict):
     coverage not selected."""
 
     SCRIPT = GATES_SCRIPT
-    FULL = {"PARTS": "success", "RELEASE": "skipped", "SHARDS": "success", "REPORT": "success",
+    FULL = {"PARTS": "success", "RELEASE": "success", "SHARDS": "success", "REPORT": "success",
             "REUSE": "skipped", "REUSED": ""}
 
     def test_the_step_reads_no_event_base_or_tier(self):
@@ -205,7 +205,7 @@ class GatesVerdictTests(BashVerdict):
 
     def test_a_full_run_needs_every_part(self):
         self.assertEqual(self.verdict(self.FULL)[0], 0)
-        for key in ("PARTS", "SHARDS", "REPORT"):
+        for key in ("PARTS", "RELEASE", "SHARDS", "REPORT"):
             for state in ("skipped", "failure", "cancelled"):
                 with self.subTest(key=key, state=state):
                     code, out = self.verdict({**self.FULL, key: state})

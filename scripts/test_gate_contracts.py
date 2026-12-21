@@ -478,10 +478,10 @@ class GateContracts(unittest.TestCase):
         self.assertEqual(named('gates-release'), set(release_targets))
         condition = re.search(r'^    if: (.+)$', jobs['gates-release'], re.M).group(1)
         self.assertNotIn('integration/', condition)
-        # Temporary relaxation (operator decision, 2026-11-11): the release
-        # parts run only on the daily schedule and a manual dispatch.
+        # Every push to main/master, the daily schedule, and manual dispatch run
+        # the release parts; pull requests remain relaxed.
         self.assertNotIn('pull_request', condition)
-        for event in ("github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
+        for event in ("github.event_name == 'push'", "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(event, condition)
         self.assertIn('    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n',
                       jobs['gates-verdict'])
@@ -555,19 +555,19 @@ class GateContracts(unittest.TestCase):
         self.assertIn('cargo build --release --locked -p codeflow-cli', workflow)
 
     # Pull request runs, reruns included, keep one group per ref and cancel.
-    # Main and master pushes, schedule and dispatch runs are never cancelled
-    # in progress and cancel nothing. A push to an integration line starts no
-    # run (permanent placement, operator ruling 2026-11-11), so no push is
-    # cancelled. The event is in the group. A push rerun (run_attempt above
-    # 1) gets a group of its own run id and attempt and cancels nothing. The
+    # Every push run (and push rerun) gets a unique group with its run_id and
+    # run_attempt and cancels nothing, so a third push never cancels or
+    # replaces a pending second push. Schedule and dispatch runs are never
+    # cancelled in progress and cancel nothing. A push to an integration line
+    # starts no run (permanent placement, operator ruling 2026-11-11). The
     # exact text is pinned so a later edit cannot widen what cancels, and
     # each case is evaluated from the workflow's own text with GitHub's rules
     # for the subset it uses.
     CI_CONCURRENCY = (
         "\nconcurrency:\n"
-        "  group: ${{ (github.event_name != 'push' || github.run_attempt == 1) && "
+        "  group: ${{ github.event_name != 'push' && "
         "format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) || "
-        "format('{0}-push-rerun-{1}-{2}', github.workflow, github.run_id, github.run_attempt) }}\n"
+        "format('{0}-push-{1}-{2}-{3}', github.workflow, github.ref, github.run_id, github.run_attempt) }}\n"
         "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n\n"
     )
     LINE = 'refs/heads/integration/EPC-001-a-line'
@@ -611,21 +611,21 @@ class GateContracts(unittest.TestCase):
 
     def test_ci_cancels_only_pull_request_runs(self):
         cases = (
-            ('pull_request', 'refs/pull/7/merge', True),
-            ('push', 'refs/heads/main', False),
-            ('push', 'refs/heads/master', False),
+            ('pull_request', 'refs/pull/7/merge', True, 'codeflow-ci-pull_request-refs/pull/7/merge'),
+            ('push', 'refs/heads/main', False, 'codeflow-ci-push-refs/heads/main-42-1'),
+            ('push', 'refs/heads/master', False, 'codeflow-ci-push-refs/heads/master-42-1'),
             # The trigger runs no line push; were one to run, it would not cancel.
-            ('push', self.LINE, False),
-            ('schedule', 'refs/heads/main', False),
-            ('workflow_dispatch', 'refs/heads/main', False),
-            ('workflow_dispatch', self.LINE, False),
+            ('push', self.LINE, False, f'codeflow-ci-push-{self.LINE}-42-1'),
+            ('schedule', 'refs/heads/main', False, 'codeflow-ci-schedule-refs/heads/main'),
+            ('workflow_dispatch', 'refs/heads/main', False, 'codeflow-ci-workflow_dispatch-refs/heads/main'),
+            ('workflow_dispatch', self.LINE, False, f'codeflow-ci-workflow_dispatch-{self.LINE}'),
         )
         groups = {}
-        for event, ref, cancels in cases:
+        for event, ref, cancels, expected_group in cases:
             with self.subTest(event=event, ref=ref):
                 group, cancel = self.ci_concurrency(event, ref)
                 self.assertIs(cancel, cancels)
-                self.assertEqual(group, f'codeflow-ci-{event}-{ref}')
+                self.assertEqual(group, expected_group)
                 # GitHub compares groups without regard to case; no two of
                 # these cases can replace each other's runs.
                 self.assertNotIn(group.casefold(), groups)
@@ -640,16 +640,25 @@ class GateContracts(unittest.TestCase):
         self.assertIsNotNone(push, 'the push trigger lists its branches on one line')
         self.assertEqual(push.group(1), 'main, master')
 
-    def test_a_push_rerun_runs_alone_and_cancels_nothing(self):
+    def test_a_push_and_push_rerun_each_run_alone_and_cancel_nothing(self):
         for ref in ('refs/heads/main', 'refs/heads/master'):
+            # Consecutive pushes on the same ref get unique groups so a third
+            # push cannot cancel or replace a pending second push.
+            push_groups = set()
+            for run_id in ('9', '10', '11'):
+                group, cancel = self.ci_concurrency('push', ref, run_id, '1')
+                self.assertIs(cancel, False)
+                self.assertEqual(group, f'codeflow-ci-push-{ref}-{run_id}-1')
+                self.assertNotIn(group.casefold(), push_groups)
+                push_groups.add(group.casefold())
             newest = self.ci_concurrency('push', ref, '9', '1')
             for attempt in ('2', '3'):
                 with self.subTest(ref=ref, attempt=attempt):
                     group, cancel = self.ci_concurrency('push', ref, '5', attempt)
                     self.assertIs(cancel, False)
-                    self.assertEqual(group, f'codeflow-ci-push-rerun-5-{attempt}')
+                    self.assertEqual(group, f'codeflow-ci-push-{ref}-5-{attempt}')
                     self.assertNotEqual(group.casefold(), newest[0].casefold(),
-                                        'a rerun in the line group could cancel or replace the newest run')
+                                        'a rerun in the push group could cancel or replace the newest run')
                     self.assertNotEqual(group, self.ci_concurrency('push', ref, '6', attempt)[0])
         # A pull request rerun keeps the pull request rule.
         self.assertEqual(self.ci_concurrency('pull_request', 'refs/pull/7/merge', '5', '2'),
@@ -663,7 +672,7 @@ class GateContracts(unittest.TestCase):
         block = workflow.split('\nconcurrency:\n', 1)[0].rsplit('\n\n', 1)[1]
         comment = ' '.join(line.removeprefix('#').strip() for line in block.splitlines())
         for needle in ('Pull request runs, reruns included', 'No other run is cancelled in progress',
-                       'push rerun', 'run_attempt', 'never a reuse source'):
+                       'push rerun', 'run_id', 'run_attempt', 'never a reuse source'):
             with self.subTest(needle=needle):
                 self.assertIn(needle, comment)
 

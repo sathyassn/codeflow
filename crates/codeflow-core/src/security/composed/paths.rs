@@ -1207,7 +1207,9 @@ fn substitution_bodies(word: &Word, depth: usize) -> Vec<String> {
         match part {
             Part::Subst { body, .. } | Part::ProcSubst(body) => bodies.push(body.clone()),
             Part::Param {
-                body, braced: true, ..
+                body,
+                form: super::ParamForm::Braced,
+                ..
             } => {
                 if let Ok((tokens, _)) = lex(body) {
                     for token in tokens {
