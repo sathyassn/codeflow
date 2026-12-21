@@ -279,6 +279,15 @@ erratum below, never an edit of the section.
   CI workflow to run full Linux, Windows, coverage, and release gates on every
   push to `main` under unique per-push concurrency groups.
 
+<!-- codeflow:release-impact patch -->
+- **Hooks keep working while another session removes its worktree.** A guard
+  evaluation no longer fails with `cannot read worktree registration: No such
+  file or directory` when a sibling linked worktree is removed or pruned
+  between reading the worktree list and reading that worktree's `gitdir`. A
+  registration whose `gitdir` is gone is read as Git reads it, as prunable;
+  its administrative directory stays protected, and every other broken
+  `gitdir` still refuses (TSK-1737).
+
 ## [4.0.0]
 
 ### Added

@@ -1026,8 +1026,9 @@ fn protected_paths(repo: &git2::Repository) -> Result<Vec<(PathBuf, bool, PathBu
     ));
     for admin in super::repo::registrations(repo)? {
         let registration = registration_at(&admin)?;
-        if registration.checkout.is_none() {
-            let marker = registration.marker;
+        // A registration withdrawn after the listing names no checkout path;
+        // its administrative directory stays protected with `worktrees`.
+        if let (None, Some(marker)) = (&registration.checkout, registration.marker) {
             let root = marker
                 .parent()
                 .ok_or("registration has no checkout parent")?
