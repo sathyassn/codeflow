@@ -775,6 +775,7 @@ fn expanded_integrity(
         for segment in segments {
             let mut tokens = shell_tokens(&segment);
             strip_reserved_words(&mut tokens);
+            let _written = WrittenWords::register(&tokens, &segment);
             let redirects = redirect_writes(&segment);
             let here = step.cwd.as_deref().unwrap_or(cwd);
             if let Some((program, _)) = strip_launchers(&tokens) {
@@ -1052,6 +1053,7 @@ fn evaluate_report_with_runners(
         if tokens.is_empty() {
             continue;
         }
+        let _written = WrittenWords::register(&tokens, segment);
 
         // An option value in a command language the guard does not read
         // may hold any command (TSK-1490).
@@ -2644,7 +2646,237 @@ pub(crate) fn token_integrity_path(token: &str, cwd: &Path, payload_cwd: &Path) 
     };
     words
         .iter()
-        .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd))
+        .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd, Patterns::Text))
+}
+
+/// The integrity path one of a writer's operands names (TSK-1684). An
+/// operand the shell passes as written, its pattern characters all quoted
+/// ([`WrittenWords::as_written`]), is judged by that literal name: no
+/// brace or pattern reading. An operand partly quoted is read from its
+/// marked form ([`WrittenWords::marked`], [`marked_integrity_path`]), so a
+/// quoted character matches only itself and an unquoted one keeps its
+/// pattern meaning. Any other operand is read as [`token_integrity_path`]
+/// reads it.
+fn operand_integrity_path<S: AsRef<str>>(
+    operands: &[S],
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Option<String> {
+    operands.iter().find_map(|operand| {
+        let operand = operand.as_ref();
+        if operand.is_empty() {
+            return token_integrity_path(operand, cwd, payload_cwd);
+        }
+        if WrittenWords::as_written(operand) {
+            return token_integrity_path_spelled(operand, cwd, payload_cwd, Patterns::None);
+        }
+        match WrittenWords::marked(operand) {
+            Some(marked) => marked_integrity_path(&marked, cwd, payload_cwd),
+            None => token_integrity_path(operand, cwd, payload_cwd),
+        }
+    })
+}
+
+/// How [`token_integrity_path_spelled`] reads the pattern syntax of a word.
+#[derive(Clone, Copy)]
+enum Patterns<'a> {
+    /// The word is a literal name: no pattern is expanded.
+    None,
+    /// Every pattern character of the word's text is active.
+    Text,
+    /// Only the pattern characters this pattern leaves unescaped are
+    /// active ([`marked_glob_word`]); the word has no syntax read
+    /// conservatively.
+    Escaped(&'a str),
+}
+
+/// The integrity path a partly quoted operand names, read from its marked
+/// form ([`ShellWord::marked`], TSK-1684 fix round 1): pattern syntax
+/// applies only to unquoted characters, and each quoted character matches
+/// only itself. A reading with no unquoted pattern character is the
+/// literal name the shell passes; zsh's exclusion `pat~other` is read by
+/// its part before an unquoted `~` ([`word_readings`]). A reading that
+/// holds unquoted syntax the guard reads conservatively
+/// ([`conservative_glob`]) is read as a whole-word pattern, as
+/// [`token_integrity_path`] reads it, and so is any word the guard does
+/// not place exactly: one the shell fills in, one with an unquoted leading
+/// `=` or tilde, one with an unquoted brace (kept a whole-word pattern, as
+/// in TSK-1684's first round), or any word on Windows, where a backslash
+/// separates paths.
+fn marked_integrity_path(marked: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
+    let text = unmarked(marked);
+    if cfg!(windows)
+        || expands_marked(marked)
+        || marked.contains('\\')
+        || marked.starts_with('=')
+        || marked.contains(['{', '}'])
+        || marked.starts_with('~')
+        || !marked.chars().any(|c| marked_char(c).is_some())
+    {
+        return token_integrity_path(&text, cwd, payload_cwd);
+    }
+    let Some(readings) = word_readings(marked) else {
+        return Some(BRACE_UNREAD.to_string());
+    };
+    readings.iter().find_map(|reading| {
+        let text = unmarked(reading);
+        if !has_glob(reading) {
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::None)
+        } else if conservative_glob(reading) {
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::Text)
+        } else {
+            let pattern = marked_glob_word(reading);
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::Escaped(&pattern))
+        }
+    })
+}
+
+/// A marked word ([`ShellWord::marked`]) as a pattern for [`WordGlob`]:
+/// each quoted character that pattern matching reads as syntax is escaped
+/// with a backslash, which [`shell_pattern`] reads as that literal
+/// character, and every other character is as written. The word holds no
+/// unquoted backslash, since an escape is marked.
+fn marked_glob_word(marked: &str) -> String {
+    let mut out = String::new();
+    for c in marked.chars() {
+        match marked_char(c) {
+            Some((c, _)) => {
+                if matches!(
+                    c,
+                    '*' | '?' | '[' | ']' | '^' | '#' | '(' | ')' | '|' | '~' | '<' | '>' | '\\'
+                ) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// The words of the command whose writes the guard is judging, with their
+/// quoting as written (TSK-1684), so an operand whose pattern characters
+/// are all quoted is judged as the literal name the shell passes.
+///
+/// The words are registered for one token list, by its address and length,
+/// and apply only while [`integrity_write_violation`] judges that same
+/// list. A list built in any other way (a body a shell runs, an alias
+/// rewrite, a `find -exec` or `xargs` child, a launcher's re-read) has no
+/// record, so its patterns are read as patterns, as before.
+#[derive(Clone, Default)]
+struct WrittenWords {
+    /// The address and length of the token list the words belong to.
+    tokens: Option<(usize, usize)>,
+    /// Each word's text, whether the shell passes it as written, and its
+    /// marked form ([`ShellWord::marked`]).
+    words: std::rc::Rc<[(String, bool, String)]>,
+    /// Whether the judgment of exactly that token list is running.
+    judging: bool,
+}
+
+thread_local! {
+    static WRITTEN_WORDS: std::cell::RefCell<WrittenWords> =
+        std::cell::RefCell::new(WrittenWords::default());
+}
+
+/// Restores the record that held before a [`WrittenWords`] scope.
+struct WrittenWordsScope(Option<WrittenWords>);
+
+impl Drop for WrittenWordsScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            WRITTEN_WORDS.with(|held| *held.borrow_mut() = previous);
+        }
+    }
+}
+
+impl WrittenWords {
+    /// Record the quoting of `tokens`, the words of `segment` after its
+    /// leading reserved words. When the words read again from `segment` do
+    /// not line up with `tokens`, nothing is recorded. Nor is it for a
+    /// segment with locale quoting (`$"..."`): bash can replace the string
+    /// with its translation, so the text written need not be the name
+    /// passed. ANSI-C quoting (`$'...'`) is decoded before this point, and
+    /// neither bash nor zsh expands a pattern inside it.
+    fn register(tokens: &[String], segment: &str) -> WrittenWordsScope {
+        let words = shell_words(segment);
+        let aligned = !segment.contains("$\"")
+            && words.len() >= tokens.len()
+            && words[words.len() - tokens.len()..]
+                .iter()
+                .zip(tokens)
+                .all(|(word, token)| word.text == *token);
+        let record = if aligned {
+            WrittenWords {
+                tokens: Some((tokens.as_ptr() as usize, tokens.len())),
+                words: words[words.len() - tokens.len()..]
+                    .iter()
+                    .map(|word| (word.text.clone(), word.as_written(), word.marked.clone()))
+                    .collect(),
+                judging: false,
+            }
+        } else {
+            WrittenWords::default()
+        };
+        WrittenWordsScope(Some(
+            WRITTEN_WORDS.with(|held| std::mem::replace(&mut *held.borrow_mut(), record)),
+        ))
+    }
+
+    /// Mark the judgment of `tokens` as running: the record applies when
+    /// it was registered for exactly this list, and is set aside for any
+    /// other list until the scope ends.
+    fn judging(tokens: &[String]) -> WrittenWordsScope {
+        let key = (tokens.as_ptr() as usize, tokens.len());
+        WrittenWordsScope(Some(WRITTEN_WORDS.with(|held| {
+            let mut held = held.borrow_mut();
+            let previous = held.clone();
+            held.judging = held.tokens == Some(key);
+            previous
+        })))
+    }
+
+    /// Whether `operand` is passed as written: a word of the command being
+    /// judged spells it with every pattern character quoted, and every word
+    /// whose text holds it is passed as written too. A word that holds the
+    /// text unquoted, such as an option value (`--target-directory=x*`) or a
+    /// redirection target, keeps the operand a pattern.
+    fn as_written(operand: &str) -> bool {
+        WRITTEN_WORDS.with(|held| {
+            let held = held.borrow();
+            held.judging
+                && held.words.iter().any(|(text, _, _)| text == operand)
+                && held
+                    .words
+                    .iter()
+                    .filter(|(text, _, _)| text.contains(operand))
+                    .all(|(_, written, _)| *written)
+        })
+    }
+
+    /// The marked form ([`ShellWord::marked`]) of the word of the command
+    /// being judged that spells `operand` (TSK-1684 fix round 1). `None`
+    /// unless the guard can place the quoting on exactly that word: every
+    /// word whose text holds `operand` spells exactly `operand`, and all of
+    /// them with the same quoting. Otherwise the caller reads the operand
+    /// as a whole-word pattern, as before.
+    fn marked(operand: &str) -> Option<String> {
+        WRITTEN_WORDS.with(|held| {
+            let held = held.borrow();
+            if !held.judging {
+                return None;
+            }
+            let mut holding = held
+                .words
+                .iter()
+                .filter(|(text, _, _)| text.contains(operand));
+            let (text, _, marked) = holding.next()?;
+            (text == operand
+                && holding.all(|(other, _, other_marked)| other == text && other_marked == marked))
+            .then(|| marked.clone())
+        })
+    }
 }
 
 /// [`token_integrity_path`] for a shell word with no unquoted pattern, brace,
@@ -2695,8 +2927,14 @@ fn token_integrity_path_quoted(
     token_integrity_path_literal(token, cwd, payload_cwd)
 }
 
-/// [`token_integrity_path`] for one word after brace expansion.
-fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
+/// [`token_integrity_path`] for one word after brace expansion. `patterns`
+/// says which of its pattern characters are active ([`Patterns`]).
+fn token_integrity_path_spelled(
+    token: &str,
+    cwd: &Path,
+    payload_cwd: &Path,
+    patterns: Patterns<'_>,
+) -> Option<String> {
     if token.is_empty() {
         return None;
     }
@@ -2706,7 +2944,7 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
         let slashed = token.replace('\\', "/");
         let base = crate::portable_path::without_streams(&slashed);
         if base != slashed {
-            if let Some(found) = token_integrity_path_spelled(&base, cwd, payload_cwd) {
+            if let Some(found) = token_integrity_path_spelled(&base, cwd, payload_cwd, patterns) {
                 return Some(found);
             }
         }
@@ -2714,11 +2952,15 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
     // A directory the guard cannot resolve (`~-`, `~user`, a value filled
     // in at run time): what follows it is read by name, and a last part
     // filled in at run time counts inside an enforcement directory it
-    // follows (`alias/$x` with `alias` linked to `.codeflow`).
-    if let Some(rest) = unknown_tilde_rest(token) {
-        return word_could_name(rest)
-            .or_else(|| rest.is_empty().then_some(BRACE_UNREAD_DIR))
-            .map(str::to_string);
+    // follows (`alias/$x` with `alias` linked to `.codeflow`). A leading
+    // tilde that was quoted (`Patterns::None` or `Patterns::Escaped`) is a
+    // literal name, not tilde expansion.
+    if matches!(patterns, Patterns::Text) {
+        if let Some(rest) = unknown_tilde_rest(token) {
+            return word_could_name(rest)
+                .or_else(|| rest.is_empty().then_some(BRACE_UNREAD_DIR))
+                .map(str::to_string);
+        }
     }
     if let Some(tail) = unresolved_tail(token) {
         if let Some(p) = word_could_name(tail) {
@@ -2741,11 +2983,16 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
     }
     token_integrity_path_literal(token, cwd, payload_cwd).or_else(|| {
         // A glob is expanded as the shell will, and each path it reaches is
-        // judged through symbolic links (TSK-216 round 4).
-        if !has_glob(token) {
-            return None;
-        }
-        match glob_integrity(token, cwd, payload_cwd) {
+        // judged through symbolic links (TSK-216 round 4). A literal name
+        // has no pattern to expand (TSK-1684), and in a partly quoted word
+        // only the unquoted pattern characters are active (fix round 1).
+        let found = match patterns {
+            Patterns::None => return None,
+            Patterns::Text if !has_glob(token) => return None,
+            Patterns::Text => glob_integrity(token, cwd, payload_cwd),
+            Patterns::Escaped(pattern) => escaped_glob_integrity(pattern, cwd, payload_cwd),
+        };
+        match found {
             Ok(found) => found.map(|_| "repository enforcement files".to_string()),
             Err(stop) => Some(stop.reason().to_string()),
         }
@@ -3578,6 +3825,7 @@ struct WordGlob {
     pattern: PathBuf,
     literal: usize,
     conservative: bool,
+    escaped: bool,
 }
 
 impl WordGlob {
@@ -3612,22 +3860,52 @@ impl WordGlob {
             literal: pattern.components().count().saturating_sub(own_parts),
             pattern,
             conservative: conservative_glob(own),
+            escaped: false,
+        }
+    }
+
+    /// A pattern from [`marked_glob_word`]: every backslash in its own
+    /// components escapes the next character, leading `~` and `$` were
+    /// literal (not expanded by the shell), and the word holds no unescaped
+    /// conservative syntax.
+    fn new_escaped(word: &str, cwd: &Path) -> Self {
+        let cwd = crate::portable_path::without_verbatim(cwd.to_path_buf());
+        let pattern = cwd.join(crate::portable_path::without_verbatim(PathBuf::from(word)));
+        let own_parts = Path::new(word)
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .count();
+        Self {
+            literal: pattern.components().count().saturating_sub(own_parts),
+            pattern,
+            conservative: false,
+            escaped: true,
         }
     }
 
     /// The literal directory the pattern starts from: its components before
     /// the first one of the word's own with pattern syntax.
     fn prefix(&self) -> PathBuf {
-        self.pattern
-            .components()
-            .enumerate()
-            .take_while(|(at, c)| {
-                *at < self.literal
-                    || !matches!(c, std::path::Component::Normal(_))
-                    || !has_glob(&c.as_os_str().to_string_lossy())
-            })
-            .map(|(_, c)| c)
-            .collect()
+        let mut out = PathBuf::new();
+        for (at, c) in self.pattern.components().enumerate() {
+            if at < self.literal || !matches!(c, std::path::Component::Normal(_)) {
+                out.push(c);
+                continue;
+            }
+            let text = c.as_os_str().to_string_lossy();
+            if self.escaped {
+                if has_unescaped_glob(&text) {
+                    break;
+                }
+                out.push(unescape_glob_component(&text));
+            } else {
+                if has_glob(&text) {
+                    break;
+                }
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Expand the pattern over the file system, as the shell would before
@@ -3663,7 +3941,15 @@ impl WordGlob {
     fn expand_with_limit(&self, limit: usize) -> Result<Vec<PathBuf>, GlobStop> {
         let mut read = 0;
         if !self.conservative {
-            return expand_components(&self.pattern, self.literal, false, false, &mut read, limit);
+            return expand_components(
+                &self.pattern,
+                self.literal,
+                false,
+                false,
+                self.escaped,
+                &mut read,
+                limit,
+            );
         }
         let prefix = self.prefix();
         let mut found = every_path_below_with_limit(&prefix, &mut read, limit)?;
@@ -3678,6 +3964,7 @@ impl WordGlob {
                 self.literal,
                 true,
                 true,
+                self.escaped,
                 &mut read,
                 limit,
             )?);
@@ -3723,6 +4010,7 @@ pub(crate) fn secret_glob_paths(word: &str, cwd: &Path) -> Result<Vec<PathBuf>, 
         expand_components(
             &glob.pattern,
             glob.literal,
+            false,
             false,
             false,
             &mut 0,
@@ -3908,6 +4196,7 @@ pub(crate) fn startup_glob_paths(
         literal,
         false,
         match_hidden,
+        false,
         &mut 0,
         GLOB_ENTRY_LIMIT,
     ) {
@@ -3927,15 +4216,52 @@ pub(crate) fn startup_glob_paths(
     }
 }
 
+/// Whether a component from [`marked_glob_word`] holds any unescaped
+/// pattern syntax. Each `\x` escape pair is replaced with a neutral
+/// character so adjacent characters cannot form `**` or `<n-m>`.
+fn has_unescaped_glob(text: &str) -> bool {
+    let mut unescaped = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let _ = chars.next();
+            unescaped.push('a');
+        } else {
+            unescaped.push(c);
+        }
+    }
+    has_glob(&unescaped)
+}
+
+/// Remove backslash escapes added by [`marked_glob_word`] from a literal
+/// path component.
+fn unescape_glob_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// [`WordGlob::expand`] one component at a time; the first `literal`
 /// components are never wild. `**` is zero or more directories. With
 /// `every_name`, each wild component matches every name, names that start
-/// with `.` included.
+/// with `.` included. With `escaped`, components at or after `literal` come
+/// from [`marked_glob_word`], so non-wild components unescape their
+/// backslashes and only unescaped pattern characters trigger matching.
 fn expand_components(
     pattern: &Path,
     literal: usize,
     every_name: bool,
     match_hidden: bool,
+    escaped: bool,
     read: &mut usize,
     limit: usize,
 ) -> Result<Vec<PathBuf>, GlobStop> {
@@ -3947,12 +4273,20 @@ fn expand_components(
     let mut current: Vec<PathBuf> = vec![PathBuf::new()];
     for (at, component) in pattern.components().enumerate() {
         let text = component.as_os_str().to_string_lossy();
-        let wild = at >= literal
-            && matches!(component, std::path::Component::Normal(_))
-            && has_glob(&text);
+        let own = at >= literal && matches!(component, std::path::Component::Normal(_));
+        let wild = own
+            && if escaped {
+                has_unescaped_glob(&text)
+            } else {
+                has_glob(&text)
+            };
         if !wild {
+            let unescaped = (escaped && own).then(|| unescape_glob_component(&text));
+            let part = unescaped
+                .as_deref()
+                .map_or(component.as_os_str(), std::ffi::OsStr::new);
             for path in &mut current {
-                path.push(component);
+                path.push(part);
             }
             continue;
         }
@@ -4044,6 +4378,21 @@ fn glob_reach(word: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
         Ok(found) => found.map(|path| format!("{path} (through `{word}`)")),
         Err(stop) => Some(format!("{} (through `{word}`)", stop.reason())),
     }
+}
+
+/// [`glob_integrity`] for a pattern from [`marked_glob_word`]: a backslash
+/// makes the next character literal, and the word holds no unescaped
+/// syntax read conservatively, so its expansion is never widened to every
+/// path below its prefix (TSK-1684 fix round 1).
+fn escaped_glob_integrity(
+    pattern: &str,
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Result<Option<String>, GlobStop> {
+    Ok(WordGlob::new_escaped(pattern, cwd)
+        .guarded_paths(cwd, payload_cwd)?
+        .iter()
+        .find_map(|path| resolved_path_integrity(path, cwd, payload_cwd)))
 }
 
 fn glob_integrity(word: &str, cwd: &Path, payload_cwd: &Path) -> Result<Option<String>, GlobStop> {
@@ -7090,6 +7439,10 @@ fn integrity_write_violation(
     payload_cwd: &Path,
     line: &str,
 ) -> Option<Violation> {
+    // Operands read as written only for the token list registered with its
+    // quoting; any other list (a body run by a shell, an alias rewrite, a
+    // `find -exec` child) has its patterns read as patterns (TSK-1684).
+    let _judging = WrittenWords::judging(tokens);
     if let Some(p) = redirect_integrity_path(redirects, cwd, payload_cwd) {
         return Some(hook_integrity_violation(
             level,
@@ -7650,7 +8003,7 @@ fn direct_write_violation(
         if paths.is_empty() && cmd == "find" {
             token_integrity_path(".", cwd, payload_cwd)
         } else {
-            arg_integrity_path(paths, cwd, payload_cwd)
+            operand_integrity_path(paths, cwd, payload_cwd)
                 .or_else(|| unresolved_names_enforcement(paths, line, cwd, payload_cwd))
         }
     }) {
@@ -7707,10 +8060,10 @@ fn sed_integrity_violation(
         if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
             let file = args[at].as_str();
             match words.as_ref().and_then(|words| words.get(at)) {
-                Some(word) if !word.pattern && !word.splits => {
+                Some(word) if !word.pattern && !word.splits && !line.contains("$\"") => {
                     token_integrity_path_quoted(file, word.fills(), cwd, payload_cwd)
                 }
-                _ => token_integrity_path(file, cwd, payload_cwd),
+                _ => operand_integrity_path(&[file], cwd, payload_cwd),
             }
         }) {
             return Some(hook_integrity_violation(
@@ -7771,7 +8124,7 @@ impl GitWriter<'_> {
     /// The integrity path one of `paths` names, as spelled or unresolved
     /// on a line that names an enforcement path.
     fn integrity(&self, paths: &[String]) -> Option<String> {
-        arg_integrity_path(paths, self.cwd, self.payload_cwd)
+        operand_integrity_path(paths, self.cwd, self.payload_cwd)
             .or_else(|| unresolved_names_enforcement(paths, self.line, self.cwd, self.payload_cwd))
     }
 
@@ -15929,6 +16282,15 @@ impl ShellWord {
         let equals = self.unquoted_prefix > 0 && self.text.starts_with('=');
         !(self.pattern || self.splits || equals)
     }
+
+    /// Whether the shell passes this word with the text written and no
+    /// expansion at all (TSK-1684): no pattern, brace or tilde syntax
+    /// outside quotes, no `$` or backquote expansion even inside double
+    /// quotes, no substitution the segmenter lifted out, and no leading
+    /// zsh `=` expansion.
+    fn as_written(&self) -> bool {
+        self.literal() && !self.expands && !expands_marked(&self.marked)
+    }
 }
 
 /// Up to `max` digits of `radix` read from the front of `chars` without
@@ -18311,7 +18673,10 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("missing"), dir.path().join(".git")).unwrap();
         assert!(in_enforcement_dir(dir.path()).is_err());
         let command = format!("{}/$unknown", dir.path().display());
-        assert!(token_integrity_path_spelled(&command, dir.path(), dir.path()).is_some());
+        assert!(
+            token_integrity_path_spelled(&command, dir.path(), dir.path(), Patterns::Text)
+                .is_some()
+        );
         std::fs::remove_file(dir.path().join(".git")).unwrap();
         assert!(!in_enforcement_dir(dir.path()).unwrap());
         assert!(!in_enforcement_dir(&dir.path().join("absent")).unwrap());
@@ -28604,6 +28969,356 @@ mod sed_grammar_tests {
                 "python3 -I /dev/stdin <<EOF\n$(echo bad > .codeflow/policy.json)\nEOF",
                 "bash <<'EOF'\necho bad > .codeflow/policy.json\nEOF",
             ],
+            &root,
+        );
+    }
+}
+
+#[cfg(test)]
+mod quoted_pattern_literal_tests {
+    use super::*;
+
+    /// The command a cf-acct seat was refused for on 12 Dec.
+    const CF_ACCT: &str = "sed -i '' '11s|^integration_target: \"main\" #|integration_target: \"integration/v1-go\" #|' project-management/tasks/TSK-019.md";
+
+    /// A name for each pattern character `#`, `*`, `?`, `[`, `(` and `^`,
+    /// as the text before it, the character and the text after it. Read
+    /// as a pattern, each name reaches an enforcement file or directory;
+    /// read as written, none names one.
+    const PATTERN_NAMES: [(&str, char, &str); 6] = [
+        ("a", '#', "b"),
+        (".c", '*', "/policy.json"),
+        (".", '?', "it/config"),
+        (".", '[', "g]it/config"),
+        ("a", '(', "b"),
+        (".", '^', "x/config"),
+    ];
+
+    /// A repository with enforcement files and an ordinary task record.
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join(".codeflow")).unwrap();
+        std::fs::write(root.join(".codeflow/policy.json"), "{}\n").unwrap();
+        std::fs::create_dir_all(root.join("project-management/tasks")).unwrap();
+        std::fs::write(
+            root.join("project-management/tasks/TSK-019.md"),
+            "integration_target: \"main\" # x\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("plain.txt"), "text\n").unwrap();
+        (dir, root)
+    }
+
+    fn judged(command: &str, root: &Path) -> Vec<Violation> {
+        let policy = GitPolicy::default();
+        let context = GuardContext {
+            policy: &policy,
+            current_branch: "task/local",
+            integrate_token: false,
+            pr_base_lookup: None,
+            dir_target_lookup: None,
+            alias_lookup: None,
+            branch_lookup: None,
+            discard_lookup: Some(&|_| Ok(None)),
+            root_checkout: None,
+        };
+        evaluate_report_at(command, &context, root).violations
+    }
+
+    /// The integrity refusal a command gets, if any.
+    fn integrity_refusal(command: &str, root: &Path) -> Option<String> {
+        judged(command, root)
+            .into_iter()
+            .find(|v| v.level == PolicyLevel::Block && v.rule == "git.hook_integrity")
+            .map(|v| v.message)
+    }
+
+    fn assert_allowed(commands: &[String], root: &Path) {
+        let wrong: Vec<String> = commands
+            .iter()
+            .filter_map(|c| {
+                let found = judged(c, root);
+                (!found.is_empty()).then(|| format!("{c}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
+    }
+
+    fn assert_refused(commands: &[String], root: &Path) {
+        let wrong: Vec<&String> = commands
+            .iter()
+            .filter(|c| integrity_refusal(c, root).is_none())
+            .collect();
+        assert!(wrong.is_empty(), "should refuse: {wrong:#?}");
+    }
+
+    fn owned(commands: &[&str]) -> Vec<String> {
+        commands.iter().map(|c| (*c).to_string()).collect()
+    }
+
+    /// Each name with its pattern character quoted: the whole name in
+    /// single quotes, in double quotes, and the character alone escaped
+    /// with a backslash.
+    fn quoted_names() -> Vec<String> {
+        PATTERN_NAMES
+            .iter()
+            .flat_map(|(head, c, tail)| {
+                [
+                    format!("'{head}{c}{tail}'"),
+                    format!("\"{head}{c}{tail}\""),
+                    format!("{head}\\{c}{tail}"),
+                ]
+            })
+            .collect()
+    }
+
+    /// The rows for `sed -i`, `rm`, `mv` and `cp` with `name` as an operand.
+    fn writer_rows(name: &str) -> Vec<String> {
+        vec![
+            format!("sed -i '' 's/x/y/' {name}"),
+            format!("rm {name}"),
+            format!("rm -f plain.txt {name}"),
+            format!("mv plain.txt {name}"),
+            format!("mv {name} plain.txt"),
+            format!("cp plain.txt {name}"),
+        ]
+    }
+
+    /// AC-1: the cf-acct command and `rm 'x#y'` are allowed.
+    #[test]
+    fn the_cf_acct_edit_and_a_quoted_hash_are_allowed() {
+        let (_dir, root) = project();
+        assert_allowed(&owned(&[CF_ACCT, "rm 'x#y'"]), &root);
+    }
+
+    /// AC-2: a quoted pattern character in a writer's operand is literal.
+    #[test]
+    fn a_quoted_pattern_character_names_a_literal_file() {
+        let (_dir, root) = project();
+        let mut rows: Vec<String> = quoted_names()
+            .iter()
+            .flat_map(|name| writer_rows(name))
+            .collect();
+        // GNU reads the script of a BSD line as a file operand, as in the
+        // cf-acct command.
+        rows.extend(owned(&[
+            "sed -i '' 's|x #|y|' plain.txt",
+            "sed -i '' \"s|x #|y|\" plain.txt",
+            "sed -i '' 's|^x #|y|' plain.txt",
+            "sed -i '' 's|x (|y|' plain.txt",
+            "sed -i '' \"s|x (|y|\" plain.txt",
+            // bash and zsh never expand a pattern in ANSI-C quoting.
+            "rm $'.c*/policy.json'",
+        ]));
+        assert_allowed(&rows, &root);
+    }
+
+    /// AC-3: the same names unquoted are patterns that reach an
+    /// enforcement path.
+    #[test]
+    fn an_unquoted_pattern_character_stays_a_pattern() {
+        let (_dir, root) = project();
+        let rows: Vec<String> = PATTERN_NAMES
+            .iter()
+            .flat_map(|(head, c, tail)| writer_rows(&format!("{head}{c}{tail}")))
+            .collect();
+        assert_refused(&rows, &root);
+    }
+
+    /// AC-3: an unquoted pattern, a quoted enforcement path and a word
+    /// whose unquoted part still expands stay refused.
+    #[test]
+    fn a_pattern_the_shell_expands_stays_refused() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "rm .codeflow/*",
+                "rm '.codeflow/policy.json'",
+                "rm \".codeflow/policy.json\"",
+                "rm 'x'#*",
+                "rm x#y",
+                "rm .c*/policy.json",
+                "rm '.c'*/policy.json",
+                "rm '.c'\\*/policy.json .c*/policy.json",
+                "sed -i '' 's|a #|b|' .git/config",
+                "sed -i '' 's|a #|b|' '.git/config'",
+                "mv plain.txt .c*/policy.json",
+                "cp plain.txt '.codeflow/policy.json'",
+            ]),
+            &root,
+        );
+    }
+
+    /// AC-4: in GNU's reading of a BSD line the script is a file, judged
+    /// by its literal name.
+    #[test]
+    fn the_gnu_reading_still_judges_the_script_as_a_file() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "sed -i '' '.codeflow/policy.json' plain.txt",
+                "sed -i '' '.codeflow/x #y' plain.txt",
+                "sed -i '' '.git/s|a #|b|' plain.txt",
+                "sed -i '' \".git/s|a #|b|\" plain.txt",
+            ]),
+            &root,
+        );
+    }
+
+    /// AC-4: in BSD's reading the same word is a script, and a script the
+    /// reader does not model is still read word by word, where a command
+    /// its `e` runs would expand the pattern.
+    #[test]
+    fn the_bsd_reading_still_judges_an_unmodelled_script() {
+        let (_dir, root) = project();
+        let rows: Vec<String> = quoted_names()
+            .iter()
+            .filter(|name| !name.contains(['#', '(']))
+            .map(|name| format!("sed -i '' {name} plain.txt"))
+            .collect();
+        assert_refused(&rows, &root);
+    }
+
+    /// The same text the shell expands elsewhere on the line, or in a body
+    /// another reader parses, is judged as the pattern it is there.
+    #[test]
+    fn the_same_text_unquoted_elsewhere_stays_a_pattern() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "rm .c*/policy.json '.c*/policy.json'",
+                "rm '.c*/policy.json' .c*/policy.json",
+                "sh -c 'rm .c*/policy.json' '.c*/policy.json'",
+                "bash -c \"rm .c*/policy.json\" '.c*/policy.json'",
+                "eval 'rm .c*/policy.json' '.c*/policy.json'",
+                "eval rm '.c*/policy.json'",
+                "echo x > .c*/policy.json '.c*/policy.json'",
+                "cp plain.txt .c*/policy.json '.c*/policy.json'",
+                "a='.c*/policy.json'; rm $a",
+                "a='.c*/policy.json'; rm $a '.c*/policy.json'",
+                "rm {'.c*',x}/policy.json",
+                "find . -name x -exec rm .c*/policy.json ';' '.c*/policy.json'",
+                "sed -i '' 's/x/y/' .c*/policy.json '.c*/policy.json'",
+                "dd if=plain.txt of=.c*/policy.json '.c*/policy.json'",
+                // A launcher that joins its words into a shell command.
+                "watch rm '.c*/policy.json'",
+                "nohup watch rm '.c*/policy.json'",
+                "parallel rm '.c*/policy.json' ::: x",
+                // Locale quoting is not read as written.
+                "rm $\".c*/policy.json\"",
+                "rm $\"x\" '.c*/policy.json'",
+            ]),
+            &root,
+        );
+    }
+
+    /// The fixture for a word partly quoted (fix round 1): a folder whose
+    /// name holds `[t]`, a file whose name holds `#`, and links whose names
+    /// start with a pattern character or escaped literal and lead into
+    /// `.codeflow`.
+    #[cfg(unix)]
+    fn mixed_project() -> (tempfile::TempDir, PathBuf) {
+        let (dir, root) = project();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        std::fs::create_dir_all(root.join(".gi[t]")).unwrap();
+        std::fs::write(root.join(".gi[t]/configx"), "x\n").unwrap();
+        std::fs::create_dir_all(root.join("safe]")).unwrap();
+        std::fs::write(root.join("safe]/safe.txt"), "x\n").unwrap();
+        std::fs::create_dir_all(root.join("safe\\dir")).unwrap();
+        std::fs::write(root.join("safe\\dir/safe.txt"), "x\n").unwrap();
+        std::fs::write(root.join("x#1.txt"), "x\n").unwrap();
+        for link in [
+            "x#link", "[link", "*d", "a]", "a\\b", "a~b", "a|b", "a<1-2>", "$HOME", "~", "~user",
+        ] {
+            std::os::unix::fs::symlink(root.join(".codeflow"), root.join(link)).unwrap();
+        }
+        (dir, root)
+    }
+
+    /// Fix round 1: in a partly quoted word an active pattern character
+    /// stays a pattern, so a wildcard after a quoted prefix that reaches an
+    /// enforcement path is refused, and one quoted pattern character does
+    /// not turn its active neighbour into text.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_keeps_its_active_pattern() {
+        let (_dir, root) = mixed_project();
+        assert_refused(
+            &owned(&[
+                "rm '.codeflow/pol'*",
+                "rm '.git/hooks/pre'*",
+                "rm .git/'hooks'/pre*",
+                "rm 'x#'*/policy.json",
+                "cp plain.txt 'x#'*/policy.json",
+                "sed -i '' 's/x/y/' 'x#'*/policy.json",
+                "mv 'x#'*/policy.json plain.txt",
+                "rm '['*/policy.json",
+                "rm '*'?/policy.json",
+                "rm 'x'#*",
+                "rm 'a]'/policy*",
+                "rm 'a\\b'/policy*",
+                "rm 'a~b'/policy*",
+                "rm 'a|b'/policy*",
+                "rm 'a<1-2>'/policy*",
+                "rm '$HOME'/policy*",
+                "rm '~'/policy*",
+                "rm '~user'/policy*",
+                "rm '~user/policy.json'",
+                "rm 'safe]'/../.codeflow/policy*",
+                "rm 'safe\\dir'/../.codeflow/policy*",
+            ]),
+            &root,
+        );
+    }
+
+    /// Fix round 1: in a partly quoted word each quoted character matches
+    /// only itself, so a quoted `#`, `[`, `]`, `*` or brace is judged by the
+    /// literal name the shell passes.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_reads_its_quoted_characters_as_text() {
+        let (_dir, root) = mixed_project();
+        assert_allowed(
+            &owned(&[
+                "rm 'x#'*.txt",
+                "cp plain.txt 'x#'*.txt",
+                "sed -i '' 's/x/y/' 'x#'*.txt",
+                "rm '.gi[t]'/config*",
+                "rm .gi'[t]'/config*",
+                "rm '.c*/'policy*",
+                "rm '.c'*'#'/policy.json",
+                "rm '{.codeflow,x}'/pol*",
+                "rm 'safe]'/*.txt",
+                "rm 'safe\\dir'/*.txt",
+                // A body a shell parses again is registered as its own
+                // segment, as at 0c0142f8d, so its quoting reads the same.
+                "sh -c \"rm '.gi[t]'/config*\"",
+            ]),
+            &root,
+        );
+    }
+
+    /// Fix round 1: a partly quoted operand whose quoting the guard cannot
+    /// place on exactly that word is read as a whole-word pattern, as on
+    /// main: no record at all, a `find -exec` or `xargs` child, the same
+    /// text quoted two ways, and an unquoted brace group.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_without_its_quoting_stays_a_pattern() {
+        let (_dir, root) = mixed_project();
+        assert!(operand_integrity_path(&[".gi[t]/config*"], &root, &root).is_some());
+        assert!(operand_integrity_path(&["x#*/policy.json"], &root, &root).is_some());
+        assert_refused(
+            &owned(&[
+                "find . -name x -exec rm '.gi[t]'/config* ';'",
+                "echo x | xargs rm '.gi[t]'/config*",
+                "rm '.gi[t]'/config* .gi'[t]'/config*",
+                "rm '.c'{odeflow,x}/policy.json",
+                "rm {'.c*',x}/policy.json",
+            ]),
             &root,
         );
     }
