@@ -1196,10 +1196,13 @@ fn without_redirections(segment: &str) -> String {
                 if out[word_start..].chars().all(|c| c.is_ascii_digit()) {
                     out.truncate(word_start);
                 }
+                let op_start = index - 1;
                 while matches!(chars.get(index), Some('<' | '>')) {
                     index += 1;
                 }
-                if chars.get(index) == Some(&'-') {
+                // Only the heredoc strip-tabs operator `<<-` owns a dash; after
+                // `>`, `>>` or `<` a bare `-` is a filename target.
+                if chars[op_start..index] == ['<', '<'] && chars.get(index) == Some(&'-') {
                     index += 1;
                 }
                 while chars.get(index).is_some_and(|c| c.is_whitespace()) {
@@ -1208,6 +1211,7 @@ fn without_redirections(segment: &str) -> String {
                 let mut target_quote: Option<char> = None;
                 while let Some(&next) = chars.get(index) {
                     match target_quote {
+                        Some('"') if next == '\\' => index += 1,
                         Some(active) if next == active => target_quote = None,
                         None if next == '\'' || next == '"' => target_quote = Some(next),
                         None if next == '\\' => index += 1,
@@ -1807,6 +1811,11 @@ mod tests {
             "chmod -R 755 \\> /etc",
             "chown -R root /dev 2> /dev/null",
             "sudo chgrp -R staff /bin < /dev/null",
+            "chmod -R 755 > - /etc",
+            "chmod -R 755 >- /etc",
+            r#"chmod -R 755 > "a\"b" /etc"#,
+            r#"chmod -R 755 >"a\"b" /etc"#,
+            r#"chmod -R 755 > "a\\" /etc"#,
         ] {
             let verdict = DangerousModule.check(&ctx(cmd));
             assert!(verdict.is_some(), "should block: {cmd}");
@@ -1815,6 +1824,22 @@ mod tests {
 
     #[test]
     fn without_redirections_removes_only_unquoted_operators_and_targets() {
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 > - /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 >- /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections(r#"chmod -R 755 > "a\"b" /etc"#)),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("cat <<-EOF x")),
+            ["cat", "x"]
+        );
         assert_eq!(
             command_tokens(&without_redirections("chmod -R u+w a 2> /dev/null")),
             ["chmod", "-R", "u+w", "a"]
