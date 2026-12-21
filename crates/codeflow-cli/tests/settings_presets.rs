@@ -1100,6 +1100,86 @@ fn bypass_sandbox_keeps_os_level_secret_denies() {
     assert!(deny_read.contains(&"~/.aws"), "denyRead missing ~/.aws");
 }
 
+/// The Unix-socket keys of one settings value that would open a socket to
+/// sandboxed commands, named for the failure message. Empty means closed.
+fn unix_socket_openings(value: &serde_json::Value) -> Vec<String> {
+    let network = &value["sandbox"]["network"];
+    let mut openings = Vec::new();
+    if let Some(all) = network.get("allowAllUnixSockets") {
+        if all != &serde_json::Value::Bool(false) {
+            openings.push(format!("allowAllUnixSockets = {all}"));
+        }
+    }
+    if let Some(paths) = network.get("allowUnixSockets") {
+        if paths.as_array().is_none_or(|entries| !entries.is_empty()) {
+            openings.push(format!("allowUnixSockets = {paths}"));
+        }
+    }
+    openings
+}
+
+/// TSK-1754: no shipped preset, and not this repository's own settings, opens
+/// a Unix socket to sandboxed commands. On Linux and WSL2 Claude Code ignores
+/// `allowUnixSockets` (its seccomp filter cannot see socket paths), so the
+/// only working Linux switch is `allowAllUnixSockets`, which opens every
+/// socket on the host, the Docker socket included. A path entry for a
+/// terminal-driving program such as Orca or Herdr lets any sandboxed process
+/// drive it, and ADR-0066 keeps machine-specific socket relief in
+/// `.claude/settings.local.json`. Removing this pin needs a reviewed decision.
+#[test]
+fn no_settings_open_unix_sockets_to_sandboxed_commands() {
+    let mut checked: Vec<(String, serde_json::Value)> = preset_files()
+        .into_iter()
+        .map(|name| {
+            let value = load(&name);
+            (name, value)
+        })
+        .collect();
+    checked.push((
+        ".claude/settings.json".to_string(),
+        read_json(&repo_root().join(".claude/settings.json")),
+    ));
+    for (name, value) in &checked {
+        assert!(
+            value["sandbox"].is_object(),
+            "{name}: no sandbox object to check"
+        );
+        let openings = unix_socket_openings(value);
+        assert!(
+            openings.is_empty(),
+            "{name}: opens Unix sockets to sandboxed commands: {openings:?} (TSK-1754, ADR-0066)"
+        );
+    }
+}
+
+/// The detector behind the pin above names each opening form, so the pin
+/// cannot pass because the detector misses a shape.
+#[test]
+fn unix_socket_openings_are_detected_in_every_form() {
+    let closed = serde_json::json!({"sandbox": {"network": {"allowLocalBinding": true}}});
+    assert!(unix_socket_openings(&closed).is_empty());
+    let explicit_closed = serde_json::json!({"sandbox": {"network": {
+        "allowAllUnixSockets": false, "allowUnixSockets": []
+    }}});
+    assert!(unix_socket_openings(&explicit_closed).is_empty());
+    for opened in [
+        serde_json::json!({"sandbox": {"network": {"allowAllUnixSockets": true}}}),
+        serde_json::json!({"sandbox": {"network": {"allowAllUnixSockets": "true"}}}),
+        serde_json::json!({"sandbox": {"network": {
+            "allowUnixSockets": ["~/.config/orca/o-1-ab.sock"]
+        }}}),
+        serde_json::json!({"sandbox": {"network": {
+            "allowUnixSockets": "~/Library/Application Support/orca"
+        }}}),
+    ] {
+        assert_eq!(
+            unix_socket_openings(&opened).len(),
+            1,
+            "detector missed an opening: {opened}"
+        );
+    }
+}
+
 #[test]
 fn top_level_keys_stay_within_the_pinned_union() {
     let allowed: BTreeSet<&str> = TOP_LEVEL_KEYS.into_iter().collect();
