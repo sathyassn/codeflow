@@ -190,6 +190,72 @@ evidence, and the primary reads hosted results once at batch assembly. The
 full gate's run id and revision and the review verdict live on the pull
 request, so the evidence survives worktree and build cleanup.
 
+### Landing a task on its epic line without a pull request
+
+A reviewed task lands on its epic's integration line with no pull request:
+`codeflow integrate --merge` makes the landing merge locally, and one plain
+push moves the line. Only the epic's pull request into `main` goes through a
+pull request. The route has three steps.
+
+1. **Land the planning records on `main` first.** The line counts as a
+   verified epic line only when `main` holds both of these records:
+   - the epic record `EPC-NNN`, with a status other than `cancelled` or
+     `archived`;
+   - at least one task record with `epic_id: EPC-NNN` and
+     `integration_target: integration/EPC-NNN-<slug>`.
+
+   The planning pull request that files them reaches `main` before the line
+   is created or receives a task. Without them, `work claim`, `work start`
+   and the line checks refuse with "names EPC-NNN, which has no epic record"
+   or "no task of EPC-NNN targets 'integration/EPC-NNN-<slug>'".
+
+2. **Create the line.** For a new epic, `codeflow epic new` allocates the
+   epic and cuts its line from `main` in one step, pushing it when `origin`
+   exists:
+
+   ```text
+   codeflow epic new "<title>" --integration
+   ```
+
+   For an epic whose planning records are already on `main`, cut the line
+   from the fetched `main` and push it:
+
+   ```text
+   git branch integration/EPC-NNN-<slug> origin/main
+   git push -u origin integration/EPC-NNN-<slug>
+   ```
+
+3. **Land each reviewed task by merge, then push the line once.** From a
+   linked worktree (a root checkout is refused), with the task's reviewed
+   and completed head on its branch:
+
+   ```text
+   codeflow integrate task/TSK-NNN-<slug> --into integration/EPC-NNN-<slug> --merge
+   git push origin integration/EPC-NNN-<slug>
+   ```
+
+   `--merge` makes a no-fast-forward merge commit whose first parent is the
+   old line tip and whose second parent is the unchanged task head, gates
+   that merge result, and advances the local line only when the gate passes.
+   It does not push; the push that follows is an ordinary fast-forward of
+   the line, and the pre-push hook judges it under `work.epic_line`.
+
+   Use `--merge`, never the default mode. The default mode rebases the task
+   onto the line and fast-forwards it, so each task commit lands as a
+   single-parent commit on the line's first-parent chain. The line check
+   accepts only merges on that chain, or a direct commit that a landed
+   `line_adoptions` entry names, so it refuses the rebased commits as
+   unadopted direct commits. The rebase also changes the commits the task's
+   review approved, which breaks the acceptance binding to its reviewed
+   commit.
+
+When every task has landed this way, the epic reaches `main` through its
+one pull request, as [epic close](#technical) describes. The source of these
+checks in CodeFlow 4.1.0 is `crates/codeflow-core/src/workgraph/work_start.rs`
+(the verified-line proof) and
+`crates/codeflow-core/src/workgraph/line_adoption.rs` (the direct-commit
+check).
+
 ### Completed work imported from another line
 
 An ordinary merge can bring completed work from `main` or a verified epic

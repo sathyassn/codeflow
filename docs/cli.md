@@ -639,6 +639,23 @@ They also refuse if the source or target moved while testing. A conflict or
 failed gate leaves the target unchanged and restores the original checkout. The command does not push; the operator or
 primary handles the remote landing through the project's PR flow.
 
+A reviewed task lands on its epic's integration line with no pull request
+by `--merge`, followed by one plain push of the line:
+
+```text
+codeflow integrate task/TSK-NNN-<slug> --into integration/EPC-NNN-<slug> --merge
+git push origin integration/EPC-NNN-<slug>
+```
+
+The default rebase mode does not fit an epic line: it lands each task commit
+as a single-parent commit on the line's first-parent chain, and the line
+check (`work.epic_line`) refuses a direct commit there unless a landed
+`line_adoptions` entry names it. The line itself must already be verified:
+its epic record and at least one task record with
+`integration_target: integration/EPC-NNN-<slug>` are on `main`. The full
+route, from planning records to the line's creation, is in
+[how work moves to main](delivery.md#landing-a-task-on-its-epic-line-without-a-pull-request).
+
 - It runs under a gate-context token that the git hooks and git-guard verify,
   so a raw `git merge` or a manual ref move onto a protected branch stays
   blocked.
