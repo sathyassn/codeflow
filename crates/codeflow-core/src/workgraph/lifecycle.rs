@@ -2954,10 +2954,33 @@ pub(super) fn reopened_in_range(
                 continue;
             };
             let status = status_of_blob(new_file.id(), oid, &record.path)?;
-            if status != "complete" && delta.status() != git2::Delta::Added {
-                let old_status = status_of_blob(delta.old_file().id(), parent, &record.path)?;
-                if old_status == "complete" {
-                    reopened.insert(record.id.clone());
+            if status != "complete" {
+                let old_blob =
+                    if delta.status() != git2::Delta::Added && !delta.old_file().id().is_zero() {
+                        Some(delta.old_file().id())
+                    } else if let Some(parent_tree) = parent_tree.as_ref() {
+                        match parent_tree.get_path(Path::new(rel)) {
+                            Ok(entry) if entry.kind() == Some(git2::ObjectType::Blob) => {
+                                Some(entry.id())
+                            }
+                            Ok(_) => None,
+                            Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                            Err(error) => {
+                                return Err(format!(
+                                    "cannot read {} at {parent}: {}",
+                                    record.path,
+                                    error.message()
+                                ));
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                if let Some(old_id) = old_blob {
+                    let old_status = status_of_blob(old_id, parent, &record.path)?;
+                    if old_status == "complete" {
+                        reopened.insert(record.id.clone());
+                    }
                 }
             }
         }

@@ -4093,3 +4093,54 @@ fn hundred_commit_integration_line_merge_judges_accurately_and_fast() {
         bad_verdict.errors
     );
 }
+
+/// TSK-1760 (H1): a mode typechange (`100644 -> 120000`) reported by libgit2
+/// `diff_tree_to_tree` as `Deleted` + `Added` without `INCLUDE_TYPECHANGE`
+/// still detects that a completed task was reopened in `reopened_in_range`.
+#[test]
+fn reopened_in_range_detects_reopen_across_mode_typechange() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repository::init(dir.path()).unwrap();
+    let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+
+    let complete_md = "---\nid: TSK-001\ntitle: Typechange\nstatus: complete\n---\n# TSK-001\n";
+    let todo_md = "---\nid: TSK-001\ntitle: Typechange\nstatus: todo\n---\n# TSK-001\n";
+
+    let commit_mode = |content: &str, mode: i32, parents: &[git2::Oid], msg: &str| -> git2::Oid {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        let mut tasks = repo.treebuilder(None).unwrap();
+        tasks.insert("TSK-001.md", blob, mode).unwrap();
+        let tasks_oid = tasks.write().unwrap();
+        let mut pm = repo.treebuilder(None).unwrap();
+        pm.insert("tasks", tasks_oid, 0o040_000).unwrap();
+        let pm_oid = pm.write().unwrap();
+        let mut root = repo.treebuilder(None).unwrap();
+        root.insert("project-management", pm_oid, 0o040_000)
+            .unwrap();
+        let tree = repo.find_tree(root.write().unwrap()).unwrap();
+        let parent_commits: Vec<_> = parents
+            .iter()
+            .map(|oid| repo.find_commit(*oid).unwrap())
+            .collect();
+        let refs: Vec<&_> = parent_commits.iter().collect();
+        repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+    };
+
+    let base = commit_mode(complete_md, 0o100_644, &[], "complete regular file");
+    let reopened_sym = commit_mode(todo_md, 0o120_000, &[base], "reopen via symlink mode");
+    let head = commit_mode(
+        complete_md,
+        0o100_644,
+        &[reopened_sym],
+        "recomplete regular file",
+    );
+
+    let after = Graph::from_revision(&repo, &head.to_string()).unwrap();
+    let reopened =
+        super::reopened_in_range(&repo, &base.to_string(), Some(&head.to_string()), &after)
+            .unwrap();
+    assert!(
+        reopened.contains("TSK-001"),
+        "mode typechange reopen must be detected, got: {reopened:?}"
+    );
+}

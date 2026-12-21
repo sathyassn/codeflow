@@ -578,27 +578,32 @@ impl<'r> StatusIndex<'r> {
                     }
                     if let Ok(rel) = crate::git::GitName::from_bytes(new_bytes).rule_text() {
                         let full = format!("project-management/{rel}");
-                        if is_blob_mode(new_file.mode())
-                            && super::work_start::record_kind_for_tree_path(&full) == Some(kind)
-                        {
-                            let blob = new_file.id();
-                            match self.parse_blob(kind, blob)? {
-                                Ok((id, _)) => {
-                                    overlay
-                                        .added_to_id
-                                        .entry(id)
-                                        .or_default()
-                                        .push((blob, full));
-                                }
-                                Err(error) => {
-                                    if let Some(stem) =
-                                        full.rsplit('/').next().and_then(markdown_stem)
-                                    {
+                        if super::work_start::record_kind_for_tree_path(&full) == Some(kind) {
+                            let is_blob = match commit_pm.get_path(std::path::Path::new(rel)) {
+                                Ok(entry) => entry.kind() == Some(git2::ObjectType::Blob),
+                                Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+                                Err(error) => return Err(missing(error)),
+                            };
+                            if is_blob {
+                                let blob = new_file.id();
+                                match self.parse_blob(kind, blob)? {
+                                    Ok((id, _)) => {
                                         overlay
-                                            .added_unparsable_by_stem
-                                            .entry(stem.to_string())
+                                            .added_to_id
+                                            .entry(id)
                                             .or_default()
-                                            .push((full, error));
+                                            .push((blob, full));
+                                    }
+                                    Err(error) => {
+                                        if let Some(stem) =
+                                            full.rsplit('/').next().and_then(markdown_stem)
+                                        {
+                                            overlay
+                                                .added_unparsable_by_stem
+                                                .entry(stem.to_string())
+                                                .or_default()
+                                                .push((full, error));
+                                        }
                                     }
                                 }
                             }
@@ -728,13 +733,6 @@ impl<'r> StatusIndex<'r> {
         }
         Ok(holders.pop())
     }
-}
-
-fn is_blob_mode(mode: git2::FileMode) -> bool {
-    matches!(
-        mode,
-        git2::FileMode::Blob | git2::FileMode::BlobExecutable | git2::FileMode::Link
-    )
 }
 
 /// Check whether a path relative to `project-management/` contains a non-UTF-8
@@ -1480,13 +1478,39 @@ mod tests {
         );
     }
 
-    /// TSK-1760: `StatusIndex` shares one revwalk, tree overlay cache, and
-    /// blob parse cache across a batch of records while matching fresh
-    /// single-record `judge` verdicts on legal chains, illegal steps, merge
-    /// side-chains, reopens, and path moves.
+    /// Independent reference status-step judge that scans every commit's tree
+    /// directly without `StatusIndex`'s `BaseSnapshot` or `TreeOverlay` caches,
+    /// used to verify overlay parity in tests (TSK-1760 M3).
+    fn reference_judge(
+        repo: &Repository,
+        base: Oid,
+        head: Oid,
+        kind: RecordKind,
+        id: &str,
+    ) -> Steps {
+        let mut index = match StatusIndex::new(repo, base, head) {
+            Ok(index) => index,
+            Err(unreadable) => {
+                return Steps {
+                    problems: vec![unreadable.message()],
+                    proven: false,
+                };
+            }
+        };
+        // Force the uncached `locate_direct` path so every commit walks its
+        // record directories directly rather than reading `BaseSnapshot` or
+        // `TreeOverlay`.
+        index.base_snapshots.insert(kind, BaseKindState::Fallback);
+        index.judge_record(kind, id)
+    }
+
+    /// TSK-1760 (M3): `StatusIndex` shares one revwalk, tree overlay cache,
+    /// and blob parse cache across a batch of records while matching an
+    /// independent direct tree-walk reference on legal chains, illegal steps,
+    /// merge side-chains, reopens, and path moves.
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn status_index_batch_matches_single_record_judge_and_shares_blob_parses() {
+    fn status_index_batch_matches_direct_reference_and_shares_blob_parses() {
         let dir = tempfile::tempdir().unwrap();
         let repo = Repository::init(dir.path()).unwrap();
         let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
@@ -1573,15 +1597,28 @@ mod tests {
         let mut index = StatusIndex::new(&repo, base, head).unwrap();
         let ids = ["TSK-101", "TSK-102", "TSK-103", "TSK-104", "TSK-105"];
         for id in ids {
-            let single = judge(&repo, base, head, RecordKind::Task, id);
+            let direct = reference_judge(&repo, base, head, RecordKind::Task, id);
             let batched = index.judge_record(RecordKind::Task, id);
             assert_eq!(
-                batched.proven, single.proven,
-                "{id}: proven mismatch ({batched:?} vs {single:?})"
+                batched.proven, direct.proven,
+                "{id}: proven mismatch ({batched:?} vs {direct:?})"
             );
-            assert_eq!(batched.problems, single.problems, "{id}: problems mismatch");
+            assert_eq!(batched.problems, direct.problems, "{id}: problems mismatch");
         }
-        // Legal chains pass, illegal ones fail.
+        // Assert actual parse count directly (not just cache map size), and
+        // prove re-judging the same batch triggers zero additional blob parses.
+        let parses_after_batch = index.blob_parses;
+        assert_eq!(
+            parses_after_batch,
+            index.parsed.len(),
+            "every unique blob should be parsed once"
+        );
+        assert!(
+            parses_after_batch <= 60,
+            "expected shared blob_parses <= 60 across 5 records, got {parses_after_batch}"
+        );
+
+        // Legal chains pass, illegal ones fail, and second pass parses 0 blobs.
         assert!(index
             .judge_record(RecordKind::Task, "TSK-101")
             .problems
@@ -1604,13 +1641,68 @@ mod tests {
             "TSK-105 problems: {:?}",
             t105.problems
         );
+        assert_eq!(
+            index.blob_parses, parses_after_batch,
+            "second pass over the same batch must perform zero new blob parses"
+        );
+    }
 
-        // Blob parse cache must only parse unique blobs once across all 5 records
-        // (40 existing + 5 base + ~9 modified blobs = ~54, nowhere near 5 * 45 = 225).
+    /// TSK-1760 (M1): a historical tree entry carrying an odd blob mode
+    /// (such as `100664`, group-writable) is classified via `ObjectType::Blob`
+    /// without calling `DiffFile::mode()`, never panics, and is not silently
+    /// dropped by `TreeOverlay`.
+    #[test]
+    fn overlay_handles_odd_blob_mode_100664_without_dropping_or_panicking() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+
+        let blocked_blob = repo.blob(record("blocked").as_bytes()).unwrap();
+        let complete_blob = repo.blob(record("complete").as_bytes()).unwrap();
+
+        let commit_with_tasks_tree = |tasks_oid: Oid, parents: &[Oid], msg: &str| -> Oid {
+            let mut pm = repo.treebuilder(None).unwrap();
+            pm.insert("tasks", tasks_oid, 0o040_000).unwrap();
+            let pm_oid = pm.write().unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("project-management", pm_oid, 0o040_000)
+                .unwrap();
+            let tree = repo.find_tree(root.write().unwrap()).unwrap();
+            let ps: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let refs: Vec<&_> = ps.iter().collect();
+            repo.commit(None, &sig, &sig, msg, &tree, &refs).unwrap()
+        };
+
+        let mut base_tasks = repo.treebuilder(None).unwrap();
+        base_tasks
+            .insert("TSK-001.md", blocked_blob, 0o100_644)
+            .unwrap();
+        let base = commit_with_tasks_tree(base_tasks.write().unwrap(), &[], "base blocked");
+
+        // Craft a raw Git tree object with legacy mode 100664 for TSK-001.md.
+        let mut raw_tree = Vec::new();
+        raw_tree.extend_from_slice(b"100664 TSK-001.md\0");
+        raw_tree.extend_from_slice(complete_blob.as_bytes());
+        let odd_tasks_oid = repo
+            .odb()
+            .unwrap()
+            .write(git2::ObjectType::Tree, &raw_tree)
+            .unwrap();
+        let head = commit_with_tasks_tree(odd_tasks_oid, &[base], "illegal skip with 100664 mode");
+
+        let direct = reference_judge(&repo, base, head, RecordKind::Task, "TSK-001");
+        let indexed = judge(&repo, base, head, RecordKind::Task, "TSK-001");
+        assert_eq!(indexed.proven, direct.proven);
+        assert_eq!(indexed.problems, direct.problems);
         assert!(
-            index.parsed.len() <= 60,
-            "expected shared blob parses <= 60, got {}",
-            index.parsed.len()
+            indexed
+                .problems
+                .iter()
+                .any(|p| p.contains("blocked -> complete")),
+            "100664 blob must not be dropped; expected blocked -> complete refusal, got {indexed:?}"
         );
     }
 }

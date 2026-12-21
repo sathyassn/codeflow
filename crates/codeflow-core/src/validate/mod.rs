@@ -262,12 +262,10 @@ impl Default for ValidateOptions {
 /// [`parse_frontmatter`] returns them.
 type Frontmatter = (HashMap<String, serde_yaml::Value>, Vec<u8>);
 
-/// Parse YAML frontmatter from markdown content.
+/// Parse YAML frontmatter only, without allocating or returning the body.
 ///
-/// Returns the parsed YAML as a map and the remaining body content.
 /// The frontmatter must be enclosed between two `---` delimiter lines at
 /// the start of the content.
-/// Parse YAML frontmatter only, without allocating or returning the body.
 ///
 /// # Errors
 ///
@@ -304,6 +302,11 @@ pub fn parse_frontmatter_map(
     Ok(data)
 }
 
+/// Parse YAML frontmatter from markdown content.
+///
+/// Returns the parsed YAML as a map and the remaining body content.
+/// The frontmatter must be enclosed between two `---` delimiter lines at
+/// the start of the content.
 ///
 /// # Errors
 ///

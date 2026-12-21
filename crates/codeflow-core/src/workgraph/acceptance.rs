@@ -1336,9 +1336,6 @@ pub(super) fn epic_completions_in_range(
     Ok(findings)
 }
 
-/// Find the prior completed record when a range or target checkout starts
-/// after the task was reopened. The range base can be `todo`, so it cannot
-/// itself supply the acceptance block that the reopen must preserve.
 /// The blob OID at `path` in `commit`'s tree, or `None` when absent.
 fn blob_oid_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<Oid>, String> {
     let tree = repo
@@ -1352,6 +1349,9 @@ fn blob_oid_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<Oid>
     }
 }
 
+/// Find the prior completed record when a range or target checkout starts
+/// after the task was reopened. The range base can be `todo`, so it cannot
+/// itself supply the acceptance block that the reopen must preserve.
 fn previous_completion(
     repo: &Repository,
     task: &RecordView,
@@ -5115,7 +5115,9 @@ pub(super) fn introduced_at(
     head: Oid,
 ) -> Result<Oid, String> {
     let _judgment = history::judgment();
-    let exact_oid = Oid::hash_object(git2::ObjectType::Blob, task.content.as_bytes()).ok();
+    let exact_oid = (task.status == "complete" && active_block(task).as_ref() == Some(block))
+        .then(|| Oid::hash_object(git2::ObjectType::Blob, task.content.as_bytes()).ok())
+        .flatten();
     let mut matches_cache: std::collections::HashMap<Oid, bool> = std::collections::HashMap::new();
     let mut at = head;
     loop {
