@@ -332,15 +332,43 @@ pub(super) fn line_paths(
     receiver: Oid,
     start: Oid,
 ) -> Result<BTreeSet<Vec<u8>>, String> {
-    let tree = |at: Oid| {
-        repo.find_commit(at)
+    let pm_oid = |at: Oid| -> Result<Option<Oid>, String> {
+        let tree = repo
+            .find_commit(at)
             .and_then(|commit| commit.tree())
-            .map_err(|error| format!("{MOVED}: cannot read the line's tree at {at}: {error}"))
+            .map_err(|error| format!("{MOVED}: cannot read the line's tree at {at}: {error}"))?;
+        Ok(tree
+            .get_name("project-management")
+            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+            .map(|entry| entry.id()))
     };
     let mut paths = BTreeSet::new();
     for step in line_steps(repo, receiver, start)? {
+        let before_pm = pm_oid(step.before)?;
+        let at_pm = pm_oid(step.at)?;
+        if before_pm == at_pm {
+            continue;
+        }
+        let before_tree = before_pm
+            .map(|id| repo.find_tree(id))
+            .transpose()
+            .map_err(|error| {
+                format!(
+                    "{MOVED}: cannot read the line's tree at {}: {error}",
+                    step.before
+                )
+            })?;
+        let at_tree = at_pm
+            .map(|id| repo.find_tree(id))
+            .transpose()
+            .map_err(|error| {
+                format!(
+                    "{MOVED}: cannot read the line's tree at {}: {error}",
+                    step.at
+                )
+            })?;
         let diff = repo
-            .diff_tree_to_tree(Some(&tree(step.before)?), Some(&tree(step.at)?), None)
+            .diff_tree_to_tree(before_tree.as_ref(), at_tree.as_ref(), None)
             .map_err(|error| {
                 format!(
                     "{MOVED}: cannot compare the line's trees at {}: {error}",
@@ -349,8 +377,10 @@ pub(super) fn line_paths(
             })?;
         for delta in diff.deltas() {
             for file in [delta.old_file(), delta.new_file()] {
-                if let Some(path) = file.path_bytes() {
-                    paths.insert(path.to_vec());
+                if let Some(rel) = file.path_bytes() {
+                    let mut full = b"project-management/".to_vec();
+                    full.extend_from_slice(rel);
+                    paths.insert(full);
                 }
             }
         }

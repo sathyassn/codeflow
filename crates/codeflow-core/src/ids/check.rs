@@ -342,6 +342,7 @@ pub fn merge_rule(git: &Git, base: &str, head: &str) -> Result<Report, IdsError>
 /// # Errors
 ///
 /// Returns an error when git fails.
+#[allow(clippy::too_many_lines)] // Keep reservation, addition and backfill checks in one ordered pass.
 pub(super) fn merge_rule_with(
     git: &Git,
     base: &str,
@@ -431,12 +432,35 @@ pub(super) fn merge_rule_with(
         short(head)
     ));
     let mut intros = inventory::Introductions::default();
+    let ledger = if !added.is_empty() || !backfilled.is_empty() {
+        match registry_ref(git)? {
+            Some(registry) => Some(Ledger::read(git, &registry)?),
+            None => None,
+        }
+    } else {
+        None
+    };
     if !added.is_empty() || !backfilled.is_empty() {
         let judged: Vec<Added> = added.iter().chain(&backfilled).cloned().collect();
-        bind(git, &mut intros, head, &judged, &mut report)?;
+        bind(
+            git,
+            &mut intros,
+            ledger.as_ref(),
+            head,
+            &judged,
+            &mut report,
+        )?;
     }
     if !added.is_empty() {
-        scan(git, &mut intros, head, &added, blobs, &mut report)?;
+        scan(
+            git,
+            &mut intros,
+            ledger.as_ref(),
+            head,
+            &added,
+            blobs,
+            &mut report,
+        )?;
     }
     Ok(report)
 }
@@ -474,18 +498,18 @@ fn check_uid_edit(
 fn bind(
     git: &Git,
     intros: &mut inventory::Introductions,
+    ledger: Option<&Ledger>,
     head: &str,
     added: &[Added],
     report: &mut Report,
 ) -> Result<(), IdsError> {
-    let Some(registry) = registry_ref(git)? else {
+    let Some(ledger) = ledger else {
         report.blocks.push(format!(
             "{} record(s) added but no `codeflow/registry` was fetched: CI must fetch it explicitly with full history (R-20)",
             added.len()
         ));
         return Ok(());
     };
-    let ledger = Ledger::read(git, &registry)?;
     for record in added {
         let id = &record.id;
         let entry = ledger.entry(id);
@@ -533,16 +557,15 @@ fn bind(
 fn scan(
     git: &Git,
     intros: &mut inventory::Introductions,
+    ledger: Option<&Ledger>,
     head: &str,
     added: &[Added],
     blobs: &mut RecordBlobs,
     report: &mut Report,
 ) -> Result<(), IdsError> {
     let head_sha = git.rev(head)?.unwrap_or_default();
-    let ledger = match registry_ref(git)? {
-        Some(registry) => Ledger::read(git, &registry)?,
-        None => Ledger::default(),
-    };
+    let empty = Ledger::default();
+    let ledger = ledger.unwrap_or(&empty);
     let mut identity =
         |rev: &str, id: &RegId, uid: Option<&String>| -> Result<Option<String>, IdsError> {
             if let Some(uid) = uid {

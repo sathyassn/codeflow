@@ -78,6 +78,11 @@ pub(super) fn findings(
     }
     let project = super::super::amendment::project_at(repo, base)?;
     let mut found = Vec::new();
+    // `merges` are newest-first along the first-parent chain, so each home's
+    // `source_before` cursor advances monotonically instead of re-walking from
+    // the home tip on every merge (TSK-1760).
+    let mut home_cursors: std::collections::BTreeMap<Oid, Option<Oid>> =
+        homes.iter().map(|&home| (home, Some(home))).collect();
     for (merge, parents) in merges {
         let first = parents[0];
         if let Some(LineSyncTip(tip)) = sync_tip {
@@ -92,10 +97,15 @@ pub(super) fn findings(
             .chain([&first, &base])
             .map(ToString::to_string)
             .collect();
-        for home in &homes {
-            if let Some(source) = source_before(repo, *home, merge)? {
-                hide.push(source.to_string());
+        for (&home, cursor) in &mut home_cursors {
+            if let Some(start) = *cursor {
+                let next = source_before(repo, start, merge)?;
+                *cursor = next;
+                if let Some(source) = next {
+                    hide.push(source.to_string());
+                }
             }
+            let _ = home;
         }
         let refs: Vec<_> = hide.iter().map(String::as_str).collect();
         for path in owned_paths(root, &merge.to_string(), &refs)? {
@@ -123,6 +133,13 @@ fn line_sync(repo: &Repository, parents: &[Oid], tip: Oid) -> Result<bool, Strin
 /// A home imported later from this receiver cannot authorize the receiver's
 /// merge. Use only the earlier source version on that home's first-parent line.
 fn source_before(repo: &Repository, mut source: Oid, merge: Oid) -> Result<Option<Oid>, String> {
+    // Unrelated histories cannot share any commit on `source`'s chain.
+    if history::merge_base_opt(repo, source, merge)
+        .map_err(|error| error.to_string())?
+        .is_none()
+    {
+        return Ok(None);
+    }
     loop {
         if source != merge && is_ancestor_or_same(repo, source, merge)? {
             return Ok(Some(source));
