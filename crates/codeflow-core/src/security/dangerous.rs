@@ -1824,6 +1824,8 @@ mod tests {
             r#"chmod -R 755 > "a\"b" /etc"#,
             r#"chmod -R 755 >"a\"b" /etc"#,
             r#"chmod -R 755 > "a\\" /etc"#,
+            "chmod -R 755 >\u{00A0} /etc",
+            "chmod -R 755 2>\u{00A0} /etc",
         ] {
             let verdict = DangerousModule.check(&ctx(cmd));
             assert!(verdict.is_some(), "should block: {cmd}");
@@ -1870,6 +1872,10 @@ mod tests {
         );
         assert_eq!(
             command_tokens(&without_redirections("chmod -R 755 > \"/dev/x y\" /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 >\u{00A0} /etc")),
             ["chmod", "-R", "755", "/etc"]
         );
     }
