@@ -823,3 +823,254 @@ fn patch_paths_read_every_header() {
     assert_eq!(unquote("\"a\\303\\251\"").as_deref(), Some("a\u{e9}"));
     assert_eq!(unquote("\"bad\\q\""), None);
 }
+
+fn write_clean_files(
+    writer: &mut impl std::io::Write,
+    count: usize,
+    payload_line: &str,
+    lines: usize,
+) {
+    for i in 0..count {
+        writeln!(
+            writer,
+            "diff --git a/src/file_{i:04}.txt b/src/file_{i:04}.txt\n--- a/src/file_{i:04}.txt\n+++ b/src/file_{i:04}.txt\n@@ -1,1 +1,{lines} @@"
+        )
+        .unwrap();
+        for _ in 0..lines {
+            writeln!(writer, "+{payload_line}").unwrap();
+        }
+    }
+}
+
+#[test]
+fn large_clean_patch_over_previous_cap_is_accepted() {
+    use std::io::{BufWriter, Write};
+
+    let f = Fixture::new();
+    let patch_path = f.root.join("large_clean.patch");
+    {
+        let file = std::fs::File::create(&patch_path).unwrap();
+        let mut out = BufWriter::new(file);
+        // 700 clean files * ~100 KiB each (~70 MiB total), exceeding the old
+        // 64 MiB cap while staying well within PATCH_LIMIT.
+        let payload = "x".repeat(1024);
+        write_clean_files(&mut out, 700, &payload, 100);
+        out.flush().unwrap();
+    }
+    let size = std::fs::metadata(&patch_path).unwrap().len();
+    assert!(
+        size > 64 * 1024 * 1024 && size < PATCH_LIMIT,
+        "expected >64 MiB clean patch, got {size} bytes"
+    );
+    expect(
+        &f.root,
+        &[
+            ("git apply --index large_clean.patch", Passes),
+            ("git am large_clean.patch", Passes),
+        ],
+    );
+}
+
+#[test]
+fn large_patch_touching_enforcement_paths_is_rejected() {
+    use std::io::{BufWriter, Write};
+
+    let f = Fixture::new();
+    let cases = [
+        (
+            "large_git_hook.patch",
+            "diff --git a/.git/hooks/pre-commit b/.git/hooks/pre-commit\n--- /dev/null\n+++ b/.git/hooks/pre-commit\n@@ -0,0 +1 @@\n+#!/bin/sh\n",
+            ".git/hooks/pre-commit",
+        ),
+        (
+            "large_codeflow_policy.patch",
+            "diff --git a/.codeflow/policy.json b/.codeflow/policy.json\n--- a/.codeflow/policy.json\n+++ b/.codeflow/policy.json\n@@ -1 +1 @@\n-{\"v\":2}\n+{\"v\":9}\n",
+            POLICY,
+        ),
+        (
+            "large_codeflow_hook.patch",
+            "diff --git a/.codeflow/git-hooks/pre-commit b/.codeflow/git-hooks/pre-commit\n--- /dev/null\n+++ b/.codeflow/git-hooks/pre-commit\n@@ -0,0 +1 @@\n+#!/bin/sh\n",
+            ".codeflow/git-hooks/pre-commit",
+        ),
+        (
+            "large_rename_git_hook.patch",
+            "diff --git a/src/tmp.sh b/.git/hooks/post-checkout\nrename from src/tmp.sh\nrename to .git/hooks/post-checkout\n",
+            ".git/hooks/post-checkout",
+        ),
+    ];
+
+    let payload = "y".repeat(256);
+    for (filename, tail, expected_path) in cases {
+        let patch_path = f.root.join(filename);
+        {
+            let file = std::fs::File::create(&patch_path).unwrap();
+            let mut out = BufWriter::new(file);
+            write_clean_files(&mut out, 653, &payload, 10);
+            out.write_all(tail.as_bytes()).unwrap();
+            out.flush().unwrap();
+        }
+        expect(
+            &f.root,
+            &[
+                (
+                    format!("git apply --index {filename}"),
+                    writes(expected_path),
+                ),
+                (format!("git am {filename}"), writes(expected_path)),
+            ],
+        );
+    }
+}
+
+#[test]
+fn oversized_patch_refusal_states_exact_limit_and_actual_size() {
+    let f = Fixture::new();
+    let oversized_path = f.root.join("oversized.patch");
+    let oversized_len = PATCH_LIMIT + 1;
+    let file = std::fs::File::create(&oversized_path).unwrap();
+    file.set_len(oversized_len).unwrap();
+    drop(file);
+
+    let command = "git apply --index oversized.patch";
+    let all = words(command);
+    let filled = &all[1..];
+    let (verb, rest) = super::super::git_subcommand(filled).expect("a git subcommand");
+    let found = violation(
+        verb,
+        filled,
+        rest,
+        PolicyLevel::Block,
+        (&f.root, &f.root),
+        command,
+    )
+    .expect("oversized patch must produce a violation");
+
+    assert_eq!(found.rule, "git.hook_integrity");
+    assert_eq!(found.level, PolicyLevel::Block);
+    assert!(
+        found.message.contains(&oversized_len.to_string()),
+        "expected actual size {oversized_len} in message: {}",
+        found.message
+    );
+    assert!(
+        found.message.contains(&PATCH_LIMIT.to_string()),
+        "expected limit {PATCH_LIMIT} in message: {}",
+        found.message
+    );
+
+    // Also verify the streaming byte-cap path directly with a small limit.
+    let repo = git2::Repository::open(&f.root).unwrap();
+    let place = Place {
+        opened: Some(&repo),
+        unreadable: None,
+        workdir: f.root.clone(),
+        directory: f.root.clone(),
+        session: f.root.clone(),
+        prefix: Vec::new(),
+    };
+    let ctx = PatchContext::new(&place, "apply", 1, None).unwrap();
+    let stream_limit: u64 = 128;
+    let data = vec![b'a'; 256];
+    let err = ctx
+        .scan_reader(
+            BufReader::with_capacity(32, std::io::Cursor::new(data)),
+            "growing.patch",
+            "growing.patch",
+            stream_limit,
+        )
+        .expect_err("stream exceeding limit must refuse");
+    assert!(
+        err.contains(&stream_limit.to_string()) && err.contains("bytes exceeds"),
+        "expected streaming limit in message: {err}"
+    );
+}
+
+#[test]
+fn streaming_scanner_handles_buffer_boundaries_and_long_hunk_lines() {
+    use std::io::Cursor;
+
+    let f = Fixture::new();
+    let repo = git2::Repository::open(&f.root).unwrap();
+    let place = Place {
+        opened: Some(&repo),
+        unreadable: None,
+        workdir: f.root.clone(),
+        directory: f.root.clone(),
+        session: f.root.clone(),
+        prefix: Vec::new(),
+    };
+    let ctx = PatchContext::new(&place, "apply", 1, None).unwrap();
+
+    // Headers split across tiny read-buffer boundaries, CRLF, and missing
+    // final newline must all be detected.
+    for cap in [7usize, 11, 16] {
+        let policy_diff = b"diff --git a/src/ok.txt b/src/ok.txt\r\n+ok\r\ndiff --git a/.codeflow/policy.json b/.codeflow/policy.json";
+        let got = ctx
+            .scan_reader(
+                BufReader::with_capacity(cap, Cursor::new(&policy_diff[..])),
+                "p.patch",
+                "p.patch",
+                PATCH_LIMIT,
+            )
+            .unwrap();
+        assert!(
+            matches!(got, Some(Verdict::Writes { ref path, .. }) if path == POLICY),
+            "cap={cap}: got {got:?}"
+        );
+
+        let rename_diff = b"diff --git a/x b/y\nrename to .git/hooks/pre-commit";
+        let got = ctx
+            .scan_reader(
+                BufReader::with_capacity(cap, Cursor::new(&rename_diff[..])),
+                "r.patch",
+                "r.patch",
+                PATCH_LIMIT,
+            )
+            .unwrap();
+        assert!(
+            matches!(got, Some(Verdict::Writes { ref path, .. }) if path == ".git/hooks/pre-commit"),
+            "cap={cap}: got {got:?}"
+        );
+
+        let encoded = b"From x\r\nCoNtEnT-TrAnSfEr-EnCoDiNg: base64\r\n\r\nZGlmZg==\r\n";
+        let got = ctx.scan_reader(
+            BufReader::with_capacity(cap, Cursor::new(&encoded[..])),
+            "e.mbox",
+            "e.mbox",
+            PATCH_LIMIT,
+        );
+        assert!(got.is_err(), "cap={cap}: encoded mail must refuse");
+    }
+
+    // A very long non-header hunk line (e.g. minified asset > PATCH_HEADER_LINE_LIMIT)
+    // is skipped without error or unbounded buffering.
+    let mut long_hunk = b"diff --git a/src/min.js b/src/min.js\n--- a/src/min.js\n+++ b/src/min.js\n@@ -0,0 +1 @@\n+".to_vec();
+    long_hunk.extend(std::iter::repeat_n(b'z', PATCH_HEADER_LINE_LIMIT * 2 + 17));
+    long_hunk.push(b'\n');
+    let got = ctx
+        .scan_reader(
+            BufReader::with_capacity(PATCH_READ_BUFFER, Cursor::new(long_hunk)),
+            "min.patch",
+            "min.patch",
+            PATCH_LIMIT,
+        )
+        .unwrap();
+    assert!(got.is_none(), "long clean hunk line must pass");
+
+    // An overlong candidate header line refuses fail-closed.
+    let mut long_header = b"diff --git a/".to_vec();
+    long_header.extend(std::iter::repeat_n(b'a', PATCH_HEADER_LINE_LIMIT + 64));
+    long_header.push(b'\n');
+    let err = ctx
+        .scan_reader(
+            BufReader::with_capacity(PATCH_READ_BUFFER, Cursor::new(long_header)),
+            "hdr.patch",
+            "hdr.patch",
+            PATCH_LIMIT,
+        )
+        .expect_err("overlong header line must refuse");
+    assert!(
+        err.contains(&PATCH_HEADER_LINE_LIMIT.to_string()),
+        "expected header line limit in message: {err}"
+    );
+}
