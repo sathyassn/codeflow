@@ -1,0 +1,11 @@
+id = "TSK-1758"
+uid = "ad33c368-027d-4798-a782-467e84cf4a87"
+kind = "TSK"
+title = "git.hook_integrity: raise patch read limit or state exact limit in refusal"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-21T13:52:26Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
