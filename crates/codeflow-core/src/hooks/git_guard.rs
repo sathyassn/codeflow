@@ -30230,14 +30230,42 @@ mod quoted_pattern_literal_tests {
         assert_allowed(&owned(&[CF_ACCT, "rm 'x#y'"]), &root);
     }
 
+    /// The rows that are not refused as a file put in place of a git
+    /// configuration.
+    fn not_refused_as_configuration<'a>(commands: &'a [String], root: &Path) -> Vec<&'a String> {
+        commands
+            .iter()
+            .filter(|c| {
+                !integrity_refusal(c, root)
+                    .is_some_and(|m| m.contains("in place of the git configuration"))
+            })
+            .collect()
+    }
+
     /// AC-2: a quoted pattern character in a writer's operand is literal.
+    ///
+    /// On Windows the `mv` and `cp` rows into `.?it/config` are refused
+    /// instead. The name is still read as written, but no Windows folder can
+    /// be called `.?it`: the system refuses the path (os error 123), so the
+    /// disk cannot say whether the folder is a git directory, and the guard
+    /// refuses a `config` file it cannot place. No usable command is lost,
+    /// since the file cannot exist there.
     #[test]
     fn a_quoted_pattern_character_names_a_literal_file() {
         let (_dir, root) = project();
-        let mut rows: Vec<String> = quoted_names()
+        let (unnameable, mut rows): (Vec<String>, Vec<String>) = quoted_names()
             .iter()
             .flat_map(|name| writer_rows(name))
-            .collect();
+            .partition(|row| {
+                cfg!(windows)
+                    && row.contains('?')
+                    && ["mv plain.txt ", "cp plain.txt "]
+                        .iter()
+                        .any(|writer| row.starts_with(writer))
+            });
+        assert_eq!(unnameable.len(), if cfg!(windows) { 6 } else { 0 });
+        let allowed = not_refused_as_configuration(&unnameable, &root);
+        assert!(allowed.is_empty(), "should refuse: {allowed:#?}");
         // GNU reads the script of a BSD line as a file operand, as in the
         // cf-acct command.
         rows.extend(owned(&[
@@ -30250,6 +30278,27 @@ mod quoted_pattern_literal_tests {
             "rm $'.c*/policy.json'",
         ]));
         assert_allowed(&rows, &root);
+    }
+
+    /// A `config` file in a folder whose name the system refuses stays
+    /// refused on every host: Windows cannot hold `?` in a name, and Unix
+    /// refuses a name of 300 characters. The disk answers neither yes nor no.
+    #[test]
+    fn a_configuration_in_an_unnameable_folder_stays_refused() {
+        let (_dir, root) = project();
+        let folder = if cfg!(windows) {
+            ".?it".to_string()
+        } else {
+            "x".repeat(300)
+        };
+        let config = root.join(&folder).join("config");
+        assert_eq!(repository_config_file(&config, true), None);
+        let rows = [
+            format!("mv plain.txt '{folder}/config'"),
+            format!("cp plain.txt '{folder}/config'"),
+        ];
+        let allowed = not_refused_as_configuration(&rows, &root);
+        assert!(allowed.is_empty(), "should refuse: {allowed:#?}");
     }
 
     /// AC-3: the same names unquoted are patterns that reach an
