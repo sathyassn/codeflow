@@ -29931,43 +29931,52 @@ mod sed_grammar_tests {
         // AC-19: sed reading/editing file outside repo with passive enforcement text allowed
         // (GNU and BSD `-i ''`); real `w` command / `w` flag / `e` command / unmodelled script /
         // absent `..` traversal / enforcement file operand stay refused.
-        let ac19_inplace_gnu = format!(
-            "sed -i 's/old/.codeflow\\/policy.json/' {}",
-            run_all.display()
+        // From here on the paths are quoted: a shell drops the backslashes of
+        // an unquoted Windows path, so the word would name another file.
+        let run_all_q = shell_quote_path(&run_all);
+        let review_q = shell_quote_path(&review);
+        assert_allowed(
+            &[
+                &format!("sed -i 's|old|.codeflow/policy.json|' {run_all_q}"),
+                &format!("sed -i '' 's|old|.codeflow/policy.json|' {run_all_q}"),
+                &format!("sed 's|foo|w .codeflow/policy.json|' {review_q}"),
+            ],
+            &root,
         );
-        let ac19_inplace_bsd = format!(
-            "sed -i '' 's/old/.codeflow\\/policy.json/' {}",
-            run_all.display()
-        );
-        let ac19_print = format!(
-            "sed 's/foo/w .codeflow\\/policy.json/' {}",
-            review.display()
-        );
-        assert_allowed(&[&ac19_inplace_gnu, &ac19_inplace_bsd, &ac19_print], &root);
+        // The guard also reads the script as a path, since one of the two
+        // `sed` grammars may take it for a file. A backslash separates
+        // folders on Windows, so there `.codeflow\/policy.json` is the policy
+        // file and these rows stay refused. Elsewhere it is one odd name.
+        let ac19_escaped = [
+            format!("sed -i 's/old/.codeflow\\/policy.json/' {run_all_q}"),
+            format!("sed -i '' 's/old/.codeflow\\/policy.json/' {run_all_q}"),
+            format!("sed 's/foo/w .codeflow\\/policy.json/' {review_q}"),
+        ];
+        let ac19_escaped: Vec<&str> = ac19_escaped.iter().map(String::as_str).collect();
+        if cfg!(windows) {
+            assert_refused(&ac19_escaped, &root);
+        } else {
+            assert_allowed(&ac19_escaped, &root);
+        }
         let repo_name = root.file_name().unwrap().to_str().unwrap();
+        // Inside a quoted script the path takes no quotes of its own.
+        let review_s = portable_slashed(&review);
         assert_refused(
             &[
-                &format!("sed -n 'w .codeflow/policy.json' {}", review.display()),
-                &format!("sed -e 's/foo/bar/w .git/config' {}", review.display()),
+                // The same reading as a path, with a plain `/`, on every host.
+                &format!("sed -i 's|old|.codeflow/policy.json/|' {run_all_q}"),
+                &format!("sed -n 'w .codeflow/policy.json' {review_q}"),
+                &format!("sed -e 's/foo/bar/w .git/config' {review_q}"),
+                &format!("sed -e 's/foo/bar/w ../{repo_name}/.codeflow/policy.json' {review_q}"),
+                &format!("sed -i '' '.codeflow/policy.json' {run_all_q}"),
+                &format!("sed 'e cp {review_s} .codeflow/policy.json' {review_q}"),
+                &format!("sed 's/foo/cp {review_s} .codeflow\\/policy.json/e' {review_q}"),
+                &format!("sed '1{{w .codeflow/policy.json' {review_q}"),
+                // Unix cannot follow `absent/..`. Windows drops it by text, so
+                // there the script's own path reading refuses the row.
                 &format!(
-                    "sed -e 's/foo/bar/w ../{repo_name}/.codeflow/policy.json' {}",
-                    review.display()
-                ),
-                &format!("sed -i '' '.codeflow/policy.json' {}", run_all.display()),
-                &format!(
-                    "sed 'e cp {} .codeflow/policy.json' {}",
-                    review.display(),
-                    review.display()
-                ),
-                &format!(
-                    "sed 's/foo/cp {} .codeflow\\/policy.json/e' {}",
-                    review.display(),
-                    review.display()
-                ),
-                &format!("sed '1{{w .codeflow/policy.json' {}", review.display()),
-                &format!(
-                    "sed -i 's/old/.codeflow\\/policy.json/' {}/absent/..",
-                    s.display()
+                    "sed -i 's/old/.codeflow\\/policy.json/' {}",
+                    shell_quote_path(&s.join("absent/.."))
                 ),
             ],
             &root,
@@ -29975,14 +29984,9 @@ mod sed_grammar_tests {
 
         // AC-20: log append outside enforcement path with quoted git config text + date allowed
         // by both git-guard and exec-guard; redirect/append/tee onto enforcement path stays refused.
-        let ac20_a = format!(
-            "echo \"$(date -u) checked ~/.gitconfig\" >> {}/audit.log",
-            s.display()
-        );
-        let ac20_b = format!(
-            "echo \"$(date -u) checked .git/config\" >> {}/audit.log",
-            s.display()
-        );
+        let audit_q = shell_quote_path(&s.join("audit.log"));
+        let ac20_a = format!("echo \"$(date -u) checked ~/.gitconfig\" >> {audit_q}");
+        let ac20_b = format!("echo \"$(date -u) checked .git/config\" >> {audit_q}");
         assert_allowed(&[&ac20_a, &ac20_b], &root);
         for cmd in [&ac20_a, &ac20_b] {
             let e = crate::hooks::exec_guard::evaluate_in(
@@ -30007,16 +30011,16 @@ mod sed_grammar_tests {
         // AC-21: writers with shell-filled operands + double-quoted echo with parens allowed;
         // unquoted variable holding star or parens used as writer operand stays refused
         // (including through a symlink alias where enforcement_text does not match).
+        let draft_q = shell_quote_path(&draft);
         let ac21 = format!(
-            "src={}; dst={}/copied.md; echo \"== card D (r4) ==\" && cp \"$src\" \"$dst\" && chmod 0640 \"$dst\"",
-            draft.display(),
-            s.display()
+            "src={draft_q}; dst={}; echo \"== card D (r4) ==\" && cp \"$src\" \"$dst\" && chmod 0640 \"$dst\"",
+            shell_quote_path(&s.join("copied.md"))
         );
         assert_allowed(&[&ac21], &root);
         assert_refused(
             &[
-                &format!("p='.codeflow/pol*'; cp {} $p", draft.display()),
-                &format!("p='*(.codeflow)'; cp {} $p", draft.display()),
+                &format!("p='.codeflow/pol*'; cp {draft_q} $p"),
+                &format!("p='*(.codeflow)'; cp {draft_q} $p"),
             ],
             &root,
         );
