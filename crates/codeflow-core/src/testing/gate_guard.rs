@@ -2381,7 +2381,7 @@ fn trusted_dirs(project_dir: &Path) -> Vec<String> {
             }
         }
         if let Ok(names) = repo.worktrees() {
-            for name in names.iter().filter_map(|name| name.ok().flatten()) {
+            for name in names.iter().filter_map(Result::ok) {
                 if let Ok(worktree) = repo.find_worktree(name) {
                     dirs.push(worktree.path().to_path_buf());
                 }

@@ -1613,6 +1613,16 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
+    // The same display-only list skips a worktree whose name is not UTF-8,
+    // as it did before git2 0.22 removed the `Option` layer from
+    // `StringArray`; that only shows one more folder as unknown.
+    (
+        "crates/codeflow-core/src/testing/gate_guard.rs",
+        "trusted_dirs",
+        "obtain-absent:Result::ok",
+        1,
+        "display",
+    ),
     // TSK-1003: a dir value and the trusted folders are compared without
     // trailing path separators, as text; it only decides whether a folder
     // the gate trusts is shown.

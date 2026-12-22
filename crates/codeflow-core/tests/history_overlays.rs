@@ -143,7 +143,9 @@ fn security_forged_commit_graph_refuses_ancestry_and_merge_base() {
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init_opts(
         dir.path(),
-        git2::RepositoryInitOptions::new().initial_head("fixture-default"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("fixture-default")
+            .unwrap(),
     )
     .unwrap();
     let base = commit(&repo, None, "base");
@@ -268,7 +270,9 @@ fn security_forged_graph_in_an_alternate_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init_opts(
         dir.path(),
-        git2::RepositoryInitOptions::new().initial_head("fixture-default"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("fixture-default")
+            .unwrap(),
     )
     .unwrap();
     let base = commit(&repo, None, "base");
@@ -339,7 +343,9 @@ fn security_graph_planted_during_judgment_refuses_next_call() {
     let dir = tempfile::tempdir().unwrap();
     let repo = Repository::init_opts(
         dir.path(),
-        git2::RepositoryInitOptions::new().initial_head("fixture-default"),
+        git2::RepositoryInitOptions::new()
+            .initial_head("fixture-default")
+            .unwrap(),
     )
     .unwrap();
     let base = commit(&repo, None, "base");

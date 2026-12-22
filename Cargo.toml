@@ -28,7 +28,7 @@ globset = "0.4"
 ignore = { version = "=0.4.33", default-features = false }
 quick-xml = "0.41"
 regex = "1"
-git2 = { version = "0.21", default-features = false }
+git2 = { version = "0.22", default-features = false }
 fs2 = "0.4"
 rusqlite = { version = "0.41", features = ["bundled"] }
 ulid = "1"

@@ -631,7 +631,7 @@ fn branches(root: &Path) -> Result<Vec<(String, String)>, String> {
         if branch.get().symbolic_target_bytes().is_some() {
             continue;
         }
-        let Some(name) = branch.name().map_err(|e| e.to_string())? else {
+        let Ok(name) = std::str::from_utf8(branch.name_bytes().map_err(|e| e.to_string())?) else {
             // A byte-only name cannot be supplied as CLI branch context.
             continue;
         };
