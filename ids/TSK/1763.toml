@@ -1,0 +1,11 @@
+id = "TSK-1763"
+uid = "f5cd185c-d866-483a-b7e8-a256182cf4f2"
+kind = "TSK"
+title = "Late cleanup bookkeeping never turns a target that finished its work red"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-22T23:30:54Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
