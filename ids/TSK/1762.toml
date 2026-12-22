@@ -1,0 +1,11 @@
+id = "TSK-1762"
+uid = "5bc8804b-1e07-451b-bc2e-de195ab5ec64"
+kind = "TSK"
+title = "Land the collected 4.2.0 work and its dependency updates on main"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-22T20:03:03Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
