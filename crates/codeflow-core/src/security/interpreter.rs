@@ -7732,13 +7732,13 @@ mod tests {
         std::os::unix::fs::symlink("loop", root.join("loop")).unwrap();
 
         let levels = SecuritySection::default();
-        let mut grep_cases = vec![
+        let grep_cases = [
             "grep token \"$FILE\"",
             "git grep token -- ':(exclude)src'",
             "grep -rn token ~",
+            #[cfg(unix)]
+            "grep -r token loop",
         ];
-        #[cfg(unix)]
-        grep_cases.push("grep -r token loop");
 
         for cmd in grep_cases {
             let violations = evaluate(cmd, &levels, PolicyLevel::Block, &root, &root, Some(&root));

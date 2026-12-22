@@ -939,6 +939,13 @@ mod tests {
     /// the kill-on-close job still ends the target's tree.
     #[test]
     fn killing_the_watcher_still_ends_the_targets_tree() {
+        struct ResetLaunch;
+        impl Drop for ResetLaunch {
+            fn drop(&mut self) {
+                LAUNCH_FOR_TEST.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let fence = dir.path().join("full-gate.lock");
         let owned = new_kill_on_close_job();
@@ -946,12 +953,6 @@ mod tests {
         let mut member = sleeper();
         assign(&owned, &member);
 
-        struct ResetLaunch;
-        impl Drop for ResetLaunch {
-            fn drop(&mut self) {
-                LAUNCH_FOR_TEST.with(|slot| *slot.borrow_mut() = None);
-            }
-        }
         let _reset = ResetLaunch;
         LAUNCH_FOR_TEST.with(|slot| {
             *slot.borrow_mut() = Some((

@@ -490,7 +490,7 @@ fn dangerous_rm_target_with(
     }
     #[cfg(windows)]
     {
-        let _ = rooted_unplaced;
+        let _ = (cwd, rooted_unplaced);
         lexical.or(Some(UNRESOLVED_ABSOLUTE_PATH))
     }
     #[cfg(not(windows))]
