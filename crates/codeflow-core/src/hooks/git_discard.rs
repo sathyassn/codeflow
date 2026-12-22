@@ -227,9 +227,7 @@ fn remove_worktree(repo: &Repository, at: &Path, path: &str) -> Result<Option<St
         // Kept strict (issue 79): the name picks the worktree whose dirty
         // work is judged. Skipping one that is not valid UTF-8 would let a
         // force removal of it pass unchecked, so it stays uncertainty.
-        let name = name
-            .map_err(|e| e.to_string())?
-            .ok_or("non-UTF8 worktree name")?;
+        let name = name.map_err(|e| e.to_string())?;
         let tree = repo.find_worktree(name).map_err(|e| e.to_string())?;
         if tree.path().canonicalize().map_err(|e| e.to_string())? == wanted {
             matched = Some(tree);

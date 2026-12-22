@@ -17937,7 +17937,9 @@ mod owned_fixture {
         let dir = tempfile::tempdir().unwrap();
         let repo = git2::Repository::init_opts(
             dir.path(),
-            git2::RepositoryInitOptions::new().initial_head("main"),
+            git2::RepositoryInitOptions::new()
+                .initial_head("main")
+                .unwrap(),
         )
         .unwrap();
         let origin = dir.path().join("origin.git");
