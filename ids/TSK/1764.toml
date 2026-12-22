@@ -1,0 +1,11 @@
+id = "TSK-1764"
+uid = "f5216f46-501b-46bf-99cf-50bccb05091f"
+kind = "TSK"
+title = "A pull request that collects several finished tasks has one accepted form"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-22T23:31:07Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
