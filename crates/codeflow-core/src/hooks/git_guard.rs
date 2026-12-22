@@ -29943,10 +29943,11 @@ mod sed_grammar_tests {
             ],
             &root,
         );
-        // The guard also reads the script as a path, since one of the two
-        // `sed` grammars may take it for a file. A backslash separates
-        // folders on Windows, so there `.codeflow\/policy.json` is the policy
-        // file and these rows stay refused. Elsewhere it is one odd name.
+        // All three rows are refused on Windows because the guard also reads
+        // the script as a path. A backslash separates folders there, so
+        // `.codeflow\/policy.json` reads as the policy file; elsewhere it is
+        // one odd name. The third row writes nothing: its refusal is a known
+        // one too many, to be corrected in the guard, not a rule to keep.
         let ac19_escaped = [
             format!("sed -i 's/old/.codeflow\\/policy.json/' {run_all_q}"),
             format!("sed -i '' 's/old/.codeflow\\/policy.json/' {run_all_q}"),
