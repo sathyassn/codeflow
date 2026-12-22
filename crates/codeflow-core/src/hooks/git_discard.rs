@@ -240,7 +240,8 @@ fn remove_worktree(repo: &Repository, at: &Path, path: &str) -> Result<Option<St
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false);
+        .include_ignored(false)
+        .update_index(false);
     let states = other
         .statuses(Some(&mut options))
         .map_err(|e| e.to_string())?;
@@ -262,7 +263,8 @@ fn status_paths(repo: &Repository, untracked: bool) -> Result<Vec<String>, Strin
     options
         .include_untracked(untracked)
         .recurse_untracked_dirs(true)
-        .include_ignored(false);
+        .include_ignored(false)
+        .update_index(false);
     Ok(repo
         .statuses(Some(&mut options))
         .map_err(|e| e.to_string())?
@@ -276,7 +278,8 @@ fn untracked_paths(repo: &Repository, recurse: bool) -> Result<Vec<String>, Stri
     options
         .include_untracked(true)
         .recurse_untracked_dirs(recurse)
-        .include_ignored(false);
+        .include_ignored(false)
+        .update_index(false);
     Ok(repo
         .statuses(Some(&mut options))
         .map_err(|e| e.to_string())?

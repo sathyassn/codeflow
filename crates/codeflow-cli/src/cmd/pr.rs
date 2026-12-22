@@ -120,7 +120,10 @@ fn diagnose(
 
 fn worktree(repo: &Repository) -> Check {
     let mut options = StatusOptions::new();
-    options.include_untracked(true).include_ignored(false);
+    options
+        .include_untracked(true)
+        .include_ignored(false)
+        .update_index(false);
     if git_result(repo.statuses(Some(&mut options)))?.is_empty() {
         Ok("clean".into())
     } else {
