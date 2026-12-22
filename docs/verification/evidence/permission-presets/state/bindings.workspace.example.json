@@ -3,45 +3,45 @@
   "version": 1,
   "roots": [
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
+      "root": "<workspace-root>",
       "kind": "enrolled",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/.git",
+      "common_dir": "<workspace-root>/.git",
       "baseline": "baselines/<key of the common dir>.json",
       "recorded_by": "codeflow baseline bind --inventory",
       "recorded_at": "<time of the inventory>"
     },
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow",
+      "root": "<workspace-root>/codeflow",
       "kind": "enrolled",
-      "parent": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.git",
+      "parent": "<workspace-root>",
+      "common_dir": "<workspace-root>/codeflow/.git",
       "baseline": "baselines/<key of the common dir>.json",
       "recorded_by": "codeflow baseline bind --inventory (adopt)",
       "recorded_at": "<time of the inventory>"
     },
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-os",
+      "root": "<workspace-root>/agent-os",
       "kind": "enrolled",
-      "parent": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-os/.git",
+      "parent": "<workspace-root>",
+      "common_dir": "<workspace-root>/agent-os/.git",
       "baseline": "baselines/<key of the common dir>.json",
       "recorded_by": "codeflow baseline bind --inventory (adopt)",
       "recorded_at": "<time of the inventory>"
     },
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-workstation-kit",
+      "root": "<workspace-root>/agent-workstation-kit",
       "kind": "enrolled",
-      "parent": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-workstation-kit/.git",
+      "parent": "<workspace-root>",
+      "common_dir": "<workspace-root>/agent-workstation-kit/.git",
       "baseline": "baselines/<key of the common dir>.json",
       "recorded_by": "codeflow baseline bind --inventory (adopt)",
       "recorded_at": "<time of the inventory>"
     },
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-os-portal",
+      "root": "<workspace-root>/agent-os-portal",
       "kind": "excluded",
-      "parent": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agent-os-portal/.git",
+      "parent": "<workspace-root>",
+      "common_dir": "<workspace-root>/agent-os-portal/.git",
       "authority": "built-in policy",
       "seats": "unavailable",
       "reason": "<operator's reason: CodeFlow not adopted in this repository>",
@@ -49,10 +49,10 @@
       "recorded_at": "<time of the inventory>"
     },
     {
-      "root": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agentic-development-model",
+      "root": "<workspace-root>/agentic-development-model",
       "kind": "excluded",
-      "parent": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems",
-      "common_dir": "/Volumes/DATA/Local/software-workspace/projects/agentic-systems/agentic-development-model/.git",
+      "parent": "<workspace-root>",
+      "common_dir": "<workspace-root>/agentic-development-model/.git",
       "authority": "built-in policy",
       "seats": "unavailable",
       "reason": "<operator's reason: CodeFlow not adopted in this repository>",

@@ -1948,4 +1948,128 @@ mod tests {
             .iter()
             .any(|line| line.contains("added permissions.ask")));
     }
+
+    #[test]
+    fn sandbox_merge_preserves_existing_deny_write_and_permission_protections_untouched() {
+        let user = r#"{
+            "permissions": {
+                "deny": [
+                    "Edit(/.git/config)",
+                    "Edit(/**/.git/config.lock)",
+                    "Edit(/.git/config.lock)",
+                    "Write(./.git/write.tmp)",
+                    "Read(secrets/**)"
+                ]
+            },
+            "sandbox": {
+                "filesystem": {
+                    "denyWrite": [
+                        "./.git/config",
+                        "/**/.git/config.lock",
+                        "./.git/config.lock",
+                        "/**/.git/index.lock",
+                        "/**/agent-push-identity.setup.lock",
+                        "/**/write.tmp",
+                        "./Cargo.lock",
+                        "./pixi.lock",
+                        "./custom-protected.txt"
+                    ]
+                },
+                "denyWrite": [
+                    "/**/.git/config.lock",
+                    "/**/write.tmp"
+                ]
+            }
+        }"#;
+
+        for baseline in [None, Some(SHIPPED)] {
+            let mut report = vec![];
+            let merged =
+                merge_settings_from_baseline(user, baseline, SHIPPED, &mut report).unwrap();
+            let value: Value = serde_json::from_str(&merged).unwrap();
+
+            let deny_write = value["sandbox"]["filesystem"]["denyWrite"]
+                .as_array()
+                .unwrap();
+            for kept in [
+                "/**/.git/config.lock",
+                "./.git/config.lock",
+                "/**/.git/index.lock",
+                "/**/agent-push-identity.setup.lock",
+                "/**/write.tmp",
+                "./Cargo.lock",
+                "./pixi.lock",
+                "./custom-protected.txt",
+                "./.git/config",
+            ] {
+                assert!(
+                    deny_write.iter().any(|e| e == kept),
+                    "expected sandbox.filesystem.denyWrite to preserve {kept}: {deny_write:?}"
+                );
+            }
+
+            let legacy_deny_write = value["sandbox"]["denyWrite"].as_array().unwrap();
+            assert_eq!(
+                legacy_deny_write,
+                &[
+                    Value::String("/**/.git/config.lock".to_string()),
+                    Value::String("/**/write.tmp".to_string()),
+                ]
+            );
+
+            let perms_deny = value["permissions"]["deny"].as_array().unwrap();
+            for kept in [
+                "Edit(/**/.git/config.lock)",
+                "Edit(/.git/config.lock)",
+                "Write(./.git/write.tmp)",
+                "Read(secrets/**)",
+                "Edit(/.git/config)",
+            ] {
+                assert!(
+                    perms_deny.iter().any(|e| e == kept),
+                    "expected permissions.deny to preserve {kept}: {perms_deny:?}"
+                );
+            }
+
+            // Re-merging is idempotent and produces no further mutations.
+            let mut second_report = vec![];
+            let second =
+                merge_settings_from_baseline(&merged, Some(SHIPPED), SHIPPED, &mut second_report)
+                    .unwrap();
+            assert_eq!(second, merged);
+            assert!(
+                second_report.iter().all(|l| is_standing_note(l)),
+                "second merge should emit only standing notes: {second_report:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sandbox_merge_from_prior_release_preserves_existing_deny_write_entries() {
+        let user = r#"{
+            "permissions": {"deny": ["Edit(/**/.git/config.lock)"]},
+            "sandbox": {"filesystem": {"denyWrite": ["/**/.git/config.lock", "./.git/config.lock", "/**/write.tmp"]}}
+        }"#;
+        let prior = r#"{"permissions": {"ask": ["Bash(sudo *)"]}}"#;
+        let mut report = vec![];
+        let merged = merge_settings_from_prior_release(user, prior, SHIPPED, &mut report).unwrap();
+        let value: Value = serde_json::from_str(&merged).unwrap();
+        let deny_write = value["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap();
+        for kept in [
+            "/**/.git/config.lock",
+            "./.git/config.lock",
+            "/**/write.tmp",
+            "./.git/config",
+        ] {
+            assert!(
+                deny_write.iter().any(|e| e == kept),
+                "expected sandbox.filesystem.denyWrite to preserve {kept}: {deny_write:?}"
+            );
+        }
+        let deny = value["permissions"]["deny"].as_array().unwrap();
+        assert!(deny.iter().any(|e| e == "Edit(/**/.git/config.lock)"));
+        assert!(deny.iter().any(|e| e == "Edit(/.git/config)"));
+    }
 }

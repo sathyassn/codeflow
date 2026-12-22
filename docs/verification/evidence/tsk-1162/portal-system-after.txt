@@ -1,4 +1,4 @@
-with-node: Node 24.18.0 from /Users/sathya/.asdf/installs/nodejs/24.18.0/bin
+with-node: Node 24.18.0 from /Users/<user>/.asdf/installs/nodejs/24.18.0/bin
 ✔ configured graphite paints graphite with independent Inter before runtime (2.861834ms)
 ✔ configured slate paints slate with independent Inter before runtime (1.093375ms)
 ✔ configured sage paints sage with independent Inter before runtime (1.006708ms)

@@ -39,7 +39,9 @@ jobs:
             echo "::error::The completed cargo-dist plan has no announcement tag."
             exit 1
           fi
-          gh api "repos/${GITHUB_REPOSITORY}/commits/tags/${tag}" --jq .sha > /tmp/release-tag-target
+          # The full refs/tags form resolves an annotated tag to its commit;
+          # the short tags form without refs returns HTTP 422 for one.
+          gh api "repos/${GITHUB_REPOSITORY}/commits/refs/tags/${tag}" --jq .sha > /tmp/release-tag-target
           gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
             | jq '{draft: .draft, tag_name: .tag_name, name: .name, body: .body,
                    target_commitish: .target_commitish,

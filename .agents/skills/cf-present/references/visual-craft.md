@@ -9,11 +9,27 @@ not open** the session.
 Author **this session's** subject and draw figures to
 `resources/figure-grammar.md`.
 
-Display chrome (runtime-owned, as the shared doctrine states): Font (Archivo,
-Inter, IBM Plex Sans; Inter when unset), Size (Compact /
-Default / Large), Palette (Graphite / Slate / Sage), Appearance (Light / Dark /
-System). Comment is one
-mode: gesture → float → composer; rail only while armed; Esc backs out.
+Display chrome (runtime-owned, as the shared doctrine states): `cf-present`'s
+runtime chrome currently exposes Font (Archivo, Inter, IBM Plex Sans; Inter
+when unset), Size (Compact / Default / Large), Theme (Graphite / Slate /
+Sage), Mode (System / Light / Dark), and curated Accent. In the Design
+Systems v7.2 reference page (`tokens-v7.2.json`, `theme-contract-v7.2.json`),
+one header settings gear additionally defines page width (`centered` / `full`,
+default `full`), percentage zoom (`90`, `100`, `110`, `125`, `150` percent),
+four optional house themes (Trellis Evolved, Mineral, Meridian, Foundry), and
+compact opening/hero spacing (`padding-top: clamp(28px, calc(2 * var(--vw)),
+36px)`, `align-items: start`); those reference-page capabilities are not yet
+wired into `cf-present`'s runtime chrome. Across the vendored
+`tokens-v7.2.json` table, Design Systems v7.2 guarantees zero contrast
+failures across all 3,480 checks (266 default contract pairs, 22 added pairs,
+and 3,192 optional-theme checks). `cf-present`'s Graphite default look carries
+the v7.2 lifted control edges and soft figure lines (`#848484` light /
+`#737373` dark, 3:1+), darkened light status inks, and darkest green
+`accent-strong` `#07312e` light (0.128 OKLab off product brand colours, floor
+`0.105` OKLab). Custom themes validate with `python3
+resources/design-system/validate_theme_and_contrast.py --theme <path>`.
+Comment is one mode: gesture → float → composer; rail only while armed; Esc
+backs out.
 
 ---
 

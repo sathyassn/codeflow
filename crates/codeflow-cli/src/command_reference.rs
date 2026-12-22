@@ -33,6 +33,7 @@ pub const JOBS: [(&str, &[&str]); 6] = [
             "test",
             "reserve",
             "validate",
+            "review",
             "integrate",
             "doctor",
             "work",

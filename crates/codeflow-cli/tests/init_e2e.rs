@@ -24,6 +24,7 @@ const PRESENT_SKILL_FILES: &[&str] = &[
     "resources/design-system/chrome.js",
     "resources/design-system/count-charts.js",
     "resources/design-system/counts.reference.html",
+    "resources/design-system/example-project-theme.json",
     "resources/design-system/export-fallback.css",
     "resources/design-system/figure-roles.css",
     "resources/design-system/figure.css",
@@ -65,11 +66,14 @@ const PRESENT_SKILL_FILES: &[&str] = &[
     "resources/design-system/source/validate.test.ts",
     "resources/design-system/source/validate.ts",
     "resources/design-system/stage-geometry.js",
+    "resources/design-system/theme-contract-v7.2.json",
+    "resources/design-system/tokens-v7.2.json",
     "resources/design-system/tokens.css",
     "resources/design-system/tokens.js",
     "resources/design-system/tokens.json",
     "resources/design-system/tokens.ts",
     "resources/design-system/utility-tokens.css",
+    "resources/design-system/validate_theme_and_contrast.py",
     "resources/explanation-method.md",
     "resources/figure-grammar-specimens.md",
     "resources/figure-grammar.md",
@@ -289,8 +293,8 @@ fn assert_design_kit_matches_in_docs_portal(root: &Path) {
         checked += 1;
     }
     assert_eq!(
-        checked, 51,
-        "the design kit ships 51 source and generated files"
+        checked, 55,
+        "the design kit ships 55 source, generated, and v7.2 contract files"
     );
 }
 

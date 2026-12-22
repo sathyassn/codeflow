@@ -1,4 +1,4 @@
-with-node: Node 24.18.0 from /Users/sathya/.asdf/installs/nodejs/24.18.0/bin
+with-node: Node 24.18.0 from /Users/<user>/.asdf/installs/nodejs/24.18.0/bin
 ✖ built page resolves system mode before deferred runtime (4123.811042ms)
 ℹ tests 1
 ℹ suites 0
@@ -17,7 +17,7 @@ test at docs-portal/tests/chrome.test.mjs:98:1
   
   'dark' !== 'light'
   
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/docs-portal/tests/chrome.test.mjs:121:16)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/docs-portal/tests/chrome.test.mjs:121:16)
       at async Test.run (node:internal/test_runner/test:1332:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
     generatedMessage: false,

@@ -1,0 +1,3285 @@
+{
+ "schema": "design-systems-tokens/7",
+ "item": 2274,
+ "version": "v7.2",
+ "base": "tokens-v7.1.json: the CodeFlow v4.0.0 values, except the role values listed under changed_in_v7_2",
+ "sources": {
+  "codeflow_v4_css_sha256": "50d0ebbaa3368273fc7accb6f9d881679e8c6f9fdba03d10001dc63195180bae",
+  "codeflow_v4_palette_sha256": "15a4f82aa3d42fc651bfaf3080b5e2aa5b3fbf036efb2f7f3c1d66941a2277b6",
+  "codeflow_v4_skin": "graphite",
+  "codeflow_v4_accent": "green",
+  "codeflow_v4_typeface": "inter"
+ },
+ "default_look": {
+  "light": {
+   "surface-subtle": "#ececec",
+   "canvas": "#f4f4f4",
+   "surface": "#fafafa",
+   "surface-raised": "#fdfdfd",
+   "surface-overlay": "#fdfdfd",
+   "text": "#1c1c1c",
+   "text-muted": "#545454",
+   "border": "#e1e1e1",
+   "border-strong": "#c4c4c4",
+   "border-control": "#848484",
+   "accent": "#12766e",
+   "accent-strong": "#07312e",
+   "accent-ink": "#12766e",
+   "accent-soft": "#e3edec",
+   "on-accent": "#ffffff",
+   "focus": "#12766e",
+   "accent-vivid": "#12766e",
+   "on-vivid": "#ffffff",
+   "signature": "#12766e",
+   "signature-vivid": "#12766e",
+   "positive": "#227848",
+   "positive-soft": "#ececec",
+   "warning": "#8c5c00",
+   "warning-soft": "#f3e6cc",
+   "danger": "#b93636",
+   "danger-soft": "#ececec",
+   "info": "#3860ac",
+   "info-soft": "#e4edfe",
+   "plum": "#5e052c",
+   "plum-soft": "#f0d5e3",
+   "highlight": "#e3edec",
+   "fig-line": "#343434",
+   "fig-line-mid": "#5e5e5e",
+   "fig-line-soft": "#848484",
+   "fig-fill": "#ececec",
+   "fig-hatch": "#c6c6c6",
+   "fig-accent": "#12766e",
+   "fig-accent-soft": "#e3edec",
+   "fig-pass": "#227848",
+   "fig-warn": "#8c5c00",
+   "fig-warn-soft": "#f3e6cc",
+   "fig-stop": "#b93636",
+   "fig-cat1": "#3860ac",
+   "fig-cat1-soft": "#e4edfe",
+   "fig-cat2": "#5e052c",
+   "fig-cat2-soft": "#f0d5e3"
+  },
+  "dark": {
+   "surface-subtle": "#121212",
+   "canvas": "#171717",
+   "surface": "#1f1f1f",
+   "surface-raised": "#262626",
+   "surface-overlay": "#262626",
+   "text": "#ececec",
+   "text-muted": "#a9a9a9",
+   "border": "#2e2e2e",
+   "border-strong": "#474747",
+   "border-control": "#737373",
+   "accent": "#63cbbf",
+   "accent-strong": "#82d5cc",
+   "accent-ink": "#63cbbf",
+   "accent-soft": "#293735",
+   "on-accent": "#000000",
+   "focus": "#63cbbf",
+   "accent-vivid": "#63cbbf",
+   "on-vivid": "#000000",
+   "signature": "#63cbbf",
+   "signature-vivid": "#63cbbf",
+   "positive": "#66c48a",
+   "positive-soft": "#121212",
+   "warning": "#d9a94e",
+   "warning-soft": "#3d3320",
+   "danger": "#f28b83",
+   "danger-soft": "#121212",
+   "info": "#9bbeff",
+   "info-soft": "#2a3852",
+   "plum": "#b58e87",
+   "plum-soft": "#3d2131",
+   "highlight": "#293735",
+   "fig-line": "#d6d6d6",
+   "fig-line-mid": "#a5a5a5",
+   "fig-line-soft": "#737373",
+   "fig-fill": "#303030",
+   "fig-hatch": "#4b4b4b",
+   "fig-accent": "#63cbbf",
+   "fig-accent-soft": "#293735",
+   "fig-pass": "#66c48a",
+   "fig-warn": "#d9a94e",
+   "fig-warn-soft": "#3d3320",
+   "fig-stop": "#f28b83",
+   "fig-cat1": "#9bbeff",
+   "fig-cat1-soft": "#2a3852",
+   "fig-cat2": "#b58e87",
+   "fig-cat2-soft": "#3d2131"
+  },
+  "role_map": {
+   "surface-subtle": "surface-subtle",
+   "canvas": "canvas",
+   "surface": "surface",
+   "surface-raised": "surface-raised",
+   "surface-overlay": "surface-raised",
+   "text": "text",
+   "text-muted": "text-muted",
+   "border": "border",
+   "border-strong": "border-strong",
+   "border-control": "its own value from version 7.2 (read border-strong before)",
+   "accent": "accent",
+   "accent-strong": "accent-strong",
+   "accent-ink": "accent",
+   "accent-soft": "accent-soft",
+   "on-accent": "on-accent",
+   "focus": "focus",
+   "accent-vivid": "accent",
+   "on-vivid": "on-accent",
+   "signature": "accent",
+   "signature-vivid": "accent",
+   "positive": "positive",
+   "positive-soft": "surface-subtle",
+   "warning": "warning",
+   "warning-soft": "fig-warn-soft",
+   "danger": "danger",
+   "danger-soft": "surface-subtle",
+   "info": "fig-cat1",
+   "info-soft": "fig-cat1-soft",
+   "plum": "fig-cat2",
+   "plum-soft": "fig-cat2-soft",
+   "highlight": "accent-soft",
+   "fig-line": "fig-line",
+   "fig-line-mid": "fig-line-mid",
+   "fig-line-soft": "fig-line-soft",
+   "fig-fill": "fig-fill",
+   "fig-hatch": "fig-hatch",
+   "fig-accent": "fig-accent",
+   "fig-accent-soft": "fig-accent-soft",
+   "fig-pass": "positive",
+   "fig-warn": "fig-warn",
+   "fig-warn-soft": "fig-warn-soft",
+   "fig-stop": "fig-stop",
+   "fig-cat1": "fig-cat1",
+   "fig-cat1-soft": "fig-cat1-soft",
+   "fig-cat2": "fig-cat2",
+   "fig-cat2-soft": "fig-cat2-soft"
+  },
+  "type": {
+   "name": "CodeFlow v4.0.0",
+   "short": "Kit",
+   "em_style": "normal",
+   "features": "\"cv11\", \"ss01\", \"calt\"",
+   "families": {
+    "display": {
+     "family": "Inter",
+     "stack": "\"Inter\", ui-sans-serif, -apple-system, \"Segoe UI\", sans-serif"
+    },
+    "text": {
+     "family": "Inter",
+     "stack": "\"Inter\", ui-sans-serif, -apple-system, \"Segoe UI\", sans-serif"
+    },
+    "mono": {
+     "family": "IBM Plex Mono",
+     "stack": "\"IBM Plex Mono\", ui-monospace, \"SF Mono\", Menlo, monospace"
+    }
+   },
+   "scale": {
+    "display": {
+     "family": "display",
+     "min_px": 34,
+     "fluid_vw": 0,
+     "max_px": 34,
+     "line": 1.15,
+     "weight": 600,
+     "tracking_em": -0.018,
+     "word_em": 0
+    },
+    "h2": {
+     "family": "display",
+     "min_px": 24,
+     "fluid_vw": 0,
+     "max_px": 24,
+     "line": 1.2,
+     "weight": 600,
+     "tracking_em": -0.014,
+     "word_em": 0
+    },
+    "stat": {
+     "family": "display",
+     "min_px": 34,
+     "fluid_vw": 0,
+     "max_px": 34,
+     "line": 1.15,
+     "weight": 600,
+     "tracking_em": -0.018,
+     "word_em": 0
+    },
+    "h3": {
+     "family": "text",
+     "min_px": 18,
+     "fluid_vw": 0,
+     "max_px": 18,
+     "line": 1.3,
+     "weight": 600,
+     "tracking_em": -0.01,
+     "word_em": 0
+    },
+    "lede": {
+     "family": "text",
+     "min_px": 19,
+     "fluid_vw": 0,
+     "max_px": 19,
+     "line": 1.45,
+     "weight": 400,
+     "tracking_em": -0.006,
+     "word_em": 0
+    },
+    "body": {
+     "family": "text",
+     "min_px": 15,
+     "fluid_vw": 0,
+     "max_px": 15,
+     "line": 1.6,
+     "weight": 400,
+     "tracking_em": 0,
+     "word_em": 0
+    },
+    "ui": {
+     "family": "text",
+     "min_px": 13.5,
+     "fluid_vw": 0,
+     "max_px": 13.5,
+     "line": 1.35,
+     "weight": 500,
+     "tracking_em": 0,
+     "word_em": 0
+    },
+    "caption": {
+     "family": "text",
+     "min_px": 13,
+     "fluid_vw": 0,
+     "max_px": 13,
+     "line": 1.45,
+     "weight": 400,
+     "tracking_em": 0,
+     "word_em": 0
+    },
+    "micro": {
+     "family": "mono",
+     "min_px": 12.5,
+     "fluid_vw": 0,
+     "max_px": 12.5,
+     "line": 1.3,
+     "weight": 400,
+     "tracking_em": 0.06,
+     "word_em": 0
+    },
+    "code": {
+     "family": "mono",
+     "min_px": 13,
+     "fluid_vw": 0,
+     "max_px": 13,
+     "line": 1.6,
+     "weight": 400,
+     "tracking_em": 0,
+     "word_em": 0
+    },
+    "ask": {
+     "family": "display",
+     "min_px": 20,
+     "fluid_vw": 0,
+     "max_px": 20,
+     "line": 1.3,
+     "weight": 600,
+     "tracking_em": -0.01,
+     "word_em": 0
+    },
+    "rank": {
+     "family": "display",
+     "min_px": 18,
+     "fluid_vw": 0,
+     "max_px": 18,
+     "line": 1.0,
+     "weight": 600,
+     "tracking_em": 0,
+     "word_em": 0
+    },
+    "brand": {
+     "family": "display",
+     "min_px": 20,
+     "fluid_vw": 0,
+     "max_px": 20,
+     "line": 1.0,
+     "weight": 600,
+     "tracking_em": -0.014,
+     "word_em": 0
+    }
+   }
+  },
+  "shape": {
+   "radius-chip": "5px",
+   "radius-ctl": "8px",
+   "radius-card": "12px",
+   "radius-panel": "14px",
+   "radius-dot": "3px",
+   "dot-turn": "45deg",
+   "pad-card": "16px",
+   "gap-section": "40px",
+   "gap-block": "16px",
+   "rule-w": "1px",
+   "card-top-w": "1px",
+   "stage-edge-w": "1px",
+   "pattern-size": "30px"
+  }
+ },
+ "added_in_v7": {
+  "wash-pass": "color-mix(in srgb, positive 13%, surface-raised)",
+  "wash-stop": "color-mix(in srgb, danger 11%, surface-raised)",
+  "chips": "label in text ink; glyph in the status ink; wash behind",
+  "settings": {
+   "width": [
+    "centered",
+    "full"
+   ],
+   "width_default": "full",
+   "theme": [
+    "light",
+    "dark",
+    "auto"
+   ],
+   "theme_default": "auto",
+   "look": [
+    "default",
+    "trellis",
+    "mineral",
+    "meridian",
+    "foundry"
+   ],
+   "look_default": "default",
+   "zoom": [
+    90,
+    100,
+    110,
+    125,
+    150
+   ],
+   "zoom_default": 100,
+   "storage_keys": [
+    "cf.width",
+    "cf.theme",
+    "cf.look",
+    "cf.zoom"
+   ]
+  }
+ },
+ "changed_in_v7_1": {
+  "label": {
+   "role": "small label beside or above content",
+   "font": "the body face (font-sans)",
+   "case": "sentence case",
+   "size": "fs-micro, 12.5 px",
+   "weight": 500,
+   "letter_spacing": 0,
+   "ink": "text-muted",
+   "was": "the mono face in spaced capitals",
+   "custom_properties": [
+    "--cf-label-font",
+    "--cf-label-size",
+    "--cf-label-weight",
+    "--cf-label-ls",
+    "--cf-label-ink"
+   ]
+  },
+  "table_header": {
+   "role": "column title",
+   "font": "the body face (font-sans)",
+   "case": "sentence case",
+   "size": "14 px",
+   "weight": 600,
+   "letter_spacing": 0,
+   "ink": "text",
+   "band": "surface-subtle",
+   "note": "a second line names the unit or the floor: fs-micro, weight 400, text-muted",
+   "alignment": "left for text, right for a column of plain numbers",
+   "columns": "sized to their content; one spare track takes the rest of the width",
+   "was": "the mono face in spaced capitals, 12.5 px, text-muted, on a table stretched to full width",
+   "custom_properties": [
+    "--cf-th-font",
+    "--cf-th-size",
+    "--cf-th-weight",
+    "--cf-th-ink",
+    "--cf-th-band",
+    "--cf-th-radius",
+    "--cf-th-note-size",
+    "--cf-th-note-weight",
+    "--cf-th-note-ink",
+    "--cf-col-inset",
+    "--cf-col-gap"
+   ]
+  },
+  "figure_title": "one heading: a small figure number in text-muted, then the title; the label line above the title is removed",
+  "mono_face": "kept for code, token names, hex values and measurements",
+  "colour_values": "none changed"
+ },
+ "changed_in_v7_2": {
+  "summary": "Every contrast pair meets its floor, the darkest green is clear of the product brand colours, the opening headline sits under the header on wide screens, and a custom theme contract is added.",
+  "colour_values": [
+   {
+    "role": "border-control",
+    "mode": "light",
+    "from": "#c4c4c4",
+    "to": "#848484",
+    "why": "Control edge. It had the border-strong value, 1.48 to 1 at worst. It now has its own value and meets 3 to 1 on all five grounds."
+   },
+   {
+    "role": "border-control",
+    "mode": "dark",
+    "from": "#474747",
+    "to": "#737373",
+    "why": "Control edge. It had the border-strong value, 1.63 to 1 at worst. It now has its own value and meets 3 to 1 on all five grounds."
+   },
+   {
+    "role": "fig-line-soft",
+    "mode": "light",
+    "from": "#9a9a9a",
+    "to": "#848484",
+    "why": "Faintest figure line, 2.38 to 1 at worst. It stays the faintest line and meets 3 to 1 on all five grounds."
+   },
+   {
+    "role": "fig-line-soft",
+    "mode": "dark",
+    "from": "#6e6e6e",
+    "to": "#737373",
+    "why": "Faintest figure line, 2.97 to 1 at worst. It stays the faintest line and meets 3 to 1 on all five grounds."
+   },
+   {
+    "role": "positive",
+    "mode": "light",
+    "from": "#2b7f4f",
+    "to": "#227848",
+    "why": "Status green, 4.18 to 1 at worst as text. Same hue and chroma, a little darker, so it meets 4.5 to 1 on every ground."
+   },
+   {
+    "role": "fig-pass",
+    "mode": "light",
+    "from": "#2b7f4f",
+    "to": "#227848",
+    "why": "Reads positive, so it follows the positive value."
+   },
+   {
+    "role": "warning",
+    "mode": "light",
+    "from": "#8f5f00",
+    "to": "#8c5c00",
+    "why": "Status amber, 4.47 to 1 on warning-soft. A little darker, so it meets 4.5 to 1."
+   },
+   {
+    "role": "fig-warn",
+    "mode": "light",
+    "from": "#8f5f00",
+    "to": "#8c5c00",
+    "why": "Same value as warning, so it follows it."
+   },
+   {
+    "role": "accent-strong",
+    "mode": "light",
+    "from": "#0e5e58",
+    "to": "#07312e",
+    "why": "Darkest green. It sat 0.020 OKLab from brand pine. Same hue as the accent, much darker, so it is clear of all five product brand colours."
+   }
+  ],
+  "roles_changed": [
+   "accent-strong",
+   "border-control",
+   "fig-line-soft",
+   "fig-pass",
+   "fig-warn",
+   "positive",
+   "warning"
+  ],
+  "control_edges": "The radio ring of a look, the stepper buttons, the selected settings pill and the look row on hover now read border-control. border-strong keeps its value for rules that are not control edges.",
+  "opening_spacing": {
+   "was": {
+    "padding-top": "clamp(28px, 5vw, 64px)",
+    "align-items": "center"
+   },
+   "now": {
+    "padding-top": "clamp(28px, 2vw, 36px)",
+    "align-items": "start",
+    "two_columns_from_px": {
+     "default look": 1200,
+     "optional themes": 1320
+    },
+    "figure_two_groups_from_px": {
+     "default look": 690,
+     "optional themes": 760
+    }
+   },
+   "note": "On a wide screen the text column was centred against the taller figure, which left a large gap above the headline. The text now starts at the top, and the figure lays its groups side by side when it has room (690 px in the default look, 760 px in an optional theme), so it is no longer much taller than the text. The widths are those of the opening section and of the figure, not of the window."
+  },
+  "theme_contract": "theme-contract-v7.2.json",
+  "worked_example": "example-project-theme.json",
+  "validator": "validate_theme_and_contrast.py"
+ },
+ "contract": {
+  "floors": {
+   "text": 4.5,
+   "mark": 3.0,
+   "large text": 3.0
+  },
+  "pairs": [
+   [
+    "text",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-ink",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-ink",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-ink",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-ink",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-ink",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "surface-overlay",
+    4.5,
+    "text"
+   ],
+   [
+    "accent",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "signature",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "signature",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "signature",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "signature",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "signature",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "focus",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "focus",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "focus",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "focus",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "focus",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "border-control",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "border-control",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "border-control",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "border-control",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "border-control",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-mid",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-mid",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-mid",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-mid",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-mid",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-soft",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-soft",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-soft",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-soft",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-line-soft",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-accent",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-accent",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-accent",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-accent",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-accent",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-pass",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-pass",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-pass",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-pass",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-pass",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-warn",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-warn",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-warn",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-warn",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-warn",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-stop",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-stop",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-stop",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-stop",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-stop",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat1",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat1",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat1",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat1",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat1",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat2",
+    "surface-subtle",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat2",
+    "canvas",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat2",
+    "surface",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat2",
+    "surface-raised",
+    3.0,
+    "mark"
+   ],
+   [
+    "fig-cat2",
+    "surface-overlay",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent-ink",
+    "accent-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "positive-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "warning",
+    "warning-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "danger",
+    "danger-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "info-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "plum",
+    "plum-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "accent-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "positive-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "warning-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "danger-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "info-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "plum-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "accent-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "positive-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "warning-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "danger-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text-muted",
+    "info-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "fig-fill",
+    4.5,
+    "text"
+   ],
+   [
+    "on-accent",
+    "accent",
+    4.5,
+    "text"
+   ],
+   [
+    "on-accent",
+    "accent-strong",
+    4.5,
+    "text"
+   ],
+   [
+    "on-vivid",
+    "accent-vivid",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "highlight",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "positive-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "info",
+    "danger-soft",
+    4.5,
+    "text"
+   ],
+   [
+    "canvas",
+    "text",
+    4.5,
+    "text"
+   ],
+   [
+    "accent",
+    "canvas",
+    3.0,
+    "large text"
+   ],
+   [
+    "accent",
+    "surface",
+    3.0,
+    "large text"
+   ],
+   [
+    "accent",
+    "surface-raised",
+    3.0,
+    "large text"
+   ]
+  ],
+  "added_pairs": [
+   [
+    "text",
+    "wash-pass",
+    4.5,
+    "text"
+   ],
+   [
+    "text",
+    "wash-stop",
+    4.5,
+    "text"
+   ],
+   [
+    "positive",
+    "wash-pass",
+    3.0,
+    "mark"
+   ],
+   [
+    "danger",
+    "wash-stop",
+    3.0,
+    "mark"
+   ],
+   [
+    "accent-strong",
+    "wash-pass",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "wash-stop",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "surface-subtle",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "canvas",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "surface",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "surface-raised",
+    4.5,
+    "text"
+   ],
+   [
+    "accent-strong",
+    "surface-overlay",
+    4.5,
+    "text"
+   ]
+  ],
+  "derived": {
+   "wash-pass": {
+    "mix": [
+     "positive",
+     0.13,
+     "surface-raised"
+    ],
+    "css": "color-mix(in srgb, positive 13%, surface-raised)"
+   },
+   "wash-stop": {
+    "mix": [
+     "danger",
+     0.11,
+     "surface-raised"
+    ],
+    "css": "color-mix(in srgb, danger 11%, surface-raised)"
+   }
+  },
+  "note": "pairs is the version 6 list of 133. added_pairs covers what the version 7 page adds on the default look: the two chip washes and accent-strong as the code string ink."
+ },
+ "brand_separation": {
+  "reference": {
+   "deep teal": "#005655",
+   "pine": "#17594d",
+   "jade": "#01b468",
+   "teal": "#008375",
+   "bright jade": "#1ec95b"
+  },
+  "floor": 0.105,
+  "chromatic_from": 0.03,
+  "green_hue_band": [
+   120,
+   200
+  ],
+  "clear_margin": 0.015,
+  "darkest_green": {
+   "role": "accent-strong",
+   "mode": "light",
+   "value": "#07312e",
+   "was": "#0e5e58"
+  },
+  "kept_inside_band": [
+   {
+    "role": "accent",
+    "mode": "light",
+    "value": "#12766e",
+    "why": "The one accent of the CodeFlow v4.0.0 look. Clearing the band needs a much darker green, which changes the look. Trellis Evolved does that as an optional theme."
+   },
+   {
+    "role": "positive",
+    "mode": "light",
+    "value": "#227848",
+    "why": "Status green. Version 7.2 darkened it for contrast, which moved it from 0.053 to 0.064."
+   },
+   {
+    "role": "positive",
+    "mode": "dark",
+    "value": "#66c48a",
+    "why": "Status green, as CodeFlow v4.0.0 ships it."
+   },
+   {
+    "role": "info-soft",
+    "mode": "dark",
+    "value": "#2a3852",
+    "why": "A blue-grey wash, as CodeFlow v4.0.0 ships it. It is 0.007 under the floor."
+   }
+  ],
+  "rule": "The darkest green of the default look is 0.105 or more away in OKLab from every reference. Each default-look value that stays inside the band is listed in kept_inside_band with its reason."
+ },
+ "optional_themes": {
+  "note": "The four directions of tokens-v6.json, unchanged. resolved holds every role value for each background warmth in light and in dark.",
+  "names": {
+   "trellis": "Trellis Evolved",
+   "mineral": "Mineral",
+   "meridian": "Meridian",
+   "foundry": "Foundry"
+  },
+  "house": {
+   "trellis": {
+    "warmth": "warm",
+    "fonts": "serif"
+   },
+   "mineral": {
+    "warmth": "crisp",
+    "fonts": "grotesk"
+   },
+   "meridian": {
+    "warmth": "soft",
+    "fonts": "humanist"
+   },
+   "foundry": {
+    "warmth": "crisp",
+    "fonts": "swiss"
+   }
+  },
+  "ramps": {
+   "trellis": {
+    "verdigris": {
+     "50": "#e6fbf8",
+     "100": "#b0eae2",
+     "200": "#82d5cc",
+     "300": "#63cbbf",
+     "400": "#52beb3",
+     "700": "#033632",
+     "800": "#012c29",
+     "900": "#012320",
+     "950": "#001a17"
+    },
+    "fern": {
+     "50": "#f0fae4",
+     "100": "#e5f8c6",
+     "200": "#d0e9ab",
+     "300": "#b2d073",
+     "400": "#a1b369",
+     "500": "#7a902e",
+     "600": "#497101",
+     "700": "#1f3f00",
+     "800": "#183400",
+     "900": "#192501"
+    },
+    "ochre": {
+     "50": "#fff4e5",
+     "100": "#fee7c5",
+     "200": "#fad59c",
+     "300": "#f0b859",
+     "400": "#ebae42",
+     "500": "#a87504",
+     "600": "#835a01",
+     "700": "#634301",
+     "800": "#452e00",
+     "900": "#352201"
+    },
+    "terracotta": {
+     "50": "#fef3f0",
+     "100": "#ffe4dc",
+     "200": "#ffcec0",
+     "300": "#fc8c6e",
+     "400": "#ee7656",
+     "500": "#cb5738",
+     "600": "#a93716",
+     "700": "#82260a",
+     "800": "#5a1b09",
+     "900": "#40190e"
+    },
+    "iris": {
+     "50": "#f5f5fe",
+     "100": "#e8e8ff",
+     "200": "#d7d6fe",
+     "300": "#b8b4ff",
+     "400": "#9890f1",
+     "500": "#7a71cf",
+     "600": "#5f53ae",
+     "700": "#473d87",
+     "800": "#302a5c",
+     "900": "#242142"
+    },
+    "plum": {
+     "50": "#fff2f8",
+     "100": "#ffe1f0",
+     "200": "#ffc8e6",
+     "300": "#f59ecf",
+     "400": "#d77cb1",
+     "500": "#b55d92",
+     "600": "#954074",
+     "700": "#722d58",
+     "800": "#4e1f3c",
+     "900": "#391b2c"
+    }
+   },
+   "mineral": {
+    "cobalt": {
+     "50": "#f0f6ff",
+     "100": "#dfecfe",
+     "200": "#c5ddff",
+     "300": "#94c0fe",
+     "400": "#639ff4",
+     "500": "#4580d2",
+     "600": "#215caa",
+     "700": "#0d458c",
+     "800": "#12325e",
+     "900": "#112541",
+     "950": "#08162a"
+    },
+    "olivine": {
+     "50": "#f0fae3",
+     "100": "#e4f8c9",
+     "200": "#cce6a5",
+     "300": "#b5da79",
+     "400": "#afc674",
+     "500": "#728d05",
+     "600": "#516f03",
+     "700": "#2b3c01",
+     "800": "#223101",
+     "900": "#1a2700"
+    },
+    "citrine": {
+     "50": "#fef5e0",
+     "100": "#f8e9c6",
+     "200": "#f1d89d",
+     "300": "#e6bf5e",
+     "400": "#dfb546",
+     "500": "#9e7b07",
+     "600": "#7b5f03",
+     "700": "#5d4702",
+     "800": "#403002",
+     "900": "#322400"
+    },
+    "cinnabar": {
+     "50": "#fff3f1",
+     "100": "#ffe3df",
+     "200": "#fecec6",
+     "300": "#ff8b7d",
+     "400": "#f66e60",
+     "500": "#d24d42",
+     "600": "#af2b25",
+     "700": "#881b17",
+     "800": "#5d1511",
+     "900": "#431611"
+    },
+    "amethyst": {
+     "50": "#f8f3fe",
+     "100": "#f0e5ff",
+     "200": "#e5d0ff",
+     "300": "#d0a9fe",
+     "400": "#b386e4",
+     "500": "#9468c2",
+     "600": "#764aa2",
+     "700": "#5a367d",
+     "800": "#3d2556",
+     "900": "#2d1e3d"
+    },
+    "garnet": {
+     "50": "#fef2f7",
+     "100": "#fee2ed",
+     "200": "#ffc9df",
+     "300": "#fd9ac6",
+     "400": "#df77a7",
+     "500": "#bd5889",
+     "600": "#9c3a6b",
+     "700": "#782951",
+     "800": "#521c37",
+     "900": "#3c1929"
+    }
+   },
+   "meridian": {
+    "indigo": {
+     "50": "#f4f5fe",
+     "100": "#e8e8fe",
+     "200": "#d6d7ff",
+     "300": "#b5b5ff",
+     "400": "#948efd",
+     "500": "#7769eb",
+     "600": "#543fbf",
+     "700": "#402e96",
+     "800": "#2f256b",
+     "900": "#221d4a",
+     "950": "#14122c"
+    },
+    "emerald": {
+     "50": "#e5fcf1",
+     "100": "#c2fae1",
+     "200": "#a9f2d3",
+     "300": "#7ceabf",
+     "400": "#65e0b2",
+     "700": "#023727",
+     "800": "#012d1f",
+     "900": "#002418",
+     "950": "#031a11"
+    },
+    "amber": {
+     "50": "#fff4e7",
+     "100": "#fee6ca",
+     "200": "#ffd29c",
+     "300": "#fdb656",
+     "400": "#f8ac3d",
+     "500": "#ae7102",
+     "600": "#885703",
+     "700": "#674101",
+     "800": "#472c02",
+     "900": "#372101"
+    },
+    "coral": {
+     "50": "#fef3f2",
+     "100": "#ffe3e1",
+     "200": "#ffcdca",
+     "300": "#ff8c8a",
+     "400": "#f86a6b",
+     "500": "#d4494e",
+     "600": "#b12532",
+     "700": "#891622",
+     "800": "#5e1218",
+     "900": "#441415"
+    },
+    "azure": {
+     "50": "#f0f6fe",
+     "100": "#ddecfe",
+     "200": "#c2defe",
+     "300": "#8ec2fe",
+     "400": "#60a2ed",
+     "500": "#4283cb",
+     "600": "#2264ab",
+     "700": "#0c488f",
+     "800": "#0f345a",
+     "900": "#112740"
+    },
+    "orchid": {
+     "50": "#fff1fe",
+     "100": "#fedffc",
+     "200": "#fec5fb",
+     "300": "#f09aed",
+     "400": "#d277d0",
+     "500": "#b158b0",
+     "600": "#913990",
+     "700": "#6f286f",
+     "800": "#4c1c4c",
+     "900": "#371937"
+    }
+   },
+   "foundry": {
+    "mint": {
+     "50": "#e5fef1",
+     "100": "#b9fce4",
+     "200": "#90fbcc",
+     "300": "#46fab9",
+     "400": "#35f0b0",
+     "700": "#013725",
+     "800": "#002d1e",
+     "900": "#012417",
+     "950": "#03190f"
+    },
+    "lime": {
+     "50": "#f2fade",
+     "100": "#f2f9b6",
+     "200": "#daeea0",
+     "300": "#c4e060",
+     "400": "#b2cb52",
+     "500": "#798f03",
+     "600": "#5b6c02",
+     "700": "#323c01",
+     "800": "#283101",
+     "900": "#1e2501"
+    },
+    "amber": {
+     "50": "#fef4e9",
+     "100": "#ffe6cc",
+     "200": "#fed2a3",
+     "300": "#ffb45e",
+     "400": "#fea83b",
+     "500": "#b26f03",
+     "600": "#8b5502",
+     "700": "#694003",
+     "800": "#4a2b00",
+     "900": "#392000"
+    },
+    "vermilion": {
+     "50": "#fef3f0",
+     "100": "#fee4de",
+     "200": "#fecec3",
+     "300": "#fe8d75",
+     "400": "#fe6749",
+     "500": "#e03c1b",
+     "600": "#b42402",
+     "700": "#891901",
+     "800": "#610f01",
+     "900": "#481006"
+    },
+    "ultramarine": {
+     "50": "#f2f6fe",
+     "100": "#e1ebfe",
+     "200": "#c9dbff",
+     "300": "#9dbdff",
+     "400": "#6c9aff",
+     "500": "#4076f5",
+     "600": "#2456d3",
+     "700": "#173fa4",
+     "800": "#102c71",
+     "900": "#10234f"
+    },
+    "magenta": {
+     "50": "#fef2f7",
+     "100": "#ffe1ee",
+     "200": "#fec9e1",
+     "300": "#ff98ca",
+     "400": "#ef66ae",
+     "500": "#cc458f",
+     "600": "#a92172",
+     "700": "#831256",
+     "800": "#5a0f3b",
+     "900": "#41132c"
+    }
+   }
+  },
+  "resolved": {
+   "trellis": {
+    "warm": {
+     "light": {
+      "surface-subtle": "#ece6d8",
+      "canvas": "#f5f0e5",
+      "surface": "#fbf7f0",
+      "surface-raised": "#fffdf8",
+      "surface-overlay": "#ffffff",
+      "text": "#131c18",
+      "text-muted": "#50544b",
+      "border": "#dfd8cc",
+      "border-strong": "#c1baab",
+      "border-control": "#848073",
+      "accent": "#033632",
+      "accent-strong": "#012c29",
+      "accent-ink": "#033632",
+      "accent-soft": "#b0eae2",
+      "on-accent": "#fffdf8",
+      "focus": "#033632",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#033632",
+      "signature-vivid": "#63cbbf",
+      "positive": "#497101",
+      "positive-soft": "#e5f8c6",
+      "warning": "#835a01",
+      "warning-soft": "#fee7c5",
+      "danger": "#a93716",
+      "danger-soft": "#ffe4dc",
+      "info": "#5f53ae",
+      "info-soft": "#e8e8ff",
+      "plum": "#954074",
+      "plum-soft": "#ffe1f0",
+      "highlight": "#ebae42",
+      "fig-line": "#2e352f",
+      "fig-line-mid": "#50544b",
+      "fig-line-soft": "#848073",
+      "fig-fill": "#ece6d8",
+      "fig-hatch": "#c1baab",
+      "fig-accent": "#033632",
+      "fig-accent-soft": "#b0eae2",
+      "fig-pass": "#497101",
+      "fig-warn": "#835a01",
+      "fig-warn-soft": "#fee7c5",
+      "fig-stop": "#a93716",
+      "fig-cat1": "#5f53ae",
+      "fig-cat1-soft": "#e8e8ff",
+      "fig-cat2": "#954074",
+      "fig-cat2-soft": "#ffe1f0"
+     },
+     "dark": {
+      "surface-subtle": "#0c0804",
+      "canvas": "#140f08",
+      "surface": "#241d13",
+      "surface-raised": "#30271d",
+      "surface-overlay": "#3a3127",
+      "text": "#eee9de",
+      "text-muted": "#b3ada1",
+      "border": "#48433b",
+      "border-strong": "#5d574e",
+      "border-control": "#8f887d",
+      "accent": "#63cbbf",
+      "accent-strong": "#82d5cc",
+      "accent-ink": "#63cbbf",
+      "accent-soft": "#033632",
+      "on-accent": "#001a17",
+      "focus": "#63cbbf",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#63cbbf",
+      "signature-vivid": "#63cbbf",
+      "positive": "#b2d073",
+      "positive-soft": "#192501",
+      "warning": "#f0b859",
+      "warning-soft": "#352201",
+      "danger": "#fc8c6e",
+      "danger-soft": "#40190e",
+      "info": "#b8b4ff",
+      "info-soft": "#242142",
+      "plum": "#f59ecf",
+      "plum-soft": "#391b2c",
+      "highlight": "#634301",
+      "fig-line": "#d6d0c5",
+      "fig-line-mid": "#b3ada1",
+      "fig-line-soft": "#8f887d",
+      "fig-fill": "#3a3127",
+      "fig-hatch": "#5d574e",
+      "fig-accent": "#63cbbf",
+      "fig-accent-soft": "#033632",
+      "fig-pass": "#b2d073",
+      "fig-warn": "#f0b859",
+      "fig-warn-soft": "#352201",
+      "fig-stop": "#fc8c6e",
+      "fig-cat1": "#b8b4ff",
+      "fig-cat1-soft": "#242142",
+      "fig-cat2": "#f59ecf",
+      "fig-cat2-soft": "#391b2c"
+     }
+    },
+    "soft": {
+     "light": {
+      "surface-subtle": "#e9e6e0",
+      "canvas": "#f2f0eb",
+      "surface": "#f9f8f5",
+      "surface-raised": "#fdfdfb",
+      "surface-overlay": "#ffffff",
+      "text": "#171a19",
+      "text-muted": "#51534f",
+      "border": "#dbd9d4",
+      "border-strong": "#bdbab4",
+      "border-control": "#82807b",
+      "accent": "#033632",
+      "accent-strong": "#012c29",
+      "accent-ink": "#033632",
+      "accent-soft": "#b0eae2",
+      "on-accent": "#fdfdfb",
+      "focus": "#033632",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#033632",
+      "signature-vivid": "#63cbbf",
+      "positive": "#497101",
+      "positive-soft": "#e5f8c6",
+      "warning": "#835a01",
+      "warning-soft": "#fee7c5",
+      "danger": "#a93716",
+      "danger-soft": "#ffe4dc",
+      "info": "#5f53ae",
+      "info-soft": "#e8e8ff",
+      "plum": "#954074",
+      "plum-soft": "#ffe1f0",
+      "highlight": "#ebae42",
+      "fig-line": "#313431",
+      "fig-line-mid": "#51534f",
+      "fig-line-soft": "#82807b",
+      "fig-fill": "#e9e6e0",
+      "fig-hatch": "#bdbab4",
+      "fig-accent": "#033632",
+      "fig-accent-soft": "#b0eae2",
+      "fig-pass": "#497101",
+      "fig-warn": "#835a01",
+      "fig-warn-soft": "#fee7c5",
+      "fig-stop": "#a93716",
+      "fig-cat1": "#5f53ae",
+      "fig-cat1-soft": "#e8e8ff",
+      "fig-cat2": "#954074",
+      "fig-cat2-soft": "#ffe1f0"
+     },
+     "dark": {
+      "surface-subtle": "#050a07",
+      "canvas": "#09120d",
+      "surface": "#15221a",
+      "surface-raised": "#1e2d24",
+      "surface-overlay": "#29372e",
+      "text": "#eee9dc",
+      "text-muted": "#aeafa1",
+      "border": "#3d4641",
+      "border-strong": "#505b55",
+      "border-control": "#818d83",
+      "accent": "#63cbbf",
+      "accent-strong": "#82d5cc",
+      "accent-ink": "#63cbbf",
+      "accent-soft": "#033632",
+      "on-accent": "#001a17",
+      "focus": "#63cbbf",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#63cbbf",
+      "signature-vivid": "#63cbbf",
+      "positive": "#b2d073",
+      "positive-soft": "#192501",
+      "warning": "#f0b859",
+      "warning-soft": "#352201",
+      "danger": "#fc8c6e",
+      "danger-soft": "#40190e",
+      "info": "#b8b4ff",
+      "info-soft": "#242142",
+      "plum": "#f59ecf",
+      "plum-soft": "#391b2c",
+      "highlight": "#634301",
+      "fig-line": "#d4d1c4",
+      "fig-line-mid": "#aeafa1",
+      "fig-line-soft": "#818d83",
+      "fig-fill": "#29372e",
+      "fig-hatch": "#505b55",
+      "fig-accent": "#63cbbf",
+      "fig-accent-soft": "#033632",
+      "fig-pass": "#b2d073",
+      "fig-warn": "#f0b859",
+      "fig-warn-soft": "#352201",
+      "fig-stop": "#fc8c6e",
+      "fig-cat1": "#b8b4ff",
+      "fig-cat1-soft": "#242142",
+      "fig-cat2": "#f59ecf",
+      "fig-cat2-soft": "#391b2c"
+     }
+    },
+    "crisp": {
+     "light": {
+      "surface-subtle": "#e6e6e6",
+      "canvas": "#f0f0f0",
+      "surface": "#f8f8f8",
+      "surface-raised": "#fdfdfd",
+      "surface-overlay": "#ffffff",
+      "text": "#191919",
+      "text-muted": "#525252",
+      "border": "#d9d9d9",
+      "border-strong": "#bababa",
+      "border-control": "#808080",
+      "accent": "#033632",
+      "accent-strong": "#012c29",
+      "accent-ink": "#033632",
+      "accent-soft": "#b0eae2",
+      "on-accent": "#fdfdfd",
+      "focus": "#033632",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#033632",
+      "signature-vivid": "#63cbbf",
+      "positive": "#497101",
+      "positive-soft": "#e5f8c6",
+      "warning": "#835a01",
+      "warning-soft": "#fee7c5",
+      "danger": "#a93716",
+      "danger-soft": "#ffe4dc",
+      "info": "#5f53ae",
+      "info-soft": "#e8e8ff",
+      "plum": "#954074",
+      "plum-soft": "#ffe1f0",
+      "highlight": "#ebae42",
+      "fig-line": "#333333",
+      "fig-line-mid": "#525252",
+      "fig-line-soft": "#808080",
+      "fig-fill": "#e6e6e6",
+      "fig-hatch": "#bababa",
+      "fig-accent": "#033632",
+      "fig-accent-soft": "#b0eae2",
+      "fig-pass": "#497101",
+      "fig-warn": "#835a01",
+      "fig-warn-soft": "#fee7c5",
+      "fig-stop": "#a93716",
+      "fig-cat1": "#5f53ae",
+      "fig-cat1-soft": "#e8e8ff",
+      "fig-cat2": "#954074",
+      "fig-cat2-soft": "#ffe1f0"
+     },
+     "dark": {
+      "surface-subtle": "#090909",
+      "canvas": "#101010",
+      "surface": "#1e1e1e",
+      "surface-raised": "#292929",
+      "surface-overlay": "#333333",
+      "text": "#e9e9e9",
+      "text-muted": "#aeaeae",
+      "border": "#444444",
+      "border-strong": "#585858",
+      "border-control": "#898989",
+      "accent": "#63cbbf",
+      "accent-strong": "#82d5cc",
+      "accent-ink": "#63cbbf",
+      "accent-soft": "#033632",
+      "on-accent": "#001a17",
+      "focus": "#63cbbf",
+      "accent-vivid": "#63cbbf",
+      "on-vivid": "#001a17",
+      "signature": "#63cbbf",
+      "signature-vivid": "#63cbbf",
+      "positive": "#b2d073",
+      "positive-soft": "#192501",
+      "warning": "#f0b859",
+      "warning-soft": "#352201",
+      "danger": "#fc8c6e",
+      "danger-soft": "#40190e",
+      "info": "#b8b4ff",
+      "info-soft": "#242142",
+      "plum": "#f59ecf",
+      "plum-soft": "#391b2c",
+      "highlight": "#634301",
+      "fig-line": "#d1d1d1",
+      "fig-line-mid": "#aeaeae",
+      "fig-line-soft": "#898989",
+      "fig-fill": "#333333",
+      "fig-hatch": "#585858",
+      "fig-accent": "#63cbbf",
+      "fig-accent-soft": "#033632",
+      "fig-pass": "#b2d073",
+      "fig-warn": "#f0b859",
+      "fig-warn-soft": "#352201",
+      "fig-stop": "#fc8c6e",
+      "fig-cat1": "#b8b4ff",
+      "fig-cat1-soft": "#242142",
+      "fig-cat2": "#f59ecf",
+      "fig-cat2-soft": "#391b2c"
+     }
+    }
+   },
+   "mineral": {
+    "warm": {
+     "light": {
+      "surface-subtle": "#ede6dc",
+      "canvas": "#f5f0e8",
+      "surface": "#fbf7f2",
+      "surface-raised": "#fefcf9",
+      "surface-overlay": "#ffffff",
+      "text": "#1b1813",
+      "text-muted": "#56524b",
+      "border": "#ded8cf",
+      "border-strong": "#c1b9ae",
+      "border-control": "#867f76",
+      "accent": "#215caa",
+      "accent-strong": "#0d458c",
+      "accent-ink": "#0d458c",
+      "accent-soft": "#dfecfe",
+      "on-accent": "#fefcf9",
+      "focus": "#215caa",
+      "accent-vivid": "#94c0fe",
+      "on-vivid": "#08162a",
+      "signature": "#215caa",
+      "signature-vivid": "#94c0fe",
+      "positive": "#516f03",
+      "positive-soft": "#e4f8c9",
+      "warning": "#7b5f03",
+      "warning-soft": "#f8e9c6",
+      "danger": "#af2b25",
+      "danger-soft": "#ffe3df",
+      "info": "#764aa2",
+      "info-soft": "#f0e5ff",
+      "plum": "#9c3a6b",
+      "plum-soft": "#fee2ed",
+      "highlight": "#dfb546",
+      "fig-line": "#36322c",
+      "fig-line-mid": "#56524b",
+      "fig-line-soft": "#867f76",
+      "fig-fill": "#ede6dc",
+      "fig-hatch": "#c1b9ae",
+      "fig-accent": "#215caa",
+      "fig-accent-soft": "#dfecfe",
+      "fig-pass": "#516f03",
+      "fig-warn": "#7b5f03",
+      "fig-warn-soft": "#f8e9c6",
+      "fig-stop": "#af2b25",
+      "fig-cat1": "#764aa2",
+      "fig-cat1-soft": "#f0e5ff",
+      "fig-cat2": "#9c3a6b",
+      "fig-cat2-soft": "#fee2ed"
+     },
+     "dark": {
+      "surface-subtle": "#0d0906",
+      "canvas": "#15110c",
+      "surface": "#231d16",
+      "surface-raised": "#2e261f",
+      "surface-overlay": "#373029",
+      "text": "#f1eae2",
+      "text-muted": "#b4aca5",
+      "border": "#48433d",
+      "border-strong": "#5d5751",
+      "border-control": "#8f8880",
+      "accent": "#94c0fe",
+      "accent-strong": "#c5ddff",
+      "accent-ink": "#94c0fe",
+      "accent-soft": "#112541",
+      "on-accent": "#08162a",
+      "focus": "#94c0fe",
+      "accent-vivid": "#639ff4",
+      "on-vivid": "#08162a",
+      "signature": "#94c0fe",
+      "signature-vivid": "#639ff4",
+      "positive": "#b5da79",
+      "positive-soft": "#1a2700",
+      "warning": "#e6bf5e",
+      "warning-soft": "#322400",
+      "danger": "#ff8b7d",
+      "danger-soft": "#431611",
+      "info": "#d0a9fe",
+      "info-soft": "#2d1e3d",
+      "plum": "#fd9ac6",
+      "plum-soft": "#3c1929",
+      "highlight": "#5d4702",
+      "fig-line": "#d7d0c8",
+      "fig-line-mid": "#b4aca5",
+      "fig-line-soft": "#8f8880",
+      "fig-fill": "#373029",
+      "fig-hatch": "#5d5751",
+      "fig-accent": "#94c0fe",
+      "fig-accent-soft": "#112541",
+      "fig-pass": "#b5da79",
+      "fig-warn": "#e6bf5e",
+      "fig-warn-soft": "#322400",
+      "fig-stop": "#ff8b7d",
+      "fig-cat1": "#d0a9fe",
+      "fig-cat1-soft": "#2d1e3d",
+      "fig-cat2": "#fd9ac6",
+      "fig-cat2-soft": "#3c1929"
+     }
+    },
+    "soft": {
+     "light": {
+      "surface-subtle": "#eae7e2",
+      "canvas": "#f3f0ed",
+      "surface": "#f9f7f5",
+      "surface-raised": "#fdfcfb",
+      "surface-overlay": "#ffffff",
+      "text": "#191816",
+      "text-muted": "#54524f",
+      "border": "#dbd9d4",
+      "border-strong": "#bdbab5",
+      "border-control": "#82807b",
+      "accent": "#215caa",
+      "accent-strong": "#0d458c",
+      "accent-ink": "#0d458c",
+      "accent-soft": "#dfecfe",
+      "on-accent": "#fdfcfb",
+      "focus": "#215caa",
+      "accent-vivid": "#94c0fe",
+      "on-vivid": "#08162a",
+      "signature": "#215caa",
+      "signature-vivid": "#94c0fe",
+      "positive": "#516f03",
+      "positive-soft": "#e4f8c9",
+      "warning": "#7b5f03",
+      "warning-soft": "#f8e9c6",
+      "danger": "#af2b25",
+      "danger-soft": "#ffe3df",
+      "info": "#764aa2",
+      "info-soft": "#f0e5ff",
+      "plum": "#9c3a6b",
+      "plum-soft": "#fee2ed",
+      "highlight": "#dfb546",
+      "fig-line": "#343330",
+      "fig-line-mid": "#54524f",
+      "fig-line-soft": "#82807b",
+      "fig-fill": "#eae7e2",
+      "fig-hatch": "#bdbab5",
+      "fig-accent": "#215caa",
+      "fig-accent-soft": "#dfecfe",
+      "fig-pass": "#516f03",
+      "fig-warn": "#7b5f03",
+      "fig-warn-soft": "#f8e9c6",
+      "fig-stop": "#af2b25",
+      "fig-cat1": "#764aa2",
+      "fig-cat1-soft": "#f0e5ff",
+      "fig-cat2": "#9c3a6b",
+      "fig-cat2-soft": "#fee2ed"
+     },
+     "dark": {
+      "surface-subtle": "#070a0f",
+      "canvas": "#0d1219",
+      "surface": "#181f28",
+      "surface-raised": "#202833",
+      "surface-overlay": "#2a323d",
+      "text": "#e4ecf6",
+      "text-muted": "#a7afb9",
+      "border": "#3f444b",
+      "border-strong": "#525961",
+      "border-control": "#828a94",
+      "accent": "#94c0fe",
+      "accent-strong": "#c5ddff",
+      "accent-ink": "#94c0fe",
+      "accent-soft": "#112541",
+      "on-accent": "#08162a",
+      "focus": "#94c0fe",
+      "accent-vivid": "#639ff4",
+      "on-vivid": "#08162a",
+      "signature": "#94c0fe",
+      "signature-vivid": "#639ff4",
+      "positive": "#b5da79",
+      "positive-soft": "#1a2700",
+      "warning": "#e6bf5e",
+      "warning-soft": "#322400",
+      "danger": "#ff8b7d",
+      "danger-soft": "#431611",
+      "info": "#d0a9fe",
+      "info-soft": "#2d1e3d",
+      "plum": "#fd9ac6",
+      "plum-soft": "#3c1929",
+      "highlight": "#5d4702",
+      "fig-line": "#cad2dc",
+      "fig-line-mid": "#a7afb9",
+      "fig-line-soft": "#828a94",
+      "fig-fill": "#2a323d",
+      "fig-hatch": "#525961",
+      "fig-accent": "#94c0fe",
+      "fig-accent-soft": "#112541",
+      "fig-pass": "#b5da79",
+      "fig-warn": "#e6bf5e",
+      "fig-warn-soft": "#322400",
+      "fig-stop": "#ff8b7d",
+      "fig-cat1": "#d0a9fe",
+      "fig-cat1-soft": "#2d1e3d",
+      "fig-cat2": "#fd9ac6",
+      "fig-cat2-soft": "#3c1929"
+     }
+    },
+    "crisp": {
+     "light": {
+      "surface-subtle": "#e4e7eb",
+      "canvas": "#eff1f4",
+      "surface": "#f6f8fa",
+      "surface-raised": "#fbfcfe",
+      "surface-overlay": "#ffffff",
+      "text": "#17181a",
+      "text-muted": "#515355",
+      "border": "#d7d9dd",
+      "border-strong": "#b7bbbf",
+      "border-control": "#7e8084",
+      "accent": "#215caa",
+      "accent-strong": "#0d458c",
+      "accent-ink": "#0d458c",
+      "accent-soft": "#dfecfe",
+      "on-accent": "#fbfcfe",
+      "focus": "#215caa",
+      "accent-vivid": "#94c0fe",
+      "on-vivid": "#08162a",
+      "signature": "#215caa",
+      "signature-vivid": "#94c0fe",
+      "positive": "#516f03",
+      "positive-soft": "#e4f8c9",
+      "warning": "#7b5f03",
+      "warning-soft": "#f8e9c6",
+      "danger": "#af2b25",
+      "danger-soft": "#ffe3df",
+      "info": "#764aa2",
+      "info-soft": "#f0e5ff",
+      "plum": "#9c3a6b",
+      "plum-soft": "#fee2ed",
+      "highlight": "#dfb546",
+      "fig-line": "#313335",
+      "fig-line-mid": "#515355",
+      "fig-line-soft": "#7e8084",
+      "fig-fill": "#e4e7eb",
+      "fig-hatch": "#b7bbbf",
+      "fig-accent": "#215caa",
+      "fig-accent-soft": "#dfecfe",
+      "fig-pass": "#516f03",
+      "fig-warn": "#7b5f03",
+      "fig-warn-soft": "#f8e9c6",
+      "fig-stop": "#af2b25",
+      "fig-cat1": "#764aa2",
+      "fig-cat1-soft": "#f0e5ff",
+      "fig-cat2": "#9c3a6b",
+      "fig-cat2-soft": "#fee2ed"
+     },
+     "dark": {
+      "surface-subtle": "#090a0c",
+      "canvas": "#0f1215",
+      "surface": "#1b1e22",
+      "surface-raised": "#24282d",
+      "surface-overlay": "#2e3236",
+      "text": "#e8ebf0",
+      "text-muted": "#abaeb3",
+      "border": "#414447",
+      "border-strong": "#55585c",
+      "border-control": "#86898e",
+      "accent": "#94c0fe",
+      "accent-strong": "#c5ddff",
+      "accent-ink": "#94c0fe",
+      "accent-soft": "#112541",
+      "on-accent": "#08162a",
+      "focus": "#94c0fe",
+      "accent-vivid": "#639ff4",
+      "on-vivid": "#08162a",
+      "signature": "#94c0fe",
+      "signature-vivid": "#639ff4",
+      "positive": "#b5da79",
+      "positive-soft": "#1a2700",
+      "warning": "#e6bf5e",
+      "warning-soft": "#322400",
+      "danger": "#ff8b7d",
+      "danger-soft": "#431611",
+      "info": "#d0a9fe",
+      "info-soft": "#2d1e3d",
+      "plum": "#fd9ac6",
+      "plum-soft": "#3c1929",
+      "highlight": "#5d4702",
+      "fig-line": "#ced1d6",
+      "fig-line-mid": "#abaeb3",
+      "fig-line-soft": "#86898e",
+      "fig-fill": "#2e3236",
+      "fig-hatch": "#55585c",
+      "fig-accent": "#94c0fe",
+      "fig-accent-soft": "#112541",
+      "fig-pass": "#b5da79",
+      "fig-warn": "#e6bf5e",
+      "fig-warn-soft": "#322400",
+      "fig-stop": "#ff8b7d",
+      "fig-cat1": "#d0a9fe",
+      "fig-cat1-soft": "#2d1e3d",
+      "fig-cat2": "#fd9ac6",
+      "fig-cat2-soft": "#3c1929"
+     }
+    }
+   },
+   "meridian": {
+    "warm": {
+     "light": {
+      "surface-subtle": "#ede7db",
+      "canvas": "#f5f1e7",
+      "surface": "#fbf8f2",
+      "surface-raised": "#fffdf9",
+      "surface-overlay": "#ffffff",
+      "text": "#1c1913",
+      "text-muted": "#56524a",
+      "border": "#dedace",
+      "border-strong": "#c1bcae",
+      "border-control": "#858074",
+      "accent": "#543fbf",
+      "accent-strong": "#402e96",
+      "accent-ink": "#402e96",
+      "accent-soft": "#e8e8fe",
+      "on-accent": "#fffdf9",
+      "focus": "#543fbf",
+      "accent-vivid": "#b5b5ff",
+      "on-vivid": "#14122c",
+      "signature": "#023727",
+      "signature-vivid": "#65e0b2",
+      "positive": "#023727",
+      "positive-soft": "#c2fae1",
+      "warning": "#885703",
+      "warning-soft": "#fee6ca",
+      "danger": "#b12532",
+      "danger-soft": "#ffe3e1",
+      "info": "#2264ab",
+      "info-soft": "#ddecfe",
+      "plum": "#913990",
+      "plum-soft": "#fedffc",
+      "highlight": "#f8ac3d",
+      "fig-line": "#36332b",
+      "fig-line-mid": "#56524a",
+      "fig-line-soft": "#858074",
+      "fig-fill": "#ede7db",
+      "fig-hatch": "#c1bcae",
+      "fig-accent": "#543fbf",
+      "fig-accent-soft": "#e8e8fe",
+      "fig-pass": "#023727",
+      "fig-warn": "#885703",
+      "fig-warn-soft": "#fee6ca",
+      "fig-stop": "#b12532",
+      "fig-cat1": "#2264ab",
+      "fig-cat1-soft": "#ddecfe",
+      "fig-cat2": "#913990",
+      "fig-cat2-soft": "#fedffc"
+     },
+     "dark": {
+      "surface-subtle": "#0b0705",
+      "canvas": "#140e09",
+      "surface": "#251c15",
+      "surface-raised": "#31271f",
+      "surface-overlay": "#3b322a",
+      "text": "#f3e9e2",
+      "text-muted": "#b7ada5",
+      "border": "#4a443e",
+      "border-strong": "#605851",
+      "border-control": "#928981",
+      "accent": "#b5b5ff",
+      "accent-strong": "#d6d7ff",
+      "accent-ink": "#b5b5ff",
+      "accent-soft": "#221d4a",
+      "on-accent": "#14122c",
+      "focus": "#b5b5ff",
+      "accent-vivid": "#948efd",
+      "on-vivid": "#14122c",
+      "signature": "#7ceabf",
+      "signature-vivid": "#65e0b2",
+      "positive": "#7ceabf",
+      "positive-soft": "#002418",
+      "warning": "#fdb656",
+      "warning-soft": "#372101",
+      "danger": "#ff8c8a",
+      "danger-soft": "#441415",
+      "info": "#8ec2fe",
+      "info-soft": "#112740",
+      "plum": "#f09aed",
+      "plum-soft": "#371937",
+      "highlight": "#674101",
+      "fig-line": "#dad1c9",
+      "fig-line-mid": "#b7ada5",
+      "fig-line-soft": "#928981",
+      "fig-fill": "#3b322a",
+      "fig-hatch": "#605851",
+      "fig-accent": "#b5b5ff",
+      "fig-accent-soft": "#221d4a",
+      "fig-pass": "#7ceabf",
+      "fig-warn": "#fdb656",
+      "fig-warn-soft": "#372101",
+      "fig-stop": "#ff8c8a",
+      "fig-cat1": "#8ec2fe",
+      "fig-cat1-soft": "#112740",
+      "fig-cat2": "#f09aed",
+      "fig-cat2-soft": "#371937"
+     }
+    },
+    "soft": {
+     "light": {
+      "surface-subtle": "#eae8e2",
+      "canvas": "#f2f1ed",
+      "surface": "#f9f8f6",
+      "surface-raised": "#fefdfb",
+      "surface-overlay": "#ffffff",
+      "text": "#1a1917",
+      "text-muted": "#54524f",
+      "border": "#dcdad5",
+      "border-strong": "#bebcb6",
+      "border-control": "#82807b",
+      "accent": "#543fbf",
+      "accent-strong": "#402e96",
+      "accent-ink": "#402e96",
+      "accent-soft": "#e8e8fe",
+      "on-accent": "#fefdfb",
+      "focus": "#543fbf",
+      "accent-vivid": "#b5b5ff",
+      "on-vivid": "#14122c",
+      "signature": "#023727",
+      "signature-vivid": "#65e0b2",
+      "positive": "#023727",
+      "positive-soft": "#c2fae1",
+      "warning": "#885703",
+      "warning-soft": "#fee6ca",
+      "danger": "#b12532",
+      "danger-soft": "#ffe3e1",
+      "info": "#2264ab",
+      "info-soft": "#ddecfe",
+      "plum": "#913990",
+      "plum-soft": "#fedffc",
+      "highlight": "#f8ac3d",
+      "fig-line": "#343330",
+      "fig-line-mid": "#54524f",
+      "fig-line-soft": "#82807b",
+      "fig-fill": "#eae8e2",
+      "fig-hatch": "#bebcb6",
+      "fig-accent": "#543fbf",
+      "fig-accent-soft": "#e8e8fe",
+      "fig-pass": "#023727",
+      "fig-warn": "#885703",
+      "fig-warn-soft": "#fee6ca",
+      "fig-stop": "#b12532",
+      "fig-cat1": "#2264ab",
+      "fig-cat1-soft": "#ddecfe",
+      "fig-cat2": "#913990",
+      "fig-cat2-soft": "#fedffc"
+     },
+     "dark": {
+      "surface-subtle": "#030a09",
+      "canvas": "#061211",
+      "surface": "#102221",
+      "surface-raised": "#1a2d2c",
+      "surface-overlay": "#263837",
+      "text": "#deeff2",
+      "text-muted": "#a2b3b5",
+      "border": "#3b4848",
+      "border-strong": "#4e5d5d",
+      "border-control": "#7d8f8f",
+      "accent": "#b5b5ff",
+      "accent-strong": "#d6d7ff",
+      "accent-ink": "#b5b5ff",
+      "accent-soft": "#221d4a",
+      "on-accent": "#14122c",
+      "focus": "#b5b5ff",
+      "accent-vivid": "#948efd",
+      "on-vivid": "#14122c",
+      "signature": "#7ceabf",
+      "signature-vivid": "#65e0b2",
+      "positive": "#7ceabf",
+      "positive-soft": "#002418",
+      "warning": "#fdb656",
+      "warning-soft": "#372101",
+      "danger": "#ff8c8a",
+      "danger-soft": "#441415",
+      "info": "#8ec2fe",
+      "info-soft": "#112740",
+      "plum": "#f09aed",
+      "plum-soft": "#371937",
+      "highlight": "#674101",
+      "fig-line": "#c6d6d9",
+      "fig-line-mid": "#a2b3b5",
+      "fig-line-soft": "#7d8f8f",
+      "fig-fill": "#263837",
+      "fig-hatch": "#4e5d5d",
+      "fig-accent": "#b5b5ff",
+      "fig-accent-soft": "#221d4a",
+      "fig-pass": "#7ceabf",
+      "fig-warn": "#fdb656",
+      "fig-warn-soft": "#372101",
+      "fig-stop": "#ff8c8a",
+      "fig-cat1": "#8ec2fe",
+      "fig-cat1-soft": "#112740",
+      "fig-cat2": "#f09aed",
+      "fig-cat2-soft": "#371937"
+     }
+    },
+    "crisp": {
+     "light": {
+      "surface-subtle": "#e8e8e8",
+      "canvas": "#f1f1f1",
+      "surface": "#f8f8f8",
+      "surface-raised": "#fdfdfd",
+      "surface-overlay": "#ffffff",
+      "text": "#191919",
+      "text-muted": "#525252",
+      "border": "#dadada",
+      "border-strong": "#bcbcbc",
+      "border-control": "#808080",
+      "accent": "#543fbf",
+      "accent-strong": "#402e96",
+      "accent-ink": "#402e96",
+      "accent-soft": "#e8e8fe",
+      "on-accent": "#fdfdfd",
+      "focus": "#543fbf",
+      "accent-vivid": "#b5b5ff",
+      "on-vivid": "#14122c",
+      "signature": "#023727",
+      "signature-vivid": "#65e0b2",
+      "positive": "#023727",
+      "positive-soft": "#c2fae1",
+      "warning": "#885703",
+      "warning-soft": "#fee6ca",
+      "danger": "#b12532",
+      "danger-soft": "#ffe3e1",
+      "info": "#2264ab",
+      "info-soft": "#ddecfe",
+      "plum": "#913990",
+      "plum-soft": "#fedffc",
+      "highlight": "#f8ac3d",
+      "fig-line": "#333333",
+      "fig-line-mid": "#525252",
+      "fig-line-soft": "#808080",
+      "fig-fill": "#e8e8e8",
+      "fig-hatch": "#bcbcbc",
+      "fig-accent": "#543fbf",
+      "fig-accent-soft": "#e8e8fe",
+      "fig-pass": "#023727",
+      "fig-warn": "#885703",
+      "fig-warn-soft": "#fee6ca",
+      "fig-stop": "#b12532",
+      "fig-cat1": "#2264ab",
+      "fig-cat1-soft": "#ddecfe",
+      "fig-cat2": "#913990",
+      "fig-cat2-soft": "#fedffc"
+     },
+     "dark": {
+      "surface-subtle": "#080808",
+      "canvas": "#0f0f0f",
+      "surface": "#1e1e1e",
+      "surface-raised": "#292929",
+      "surface-overlay": "#343434",
+      "text": "#ebebeb",
+      "text-muted": "#afafaf",
+      "border": "#454545",
+      "border-strong": "#595959",
+      "border-control": "#8a8a8a",
+      "accent": "#b5b5ff",
+      "accent-strong": "#d6d7ff",
+      "accent-ink": "#b5b5ff",
+      "accent-soft": "#221d4a",
+      "on-accent": "#14122c",
+      "focus": "#b5b5ff",
+      "accent-vivid": "#948efd",
+      "on-vivid": "#14122c",
+      "signature": "#7ceabf",
+      "signature-vivid": "#65e0b2",
+      "positive": "#7ceabf",
+      "positive-soft": "#002418",
+      "warning": "#fdb656",
+      "warning-soft": "#372101",
+      "danger": "#ff8c8a",
+      "danger-soft": "#441415",
+      "info": "#8ec2fe",
+      "info-soft": "#112740",
+      "plum": "#f09aed",
+      "plum-soft": "#371937",
+      "highlight": "#674101",
+      "fig-line": "#d2d2d2",
+      "fig-line-mid": "#afafaf",
+      "fig-line-soft": "#8a8a8a",
+      "fig-fill": "#343434",
+      "fig-hatch": "#595959",
+      "fig-accent": "#b5b5ff",
+      "fig-accent-soft": "#221d4a",
+      "fig-pass": "#7ceabf",
+      "fig-warn": "#fdb656",
+      "fig-warn-soft": "#372101",
+      "fig-stop": "#ff8c8a",
+      "fig-cat1": "#8ec2fe",
+      "fig-cat1-soft": "#112740",
+      "fig-cat2": "#f09aed",
+      "fig-cat2-soft": "#371937"
+     }
+    }
+   },
+   "foundry": {
+    "warm": {
+     "light": {
+      "surface-subtle": "#ede9dd",
+      "canvas": "#f6f3ea",
+      "surface": "#fcfaf4",
+      "surface-raised": "#fefcf9",
+      "surface-overlay": "#ffffff",
+      "text": "#13110c",
+      "text-muted": "#504d45",
+      "border": "#ddd9ce",
+      "border-strong": "#bbb7aa",
+      "border-control": "#7e7a6f",
+      "accent": "#13110c",
+      "accent-strong": "#302e27",
+      "accent-ink": "#013725",
+      "accent-soft": "#b9fce4",
+      "on-accent": "#ffffff",
+      "focus": "#13110c",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#13110c",
+      "signature-vivid": "#46fab9",
+      "positive": "#5b6c02",
+      "positive-soft": "#f2f9b6",
+      "warning": "#8b5502",
+      "warning-soft": "#ffe6cc",
+      "danger": "#b42402",
+      "danger-soft": "#fee4de",
+      "info": "#2456d3",
+      "info-soft": "#e1ebfe",
+      "plum": "#a92172",
+      "plum-soft": "#ffe1ee",
+      "highlight": "#fea83b",
+      "fig-line": "#302e27",
+      "fig-line-mid": "#504d45",
+      "fig-line-soft": "#7e7a6f",
+      "fig-fill": "#ede9dd",
+      "fig-hatch": "#bbb7aa",
+      "fig-accent": "#13110c",
+      "fig-accent-soft": "#b9fce4",
+      "fig-pass": "#5b6c02",
+      "fig-warn": "#8b5502",
+      "fig-warn-soft": "#ffe6cc",
+      "fig-stop": "#b42402",
+      "fig-cat1": "#2456d3",
+      "fig-cat1-soft": "#e1ebfe",
+      "fig-cat2": "#a92172",
+      "fig-cat2-soft": "#ffe1ee"
+     },
+     "dark": {
+      "surface-subtle": "#050402",
+      "canvas": "#0c0804",
+      "surface": "#19130c",
+      "surface-raised": "#231d15",
+      "surface-overlay": "#2c261e",
+      "text": "#f5efe7",
+      "text-muted": "#b3ada4",
+      "border": "#3e3a34",
+      "border-strong": "#57524b",
+      "border-control": "#8b857d",
+      "accent": "#46fab9",
+      "accent-strong": "#90fbcc",
+      "accent-ink": "#46fab9",
+      "accent-soft": "#012417",
+      "on-accent": "#03190f",
+      "focus": "#46fab9",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#46fab9",
+      "signature-vivid": "#46fab9",
+      "positive": "#c4e060",
+      "positive-soft": "#283101",
+      "warning": "#ffb45e",
+      "warning-soft": "#392000",
+      "danger": "#fe8d75",
+      "danger-soft": "#481006",
+      "info": "#9dbdff",
+      "info-soft": "#10234f",
+      "plum": "#ff98ca",
+      "plum-soft": "#41132c",
+      "highlight": "#694003",
+      "fig-line": "#d9d3cb",
+      "fig-line-mid": "#b3ada4",
+      "fig-line-soft": "#8b857d",
+      "fig-fill": "#2c261e",
+      "fig-hatch": "#57524b",
+      "fig-accent": "#46fab9",
+      "fig-accent-soft": "#012417",
+      "fig-pass": "#c4e060",
+      "fig-warn": "#ffb45e",
+      "fig-warn-soft": "#392000",
+      "fig-stop": "#fe8d75",
+      "fig-cat1": "#9dbdff",
+      "fig-cat1-soft": "#10234f",
+      "fig-cat2": "#ff98ca",
+      "fig-cat2-soft": "#41132c"
+     }
+    },
+    "soft": {
+     "light": {
+      "surface-subtle": "#ebe9e4",
+      "canvas": "#f4f3ef",
+      "surface": "#fbfaf7",
+      "surface-raised": "#fdfcfb",
+      "surface-overlay": "#ffffff",
+      "text": "#12120f",
+      "text-muted": "#4e4d4a",
+      "border": "#dad9d4",
+      "border-strong": "#b9b7b2",
+      "border-control": "#7b7a76",
+      "accent": "#12120f",
+      "accent-strong": "#2f2e2b",
+      "accent-ink": "#013725",
+      "accent-soft": "#b9fce4",
+      "on-accent": "#ffffff",
+      "focus": "#12120f",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#12120f",
+      "signature-vivid": "#46fab9",
+      "positive": "#5b6c02",
+      "positive-soft": "#f2f9b6",
+      "warning": "#8b5502",
+      "warning-soft": "#ffe6cc",
+      "danger": "#b42402",
+      "danger-soft": "#fee4de",
+      "info": "#2456d3",
+      "info-soft": "#e1ebfe",
+      "plum": "#a92172",
+      "plum-soft": "#ffe1ee",
+      "highlight": "#fea83b",
+      "fig-line": "#2f2e2b",
+      "fig-line-mid": "#4e4d4a",
+      "fig-line-soft": "#7b7a76",
+      "fig-fill": "#ebe9e4",
+      "fig-hatch": "#b9b7b2",
+      "fig-accent": "#12120f",
+      "fig-accent-soft": "#b9fce4",
+      "fig-pass": "#5b6c02",
+      "fig-warn": "#8b5502",
+      "fig-warn-soft": "#ffe6cc",
+      "fig-stop": "#b42402",
+      "fig-cat1": "#2456d3",
+      "fig-cat1-soft": "#e1ebfe",
+      "fig-cat2": "#a92172",
+      "fig-cat2-soft": "#ffe1ee"
+     },
+     "dark": {
+      "surface-subtle": "#040406",
+      "canvas": "#09090d",
+      "surface": "#141419",
+      "surface-raised": "#1d1d24",
+      "surface-overlay": "#27272d",
+      "text": "#efeff6",
+      "text-muted": "#adadb4",
+      "border": "#3a3a3f",
+      "border-strong": "#525257",
+      "border-control": "#85858c",
+      "accent": "#46fab9",
+      "accent-strong": "#90fbcc",
+      "accent-ink": "#46fab9",
+      "accent-soft": "#012417",
+      "on-accent": "#03190f",
+      "focus": "#46fab9",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#46fab9",
+      "signature-vivid": "#46fab9",
+      "positive": "#c4e060",
+      "positive-soft": "#283101",
+      "warning": "#ffb45e",
+      "warning-soft": "#392000",
+      "danger": "#fe8d75",
+      "danger-soft": "#481006",
+      "info": "#9dbdff",
+      "info-soft": "#10234f",
+      "plum": "#ff98ca",
+      "plum-soft": "#41132c",
+      "highlight": "#694003",
+      "fig-line": "#d3d3da",
+      "fig-line-mid": "#adadb4",
+      "fig-line-soft": "#85858c",
+      "fig-fill": "#27272d",
+      "fig-hatch": "#525257",
+      "fig-accent": "#46fab9",
+      "fig-accent-soft": "#012417",
+      "fig-pass": "#c4e060",
+      "fig-warn": "#ffb45e",
+      "fig-warn-soft": "#392000",
+      "fig-stop": "#fe8d75",
+      "fig-cat1": "#9dbdff",
+      "fig-cat1-soft": "#10234f",
+      "fig-cat2": "#ff98ca",
+      "fig-cat2-soft": "#41132c"
+     }
+    },
+    "crisp": {
+     "light": {
+      "surface-subtle": "#e9e9e9",
+      "canvas": "#f3f3f3",
+      "surface": "#fafafa",
+      "surface-raised": "#fcfcfc",
+      "surface-overlay": "#ffffff",
+      "text": "#121212",
+      "text-muted": "#4d4d4d",
+      "border": "#d9d9d9",
+      "border-strong": "#b7b7b7",
+      "border-control": "#7a7a7a",
+      "accent": "#121212",
+      "accent-strong": "#2e2e2e",
+      "accent-ink": "#013725",
+      "accent-soft": "#b9fce4",
+      "on-accent": "#ffffff",
+      "focus": "#121212",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#121212",
+      "signature-vivid": "#46fab9",
+      "positive": "#5b6c02",
+      "positive-soft": "#f2f9b6",
+      "warning": "#8b5502",
+      "warning-soft": "#ffe6cc",
+      "danger": "#b42402",
+      "danger-soft": "#fee4de",
+      "info": "#2456d3",
+      "info-soft": "#e1ebfe",
+      "plum": "#a92172",
+      "plum-soft": "#ffe1ee",
+      "highlight": "#fea83b",
+      "fig-line": "#2e2e2e",
+      "fig-line-mid": "#4d4d4d",
+      "fig-line-soft": "#7a7a7a",
+      "fig-fill": "#e9e9e9",
+      "fig-hatch": "#b7b7b7",
+      "fig-accent": "#121212",
+      "fig-accent-soft": "#b9fce4",
+      "fig-pass": "#5b6c02",
+      "fig-warn": "#8b5502",
+      "fig-warn-soft": "#ffe6cc",
+      "fig-stop": "#b42402",
+      "fig-cat1": "#2456d3",
+      "fig-cat1-soft": "#e1ebfe",
+      "fig-cat2": "#a92172",
+      "fig-cat2-soft": "#ffe1ee"
+     },
+     "dark": {
+      "surface-subtle": "#040404",
+      "canvas": "#090909",
+      "surface": "#141414",
+      "surface-raised": "#1e1e1e",
+      "surface-overlay": "#272727",
+      "text": "#f0f0f0",
+      "text-muted": "#aeaeae",
+      "border": "#3a3a3a",
+      "border-strong": "#525252",
+      "border-control": "#868686",
+      "accent": "#46fab9",
+      "accent-strong": "#90fbcc",
+      "accent-ink": "#46fab9",
+      "accent-soft": "#012417",
+      "on-accent": "#03190f",
+      "focus": "#46fab9",
+      "accent-vivid": "#46fab9",
+      "on-vivid": "#03190f",
+      "signature": "#46fab9",
+      "signature-vivid": "#46fab9",
+      "positive": "#c4e060",
+      "positive-soft": "#283101",
+      "warning": "#ffb45e",
+      "warning-soft": "#392000",
+      "danger": "#fe8d75",
+      "danger-soft": "#481006",
+      "info": "#9dbdff",
+      "info-soft": "#10234f",
+      "plum": "#ff98ca",
+      "plum-soft": "#41132c",
+      "highlight": "#694003",
+      "fig-line": "#d4d4d4",
+      "fig-line-mid": "#aeaeae",
+      "fig-line-soft": "#868686",
+      "fig-fill": "#272727",
+      "fig-hatch": "#525252",
+      "fig-accent": "#46fab9",
+      "fig-accent-soft": "#012417",
+      "fig-pass": "#c4e060",
+      "fig-warn": "#ffb45e",
+      "fig-warn-soft": "#392000",
+      "fig-stop": "#fe8d75",
+      "fig-cat1": "#9dbdff",
+      "fig-cat1-soft": "#10234f",
+      "fig-cat2": "#ff98ca",
+      "fig-cat2-soft": "#41132c"
+     }
+    }
+   }
+  }
+ },
+ "measured": {
+  "looks": {
+   "default": {
+    "pairs": 133,
+    "added_pairs": 11,
+    "grounds": 2,
+    "fails_light": 0,
+    "fails_dark": 0,
+    "checks": 288,
+    "fails": 0,
+    "lowest_text": [
+     4.58,
+     "accent-ink",
+     "accent-soft",
+     "light"
+    ],
+    "lowest_mark": [
+     3.17,
+     "border-control",
+     "surface-subtle",
+     "light"
+    ],
+    "chromatic_values": 19,
+    "darkest_green": {
+     "role": "accent-strong",
+     "mode": "light",
+     "before": "#0e5e58",
+     "after": "#07312e",
+     "before_distances": {
+      "deep teal": {
+       "oklab": 0.027,
+       "delta_e_2000": 3.4,
+       "rgb": 16.4
+      },
+      "pine": {
+       "oklab": 0.02,
+       "delta_e_2000": 3.3,
+       "rgb": 15.1
+      },
+      "jade": {
+       "oklab": 0.265,
+       "delta_e_2000": 34.5,
+       "rgb": 88.4
+      },
+      "teal": {
+       "oklab": 0.115,
+       "delta_e_2000": 13.0,
+       "rgb": 49.1
+      },
+      "bright jade": {
+       "oklab": 0.332,
+       "delta_e_2000": 41.6,
+       "rgb": 108.2
+      }
+     },
+     "after_distances": {
+      "deep teal": {
+       "oklab": 0.128,
+       "delta_e_2000": 12.0,
+       "rgb": 54.2
+      },
+      "pine": {
+       "oklab": 0.138,
+       "delta_e_2000": 13.2,
+       "rgb": 53.1
+      },
+      "jade": {
+       "oklab": 0.413,
+       "delta_e_2000": 46.9,
+       "rgb": 143.4
+      },
+      "teal": {
+       "oklab": 0.268,
+       "delta_e_2000": 27.0,
+       "rgb": 108.7
+      },
+      "bright jade": {
+       "oklab": 0.478,
+       "delta_e_2000": 56.2,
+       "rgb": 160.2
+      }
+     },
+     "nearest_before": [
+      "pine",
+      0.02,
+      3.3,
+      15.1
+     ],
+     "nearest_after": [
+      "deep teal",
+      0.128,
+      12.0,
+      54.2
+     ]
+    },
+    "nearest_brand": [
+     0.039,
+     "teal",
+     "#12766e",
+     "accent",
+     "light"
+    ],
+    "inside_band": [
+     {
+      "role": "accent",
+      "mode": "light",
+      "value": "#12766e",
+      "nearest": "teal",
+      "oklab": 0.039,
+      "delta_e_2000": 5.1,
+      "rgb": 23.3,
+      "inside": true
+     },
+     {
+      "role": "positive",
+      "mode": "light",
+      "value": "#227848",
+      "nearest": "teal",
+      "oklab": 0.064,
+      "delta_e_2000": 12.5,
+      "rgb": 57.5,
+      "inside": true
+     },
+     {
+      "role": "positive",
+      "mode": "dark",
+      "value": "#66c48a",
+      "nearest": "bright jade",
+      "oklab": 0.079,
+      "delta_e_2000": 8.9,
+      "rgb": 86.1,
+      "inside": true
+     },
+     {
+      "role": "info-soft",
+      "mode": "dark",
+      "value": "#2a3852",
+      "nearest": "deep teal",
+      "oklab": 0.098,
+      "delta_e_2000": 22.4,
+      "rgb": 51.7,
+      "inside": true
+     }
+    ],
+    "washes": {
+     "light": {
+      "move": "#e3edec",
+      "pass": "#e1ece5",
+      "stop": "#f6e7e7"
+     },
+     "dark": {
+      "move": "#293735",
+      "pass": "#2e3b33",
+      "stop": "#3c3130"
+     }
+    },
+    "wash_closest": [
+     0.01,
+     "light"
+    ]
+   },
+   "trellis": {
+    "name": "Trellis Evolved",
+    "pairs": 133,
+    "grounds": 6,
+    "fails": 0,
+    "lowest_text": [
+     4.62,
+     "positive",
+     "surface-subtle"
+    ],
+    "lowest_mark": [
+     3.16,
+     "border-control",
+     "surface-subtle"
+    ],
+    "chromatic_steps": 54,
+    "nearest_brand": [
+     0.111,
+     "deep teal",
+     "#033632",
+     "verdigris",
+     "700"
+    ],
+    "wash_move_light": "#b0eae2",
+    "wash_pass_light": "#e5f8c6",
+    "wash_closest": [
+     0.08,
+     "Crisp dark"
+    ],
+    "checks": 798
+   },
+   "mineral": {
+    "name": "Mineral",
+    "pairs": 133,
+    "grounds": 6,
+    "fails": 0,
+    "lowest_text": [
+     4.67,
+     "positive",
+     "surface-subtle"
+    ],
+    "lowest_mark": [
+     3.19,
+     "border-control",
+     "surface-subtle"
+    ],
+    "chromatic_steps": 55,
+    "nearest_brand": [
+     0.107,
+     "pine",
+     "#5d4702",
+     "citrine",
+     "700"
+    ],
+    "wash_move_light": "#dfecfe",
+    "wash_pass_light": "#e4f8c9",
+    "wash_closest": [
+     0.087,
+     "Crisp light"
+    ],
+    "checks": 798
+   },
+   "meridian": {
+    "name": "Meridian",
+    "pairs": 133,
+    "grounds": 6,
+    "fails": 0,
+    "lowest_text": [
+     4.9,
+     "info",
+     "surface-subtle"
+    ],
+    "lowest_mark": [
+     3.2,
+     "border-control",
+     "surface-subtle"
+    ],
+    "chromatic_steps": 52,
+    "nearest_brand": [
+     0.115,
+     "deep teal",
+     "#023727",
+     "emerald",
+     "700"
+    ],
+    "wash_move_light": "#e8e8fe",
+    "wash_pass_light": "#c2fae1",
+    "wash_closest": [
+     0.085,
+     "Crisp light"
+    ],
+    "checks": 798
+   },
+   "foundry": {
+    "name": "Foundry",
+    "pairs": 133,
+    "grounds": 6,
+    "fails": 0,
+    "lowest_text": [
+     4.82,
+     "positive",
+     "surface-subtle"
+    ],
+    "lowest_mark": [
+     3.53,
+     "border-control",
+     "surface-subtle"
+    ],
+    "chromatic_steps": 53,
+    "nearest_brand": [
+     0.111,
+     "pine",
+     "#323c01",
+     "lime",
+     "700"
+    ],
+    "wash_move_light": "#b9fce4",
+    "wash_pass_light": "#f2f9b6",
+    "wash_closest": [
+     0.079,
+     "Crisp dark"
+    ],
+    "checks": 798
+   }
+  },
+  "example_theme": {
+   "name": "Heather",
+   "checks": 288,
+   "fails": 0,
+   "roles_set": 11,
+   "lowest_text": [
+    4.62,
+    "positive",
+    "surface-subtle",
+    "light"
+   ],
+   "lowest_mark": [
+    3.17,
+    "border-control",
+    "surface-subtle",
+    "light"
+   ]
+  },
+  "totals": {
+   "default_below_floor": 0,
+   "default_checks": 266,
+   "default_added_below_floor": 0,
+   "default_added_checks": 22,
+   "optional_below_floor": 0,
+   "optional_checks": 3192,
+   "all_below_floor": 0,
+   "all_checks": 3480,
+   "was_default_below_floor_in_v7_1": 21,
+   "chromatic_steps_all": 214
+  }
+ }
+}

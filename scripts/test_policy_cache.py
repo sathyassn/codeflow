@@ -681,6 +681,12 @@ class PolicyCache(unittest.TestCase):
                 path = root / name
                 path.write_text('#!/bin/sh\n' + content + '\n')
                 path.chmod(0o755)
+            # The steps hash with GNU `sha256sum`, as on the Linux runner.
+            # macOS ships `shasum` instead; it prints the same line.
+            if shutil.which('sha256sum') is None:
+                path = root / 'sha256sum'
+                path.write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
+                path.chmod(0o755)
 
             def key(run, sha='a' * 40, authority='a' * 40, rust='rustc 1.94.0', image='20261102', dirty=''):
                 output = root / 'output'

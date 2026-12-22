@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.1.1 -->
+<!-- codeflow:managed:begin scaffold=4.2.0 -->
 Open bare rule filenames under `.codeflow/rules/`; a `MUST OPEN` pointer is read before acting.
 Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors and [enforced] rules always hold.
 

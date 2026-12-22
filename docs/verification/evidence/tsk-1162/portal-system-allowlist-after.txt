@@ -1,4 +1,4 @@
-with-node: Node 24.18.0 from /Users/sathya/.asdf/installs/nodejs/24.18.0/bin
+with-node: Node 24.18.0 from /Users/<user>/.asdf/installs/nodejs/24.18.0/bin
 ✔ built page resolves system mode before deferred runtime (3485.737041ms)
 ✔ portal mode stores auto and reads legacy system while following media changes (6.714875ms)
 ℹ tests 2

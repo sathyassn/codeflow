@@ -11,7 +11,7 @@ qualify `grok-engineering-primary`.
 | Item | Observed |
 |---|---|
 | Host | Grok Build (`grok` TUI), `HERDR_ENV=1` |
-| Worktree | `/Volumes/DATA/Local/software-workspace/projects/codeflow-grok-first-class` |
+| Worktree | `<workspace-root>/projects/codeflow-grok-first-class` |
 | Branch / HEAD | `feat/grok-first-class-host` / `2b37350ec` |
 | CodeFlow binary | worktree `target/release/codeflow` 3.0.0 |
 | Claude CLI | 2.1.263 |

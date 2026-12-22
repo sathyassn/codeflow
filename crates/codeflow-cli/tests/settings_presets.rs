@@ -699,6 +699,164 @@ fn sandbox_allows_writes_only_to_present_state_and_the_gate_directories() {
     }
 }
 
+/// TSK-1746: every shipped preset, this repository's live
+/// `.claude/settings.json`, and its managed baseline protect `.git/config`
+/// without shipping `.git/config.lock` entries in `sandbox.filesystem.denyWrite`.
+#[test]
+fn presets_and_repository_settings_protect_git_config_without_shipping_config_lock() {
+    let mut copies: Vec<(String, serde_json::Value)> = preset_files()
+        .into_iter()
+        .map(|name| {
+            let value = load(&name);
+            (name, value)
+        })
+        .collect();
+    let repo_settings = repo_root().join(".claude/settings.json");
+    copies.push((
+        repo_settings.display().to_string(),
+        read_json(&repo_settings),
+    ));
+    let baseline = repo_root().join(".codeflow/.baseline/.claude/settings.json");
+    copies.push((baseline.display().to_string(), read_json(&baseline)));
+
+    for (name, value) in copies {
+        let deny_write: Vec<&str> = value["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{name}: sandbox.filesystem.denyWrite missing"))
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(
+            deny_write.contains(&"./.git/config"),
+            "{name}: sandbox.filesystem.denyWrite must protect ./.git/config"
+        );
+        assert!(
+            deny_write.iter().all(|path| !path.contains("config.lock")),
+            "{name}: shipped sandbox.filesystem.denyWrite unexpectedly includes config.lock"
+        );
+        assert!(
+            value["sandbox"].get("denyWrite").is_none(),
+            "{name}: unexpected legacy sandbox.denyWrite"
+        );
+
+        let deny = perm_array(&value, "deny");
+        assert!(
+            deny.iter().any(|rule| rule == "Edit(/.git/config)"),
+            "{name}: permissions.deny must protect Edit(/.git/config)"
+        );
+    }
+}
+
+/// TSK-1746: `codeflow update` preserves pre-existing `.git/config.lock` and
+/// other `denyWrite` / `permissions.deny` protections untouched (removing no
+/// protection), while `codeflow doctor --check startup-files` emits a
+/// non-blocking warning (exit 0) with guidance to keep `.git/config.lock`
+/// protection intact, cap concurrent Linux seats, and use retry/backoff.
+#[test]
+fn update_preserves_deny_write_protections_and_doctor_warns_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    run_in_home(&root, &home, &["init", "--yes"]);
+
+    let settings_path = root.join(".claude/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let deny_write = settings["sandbox"]["filesystem"]["denyWrite"]
+        .as_array_mut()
+        .unwrap();
+    deny_write.push("/**/.git/config.lock".into());
+    deny_write.push("./.git/config.lock".into());
+    deny_write.push("/**/.git/index.lock".into());
+    deny_write.push("/**/write.tmp".into());
+    deny_write.push("./Cargo.lock".into());
+    deny_write.push("./custom-protected.txt".into());
+
+    let perms_deny = settings["permissions"]["deny"].as_array_mut().unwrap();
+    perms_deny.push("Edit(/**/.git/config.lock)".into());
+    perms_deny.push("Write(./.git/write.tmp)".into());
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&settings).unwrap() + "\n",
+    )
+    .unwrap();
+
+    // `run_in_home` asserts exit code 0, proving the warning is non-blocking.
+    let before = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
+    assert!(
+        before.contains("warn")
+            && before.contains("/**/.git/config.lock")
+            && before.contains("/**/write.tmp")
+            && before.contains("bwrap")
+            && before.contains("cap concurrent Linux seats")
+            && before.contains("retry/backoff")
+            && before.contains("keep .git/config.lock protection intact"),
+        "doctor should emit non-blocking bwrap guidance:\n{before}"
+    );
+    assert!(
+        !before.contains("Cargo.lock"),
+        "doctor should not flag durable package lockfiles:\n{before}"
+    );
+    assert!(
+        !before.contains("codeflow update") && !before.contains("remove"),
+        "doctor must not advise stripping .git/config.lock protection:\n{before}"
+    );
+
+    run_in_home(&root, &home, &["update"]);
+
+    let updated: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    let updated_deny_write: Vec<&str> = updated["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for kept in [
+        "/**/.git/config.lock",
+        "./.git/config.lock",
+        "/**/.git/index.lock",
+        "/**/write.tmp",
+        "./Cargo.lock",
+        "./custom-protected.txt",
+        "./.git/config",
+    ] {
+        assert!(
+            updated_deny_write.contains(&kept),
+            "update must preserve {kept} untouched: {updated_deny_write:?}"
+        );
+    }
+
+    let updated_deny = perm_array(&updated, "deny");
+    for kept in [
+        "Edit(/**/.git/config.lock)",
+        "Write(./.git/write.tmp)",
+        "Edit(/.git/config)",
+    ] {
+        assert!(
+            updated_deny.contains(&kept.to_string()),
+            "update must preserve {kept} in permissions.deny"
+        );
+    }
+
+    // Doctor continues to emit the non-blocking warning after update because
+    // `.git/config.lock` protection was kept intact.
+    let after = run_in_home(&root, &home, &["doctor", "--check", "startup-files"]);
+    assert!(
+        after.contains("warn")
+            && after.contains("/**/.git/config.lock")
+            && after.contains("cap concurrent Linux seats")
+            && after.contains("retry/backoff"),
+        "doctor should keep emitting the non-blocking warning after update:\n{after}"
+    );
+
+    let snap = snapshot(&root);
+    run_in_home(&root, &home, &["update"]);
+    assert_eq!(snapshot(&root), snap, "second update must be idempotent");
+}
+
 /// The shell state a harness or terminal tool saves for its later commands,
 /// by hand and not from the action table, so a dropped table entry fails
 /// here: Claude Code's `session-env` and `shell-snapshots`, Codex's
@@ -1098,6 +1256,86 @@ fn bypass_sandbox_keeps_os_level_secret_denies() {
         .collect();
     assert!(deny_read.contains(&"~/.ssh"), "denyRead missing ~/.ssh");
     assert!(deny_read.contains(&"~/.aws"), "denyRead missing ~/.aws");
+}
+
+/// The Unix-socket keys of one settings value that would open a socket to
+/// sandboxed commands, named for the failure message. Empty means closed.
+fn unix_socket_openings(value: &serde_json::Value) -> Vec<String> {
+    let network = &value["sandbox"]["network"];
+    let mut openings = Vec::new();
+    if let Some(all) = network.get("allowAllUnixSockets") {
+        if all != &serde_json::Value::Bool(false) {
+            openings.push(format!("allowAllUnixSockets = {all}"));
+        }
+    }
+    if let Some(paths) = network.get("allowUnixSockets") {
+        if paths.as_array().is_none_or(|entries| !entries.is_empty()) {
+            openings.push(format!("allowUnixSockets = {paths}"));
+        }
+    }
+    openings
+}
+
+/// TSK-1754: no shipped preset, and not this repository's own settings, opens
+/// a Unix socket to sandboxed commands. On Linux and WSL2 Claude Code ignores
+/// `allowUnixSockets` (its seccomp filter cannot see socket paths), so the
+/// only working Linux switch is `allowAllUnixSockets`, which opens every
+/// socket on the host, the Docker socket included. A path entry for a
+/// terminal-driving program such as Orca or Herdr lets any sandboxed process
+/// drive it, and ADR-0066 keeps machine-specific socket relief in
+/// `.claude/settings.local.json`. Removing this pin needs a reviewed decision.
+#[test]
+fn no_settings_open_unix_sockets_to_sandboxed_commands() {
+    let mut checked: Vec<(String, serde_json::Value)> = preset_files()
+        .into_iter()
+        .map(|name| {
+            let value = load(&name);
+            (name, value)
+        })
+        .collect();
+    checked.push((
+        ".claude/settings.json".to_string(),
+        read_json(&repo_root().join(".claude/settings.json")),
+    ));
+    for (name, value) in &checked {
+        assert!(
+            value["sandbox"].is_object(),
+            "{name}: no sandbox object to check"
+        );
+        let openings = unix_socket_openings(value);
+        assert!(
+            openings.is_empty(),
+            "{name}: opens Unix sockets to sandboxed commands: {openings:?} (TSK-1754, ADR-0066)"
+        );
+    }
+}
+
+/// The detector behind the pin above names each opening form, so the pin
+/// cannot pass because the detector misses a shape.
+#[test]
+fn unix_socket_openings_are_detected_in_every_form() {
+    let closed = serde_json::json!({"sandbox": {"network": {"allowLocalBinding": true}}});
+    assert!(unix_socket_openings(&closed).is_empty());
+    let explicit_closed = serde_json::json!({"sandbox": {"network": {
+        "allowAllUnixSockets": false, "allowUnixSockets": []
+    }}});
+    assert!(unix_socket_openings(&explicit_closed).is_empty());
+    for opened in [
+        serde_json::json!({"sandbox": {"network": {"allowAllUnixSockets": true}}}),
+        serde_json::json!({"sandbox": {"network": {"allowAllUnixSockets": "true"}}}),
+        serde_json::json!({"sandbox": {"network": {
+            "allowUnixSockets": ["~/.config/orca/o-1-ab.sock"]
+        }}}),
+        serde_json::json!({"sandbox": {"network": {
+            "allowUnixSockets": "~/Library/Application Support/orca"
+        }}}),
+    ] {
+        assert_eq!(
+            unix_socket_openings(&opened).len(),
+            1,
+            "detector missed an opening: {opened}"
+        );
+    }
 }
 
 #[test]
@@ -1709,18 +1947,26 @@ fn grok_matching_of_the_preset_rules_refuses_no_ordinary_work() {
 /// AC-5: every shipped JSON and TOML asset parses.
 #[test]
 fn every_shipped_json_and_toml_asset_parses() {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
+            if path == skip {
+                continue;
+            }
             if path.is_dir() {
-                walk(&path, out);
+                walk(&path, skip, out);
             } else {
                 out.push(path);
             }
         }
     }
+    // The binary embeds `assets/` except the starter's installed
+    // dependencies (`crates/codeflow-cli/src/embedded.rs`), so a local
+    // `npm ci` there is not a shipped asset.
+    let assets = repo_root().join("assets");
+    let installed = assets.join("docs-portal/starter/node_modules");
     let mut files = Vec::new();
-    walk(&repo_root().join("assets"), &mut files);
+    walk(&assets, &installed, &mut files);
     let mut checked = 0;
     for path in files {
         let text = || std::fs::read_to_string(&path).unwrap();

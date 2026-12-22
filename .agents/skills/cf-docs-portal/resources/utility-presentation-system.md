@@ -7,9 +7,12 @@ points to is `figure-grammar.md`, both also byte-identical; the
 profile-specific rules live in each skill's `references/visual-craft.md`. The
 durable architecture record is `docs/architecture/utility-presentation.md`
 (ADR-0053, ADR-0063, ADR-0068).
-**Product name:** CodeFlow **utility presentation system**.
-**Not:** product brand, consuming-app design system, free-form agent HTML, or
-internal exploration codenames.
+**Product name:** CodeFlow **utility presentation system**. Its tokens and
+visual grammar are the CodeFlow and Agent Fleet house design system, shared
+with Agent Fleet's `agent-fleet-design` skill; a change is made in both
+repositories together.
+**Not:** product brand, consuming-app design system (that is `cf-design`),
+free-form agent HTML, or internal exploration codenames.
 
 Stack boundaries: ADR-0049 (present: Rust document / Preact chrome), ADR-0048
 (portal: Starlight + Pagefind), ADR-0053 (shared utility craft).
@@ -189,17 +192,46 @@ in `figure-grammar.md` section 3; the reader of each altitude is named in
 
 ### Appearance
 
-Three kit skins, Graphite, Slate and Sage, each in light and dark, selectable
-through Display on both surfaces. Skin and font are independent preferences;
-the unset font defaults to Inter. The kit's `design-system/tokens.json` owns
-all 27 semantic colour roles, including figure roles and on-accent text.
+Design Systems v7.2 is the canonical palette and theme contract for this house
+design system (`resources/design-system/tokens-v7.2.json`,
+`theme-contract-v7.2.json`, `example-project-theme.json`, and
+`validate_theme_and_contrast.py`). Three kit skins, Graphite, Slate and Sage,
+each in light and dark with curated accents, are selectable in the runtime
+Display chrome alongside size (Compact, Default, Large), appearance
+(Light, Dark, System), and font. Skin and font are independent preferences;
+the unset font defaults to Inter. The kit's `design-system/tokens.json` and
+`tokens-v7.2.json` own the semantic colour roles, including control edges
+(`border-control`: `#848484` light / `#737373` dark), lifted soft figure lines
+(`fig-line-soft`: `#848484` light / `#737373` dark), light status inks
+(`positive` `#227848`, `warning` `#8c5c00`), and the darkest green
+`accent-strong` (`#07312e` light, 0.128 OKLab from the nearest product brand
+colour against the `0.105` OKLab floor). Across the vendored
+`tokens-v7.2.json` table, Design Systems v7.2 guarantees zero contrast
+failures across all 3,480 checks (266 default contract pairs, 22 added pairs,
+and 3,192 optional-theme checks).
 
-| Display control | Values | Token effect |
-|-----------------|--------|--------------|
+| Runtime Display control | Values | Token effect |
+|-------------------------|--------|--------------|
 | Font | Archivo, Inter, IBM Plex Sans | `--cf-font-sans`; bundled Latin variable faces, system fallbacks, no remote fonts |
 | Size | Compact 0.94 · Default 1.00 · Large 1.12 | `--cf-ui-scale`; floors below are never crossed |
-| Palette | Graphite, Slate, Sage | full semantic role set per skin |
-| Appearance | Light, Dark, System | root attributes; no wrong-mode flash before first paint |
+| Theme / Palette | Graphite (v7.2 default look), Slate, Sage (with curated Accent per theme) | full semantic role set per skin |
+| Mode / Appearance | Light, Dark, System | root attributes; no wrong-mode flash before first paint |
+
+The v7.2 reference page additionally specifies a single header settings gear
+carrying page width (`centered`, `full` default), percentage zoom
+(`90`, `100`, `110`, `125`, `150`%), four optional house themes (Trellis
+Evolved, Mineral, Meridian, Foundry), and compact opening/hero spacing
+(`padding-top: clamp(28px, calc(2 * var(--vw)), 36px)`, `align-items: start`);
+those are v7.2 reference-page capabilities and are not yet wired into
+`cf-present` or `cf-docs-portal` runtime chrome.
+
+Custom project (`kind: "project"`) and fleet (`kind: "fleet"`) themes follow
+`resources/design-system/theme-contract-v7.2.json` and are validated with
+`python3 resources/design-system/validate_theme_and_contrast.py --theme <path>`.
+See `resources/design-system/README.md` for the full contract table (including
+all six required keys and the `0.105` OKLab brand-green floor), file placement
+for consuming projects and Agent Fleet, and the exact mapping from theme JSON
+keys to `--cf-*` and `--af-*` CSS custom properties.
 
 Type floors (px, held under Compact): micro 12.5 · caption 13 · ui 13.5 ·
 body 15. Reading measure 68ch. Radius 0.5rem. Colour is never the only carrier

@@ -84,6 +84,49 @@ membership are not skips and do not fail strict mode. In particular,
 `--strict --all --only X` passes when its requested checks run successfully;
 that split run remains incomplete as evidence for a full landing gate.
 
+### Requiring a gate grant for full runs
+
+A project or host can require a grant before `codeflow test --mode full`
+starts. Either source turns the requirement on, and neither turns off the
+other:
+
+- `require_gate_grant = true` under `[testing]` in `.codeflow/project.toml`;
+- `CODEFLOW_REQUIRE_GATE_GRANT=1` (or `true`) in the environment.
+
+`CODEFLOW_GATE_GRANT_FILE` names the grant, by absolute path. The path is
+never read from the repository. The grant is one JSON object with exactly
+these fields:
+
+```text
+{ "version": 1, "mode": "full",
+  "commit": "<the 40- or 64-hex HEAD commit id>",
+  "expires_at": <Unix seconds> }
+```
+
+When a grant is required, the run is refused with exit 1 before it takes a
+gate lock or starts a target unless all of these hold:
+
+| Check | Refusal names |
+|---|---|
+| `CODEFLOW_GATE_GRANT_FILE` is set to an absolute path | the variable |
+| The grant is outside the repository being gated | the path |
+| It is a regular file, not a symbolic link, of at most 4096 bytes | the path and read error |
+| It parses with exactly the four fields, `version` 1, `mode` `full` | the malformed or wrong field |
+| `commit` equals the repository's `HEAD` commit | both commit ids |
+| `expires_at` is in the future and at most 24 hours away | the age or the excess |
+
+A requirement the gate cannot read also refuses: a project file that does
+not parse, a `[testing]` value of the wrong type, or a
+`CODEFLOW_REQUIRE_GATE_GRANT` value other than `1`, `true`, `0`, `false` or
+empty. Quick and essential runs never read a grant, and with no
+requirement a full run behaves as before.
+
+The check binds a grant to one commit and a short lifetime; it does not
+authenticate who wrote the grant. Whoever issues grants keeps them in a
+folder the gated session cannot write. The check runs inside
+`codeflow test`, so it governs that command only; `codeflow integrate` and
+a target command run directly are outside it.
+
 ## Technical
 
 The config is `.codeflow/test-config.json`; its editor schema is

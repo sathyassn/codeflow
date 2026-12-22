@@ -775,6 +775,7 @@ fn expanded_integrity(
         for segment in segments {
             let mut tokens = shell_tokens(&segment);
             strip_reserved_words(&mut tokens);
+            let _written = WrittenWords::register(&tokens, &segment, &step.rendered);
             let redirects = redirect_writes(&segment);
             let here = step.cwd.as_deref().unwrap_or(cwd);
             if let Some((program, _)) = strip_launchers(&tokens) {
@@ -1052,6 +1053,7 @@ fn evaluate_report_with_runners(
         if tokens.is_empty() {
             continue;
         }
+        let _written = WrittenWords::register(&tokens, segment, &[]);
 
         // An option value in a command language the guard does not read
         // may hold any command (TSK-1490).
@@ -1229,7 +1231,9 @@ fn evaluate_report_with_runners(
             ProgramKind::Other
                 if marks
                     .get(words.len() - args.len() - 1)
-                    .is_some_and(|marked| expands_marked(marked) || unread_pattern(marked)) =>
+                    .is_some_and(|marked| {
+                        expands_marked_live(marked) || unread_pattern(marked)
+                    }) =>
             {
                 let moved = line.moves_for(&shell, top_level, &tokens);
                 let from = violations.len();
@@ -1266,7 +1270,10 @@ fn evaluate_report_with_runners(
         // launcher, so each rule keeps its verdict with hook integrity off
         // (TSK-1490).
         let chosen = words.len() - args.len() - 1;
-        for at in unread_starts(&words) {
+        let unread = launch_walk(&words).1;
+        let allow_unread_grep_data = unread.is_some()
+            && line_allows_unread_grep_data_skip(command, &expanded, idx, segment, &words);
+        for at in unread_starts_from(&words, unread) {
             if at == chosen {
                 continue;
             }
@@ -1287,7 +1294,11 @@ fn evaluate_report_with_runners(
                 }
                 ProgramKind::Gh => check_gh(args, ctx, violations),
                 ProgramKind::Other => {
-                    script_env::check_segment(
+                    let unread_grep_data = allow_unread_grep_data
+                        && unread.is_some_and(|unread_at| {
+                            is_unread_grep_data_file_arg(&words, unread_at, at)
+                        });
+                    script_env::check_segment_with_options(
                         segment,
                         &words,
                         program,
@@ -1296,6 +1307,7 @@ fn evaluate_report_with_runners(
                         cwd,
                         ctx.policy,
                         violations,
+                        unread_grep_data,
                     );
                 }
             }
@@ -2644,7 +2656,261 @@ pub(crate) fn token_integrity_path(token: &str, cwd: &Path, payload_cwd: &Path) 
     };
     words
         .iter()
-        .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd))
+        .find_map(|word| token_integrity_path_spelled(word, cwd, payload_cwd, Patterns::Text))
+}
+
+/// The integrity path one of a writer's operands names (TSK-1684). An
+/// operand the shell passes as written, its pattern characters all quoted
+/// ([`WrittenWords::as_written`]), is judged by that literal name: no
+/// brace or pattern reading. An operand partly quoted is read from its
+/// marked form ([`WrittenWords::marked`], [`marked_integrity_path`]), so a
+/// quoted character matches only itself and an unquoted one keeps its
+/// pattern meaning. Any other operand is read as [`token_integrity_path`]
+/// reads it.
+fn operand_integrity_path<S: AsRef<str>>(
+    operands: &[S],
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Option<String> {
+    operands.iter().find_map(|operand| {
+        let operand = operand.as_ref();
+        if operand.is_empty() {
+            return token_integrity_path(operand, cwd, payload_cwd);
+        }
+        if WrittenWords::as_written(operand) {
+            return token_integrity_path_spelled(operand, cwd, payload_cwd, Patterns::None);
+        }
+        match WrittenWords::marked(operand) {
+            Some(marked) => marked_integrity_path(&marked, cwd, payload_cwd),
+            None => token_integrity_path(operand, cwd, payload_cwd),
+        }
+    })
+}
+
+/// How [`token_integrity_path_spelled`] reads the pattern syntax of a word.
+#[derive(Clone, Copy)]
+enum Patterns<'a> {
+    /// The word is a literal name: no pattern is expanded.
+    None,
+    /// Every pattern character of the word's text is active.
+    Text,
+    /// Only the pattern characters this pattern leaves unescaped are
+    /// active ([`marked_glob_word`]); the word has no syntax read
+    /// conservatively.
+    Escaped(&'a str),
+}
+
+/// The integrity path a partly quoted operand names, read from its marked
+/// form ([`ShellWord::marked`], TSK-1684 fix round 1): pattern syntax
+/// applies only to unquoted characters, and each quoted character matches
+/// only itself. A reading with no unquoted pattern character is the
+/// literal name the shell passes; zsh's exclusion `pat~other` is read by
+/// its part before an unquoted `~` ([`word_readings`]). A reading that
+/// holds unquoted syntax the guard reads conservatively
+/// ([`conservative_glob`]) is read as a whole-word pattern, as
+/// [`token_integrity_path`] reads it, and so is any word the guard does
+/// not place exactly: one the shell fills in, one with an unquoted leading
+/// `=` or tilde, one with an unquoted brace (kept a whole-word pattern, as
+/// in TSK-1684's first round), or any word on Windows, where a backslash
+/// separates paths.
+fn marked_integrity_path(marked: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
+    let text = unmarked(marked);
+    if cfg!(windows)
+        || expands_marked(marked)
+        || marked.contains('\\')
+        || marked.starts_with('=')
+        || marked.contains(['{', '}'])
+        || marked.starts_with('~')
+        || !marked.chars().any(|c| marked_char(c).is_some())
+    {
+        return token_integrity_path(&text, cwd, payload_cwd);
+    }
+    let Some(readings) = word_readings(marked) else {
+        return Some(BRACE_UNREAD.to_string());
+    };
+    readings.iter().find_map(|reading| {
+        let text = unmarked(reading);
+        if !has_glob(reading) {
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::None)
+        } else if conservative_glob(reading) {
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::Text)
+        } else {
+            let pattern = marked_glob_word(reading);
+            token_integrity_path_spelled(&text, cwd, payload_cwd, Patterns::Escaped(&pattern))
+        }
+    })
+}
+
+/// A marked word ([`ShellWord::marked`]) as a pattern for [`WordGlob`]:
+/// each quoted character that pattern matching reads as syntax is escaped
+/// with a backslash, which [`shell_pattern`] reads as that literal
+/// character, and every other character is as written. The word holds no
+/// unquoted backslash, since an escape is marked.
+fn marked_glob_word(marked: &str) -> String {
+    let mut out = String::new();
+    for c in marked.chars() {
+        match marked_char(c) {
+            Some((c, _)) => {
+                if matches!(
+                    c,
+                    '*' | '?' | '[' | ']' | '^' | '#' | '(' | ')' | '|' | '~' | '<' | '>' | '\\'
+                ) {
+                    out.push('\\');
+                }
+                out.push(c);
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// The words of the command whose writes the guard is judging, with their
+/// quoting as written (TSK-1684), so an operand whose pattern characters
+/// are all quoted is judged as the literal name the shell passes.
+///
+/// The words are registered for one token list, by its address and length,
+/// and apply only while [`integrity_write_violation`] judges that same
+/// list. A list built in any other way (a body a shell runs, an alias
+/// rewrite, a `find -exec` or `xargs` child, a launcher's re-read) has no
+/// record, so its patterns are read as patterns, as before.
+#[derive(Clone, Default)]
+struct WrittenWords {
+    /// The address and length of the token list the words belong to.
+    tokens: Option<(usize, usize)>,
+    /// Each word's text, whether the shell passes it as written, its
+    /// marked form ([`ShellWord::marked`]), and whether its quoting is the
+    /// line's: false for a word the path reader filled in.
+    words: std::rc::Rc<[(String, bool, String, bool)]>,
+    /// Whether the judgment of exactly that token list is running.
+    judging: bool,
+}
+
+thread_local! {
+    static WRITTEN_WORDS: std::cell::RefCell<WrittenWords> =
+        std::cell::RefCell::new(WrittenWords::default());
+}
+
+/// Restores the record that held before a [`WrittenWords`] scope.
+struct WrittenWordsScope(Option<WrittenWords>);
+
+impl Drop for WrittenWordsScope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.0.take() {
+            WRITTEN_WORDS.with(|held| *held.borrow_mut() = previous);
+        }
+    }
+}
+
+impl WrittenWords {
+    /// Record the quoting of `tokens`, the words of `segment` after its
+    /// leading reserved words. When the words read again from `segment` do
+    /// not line up with `tokens`, nothing is recorded. Nor is it for a
+    /// segment with locale quoting (`$"..."`): bash can replace the string
+    /// with its translation, so the text written need not be the name
+    /// passed. ANSI-C quoting (`$'...'`) is decoded before this point, and
+    /// neither bash nor zsh expands a pattern inside it.
+    ///
+    /// `filled` holds the words the path reader filled in from an unquoted
+    /// expansion and quoted by its own model of the shell
+    /// ([`crate::security::composed::paths::Command::rendered`]). Their
+    /// quotes say nothing of how the line was written, so a word with the
+    /// text of one is never passed as written and keeps every pattern
+    /// reading (TSK-1621 AC-21); every other word keeps its own quoting.
+    fn register(tokens: &[String], segment: &str, filled: &[String]) -> WrittenWordsScope {
+        let words = shell_words(segment);
+        let filled: Vec<String> = filled
+            .iter()
+            .flat_map(|value| shell_words(value))
+            .map(|word| word.text)
+            .collect();
+        let aligned = !segment.contains("$\"")
+            && words.len() >= tokens.len()
+            && words[words.len() - tokens.len()..]
+                .iter()
+                .zip(tokens)
+                .all(|(word, token)| word.text == *token);
+        let record = if aligned {
+            WrittenWords {
+                tokens: Some((tokens.as_ptr() as usize, tokens.len())),
+                words: words[words.len() - tokens.len()..]
+                    .iter()
+                    .map(|word| {
+                        let line_wrote = !filled.contains(&word.text);
+                        (
+                            word.text.clone(),
+                            line_wrote && word.as_written(),
+                            word.marked.clone(),
+                            line_wrote,
+                        )
+                    })
+                    .collect(),
+                judging: false,
+            }
+        } else {
+            WrittenWords::default()
+        };
+        WrittenWordsScope(Some(
+            WRITTEN_WORDS.with(|held| std::mem::replace(&mut *held.borrow_mut(), record)),
+        ))
+    }
+
+    /// Mark the judgment of `tokens` as running: the record applies when
+    /// it was registered for exactly this list, and is set aside for any
+    /// other list until the scope ends.
+    fn judging(tokens: &[String]) -> WrittenWordsScope {
+        let key = (tokens.as_ptr() as usize, tokens.len());
+        WrittenWordsScope(Some(WRITTEN_WORDS.with(|held| {
+            let mut held = held.borrow_mut();
+            let previous = held.clone();
+            held.judging = held.tokens == Some(key);
+            previous
+        })))
+    }
+
+    /// Whether `operand` is passed as written: a word of the command being
+    /// judged spells it with every pattern character quoted, and every word
+    /// whose text holds it is passed as written too. A word that holds the
+    /// text unquoted, such as an option value (`--target-directory=x*`) or a
+    /// redirection target, keeps the operand a pattern.
+    fn as_written(operand: &str) -> bool {
+        WRITTEN_WORDS.with(|held| {
+            let held = held.borrow();
+            held.judging
+                && held.words.iter().any(|(text, ..)| text == operand)
+                && held
+                    .words
+                    .iter()
+                    .filter(|(text, ..)| text.contains(operand))
+                    .all(|(_, written, ..)| *written)
+        })
+    }
+
+    /// The marked form ([`ShellWord::marked`]) of the word of the command
+    /// being judged that spells `operand` (TSK-1684 fix round 1). `None`
+    /// unless the guard can place the quoting on exactly that word: every
+    /// word whose text holds `operand` spells exactly `operand`, and all of
+    /// them with the same quoting. Otherwise the caller reads the operand
+    /// as a whole-word pattern, as before.
+    fn marked(operand: &str) -> Option<String> {
+        WRITTEN_WORDS.with(|held| {
+            let held = held.borrow();
+            if !held.judging {
+                return None;
+            }
+            let mut holding = held
+                .words
+                .iter()
+                .filter(|(text, ..)| text.contains(operand));
+            let (text, _, marked, line_wrote) = holding.next()?;
+            (*line_wrote
+                && text == operand
+                && holding.all(|(other, _, other_marked, other_wrote)| {
+                    *other_wrote && other == text && other_marked == marked
+                }))
+            .then(|| marked.clone())
+        })
+    }
 }
 
 /// [`token_integrity_path`] for a shell word with no unquoted pattern, brace,
@@ -2695,8 +2961,14 @@ fn token_integrity_path_quoted(
     token_integrity_path_literal(token, cwd, payload_cwd)
 }
 
-/// [`token_integrity_path`] for one word after brace expansion.
-fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
+/// [`token_integrity_path`] for one word after brace expansion. `patterns`
+/// says which of its pattern characters are active ([`Patterns`]).
+fn token_integrity_path_spelled(
+    token: &str,
+    cwd: &Path,
+    payload_cwd: &Path,
+    patterns: Patterns<'_>,
+) -> Option<String> {
     if token.is_empty() {
         return None;
     }
@@ -2706,7 +2978,7 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
         let slashed = token.replace('\\', "/");
         let base = crate::portable_path::without_streams(&slashed);
         if base != slashed {
-            if let Some(found) = token_integrity_path_spelled(&base, cwd, payload_cwd) {
+            if let Some(found) = token_integrity_path_spelled(&base, cwd, payload_cwd, patterns) {
                 return Some(found);
             }
         }
@@ -2714,11 +2986,15 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
     // A directory the guard cannot resolve (`~-`, `~user`, a value filled
     // in at run time): what follows it is read by name, and a last part
     // filled in at run time counts inside an enforcement directory it
-    // follows (`alias/$x` with `alias` linked to `.codeflow`).
-    if let Some(rest) = unknown_tilde_rest(token) {
-        return word_could_name(rest)
-            .or_else(|| rest.is_empty().then_some(BRACE_UNREAD_DIR))
-            .map(str::to_string);
+    // follows (`alias/$x` with `alias` linked to `.codeflow`). A leading
+    // tilde that was quoted (`Patterns::None` or `Patterns::Escaped`) is a
+    // literal name, not tilde expansion.
+    if matches!(patterns, Patterns::Text) {
+        if let Some(rest) = unknown_tilde_rest(token) {
+            return word_could_name(rest)
+                .or_else(|| rest.is_empty().then_some(BRACE_UNREAD_DIR))
+                .map(str::to_string);
+        }
     }
     if let Some(tail) = unresolved_tail(token) {
         if let Some(p) = word_could_name(tail) {
@@ -2741,11 +3017,16 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
     }
     token_integrity_path_literal(token, cwd, payload_cwd).or_else(|| {
         // A glob is expanded as the shell will, and each path it reaches is
-        // judged through symbolic links (TSK-216 round 4).
-        if !has_glob(token) {
-            return None;
-        }
-        match glob_integrity(token, cwd, payload_cwd) {
+        // judged through symbolic links (TSK-216 round 4). A literal name
+        // has no pattern to expand (TSK-1684), and in a partly quoted word
+        // only the unquoted pattern characters are active (fix round 1).
+        let found = match patterns {
+            Patterns::None => return None,
+            Patterns::Text if !has_glob(token) => return None,
+            Patterns::Text => glob_integrity(token, cwd, payload_cwd),
+            Patterns::Escaped(pattern) => escaped_glob_integrity(pattern, cwd, payload_cwd),
+        };
+        match found {
             Ok(found) => found.map(|_| "repository enforcement files".to_string()),
             Err(stop) => Some(stop.reason().to_string()),
         }
@@ -2755,12 +3036,49 @@ fn token_integrity_path_spelled(token: &str, cwd: &Path, payload_cwd: &Path) -> 
 /// Whether `dir`, resolved through symbolic links, is or lies in one of its
 /// repository's enforcement directories (`.codeflow`, `.claude`, `.git`,
 /// `.github`, `.codex`, `.grok`), where any entry may be an enforcement
-/// file.
+/// file. When `dir` does not yet exist, its longest existing ancestor is
+/// canonicalized and checked together with the absent tail components
+/// (TSK-1621 AC-3).
 fn in_enforcement_dir(dir: &Path) -> Result<bool, String> {
-    if crate::absence::cannot_exist(dir).map_err(|error| error.to_string())? {
-        return Ok(false);
+    let mut existing = dir.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while crate::absence::cannot_exist(&existing).map_err(|error| error.to_string())? {
+        match existing.components().next_back() {
+            Some(std::path::Component::ParentDir) => {
+                return Err(format!(
+                    "cannot resolve parent traversal in absent path {}",
+                    dir.display()
+                ));
+            }
+            Some(std::path::Component::CurDir) => {
+                if !existing.pop() {
+                    return Ok(false);
+                }
+            }
+            Some(std::path::Component::Normal(name)) => {
+                let bytes = name.as_encoded_bytes();
+                if [
+                    b".codeflow".as_slice(),
+                    b".claude".as_slice(),
+                    b".git".as_slice(),
+                    b".github".as_slice(),
+                    b".codex".as_slice(),
+                    b".grok".as_slice(),
+                ]
+                .iter()
+                .any(|dir| bytes.eq_ignore_ascii_case(dir))
+                {
+                    return Ok(true);
+                }
+                tail.push(name.to_os_string());
+                if !existing.pop() {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
     }
-    let real = std::fs::canonicalize(dir).map_err(|error| error.to_string())?;
+    let real = std::fs::canonicalize(&existing).map_err(|error| error.to_string())?;
     let Some(repo) = super::repo::open(&real)? else {
         return Ok(false);
     };
@@ -2768,7 +3086,11 @@ fn in_enforcement_dir(dir: &Path) -> Result<bool, String> {
         return Ok(false);
     };
     let root = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
-    Ok(real.strip_prefix(&root).is_ok_and(|inside| {
+    let mut full = real;
+    for part in tail.into_iter().rev() {
+        full.push(part);
+    }
+    Ok(full.strip_prefix(&root).is_ok_and(|inside| {
         inside.components().next().is_some_and(|first| {
             let name = first.as_os_str().to_string_lossy().to_lowercase();
             matches!(
@@ -3578,6 +3900,7 @@ struct WordGlob {
     pattern: PathBuf,
     literal: usize,
     conservative: bool,
+    escaped: bool,
 }
 
 impl WordGlob {
@@ -3594,13 +3917,14 @@ impl WordGlob {
         };
         #[cfg(windows)]
         let word = word.as_ref();
-        let pattern = integrity_shell_path(word, cwd);
+        let home = line_home::home();
+        let pattern = shell_path_with_home(word, cwd, home.as_deref());
         let own = if word == "~" || word == "~+" {
             ""
         } else if let Some(rest) = word.strip_prefix("~+/").or_else(|| word.strip_prefix("~/")) {
             rest
-        } else if word.starts_with('$') {
-            word.split_once('/').map_or("", |(_, rest)| rest)
+        } else if let Some(rest) = resolved_shell_var_suffix(word, home.as_deref()) {
+            rest
         } else {
             word
         };
@@ -3612,22 +3936,52 @@ impl WordGlob {
             literal: pattern.components().count().saturating_sub(own_parts),
             pattern,
             conservative: conservative_glob(own),
+            escaped: false,
+        }
+    }
+
+    /// A pattern from [`marked_glob_word`]: every backslash in its own
+    /// components escapes the next character, leading `~` and `$` were
+    /// literal (not expanded by the shell), and the word holds no unescaped
+    /// conservative syntax.
+    fn new_escaped(word: &str, cwd: &Path) -> Self {
+        let cwd = crate::portable_path::without_verbatim(cwd.to_path_buf());
+        let pattern = cwd.join(crate::portable_path::without_verbatim(PathBuf::from(word)));
+        let own_parts = Path::new(word)
+            .components()
+            .filter(|c| !matches!(c, std::path::Component::CurDir))
+            .count();
+        Self {
+            literal: pattern.components().count().saturating_sub(own_parts),
+            pattern,
+            conservative: false,
+            escaped: true,
         }
     }
 
     /// The literal directory the pattern starts from: its components before
     /// the first one of the word's own with pattern syntax.
     fn prefix(&self) -> PathBuf {
-        self.pattern
-            .components()
-            .enumerate()
-            .take_while(|(at, c)| {
-                *at < self.literal
-                    || !matches!(c, std::path::Component::Normal(_))
-                    || !has_glob(&c.as_os_str().to_string_lossy())
-            })
-            .map(|(_, c)| c)
-            .collect()
+        let mut out = PathBuf::new();
+        for (at, c) in self.pattern.components().enumerate() {
+            if at < self.literal || !matches!(c, std::path::Component::Normal(_)) {
+                out.push(c);
+                continue;
+            }
+            let text = c.as_os_str().to_string_lossy();
+            if self.escaped {
+                if has_unescaped_glob(&text) {
+                    break;
+                }
+                out.push(unescape_glob_component(&text));
+            } else {
+                if has_glob(&text) {
+                    break;
+                }
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Expand the pattern over the file system, as the shell would before
@@ -3663,7 +4017,15 @@ impl WordGlob {
     fn expand_with_limit(&self, limit: usize) -> Result<Vec<PathBuf>, GlobStop> {
         let mut read = 0;
         if !self.conservative {
-            return expand_components(&self.pattern, self.literal, false, false, &mut read, limit);
+            return expand_components(
+                &self.pattern,
+                self.literal,
+                false,
+                false,
+                self.escaped,
+                &mut read,
+                limit,
+            );
         }
         let prefix = self.prefix();
         let mut found = every_path_below_with_limit(&prefix, &mut read, limit)?;
@@ -3678,6 +4040,7 @@ impl WordGlob {
                 self.literal,
                 true,
                 true,
+                self.escaped,
                 &mut read,
                 limit,
             )?);
@@ -3723,6 +4086,7 @@ pub(crate) fn secret_glob_paths(word: &str, cwd: &Path) -> Result<Vec<PathBuf>, 
         expand_components(
             &glob.pattern,
             glob.literal,
+            false,
             false,
             false,
             &mut 0,
@@ -3908,6 +4272,7 @@ pub(crate) fn startup_glob_paths(
         literal,
         false,
         match_hidden,
+        false,
         &mut 0,
         GLOB_ENTRY_LIMIT,
     ) {
@@ -3927,15 +4292,52 @@ pub(crate) fn startup_glob_paths(
     }
 }
 
+/// Whether a component from [`marked_glob_word`] holds any unescaped
+/// pattern syntax. Each `\x` escape pair is replaced with a neutral
+/// character so adjacent characters cannot form `**` or `<n-m>`.
+fn has_unescaped_glob(text: &str) -> bool {
+    let mut unescaped = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let _ = chars.next();
+            unescaped.push('a');
+        } else {
+            unescaped.push(c);
+        }
+    }
+    has_glob(&unescaped)
+}
+
+/// Remove backslash escapes added by [`marked_glob_word`] from a literal
+/// path component.
+fn unescape_glob_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// [`WordGlob::expand`] one component at a time; the first `literal`
 /// components are never wild. `**` is zero or more directories. With
 /// `every_name`, each wild component matches every name, names that start
-/// with `.` included.
+/// with `.` included. With `escaped`, components at or after `literal` come
+/// from [`marked_glob_word`], so non-wild components unescape their
+/// backslashes and only unescaped pattern characters trigger matching.
 fn expand_components(
     pattern: &Path,
     literal: usize,
     every_name: bool,
     match_hidden: bool,
+    escaped: bool,
     read: &mut usize,
     limit: usize,
 ) -> Result<Vec<PathBuf>, GlobStop> {
@@ -3947,12 +4349,20 @@ fn expand_components(
     let mut current: Vec<PathBuf> = vec![PathBuf::new()];
     for (at, component) in pattern.components().enumerate() {
         let text = component.as_os_str().to_string_lossy();
-        let wild = at >= literal
-            && matches!(component, std::path::Component::Normal(_))
-            && has_glob(&text);
+        let own = at >= literal && matches!(component, std::path::Component::Normal(_));
+        let wild = own
+            && if escaped {
+                has_unescaped_glob(&text)
+            } else {
+                has_glob(&text)
+            };
         if !wild {
+            let unescaped = (escaped && own).then(|| unescape_glob_component(&text));
+            let part = unescaped
+                .as_deref()
+                .map_or(component.as_os_str(), std::ffi::OsStr::new);
             for path in &mut current {
-                path.push(component);
+                path.push(part);
             }
             continue;
         }
@@ -4044,6 +4454,21 @@ fn glob_reach(word: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
         Ok(found) => found.map(|path| format!("{path} (through `{word}`)")),
         Err(stop) => Some(format!("{} (through `{word}`)", stop.reason())),
     }
+}
+
+/// [`glob_integrity`] for a pattern from [`marked_glob_word`]: a backslash
+/// makes the next character literal, and the word holds no unescaped
+/// syntax read conservatively, so its expansion is never widened to every
+/// path below its prefix (TSK-1684 fix round 1).
+fn escaped_glob_integrity(
+    pattern: &str,
+    cwd: &Path,
+    payload_cwd: &Path,
+) -> Result<Option<String>, GlobStop> {
+    Ok(WordGlob::new_escaped(pattern, cwd)
+        .guarded_paths(cwd, payload_cwd)?
+        .iter()
+        .find_map(|path| resolved_path_integrity(path, cwd, payload_cwd)))
 }
 
 fn glob_integrity(word: &str, cwd: &Path, payload_cwd: &Path) -> Result<Option<String>, GlobStop> {
@@ -4476,6 +4901,29 @@ fn integrity_write_in_run(
 
 fn integrity_shell_path(token: &str, cwd: &Path) -> PathBuf {
     shell_path_with_home(token, cwd, line_home::home().as_deref())
+}
+
+/// Suffix after a leading `$HOME`, `$XDG_CONFIG_HOME`, or `$GIT_CONFIG_GLOBAL`
+/// token (bare or braced) when [`shell_path_with_home`] resolves that variable.
+/// Any other `$`-prefixed word stays intact so leading glob components such as
+/// `${**/policy.json}` are never mistaken for a resolved literal directory.
+fn resolved_shell_var_suffix<'a>(token: &'a str, home: Option<&Path>) -> Option<&'a str> {
+    for name in ["HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"] {
+        let relative = token
+            .strip_prefix(&format!("${name}"))
+            .or_else(|| token.strip_prefix(&format!("${{{name}}}")));
+        if let Some(relative) = relative.filter(|s| s.is_empty() || s.starts_with('/')) {
+            let resolved = if name == "HOME" {
+                home.is_some()
+            } else {
+                std::env::var_os(name).is_some()
+            };
+            if resolved {
+                return Some(relative.trim_start_matches('/'));
+            }
+        }
+    }
+    None
 }
 
 /// [`integrity_shell_path`] with `~` and `$HOME` read as `home`.
@@ -5319,8 +5767,10 @@ fn worktree_text(text: &str) -> Option<&'static str> {
 /// The enforcement path a command line names, as text or through a glob
 /// word that reaches one from `cwd` once expanded and resolved
 /// (`.codeflow/pol*`, `alias/pol*` through a symbolic link, `.*`).
+/// Uses parser quote provenance (`quoted_literal = true`) so quoted text,
+/// patterns, and `echo` arguments are never expanded as globs (TSK-1621).
 pub(crate) fn line_names(line: &str, cwd: &Path, payload_cwd: &Path) -> Option<String> {
-    line_names_where(line, cwd, payload_cwd, &|_| true, false)
+    line_names_where(line, cwd, payload_cwd, &|_| true, true)
 }
 
 /// Each word of `line` as [`line_names`] reads it: as split at blanks and
@@ -5446,10 +5896,18 @@ pub(crate) fn line_path_readings(line: &str) -> Vec<(String, bool)> {
 }
 
 fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
-    let tokens: Vec<(String, bool)> = line_expansion(line)
+    let parsed_words = line_expansion(line)
         .segments
         .iter()
         .flat_map(|segment| shell_words(segment))
+        .collect::<Vec<_>>();
+    // When any expansion on the line stands unquoted (`word.splits`), POSIX
+    // shell performs pathname globbing on the expanded value, so an assigned
+    // value holding glob syntax (`p='alias/pol*'; cp x $p`) must still be
+    // expanded as a pattern (TSK-1621 AC-21).
+    let any_splits = parsed_words.iter().any(|word| word.splits);
+    let tokens: Vec<(String, bool)> = parsed_words
+        .into_iter()
         .map(|word| (word.text, word.pattern))
         .collect();
     line_words(line)
@@ -5459,7 +5917,7 @@ fn read_line_path_readings(line: &str) -> Vec<(String, bool)> {
             let value = word
                 .split_once('=')
                 .filter(|(name, _)| assignment_name(name))
-                .map(|(_, value)| (value.to_string(), pattern));
+                .map(|(_, value)| (value.to_string(), pattern || any_splits));
             std::iter::once((word, pattern)).chain(value)
         })
         .collect()
@@ -5480,8 +5938,10 @@ pub(crate) fn glob_paths(
 /// [`line_names`] that resolves a plain word only when `worth` says its
 /// path may be an enforcement path, so a caller with a cheap test of its
 /// own skips the file system reads for the rest (TSK-302 review F4). The
-/// text check is unchanged. With `quoted_literal`, expansion follows the
-/// parser's quote provenance; git-guard's own reading keeps it off.
+/// text check is unchanged. When `quoted_literal` is `true` (as in
+/// [`line_names`]), expansion follows the parser's quote provenance so
+/// quoted text, patterns, and `echo` arguments are not expanded as globs;
+/// `false` scans words quote-blind.
 pub(crate) fn line_names_where(
     line: &str,
     cwd: &Path,
@@ -6030,6 +6490,72 @@ fn literal_sed_scripts(line: &str, args: &[String]) -> Vec<bool> {
         .collect()
 }
 
+/// Whether a literal `sed` file operand resolves outside every repository and
+/// outside every enforcement path (TSK-1621 AC-19). Fails closed (`false`)
+/// for unresolved words, globs, parent traversal in absent tails, or paths
+/// whose repository status cannot be established.
+fn sed_operand_outside_repo_and_enforcement(file: &str, cwd: &Path, payload_cwd: &Path) -> bool {
+    if file.is_empty()
+        || unresolved_word(file)
+        || unresolved_tail(file).is_some()
+        || has_glob(file)
+        || token_integrity_path(file, cwd, payload_cwd).is_some()
+    {
+        return false;
+    }
+    let mut probe = integrity_shell_path(file, cwd);
+    loop {
+        match crate::absence::cannot_exist(&probe) {
+            Ok(false) => break,
+            Ok(true) => match probe.components().next_back() {
+                Some(std::path::Component::Normal(_) | std::path::Component::CurDir) => {
+                    if !probe.pop() {
+                        return false;
+                    }
+                }
+                // Fail closed on `..` (ParentDir), root, prefix, or empty paths.
+                _ => return false,
+            },
+            Err(_) => return false,
+        }
+    }
+    let Ok(real) = std::fs::canonicalize(&probe) else {
+        return false;
+    };
+    let Some(is_file) = crate::absence::is_kind(&real, false) else {
+        return false;
+    };
+    let dir = if is_file {
+        real.parent().unwrap_or(&real)
+    } else {
+        &real
+    };
+    matches!(super::repo::open(dir), Ok(None))
+}
+
+/// Whether `script` is parsed cleanly by `sed_script::read_script` as passive
+/// data that writes no secondary file and executes no shell command
+/// (TSK-1621 AC-19).
+fn passive_sed_script(script: &str) -> bool {
+    let reading = crate::security::sed_script::read_script(script);
+    reading.unmodelled.is_none()
+        && reading.writes.is_empty()
+        && reading.shorter.is_empty()
+        && reading.commands.is_empty()
+        && !reading.complex
+}
+
+/// Whether `arg` is a script text argument in `spec`.
+fn is_sed_script_arg_in(args: &[String], arg: &str, spec: &OptionSpec) -> bool {
+    sed_script_pieces(args, spec).into_iter().any(|piece| {
+        matches!(
+            piece,
+            SedPiece::Text(text)
+                if std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len()
+        )
+    })
+}
+
 /// The text floor for `sed`: any argument that names an enforcement path
 /// refuses, script and option values included, so a `w`, `W` or GNU `e`
 /// command and a comment alike count. The one clearance is a plain read:
@@ -6045,11 +6571,39 @@ fn sed_text_violation(
 ) -> Option<Violation> {
     let reads = sed_read_flags(args);
     let scripts = literal_sed_scripts(line, args);
+    let words = sed_args_words(line, args);
+    let fills: Option<Vec<bool>> = words
+        .as_ref()
+        .map(|words| words.iter().map(ShellWord::fills).collect());
+    let outside_for = |spec: &OptionSpec| -> bool {
+        let operands = sed_operands_in(args, spec);
+        !operands.is_empty()
+            && operands
+                .iter()
+                .all(|file| sed_operand_outside_repo_and_enforcement(file, cwd, payload_cwd))
+    };
+    let gnu_outside = outside_for(&SED_OPTIONS);
+    let bsd_outside = outside_for(&BSD_SED_OPTIONS);
+    let passive_outside_script = |at: usize, arg: &String| -> bool {
+        let is_literal = match &words {
+            Some(words) => words.get(at).is_some_and(|w| !w.pattern && !w.fills()),
+            None => !unresolved_word(arg),
+        };
+        if !is_literal
+            || !passive_sed_script(arg)
+            || token_integrity_path_literal(arg, cwd, payload_cwd).is_some()
+        {
+            return false;
+        }
+        let in_gnu = is_sed_script_arg_in(args, arg, &SED_OPTIONS);
+        let in_bsd = is_sed_script_arg_in(args, arg, &BSD_SED_OPTIONS);
+        (in_gnu || in_bsd) && (!in_gnu || gnu_outside) && (!in_bsd || bsd_outside)
+    };
     let unread = || {
         args.iter()
-            .zip(&reads)
-            .filter(|(_, r)| !**r)
-            .map(|(a, _)| a)
+            .enumerate()
+            .filter(|(at, arg)| !(reads[*at] || passive_outside_script(*at, arg)))
+            .map(|(_, arg)| arg)
     };
     if let Some((arg, p)) = unread().find_map(|arg| enforcement_text(arg).map(|p| (arg, p))) {
         return Some(hook_integrity_violation(
@@ -6065,10 +6619,6 @@ fn sed_text_violation(
     // TSK-1687). When word-to-arg alignment is unavailable (`None`), every
     // non-read, non-script argument falls back to `unresolved_word` (fail
     // closed).
-    let words = sed_args_words(line, args);
-    let fills: Option<Vec<bool>> = words
-        .as_ref()
-        .map(|words| words.iter().map(ShellWord::fills).collect());
     let has_filled = args.iter().enumerate().any(|(at, arg)| {
         !reads[at]
             && !scripts[at]
@@ -7090,6 +7640,10 @@ fn integrity_write_violation(
     payload_cwd: &Path,
     line: &str,
 ) -> Option<Violation> {
+    // Operands read as written only for the token list registered with its
+    // quoting; any other list (a body run by a shell, an alias rewrite, a
+    // `find -exec` child) has its patterns read as patterns (TSK-1684).
+    let _judging = WrittenWords::judging(tokens);
     if let Some(p) = redirect_integrity_path(redirects, cwd, payload_cwd) {
         return Some(hook_integrity_violation(
             level,
@@ -7650,7 +8204,7 @@ fn direct_write_violation(
         if paths.is_empty() && cmd == "find" {
             token_integrity_path(".", cwd, payload_cwd)
         } else {
-            arg_integrity_path(paths, cwd, payload_cwd)
+            operand_integrity_path(paths, cwd, payload_cwd)
                 .or_else(|| unresolved_names_enforcement(paths, line, cwd, payload_cwd))
         }
     }) {
@@ -7707,10 +8261,10 @@ fn sed_integrity_violation(
         if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
             let file = args[at].as_str();
             match words.as_ref().and_then(|words| words.get(at)) {
-                Some(word) if !word.pattern && !word.splits => {
+                Some(word) if !word.pattern && !word.splits && !line.contains("$\"") => {
                     token_integrity_path_quoted(file, word.fills(), cwd, payload_cwd)
                 }
-                _ => token_integrity_path(file, cwd, payload_cwd),
+                _ => operand_integrity_path(&[file], cwd, payload_cwd),
             }
         }) {
             return Some(hook_integrity_violation(
@@ -7771,7 +8325,7 @@ impl GitWriter<'_> {
     /// The integrity path one of `paths` names, as spelled or unresolved
     /// on a line that names an enforcement path.
     fn integrity(&self, paths: &[String]) -> Option<String> {
-        arg_integrity_path(paths, self.cwd, self.payload_cwd)
+        operand_integrity_path(paths, self.cwd, self.payload_cwd)
             .or_else(|| unresolved_names_enforcement(paths, self.line, self.cwd, self.payload_cwd))
     }
 
@@ -8278,9 +8832,11 @@ fn expand_segments(
                     bodies.push(literals.fill_words(&words));
                 } else {
                     out.unread_commands.push(program.to_string());
-                    // A substitution keeps git-guard's own refusal, and a
-                    // `$` a quote made literal fills in nothing.
-                    if !program.contains(['`', '\u{1}', '\u{2}']) && expands_marked(marked) {
+                    // A substitution keeps git-guard's own refusal, a `$` a
+                    // quote made literal fills in nothing, and a lone trailing
+                    // `$` (such as an unquoted regex anchor `foo$` or `$`)
+                    // stays literal in POSIX sh, bash, and zsh (TSK-1751).
+                    if !program.contains(['`', '\u{1}', '\u{2}']) && expands_marked_live(marked) {
                         read_unread(&mut alternatives);
                     }
                 }
@@ -10054,6 +10610,9 @@ fn split_into_segments(command: &str, out: &mut Vec<String>, depth: usize, code_
     // Heredocs opened on the current line; their bodies follow its newline.
     let mut heredocs: Vec<Heredoc> = Vec::new();
     let mut line = Line::default();
+    // Where a comment on the current line starts: a pipe before it still
+    // continues the pipeline (`a | # note` then `b`).
+    let mut comment_at: Option<usize> = None;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -10146,15 +10705,17 @@ fn split_into_segments(command: &str, out: &mut Vec<String>, depth: usize, code_
             {
                 // A comment runs to the end of the line; the newline itself
                 // still ends the segment and starts any heredoc bodies.
+                comment_at = Some(i);
                 while i < chars.len() && chars[i] != '\n' {
                     i += 1;
                 }
             }
             '\n' => {
                 word_parens = 0;
-                // A line ending in `|` continues its pipeline past the
-                // heredoc bodies, so their readers are not all known yet.
-                let continues = ends_with_pipe(&chars, i);
+                // A line ending in `|` or `|&`, before any comment,
+                // continues its pipeline past the heredoc bodies, so their
+                // readers are not all known yet.
+                let continues = ends_with_pipe(&chars, comment_at.take().unwrap_or(i));
                 line.end_segment(out, &mut cur, continues);
                 i += 1;
                 if !heredocs.is_empty() {
@@ -10254,6 +10815,11 @@ fn split_into_segments(command: &str, out: &mut Vec<String>, depth: usize, code_
             '<' if arithmetic == 0 && bracket_arithmetic == 0 && chars.get(i + 1) == Some(&'<') => {
                 if let Some((mut doc, end)) = parse_heredoc_operator(&chars, i) {
                     doc.pipeline = line.pipeline;
+                    doc.stage = line
+                        .segments
+                        .iter()
+                        .filter(|(pipeline, _)| *pipeline == line.pipeline)
+                        .count();
                     doc.in_group = groups > 0;
                     heredocs.push(doc);
                     cur.extend(&chars[i..end]);
@@ -10296,11 +10862,14 @@ fn split_into_segments(command: &str, out: &mut Vec<String>, depth: usize, code_
                 cur.push(c);
                 i += 1;
             }
+            // `|&` pipes stderr too: the next stage is in the same
+            // pipeline, never a new command after a background `&`.
             '|' => {
                 word_parens = 0;
-                let or = chars.get(i + 1) == Some(&'|');
+                let next = chars.get(i + 1);
+                let or = next == Some(&'|');
                 line.end_segment(out, &mut cur, !or);
-                i += if or { 2 } else { 1 };
+                i += if or || next == Some(&'&') { 2 } else { 1 };
             }
             _ => {
                 cur.push(c);
@@ -10350,14 +10919,29 @@ impl Line {
     /// unresolved: no group or process substitution, and, when `continues`,
     /// not the pipeline still open past the line.
     fn pipeline_reads_data(&self, pipeline: usize, continues: bool) -> bool {
+        self.stages_read_data(pipeline, 0, continues)
+    }
+
+    /// The segments of `pipeline` from stage `from` on, in order.
+    fn stages_from(&self, pipeline: usize, from: usize) -> impl Iterator<Item = &String> {
+        self.segments
+            .iter()
+            .filter(move |(p, _)| *p == pipeline)
+            .skip(from)
+            .map(|(_, segment)| segment)
+    }
+
+    /// [`Line::pipeline_reads_data`] for the stages from `from` on: a
+    /// heredoc's body reaches only the stage it redirects and the stages
+    /// after it, never one before it, whose output that stage's stdin
+    /// redirect replaces.
+    fn stages_read_data(&self, pipeline: usize, from: usize, continues: bool) -> bool {
         let unresolved =
             self.grouped.contains(&pipeline) || (continues && pipeline == self.pipeline);
         !unresolved
             && self
-                .segments
-                .iter()
-                .filter(|(p, _)| *p == pipeline)
-                .all(|(_, segment)| reads_as_data(segment))
+                .stages_from(pipeline, from)
+                .all(|segment| reads_as_data(segment))
     }
 
     /// Close the line: re-split as script every data substitution whose
@@ -10400,12 +10984,16 @@ impl Line {
     }
 }
 
-/// `true` when the unquoted text before the newline at `i` ends with a pipe
-/// (`|`, not `||`), so the pipeline continues on a later line.
+/// `true` when the unquoted text before `i` (the newline, or the comment
+/// that runs to it) ends with a pipe (`|` or `|&`, not `||`), so the
+/// pipeline continues on a later line.
 fn ends_with_pipe(chars: &[char], i: usize) -> bool {
     let mut j = i;
     while j > 0 && matches!(chars[j - 1], ' ' | '\t') {
         j -= 1;
+    }
+    if j > 1 && chars[j - 1] == '&' && chars[j - 2] == '|' {
+        return true;
     }
     j > 0 && chars[j - 1] == '|' && (j < 2 || chars[j - 2] != '|')
 }
@@ -10616,6 +11204,9 @@ struct Heredoc {
     strip_tabs: bool,
     /// The pipeline of the line whose programs read the body.
     pipeline: usize,
+    /// The stage of that pipeline the operator redirects: the body reaches
+    /// it and the stages after it.
+    stage: usize,
     /// Opened inside a subshell or group, whose output may feed anything.
     in_group: bool,
 }
@@ -10669,6 +11260,7 @@ fn parse_heredoc_operator(chars: &[char], start: usize) -> Option<(Heredoc, usiz
             literal,
             strip_tabs,
             pipeline: 0,
+            stage: 0,
             in_group: false,
         },
         i,
@@ -10698,18 +11290,18 @@ fn consume_heredoc_bodies(
         let Some((body, next)) = heredoc_body(chars, i, doc) else {
             return i;
         };
-        if code_context || doc.in_group || !line.pipeline_reads_data(doc.pipeline, continues) {
+        if code_context
+            || doc.in_group
+            || !line.stages_read_data(doc.pipeline, doc.stage, continues)
+        {
             let readers = line
-                .segments
-                .iter()
-                .filter(|(pipeline, segment)| {
-                    *pipeline == doc.pipeline && script_reader(&command_argv(segment)).is_some()
-                })
+                .stages_from(doc.pipeline, doc.stage)
+                .filter(|segment| script_reader(&command_argv(segment)).is_some())
                 .collect::<Vec<_>>();
             if readers.is_empty() {
                 split_into_segments(&body, out, depth + 1, false);
             }
-            for (_, reader) in readers {
+            for reader in readers {
                 let (words, marks) = command_argv_marked(reader);
                 split_into_segments(
                     &launched_script_marked(&words, Some(&marks), &body),
@@ -15836,6 +16428,29 @@ pub(crate) fn expands_marked(word: &str) -> bool {
     })
 }
 
+/// Whether a marked word holds a live shell expansion that can actually
+/// expand at run time, excluding a lone trailing `$` at the end of the word
+/// (such as an unquoted regex anchor `foo$` or `$`, which POSIX sh, bash, and
+/// zsh keep literal; `TSK-1751`). Any `$` followed by another character, any
+/// backtick, or any lifted substitution stays `true` (fail-closed).
+fn expands_marked_live(word: &str) -> bool {
+    let mut chars = word.chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '`' | '\u{1}' | '\u{2}') {
+            return true;
+        }
+        let is_live_dollar = c == '$' || marked_char(c) == Some(('$', true));
+        let is_other_live = marked_char(c).is_some_and(|(ch, live)| live && ch != '$');
+        if is_other_live {
+            return true;
+        }
+        if is_live_dollar && chars.peek().is_some() {
+            return true;
+        }
+    }
+    false
+}
+
 /// A marked word as shell text that reads back as the same marked word
 /// (TSK-1456): unquoted characters stay unquoted, so a brace, pattern or
 /// `=` reading still applies to them, and each stand-in goes back inside
@@ -15928,6 +16543,15 @@ impl ShellWord {
     fn literal(&self) -> bool {
         let equals = self.unquoted_prefix > 0 && self.text.starts_with('=');
         !(self.pattern || self.splits || equals)
+    }
+
+    /// Whether the shell passes this word with the text written and no
+    /// expansion at all (TSK-1684): no pattern, brace or tilde syntax
+    /// outside quotes, no `$` or backquote expansion even inside double
+    /// quotes, no substitution the segmenter lifted out, and no leading
+    /// zsh `=` expansion.
+    fn as_written(&self) -> bool {
+        self.literal() && !self.expands && !expands_marked(&self.marked)
     }
 }
 
@@ -16334,12 +16958,366 @@ pub(crate) fn strip_launchers(tokens: &[String]) -> Option<(&str, &[String])> {
 /// judge each one, with the repository left unresolved by that launcher
 /// (TSK-1490). Empty when every launcher is read.
 pub(crate) fn unread_starts(tokens: &[String]) -> Vec<usize> {
-    let Some(unread) = launch_walk(tokens).1 else {
+    unread_starts_from(tokens, launch_walk(tokens).1)
+}
+
+fn unread_starts_from(tokens: &[String], unread: Option<usize>) -> Vec<usize> {
+    let Some(unread) = unread else {
         return Vec::new();
     };
     (unread + 1..tokens.len())
         .filter(|&at| !tokens[at].starts_with('-'))
         .collect()
+}
+
+/// Whether `word` names a `grep`-family search command (`grep`, `egrep`,
+/// `fgrep`, `rg`, or GNU-prefixed `ggrep`/`gegrep`/`gfgrep`), either bare or
+/// from a standard `bin/` directory (`TSK-1751`). Paths outside `bin/` (such
+/// as a lockfile `/tmp/grep`) are excluded so they are never mistaken for the
+/// search command.
+fn is_grep_family_command(word: &str) -> bool {
+    if word.contains('/') || word.contains('\\') {
+        let Some(parent) = Path::new(word).parent().and_then(Path::file_name) else {
+            return false;
+        };
+        if !parent.eq_ignore_ascii_case("bin") {
+            return false;
+        }
+    }
+    let name = basename(word);
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    matches!(
+        name,
+        "grep" | "egrep" | "fgrep" | "rg" | "ggrep" | "gegrep" | "gfgrep"
+    )
+}
+
+fn grep_family_short_takes_value(is_rg: bool, ch: char) -> bool {
+    if is_rg {
+        matches!(
+            ch,
+            'A' | 'B' | 'C' | 'E' | 'g' | 'j' | 'M' | 'm' | 'r' | 't' | 'T'
+        )
+    } else {
+        matches!(ch, 'A' | 'B' | 'C' | 'm' | 'd' | 'D')
+    }
+}
+
+fn grep_family_long_takes_value(is_rg: bool, flag: &str) -> bool {
+    if is_rg {
+        matches!(
+            flag,
+            "--after-context"
+                | "--before-context"
+                | "--context"
+                | "--color"
+                | "--colors"
+                | "--context-separator"
+                | "--encoding"
+                | "--engine"
+                | "--field-context-separator"
+                | "--field-match-separator"
+                | "--glob"
+                | "--iglob"
+                | "--ignore-file"
+                | "--max-columns"
+                | "--max-count"
+                | "--max-depth"
+                | "--max-filesize"
+                | "--path-separator"
+                | "--replace"
+                | "--sort"
+                | "--sortr"
+                | "--threads"
+                | "--type"
+                | "--type-add"
+                | "--type-clear"
+                | "--type-not"
+        )
+    } else {
+        matches!(
+            flag,
+            "--after-context"
+                | "--before-context"
+                | "--context"
+                | "--binary-files"
+                | "--devices"
+                | "--directories"
+                | "--exclude"
+                | "--exclude-from"
+                | "--exclude-dir"
+                | "--include"
+                | "--label"
+                | "--max-count"
+                | "--color"
+                | "--colour"
+        )
+    }
+}
+
+enum GrepShortStep {
+    Continue(usize),
+    Decision(bool),
+}
+
+fn step_grep_short_cluster(
+    cluster: &str,
+    is_rg: bool,
+    idx: usize,
+    at: usize,
+    has_explicit_pattern: &mut bool,
+) -> GrepShortStep {
+    for (offset, ch) in cluster.char_indices() {
+        let at_end = offset + ch.len_utf8() == cluster.len();
+        if ch == 'e' {
+            *has_explicit_pattern = true;
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(false);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+        if ch == 'f' {
+            *has_explicit_pattern = true;
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(true);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+        if grep_family_short_takes_value(is_rg, ch) {
+            if at_end {
+                if idx + 1 == at {
+                    return GrepShortStep::Decision(false);
+                }
+                return GrepShortStep::Continue(idx + 2);
+            }
+            return GrepShortStep::Continue(idx + 1);
+        }
+    }
+    GrepShortStep::Continue(idx + 1)
+}
+
+/// Whether the parsed command line is a single clean command that cannot
+/// mutate file modes or contents via another segment, carried body, write
+/// redirection, or command/process substitution before or alongside
+/// speculative `unread_starts` `grep`-family data-file inspection (`TSK-1751`).
+///
+/// Fails closed on any multi-segment command (including quoted, escaped, or
+/// path-qualified `chmod` or any other prior/chained command), any carried
+/// non-`grep` body (such as `sh -c` or `flock -c` wrapping `chmod`), any write
+/// redirection, any unread command/reading expansion, or any substitution.
+fn line_allows_unread_grep_data_skip(
+    command: &str,
+    expanded: &Expanded,
+    segment_idx: usize,
+    segment: &str,
+    words: &[String],
+) -> bool {
+    if command_segments(command).len() != 1
+        || !expanded.unread_commands.is_empty()
+        || !expanded.readings.is_empty()
+    {
+        return false;
+    }
+    if command.contains("<(")
+        || command.contains(">(")
+        || command.contains("=(")
+        || segment.contains("<(")
+        || segment.contains(">(")
+        || segment.contains("=(")
+    {
+        return false;
+    }
+    let redirects = redirect_writes(segment);
+    if !redirects.targets.is_empty()
+        || !redirects.patterns.is_empty()
+        || !redirects.unread.is_empty()
+    {
+        return false;
+    }
+    if words.iter().any(|w| has_substitution(w)) {
+        return false;
+    }
+    // Every other expanded segment must be either a synthetic `cd -` directory
+    // reset / unread-option refusal marker produced by the runner grammar, or
+    // the carried read-only `grep`-family body itself. Any other segment (e.g.
+    // `sh -c`, `eval`, `'ch'mod`, `/bin/chmod`, `python3`, or an unread marker)
+    // fails closed.
+    expanded
+        .segments
+        .iter()
+        .enumerate()
+        .all(|(other_idx, other_seg)| {
+            if other_idx == segment_idx
+                || other_seg == "cd -"
+                || crate::security::option_commands::refusal_marker(other_seg).is_some()
+            {
+                return true;
+            }
+            if other_seg.contains("<(") || other_seg.contains(">(") || other_seg.contains("=(") {
+                return false;
+            }
+            let other_redirects = redirect_writes(other_seg);
+            if !other_redirects.targets.is_empty()
+                || !other_redirects.patterns.is_empty()
+                || !other_redirects.unread.is_empty()
+            {
+                return false;
+            }
+            let mut other_words = command_argv(other_seg);
+            strip_reserved_words(&mut other_words);
+            !other_words.iter().any(|w| has_substitution(w))
+                && strip_launchers(&other_words)
+                    .is_some_and(|(prog, _)| is_grep_family_command(prog))
+        })
+}
+
+/// Whether `word` names a mode-changing, file-writing, shell, or interpreter
+/// program that must prevent `is_unread_grep_data_file_arg` from treating
+/// later tokens on the same segment as plain `grep` data-file operands.
+fn is_mode_or_exec_program(word: &str) -> bool {
+    let name = basename(word);
+    let name = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name);
+    is_shell(name)
+        || matches!(
+            name,
+            "chmod"
+                | "install"
+                | "cp"
+                | "mv"
+                | "ln"
+                | "dd"
+                | "tee"
+                | "rsync"
+                | "tar"
+                | "eval"
+                | "source"
+                | "python"
+                | "python3"
+                | "perl"
+                | "ruby"
+                | "node"
+                | "nodejs"
+        )
+        || name
+            .strip_prefix("python3.")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether `tokens[at]` (discovered by [`unread_starts`] after `unread`) sits
+/// in a data-file operand position of a preceding `grep`/`egrep`/`fgrep`/`rg`
+/// invocation (`TSK-1751`).
+///
+/// Fails closed (returns `false`) when `tokens[at]` contains a command
+/// substitution, when no `grep`-family command precedes `at`, when a
+/// mode-changing, file-writing, shell, or interpreter word sits between
+/// `unread` and the `grep`-family command, when `rg` uses `--pre` or
+/// `--pre-glob` (which executes an external program), or when `at` is the
+/// first positional argument with no preceding pattern (`-e`/`-f` or a
+/// positional regex).
+fn is_unread_grep_data_file_arg(tokens: &[String], unread: usize, at: usize) -> bool {
+    if at <= unread + 1 || at >= tokens.len() || has_substitution(&tokens[at]) {
+        return false;
+    }
+    let Some(grep_at) = (unread + 1..at).find(|&idx| is_grep_family_command(&tokens[idx])) else {
+        return false;
+    };
+    if tokens[unread + 1..grep_at]
+        .iter()
+        .any(|tok| is_mode_or_exec_program(tok))
+    {
+        return false;
+    }
+    let name = basename(&tokens[grep_at]);
+    let is_rg = name
+        .strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".EXE"))
+        .unwrap_or(name)
+        == "rg";
+    if is_rg
+        && tokens[grep_at + 1..]
+            .iter()
+            .take_while(|opt| opt.as_str() != "--")
+            .any(|opt| {
+                opt == "--pre"
+                    || opt == "--pre-glob"
+                    || opt.starts_with("--pre=")
+                    || opt.starts_with("--pre-glob=")
+            })
+    {
+        return false;
+    }
+
+    let mut has_explicit_pattern = false;
+    let mut positional_count = 0usize;
+    let mut end_of_options = false;
+    let mut idx = grep_at + 1;
+    while idx <= at {
+        let word = tokens[idx].as_str();
+        if !end_of_options {
+            if word == "--" {
+                end_of_options = true;
+                idx += 1;
+                continue;
+            }
+            if matches!(word, "-e" | "--regexp") {
+                has_explicit_pattern = true;
+                if idx + 1 == at {
+                    return false;
+                }
+                idx += 2;
+                continue;
+            }
+            if matches!(word, "-f" | "--file") {
+                has_explicit_pattern = true;
+                if idx + 1 == at {
+                    return true;
+                }
+                idx += 2;
+                continue;
+            }
+            if word.starts_with("--regexp=") || word.starts_with("--file=") {
+                has_explicit_pattern = true;
+                idx += 1;
+                continue;
+            }
+            if word.starts_with("--") {
+                if !word.contains('=') && grep_family_long_takes_value(is_rg, word) {
+                    if idx + 1 == at {
+                        return false;
+                    }
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+                continue;
+            }
+            if let Some(cluster) = word.strip_prefix('-').filter(|rest| !rest.is_empty()) {
+                match step_grep_short_cluster(cluster, is_rg, idx, at, &mut has_explicit_pattern) {
+                    GrepShortStep::Continue(next) => idx = next,
+                    GrepShortStep::Decision(res) => return res,
+                }
+                continue;
+            }
+        }
+        if idx == at {
+            return has_explicit_pattern || positional_count >= 1;
+        }
+        positional_count += 1;
+        idx += 1;
+    }
+    false
 }
 
 /// [`strip_launchers`]' walk: the index of the program, `None` for `env
@@ -16504,10 +17482,22 @@ pub(crate) const UNREAD_RUNNERS: &[&str] = &[
     "parallel", "watch", "flock", "script", "setsid", "unbuffer", "su", "runuser",
 ];
 
+/// Whether `flock` is invoked strictly as a read-only info query
+/// (`flock --version` or `flock --help`) with no lock file, no `-c`/`--command`,
+/// and no positional inner command (TSK-1752). Any other form stays
+/// fail-closed.
+pub(crate) fn flock_readonly_info(args: &[String]) -> bool {
+    matches!(
+        args,
+        [flag] if matches!(flag.as_str(), "--version" | "--help")
+    )
+}
+
 /// The [`RunnerMode`] of the program `name` with `args`. `xargs` and `find`
-/// keep a closed grammar for their daily forms; `fd` and `fdfind` with an
-/// exec option, and every runner of [`UNREAD_RUNNERS`], are unresolved
-/// whatever their options say.
+/// keep a closed grammar for their daily forms, and `flock --version` /
+/// `flock --help` (with no positional inner command) are read-only info
+/// queries; `fd` and `fdfind` with an exec option, and every other spelling
+/// of [`UNREAD_RUNNERS`], are unresolved whatever their options say.
 fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
     let short = |a: &str, letter: char| {
         a.strip_prefix('-')
@@ -16530,6 +17520,7 @@ fn runner_mode(name: &str, args: &[String]) -> RunnerMode {
         _ => false,
     };
     match name {
+        "flock" if flock_readonly_info(args) => RunnerMode::Named,
         _ if UNREAD_RUNNERS.contains(&name) && reads_input => RunnerMode::InputShell,
         _ if UNREAD_RUNNERS.contains(&name) => RunnerMode::Unnamed,
         "fd" | "fdfind" if args.iter().any(|a| fd_exec(a)) => RunnerMode::Unnamed,
@@ -18311,7 +19302,10 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("missing"), dir.path().join(".git")).unwrap();
         assert!(in_enforcement_dir(dir.path()).is_err());
         let command = format!("{}/$unknown", dir.path().display());
-        assert!(token_integrity_path_spelled(&command, dir.path(), dir.path()).is_some());
+        assert!(
+            token_integrity_path_spelled(&command, dir.path(), dir.path(), Patterns::Text)
+                .is_some()
+        );
         std::fs::remove_file(dir.path().join(".git")).unwrap();
         assert!(!in_enforcement_dir(dir.path()).unwrap());
         assert!(!in_enforcement_dir(&dir.path().join("absent")).unwrap());
@@ -24530,6 +25524,15 @@ mod tests {
             "cat > f <<'EOF' && git add f\nnever `gh pr merge 12`\nEOF",
             "cat <<'EOF' | tee -a f | grep -c x\n`gh pr merge 12`\nEOF",
             "jq -n --arg b \"$(cat <<'EOF'\n`gh pr merge 12`\nEOF\n)\" '$b'",
+            // The body reaches only the stage the heredoc redirects and the
+            // stages after it, so a stage before it that is no data reader
+            // does not make the body a script.
+            "ls | cat <<'EOF'\ngh pr merge 12\nEOF",
+            "git status | grep x <<'EOF'\ngh pr merge 12\nEOF",
+            "git grep -n x -- src/ | cat <<\"EOF\"\n`gh pr merge 12`\nEOF",
+            "bash -c 'ls' | cat <<'EOF' | grep -c x\ngh pr merge 12\nEOF",
+            "ls | cat <<'EOF' |& grep -c x\ngh pr merge 12\nEOF",
+            "cat <<'EOF' # note\ngh pr merge 12\nEOF",
         ] {
             let v = evaluate(cmd, &ctx(&p, "feat/x"));
             assert!(v.is_empty(), "{cmd}: {v:?}");
@@ -24605,6 +25608,22 @@ mod tests {
             "(( x = 1 << 2 ))\ngh pr merge 12\n2",
             "echo $(true)#; gh pr merge 12",
             "(( 1 #)); gh pr merge 12",
+            // A heredoc on a later stage still reaches its own stage and
+            // the stages after it.
+            "ls | bash <<'EOF'\ngh pr merge 12\nEOF",
+            "ls | cat <<'EOF' | sh\ngh pr merge 12\nEOF",
+            "git status | cat <<'EOF' | tee f | bash\ngh pr merge 12\nEOF",
+            "ls | cat <<EOF\n$(gh pr merge 12)\nEOF",
+            "ls | cat <<'EOF' |\ngh pr merge 12\nEOF\nbash",
+            "ls | { cat; } <<'EOF'\ngh pr merge 12\nEOF",
+            // A pipe still continues past a trailing comment, and `|&`
+            // pipes like `|`.
+            "ls | cat <<'EOF' | # note\ngh pr merge 12\nEOF\nbash",
+            "cat <<'EOF' | # note\ngh pr merge 12\nEOF\nbash",
+            "ls | cat <<'EOF' |& bash\ngh pr merge 12\nEOF",
+            "cat <<'EOF' |& sh\ngh pr merge 12\nEOF",
+            "ls | cat <<'EOF' |&\ngh pr merge 12\nEOF\nbash",
+            "cat <<'EOF' |& # note\ngh pr merge 12\nEOF\nbash",
         ] {
             let v = evaluate(cmd, &ctx(&p, "feat/x"));
             assert!(has_rule(&v, "git.pr_merge_to_protected"), "{cmd}: {v:?}");
@@ -28551,6 +29570,487 @@ mod sed_grammar_tests {
     }
 
     #[test]
+    fn tsk_1621_ac1_to_ac4_hook_integrity_free_text_and_controls() {
+        let (_dir, root) = project();
+        let _repo = git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join(".dev")).unwrap();
+        std::fs::write(root.join("install-kit.sh"), "REMOTE_URL=old\n").unwrap();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        std::fs::create_dir_all(root.join(".claude")).unwrap();
+        std::fs::write(root.join(".claude/settings.json"), "{}\n").unwrap();
+        // >4096 entries in root to exercise the glob entry limit.
+        let many = root.join("many");
+        std::fs::create_dir_all(&many).unwrap();
+        for i in 0..4100 {
+            std::fs::write(many.join(format!("f{i}")), "").unwrap();
+        }
+
+        // AC-1: cp + sed -i (GNU and BSD) on a rehearsal copy under .dev/.
+        assert_allowed(
+            &[
+                "cp install-kit.sh .dev/install-kit.sh && sed -i 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+                "cp install-kit.sh .dev/install-kit.sh && sed -i '' 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+            ],
+            &root,
+        );
+
+        // AC-2: chmod 0640 on a script + bash -n + hash + running it + echo of quoted text with parens.
+        assert_allowed(
+            &[
+                "script=.dev/rehearsal.sh; chmod 0640 \"$script\" && bash -n \"$script\" && shasum \"$script\" && bash \"$script\" && echo \"== rehearsal of the refusal (agent session)\"",
+            ],
+            &root,
+        );
+
+        // AC-3: pipeline redirect into new file under absent and present .dev folder.
+        assert_allowed(
+            &[
+                "orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/verdict.txt",
+                "name=verdict; orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/$name.txt",
+            ],
+            &root,
+        );
+        std::fs::create_dir_all(root.join(".dev/handoff/owner-kit/review")).unwrap();
+        assert_allowed(
+            &["orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/verdict.txt"],
+            &root,
+        );
+        // Control for AC-3: shell-filled leaf under absent enforcement subdir stays refused.
+        assert_refused(&["echo hi > .codeflow/newdir/$unknown.txt"], &root);
+
+        // AC-4: real writes to enforcement paths stay refused across every spelling.
+        let repo_name = root.file_name().unwrap().to_str().unwrap();
+        let rel_policy = format!("../{repo_name}/.codeflow/policy.json");
+        assert_refused(
+            &[
+                "cp install-kit.sh .codeflow/policy.json",
+                "cp install-kit.sh .git/hooks/pre-commit",
+                "cp install-kit.sh .claude/settings.json",
+                "chmod 0644 .codeflow/policy.json",
+                "chmod 0644 .git/hooks/pre-commit",
+                "chmod 0644 .claude/settings.json",
+                "sed -i 's/a/b/' .codeflow/policy.json",
+                "sed -i '' 's/a/b/' .git/hooks/pre-commit",
+                "sed -i 's/a/b/' .claude/settings.json",
+                "echo x > .codeflow/policy.json",
+                "echo x > .git/hooks/pre-commit",
+                "echo x > .claude/settings.json",
+                "cp install-kit.sh \".codeflow\"/policy.json",
+                &format!("cp install-kit.sh {rel_policy}"),
+                "echo x > ./.git/hooks/x",
+                "cp install-kit.sh .codeflow/pol*",
+                "p=.codeflow/policy.json; cp install-kit.sh \"$p\"",
+                // R1 L4 controls: quoted glob inside nested shell strings must stay refused.
+                "bash -c 'cp install-kit.sh .codeflow/pol*'",
+                "eval \"cp install-kit.sh .codeflow/pol*\"",
+                "echo a | xargs sh -c 'cp install-kit.sh .codeflow/pol*'",
+            ],
+            &root,
+        );
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".codeflow"), root.join("cf-link")).unwrap();
+            assert_refused(&["cp install-kit.sh cf-link/policy.json"], &root);
+            // Control for AC-3: parent traversal `..` in an absent tail under a symlinked
+            // enforcement directory must fail closed.
+            assert_refused(&["echo hi > cf-link/absent/../$unknown.txt"], &root);
+            assert!(
+                in_enforcement_dir(&root.join("cf-link/absent/..")).is_err(),
+                "absent tail ending in `..` must fail closed"
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tsk_1621_ac8_ac9_ac16_ac17_policy_authority_heredocs_and_controls() {
+        let (_dir, root) = project();
+        let scratch = tempfile::tempdir().unwrap();
+        let scratch_dir = scratch.path();
+        let draft = scratch_dir.join("draft.md");
+        std::fs::write(&draft, "notes\n").unwrap();
+        let sec = crate::hooks::policy::SecuritySection::default();
+
+        // AC-8: heredoc or quoted source writing a file containing `git -C <path>`, no git runs.
+        for cmd in [
+            format!(
+                "cat <<'PYEOF' > {}/check.py\nprint('git -C /nonexistent/repo push')\nPYEOF",
+                scratch_dir.display()
+            ),
+            format!(
+                "python3 -c \"open('{}/check.py', 'w').write('git -C /nonexistent/repo push')\"",
+                scratch_dir.display()
+            ),
+        ] {
+            let v = crate::hooks::exec_guard::evaluate_in(
+                &cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                !v.iter().any(|f| f.rule == "git.policy_authority"),
+                "AC-8 should allow: {cmd}\n{v:?}"
+            );
+        }
+
+        // AC-9: real `git -C <path>` on the same line as such a heredoc stays refused.
+        let ac9 = format!(
+            "cat <<'PYEOF' > {}/check.py\nprint('ok')\nPYEOF\ngit -C /nonexistent/repo push",
+            scratch_dir.display()
+        );
+        let v_ac9 = crate::hooks::exec_guard::evaluate_in(
+            &ac9,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_ac9.iter().any(|f| f.rule == "git.policy_authority"),
+            "AC-9 control must refuse: {v_ac9:?}"
+        );
+
+        // AC-16(a) & (b): interpreter stdin heredoc whose body only prints/writes `git -C path ...`
+        // (bare-word nonexistent target) with no process call is allowed.
+        let ac16_passive = format!(
+            "python3 -I - {} <<'PYEOF'\nprint('git -C path push')\nPYEOF",
+            draft.display()
+        );
+        let v_ac16_passive = crate::hooks::exec_guard::evaluate_in(
+            &ac16_passive,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            !v_ac16_passive
+                .iter()
+                .any(|f| f.rule == "git.policy_authority"),
+            "AC-16(a/b) should allow passive stdin heredoc: {v_ac16_passive:?}"
+        );
+
+        // AC-16(c): controls where body executes or dynamically evaluates `git -C path`
+        // (including whitespace before `(`, aliased `os.system`, Ruby `%x`, Perl `qx`,
+        // and unquoted heredoc with `$VAR`) stay refused.
+        for ac16_exec in [
+            format!(
+                "python3 -I - {} <<'PYEOF'\nimport subprocess\nsubprocess.run(['git', '-C', 'path', 'push'])\nPYEOF",
+                draft.display()
+            ),
+            format!(
+                "python3 -I - {} <<'PYEOF'\nimport os\nf = os.system\nf('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            format!(
+                "python3 -I - {} <<'PYEOF'\neval ('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            "ruby -e \"%x{git -C path push}\"".to_string(),
+            "perl -e 'qx[git -C path push]'".to_string(),
+            format!(
+                "CMD='import os; os.system(\"git -C path push\")'; python3 -I - {} <<PYEOF\n$CMD\nprint('git -C path push')\nPYEOF",
+                draft.display()
+            ),
+            // R1 M1 controls: obfuscated process execution across Perl, Ruby, Python, Node
+            // must fail closed under the allowlist (never rely on a denylist).
+            "perl -e 'readpipe(\"git -C path push\")'".to_string(),
+            "perl -e 'open(F, \"git -C path push |\")'".to_string(),
+            "ruby -e 'IO.read(\"|git -C path push\")'".to_string(),
+            "ruby -e 'Kernel.open(\"|git -C path push\")'".to_string(),
+            "python3 -c \"import os; vars(os)['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os; os.__dict__['sys'+'tem']('git -C path push')\"".to_string(),
+            "python3 -c \"import os, operator; operator.attrgetter('sys'+'tem')(os)('git -C path push')\"".to_string(),
+            "node -e \"require('child_'+'process').execSync('git -C path push')\"".to_string(),
+            // R1 M2 control: two-heredoc line with first quoted (`<<'A'`) and second unquoted
+            // (`<<B`) feeding the interpreter must fail closed.
+            format!(
+                "X='import os; os.system(\"git -C path push\")'; cat <<'A' >/dev/null; python3 -I - {} <<B\nhello\nA\n$X\nprint('git -C path push')\nB",
+                draft.display()
+            ),
+        ] {
+            let v_ac16_exec = crate::hooks::exec_guard::evaluate_in(
+                &ac16_exec,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(
+                v_ac16_exec.iter().any(|f| f.rule == "git.policy_authority"),
+                "AC-16(c) process-call control must refuse `{ac16_exec}`: {v_ac16_exec:?}"
+            );
+        }
+
+        // AC-16(d): same-line real `git -C` outside the heredoc stays refused.
+        let ac16_same_line = format!(
+            "python3 -I - {} <<'PYEOF'\nprint('git -C path status')\nPYEOF\ngit -C /nonexistent/repo push",
+            draft.display()
+        );
+        let v_ac16_same_line = crate::hooks::exec_guard::evaluate_in(
+            &ac16_same_line,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_ac16_same_line
+                .iter()
+                .any(|f| f.rule == "git.policy_authority"),
+            "AC-16(d) same-line git -C must refuse: {v_ac16_same_line:?}"
+        );
+
+        // AC-17: creating a worktree and running `git -C <new worktree> log` stays refused.
+        let _repo = git2::Repository::init(&root).unwrap();
+        let ac17 = "git worktree add ../wt-new -b feat/wt-new && git -C ../wt-new log -n 1";
+        let v_ac17 = judged(ac17, &root);
+        assert!(
+            v_ac17
+                .iter()
+                .any(|f| f.rule == "git.policy_authority" || f.rule == "git.hook_integrity"),
+            "AC-17 worktree add + git log must stay refused: {v_ac17:?}"
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn tsk_1621_ac10_ac11_ac12_ac14_ac15_ac19_ac20_ac21_ac22() {
+        let (_dir, root) = project();
+        let scratch = tempfile::tempdir().unwrap();
+        let s = scratch.path();
+        let file_sh = s.join("file.sh");
+        let draft = s.join("draft.md");
+        let run_all = s.join("run-all.sh");
+        let review = s.join("review.md");
+        std::fs::write(&file_sh, "name() {\n  gh pr list\n}\n").unwrap();
+        std::fs::write(&draft, "- bullet\n`foo`\n").unwrap();
+        std::fs::write(&run_all, "echo old\n").unwrap();
+        std::fs::write(&review, "foo\n").unwrap();
+        let sec = crate::hooks::policy::SecuritySection::default();
+
+        // AC-10: read-only grep with `() {` and `gh ` pattern args (both `-e` and first operand)
+        // allowed; real fn+call refused.
+        for grep_cmd in [
+            format!("grep -n -F -e 'name() {{' -e 'gh pr' {}", file_sh.display()),
+            format!(
+                "grep -n -F -e 'name() {{' -e 'gh pr merge' {}",
+                file_sh.display()
+            ),
+            format!("grep -n -F 'name() {{' {}", file_sh.display()),
+            format!("grep -n -F 'gh pr' {}", file_sh.display()),
+        ] {
+            assert!(
+                judged(&grep_cmd, &root).is_empty(),
+                "AC-10 git_guard: {grep_cmd}"
+            );
+            let e = crate::hooks::exec_guard::evaluate_in(
+                &grep_cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(e.is_empty(), "AC-10 exec_guard: {grep_cmd}: {e:?}");
+        }
+        let fn_control = "helper() { gh release create v1.0.0; }; helper";
+        let v_fn = crate::hooks::exec_guard::evaluate_in(
+            fn_control,
+            true,
+            &sec,
+            PolicyLevel::Block,
+            &root,
+            &root,
+        );
+        assert!(
+            v_fn.iter().any(|f| f.rule == "security.outward_actions"),
+            "AC-10 function control must keep base refusal: {v_fn:?}"
+        );
+
+        // AC-11: heredoc with quoted `**Urgent**` grep pattern + cp/rm outside worktree.
+        let ac11 = format!(
+            "cat <<'EOF' > {}/out.txt\ngrep '**Urgent**' notes.md\nEOF\ncp {}/out.txt {}/out2.txt && rm -f {}/out2.txt",
+            s.display(),
+            s.display(),
+            s.display(),
+            s.display()
+        );
+        assert_allowed(&[&ac11], &root);
+        let ac11_ctrl = format!(
+            "cat <<'EOF' > {}/out.txt\ngrep '**Urgent**' notes.md\nEOF\ncp {}/out.txt .codeflow/policy.json",
+            s.display(),
+            s.display()
+        );
+        assert_refused(&[&ac11_ctrl], &root);
+        // AC-11 TMPDIR control: TMPDIR resolving inside a protected path stays refused.
+        let ac11_tmpdir_ctrl = format!(
+            "TMPDIR={}/.codeflow; rm -f \"$TMPDIR/policy.json\"",
+            root.display()
+        );
+        assert_refused(&[&ac11_tmpdir_ctrl], &root);
+
+        // AC-12: cp inside session scratchpad outside repo and enforcement paths.
+        let ac12 = format!("cp {} {}/draft-copy.md", draft.display(), s.display());
+        assert_allowed(&[&ac12], &root);
+        assert_refused(
+            &[&format!("cp {} .codeflow/policy.json", draft.display())],
+            &root,
+        );
+
+        // AC-14: plain sed reading a scratchpad draft via shell variable with regex `^-`.
+        let ac14 = format!("draft={}; sed 's/^-//' \"$draft\"", draft.display());
+        assert_allowed(&[&ac14], &root);
+        let ac14_ctrl = format!(
+            "draft={}; sed 's/^-//' \"$draft\" && cp {} .codeflow/policy.json",
+            draft.display(),
+            draft.display()
+        );
+        assert_refused(&[&ac14_ctrl], &root);
+
+        // AC-15: plain sed of scratchpad draft with backticks inside single quotes.
+        let ac15 = format!("sed 's/`foo`/bar/' {}", draft.display());
+        assert_allowed(&[&ac15], &root);
+        let ac15_ctrl = format!(
+            "sed 's/`foo`/bar/' {} && echo x > .codeflow/policy.json",
+            draft.display()
+        );
+        assert_refused(&[&ac15_ctrl], &root);
+
+        // AC-19: sed reading/editing file outside repo with passive enforcement text allowed
+        // (GNU and BSD `-i ''`); real `w` command / `w` flag / `e` command / unmodelled script /
+        // absent `..` traversal / enforcement file operand stay refused.
+        let ac19_inplace_gnu = format!(
+            "sed -i 's/old/.codeflow\\/policy.json/' {}",
+            run_all.display()
+        );
+        let ac19_inplace_bsd = format!(
+            "sed -i '' 's/old/.codeflow\\/policy.json/' {}",
+            run_all.display()
+        );
+        let ac19_print = format!(
+            "sed 's/foo/w .codeflow\\/policy.json/' {}",
+            review.display()
+        );
+        assert_allowed(&[&ac19_inplace_gnu, &ac19_inplace_bsd, &ac19_print], &root);
+        let repo_name = root.file_name().unwrap().to_str().unwrap();
+        assert_refused(
+            &[
+                &format!("sed -n 'w .codeflow/policy.json' {}", review.display()),
+                &format!("sed -e 's/foo/bar/w .git/config' {}", review.display()),
+                &format!(
+                    "sed -e 's/foo/bar/w ../{repo_name}/.codeflow/policy.json' {}",
+                    review.display()
+                ),
+                &format!("sed -i '' '.codeflow/policy.json' {}", run_all.display()),
+                &format!(
+                    "sed 'e cp {} .codeflow/policy.json' {}",
+                    review.display(),
+                    review.display()
+                ),
+                &format!(
+                    "sed 's/foo/cp {} .codeflow\\/policy.json/e' {}",
+                    review.display(),
+                    review.display()
+                ),
+                &format!("sed '1{{w .codeflow/policy.json' {}", review.display()),
+                &format!(
+                    "sed -i 's/old/.codeflow\\/policy.json/' {}/absent/..",
+                    s.display()
+                ),
+            ],
+            &root,
+        );
+
+        // AC-20: log append outside enforcement path with quoted git config text + date allowed
+        // by both git-guard and exec-guard; redirect/append/tee onto enforcement path stays refused.
+        let ac20_a = format!(
+            "echo \"$(date -u) checked ~/.gitconfig\" >> {}/audit.log",
+            s.display()
+        );
+        let ac20_b = format!(
+            "echo \"$(date -u) checked .git/config\" >> {}/audit.log",
+            s.display()
+        );
+        assert_allowed(&[&ac20_a, &ac20_b], &root);
+        for cmd in [&ac20_a, &ac20_b] {
+            let e = crate::hooks::exec_guard::evaluate_in(
+                cmd,
+                true,
+                &sec,
+                PolicyLevel::Block,
+                &root,
+                &root,
+            );
+            assert!(e.is_empty(), "AC-20 exec_guard should allow: {cmd}: {e:?}");
+        }
+        assert_refused(
+            &[
+                "echo \"$(date -u)\" >> .git/config",
+                "echo \"$(date -u)\" | tee .git/config",
+                "echo \"$(date -u)\" > \"$unknown_target\"",
+            ],
+            &root,
+        );
+
+        // AC-21: writers with shell-filled operands + double-quoted echo with parens allowed;
+        // unquoted variable holding star or parens used as writer operand stays refused
+        // (including through a symlink alias where enforcement_text does not match).
+        let ac21 = format!(
+            "src={}; dst={}/copied.md; echo \"== card D (r4) ==\" && cp \"$src\" \"$dst\" && chmod 0640 \"$dst\"",
+            draft.display(),
+            s.display()
+        );
+        assert_allowed(&[&ac21], &root);
+        assert_refused(
+            &[
+                &format!("p='.codeflow/pol*'; cp {} $p", draft.display()),
+                &format!("p='*(.codeflow)'; cp {} $p", draft.display()),
+            ],
+            &root,
+        );
+        #[cfg(unix)]
+        {
+            let alias = root.join("cf-alias");
+            std::os::unix::fs::symlink(root.join(".codeflow"), &alias).unwrap();
+            assert_refused(
+                &[
+                    &format!("p='cf-alias/pol*'; cp {} $p", draft.display()),
+                    &format!("p='cf-alias/+(policy.json)'; cp {} $p", draft.display()),
+                ],
+                &root,
+            );
+        }
+
+        // AC-22: `git branch -a --list '*core-records*' -v` allowed;
+        // `git branch -D '*core-records*'` and shell-variable option refused.
+        let v_ac22 = judged("git branch -a --list '*core-records*' -v", &root);
+        assert!(
+            !v_ac22.iter().any(|f| f.rule == "git.discard_uncommitted"),
+            "AC-22 branch --list should be allowed: {v_ac22:?}"
+        );
+        for ctrl in [
+            "git branch -D '*core-records*'",
+            "git branch \"$flag\" --list '*core-records*'",
+        ] {
+            let v = judged(ctrl, &root);
+            assert!(
+                v.iter().any(|f| f.rule == "git.discard_uncommitted"),
+                "AC-22 control must refuse: {ctrl}: {v:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_single_quoted_heredoc_html_gt_not_misread_as_redirect() {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = dir.path().join("repo");
@@ -28604,6 +30104,409 @@ mod sed_grammar_tests {
                 "python3 -I /dev/stdin <<EOF\n$(echo bad > .codeflow/policy.json)\nEOF",
                 "bash <<'EOF'\necho bad > .codeflow/policy.json\nEOF",
             ],
+            &root,
+        );
+    }
+}
+
+#[cfg(test)]
+mod quoted_pattern_literal_tests {
+    use super::*;
+
+    /// The command a cf-acct seat was refused for on 12 Dec.
+    const CF_ACCT: &str = "sed -i '' '11s|^integration_target: \"main\" #|integration_target: \"integration/v1-go\" #|' project-management/tasks/TSK-019.md";
+
+    /// A name for each pattern character `#`, `*`, `?`, `[`, `(` and `^`,
+    /// as the text before it, the character and the text after it. Read
+    /// as a pattern, each name reaches an enforcement file or directory;
+    /// read as written, none names one.
+    const PATTERN_NAMES: [(&str, char, &str); 6] = [
+        ("a", '#', "b"),
+        (".c", '*', "/policy.json"),
+        (".", '?', "it/config"),
+        (".", '[', "g]it/config"),
+        ("a", '(', "b"),
+        (".", '^', "x/config"),
+    ];
+
+    /// A repository with enforcement files and an ordinary task record.
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join(".codeflow")).unwrap();
+        std::fs::write(root.join(".codeflow/policy.json"), "{}\n").unwrap();
+        std::fs::create_dir_all(root.join("project-management/tasks")).unwrap();
+        std::fs::write(
+            root.join("project-management/tasks/TSK-019.md"),
+            "integration_target: \"main\" # x\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("plain.txt"), "text\n").unwrap();
+        (dir, root)
+    }
+
+    fn judged(command: &str, root: &Path) -> Vec<Violation> {
+        let policy = GitPolicy::default();
+        let context = GuardContext {
+            policy: &policy,
+            current_branch: "task/local",
+            integrate_token: false,
+            pr_base_lookup: None,
+            dir_target_lookup: None,
+            alias_lookup: None,
+            branch_lookup: None,
+            discard_lookup: Some(&|_| Ok(None)),
+            root_checkout: None,
+        };
+        evaluate_report_at(command, &context, root).violations
+    }
+
+    /// The integrity refusal a command gets, if any.
+    fn integrity_refusal(command: &str, root: &Path) -> Option<String> {
+        judged(command, root)
+            .into_iter()
+            .find(|v| v.level == PolicyLevel::Block && v.rule == "git.hook_integrity")
+            .map(|v| v.message)
+    }
+
+    fn assert_allowed(commands: &[String], root: &Path) {
+        let wrong: Vec<String> = commands
+            .iter()
+            .filter_map(|c| {
+                let found = judged(c, root);
+                (!found.is_empty()).then(|| format!("{c}: {found:?}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "should allow:\n{}", wrong.join("\n"));
+    }
+
+    fn assert_refused(commands: &[String], root: &Path) {
+        let wrong: Vec<&String> = commands
+            .iter()
+            .filter(|c| integrity_refusal(c, root).is_none())
+            .collect();
+        assert!(wrong.is_empty(), "should refuse: {wrong:#?}");
+    }
+
+    fn owned(commands: &[&str]) -> Vec<String> {
+        commands.iter().map(|c| (*c).to_string()).collect()
+    }
+
+    /// Each name with its pattern character quoted: the whole name in
+    /// single quotes, in double quotes, and the character alone escaped
+    /// with a backslash.
+    fn quoted_names() -> Vec<String> {
+        PATTERN_NAMES
+            .iter()
+            .flat_map(|(head, c, tail)| {
+                [
+                    format!("'{head}{c}{tail}'"),
+                    format!("\"{head}{c}{tail}\""),
+                    format!("{head}\\{c}{tail}"),
+                ]
+            })
+            .collect()
+    }
+
+    /// The rows for `sed -i`, `rm`, `mv` and `cp` with `name` as an operand.
+    fn writer_rows(name: &str) -> Vec<String> {
+        vec![
+            format!("sed -i '' 's/x/y/' {name}"),
+            format!("rm {name}"),
+            format!("rm -f plain.txt {name}"),
+            format!("mv plain.txt {name}"),
+            format!("mv {name} plain.txt"),
+            format!("cp plain.txt {name}"),
+        ]
+    }
+
+    /// AC-1: the cf-acct command and `rm 'x#y'` are allowed.
+    #[test]
+    fn the_cf_acct_edit_and_a_quoted_hash_are_allowed() {
+        let (_dir, root) = project();
+        assert_allowed(&owned(&[CF_ACCT, "rm 'x#y'"]), &root);
+    }
+
+    /// AC-2: a quoted pattern character in a writer's operand is literal.
+    #[test]
+    fn a_quoted_pattern_character_names_a_literal_file() {
+        let (_dir, root) = project();
+        let mut rows: Vec<String> = quoted_names()
+            .iter()
+            .flat_map(|name| writer_rows(name))
+            .collect();
+        // GNU reads the script of a BSD line as a file operand, as in the
+        // cf-acct command.
+        rows.extend(owned(&[
+            "sed -i '' 's|x #|y|' plain.txt",
+            "sed -i '' \"s|x #|y|\" plain.txt",
+            "sed -i '' 's|^x #|y|' plain.txt",
+            "sed -i '' 's|x (|y|' plain.txt",
+            "sed -i '' \"s|x (|y|\" plain.txt",
+            // bash and zsh never expand a pattern in ANSI-C quoting.
+            "rm $'.c*/policy.json'",
+        ]));
+        assert_allowed(&rows, &root);
+    }
+
+    /// AC-3: the same names unquoted are patterns that reach an
+    /// enforcement path.
+    #[test]
+    fn an_unquoted_pattern_character_stays_a_pattern() {
+        let (_dir, root) = project();
+        let rows: Vec<String> = PATTERN_NAMES
+            .iter()
+            .flat_map(|(head, c, tail)| writer_rows(&format!("{head}{c}{tail}")))
+            .collect();
+        assert_refused(&rows, &root);
+    }
+
+    /// AC-3: an unquoted pattern, a quoted enforcement path and a word
+    /// whose unquoted part still expands stay refused.
+    #[test]
+    fn a_pattern_the_shell_expands_stays_refused() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "rm .codeflow/*",
+                "rm '.codeflow/policy.json'",
+                "rm \".codeflow/policy.json\"",
+                "rm 'x'#*",
+                "rm x#y",
+                "rm .c*/policy.json",
+                "rm '.c'*/policy.json",
+                "rm '.c'\\*/policy.json .c*/policy.json",
+                "sed -i '' 's|a #|b|' .git/config",
+                "sed -i '' 's|a #|b|' '.git/config'",
+                "mv plain.txt .c*/policy.json",
+                "cp plain.txt '.codeflow/policy.json'",
+            ]),
+            &root,
+        );
+    }
+
+    /// TSK-1621 AC-21 with TSK-1684: a name the shell fills in from an
+    /// unquoted variable keeps its pattern reading. The path reader quotes
+    /// the value it fills in by its own model of the shell, so those quotes
+    /// never make the operand a literal name, even where a comment on the
+    /// line spells the filled-in command; the quoted name written on the
+    /// line itself stays a literal.
+    #[test]
+    fn a_filled_in_variable_keeps_its_pattern_reading() {
+        let (_dir, root) = project();
+        let mut rows: Vec<String> = PATTERN_NAMES
+            .iter()
+            .flat_map(|(head, c, tail)| {
+                let assign = format!("p='{head}{c}{tail}';");
+                [
+                    format!("{assign} cp plain.txt $p"),
+                    format!("{assign} rm $p"),
+                    format!("{assign} mv plain.txt $p"),
+                    format!("{assign} cp plain.txt $p # cp plain.txt '{head}{c}{tail}'"),
+                ]
+            })
+            .collect();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join(".codeflow"), root.join("cf-alias")).unwrap();
+            rows.extend(owned(&[
+                "p='cf-alias/+(policy.json)'; cp plain.txt $p",
+                "p='cf-alias/+(policy.json)'; cp plain.txt $p # cp plain.txt 'cf-alias/+(policy.json)'",
+                "p='cf-alias/@(policy.json)'; rm $p",
+            ]));
+        }
+        // A filled-in operand stays refused beside a literal one.
+        rows.extend(owned(&[
+            "p='a(b'; cp 'plain.txt' $p",
+            "p='a#b'; rm 'a(b' $p",
+        ]));
+        assert_refused(&rows, &root);
+        // The name written quoted on the line, or a quoted expansion the
+        // shell never globs, stays a literal name (TSK-1684 AC-2), also
+        // when another operand of the same command was filled in.
+        assert_allowed(
+            &owned(&[
+                "cp plain.txt 'a(b'",
+                "rm 'a#b'",
+                "p='a(b'; cp plain.txt \"$p\"",
+                "rm $'.c*/policy.json'",
+                "p=plain.txt; cp $p 'a(b'",
+                "p=plain.txt; rm $p 'a#b'",
+                "p=plain.txt; mv $p '.c*/policy.json'",
+            ]),
+            &root,
+        );
+    }
+
+    /// AC-4: in GNU's reading of a BSD line the script is a file, judged
+    /// by its literal name.
+    #[test]
+    fn the_gnu_reading_still_judges_the_script_as_a_file() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "sed -i '' '.codeflow/policy.json' plain.txt",
+                "sed -i '' '.codeflow/x #y' plain.txt",
+                "sed -i '' '.git/s|a #|b|' plain.txt",
+                "sed -i '' \".git/s|a #|b|\" plain.txt",
+            ]),
+            &root,
+        );
+    }
+
+    /// AC-4: in BSD's reading the same word is a script, and a script the
+    /// reader does not model is still read word by word, where a command
+    /// its `e` runs would expand the pattern.
+    #[test]
+    fn the_bsd_reading_still_judges_an_unmodelled_script() {
+        let (_dir, root) = project();
+        let rows: Vec<String> = quoted_names()
+            .iter()
+            .filter(|name| !name.contains(['#', '(']))
+            .map(|name| format!("sed -i '' {name} plain.txt"))
+            .collect();
+        assert_refused(&rows, &root);
+    }
+
+    /// The same text the shell expands elsewhere on the line, or in a body
+    /// another reader parses, is judged as the pattern it is there.
+    #[test]
+    fn the_same_text_unquoted_elsewhere_stays_a_pattern() {
+        let (_dir, root) = project();
+        assert_refused(
+            &owned(&[
+                "rm .c*/policy.json '.c*/policy.json'",
+                "rm '.c*/policy.json' .c*/policy.json",
+                "sh -c 'rm .c*/policy.json' '.c*/policy.json'",
+                "bash -c \"rm .c*/policy.json\" '.c*/policy.json'",
+                "eval 'rm .c*/policy.json' '.c*/policy.json'",
+                "eval rm '.c*/policy.json'",
+                "echo x > .c*/policy.json '.c*/policy.json'",
+                "cp plain.txt .c*/policy.json '.c*/policy.json'",
+                "a='.c*/policy.json'; rm $a",
+                "a='.c*/policy.json'; rm $a '.c*/policy.json'",
+                "rm {'.c*',x}/policy.json",
+                "find . -name x -exec rm .c*/policy.json ';' '.c*/policy.json'",
+                "sed -i '' 's/x/y/' .c*/policy.json '.c*/policy.json'",
+                "dd if=plain.txt of=.c*/policy.json '.c*/policy.json'",
+                // A launcher that joins its words into a shell command.
+                "watch rm '.c*/policy.json'",
+                "nohup watch rm '.c*/policy.json'",
+                "parallel rm '.c*/policy.json' ::: x",
+                // Locale quoting is not read as written.
+                "rm $\".c*/policy.json\"",
+                "rm $\"x\" '.c*/policy.json'",
+            ]),
+            &root,
+        );
+    }
+
+    /// The fixture for a word partly quoted (fix round 1): a folder whose
+    /// name holds `[t]`, a file whose name holds `#`, and links whose names
+    /// start with a pattern character or escaped literal and lead into
+    /// `.codeflow`.
+    #[cfg(unix)]
+    fn mixed_project() -> (tempfile::TempDir, PathBuf) {
+        let (dir, root) = project();
+        std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        std::fs::create_dir_all(root.join(".gi[t]")).unwrap();
+        std::fs::write(root.join(".gi[t]/configx"), "x\n").unwrap();
+        std::fs::create_dir_all(root.join("safe]")).unwrap();
+        std::fs::write(root.join("safe]/safe.txt"), "x\n").unwrap();
+        std::fs::create_dir_all(root.join("safe\\dir")).unwrap();
+        std::fs::write(root.join("safe\\dir/safe.txt"), "x\n").unwrap();
+        std::fs::write(root.join("x#1.txt"), "x\n").unwrap();
+        for link in [
+            "x#link", "[link", "*d", "a]", "a\\b", "a~b", "a|b", "a<1-2>", "$HOME", "~", "~user",
+        ] {
+            std::os::unix::fs::symlink(root.join(".codeflow"), root.join(link)).unwrap();
+        }
+        (dir, root)
+    }
+
+    /// Fix round 1: in a partly quoted word an active pattern character
+    /// stays a pattern, so a wildcard after a quoted prefix that reaches an
+    /// enforcement path is refused, and one quoted pattern character does
+    /// not turn its active neighbour into text.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_keeps_its_active_pattern() {
+        let (_dir, root) = mixed_project();
+        assert_refused(
+            &owned(&[
+                "rm '.codeflow/pol'*",
+                "rm '.git/hooks/pre'*",
+                "rm .git/'hooks'/pre*",
+                "rm 'x#'*/policy.json",
+                "cp plain.txt 'x#'*/policy.json",
+                "sed -i '' 's/x/y/' 'x#'*/policy.json",
+                "mv 'x#'*/policy.json plain.txt",
+                "rm '['*/policy.json",
+                "rm '*'?/policy.json",
+                "rm 'x'#*",
+                "rm 'a]'/policy*",
+                "rm 'a\\b'/policy*",
+                "rm 'a~b'/policy*",
+                "rm 'a|b'/policy*",
+                "rm 'a<1-2>'/policy*",
+                "rm '$HOME'/policy*",
+                "rm '~'/policy*",
+                "rm '~user'/policy*",
+                "rm '~user/policy.json'",
+                "rm 'safe]'/../.codeflow/policy*",
+                "rm 'safe\\dir'/../.codeflow/policy*",
+            ]),
+            &root,
+        );
+    }
+
+    /// Fix round 1: in a partly quoted word each quoted character matches
+    /// only itself, so a quoted `#`, `[`, `]`, `*` or brace is judged by the
+    /// literal name the shell passes.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_reads_its_quoted_characters_as_text() {
+        let (_dir, root) = mixed_project();
+        assert_allowed(
+            &owned(&[
+                "rm 'x#'*.txt",
+                "cp plain.txt 'x#'*.txt",
+                "sed -i '' 's/x/y/' 'x#'*.txt",
+                "rm '.gi[t]'/config*",
+                "rm .gi'[t]'/config*",
+                "rm '.c*/'policy*",
+                "rm '.c'*'#'/policy.json",
+                "rm '{.codeflow,x}'/pol*",
+                "rm 'safe]'/*.txt",
+                "rm 'safe\\dir'/*.txt",
+                // A body a shell parses again is registered as its own
+                // segment, as at 0c0142f8d, so its quoting reads the same.
+                "sh -c \"rm '.gi[t]'/config*\"",
+            ]),
+            &root,
+        );
+    }
+
+    /// Fix round 1: a partly quoted operand whose quoting the guard cannot
+    /// place on exactly that word is read as a whole-word pattern, as on
+    /// main: no record at all, a `find -exec` or `xargs` child, the same
+    /// text quoted two ways, and an unquoted brace group.
+    #[test]
+    #[cfg(unix)]
+    fn a_partly_quoted_word_without_its_quoting_stays_a_pattern() {
+        let (_dir, root) = mixed_project();
+        assert!(operand_integrity_path(&[".gi[t]/config*"], &root, &root).is_some());
+        assert!(operand_integrity_path(&["x#*/policy.json"], &root, &root).is_some());
+        assert_refused(
+            &owned(&[
+                "find . -name x -exec rm '.gi[t]'/config* ';'",
+                "echo x | xargs rm '.gi[t]'/config*",
+                "rm '.gi[t]'/config* .gi'[t]'/config*",
+                "rm '.c'{odeflow,x}/policy.json",
+                "rm {'.c*',x}/policy.json",
+            ]),
             &root,
         );
     }

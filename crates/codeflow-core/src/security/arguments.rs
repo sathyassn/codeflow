@@ -111,7 +111,7 @@ impl Reach {
 
     /// A finding only the strict branch makes: it always blocks, under
     /// `security.text_guard`, and says which trigger selected the rule.
-    fn strict_violation(&self, trigger: &str) -> Violation {
+    fn strict_violation(&self, trigger: &str, grep_line: bool) -> Violation {
         let message = match self {
             Self::Authority(message) | Self::Enforcement(message) => format!(
                 "{message}; this is outside the guard's model, and the strict rule applies because {trigger}"
@@ -119,6 +119,7 @@ impl Reach {
         };
         let route = match self {
             Self::Authority(_) => crate::remedy::Remedy::sanctioned(AUTHORITY_ROUTE),
+            Self::Enforcement(_) if grep_line => crate::remedy::GREP_SEARCH.remedy(),
             Self::Enforcement(_) => crate::remedy::INTERPRETER_ARGUMENT.remedy(),
         };
         Violation {
@@ -126,6 +127,32 @@ impl Reach {
             ..Violation::new(STRICT_RULE, PolicyLevel::Block, message, route)
         }
     }
+}
+
+/// Whether `line` runs a `grep` (including `egrep`, `fgrep`, `rg`) or
+/// `git grep` search with no shell or interpreter on the line, so a strict
+/// `security.text_guard` or `security.secret_reads` refusal names the Grep
+/// tool and single-quoted literal paths instead of generic interpreter
+/// boilerplate (TSK-1752).
+pub(crate) fn is_grep_command_line(line: &str) -> bool {
+    let (opaque, runs) = outward::code_sources(line);
+    if opaque || runs || !outward::interpreter_bodies(line).is_empty() {
+        return false;
+    }
+    git_guard::expand_commands(line).into_iter().any(|segment| {
+        let mut words = git_guard::command_argv(&segment);
+        git_guard::strip_reserved_words(&mut words);
+        let Some((program, args)) = git_guard::strip_launchers(&words) else {
+            return false;
+        };
+        let name = super::unresolved::writer_name(program);
+        if matches!(name, "grep" | "egrep" | "fgrep" | "rg") {
+            return true;
+        }
+        git_guard::git_arguments(program, args).is_some_and(|git| {
+            git_guard::git_subcommand(&git).is_some_and(|(sub, _)| sub == "grep")
+        })
+    })
 }
 
 /// The rule a strict-only finding names: the key that selected the strict
@@ -157,11 +184,12 @@ pub(crate) fn evaluate(
         .filter_map(|reach| reach.violation(integrity))
         .collect();
     if let Some(trigger) = strict {
+        let grep_line = is_grep_command_line(line);
         for reach in evaluate_rule(line, payload_cwd, root, home, true) {
             if baseline.contains(&reach) {
                 continue;
             }
-            found.push(reach.strict_violation(trigger));
+            found.push(reach.strict_violation(trigger, grep_line));
         }
     }
     found
@@ -2129,6 +2157,106 @@ mod tests {
             assert!(
                 exec_findings.iter().any(|v| v.level == PolicyLevel::Block),
                 "MUST remain strictly blocked: `{cmd}` -> {exec_findings:?}"
+            );
+        }
+    }
+
+    /// TSK-1752: `grep` and `git grep` refusals under `security.text_guard`
+    /// stay strictly blocked and carry the dedicated Grep-tool remedy instead
+    /// of generic interpreter boilerplate, while interpreter/non-grep lines
+    /// keep `INTERPRETER_ARGUMENT`.
+    #[test]
+    fn strict_text_guard_grep_refusals_name_grep_tool_without_weakening_block() {
+        use crate::hooks::exec_guard;
+        use crate::hooks::policy::SecuritySection;
+        use crate::hooks::sandbox_state::Outcome;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap();
+        git2::Repository::init(&root).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn needle() {}\n").unwrap();
+
+        let security = SecuritySection::default();
+        let strict = Outcome::Strict("default strict test trigger".into());
+
+        for cmd in [
+            "grep -rn \"$PAT\" src",
+            "egrep -n \"$PAT\" src/lib.rs",
+            "fgrep -n \"$PAT\" src/lib.rs",
+            "rg \"$PAT\" src",
+            "git grep \"$PAT\"",
+            "git -C . grep -n \"$PAT\" src",
+            "grep -rn needle \"$DIR\" | head -n 5",
+        ] {
+            let findings = exec_guard::evaluate_ruled(
+                cmd,
+                true,
+                &security,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                &strict,
+            );
+            let text_guard = findings
+                .iter()
+                .find(|v| v.rule == STRICT_RULE)
+                .unwrap_or_else(|| {
+                    panic!("expected {STRICT_RULE} block for `{cmd}`: {findings:?}")
+                });
+            assert_eq!(
+                text_guard.level,
+                PolicyLevel::Block,
+                "{cmd}: {text_guard:?}"
+            );
+            assert!(text_guard.level_fixed, "{cmd}: {text_guard:?}");
+            assert!(
+                text_guard.remedy.contains("Grep tool"),
+                "expected Grep tool remedy for `{cmd}`: {}",
+                text_guard.remedy
+            );
+            assert!(
+                text_guard.remedy.contains("single-quoted"),
+                "expected single-quoted path guidance for `{cmd}`: {}",
+                text_guard.remedy
+            );
+            assert!(
+                !text_guard.remedy.contains("an interpreter can write"),
+                "must not emit interpreter boilerplate for `{cmd}`: {}",
+                text_guard.remedy
+            );
+        }
+
+        for cmd in [
+            "cd src && python3 tool.py settings.json",
+            "cd src && python3 tool.py settings.json | grep needle",
+            "sh -c \"grep $PAT src\"",
+            "ls \"$DIR\"",
+        ] {
+            let findings = exec_guard::evaluate_ruled(
+                cmd,
+                true,
+                &security,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                &strict,
+            );
+            let text_guard = findings
+                .iter()
+                .find(|v| v.rule == STRICT_RULE)
+                .unwrap_or_else(|| {
+                    panic!("expected {STRICT_RULE} block for `{cmd}`: {findings:?}")
+                });
+            assert_eq!(
+                text_guard.level,
+                PolicyLevel::Block,
+                "{cmd}: {text_guard:?}"
+            );
+            assert!(
+                text_guard.remedy.contains("an interpreter can write"),
+                "non-grep or interpreter line `{cmd}` must keep INTERPRETER_ARGUMENT: {}",
+                text_guard.remedy
             );
         }
     }

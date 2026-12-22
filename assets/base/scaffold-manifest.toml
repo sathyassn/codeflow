@@ -3254,3 +3254,99 @@ src = "agents/skills/cf-docs-portal/resources/design-system/source/generate.test
 dest = ".claude/skills/cf-docs-portal/resources/design-system/source/generate.test.ts"
 ownership = "managed"
 tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/example-project-theme.json"
+dest = ".agents/skills/cf-present/resources/design-system/example-project-theme.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/example-project-theme.json"
+dest = ".claude/skills/cf-present/resources/design-system/example-project-theme.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json"
+dest = ".agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json"
+dest = ".claude/skills/cf-present/resources/design-system/theme-contract-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/tokens-v7.2.json"
+dest = ".agents/skills/cf-present/resources/design-system/tokens-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/tokens-v7.2.json"
+dest = ".claude/skills/cf-present/resources/design-system/tokens-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py"
+dest = ".agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py"
+dest = ".claude/skills/cf-present/resources/design-system/validate_theme_and_contrast.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json"
+dest = ".agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json"
+dest = ".claude/skills/cf-docs-portal/resources/design-system/example-project-theme.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json"
+dest = ".agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json"
+dest = ".claude/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json"
+dest = ".agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json"
+dest = ".claude/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py"
+dest = ".agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+
+[[entry]]
+src = "agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py"
+dest = ".claude/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py"
+ownership = "managed"
+tiers = ["standard", "full"]

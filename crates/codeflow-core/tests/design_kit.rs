@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
-const KIT_FILES: [&str; 19] = [
+const KIT_FILES: [&str; 23] = [
     "counts.reference.html",
     "count-charts.js",
+    "example-project-theme.json",
     "tokens.ts",
     "tokens.js",
     "settings.js",
@@ -25,6 +26,8 @@ const KIT_FILES: [&str; 19] = [
     "utility-tokens.css",
     "figure-roles.css",
     "README.md",
+    "theme-contract-v7.2.json",
+    "tokens-v7.2.json",
     "tokens.json",
     "tokens.css",
     "chrome.css",
@@ -32,6 +35,7 @@ const KIT_FILES: [&str; 19] = [
     "chrome.js",
     "portal.reference.html",
     "present.reference.html",
+    "validate_theme_and_contrast.py",
 ];
 const SKILLS: [&str; 2] = ["cf-docs-portal", "cf-present"];
 const SKILL_ROOTS: [&str; 5] = [
@@ -1041,5 +1045,42 @@ fn every_figure_ink_pair_meets_the_simulated_floor() {
     }
     for simulation in ["protan", "deutan", "tritan"] {
         assert!(colour::simulated_separation("#222222", "#232323", simulation) < floor);
+    }
+}
+
+/// Design Systems v7.2 default look values stay aligned between generated
+/// `tokens.json` and canonical `tokens-v7.2.json`.
+#[test]
+fn kit_tokens_align_with_design_systems_v72_default_look() {
+    let palettes = tokens();
+    let v72: serde_json::Value =
+        serde_json::from_str(&read_kit("tokens-v7.2.json")).expect("tokens-v7.2.json is JSON");
+    for (pair, mode, roles) in [
+        (
+            "graphite-light",
+            "light",
+            &[
+                "border-control",
+                "fig-line-soft",
+                "positive",
+                "warning",
+                "fig-warn",
+                "accent-strong",
+                "accent",
+            ][..],
+        ),
+        (
+            "graphite-dark",
+            "dark",
+            &["border-control", "fig-line-soft", "accent-strong", "accent"][..],
+        ),
+    ] {
+        for role in roles {
+            assert_eq!(
+                palettes[pair].get(*role).map(String::as_str),
+                v72["default_look"][mode][role].as_str(),
+                "{pair}.{role} drifted from tokens-v7.2.json"
+            );
+        }
     }
 }

@@ -126,7 +126,19 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
     assert!(epic.status.success(), "{}", text(&epic));
     let task = codeflow(root, &["task", "new", "--epic", "EPC-001", "Build it"]);
     assert!(task.status.success(), "{}", text(&task));
+    let spec = codeflow(root, &["spec", "new", "--for", "TSK-001", "Define it"]);
+    assert!(spec.status.success(), "{}", text(&spec));
 
+    let spec = read(root, "project-management/specs/SPC-001.md");
+    in_order(
+        &spec,
+        &[
+            "## Outcome",
+            "## Behavior",
+            "## Failure boundaries",
+            "## Edge cases",
+        ],
+    );
     let epic = read(root, "project-management/epics/EPC-001.md");
     in_order(
         &epic,
@@ -134,6 +146,8 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
             "## Summary",
             "## Outcome",
             "## Deliverables",
+            "## Failure boundaries",
+            "## Edge cases",
             "## Acceptance Criteria",
         ],
     );
@@ -144,6 +158,8 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
             "## Description",
             "## Outcome",
             "## Deliverables",
+            "## Failure boundaries",
+            "## Edge cases",
             "## Acceptance Criteria",
         ],
     );
@@ -153,6 +169,234 @@ fn new_records_carry_an_outcome_and_epics_their_deliverables() {
             "{record}"
         );
     }
+    assert!(
+        spec.contains("State the observable result. Who can do what, and how can they tell")
+            && spec.contains("Which inputs or failures must stop the operation?")
+            && spec.contains("Give the expected behavior at each relevant limit"),
+        "{spec}"
+    );
+    assert!(
+        epic.contains("State the observable result for the user in one line")
+            && epic.contains("Where can the user journey fail across tasks?")
+            && epic.contains("Name unusual starting states or limits that change the journey"),
+        "{epic}"
+    );
+    assert!(
+        task.contains("State the observable result for the user in one line")
+            && task.contains("Name each relevant failure trigger, the response the caller sees")
+            && task.contains("Give a concrete input or starting state for each relevant limit"),
+        "{task}"
+    );
+}
+
+/// TSK-1718 AC-1: the published audit maps user, observable result, failure
+/// boundary and proof across planning stages with a concrete gap/correction,
+/// a surviving field, a worked brief, a negative example and review notes.
+#[test]
+fn outcome_audit_maps_stages_gap_worked_brief_and_review_notes() {
+    let audit = include_str!("../../../docs/outcome-audit.md");
+    for required in [
+        "| Stage | User | Observable result | Failure boundary | Proof |",
+        "| Brief |",
+        "| Spec |",
+        "| Epic |",
+        "| Task |",
+        "| PR and review |",
+        "### A gap that was found and corrected",
+        "### A field that already survived",
+        "outcome_present_uids",
+        "## Worked example: a brief, three records and one refusal",
+        "### Negative example: a brief that names only a command",
+        "Make `cargo test -p importer` pass.",
+        "## Project review notes",
+        ".codeflow/review-notes.md",
+        "- Trigger:",
+        "- Evidence:",
+        "- Owner:",
+    ] {
+        assert!(audit.contains(required), "missing {required:?} in audit");
+    }
+}
+
+fn fill_worked_import_records(root: &Path) {
+    let spec_filled = read(root, "project-management/specs/SPC-001.md")
+        .replacen(
+            "\n## Delta against current capability\n",
+            "\nafter this merges, a support agent can import a customer file and keep every existing customer when a row is bad.\n\n## Delta against current capability\n",
+            1,
+        )
+        .replacen(
+            "\n## Edge cases\n",
+            "\nA row with no email stops the import, the caller sees the line number of the row, and stored customers stay unchanged. Evidence: `failed_import_keeps_existing_customers`.\n\n## Edge cases\n",
+            1,
+        )
+        .replacen(
+            "\n## Open questions\n",
+            "\nAn empty file imports nothing and reports zero rows; importing the same file twice adds no duplicate customer.\n\n## Open questions\n",
+            1,
+        );
+    write(root, "project-management/specs/SPC-001.md", &spec_filled);
+
+    let epic_filled = read(root, "project-management/epics/EPC-001.md")
+        .replacen(
+            "\n## Deliverables\n",
+            "\nafter this merges, a support agent can import customer files without losing existing customers.\n\n## Deliverables\n",
+            1,
+        )
+        .replacen(
+            "\n## Failure boundaries\n",
+            "\n- Importer transaction guard: `src/import/`\n\n## Failure boundaries\n",
+            1,
+        )
+        .replacen(
+            "\n## Edge cases\n",
+            "\nIf the import task fails midway, the agent sees which row failed and the previous customer list stays intact.\n\n## Edge cases\n",
+            1,
+        )
+        .replacen(
+            "\n- AC-1\n",
+            "\n- AC-1 When a customer file contains a row with no email, the import stops with the row number and keeps existing customers. Evidence: `failed_import_keeps_existing_customers`. (journey)\n",
+            1,
+        );
+    write(root, "project-management/epics/EPC-001.md", &epic_filled);
+
+    let task_filled = read(root, "project-management/tasks/TSK-001.md")
+        .replacen(
+            "\n## Deliverables\n",
+            "\nafter this merges, a support agent sees an error naming the bad row and still finds every existing customer.\n\n## Deliverables\n",
+            1,
+        )
+        .replacen(
+            "\n## Failure boundaries\n",
+            "\n- Import rollback and row validation: `src/import/`\n\n## Failure boundaries\n",
+            1,
+        )
+        .replacen(
+            "\n## Edge cases\n",
+            "\nA missing email stops the import and no customer is added or changed.\n\n## Edge cases\n",
+            1,
+        )
+        .replacen(
+            "\n- AC-1\n",
+            "\n- AC-1 When a file contains a row with no email, the import exits non-zero, names the row number and leaves stored customers unchanged. Evidence: `failed_import_keeps_existing_customers`. (serves EPC-001 AC-1) (journey)\n- AC-2 When the file has only a header row, the import reports zero rows and exits zero. Evidence: `header_only_file_imports_nothing`.\n",
+            1,
+        );
+    write(root, "project-management/tasks/TSK-001.md", &task_filled);
+}
+
+/// TSK-1718 AC-2 (journey) & AC-3: generating a spec, epic and task from the
+/// worked brief preserves user results and observable evidence and validates
+/// cleanly while a command-only brief without an outcome is refused;
+/// `.codeflow/review-notes.md` is optional and preserved by `update`.
+#[test]
+fn worked_brief_negative_example_and_review_notes_journey() {
+    let dir = repo();
+    let root = dir.path();
+    let init = codeflow(root, &["init", "--yes", "--full"]);
+    assert!(init.status.success(), "{}", text(&init));
+
+    // AC-3: a project without `.codeflow/review-notes.md` works unchanged and
+    // `update` never creates the file.
+    let notes_path = root.join(".codeflow/review-notes.md");
+    assert!(!notes_path.exists());
+    let update_without_notes = codeflow(root, &["update"]);
+    assert!(
+        update_without_notes.status.success(),
+        "{}",
+        text(&update_without_notes)
+    );
+    assert!(!notes_path.exists());
+
+    // AC-2: generate epic, task and spec from the worked customer-import brief.
+    for args in [
+        &["epic", "new", "Keep existing customers on failed import"][..],
+        &[
+            "task",
+            "new",
+            "--epic",
+            "EPC-001",
+            "--into",
+            "main",
+            "Stop bad import rows without data loss",
+        ][..],
+        &[
+            "spec",
+            "new",
+            "--for",
+            "TSK-001",
+            "Customer import failure boundary",
+        ][..],
+    ] {
+        let out = codeflow(root, args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out));
+    }
+    fill_worked_import_records(root);
+
+    let valid = codeflow(root, &["validate", "--docs"]);
+    let valid_out = text(&valid);
+    assert!(valid.status.success(), "{valid_out}");
+    assert!(outcome_errors(&valid_out).is_empty(), "{valid_out}");
+
+    let spec_saved = read(root, "project-management/specs/SPC-001.md");
+    let epic_saved = read(root, "project-management/epics/EPC-001.md");
+    let task_saved = read(root, "project-management/tasks/TSK-001.md");
+    assert!(
+        spec_saved.contains("support agent")
+            && spec_saved.contains("line number")
+            && spec_saved.contains("Evidence: `failed_import_keeps_existing_customers`."),
+        "spec must link its failure boundary to observable evidence: {spec_saved}"
+    );
+    assert!(
+        epic_saved.contains("support agent")
+            && epic_saved.contains("failed_import_keeps_existing_customers")
+    );
+    assert!(
+        task_saved.contains("support agent")
+            && task_saved.contains("(serves EPC-001 AC-1)")
+            && task_saved.contains("failed_import_keeps_existing_customers")
+    );
+
+    // AC-2 negative example: a command-only brief leaves `## Outcome` missing.
+    let negative = codeflow(
+        root,
+        &[
+            "task",
+            "new",
+            "--standalone-reason",
+            "negative example for missing outcome",
+            "--into",
+            "main",
+            "Make cargo test -p importer pass",
+        ],
+    );
+    assert!(negative.status.success(), "{}", text(&negative));
+    let refused = codeflow(root, &["validate", "--docs"]);
+    let refused_out = text(&refused);
+    assert!(!refused.status.success(), "{refused_out}");
+    let errors = outcome_errors(&refused_out);
+    assert_eq!(errors.len(), 1, "{refused_out}");
+    assert!(
+        errors[0].contains("project-management/tasks/TSK-002.md")
+            && errors[0].contains("`## Outcome`"),
+        "{refused_out}"
+    );
+
+    // AC-3: `.codeflow/review-notes.md` with trigger, evidence and owner is
+    // preserved byte-for-byte across `codeflow update`.
+    let review_notes = "\
+## Import keeps existing customers
+- Trigger: a change under `src/import/`
+- Evidence: `cargo test -p importer failed_import_keeps_existing_customers`
+- Owner: the import maintainers
+";
+    write(root, ".codeflow/review-notes.md", review_notes);
+    let update_with_notes = codeflow(root, &["update"]);
+    assert!(
+        update_with_notes.status.success(),
+        "{}",
+        text(&update_with_notes)
+    );
+    assert_eq!(read(root, ".codeflow/review-notes.md"), review_notes);
 }
 
 /// Three records the previous release made: `codeflow 3.1.0 task new` wrote
@@ -221,8 +465,12 @@ fn update_marks_previous_release_records_and_later_ones_need_an_outcome() {
     write(root, &format!("project-management/tasks/{id}.md"), record);
     let head = head_commit(root);
 
+    let notes = ".codeflow/review-notes.md";
+    let invariant = "A failed import must preserve existing records.\n";
+    write(root, notes, invariant);
     let update = codeflow(root, &["update"]);
     assert!(update.status.success(), "{}", text(&update));
+    assert_eq!(read(root, notes), invariant);
     let state: toml::Table = toml::from_str(&read(root, state_file)).unwrap();
     let listed: std::collections::BTreeSet<&str> = state["outcome_present_uids"]
         .as_array()

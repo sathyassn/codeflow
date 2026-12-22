@@ -1729,7 +1729,10 @@ fn plan_state(
 ) -> Result<(), ScaffoldError> {
     state::validate(state)
         .map_err(|detail| ScaffoldError::invalid(Shown::path(STATE_PATH), detail))?;
-    let bytes = serde_json::to_vec_pretty(state)?;
+    // The state is a committed text file: end it with one LF, as editors and
+    // the repository's own copy do, so an update leaves no whitespace diff.
+    let mut bytes = serde_json::to_vec_pretty(state)?;
+    bytes.push(b'\n');
     if bytes.len() as u64 > MAX_STATE_BYTES {
         return Err(ScaffoldError::invalid(
             Shown::path(STATE_PATH),
@@ -2204,6 +2207,28 @@ mod tests {
         assert!(repeated.files.iter().any(|file| {
             file.dest == "guide/managed.txt" && matches!(file.action, Action::Unchanged)
         }));
+    }
+
+    /// Setup and update both write the adoption state ending in exactly one
+    /// LF, so a committed copy keeps its final newline (v4.1.1).
+    #[test]
+    fn adoption_state_ends_with_one_trailing_lf() {
+        let temp = initialized_root();
+        let state_path = temp.path().join(STATE_PATH);
+        let ends_with_one_lf = |bytes: &[u8]| bytes.ends_with(b"}\n") && !bytes.ends_with(b"\n\n");
+        setup_portal(&byte_source("1", b"one\n"), temp.path(), Path::new("guide")).unwrap();
+        let setup = std::fs::read(&state_path).unwrap();
+        assert!(ends_with_one_lf(&setup), "setup state: {setup:?}");
+        update_adopted_portal(&byte_source("2", b"two\n"), temp.path())
+            .unwrap()
+            .unwrap();
+        let updated = std::fs::read(&state_path).unwrap();
+        assert!(ends_with_one_lf(&updated), "updated state: {updated:?}");
+        let repeated = update_adopted_portal(&byte_source("2", b"two\n"), temp.path())
+            .unwrap()
+            .unwrap();
+        assert_eq!(std::fs::read(&state_path).unwrap(), updated);
+        assert!(!repeated.has_conflicts());
     }
 
     #[test]

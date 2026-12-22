@@ -35,6 +35,12 @@ when a single outcome becomes one standalone task.
    every task names its deliverables and their homes (checklist item 6)
    against the project's structure authority where one exists, and that an
    epic names its own `## Deliverables` and the homes its tasks write.
+   For each spec, epic and task, state the observable outcome for its user.
+   If the brief names only a command or passing gate, ask for the user result
+   before drafting. In `## Failure boundaries`, say when work must stop, what
+   the caller sees and what must stay intact. Pair each edge case with its
+   expected result. Verifiable criteria name the trigger, expected result and
+   evidence for success and relevant failures; steps alone are insufficient.
 4. Use the exact approved plan; never add scope or design silently. In a
    recorded solo degradation, perform the same clarity and evidence work and
    name the missing cross-vendor assurance.
@@ -126,3 +132,9 @@ as approval. If a CodeFlow task is
 cancelled, stop product work, preserve its evidence and cancel it as the work
 lifecycle states; never label cancellation complete or shipped. Close or
 cancel other work at its declared authority.
+
+**Project review notes.** Keep CodeFlow core generic. Projects own
+`.codeflow/review-notes.md` (aim for 30 lines, cap at 50). `codeflow update`
+never overwrites it. Record project invariants, common pitfalls and paths or
+commands for custom checks. When planning, read it if present and link the
+relevant checks to the criteria they verify.

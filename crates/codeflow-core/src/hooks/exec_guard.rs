@@ -77,6 +77,13 @@ pub fn evaluate(command: &str, levels: &SecuritySection) -> Vec<Violation> {
 /// repository; doctor's Grok guard canary judges with it (TSK-215).
 #[must_use]
 pub fn evaluate_floor(command: &str) -> Vec<Violation> {
+    evaluate_floor_at(command, None)
+}
+
+/// [`evaluate_floor`] with an explicit working directory for resolving
+/// relative removal operands (TSK-1621 AC-18).
+#[must_use]
+pub fn evaluate_floor_at(command: &str, cwd: Option<&std::path::Path>) -> Vec<Violation> {
     let policy = SecurityPolicy::defaults();
     let ctx = CheckContext {
         command,
@@ -85,7 +92,7 @@ pub fn evaluate_floor(command: &str) -> Vec<Violation> {
         policy: &policy,
     };
     DangerousModule
-        .check(&ctx)
+        .check_at(&ctx, cwd)
         .map(|verdict| dangerous_violation(&verdict))
         .into_iter()
         .collect()
@@ -207,8 +214,9 @@ pub fn evaluate_ruled(
     //
     // A line that the strict prose tokenizer certifies (TSK-233) is judged by
     // none of the three raw-text checks below (the composed deletion check in
-    // the dangerous module included): it runs only `echo`, `printf`, `grep` and
-    // `cat` with their quoted words as data, and none of them deletes. Its
+    // the dangerous module included): it runs only `echo`, `printf`, `grep`,
+    // `cat` and `git grep` (TSK-1750) with their quoted words as data, and none
+    // of them deletes. Its
     // redirect targets must be plain files on disk. Every other check still
     // runs on it, and every other line keeps the raw rules.
     let prose = posix
@@ -218,7 +226,7 @@ pub fn evaluate_ruled(
     let mut violations = if prose {
         Vec::new()
     } else {
-        evaluate_floor(command)
+        evaluate_floor_at(command, Some(cwd))
     };
     // A Git line naming a share, verbatim or device path refuses before any
     // check below can discover a repository or read its configuration
@@ -372,7 +380,11 @@ fn program_violations(
             "security.secret_reads",
             levels.secret_reads,
             format!("cannot verify the program Git runs: {why}"),
-            crate::remedy::SECRET_SELECTION.remedy(),
+            if crate::security::arguments::is_grep_command_line(command) {
+                crate::remedy::GREP_SEARCH.remedy()
+            } else {
+                crate::remedy::SECRET_SELECTION.remedy()
+            },
         )],
     }
 }
@@ -539,7 +551,11 @@ fn runner_violations(
             "security.secret_reads",
             levels.secret_reads,
             format!("cannot verify the program Git runs: {why}"),
-            crate::remedy::SECRET_SELECTION.remedy(),
+            if crate::security::arguments::is_grep_command_line(command) {
+                crate::remedy::GREP_SEARCH.remedy()
+            } else {
+                crate::remedy::SECRET_SELECTION.remedy()
+            },
         )],
     }
 }
@@ -1505,5 +1521,85 @@ mod tests {
             any_blocking(&tamper_violations),
             "400-line python heredoc writing .codeflow/policy.json must stay blocked: {tamper_violations:?}"
         );
+    }
+
+    #[test]
+    fn test_exec_guard_allows_quoted_git_grep_pipe_alternation_and_blocks_real_pipe_to_su() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+        git2::Repository::init(&root).expect("git init");
+        let levels = SecuritySection::default();
+        let outcomes = [
+            super::super::sandbox_state::Outcome::Relaxed,
+            super::super::sandbox_state::Outcome::Strict("strict test trigger".into()),
+        ];
+
+        for outcome in &outcomes {
+            for cmd in [
+                "git grep -E 'foo|suite' -- crates/",
+                "git grep -E 'foo|suite.*' -- crates/",
+                "git grep -E '(foo|suite[a-z]+)' -- crates/",
+                "git grep -E \"foo|suite.*\" -- crates/",
+                "git grep -E 'foo|su|bar' -- crates/",
+                "git grep -rn -E 'foo|suite.*' -- crates/",
+                "git grep -n -E 'foo|suite.*' | grep -v tests",
+                "git grep --untracked -E 'foo|suite.*' -- crates/",
+                "git grep --no-index -E 'foo|suite.*' -- crates/",
+            ] {
+                let violations = evaluate_ruled(
+                    cmd,
+                    true,
+                    &levels,
+                    PolicyLevel::Block,
+                    &root,
+                    &root,
+                    outcome,
+                );
+                assert!(
+                    !any_blocking(&violations),
+                    "quoted alternation `{cmd}` must pass exec_guard ({outcome:?}): {violations:?}"
+                );
+            }
+
+            for cmd in [
+                "echo ok | su -",
+                "echo ok | su",
+                "git grep -E 'foo|suite.*' | su -",
+                "git grep -E 'foo|suite.*' -- crates/ | su",
+                "echo \"$(echo ok | su -)\"",
+                "bash -c 'echo ok | su -'",
+                "/bin/sh -c 'echo ok | su -'",
+                "awk 'BEGIN { system(\"echo ok | su -\") }'",
+                "dash -c 'echo ok | su -'",
+                // A `git grep` that may run a program, read indexed blobs,
+                // load patterns from a file, or resolve a tree-ish revision is
+                // not certified, so its quoted text keeps the raw rules.
+                "git grep -O 'foo|su -' -- crates/",
+                "git grep --open 'foo|su -' -- crates/",
+                "git -c core.pager=less grep -E 'foo|su -'",
+                "git grep --cached -E 'foo|suite.*' -- crates/",
+                "git grep -f patterns.txt -e 'foo|suite.*' -- crates/",
+                "git grep -E 'foo|suite.*' HEAD -- crates/",
+                "git grep -e 'foo|suite.*' HEAD -- crates/",
+                "git grep -E 'foo|suite.*' HEAD",
+                "git grep --cached -E 'foo|suite.*' HEAD -- crates/",
+            ] {
+                let violations = evaluate_ruled(
+                    cmd,
+                    true,
+                    &levels,
+                    PolicyLevel::Block,
+                    &root,
+                    &root,
+                    outcome,
+                );
+                assert!(
+                    violations.iter().any(|v| {
+                        v.level == PolicyLevel::Block && v.rule == "security.privilege_escalation"
+                    }),
+                    "real pipe or wrapped pipe `{cmd}` must block as security.privilege_escalation ({outcome:?}): {violations:?}"
+                );
+            }
+        }
     }
 }

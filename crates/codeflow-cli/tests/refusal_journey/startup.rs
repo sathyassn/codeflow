@@ -1113,3 +1113,141 @@ fn installed_claude_settings_deny_shell_startup_edits() {
         assert!(has(write, path), "{path}");
     }
 }
+
+fn common_git_dir_of(project: &Project, dir: &std::path::Path) -> PathBuf {
+    let out = project
+        .command("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--git-common-dir"])
+        .output()
+        .unwrap();
+    success(&out);
+    let raw = String::from_utf8(out.stdout).unwrap();
+    std::fs::canonicalize(dir.join(raw.trim())).unwrap()
+}
+
+fn doctor_startup_files_output(project: &Project) -> String {
+    let out = project
+        .command("codeflow")
+        .env_remove("ZDOTDIR")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .env_remove("APPDATA")
+        .env_remove("CLAUDE_ENV_FILE")
+        .args(["doctor", "--check", "startup-files"])
+        .output()
+        .unwrap();
+    success(&out);
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// TSK-1746 journey: in a real multi-worktree repository sharing one common
+/// `.git` directory, `codeflow doctor --check startup-files` passes on stock
+/// settings, emits a non-blocking warning when `.git/config.lock` is present
+/// in `sandbox.filesystem.denyWrite` with guidance to keep `.git/config.lock`
+/// protection intact, cap concurrent Linux seats, and use retry/backoff,
+/// `codeflow update` preserves all existing `denyWrite` protections untouched,
+/// and writes to `.git/config` remain refused across main and linked worktrees.
+#[test]
+fn multi_worktree_bwrap_config_lock_warns_without_stripping_protection() {
+    let project = Project::new();
+    let wt_a = project.temp.path().join("wt-a");
+    let wt_b = project.temp.path().join("wt-b");
+    project.git(&["worktree", "add", "-b", "task/wt-a", wt_a.to_str().unwrap()]);
+    project.git(&["worktree", "add", "-b", "task/wt-b", wt_b.to_str().unwrap()]);
+
+    let common_a = common_git_dir_of(&project, &wt_a);
+    assert_eq!(common_a, common_git_dir_of(&project, &wt_b));
+    assert!(common_a.join("config").is_file());
+
+    // Stock settings have no `.git/config.lock` entry and pass doctor.
+    let clean_out = doctor_startup_files_output(&project);
+    assert!(
+        clean_out
+            .lines()
+            .any(|line| line.contains("startup-files") && line.contains("ok")),
+        "expected stock startup-files check to pass:\n{clean_out}"
+    );
+
+    // Add `/**/.git/config.lock` to `.claude/settings.json` `denyWrite`.
+    let settings_path = project.root.join(".claude/settings.json");
+    let mut with_lock: Value =
+        serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    with_lock["sandbox"]["filesystem"]["denyWrite"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("/**/.git/config.lock"));
+    std::fs::write(
+        &settings_path,
+        serde_json::to_string_pretty(&with_lock).unwrap() + "\n",
+    )
+    .unwrap();
+
+    // Doctor emits a non-blocking warning (exit 0) without advising removal.
+    let warn_out = doctor_startup_files_output(&project);
+    assert!(
+        warn_out.contains("warn")
+            && warn_out.contains("/**/.git/config.lock")
+            && warn_out.contains("bwrap")
+            && warn_out.contains("cap concurrent Linux seats")
+            && warn_out.contains("retry/backoff")
+            && warn_out.contains("keep .git/config.lock protection intact"),
+        "expected non-blocking bwrap warning:\n{warn_out}"
+    );
+    assert!(
+        !warn_out.contains("codeflow update") && !warn_out.contains("remove"),
+        "warning must not advise removing .git/config.lock protection:\n{warn_out}"
+    );
+
+    // `codeflow update` preserves all existing `denyWrite` protections untouched.
+    let update = project
+        .command("codeflow")
+        .args(["update"])
+        .output()
+        .unwrap();
+    success(&update);
+
+    let post_update: Value =
+        serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    let post_deny_write: Vec<&str> = post_update["sandbox"]["filesystem"]["denyWrite"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(post_deny_write.contains(&"/**/.git/config.lock"));
+    assert!(post_deny_write.contains(&"./.git/config"));
+    assert!(post_update["permissions"]["deny"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r == "Edit(/.git/config)"));
+
+    // Doctor still emits the non-blocking warning after update.
+    let after_out = doctor_startup_files_output(&project);
+    assert!(
+        after_out.contains("warn") && after_out.contains("/**/.git/config.lock"),
+        "expected non-blocking warning to persist after update:\n{after_out}"
+    );
+
+    // `.git/config` writes remain blocked from main checkout and linked worktree.
+    project.check_shell(&project.root, "printf x > .git/config", true);
+    project.check_shell(
+        &wt_a,
+        &format!("printf x > {}", common_a.join("config").display()),
+        true,
+    );
+    let edit_outputs = project.replay(
+        "claude",
+        "Write",
+        json!({
+            "file_path": common_a.join("config"),
+            "content": "[core]\n\thooksPath = /tmp/evil\n"
+        }),
+    );
+    assert!(
+        refused_with(&edit_outputs, "git.hook_integrity"),
+        "edit-guard must still refuse direct Write to .git/config: {edit_outputs:?}"
+    );
+}

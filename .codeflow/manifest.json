@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "scaffold_version": "4.1.1",
+  "scaffold_version": "4.2.0",
   "files": {
     ".agents/skills/cf-consult/SKILL.md": {
       "src": "agents/skills/cf-consult/SKILL.md",
@@ -71,7 +71,7 @@
     ".agents/skills/cf-design/SKILL.md": {
       "src": "agents/skills/cf-design/SKILL.md",
       "ownership": "managed",
-      "sha256": "e69331e3336e31aeb72668656d002fd0e918a16835fbfb0d3ce8f78a76b0f61e",
+      "sha256": "7166cde722ccdea2b7f5e63d64df3d1b29e0ea44d3abd7f153d8f59450256cc1",
       "exec": false
     },
     ".agents/skills/cf-design/agents/openai.yaml": {
@@ -107,7 +107,7 @@
     ".agents/skills/cf-docs-portal/SKILL.md": {
       "src": "agents/skills/cf-docs-portal/SKILL.md",
       "ownership": "managed",
-      "sha256": "1b34acaa034cb8cc82e36b6b59745777466074f924a655f4f2d82bf09cae6fcd",
+      "sha256": "b48e6c13d8fd49bc955f6d55878c79ae17abd543ed349b588523fd851b6dee56",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/agents/openai.yaml": {
@@ -131,19 +131,19 @@
     ".agents/skills/cf-docs-portal/references/operations.md": {
       "src": "agents/skills/cf-docs-portal/references/operations.md",
       "ownership": "managed",
-      "sha256": "0c3cb6441226862718b0230ee9d9d8a84b43b94fcc73aa6afd198043310cea84",
+      "sha256": "b62970e2160771bd7401f33cf6c8e7f0cec6d5be3d1cf26003fb18a7ffeca1c0",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/references/visual-craft.md": {
       "src": "agents/skills/cf-docs-portal/references/visual-craft.md",
       "ownership": "managed",
-      "sha256": "3a9dfd6ad5e0451b5d4ab8f234e9ce62b3859541825db88e25f672c2defb0628",
+      "sha256": "87273a5774a381b954aa79e99aa3f05d5bdbc8b3d9b85fe1955c4aea834ce6f4",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/README.md": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "1880074f60b24f887ef0c2c3ee80d434e4c30f6f8bbc16331782472acd97406c",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/chrome.css": {
@@ -170,10 +170,16 @@
       "sha256": "d6d7f0d79bc665a0beb1e1927240acd5dfb8811057ad038807ce2e05271f0715",
       "exec": false
     },
+    ".agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json",
+      "ownership": "managed",
+      "sha256": "804c0a871c0e29a8667f85b804bfcf82b49624c3f9c5c216f093ef3942996a9f",
+      "exec": false
+    },
     ".agents/skills/cf-docs-portal/resources/design-system/export-fallback.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/export-fallback.css",
       "ownership": "managed",
-      "sha256": "f2c79d9fa091445a4f2eb6fa8b7f4ea27966111d4abfc8c743266fb1fb91a082",
+      "sha256": "c08bed17fca71e81f22043ec22036d2f43e6f21ae3487b502f19476a5140d27e",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/figure-roles.css": {
@@ -203,7 +209,7 @@
     ".agents/skills/cf-docs-portal/resources/design-system/present.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/present.css",
       "ownership": "managed",
-      "sha256": "0d736b6b3429c533d9940383caecc4a4dbb453559bc00df2901397d6f56b5bde",
+      "sha256": "7c4c3dfc248ef130d1b7de3709eba9a345b6cd340078511810df4dcd09560e55",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/present.reference.html": {
@@ -221,13 +227,13 @@
     ".agents/skills/cf-docs-portal/resources/design-system/source/accent.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/accent.ts",
       "ownership": "managed",
-      "sha256": "a218037b33187b8b3a5615085e05828edaf7d5190d2a8c57ae2d615d06d13764",
+      "sha256": "340a54555ab5db32437dcc21d70001ffc16a34ab265396ae3652ff32a6624fa5",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/source/colour.json": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/colour.json",
       "ownership": "managed",
-      "sha256": "94b2b61df5b1e675449bc44586307c8bd10d0114036ee18413b0b8d934a5cc77",
+      "sha256": "0381cfd5cddc1411cd00536ce0a31ff8b4a6a829e8bf5f510e6c936ffd32eaa7",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/source/colour.test.ts": {
@@ -269,7 +275,7 @@
     ".agents/skills/cf-docs-portal/resources/design-system/source/generate.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/generate.ts",
       "ownership": "managed",
-      "sha256": "34b75e844a8f18a76a4131411984783874af224f0f032424e108627894f4dde7",
+      "sha256": "adf771b36186ac2bc2dfe19144adbaf231ae389889f47577a25573f5bb04df4f",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/source/geometry.json": {
@@ -407,7 +413,7 @@
     ".agents/skills/cf-docs-portal/resources/design-system/source/validate.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/validate.ts",
       "ownership": "managed",
-      "sha256": "34f04fdf5c77b9125eecec1e26bb81daca88b21b7b39e27a6b4be96ac32fc587",
+      "sha256": "49df452bc25d028a221ca0fb25c8f0c87027cfbdca47fee0b61298c2b17da8fb",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/stage-geometry.js": {
@@ -416,34 +422,52 @@
       "sha256": "07d864fce6a5e7b4dca27ec5e1d4287a6e017260e4fa4ec00144182963964e94",
       "exec": false
     },
+    ".agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json",
+      "ownership": "managed",
+      "sha256": "68261c13890f0ad3dea72e50c58f424aa4011f098796103ede07e1fbe82ec3ec",
+      "exec": false
+    },
+    ".agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json",
+      "ownership": "managed",
+      "sha256": "9b57df5d5929eaf808571f1244e1ea06297dae1857d29256536c2de5616c1992",
+      "exec": false
+    },
     ".agents/skills/cf-docs-portal/resources/design-system/tokens.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.css",
       "ownership": "managed",
-      "sha256": "50d0ebbaa3368273fc7accb6f9d881679e8c6f9fdba03d10001dc63195180bae",
+      "sha256": "19a5ab5b2b2c417106aa29f420a2fcfac6cf54c5d6bc2dbb360160426a041f3d",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/tokens.js": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.js",
       "ownership": "managed",
-      "sha256": "dd8b92feec0fecde2fc4815036a16e30907801126ce2238c233f2b2145fc589c",
+      "sha256": "0bcc2132727305e5ddf19771b85e1c6b1570afd3e21db73ff300f3133a2d9140",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/tokens.json": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.json",
       "ownership": "managed",
-      "sha256": "15a4f82aa3d42fc651bfaf3080b5e2aa5b3fbf036efb2f7f3c1d66941a2277b6",
+      "sha256": "ce053323a456ed02d07e6973fb0ad53ffdcc2346a21a92f22af047510c0f5fcc",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/tokens.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.ts",
       "ownership": "managed",
-      "sha256": "c8a09c7721a0a3796038bb7a1362cd65436a0870862b40a7c87356b6500dee7c",
+      "sha256": "7582059f7eb17a6ab95ed7d17a026123eb974e04a0449d9b906849930a99fc91",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/design-system/utility-tokens.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/utility-tokens.css",
       "ownership": "managed",
-      "sha256": "152f3298b0cdd1fc1d2540df50f45289a3a41e756ad3197c7ebdb54b8130079e",
+      "sha256": "8fee37005fd3953c52b4946b52da5ae537ac863cbe23419ad247e1d3b6d6861e",
+      "exec": false
+    },
+    ".agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py",
+      "ownership": "managed",
+      "sha256": "bfd345a3fa38a85c64b8b99ce9cfa70847737c39ca01ffe36d78931eb1cdf4f9",
       "exec": false
     },
     ".agents/skills/cf-docs-portal/resources/explanation-method.md": {
@@ -473,7 +497,7 @@
     ".agents/skills/cf-docs-portal/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-docs-portal/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b99c809e7e5ac39718162bda7f3da6acee806f2297bc4e1ce89a5673a466cefe",
       "exec": false
     },
     ".agents/skills/cf-editorial-review/SKILL.md": {
@@ -917,13 +941,13 @@
     ".agents/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "8a06ff6e96de5dd17d8f7f99aea85e1055fad1bb791a0c8d363a86c96227b444",
+      "sha256": "54c576cd3816ca306f12a1aba561aa341f16fc6fd1bab3c7d64408fdef42bc4a",
       "exec": false
     },
     ".agents/skills/cf-present/SKILL.md": {
       "src": "agents/skills/cf-present/SKILL.md",
       "ownership": "managed",
-      "sha256": "904f171385a6d6f04c29034f845acb63588b81bc6d7f97f179a84bba25f16071",
+      "sha256": "5422d4d76a3e439fdeb5909b0d233e69c363931ce1e2b7b639c41636f0fb32c9",
       "exec": false
     },
     ".agents/skills/cf-present/agents/openai.yaml": {
@@ -953,7 +977,7 @@
     ".agents/skills/cf-present/references/document-authoring.md": {
       "src": "agents/skills/cf-present/references/document-authoring.md",
       "ownership": "managed",
-      "sha256": "5717403100099bb041e4ea6e77744c624f91568c8b0c8703f83633afa8e5732d",
+      "sha256": "a2d39c8750ccc61e507266c7c4dc0e41a28e03103388fac20c86cd347d36032a",
       "exec": false
     },
     ".agents/skills/cf-present/references/feedback-loop.md": {
@@ -965,13 +989,13 @@
     ".agents/skills/cf-present/references/visual-craft.md": {
       "src": "agents/skills/cf-present/references/visual-craft.md",
       "ownership": "managed",
-      "sha256": "4980a48eeaee6ea032208385b3196562d8e42ca3bf793c44968a81134c96195d",
+      "sha256": "926651b775546f7ef711987d2f5c3dac2473daa713866289e120e46dde9953fa",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/README.md": {
       "src": "agents/skills/cf-present/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "1880074f60b24f887ef0c2c3ee80d434e4c30f6f8bbc16331782472acd97406c",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/chrome.css": {
@@ -998,10 +1022,16 @@
       "sha256": "d6d7f0d79bc665a0beb1e1927240acd5dfb8811057ad038807ce2e05271f0715",
       "exec": false
     },
+    ".agents/skills/cf-present/resources/design-system/example-project-theme.json": {
+      "src": "agents/skills/cf-present/resources/design-system/example-project-theme.json",
+      "ownership": "managed",
+      "sha256": "804c0a871c0e29a8667f85b804bfcf82b49624c3f9c5c216f093ef3942996a9f",
+      "exec": false
+    },
     ".agents/skills/cf-present/resources/design-system/export-fallback.css": {
       "src": "agents/skills/cf-present/resources/design-system/export-fallback.css",
       "ownership": "managed",
-      "sha256": "f2c79d9fa091445a4f2eb6fa8b7f4ea27966111d4abfc8c743266fb1fb91a082",
+      "sha256": "c08bed17fca71e81f22043ec22036d2f43e6f21ae3487b502f19476a5140d27e",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/figure-roles.css": {
@@ -1031,7 +1061,7 @@
     ".agents/skills/cf-present/resources/design-system/present.css": {
       "src": "agents/skills/cf-present/resources/design-system/present.css",
       "ownership": "managed",
-      "sha256": "0d736b6b3429c533d9940383caecc4a4dbb453559bc00df2901397d6f56b5bde",
+      "sha256": "7c4c3dfc248ef130d1b7de3709eba9a345b6cd340078511810df4dcd09560e55",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/present.reference.html": {
@@ -1049,13 +1079,13 @@
     ".agents/skills/cf-present/resources/design-system/source/accent.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/accent.ts",
       "ownership": "managed",
-      "sha256": "a218037b33187b8b3a5615085e05828edaf7d5190d2a8c57ae2d615d06d13764",
+      "sha256": "340a54555ab5db32437dcc21d70001ffc16a34ab265396ae3652ff32a6624fa5",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/source/colour.json": {
       "src": "agents/skills/cf-present/resources/design-system/source/colour.json",
       "ownership": "managed",
-      "sha256": "94b2b61df5b1e675449bc44586307c8bd10d0114036ee18413b0b8d934a5cc77",
+      "sha256": "0381cfd5cddc1411cd00536ce0a31ff8b4a6a829e8bf5f510e6c936ffd32eaa7",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/source/colour.test.ts": {
@@ -1097,7 +1127,7 @@
     ".agents/skills/cf-present/resources/design-system/source/generate.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/generate.ts",
       "ownership": "managed",
-      "sha256": "34b75e844a8f18a76a4131411984783874af224f0f032424e108627894f4dde7",
+      "sha256": "adf771b36186ac2bc2dfe19144adbaf231ae389889f47577a25573f5bb04df4f",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/source/geometry.json": {
@@ -1235,7 +1265,7 @@
     ".agents/skills/cf-present/resources/design-system/source/validate.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/validate.ts",
       "ownership": "managed",
-      "sha256": "34f04fdf5c77b9125eecec1e26bb81daca88b21b7b39e27a6b4be96ac32fc587",
+      "sha256": "49df452bc25d028a221ca0fb25c8f0c87027cfbdca47fee0b61298c2b17da8fb",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/stage-geometry.js": {
@@ -1244,34 +1274,52 @@
       "sha256": "07d864fce6a5e7b4dca27ec5e1d4287a6e017260e4fa4ec00144182963964e94",
       "exec": false
     },
+    ".agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json": {
+      "src": "agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json",
+      "ownership": "managed",
+      "sha256": "68261c13890f0ad3dea72e50c58f424aa4011f098796103ede07e1fbe82ec3ec",
+      "exec": false
+    },
+    ".agents/skills/cf-present/resources/design-system/tokens-v7.2.json": {
+      "src": "agents/skills/cf-present/resources/design-system/tokens-v7.2.json",
+      "ownership": "managed",
+      "sha256": "9b57df5d5929eaf808571f1244e1ea06297dae1857d29256536c2de5616c1992",
+      "exec": false
+    },
     ".agents/skills/cf-present/resources/design-system/tokens.css": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.css",
       "ownership": "managed",
-      "sha256": "50d0ebbaa3368273fc7accb6f9d881679e8c6f9fdba03d10001dc63195180bae",
+      "sha256": "19a5ab5b2b2c417106aa29f420a2fcfac6cf54c5d6bc2dbb360160426a041f3d",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/tokens.js": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.js",
       "ownership": "managed",
-      "sha256": "dd8b92feec0fecde2fc4815036a16e30907801126ce2238c233f2b2145fc589c",
+      "sha256": "0bcc2132727305e5ddf19771b85e1c6b1570afd3e21db73ff300f3133a2d9140",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/tokens.json": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.json",
       "ownership": "managed",
-      "sha256": "15a4f82aa3d42fc651bfaf3080b5e2aa5b3fbf036efb2f7f3c1d66941a2277b6",
+      "sha256": "ce053323a456ed02d07e6973fb0ad53ffdcc2346a21a92f22af047510c0f5fcc",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/tokens.ts": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.ts",
       "ownership": "managed",
-      "sha256": "c8a09c7721a0a3796038bb7a1362cd65436a0870862b40a7c87356b6500dee7c",
+      "sha256": "7582059f7eb17a6ab95ed7d17a026123eb974e04a0449d9b906849930a99fc91",
       "exec": false
     },
     ".agents/skills/cf-present/resources/design-system/utility-tokens.css": {
       "src": "agents/skills/cf-present/resources/design-system/utility-tokens.css",
       "ownership": "managed",
-      "sha256": "152f3298b0cdd1fc1d2540df50f45289a3a41e756ad3197c7ebdb54b8130079e",
+      "sha256": "8fee37005fd3953c52b4946b52da5ae537ac863cbe23419ad247e1d3b6d6861e",
+      "exec": false
+    },
+    ".agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py": {
+      "src": "agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py",
+      "ownership": "managed",
+      "sha256": "bfd345a3fa38a85c64b8b99ce9cfa70847737c39ca01ffe36d78931eb1cdf4f9",
       "exec": false
     },
     ".agents/skills/cf-present/resources/explanation-method.md": {
@@ -1307,7 +1355,7 @@
     ".agents/skills/cf-present/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-present/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b99c809e7e5ac39718162bda7f3da6acee806f2297bc4e1ce89a5673a466cefe",
       "exec": false
     },
     ".agents/skills/cf-review/SKILL.md": {
@@ -1469,7 +1517,7 @@
     ".claude/skills/cf-design/SKILL.md": {
       "src": "agents/skills/cf-design/SKILL.md",
       "ownership": "managed",
-      "sha256": "e69331e3336e31aeb72668656d002fd0e918a16835fbfb0d3ce8f78a76b0f61e",
+      "sha256": "7166cde722ccdea2b7f5e63d64df3d1b29e0ea44d3abd7f153d8f59450256cc1",
       "exec": false
     },
     ".claude/skills/cf-design/agents/openai.yaml": {
@@ -1505,7 +1553,7 @@
     ".claude/skills/cf-docs-portal/SKILL.md": {
       "src": "agents/skills/cf-docs-portal/SKILL.md",
       "ownership": "managed",
-      "sha256": "1b34acaa034cb8cc82e36b6b59745777466074f924a655f4f2d82bf09cae6fcd",
+      "sha256": "b48e6c13d8fd49bc955f6d55878c79ae17abd543ed349b588523fd851b6dee56",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/agents/openai.yaml": {
@@ -1529,19 +1577,19 @@
     ".claude/skills/cf-docs-portal/references/operations.md": {
       "src": "agents/skills/cf-docs-portal/references/operations.md",
       "ownership": "managed",
-      "sha256": "0c3cb6441226862718b0230ee9d9d8a84b43b94fcc73aa6afd198043310cea84",
+      "sha256": "b62970e2160771bd7401f33cf6c8e7f0cec6d5be3d1cf26003fb18a7ffeca1c0",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/references/visual-craft.md": {
       "src": "agents/skills/cf-docs-portal/references/visual-craft.md",
       "ownership": "managed",
-      "sha256": "3a9dfd6ad5e0451b5d4ab8f234e9ce62b3859541825db88e25f672c2defb0628",
+      "sha256": "87273a5774a381b954aa79e99aa3f05d5bdbc8b3d9b85fe1955c4aea834ce6f4",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/README.md": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "1880074f60b24f887ef0c2c3ee80d434e4c30f6f8bbc16331782472acd97406c",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/chrome.css": {
@@ -1568,10 +1616,16 @@
       "sha256": "d6d7f0d79bc665a0beb1e1927240acd5dfb8811057ad038807ce2e05271f0715",
       "exec": false
     },
+    ".claude/skills/cf-docs-portal/resources/design-system/example-project-theme.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/example-project-theme.json",
+      "ownership": "managed",
+      "sha256": "804c0a871c0e29a8667f85b804bfcf82b49624c3f9c5c216f093ef3942996a9f",
+      "exec": false
+    },
     ".claude/skills/cf-docs-portal/resources/design-system/export-fallback.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/export-fallback.css",
       "ownership": "managed",
-      "sha256": "f2c79d9fa091445a4f2eb6fa8b7f4ea27966111d4abfc8c743266fb1fb91a082",
+      "sha256": "c08bed17fca71e81f22043ec22036d2f43e6f21ae3487b502f19476a5140d27e",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/figure-roles.css": {
@@ -1601,7 +1655,7 @@
     ".claude/skills/cf-docs-portal/resources/design-system/present.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/present.css",
       "ownership": "managed",
-      "sha256": "0d736b6b3429c533d9940383caecc4a4dbb453559bc00df2901397d6f56b5bde",
+      "sha256": "7c4c3dfc248ef130d1b7de3709eba9a345b6cd340078511810df4dcd09560e55",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/present.reference.html": {
@@ -1619,13 +1673,13 @@
     ".claude/skills/cf-docs-portal/resources/design-system/source/accent.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/accent.ts",
       "ownership": "managed",
-      "sha256": "a218037b33187b8b3a5615085e05828edaf7d5190d2a8c57ae2d615d06d13764",
+      "sha256": "340a54555ab5db32437dcc21d70001ffc16a34ab265396ae3652ff32a6624fa5",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/source/colour.json": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/colour.json",
       "ownership": "managed",
-      "sha256": "94b2b61df5b1e675449bc44586307c8bd10d0114036ee18413b0b8d934a5cc77",
+      "sha256": "0381cfd5cddc1411cd00536ce0a31ff8b4a6a829e8bf5f510e6c936ffd32eaa7",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/source/colour.test.ts": {
@@ -1667,7 +1721,7 @@
     ".claude/skills/cf-docs-portal/resources/design-system/source/generate.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/generate.ts",
       "ownership": "managed",
-      "sha256": "34b75e844a8f18a76a4131411984783874af224f0f032424e108627894f4dde7",
+      "sha256": "adf771b36186ac2bc2dfe19144adbaf231ae389889f47577a25573f5bb04df4f",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/source/geometry.json": {
@@ -1805,7 +1859,7 @@
     ".claude/skills/cf-docs-portal/resources/design-system/source/validate.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/source/validate.ts",
       "ownership": "managed",
-      "sha256": "34f04fdf5c77b9125eecec1e26bb81daca88b21b7b39e27a6b4be96ac32fc587",
+      "sha256": "49df452bc25d028a221ca0fb25c8f0c87027cfbdca47fee0b61298c2b17da8fb",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/stage-geometry.js": {
@@ -1814,34 +1868,52 @@
       "sha256": "07d864fce6a5e7b4dca27ec5e1d4287a6e017260e4fa4ec00144182963964e94",
       "exec": false
     },
+    ".claude/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/theme-contract-v7.2.json",
+      "ownership": "managed",
+      "sha256": "68261c13890f0ad3dea72e50c58f424aa4011f098796103ede07e1fbe82ec3ec",
+      "exec": false
+    },
+    ".claude/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/tokens-v7.2.json",
+      "ownership": "managed",
+      "sha256": "9b57df5d5929eaf808571f1244e1ea06297dae1857d29256536c2de5616c1992",
+      "exec": false
+    },
     ".claude/skills/cf-docs-portal/resources/design-system/tokens.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.css",
       "ownership": "managed",
-      "sha256": "50d0ebbaa3368273fc7accb6f9d881679e8c6f9fdba03d10001dc63195180bae",
+      "sha256": "19a5ab5b2b2c417106aa29f420a2fcfac6cf54c5d6bc2dbb360160426a041f3d",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/tokens.js": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.js",
       "ownership": "managed",
-      "sha256": "dd8b92feec0fecde2fc4815036a16e30907801126ce2238c233f2b2145fc589c",
+      "sha256": "0bcc2132727305e5ddf19771b85e1c6b1570afd3e21db73ff300f3133a2d9140",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/tokens.json": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.json",
       "ownership": "managed",
-      "sha256": "15a4f82aa3d42fc651bfaf3080b5e2aa5b3fbf036efb2f7f3c1d66941a2277b6",
+      "sha256": "ce053323a456ed02d07e6973fb0ad53ffdcc2346a21a92f22af047510c0f5fcc",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/tokens.ts": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/tokens.ts",
       "ownership": "managed",
-      "sha256": "c8a09c7721a0a3796038bb7a1362cd65436a0870862b40a7c87356b6500dee7c",
+      "sha256": "7582059f7eb17a6ab95ed7d17a026123eb974e04a0449d9b906849930a99fc91",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/design-system/utility-tokens.css": {
       "src": "agents/skills/cf-docs-portal/resources/design-system/utility-tokens.css",
       "ownership": "managed",
-      "sha256": "152f3298b0cdd1fc1d2540df50f45289a3a41e756ad3197c7ebdb54b8130079e",
+      "sha256": "8fee37005fd3953c52b4946b52da5ae537ac863cbe23419ad247e1d3b6d6861e",
+      "exec": false
+    },
+    ".claude/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py": {
+      "src": "agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py",
+      "ownership": "managed",
+      "sha256": "bfd345a3fa38a85c64b8b99ce9cfa70847737c39ca01ffe36d78931eb1cdf4f9",
       "exec": false
     },
     ".claude/skills/cf-docs-portal/resources/explanation-method.md": {
@@ -1871,7 +1943,7 @@
     ".claude/skills/cf-docs-portal/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-docs-portal/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b99c809e7e5ac39718162bda7f3da6acee806f2297bc4e1ce89a5673a466cefe",
       "exec": false
     },
     ".claude/skills/cf-editorial-review/SKILL.md": {
@@ -2315,13 +2387,13 @@
     ".claude/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "8a06ff6e96de5dd17d8f7f99aea85e1055fad1bb791a0c8d363a86c96227b444",
+      "sha256": "54c576cd3816ca306f12a1aba561aa341f16fc6fd1bab3c7d64408fdef42bc4a",
       "exec": false
     },
     ".claude/skills/cf-present/SKILL.md": {
       "src": "agents/skills/cf-present/SKILL.md",
       "ownership": "managed",
-      "sha256": "904f171385a6d6f04c29034f845acb63588b81bc6d7f97f179a84bba25f16071",
+      "sha256": "5422d4d76a3e439fdeb5909b0d233e69c363931ce1e2b7b639c41636f0fb32c9",
       "exec": false
     },
     ".claude/skills/cf-present/agents/openai.yaml": {
@@ -2351,7 +2423,7 @@
     ".claude/skills/cf-present/references/document-authoring.md": {
       "src": "agents/skills/cf-present/references/document-authoring.md",
       "ownership": "managed",
-      "sha256": "5717403100099bb041e4ea6e77744c624f91568c8b0c8703f83633afa8e5732d",
+      "sha256": "a2d39c8750ccc61e507266c7c4dc0e41a28e03103388fac20c86cd347d36032a",
       "exec": false
     },
     ".claude/skills/cf-present/references/feedback-loop.md": {
@@ -2363,13 +2435,13 @@
     ".claude/skills/cf-present/references/visual-craft.md": {
       "src": "agents/skills/cf-present/references/visual-craft.md",
       "ownership": "managed",
-      "sha256": "4980a48eeaee6ea032208385b3196562d8e42ca3bf793c44968a81134c96195d",
+      "sha256": "926651b775546f7ef711987d2f5c3dac2473daa713866289e120e46dde9953fa",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/README.md": {
       "src": "agents/skills/cf-present/resources/design-system/README.md",
       "ownership": "managed",
-      "sha256": "04fbe21a8df7452d9778671236342df5504b13c379c18070b177669e6215232b",
+      "sha256": "1880074f60b24f887ef0c2c3ee80d434e4c30f6f8bbc16331782472acd97406c",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/chrome.css": {
@@ -2396,10 +2468,16 @@
       "sha256": "d6d7f0d79bc665a0beb1e1927240acd5dfb8811057ad038807ce2e05271f0715",
       "exec": false
     },
+    ".claude/skills/cf-present/resources/design-system/example-project-theme.json": {
+      "src": "agents/skills/cf-present/resources/design-system/example-project-theme.json",
+      "ownership": "managed",
+      "sha256": "804c0a871c0e29a8667f85b804bfcf82b49624c3f9c5c216f093ef3942996a9f",
+      "exec": false
+    },
     ".claude/skills/cf-present/resources/design-system/export-fallback.css": {
       "src": "agents/skills/cf-present/resources/design-system/export-fallback.css",
       "ownership": "managed",
-      "sha256": "f2c79d9fa091445a4f2eb6fa8b7f4ea27966111d4abfc8c743266fb1fb91a082",
+      "sha256": "c08bed17fca71e81f22043ec22036d2f43e6f21ae3487b502f19476a5140d27e",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/figure-roles.css": {
@@ -2429,7 +2507,7 @@
     ".claude/skills/cf-present/resources/design-system/present.css": {
       "src": "agents/skills/cf-present/resources/design-system/present.css",
       "ownership": "managed",
-      "sha256": "0d736b6b3429c533d9940383caecc4a4dbb453559bc00df2901397d6f56b5bde",
+      "sha256": "7c4c3dfc248ef130d1b7de3709eba9a345b6cd340078511810df4dcd09560e55",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/present.reference.html": {
@@ -2447,13 +2525,13 @@
     ".claude/skills/cf-present/resources/design-system/source/accent.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/accent.ts",
       "ownership": "managed",
-      "sha256": "a218037b33187b8b3a5615085e05828edaf7d5190d2a8c57ae2d615d06d13764",
+      "sha256": "340a54555ab5db32437dcc21d70001ffc16a34ab265396ae3652ff32a6624fa5",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/source/colour.json": {
       "src": "agents/skills/cf-present/resources/design-system/source/colour.json",
       "ownership": "managed",
-      "sha256": "94b2b61df5b1e675449bc44586307c8bd10d0114036ee18413b0b8d934a5cc77",
+      "sha256": "0381cfd5cddc1411cd00536ce0a31ff8b4a6a829e8bf5f510e6c936ffd32eaa7",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/source/colour.test.ts": {
@@ -2495,7 +2573,7 @@
     ".claude/skills/cf-present/resources/design-system/source/generate.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/generate.ts",
       "ownership": "managed",
-      "sha256": "34b75e844a8f18a76a4131411984783874af224f0f032424e108627894f4dde7",
+      "sha256": "adf771b36186ac2bc2dfe19144adbaf231ae389889f47577a25573f5bb04df4f",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/source/geometry.json": {
@@ -2633,7 +2711,7 @@
     ".claude/skills/cf-present/resources/design-system/source/validate.ts": {
       "src": "agents/skills/cf-present/resources/design-system/source/validate.ts",
       "ownership": "managed",
-      "sha256": "34f04fdf5c77b9125eecec1e26bb81daca88b21b7b39e27a6b4be96ac32fc587",
+      "sha256": "49df452bc25d028a221ca0fb25c8f0c87027cfbdca47fee0b61298c2b17da8fb",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/stage-geometry.js": {
@@ -2642,34 +2720,52 @@
       "sha256": "07d864fce6a5e7b4dca27ec5e1d4287a6e017260e4fa4ec00144182963964e94",
       "exec": false
     },
+    ".claude/skills/cf-present/resources/design-system/theme-contract-v7.2.json": {
+      "src": "agents/skills/cf-present/resources/design-system/theme-contract-v7.2.json",
+      "ownership": "managed",
+      "sha256": "68261c13890f0ad3dea72e50c58f424aa4011f098796103ede07e1fbe82ec3ec",
+      "exec": false
+    },
+    ".claude/skills/cf-present/resources/design-system/tokens-v7.2.json": {
+      "src": "agents/skills/cf-present/resources/design-system/tokens-v7.2.json",
+      "ownership": "managed",
+      "sha256": "9b57df5d5929eaf808571f1244e1ea06297dae1857d29256536c2de5616c1992",
+      "exec": false
+    },
     ".claude/skills/cf-present/resources/design-system/tokens.css": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.css",
       "ownership": "managed",
-      "sha256": "50d0ebbaa3368273fc7accb6f9d881679e8c6f9fdba03d10001dc63195180bae",
+      "sha256": "19a5ab5b2b2c417106aa29f420a2fcfac6cf54c5d6bc2dbb360160426a041f3d",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/tokens.js": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.js",
       "ownership": "managed",
-      "sha256": "dd8b92feec0fecde2fc4815036a16e30907801126ce2238c233f2b2145fc589c",
+      "sha256": "0bcc2132727305e5ddf19771b85e1c6b1570afd3e21db73ff300f3133a2d9140",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/tokens.json": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.json",
       "ownership": "managed",
-      "sha256": "15a4f82aa3d42fc651bfaf3080b5e2aa5b3fbf036efb2f7f3c1d66941a2277b6",
+      "sha256": "ce053323a456ed02d07e6973fb0ad53ffdcc2346a21a92f22af047510c0f5fcc",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/tokens.ts": {
       "src": "agents/skills/cf-present/resources/design-system/tokens.ts",
       "ownership": "managed",
-      "sha256": "c8a09c7721a0a3796038bb7a1362cd65436a0870862b40a7c87356b6500dee7c",
+      "sha256": "7582059f7eb17a6ab95ed7d17a026123eb974e04a0449d9b906849930a99fc91",
       "exec": false
     },
     ".claude/skills/cf-present/resources/design-system/utility-tokens.css": {
       "src": "agents/skills/cf-present/resources/design-system/utility-tokens.css",
       "ownership": "managed",
-      "sha256": "152f3298b0cdd1fc1d2540df50f45289a3a41e756ad3197c7ebdb54b8130079e",
+      "sha256": "8fee37005fd3953c52b4946b52da5ae537ac863cbe23419ad247e1d3b6d6861e",
+      "exec": false
+    },
+    ".claude/skills/cf-present/resources/design-system/validate_theme_and_contrast.py": {
+      "src": "agents/skills/cf-present/resources/design-system/validate_theme_and_contrast.py",
+      "ownership": "managed",
+      "sha256": "bfd345a3fa38a85c64b8b99ce9cfa70847737c39ca01ffe36d78931eb1cdf4f9",
       "exec": false
     },
     ".claude/skills/cf-present/resources/explanation-method.md": {
@@ -2705,7 +2801,7 @@
     ".claude/skills/cf-present/resources/utility-presentation-system.md": {
       "src": "agents/skills/cf-present/resources/utility-presentation-system.md",
       "ownership": "managed",
-      "sha256": "93a491a9bffd4a29443a697ea89c2d14db9cb3824e582f383a0d63d786f770ea",
+      "sha256": "b99c809e7e5ac39718162bda7f3da6acee806f2297bc4e1ce89a5673a466cefe",
       "exec": false
     },
     ".claude/skills/cf-review/SKILL.md": {
@@ -2957,13 +3053,13 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "79a7cfbaf28093d6fe5ed8bd8a9ab92c5eb99c5f84f2dea21b2272d079f7f4cf",
+      "sha256": "a3cda24c0b78c52623186020428554b0608c19bc2d4540490b85473145d41d5d",
       "exec": false
     },
     "CLAUDE.md": {
       "src": "CLAUDE.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "5f8204dc954e76a814e956b14493a8b3df3da2bf126747f58b8b02b49983d295",
+      "sha256": "39a0b634011b05ab3ed44e40d1a8b517381dfb24c458aa8b54fb777004004bcd",
       "exec": false
     },
     "docs/architecture.md": {
@@ -2999,7 +3095,7 @@
     "project-management/templates/epic.md": {
       "src": "pm/epic.md.tmpl",
       "ownership": "managed",
-      "sha256": "1004b9a02fe1ac1607e93de106d1eceefa3faedae4d68d81da5be0c837276a3f",
+      "sha256": "a5a479e41b8b98e7d64b8e798601db2e1305fc8cad8d6cb0dbec951be2cb0e28",
       "exec": false
     },
     "project-management/templates/feedback.md": {
@@ -3011,13 +3107,13 @@
     "project-management/templates/spec.md": {
       "src": "pm/spec.md.tmpl",
       "ownership": "managed",
-      "sha256": "f7aecfa42bb790e47750bb9a7753cfbc6f79aa1b9849836d543a9dade4b29cdc",
+      "sha256": "a33646c75dce1672949be9ef5968ef712564c7264ddd6214363dd60d37863ba7",
       "exec": false
     },
     "project-management/templates/task.md": {
       "src": "pm/task.md.tmpl",
       "ownership": "managed",
-      "sha256": "572762c8253f083da3eba7003d2649c97a19d06811dd138899056803d981bfb9",
+      "sha256": "ad04a5655666f2bc6475c4734c1e6afa76da89a2f6a66c603a443006982e6927",
       "exec": false
     }
   }
