@@ -1,6 +1,21 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { release, type } from "node:os";
 import { dirname, join } from "node:path";
+
+/**
+ * The launch options an engine needs on this host, or undefined for none.
+ *
+ * macOS 27 protects `~/Library/Application Support/Firefox`, the data folder
+ * of an installed Firefox. The check's Firefox looks there at start although
+ * it has a profile of its own, and waits without end when it is refused. On
+ * macOS it therefore gets an empty data folder inside `home`, a folder the
+ * check owns and removes.
+ */
+export async function engineOptions(name, home, platform = process.platform) {
+  if (name !== "firefox" || platform !== "darwin") return undefined;
+  const folder = await mkdtemp(join(home, "firefox-data-"));
+  return { env: { ...process.env, MOZ_APP_DATA: folder, MOZ_LOCAL_APP_DATA: folder } };
+}
 
 /**
  * Starts a Playwright engine other than the check's own Chromium and, when the
@@ -28,7 +43,7 @@ export async function launchOrExplain(name, engine, options, host = {}) {
     try {
       message = await startFailureMessage(name, engine, elapsed, error, host);
     } catch (builderError) {
-      message = plainStartFailure(name, elapsed, error, builderError);
+      message = plainStartFailure(name, elapsed, error, builderError, host.platform ?? process.platform);
     }
     throw new Error(message, { cause: error });
   }
@@ -37,6 +52,13 @@ export async function launchOrExplain(name, engine, options, host = {}) {
 const ENGINE_NAMES = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
 const METADATA_LIMIT_MS = 2000;
 const CLOSING = "This is a browser start failure before any page; the host or session is a known candidate, see TSK-348 AC-7. The target fails.";
+const FIREFOX_ON_MACOS = "This is a browser start failure before any page. The known cause is that macOS 27 protects the folder ~/Library/Application Support/Firefox, "
+  + "and Firefox waits without end when it is refused there. The check gives it a folder of its own through MOZ_APP_DATA and MOZ_LOCAL_APP_DATA: "
+  + "see whether both reached the browser. The target fails.";
+
+function closing(name, platform) {
+  return name === "firefox" && platform === "darwin" ? FIREFOX_ON_MACOS : CLOSING;
+}
 
 export async function startFailureMessage(name, engine, elapsedMs, error, host = {}) {
   const platform = host.platform ?? process.platform;
@@ -47,7 +69,7 @@ export async function startFailureMessage(name, engine, elapsedMs, error, host =
   try {
     const [version, system] = await Promise.all([browserVersion(executable, readText), systemName(platform, readText, host)]);
     return `present-browser: ${label} ${version} (Playwright build ${revision}) did not start on ${system} within ${elapsedMs} ms. `
-      + `Playwright's launch log: ${launchLog(error)}. ${CLOSING}`;
+      + `Playwright's launch log: ${launchLog(error)}. ${closing(name, platform)}`;
   } finally {
     stop();
   }
@@ -55,13 +77,13 @@ export async function startFailureMessage(name, engine, elapsedMs, error, host =
 
 // The text used when the full message cannot be built. It keeps what matters
 // most: which engine failed and what Playwright said.
-function plainStartFailure(name, elapsedMs, error, builderError) {
+function plainStartFailure(name, elapsedMs, error, builderError, platform) {
   let reason = "unknown";
   try { reason = launchLog(builderError); } catch { /* keep the unknown reason */ }
   let log = "(unreadable)";
   try { log = launchLog(error); } catch { /* keep the unreadable log */ }
   return `present-browser: ${engineLabel(name)} did not start within ${elapsedMs} ms; its version and the host details could not be read (${reason}). `
-    + `Playwright's launch log: ${log}. ${CLOSING}`;
+    + `Playwright's launch log: ${log}. ${closing(name, platform)}`;
 }
 
 function engineLabel(name) {

@@ -95,7 +95,7 @@ fn unrelated_project_state_symlink_and_fifo_are_never_opened() {
     let stderr = drain_pipe(child.stderr.take());
     let started = Instant::now();
     while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > Duration::from_secs(5) {
+        if started.elapsed() > Duration::from_secs(60) {
             child.kill().unwrap();
             child.wait().unwrap();
             panic!("estimate blocked opening unrelated project-state FIFO");

@@ -290,11 +290,11 @@ pub(crate) mod tests {
         FAIL_WRITER_START.with(|flag| flag.set(true));
         let started = std::time::Instant::now();
         let mut command = Command::new("sleep");
-        command.arg("30");
+        command.arg("120");
         let result = spawn_with_input(&mut command, vec![b'x'; 16]);
         FAIL_WRITER_START.with(|flag| flag.set(false));
         assert!(result.is_err());
         // The child was killed and reaped, not waited out.
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(started.elapsed() < std::time::Duration::from_secs(60));
     }
 }

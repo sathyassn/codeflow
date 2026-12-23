@@ -919,6 +919,18 @@ fn every_manifest_src_resolves_to_a_shipped_asset() {
     );
 }
 
+/// Every portal browser starts with the environment of the other children.
+/// Firefox gets its data folder on top (TSK-1774).
+#[test]
+fn portal_browsers_start_in_the_shared_environment() {
+    let source = std::fs::read_to_string(
+        repo_root().join("assets/docs-portal/starter/scripts/process-environment.mjs"),
+    )
+    .expect("portal process environment is readable");
+    assert!(source.contains("return hardenedChildEnvironment();"));
+    assert!(source.contains("return hardenedChildEnvironment(process.env, {"));
+}
+
 #[test]
 fn portal_bundle_is_single_complete_and_bounded() {
     let root = repo_root();
@@ -987,7 +999,7 @@ fn portal_bundle_is_single_complete_and_bounded() {
     assert!(
         browser.contains(
             "serveBuiltSite({ directory: path.join(root, \"dist\"), base: config.base })"
-        ) && browser.contains("env: hardenedChildEnvironment(),"),
+        ) && browser.contains("env: browserEnvironment(name, data),"),
         "portal preview and browser children must receive the shared allowlisted environment"
     );
     assert!(

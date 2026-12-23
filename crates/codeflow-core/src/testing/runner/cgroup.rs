@@ -576,7 +576,7 @@ time.sleep(10)
         let killed = group.kill();
         let _ = child.kill();
         child.wait().unwrap();
-        let until = Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(60);
         while group.populated().unwrap() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }

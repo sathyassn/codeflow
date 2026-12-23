@@ -703,6 +703,11 @@ export function withBase(base, route) {
 // validator holds the same list and a parity test compares them.
 export const PORTAL_THEMES = Object.freeze(["graphite", "slate", "sage", "signal", "folio"]);
 
+// Whether the site has a search box and its index. astro.config.mjs builds by
+// it, and the build's last step refuses a site without a usable index while it
+// is true.
+export const SITE_SEARCH = true;
+
 export function validatePortalConfig(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("portal.config.json: expected an object");
   const allowed = new Set(["schema_version", "title", "description", "theme", "repository_url", "repository_root", "release_version", "primitive_tokens", "source_roots", "exclude", "layers", "records", "page_carriers", "page_classes", "figures", "base"]);

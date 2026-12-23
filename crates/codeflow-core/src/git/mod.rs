@@ -11,6 +11,7 @@ pub mod ci;
 pub mod conflict;
 pub mod name;
 pub mod remote_query;
+pub mod running;
 pub(crate) mod stdin;
 pub mod unreadable;
 

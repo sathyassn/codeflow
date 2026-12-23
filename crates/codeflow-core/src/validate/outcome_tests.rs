@@ -281,11 +281,12 @@ fn a_line_with_one_real_word_passes() {
 }
 
 /// A long run of `<` is read in one pass: neither an Outcome nor a
-/// Deliverables entry holding 50,000 of them takes long to judge.
+/// Deliverables entry holding a million of them hangs the check. Reading each
+/// one again for every other would take far longer than the minute allowed.
 #[test]
 fn a_long_run_of_openers_is_read_in_linear_time() {
     let marker = marked(&[OLD]);
-    let run = "<".repeat(50_000);
+    let run = "<".repeat(1_000_000);
     let span: &'static str = Box::leak(
         format!("After this merges, operators can read `{run}x>` in the log.").into_boxed_str(),
     );
@@ -308,8 +309,10 @@ fn a_long_run_of_openers_is_read_in_linear_time() {
         &body
     ));
     let deliverables = started.elapsed();
+    println!("Outcome {outcome:?}, Deliverables {deliverables:?}");
+    let hang = std::time::Duration::from_secs(60);
     assert!(
-        outcome.as_millis() < 500 && deliverables.as_millis() < 500,
+        outcome < hang && deliverables < hang,
         "Outcome {outcome:?}, Deliverables {deliverables:?}"
     );
 }

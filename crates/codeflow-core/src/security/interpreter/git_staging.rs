@@ -17,7 +17,6 @@
 use crate::security::outward;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
 
 /// Which files a staging call takes under its pathspecs.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -291,7 +290,7 @@ fn listed_secret(
             .args(kind)
             .arg("--")
             .args(&pathspecs);
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = crate::security::git_config::ReadingDeadline::start();
         let bytes = crate::security::git_config::bounded_output(&mut command, deadline)
             .map_err(|_| UNREAD)?;
         for path in bytes

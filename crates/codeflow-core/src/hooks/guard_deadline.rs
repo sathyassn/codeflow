@@ -42,6 +42,10 @@ pub const GUARD_REMOTE_QUERY_SECS: u64 = super::limits::GUARD_REMOTE_QUERY_WAIT.
 /// base branch; no answer in time is doubt, and the guard blocks on doubt.
 pub const GUARD_PR_LOOKUP_SECS: u64 = super::limits::GUARD_PR_LOOKUP_WAIT.default;
 
+/// Seconds a guard waits for one reading of Git's state before it ends the
+/// Git child and refuses, inside [`GUARD_DEADLINE_SECS`].
+pub const GUARD_GIT_READ_SECS: u64 = super::limits::GUARD_GIT_READ_WAIT.default;
+
 /// Seconds the deadline's refusal waits for its reason to be written before
 /// the guard exits 2 regardless.
 pub const GUARD_REFUSAL_WRITE_SECS: u64 = super::limits::GUARD_REFUSAL_WRITE_WAIT.default;

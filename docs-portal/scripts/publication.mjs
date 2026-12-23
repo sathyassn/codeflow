@@ -3,7 +3,7 @@ import { constants as fsConstants } from "node:fs";
 import { link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { compareDeterministicText, portablePathKey, safeRelative } from "./lib.mjs";
+import { compareDeterministicText, portablePathKey, safeRelative, sha256 } from "./lib.mjs";
 
 const PUBLICATION_LIVE_PATHS = new Set([".portal/generated", "src/content/docs", "public"]);
 const COMMITTED_FILE_MODES = new Set([0o644, 0o755]);
@@ -1025,6 +1025,36 @@ export function assertExpectedPageArtifacts(pages, artifacts) {
     const route = safeRelative(page?.route, "page route");
     const expected = route === "index" ? "dist/index.html" : `dist/${route}/index.html`;
     if (!paths.has(expected)) throw new Error(`built artifacts omit the exact page route: ${expected}`);
+  }
+}
+
+// Pagefind can report success and leave a file empty or unwritten, and then
+// the search box finds nothing. `search` is the site's setting (SITE_SEARCH in
+// lib.mjs): while it is on, a build without an index is a fault too.
+export async function assertSearchIndex(root, artifacts, search) {
+  if (typeof search !== "boolean") throw new Error("the search setting must be true or false");
+  if (!search) return;
+  const written = new Map(artifacts.map((artifact) => [artifact.path, artifact.sha256]));
+  const refuse = (file, what) => { throw new Error(`the search index is not usable: dist/pagefind/${file} ${what}. Run the build again; if it fails again, delete dist first`); };
+  const requireFile = (file, why) => {
+    if (!written.has(`dist/pagefind/${file}`)) refuse(file, `is missing, but ${why}`);
+    if (written.get(`dist/pagefind/${file}`) === sha256("")) refuse(file, "is empty");
+  };
+  const name = "pagefind-entry.json";
+  requireFile(name, "search is on (SITE_SEARCH in scripts/lib.mjs)");
+  requireFile("pagefind.js", "the search box loads it");
+  const text = (await readBoundedRegularFile(path.join(root, "pagefind", name), 1024 * 1024, "search index entry")).toString("utf8");
+  if (text.trim() === "") refuse(name, "is empty");
+  let entry;
+  try { entry = JSON.parse(text); } catch { refuse(name, "is not valid JSON"); }
+  const languages = Object.entries(entry?.languages ?? {});
+  if (languages.length === 0) refuse(name, "names no language");
+  if (typeof entry.version !== "string" || entry.version.trim() === "") refuse(name, "names no version");
+  for (const [language, record] of languages) {
+    if (typeof record?.hash !== "string" || record.hash === "") refuse(name, `names no index for the language ${language}`);
+    requireFile(`pagefind.${record.hash}.pf_meta`, `the language ${language} needs it`);
+    // Pagefind loads its general runtime where a language names none.
+    requireFile(`wasm.${record.wasm || "unknown"}.pagefind`, `the language ${language} needs it`);
   }
 }
 

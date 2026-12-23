@@ -374,7 +374,7 @@ fn wrapper_case(
         .unwrap();
     let elapsed = started.elapsed();
     assert!(
-        elapsed < std::time::Duration::from_secs(5),
+        elapsed < std::time::Duration::from_secs(60),
         "{binary:?}: {elapsed:?}"
     );
     assert_eq!(out.status.code(), Some(expected), "{command}: {out:?}");

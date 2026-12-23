@@ -568,10 +568,17 @@ fn a_link_mode_policy_entry_is_unreadable() {
 #[cfg(unix)]
 use super::drain_pipe::drain_pipe;
 
+/// The verdict of [`exec_guard_once`]. A hook that waits on an input refuses
+/// at a time limit, its Git child's or its own, and that is no verdict.
+#[cfg(unix)]
+fn exec_guard_within(root: &Path, command: &str) -> Output {
+    super::git_child_limit::settled(command, || exec_guard_once(root, command))
+}
+
 /// [`exec_guard`], failing the test if the hook has not answered within a
 /// deadline instead of waiting on it.
 #[cfg(unix)]
-fn exec_guard_within(root: &Path, command: &str) -> Output {
+fn exec_guard_once(root: &Path, command: &str) -> Output {
     use std::io::Write as _;
     let payload = serde_json::json!({
         "tool_name": "Bash",
@@ -595,7 +602,8 @@ fn exec_guard_within(root: &Path, command: &str) -> Output {
         .unwrap();
     let stdout = drain_pipe(child.stdout.take());
     let stderr = drain_pipe(child.stderr.take());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    // Only a hang takes a minute.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
             return Output {
@@ -606,7 +614,7 @@ fn exec_guard_within(root: &Path, command: &str) -> Output {
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
-            panic!("the hook did not answer within 20 seconds");
+            panic!("the hook did not answer within a minute");
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }

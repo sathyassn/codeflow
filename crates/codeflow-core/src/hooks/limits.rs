@@ -7,7 +7,8 @@
 //! take these entries as they are: the probe keys
 //! `git.remote_query_timeout_seconds`, `git.remote_query_attempts` and
 //! `git.remote_fetch_timeout_seconds`, and the guard hook timeout, deadline,
-//! remote lookup wait, pull request lookup wait and refusal write wait.
+//! remote lookup wait, pull request lookup wait, Git state reading wait and
+//! refusal write wait.
 
 /// Whether a limit is tuned for speed or holds a safety property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,20 @@ pub const GUARD_PR_LOOKUP_WAIT: Limit = Limit {
     reason: "fits after one guard remote lookup with a 5 s buffer under the 20 s guard deadline; no answer in time is doubt, and the guard blocks on doubt",
 };
 
+/// Seconds a guard waits for one reading of Git's state: the configuration a
+/// command would use, the repository it would act on or the files it would
+/// stage. The Git children one reading starts share this limit.
+pub const GUARD_GIT_READ_WAIT: Limit = Limit {
+    key: None,
+    name: "guard Git state reading wait",
+    unit: "seconds",
+    default: 8,
+    min: 8,
+    max: Some(8),
+    class: LimitClass::Security,
+    reason: "the earlier 3 s limit ended two readings on a hosted Windows runner on 2026-12-23, so their full length is unknown; 8 s is over twice that limit, and two readings that never answer, or one and a remote lookup, still get a refusal that names them under the 20 s guard deadline, which bounds any number of readings",
+};
+
 /// Seconds the deadline's refusal waits for its reason to reach stderr
 /// before the guard exits 2 regardless.
 pub const GUARD_REFUSAL_WRITE_WAIT: Limit = Limit {
@@ -143,7 +158,7 @@ pub const GUARD_REFUSAL_WRITE_WAIT: Limit = Limit {
 };
 
 /// Every limit this module declares.
-pub const LIMITS: [Limit; 8] = [
+pub const LIMITS: [Limit; 9] = [
     REMOTE_QUERY_TIMEOUT,
     REMOTE_QUERY_ATTEMPTS,
     REMOTE_FETCH_TIMEOUT,
@@ -151,8 +166,27 @@ pub const LIMITS: [Limit; 8] = [
     GUARD_DEADLINE,
     GUARD_REMOTE_QUERY_WAIT,
     GUARD_PR_LOOKUP_WAIT,
+    GUARD_GIT_READ_WAIT,
     GUARD_REFUSAL_WRITE_WAIT,
 ];
+
+// The guard's budgets nest (TSK-1774). They stand outside the tests, so every
+// build checks them, and so does the clippy run of the quick test mode.
+
+// Codex and Grok let the command pass when its hook times out. A guard whose
+// Git never answers exits with its refusal at least 5 seconds before that.
+const _: () = assert!(
+    GUARD_DEADLINE.default + GUARD_REFUSAL_WRITE_WAIT.default + 5 <= GUARD_HOOK_TIMEOUT.default
+);
+// Two waits spent in full, whichever they are, leave the guard time to name
+// the reason before its own deadline ends it. A third one meets the deadline.
+const _: () = assert!(2 * GUARD_GIT_READ_WAIT.default + 2 <= GUARD_DEADLINE.default);
+const _: () = assert!(
+    GUARD_GIT_READ_WAIT.default + GUARD_REMOTE_QUERY_WAIT.default + 2 <= GUARD_DEADLINE.default
+);
+const _: () = assert!(
+    GUARD_REMOTE_QUERY_WAIT.default + GUARD_PR_LOOKUP_WAIT.default + 5 <= GUARD_DEADLINE.default
+);
 
 /// The accepted values of `limit`, for messages.
 #[must_use]
@@ -175,7 +209,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_default_sits_inside_its_bounds_and_the_guard_budgets_nest() {
+    fn every_default_sits_inside_its_bounds() {
         for limit in LIMITS {
             assert!(limit.default >= limit.min, "{}", limit.name);
             assert!(
@@ -190,18 +224,6 @@ mod tests {
                 limit.name
             );
         }
-        const {
-            assert!(
-                GUARD_REMOTE_QUERY_WAIT.default + GUARD_PR_LOOKUP_WAIT.default + 5
-                    <= GUARD_DEADLINE.default
-            );
-        };
-        const {
-            assert!(
-                GUARD_DEADLINE.default + GUARD_REFUSAL_WRITE_WAIT.default + 5
-                    <= GUARD_HOOK_TIMEOUT.default
-            );
-        };
         assert_eq!(
             for_key("git.remote_query_attempts"),
             Some(&REMOTE_QUERY_ATTEMPTS)

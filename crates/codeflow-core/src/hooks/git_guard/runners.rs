@@ -1184,7 +1184,7 @@ fn external_program(
         command.current_dir(cwd).arg("--exec-path");
         let bytes = crate::security::git_config::bounded_output(
             &mut command,
-            std::time::Instant::now() + std::time::Duration::from_secs(3),
+            crate::security::git_config::ReadingDeadline::start(),
         )?;
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
         crate::git::GitName::from_bytes(bytes)

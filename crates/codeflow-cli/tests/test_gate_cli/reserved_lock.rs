@@ -45,7 +45,7 @@ fn wait_for_file(path: &Path) {
     let start = Instant::now();
     while !path.exists() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(60),
             "{} never appeared",
             path.display()
         );

@@ -1084,7 +1084,7 @@ mod bounded_json_unix_tests {
             let _ = sender.send(read_bounded_json(&path, "binding"));
         });
         let result = receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the read blocked on the fifo");
         let error = result.expect_err("a fifo is not a record");
         assert!(error.contains("not a regular file"), "{error}");

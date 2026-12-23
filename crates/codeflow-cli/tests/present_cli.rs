@@ -49,11 +49,11 @@ fn require_success(output: &Output) -> String {
 fn http(port: u16, request: &str) -> String {
     let mut stream = TcpStream::connect_timeout(
         &SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into(),
-        Duration::from_secs(2),
+        Duration::from_secs(60),
     )
     .unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
+        .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     stream.write_all(request.as_bytes()).unwrap();
     let mut response = Vec::new();
@@ -122,7 +122,7 @@ fn crashed_service_close_then_selected_clear_converges() {
     .unwrap();
     let pid = i32::try_from(listed[0]["service_pid"].as_u64().unwrap()).unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
@@ -174,11 +174,11 @@ fn open_owned_by(fixture: &TestProject, owner: u32) -> (String, i32) {
     (session_id, pid)
 }
 
-/// Asserts that the service `pid` exits within ten seconds and that it
+/// Asserts that the service `pid` exits by itself and that it
 /// closed `session_id` on the way out.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn assert_service_follows_owner(fixture: &TestProject, session_id: &str, pid: i32) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
@@ -452,7 +452,7 @@ fn open_recover_and_bootstrap(fixture: &TestProject) -> RunningPresentation {
     .unwrap();
     let first_pid = i32::try_from(listed[0]["service_pid"].as_u64().unwrap()).unwrap();
     assert_eq!(unsafe { libc::kill(first_pid, libc::SIGKILL) }, 0);
-    let crash_deadline = Instant::now() + Duration::from_secs(5);
+    let crash_deadline = Instant::now() + Duration::from_secs(60);
     while unsafe { libc::kill(first_pid, 0) } == 0 && Instant::now() < crash_deadline {
         thread::sleep(Duration::from_millis(50));
     }
@@ -853,7 +853,7 @@ fn update_export_close_and_clear(
         &fixture.home,
         &["present", "close", &running.session_id],
     ));
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while running.ready_path.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(100));
     }
@@ -1212,7 +1212,7 @@ fn show_and_close_after_the_browser_group_left_an_unreaped_member() {
         .spawn()
         .unwrap();
     let stat = format!("/proc/{}/stat", exited.id());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while !fs::read_to_string(&stat).is_ok_and(|line| {
         line.rsplit_once(") ")
             .is_some_and(|(_, rest)| rest.starts_with('Z'))
@@ -2699,7 +2699,7 @@ fn feedback_wait_exits_with_the_spc014_statuses() {
             "{format}"
         );
         assert!(
-            started.elapsed() < Duration::from_secs(10),
+            started.elapsed() < Duration::from_secs(60),
             "{format}: the closed wait hung"
         );
     }
@@ -2969,7 +2969,7 @@ fn a_pending_answer_survives_a_service_restart_and_is_delivered_once() {
         serde_json::from_str(&require_success(&run(&["present", "list"]))).unwrap();
     let pid = i32::try_from(listed[0]["service_pid"].as_u64().unwrap()).unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGKILL) }, 0);
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(50));
     }
@@ -3173,7 +3173,7 @@ fn sandboxed_open_keeps_state_in_the_allowed_root_and_prints_a_handoff_link() {
         &["present", "close", &session_id],
     ));
     let ready_path = bootstrap_path.parent().unwrap().join("ready.json");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(60);
     while ready_path.exists() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(100));
     }

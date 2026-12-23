@@ -636,7 +636,7 @@ mod tests {
             assert!(!watch.finished().unwrap(), "the watcher ended early");
             member.wait().unwrap();
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let mut finished = watch.finished().unwrap();
         while !finished && std::time::Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));

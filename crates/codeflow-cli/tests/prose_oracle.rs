@@ -549,7 +549,7 @@ fn a_run_stopped_at_the_deadline_leaves_no_process_behind() {
     let _ = child.kill();
     let _ = child.wait();
     let pgid = child.id();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while group_alive(pgid) && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "astro/config";
 import starlight from "@astrojs/starlight";
 import rawConfig from "./portal.config.json" with { type: "json" };
-import { validatePortalConfig } from "./scripts/lib.mjs";
+import { SITE_SEARCH, validatePortalConfig } from "./scripts/lib.mjs";
 import { prePaintScript } from "./scripts/runtime-scripts.mjs";
 import { asIsMarkdownIntegration } from "./scripts/as-is-markdown.mjs";
 
@@ -45,6 +45,7 @@ export default defineConfig({
       social: [],
       lastUpdated: true,
       pagination: true,
+      pagefind: SITE_SEARCH,
     }),
   ],
 });

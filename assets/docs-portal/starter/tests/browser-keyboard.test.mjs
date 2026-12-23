@@ -3,7 +3,7 @@ import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { focusTargetByKeyboard } from "../scripts/browser-verify.mjs";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
 import { PORTAL_ACCENT_BACKGROUNDS, renderPrimitiveTokenCss, validatePrimitiveTokens } from "../scripts/lib.mjs";
 
 test("custom accents reach rendered utility consumers across skins and appearances", async () => {
@@ -39,7 +39,7 @@ test("custom accents reach rendered utility consumers across skins and appearanc
 
 for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
   test(`${name}: bounded keyboard qualification uses the real skip link`, { timeout: 120_000 }, async (t) => {
-    const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+    const { browser, close } = await launchEngine(name, engine);
     try {
       for (const reachable of [true, false]) {
         await t.test(reachable ? "bypasses more than 160 navigation links" : "does not qualify a non-tabbable target", async () => {
@@ -56,6 +56,6 @@ for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
           } finally { await page.close(); }
         });
       }
-    } finally { await browser.close(); }
+    } finally { await close(); }
   });
 }

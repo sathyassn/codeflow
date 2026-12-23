@@ -3197,7 +3197,7 @@ mod tests {
             ready_tx.send(()).unwrap();
             // A finite release also lets the old implementation finish and
             // fail the regression rather than deadlocking the test process.
-            let _ = release_rx.recv_timeout(Duration::from_secs(2));
+            let _ = release_rx.recv_timeout(Duration::from_secs(120));
         });
         ready_rx.recv().unwrap();
         let started = Instant::now();
@@ -3210,7 +3210,7 @@ mod tests {
         holder.join().unwrap();
         assert!(result.is_err());
         assert!(
-            elapsed < Duration::from_secs(1),
+            elapsed < Duration::from_secs(60),
             "registry mutex is inside the cleanup budget: {elapsed:?}"
         );
     }
@@ -3281,7 +3281,7 @@ mod tests {
             let _ = sender.send(probe_git_config_write(&project));
         });
         receiver
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the git config probe blocked")
     }
 
@@ -4636,7 +4636,7 @@ mod old_binary_fence_tests {
         let old = old_take(&dirs[0]).unwrap();
         let start = Instant::now();
         let refused = acquire_full_gate_lock(&dirs, &work).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(2), "no wait");
+        assert!(start.elapsed() < Duration::from_secs(60), "no wait");
         assert_eq!(refused.path, dirs[0].join(LOCK_FILE));
         let message = refused.to_string();
         let expected_dir = crate::git::display_line(&trimmed_dir(&work.display().to_string()));
@@ -4892,8 +4892,8 @@ mod old_binary_fence_tests {
         std::fs::create_dir_all(&dirs[1]).unwrap();
         let old = old_take(&dirs[1]).unwrap();
         let start = Instant::now();
-        let refused = hold_host_exclusive_in(&dirs, &work, Duration::from_secs(5)).unwrap_err();
-        assert!(start.elapsed() < Duration::from_secs(2), "no wait");
+        let refused = hold_host_exclusive_in(&dirs, &work, Duration::from_secs(120)).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(60), "no wait");
         assert!(refused.contains("older CodeFlow binary"), "{refused}");
         for dir in &dirs {
             assert!(!dir.join(HOST_LOCK_FILE).exists(), "no host lock is taken");

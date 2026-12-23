@@ -16,7 +16,7 @@ import { REGENERATE, builtRuntimeScripts } from "../scripts/runtime-scripts.mjs"
 import { drawnValuesMatch } from "../scripts/figure-grammar.mjs";
 import { GitSnapshot } from "../scripts/git-snapshot.mjs";
 import { classifyPortalPages, declaredCarrierFailures, pageClassFailures } from "../scripts/page-classes.mjs";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
 import { COMPOSED_PAGE, FIGURE_FACTS_PATH, SHELL_PAGE, panelBindings, specimen, writeFigureInputs } from "./page-shapes.mjs";
 import { buildFixture, commitFixture, configureFixture, runLocalAdapter, selfContainedPortalFixture, starterRoot } from "./portal-fixture.mjs";
@@ -234,7 +234,7 @@ test("the mixed fixture renders every class and the gates name only what falls s
     try {
       for (const [engineName, engine] of Object.entries({ chromium, firefox, webkit })) {
         await context.test(engineName, async () => {
-          const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+          const { browser, close } = await launchEngine(engineName, engine);
           try {
           const page = await browser.newPage();
           const visitRoute = async (route) => { await page.goto(`${site.origin}/${route}/`, { waitUntil: "networkidle" }); };
@@ -456,7 +456,7 @@ test("the mixed fixture renders every class and the gates name only what falls s
             assert.ok(failures.some((failure) => pattern.test(failure)), `${asset}: ${failures.join("\n")}`);
           }
           } finally {
-            await browser.close();
+            await close();
           }
         });
       }

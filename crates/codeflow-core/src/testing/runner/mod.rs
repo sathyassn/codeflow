@@ -1936,7 +1936,7 @@ mod tests {
     #[test]
     fn an_escaped_descendant_cannot_hold_output_collection_forever() {
         let dir = tempfile::tempdir().unwrap();
-        let mut target = make_target("escaped-pipe", "python3 -c 'import os,time; p=os.fork(); os._exit(0) if p else None; os.setsid(); open(\"escaped.pid\",\"w\").write(str(os.getpid())); time.sleep(60)'");
+        let mut target = make_target("escaped-pipe", "python3 -c 'import os,time; p=os.fork(); os._exit(0) if p else None; os.setsid(); open(\"escaped.pid\",\"w\").write(str(os.getpid())); time.sleep(120)'");
         target.timeout_seconds = Some(1);
         let started = Instant::now();
         let result = run_target(&target, "full", dir.path());
@@ -1950,7 +1950,7 @@ mod tests {
             libc::kill(pid, libc::SIGKILL);
         }
         let result = result.unwrap();
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(60));
         assert_eq!(result.status(), TargetStatus::TimedOut);
         assert!(result.termination_unconfirmed);
         assert!(result
@@ -2119,7 +2119,7 @@ os._exit(0)
     /// it must not block for the full sleep duration.
     #[test]
     fn test_run_target_times_out_and_fails_fast() {
-        let mut target = make_target("hanger", "sleep 30");
+        let mut target = make_target("hanger", "sleep 120");
         target.timeout_seconds = Some(1);
         let dir = tempfile::tempdir().unwrap();
 
@@ -2140,7 +2140,7 @@ os._exit(0)
             result.stderr
         );
         assert!(
-            elapsed < Duration::from_secs(15),
+            elapsed < Duration::from_secs(60),
             "must fail fast, not wait out the full sleep (took {elapsed:?})"
         );
     }

@@ -11,7 +11,8 @@ import { checkDocumentExcerpts, checkEntityCrops, checkCropBudget } from "./exce
 import { checkSelectionLifecycle } from "./selection-lifecycle-browser-check.mjs";
 import { checkIframeComments } from "./iframe-comment-browser-check.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
-import { cleanUpAfter, launchOrExplain } from "./browser-start.mjs";
+import { cleanUpAfter, engineOptions, launchOrExplain } from "./browser-start.mjs";
+import { storedNotes } from "./stored-notes.mjs";
 import { renderFigure } from "../src/figure-grammar.mjs";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -154,7 +155,7 @@ try {
   for (const [name, engine] of [['chromium', chromium], ['firefox', firefox], ['webkit', webkit]]) {
     // A start that fails or times out throws a message that names the
     // browser build and the host (TSK-1552); the check still fails there.
-    const chromeBrowser = name === 'chromium' ? browser : await launchOrExplain(name, engine);
+    const chromeBrowser = name === 'chromium' ? browser : await launchOrExplain(name, engine, await engineOptions(name, browserHome));
     try { await checkSavedAppearance(chromeBrowser, origin, name); }
     finally { if (chromeBrowser !== browser) await closeOwned(name, chromeBrowser); }
   }
@@ -174,7 +175,7 @@ try {
   for (const name of (process.env.CF_PRESENT_CHIP_ENGINES ?? "").split(",").filter(Boolean)) {
     const engine = { firefox, webkit }[name];
     if (!engine) throw new Error(`Unknown engine ${name}`);
-    const other = await launchOrExplain(name, engine);
+    const other = await launchOrExplain(name, engine, await engineOptions(name, browserHome));
     try {
       reviewPosts.length = 0;
       await checkInteractiveSurface(other, origin, reviewPosts);
@@ -327,6 +328,19 @@ async function checkSubmitRace(browser, origin, reviewPosts) {
     await page.getByTestId("note-remove").first().evaluate((button) => button.click());
     await page.getByTestId("note-row").first().evaluate((row) => row.click());
     assert.equal(await page.getByTestId("composer-text").inputValue(), "Held note.", "an edit opened while the review was prepared");
+    // From here on, every change of the notes on the page is compared with the
+    // stored draft in the same step: a reload in between would bring back a
+    // note that was already sent.
+    await page.evaluate((key) => {
+      window.__draftsBehind = [];
+      window.__draftsCompared = 0;
+      new MutationObserver(() => {
+        const shown = [...document.querySelectorAll("[data-testid=note-row] .b")].map((row) => row.textContent);
+        const stored = (JSON.parse(sessionStorage.getItem(key) ?? "null")?.notes ?? []).map((note) => note.body);
+        window.__draftsCompared += 1;
+        if (JSON.stringify(shown) !== JSON.stringify(stored)) window.__draftsBehind.push({ shown, stored });
+      }).observe(document.querySelector("[data-testid=notes-list]"), { childList: true });
+    }, "cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001");
     // The save begun before Submit lands while the review is prepared.
     await page.evaluate(() => window.__gates.blob.release());
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=note-row]").length === 2);
@@ -337,8 +351,7 @@ async function checkSubmitRace(browser, origin, reviewPosts) {
     assert.equal(reviewPosts[0].instruction, "Sent instruction.");
     assert.deepEqual(await page.getByTestId("note-row").locator(".b").allInnerTexts(), ["Held note."], "the held note did not stay pending");
     assert.equal(await page.locator("#cf-feedback-panel textarea").inputValue(), "", "the sent instruction was kept");
-    const draft = await page.evaluate(() => JSON.parse(sessionStorage.getItem("cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001") ?? "null"));
-    assert.deepEqual(draft?.notes.map((note) => note.body), ["Held note."], "the held note left the draft");
+    await storedNotes(page, "019f9b53-a341-7fa7-84c2-5f198ceea001", ["Held note."], "the held note left the draft");
 
     // The verdict resets after each send, so the second review chooses again.
     await page.getByLabel("Verdict").selectOption("approve_with_notes");
@@ -346,6 +359,9 @@ async function checkSubmitRace(browser, origin, reviewPosts) {
     await page.waitForFunction(() => document.querySelectorAll("[data-testid=note-row]").length === 0);
     assert.equal(reviewPosts.length, 2);
     assert.deepEqual(reviewPosts[1].notes.map((note) => note.body), ["Held note."]);
+    const drafts = await page.evaluate(() => ({ compared: window.__draftsCompared, behind: window.__draftsBehind }));
+    assert.ok(drafts.compared >= 3, `the notes changed three times on the page, compared ${drafts.compared}`);
+    assert.deepEqual(drafts.behind, [], "the stored draft changed later than the notes on the page");
     process.stdout.write("submit race passed: fitting holds the review fixed, a second press sends nothing, and a note saved meanwhile stays pending until it is sent\n");
   } finally {
     await context.close();
@@ -813,8 +829,11 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     });
   }
 
-  // Text note (tools open composer directly)
+  // Text note (tools open composer directly). The pin of a selection closes the
+  // notes sheet at this width, so the sheet opens only after the chip shows:
+  // opened earlier, it closes again under the tool.
   await selectFixtureText(page);
+  await waitForTextChip(page, "Text note selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Keep this exact wording.");
   if ((await page.locator(".cf-note-row").count()) !== 1) throw new Error("Text note did not land in the rail");
@@ -829,11 +848,16 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
 
   // Limit
   await selectFixtureText(page);
+  await waitForTextChip(page, "Second text note selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Second note body.");
+  // At the limit the pin of a selection leaves the sheet open, so the tool is
+  // pressed at once. The pin names the limit too: waiting for that message
+  // before the press would hide a tool that does nothing.
   await selectFixtureText(page);
   await clickTool("tool-add-text");
   await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 10000 });
+  assert.equal(await page.getByTestId("composer").count(), 0, "The tool opened a composer past the note limit");
   if ((await page.locator(".cf-note-row").count()) !== 2) {
     throw new Error("Review note limit was not enforced before creating an unsendable review");
   }
@@ -934,6 +958,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   }
 
   await selectFixtureText(page);
+  await waitForTextChip(page, "Text excerpt selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Text excerpt check.");
   const textReview = await submitCapturedReview();
@@ -1112,10 +1137,14 @@ async function assertBundledFonts(page) {
   }
 }
 
+// The words stand at the top first, so the chip of their pin, which floats
+// below them and above the notes sheet, stays clear of the sheet's tools.
 async function selectFixtureText(page) {
   await page.evaluate(() => {
-    const text = document.getElementById("selection-target")?.firstChild;
+    const target = document.getElementById("selection-target");
+    const text = target?.firstChild;
     if (!text) throw new Error("Selection fixture missing");
+    target.scrollIntoView({ block: "start", behavior: "instant" });
     const range = document.createRange();
     range.setStart(text, 0);
     range.setEnd(text, 11);

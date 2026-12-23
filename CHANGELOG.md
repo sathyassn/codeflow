@@ -105,6 +105,15 @@ steps under Security to replace packages with known vulnerabilities.
   disappears while the guard reads the list.
 
 <!-- codeflow:release-impact patch -->
+- **On a slow or busy machine the guards refuse fewer harmless Git commands.**
+  They now wait 8 seconds instead of 3 for an answer from Git, and still refuse
+  the command when none comes. A guard that gives up after 20 seconds now
+  first ends the Git processes it waits for. While another one is being started
+  it can wait only about a tenth of a second, because the refusal must come in
+  time. If that start takes longer, such as on a disk that does not answer,
+  these Git processes can stay.
+
+<!-- codeflow:release-impact patch -->
 - **The `work-records` and `work-checks` steps of `codeflow ci` are much faster
   on large merges.** In three tests with 20 or 100 commits and 55 new records,
   the whole command took 1 to 3 seconds instead of 10 to 50.
@@ -116,6 +125,23 @@ steps under Security to replace packages with known vulnerabilities.
 <!-- codeflow:release-impact patch -->
 - **`codeflow update` no longer removes the last line break of
   `.codeflow/docs-portal.json`.**
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal build now fails when its search index is missing, empty or
+  incomplete.** It used to report success, and the published search box then
+  found nothing. If your portal has its own `pagefind: false` in
+  `astro.config.mjs`, its build stops after the update until you also change
+  `export const SITE_SEARCH = true;` to `export const SITE_SEARCH = false;` in
+  the portal's `scripts/lib.mjs`.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal's browser checks can start Firefox on macOS 27.** The
+  system protects the folder of an installed Firefox, and the check's own
+  Firefox waited there without end. It now gets a folder of its own.
+
+<!-- codeflow:release-impact patch -->
+- **In a presentation, a note you have just sent can no longer come back as a
+  draft when you reload the page at that moment.**
 
 ### Security
 

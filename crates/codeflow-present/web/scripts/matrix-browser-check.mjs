@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { LIKENESS_FLOOR, NEARBY_OFFSETS, REGISTRATION_SLACK, gridShape, inkGrid, likeness, placed } from "./likeness.mjs";
 import { codeflowBinary } from "./codeflow-binary.mjs";
+import { storedNotes } from "./stored-notes.mjs";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = resolve(webRoot, "../../..");
@@ -628,7 +629,7 @@ try {
   assert.equal(restoredArea.block_id, "screenshot", "lifecycle, draft: the area note lost its block");
   assert.ok(restoredArea.block_label, "lifecycle, draft: the area note lost its block label");
   assert.equal(restoredArea.excerpt, undefined, "lifecycle, draft: the restored area note carries an excerpt");
-  assert.equal(await page.evaluate((id) => sessionStorage.getItem(`cf-present-draft:${id}`), sessionId), null, "lifecycle, draft: kept after submit");
+  await storedNotes(page, sessionId, null, "lifecycle, draft: kept after submit");
   await armComment(page);
   const earlier = page.getByTestId("feedback-history");
   await earlier.waitFor({ timeout: 20_000 });
