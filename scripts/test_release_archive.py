@@ -744,6 +744,19 @@ class ArchivedAssembleTests(ArchiveCase):
         self.verdict()
         self.assertEqual(self.state()["version"], "2.1.0")
 
+    def test_breaking_entries_stand_first_in_their_group(self) -> None:
+        self.repo.fragment("a", [("patch", "One"), ("patch", "Breaking: two")], "Changed")
+        self.repo.fragment("m", [("patch", "Three")], "Changed")
+        self.repo.fragment("z", [("minor", "Four"), ("major", "Five")], "Changed")
+        self.repo.write_stamps("3.0.0")
+        self.assemble()
+        text = (self.repo.root / "CHANGELOG.md").read_text().split("## [2.0.0]")[0]
+        self.assertEqual(
+            re.findall(r"(?m)^### \w+|^- \*\*(?:.+?)\*\*", text),
+            ["### Added", "- **Add a flag.**", "### Changed", "- **Breaking: two.**", "- **Five.**",
+             "- **One.**", "- **Three.**", "- **Four.**", "### Fixed", "- **Fix the parser.**"],
+        )
+
     def test_only_none_entries_make_no_new_version(self) -> None:
         for name in ["TSK-001", "TSK-002"]:
             (self.repo.root / f"changelog.d/{name}.md").unlink()

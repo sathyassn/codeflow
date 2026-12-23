@@ -1041,8 +1041,10 @@ def fragment_entries(path: str, text: str) -> list[FragmentEntry]:
 
 def compose_fragments(fragments: list[tuple[str, str]]) -> tuple[str, list[str]]:
     """The pending section's body composed from `fragments`: the kinds in
-    their fixed order, empty kinds left out, and under each the entries by
-    fragment name, then in file order. Returns the body and the impacts."""
+    their fixed order, empty kinds left out, and under each the breaking
+    entries first, by a `major` impact or a label that starts with
+    `Breaking:`, then the others, both by fragment name and then in file
+    order. Returns the body and the impacts."""
     entries = [entry for path, text in fragments for entry in fragment_entries(path, text)]
     seen: dict[str, FragmentEntry] = {}
     for entry in entries:
@@ -1052,6 +1054,8 @@ def compose_fragments(fragments: list[tuple[str, str]]) -> tuple[str, list[str]]
                 f"pending entry label '{entry.label}' is not unique: {other.path} and {entry.path} "
                 "both carry it; each pending entry needs its own label"
             )
+    # The sort is stable, so the order stays the same otherwise.
+    entries.sort(key=lambda entry: entry.impact != "major" and not label_key(entry.label).startswith("breaking:"))
     blocks = []
     for kind in CHANGE_KINDS:
         items = [f"{entry.marker}\n{entry.text}" for entry in entries if entry.kind == kind]
