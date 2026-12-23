@@ -590,8 +590,33 @@ key to make the hook pass.
 | One carrier | A tree holds its pending entries in fragments or in one written pending section, never both; `check-pr` and `check-state` refuse both, naming the fragments and `assemble` |
 | A refusal | Names the fragment: a label two fragments share, a heading or kind it does not allow, an entry without a heading, marker or label, or a misnamed file |
 | `sync` | Stamps the version the fragments bump to and writes no section |
-| `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
+| `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow --date YYYY-MM-DD --summary-file <file>` writes the composed section into `CHANGELOG.md` above the newest published section, with the date, the summary and the comparison link, removes the fragments and runs `sync`. It refuses to run without a date or a summary. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
+
+A stopped `assemble` is finished by running the same command again:
+
+| The run stopped | What is there | The next run |
+|---|---|---|
+| Before `CHANGELOG.md` was replaced | The old file, and perhaps `.CHANGELOG.md.partial` | Starts again |
+| Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged; refuses another date or summary |
+| Before `sync` ended | The new section and old version stamps | Runs `sync` |
+
+**The two changelog files.** `CHANGELOG.md` follows the
+[changelog standard](changelog-standard.md). `CHANGELOG-ARCHIVE.md` is the
+changelog as it was up to 4.2.0, and never changes. `changelog` in
+`.release/config.json` names the archive and the address the comparison links
+start with. `check-pr`, `check-state`, `sync` and `assemble` refuse a tree that
+breaks one of these rules, and change nothing:
+
+| Rule | Detail |
+|---|---|
+| Plain files | Both are ordinary UTF-8 text files in the top folder. A missing or empty file, a link, a folder, a submodule and an executable file are refused |
+| The archive stays | It is byte for byte the one on the target. The pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
+| Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held |
+| Rewritten versions | A released version may stand in `CHANGELOG.md` as a rewrite when the archive holds its original. It needs no impact comments. Once it is on `main` it is frozen too |
+| Order | Newest first and no version twice, inside each file. A version may stand once in each |
+| Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line with the right comparison |
+| Links | A link into the archive leads to one of its headings. Every relative link in the archive leads to a file, so a page it links to stays or leaves a page behind |
 
 `check-pr` matches pending entries by label.
 
@@ -644,6 +669,7 @@ refused until the repair lands.
 | Coupled files | `Cargo.toml`, `Cargo.lock`, `.codeflow/project.toml`, `.codeflow/manifest.json`, `AGENTS.md`, `CLAUDE.md`, and the managed baselines of the last two with their manifest hashes, which `sync` writes together |
 | Configuration | Comes from the base, so a repair that changes `.release/config.json` is refused. The output names the invariant repaired |
 | Pending entries | A repair keeps every existing pending entry byte for byte. It may remove a whole fragment, a withdrawal of its labels, and never edits one. An edit waits for its own PR |
+| Changelog archive | A repair may put back only the archive of the last release, byte for byte. It never changes the words of a rewritten version |
 | Baselines and manifest | When a repair touches a managed baseline or the manifest, each baseline carries the one managed stamp of the release version and the manifest records its exact hash |
 | Still enforced | Published sections are held to their exact public source. Version non-reuse and the impact floors still apply |
 | Authority for history | The base is always judged by the configuration it carries. A PR never supplies the authority for the history it is judged against |
@@ -653,8 +679,9 @@ refused until the repair lands.
 | Checker version | A PR runs the checker in its own merge tree, so a line whose checker predates the typed repair cannot take a green repair PR. The TSK-106 review record replays that case |
 
 **Errata.** Published sections stay byte-frozen. A correction is a dated
-note in the `## Errata` block before the first version section, written as
-`- YYYY-MM-DD, X.Y.Z: note` and naming a published version.
+note in the `## Errata` block of `CHANGELOG.md`, before the first version
+section, written as `- YYYY-MM-DD, X.Y.Z: note` and naming a published version
+of either changelog file. The erratum from before the archive stays there.
 
 ### Releases ship from `main`
 
@@ -766,10 +793,10 @@ CodeFlow's routes for a critical defect:
 
 | A maintenance branch, such as `release/3.0` for a 3.0.1 patch, would change | Where | What it needs |
 |---|---|---|
-| Publication guard: the dispatch must run on `main` | `.github/workflows/release-plan-authority.yml:41`; `scripts/release.py:2173` | accept a second ref |
-| Publication guard: the source must be the current `main` tip | `.github/workflows/release-plan-authority.yml:43`; `scripts/release.py:2156` | accept a source that is not `main` |
-| Publication guard: the source must be a PR merged into `main` | `scripts/release.py:2194` | accept a merge into the branch |
-| One pending section, bumped once from the published baseline | `scripts/release.py:830`, `scripts/release.py:843` | a second live `CHANGELOG.md` section and target |
+| Publication guard: the dispatch must run on `main` | `.github/workflows/release-plan-authority.yml:41`; `verify_authority` in `scripts/release.py` | accept a second ref |
+| Publication guard: the source must be the current `main` tip | `.github/workflows/release-plan-authority.yml:43`; `verify_publication` in `scripts/release.py` | accept a source that is not `main` |
+| Publication guard: the source must be a PR merged into `main` | `verify_authority` in `scripts/release.py` | accept a merge into the branch |
+| One pending section, bumped once from the published baseline | `expected_pending` in `scripts/release.py` | a second live `CHANGELOG.md` section and target |
 | Branch protection | repository settings | rules for the new branch |
 | A fix that applies to both lines | each such pull request | landed twice, once per line |
 | Loosening a publication guard | the rows above | a security-relevant operator decision, taken with this cost stated, never a step taken under pressure |

@@ -129,6 +129,8 @@ Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 - The release tool needs a bold first sentence and an impact comment for each
   entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. Readers
   do not see the comment.
-- Until TSK-1772 changes the release tool, it refuses a date on the version
-  being prepared, and it refuses changes to the text of a released version. So
-  that version stays undated here, and old versions stay as they are.
+- The last step before a release, `release.py assemble`, writes the version with
+  its date, summary and link. [Releasing](releasing.md#pending-entries-local-checks-and-repairs)
+  shows the command and the rules for both changelog files.
+- The versions up to 4.2.0 stand in `CHANGELOG-ARCHIVE.md` as they were. Their
+  text in `CHANGELOG.md` is a rewrite.
