@@ -2239,11 +2239,31 @@ operands.
   Where an interpreter or shell runs, a quoted text on the line may be its
   code, and that code may change its directory first. So a protected name in
   such a text refuses when the guard sees that it cannot read the directory
-  in front of it (TSK-1765). A harmless line can refuse for the same reason;
-  an ordinary path outside the checkout passes this check when it is written
-  as one absolute literal, except in rare cases where a folder name in it
-  holds punctuation (TSK-1766). Text put together while a program runs is not
-  always recognized (TSK-1766). The OS sandbox and permission preset provide
+  in front of it (TSK-1765).
+  Where an interpreter runs, the guard also reads the paths its program puts
+  together from text it spells (TSK-1766): pieces that are joined or appended,
+  pieces given together to one function or method, and the fields of a format.
+  It does not know what a function does with them, so it reads them as joined
+  in their order, and a protected name after a value it cannot read refuses.
+  Text given to a call that only prints is not read this way.
+  This reading does not recognize every path. These kinds stay open:
+  - a name of which the program decodes or computes any part while it runs,
+    even one character. When the readable part of the path names a protected
+    file or folder by itself, the command still refuses. Refusing the whole
+    kind would refuse every program that opens a file under a computed name;
+  - a name of one plain word, without a dot, given alone to a method or to a
+    function the program defines. A web route looks the same;
+  - a piece the program keeps anywhere but in one plain variable;
+  - a name in a quoting operator of Perl or Ruby (TSK-1561).
+
+  A harmless line can refuse too, for example a web route that has a protected
+  name and directly follows a variable in an argument list. An ordinary path
+  outside the checkout passes this check when it is one absolute literal and
+  the first argument of a plain function such as `open`, except in rare cases
+  where a folder name in it holds punctuation. A Python command that only opens one file, and at most
+  prints what it reads or writes one literal, is read to its end: its path has
+  the verdict of the same path as one literal, whether it is joined from
+  literals or holds punctuation. The OS sandbox and permission preset provide
   the backstop.
 - A checkout named by an earlier `git worktree add`, including `-b`, `-B`
   and `--detach` and bundled flags such as `-fb`, stays protected for the rest

@@ -58,6 +58,12 @@ steps under Security to replace packages with known vulnerabilities.
   and this can include a harmless one.** The message says how to write a path
   outside the project so that this check accepts it.
 
+<!-- codeflow:release-impact patch -->
+- **The guard also refuses a protected file whose path a program joins from
+  several texts.** It reads joined and appended texts, the arguments of one call
+  and format fields. It does not recognize a name that the program decodes or
+  computes; `docs/policy-reference.md` lists what stays open.
+
 <!-- codeflow:release-impact minor -->
 - **`git apply` and `git am` accept patch files of up to 512 MiB in a guarded
   session.** The limit was 64 MiB, and a refusal now states the file's size and
@@ -78,6 +84,10 @@ steps under Security to replace packages with known vulnerabilities.
 - **Several commands that only mention a protected file in a `sed` pattern or
   in printed text are no longer refused.** Commands that would change such a
   file are still refused.
+
+<!-- codeflow:release-impact patch -->
+- **A Python command that only opens one file outside the project is no longer
+  refused because its path is joined from several texts or holds punctuation.**
 
 <!-- codeflow:release-impact patch -->
 - **You can quote file names with characters such as `#`, `*` or `[` in
