@@ -1008,6 +1008,9 @@ fn session_summary(stdin: &str) -> i32 {
 }
 
 #[cfg(test)]
+mod work_tests;
+
+#[cfg(test)]
 mod tests {
     use std::sync::mpsc::{Receiver, RecvTimeoutError};
     use std::time::Duration;

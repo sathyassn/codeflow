@@ -10272,10 +10272,10 @@ fn shell_directory_chain(count: usize, join: &str) -> String {
 /// Each chain runs once, after a control a quarter or half its length, and
 /// both times are printed. Their ratio is not judged: a loaded host changes
 /// it (TSK-1774). The work is counted instead, by
-/// `a_long_chain_costs_no_quadratic_work` in `git_guard.rs`. Here the guard
-/// has to refuse by itself: the control for a rule, as a refusal that only a
-/// time limit causes is no decision, and the long chain at its deadline at
-/// the latest.
+/// `a_long_chain_costs_the_whole_guard_no_quadratic_work` for the whole guard
+/// and by `a_long_chain_costs_no_quadratic_work` for the text it splits. Here
+/// the guard has to refuse by itself, for the rule that judges the last
+/// command and for no other.
 #[test]
 fn shell_expansion_chains_have_bounded_guard_time() {
     let tmp = tempfile::tempdir().unwrap();
@@ -10285,17 +10285,24 @@ fn shell_expansion_chains_have_bounded_guard_time() {
         " || ", " && ", "eval", "eval-or", "here", "process", "pipe", "source",
     ];
     let groups = [
-        ("git-guard", "rm -rf $PWD/x"),
-        ("exec-guard", "rm -rf $PWD/x"),
+        ("git-guard", "git.hook_integrity"),
+        ("exec-guard", "security.text_guard"),
     ]
     .into_iter()
-    .flat_map(|(guard, tail)| {
+    .flat_map(|(guard, rule)| {
         routes
             .into_iter()
-            .map(move |join| (guard, join, tail, 20, 80))
+            .map(move |join| (guard, rule, join, "rm -rf $PWD/x", 20, 80))
     })
-    .chain([("exec-guard", " || ", "python3 tool.py $PWD/x", 10, 20)]);
-    for (guard, join, tail, control_count, chain_count) in groups {
+    .chain([(
+        "exec-guard",
+        "security.text_guard",
+        " || ",
+        "python3 tool.py $PWD/x",
+        10,
+        20,
+    )]);
+    for (guard, rule, join, tail, control_count, chain_count) in groups {
         for count in [control_count, chain_count] {
             let case = format!("{guard}: {count} commands joined by {join:?}, tail={tail}");
             let run = || guard_chain_answer(tmp.path(), guard, join, tail, count, &case);
@@ -10306,14 +10313,69 @@ fn shell_expansion_chains_have_bounded_guard_time() {
                 run()
             };
             let stderr = String::from_utf8_lossy(&out.stderr);
-            let limit = git_child_limit::names_a_limit(&stderr);
-            let decided = stderr.contains("policy rule ") && !limit;
-            if out.status.code() != Some(2) || !(decided || (limit && !control)) {
-                failures.push(format!("{case}: {}: {stderr}", out.status));
+            match chain_refusal(out.status.code(), &stderr, rule, control) {
+                Ok(true) => {}
+                Ok(false) => println!("{case}: a time limit came first, the rule is not checked"),
+                Err(why) => failures.push(format!("{case}: {why}: {stderr}")),
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Whether a guard refused a chain for `rule` alone (`Ok(true)`), or only
+/// because a time limit came first (`Ok(false)`). A slow host can cause that,
+/// so it is an answer for the long chain. It is none for the control, which
+/// has to show the rule.
+fn chain_refusal(
+    code: Option<i32>,
+    stderr: &str,
+    rule: &str,
+    control: bool,
+) -> Result<bool, String> {
+    if code != Some(2) {
+        return Err(format!("not refused, exit {code:?}"));
+    }
+    if git_child_limit::names_a_limit(stderr) {
+        return if control {
+            Err("refused by a time limit alone".into())
+        } else {
+            Ok(false)
+        };
+    }
+    let mut named: Vec<_> = stderr
+        .split("policy rule ")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    named.dedup();
+    if named == [rule] {
+        Ok(true)
+    } else {
+        Err(format!("refused for {named:?} and not for {rule}"))
+    }
+}
+
+/// The judgement above, on written answers: another rule fails at both
+/// lengths, and a time limit counts for the long chain only.
+#[test]
+fn a_chain_refused_for_another_rule_fails() {
+    let answer = |rule: &str| format!("codeflow git-guard: BLOCKED: policy rule {rule} (block)\n");
+    let expected = "git.hook_integrity";
+    let right = answer(expected);
+    let other = answer("git.push_to_protected");
+    let both = format!("{right}{other}");
+    let limit = format!("{right}  {}", git_child_limit::child_exceeded());
+    for control in [true, false] {
+        let judge = |code, stderr: &str| chain_refusal(code, stderr, expected, control);
+        assert_eq!(judge(Some(2), &right), Ok(true));
+        assert_eq!(judge(Some(2), &format!("{right}{right}")), Ok(true));
+        assert!(judge(Some(2), &other).is_err());
+        assert!(judge(Some(2), &both).is_err());
+        assert!(judge(Some(2), "").is_err());
+        assert!(judge(Some(0), &right).is_err());
+        assert_eq!(judge(Some(2), &limit).is_ok(), !control);
+    }
 }
 
 /// A run that has not finished by now has hung: the guard refuses by itself
