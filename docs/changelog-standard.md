@@ -124,8 +124,9 @@ Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 
 ## In CodeFlow's own repository
 
-- Entries that are not released yet stand in `changelog.d/`, one file per pull
-  request, so the changelog has no `Unreleased` part.
+- New entries stand in `changelog.d/`, one file per pull request, until the
+  release tool joins them into the next version. So the changelog has no
+  `Unreleased` part.
 - The release tool needs a bold first sentence and an impact comment for each
   entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. Readers
   do not see the comment.

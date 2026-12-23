@@ -36,7 +36,8 @@ to the archive.
 
 A repository without CodeFlow leaves out step 5, and a reviewer checks the
 result. One that already follows the standard needs only step 5. CodeFlow itself
-cannot do step 2 or 3 with today's release tool; TSK-1772 changes both together.
+cannot do step 2 or 3 with today's release tool; TSK-1772 changes the tool first
+and then does both steps.
 
 ## What exists today, and what is missing
 
@@ -49,10 +50,18 @@ cannot do step 2 or 3 with today's release tool; TSK-1772 changes both together.
 | Dash rule | Reads `docs/`, `project-management/` and the skills | Does not read the changelog |
 | Other repositories | Release impact fields in pull requests, with CodeFlow | A changelog rule, template and check |
 
-## The archive and the release tool change together (TSK-1772)
+## First the release tool, then the archive (TSK-1772)
 
-One pull request adds the archive, the new `CHANGELOG.md` and the change to
-`release.py`. The changed tool checks:
+CodeFlow needs two pull requests. A required check judges each pull request with
+the `release.py` that is on `main`, and today's version refuses an archive.
+
+1. The first changes `release.py`. The tool then accepts a repository with an
+   archive and one without. While there is none, today's rules hold.
+2. The second starts when the first is on `main`. It adds the archive and the new
+   `CHANGELOG.md` with the rewritten versions, and names the archive in
+   `.release/config.json`.
+
+When the configuration names an archive, the changed tool checks:
 
 - **A plain file.** `CHANGELOG-ARCHIVE.md` is an ordinary text file in Git, in
   the top folder. A link, a submodule or a file that is not UTF-8 text is
@@ -79,10 +88,10 @@ changes nothing. Released versions in the new file are protected as before.
 ## What changes besides
 
 - **`changelog.d/`** stays as it is; its entries follow the standard.
-- **`assemble`** takes the summary and the date as input, writes them with the
-  comparison link, and refuses to run without them. The date is the day the
-  release was prepared. Publication does not compare it with the clock, so a
-  stopped release can be tried again from the same source.
+- **`assemble`** takes the summary and the date as input once there is an
+  archive, writes them with the comparison link, and refuses to run without them.
+  The date is the day the release was prepared. Publication does not compare it
+  with the clock, so a stopped release can be tried again from the same source.
 - **`codeflow update`** brings the standard as the rule file
   `.codeflow/rules/changelog.md`. It never creates or edits a `CHANGELOG.md`. The
   page `docs/changelog-standard.md` then becomes a link to the rule file.
@@ -137,11 +146,12 @@ without a part such as `-rc.1`, and that stays.
 
 ## What it costs
 
-- **TSK-1772:** the archive and the change to `release.py`, with tests; two tests
-  and one scan that name `CHANGELOG.md`; the release configuration, runbook and
-  checklist; and a decision record that amends ADR-0062 and ADR-0082. The
-  rewrite covers 558 entries, each checked against the old text; 4.0.0 and 3.0.0
-  hold 448 of them and take the short form.
+- **TSK-1772:** two pull requests, with the change to `release.py` and its tests
+  in the first and the archive in the second; two tests and one scan that name
+  `CHANGELOG.md`; the release configuration, runbook and checklist; and a
+  decision record that amends ADR-0062 and ADR-0082. The rewrite covers 558
+  entries, each checked against the old text; 4.0.0 and 3.0.0 hold 448 of them
+  and take the short form.
 - **TSK-1773:** one rule file, one policy key and one check, with tests.
 - **Other repositories:** one small pull request each to start, one with the
   rewritten versions, and with CodeFlow another one to turn the check on, after
