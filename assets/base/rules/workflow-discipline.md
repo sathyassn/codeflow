@@ -75,8 +75,9 @@ during development, not only before a merge. Take the points in order; 5 and
    owner (the operator) or a project team member wants it fixed now. Do not
    ship it quietly. Bring them three options and a recommendation: fix now,
    ship and fix by a named date, or change the requirement. They decide; if
-   they differ, the owner does. Other work goes on. A show stopper never gets
-   these options.
+   they differ, the owner does. Before the merge each "must" criterion is met
+   or has a recorded decision to ship, with an owner and a date. Other work
+   goes on. A show stopper never gets these options.
 4. **Everything else ships and is fixed after,** once the fault is known to
    be small; until then point 6 applies. The lead (the primary) decides, and
    the reviewer checks the decision. Before the merge it gets a task with an

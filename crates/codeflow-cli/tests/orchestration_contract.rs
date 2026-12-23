@@ -2764,7 +2764,7 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
     for (path, required) in [
         ("assets/base/claude/agents/cf-reviewer.md", "Follow that skill as the same-family fallback, including its triggered reads and verdict format."),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Return one verdict for the full commit SHA. Include `head`, `widened`, `checklists_loaded`, `test_quality`, `not_verified`"),
-        ("assets/base/agents/skills/cf-review/SKILL.md", "Use `approved` only when all non-deferred criteria and required gates"),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Use `approved` only when each non-deferred criterion passes on the reviewed head or has a recorded decision to ship"),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Otherwise return `changes_requested`."),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Follow `.codeflow/rules/workflow-discipline.md` (\"Review verdicts\" and \"Ground it in evidence\")"),
         ("assets/base/agents/skills/cf-consult/SKILL.md", "`VERDICT: approved|changes_requested at <head>`"),
