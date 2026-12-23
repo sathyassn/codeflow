@@ -189,9 +189,9 @@ asks for just that.
   `SETTLED_DISSENT` rule, or the host stops for the operator. When review
   findings are acted on, they are batched per
   [findings](resources/quality/findings.md); a repeat without a new
-  hypothesis or changed evidence is not progress. A deterministic or safety
-  gate is fixed or honored; its redness alone neither authorizes bypass nor
-  makes the operator choose an implementation tactic.
+  hypothesis or changed evidence is not progress. A red
+  gate is decided by the discipline rules' "When a check fails or an issue
+  turns up", never bypassed.
 - **Bounded parallelism.** Parallelize independent discovery and implementation
   only when it shortens the critical path: one owner, branch and worktree per
   task; shared contracts and integration serialized; concurrency capped from
@@ -437,9 +437,9 @@ settled artifact and its source/evidence coverage.
 A Codex host runs this test-running review as [Codex host](references/codex-host.md)
 sets out.
 
-Any confirmed issue returns to its responsible primary and designated executor
+Any issue to fix now returns to its responsible primary and designated executor
 as [findings](resources/quality/findings.md) sets out, fixed in the same open
-PR. A deterministic failure or unverified criterion blocks completion. If the
+PR. A red gate or an unverified "must" criterion follows the same guide. If the
 selected Claude judgment primary is unavailable, record the fallback and
 reduced assurance; never report that the selected Claude judgment primary
 reviewed the work.
@@ -455,5 +455,4 @@ reference's reply rule sets out. Only an implementation or repository-editing
 documentation run hands off to `cf-ship`.
 
 When a stage fails, return it to its owner as the workflow-lifecycle map sets
-out, then repeat only the affected verification and review; a failed gate is
-never authority to bypass it.
+out, then repeat only the affected verification and review.

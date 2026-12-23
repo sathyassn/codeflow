@@ -915,7 +915,7 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
     conditional(
         "cf-model-orchestrator/resources/quality/completion.md",
         BLOCKERS,
-        "with redness classified as in",
+        "what counts as a result",
         "only when a check is red or unfinished",
     ),
     conditional(
@@ -972,8 +972,8 @@ pub const CONDITIONAL_READS: &[ConditionalRead] = &[
     conditional(
         ORCH_SKILL,
         FINDINGS,
-        "Any confirmed issue returns to its responsible primary",
-        "only when review confirms an issue",
+        "Any issue to fix now returns to its responsible primary",
+        "only when review finds an issue to fix now",
     ),
     conditional(
         "cf-develop/SKILL.md",

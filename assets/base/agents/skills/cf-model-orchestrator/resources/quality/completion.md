@@ -9,8 +9,9 @@ its PR body show:
 - every acceptance criterion not marked deferred is evidenced, and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;
-- required deterministic gates are green, with redness classified as in
-  [blocker navigation and gate redness](blockers-and-gates.md);
+- required deterministic gates are green, and each red check and unmet
+  criterion has its decision under the discipline rules' "When a check fails
+  or an issue turns up" ([what counts as a result](blockers-and-gates.md));
 - the PR's required evidence exists and is cited, hosted checks awaited only
   as `cf-ship` step 7 says, never an open-ended poll; the operator received
   the readiness report with the PR URL the tool printed; no agent merged a
@@ -22,10 +23,9 @@ its PR body show:
 - design and implementation proportionality are approved;
 - every finding from every review, material and minor, is recorded in the
   one findings record linked from the PR's review row (the reviewer's
-  verdict) as finding, severity, disposition and evidence, with a disposition that
-  [materiality and prioritization](materiality.md) defines: fixed, with the
-  commit; tracked once, with its home and event trigger; or dropped, with the
-  reason. A minor finding never blocks, and it is never left unrecorded;
+  verdict) as finding, severity, disposition and evidence: fixed, with the
+  commit; tracked once, with its task, owner and date; or dropped, with the
+  reason;
 - changed prose that meets the `cf-editorial-review` trigger has its
   editorial approval;
 - no unresolved critical/high security issue or material assumption remains;
