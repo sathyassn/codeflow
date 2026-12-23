@@ -85,8 +85,7 @@ description: Land finished work (docs and capability updates, then a PR through 
 8. Merge by target once required *checks* are evidenced green, locally or in
    completed CI jobs (a gate is the check, not the job name). For red or
    unfinished CI jobs, follow
-   [PR checks](references/pr-checks.md#red-or-stuck-checks); a red check the
-   host does not require ships only with its decision there. The primary merges a
+   [PR checks](references/pr-checks.md#red-or-stuck-checks). The primary merges a
    green, reviewed PR into an `integration/` branch no protected-branch policy
    covers (`main`, `master`, `.codeflow/policy.json` globs) without fast
    forward or with `codeflow integrate <branch> --into <target>`, once the

@@ -77,9 +77,7 @@ fires:
   task to planning. For each criterion, name its `AC-n` and answer both
   questions. Is it supported by evidence on this revision? Does the result
   achieve the outcome for the affected user? Record file:line or reproducible
-  evidence and a short explanation. No evidence means `not_verified`. An unmet
-  or unproven "must" criterion holds approval until its decision under point 3
-  of the guide. After-release criteria are never verified at build
+  evidence and a short explanation. No evidence means `not_verified`. After-release criteria are never verified at build
   time. Record them as `deferred` with an owner, window, and follow-up.
 - Verify every ticket or work-item key or ID in the PR/MR title, description,
   and commits in the repository's configured tracker. Confirm each item exists
@@ -265,8 +263,8 @@ Count a root cause once and link its related sites.
 Use `approved` only when each non-deferred criterion passes on the reviewed
 head or has a recorded decision to ship, with an owner and a date, all
 required gates, including applicable scanner floors, pass there, Blocking
-is empty, and the required disclosures are present. A check the host requires
-must pass, always; a decision never settles it. A confirmed live secret,
+is empty, and the required disclosures are present. A check the host requires must
+have passed; each other failed test needs its decision under the guide. A confirmed live secret,
 reachable injection, or critical/high security finding with confirmed or
 likely confidence blocks. Otherwise return `changes_requested`. In a
 `cf-consult` review, close with `VERDICT: approved|changes_requested at <head>`.

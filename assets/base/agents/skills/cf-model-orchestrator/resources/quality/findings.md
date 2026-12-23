@@ -73,8 +73,7 @@ to the reviewer who raised it. Conflicting remedies are investigated against
 the mechanism, the impact evidence and the accepted contract. One consolidated
 decision goes to the operator in the departure form under
 [blocker navigation](blockers-and-gates.md) only when resolution needs
-operator-owned intent, authority or risk acceptance. Findings to fix now are
-fixed in the open task's PR.
+operator-owned intent, authority or risk acceptance.
 
 Apply the accepted batch as one apply-and-verify cycle (stacked dependents from
 Change impact stay separate) and re-verify the impact set. The finder

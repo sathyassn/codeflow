@@ -849,7 +849,7 @@
     {
       "id": "CF-GOV-002",
       "level": "hard",
-      "statement": "Missing product intent, public contracts, security boundaries, authority, risk tolerance, or irreversible choices block for a well-framed operator decision; local reversible details follow repository evidence without inventing requirements. Discoverable or technical blockers are reproduced and isolated; the same thing is never run again unchanged. A safe accepted-outcome-preserving strategic route may proceed, while retry counts or job-name redness alone do not transfer an implementation tactic to the operator. A red check, a finding or a missed criterion is understood first and then decided by the one guide; an unfinished CI job is missing evidence, not a failed test.",
+      "statement": "Missing product intent, public contracts, security boundaries, authority, risk tolerance, or irreversible choices block for a well-framed operator decision; local reversible details follow repository evidence without inventing requirements. Discoverable or technical blockers are reproduced and isolated; the same thing is never run again unchanged. A safe accepted-outcome-preserving strategic route may proceed, while retry counts or job-name redness alone do not transfer an implementation tactic to the operator. A red check, a finding or a missed criterion is understood first and then decided by the one guide.",
       "sources": [
         {
           "path": ".codeflow/rules/workflow-discipline.md",
@@ -2298,7 +2298,7 @@
     {
       "id": "CF-QA-013",
       "level": "hard",
-      "statement": "A gate is the verification check, not the CI job name. Model consensus never turns a red completed check green. A CI job that never completed (runner loss, OOM, timeout, billing) is missing job evidence, not a failed check; a completed same-check in a sibling job or local codeflow test satisfies that gate. A check that never ran anywhere and has no local equivalent is a missing gate, never a pass: it is still owed with an owner and a date, and holds the merge only when the host requires it. Agents never merge a protected target.",
+      "statement": "A gate is the verification check, not the CI job name. Model consensus never turns a red completed check green. A CI job that never completed (runner loss, OOM, timeout, billing) is missing job evidence, not a failed check; a completed same-check in a sibling job or local codeflow test satisfies that gate. A check that never ran anywhere and has no local equivalent is a missing gate, never a pass. Agents never merge a protected target.",
       "sources": [
         {
           "path": ".agents/skills/cf-model-orchestrator/resources/quality/blockers-and-gates.md",

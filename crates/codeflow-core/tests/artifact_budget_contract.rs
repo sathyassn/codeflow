@@ -1225,8 +1225,8 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
                 "every finding from every review, material and minor, is recorded in the one findings record linked from the PR's review row (the reviewer's verdict) as finding, severity, disposition and evidence",
             ),
             (
-                "a deferral has a task, an owner and a date",
-                "tracked once, with its task, owner and date; or dropped, with the reason;",
+                "full test and host checks",
+                "each check the host requires has passed, and a full test owed at this point has run to its end on exactly this version, with a decision on each failed test",
             ),
         ],
     ),
@@ -1265,7 +1265,7 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "red check pointer",
-                "a red check the host does not require ships only with its decision there",
+                "For red or unfinished CI jobs, follow [PR checks](references/pr-checks.md#red-or-stuck-checks).",
             ),
             ("cleanup after every landing", "Clean up after every landing, with proof"),
         ],

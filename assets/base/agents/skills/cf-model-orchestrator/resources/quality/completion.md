@@ -11,10 +11,10 @@ its PR body show:
   check fails or an issue turns up", and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;
-- each required check owed at this point has passed: the repository's own
-  full test and every check the host requires. A decision settles only a
-  missed criterion or a check that is not required, never the red required
-  check that showed it ([what counts as a result](blockers-and-gates.md));
+- each check the host requires has passed, and a full test owed at this point
+  has run to its end on exactly this version, with a decision on each failed
+  test ([what counts as a result](blockers-and-gates.md)); a release tag
+  needs a full run that passed;
 - the PR's required evidence exists and is cited, hosted checks awaited only
   as `cf-ship` step 7 says, never an open-ended poll; the operator received
   the readiness report with the PR URL the tool printed; no agent merged a
@@ -26,9 +26,7 @@ its PR body show:
 - design and implementation proportionality are approved;
 - every finding from every review, material and minor, is recorded in the
   one findings record linked from the PR's review row (the reviewer's
-  verdict) as finding, severity, disposition and evidence: fixed, with the
-  commit; tracked once, with its task, owner and date; or dropped, with the
-  reason;
+  verdict) as finding, severity, disposition and evidence;
 - changed prose that meets the `cf-editorial-review` trigger has its
   editorial approval;
 - no unresolved critical/high security issue or material assumption remains;
