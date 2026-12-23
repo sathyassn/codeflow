@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-KACSZ2NG.js.br",
-      "name": "service/app-KACSZ2NG.js.br",
+      "bom-ref": "service/app-FDSWFPGK.js.br",
+      "name": "service/app-FDSWFPGK.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "50309b4769f97b4dc36505525367179d2664de24a1f3fa5b72a812b79939d8d0"
+          "content": "a6d75d9b5646bb124aa032f190edbd6a81c313d06b2daf5fb8c4de96e6168f51"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-KACSZ2NG.js.gz",
-      "name": "service/app-KACSZ2NG.js.gz",
+      "bom-ref": "service/app-FDSWFPGK.js.gz",
+      "name": "service/app-FDSWFPGK.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0cbcb8f9101f4d5ea1050fcb4d1bdaa9c3f483a87ae002b2423c45c2f69c30ad"
+          "content": "8b9dff9d9ba301a0e7c06bdf02d447267d623fff4781ee04a3a694a40aeda3c7"
         }
       ]
     },

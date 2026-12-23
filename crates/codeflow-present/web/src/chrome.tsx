@@ -435,7 +435,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     return undefined;
   }, [appearance, settingsOpen]);
 
-  useEffect(() => {
+  // A layout effect: the stored draft changes in the same step as the notes
+  // on the page, so a reload never brings back a note that was just sent.
+  useLayoutEffect(() => {
     if (!closedRef.current) writeDraft(config.session_id, config.revision, notes, verdict, instruction);
   }, [notes, verdict, instruction]);
   useEffect(() => {
