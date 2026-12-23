@@ -909,10 +909,10 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
             .filter(|line| line.ends_with("(over twice the baseline)"))
             .collect::<Vec<_>>()
     };
-    let named = marked(&slow);
+    let slow_lines = marked(&slow);
     assert!(
-        named.len() == 1 && named[0].starts_with("work next: latency ratio "),
-        "{named:?}"
+        slow_lines.len() == 1 && slow_lines[0].starts_with("work next: latency ratio "),
+        "{slow_lines:?}"
     );
     assert!(marked(&recorded).is_empty());
     let mut unknown = recorded.clone();
