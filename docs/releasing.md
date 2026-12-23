@@ -25,7 +25,9 @@ Each release stage has one actor and one gate, and no later stage can
 reinterpret an earlier decision.
 
 - Architecture decision record ADR-0062 (release state lives in the normal
-  work PR) is the one operative record for release state.
+  work PR) is the one operative record for release state. A changelog archive
+  changes one point of it:
+  [the date of a written version](#why-the-old-changelog-is-an-archive).
 - It superseded ADR-0061 (a maintained candidate PR), which superseded
   ADR-0012 (git-cliff calculates the version). Read those two as history,
   never as current procedure.
@@ -599,23 +601,25 @@ again:
 | The run stopped | What is there | The next run |
 |---|---|---|
 | Before `CHANGELOG.md` was replaced | The old file, and perhaps `.CHANGELOG.md.partial` | Starts again |
-| Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged; refuses another date or summary |
+| Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged, also when only `none` entries are left; refuses another date or summary |
 | Before `sync` ended | The new section and old version stamps | Runs `sync` |
 
 **A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
 changelog and never changes, and `CHANGELOG.md` follows the
 [changelog standard](changelog-standard.md). A repository has an archive when
-`changelog` in its `.release/config.json` names it, together with the address
-the comparison links start with. The tool reads this from the tree it judges.
+`changelog` in its `.release/config.json` names it: `archive`, its file name;
+`archive_sha256`, the SHA-256 of its bytes; and `repository`, the address the
+comparison links start with. The tool reads this from the tree it judges.
 Until then the rules for one file hold as before, and a file named
-`CHANGELOG-ARCHIVE.md` without the setting is refused. With an archive,
-`check-pr`, `check-state`, `sync` and `assemble` refuse a tree that breaks one of
-these rules, and change nothing:
+`CHANGELOG-ARCHIVE.md` without the setting is refused. The reasons are under
+[Why the old changelog is an archive](#why-the-old-changelog-is-an-archive).
+With an archive, `check-pr`, `check-state`, `sync` and `assemble` refuse a tree
+that breaks one of these rules, and change nothing:
 
 | Rule | Detail |
 |---|---|
-| Plain files | Both are ordinary UTF-8 text files in the top folder. A missing or empty file, a link, a folder, a submodule and an executable file are refused |
-| The archive stays | It is byte for byte the one on the target. The pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
+| Plain files | Both are ordinary UTF-8 text files in the top folder. A missing or empty file, a link, a folder, a submodule and an executable file are refused, in a commit and in the working folder. Where git ignores the executable bit of the folder (`core.fileMode` is off), the one in its index counts |
+| The archive stays | Its bytes have the SHA-256 the setting names, also those of a version that is not released yet. `check-pr` also compares it with the target: it is byte for byte the same, and the pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
 | Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held |
 | Rewritten versions | A released version may stand in `CHANGELOG.md` as a rewrite when the archive holds its original. It needs no impact comments. Once it is on `main` it is frozen too |
 | Order | Newest first and no version twice, inside each file. A version may stand once in each |
@@ -673,7 +677,8 @@ refused until the repair lands.
 | Coupled files | `Cargo.toml`, `Cargo.lock`, `.codeflow/project.toml`, `.codeflow/manifest.json`, `AGENTS.md`, `CLAUDE.md`, and the managed baselines of the last two with their manifest hashes, which `sync` writes together |
 | Configuration | Comes from the base, so a repair that changes `.release/config.json` is refused. The output names the invariant repaired |
 | Pending entries | A repair keeps every existing pending entry byte for byte. It may remove a whole fragment, a withdrawal of its labels, and never edits one. An edit waits for its own PR |
-| Changelog archive | A repair may put back only the archive of the last release, byte for byte. It never changes the words of a rewritten version |
+| Changelog archive | A repair may put back only the archive whose SHA-256 the configuration names |
+| Rewritten versions | A repair never changes the words of a rewritten version, only its heading and its link. A changelog too broken to parse is read heading by heading. When the check cannot show that each released text stays the same, as after a lost heading or with two different texts for one version, it refuses the repair, and a person has to decide |
 | Baselines and manifest | When a repair touches a managed baseline or the manifest, each baseline carries the one managed stamp of the release version and the manifest records its exact hash |
 | Still enforced | Published sections are held to their exact public source. Version non-reuse and the impact floors still apply |
 | Authority for history | The base is always judged by the configuration it carries. A PR never supplies the authority for the history it is judged against |
@@ -687,6 +692,32 @@ note in the `## Errata` block of `CHANGELOG.md`, before the first version
 section, written as `- YYYY-MM-DD, X.Y.Z: note` and naming a published version.
 With an archive, the version may stand in either file, and an erratum from before
 the archive stays there.
+
+#### Why the old changelog is an archive
+
+Decided on 23 December 2026 (TSK-1772). The old changelog moves to
+`CHANGELOG-ARCHIVE.md` byte for byte and never changes again. `CHANGELOG.md`
+starts anew by the [changelog standard](changelog-standard.md) and may hold a
+released version in new words when the archive holds its original.
+
+| Decision | Reason |
+|---|---|
+| Keep the old text in an archive and rewrite beside it | The old entries describe source code, checks and task numbers, and readers could not use them. Each new statement can still be checked against its original |
+| The configuration names the SHA-256 of the archive | A release from before the archive does not hold it, and the archive may hold a version that is not released yet. Without the digest only `check-pr`, which has a target to compare with, would see a change there |
+| The tree that is judged says whether it has an archive | `check-pr` runs with the configuration of the target, and the pull request that adds the archive changes that configuration |
+| `assemble` takes the date and the summary | The standard asks for both and for a comparison link. The date is the day the release was prepared. Nothing compares it with the clock, so a stopped publication can be tried again from the same source |
+| The tool lands first, the archive in a second pull request | The required check `release impact` runs the `release.py` of `main`, and the one from before this decision refuses an archive |
+
+This changes two points of earlier decisions for a repository with an archive:
+the pending heading of ADR-0062 has a date once `assemble` has written it, and
+`assemble` in ADR-0082 also writes the date, the summary and the link. Released
+text stays frozen, and pending entries still live in fragments.
+
+It has a price. There are two files. A page the archive links to can only be
+removed when a page stays in its place. A mistake in a rewritten version on
+`main` is corrected by an erratum. And when someone changes the archive and its
+digest together, in text no release holds yet, only `check-pr` sees it: it
+compares both trees, while `check-state` reads one.
 
 ### Releases ship from `main`
 
