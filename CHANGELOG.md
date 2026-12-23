@@ -105,6 +105,11 @@ steps under Security to replace packages with known vulnerabilities.
   disappears while the guard reads the list.
 
 <!-- codeflow:release-impact patch -->
+- **On a slow or busy machine the guards refuse fewer harmless Git commands.**
+  They now wait 8 seconds instead of 3 for an answer from Git, and still refuse
+  the command when none comes.
+
+<!-- codeflow:release-impact patch -->
 - **The `work-records` and `work-checks` steps of `codeflow ci` are much faster
   on large merges.** In three tests with 20 or 100 commits and 55 new records,
   the whole command took 1 to 3 seconds instead of 10 to 50.

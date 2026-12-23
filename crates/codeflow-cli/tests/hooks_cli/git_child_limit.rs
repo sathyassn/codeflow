@@ -1,37 +1,47 @@
-//! TSK-1765: the guards end a Git child they run to read state after three
-//! seconds and refuse the command. That is the right answer on a busy
-//! runner, and it hides the verdict a test asks for. [`settled`] runs such a
-//! case again, so a test judges the verdict and never the machine.
+//! TSK-1765: the guards end a Git child they run to read state after a time
+//! limit and refuse the command. That is the right answer on a busy runner,
+//! and it hides the verdict a test asks for. [`settled`] runs such a case
+//! again, so a test judges the verdict and never the machine.
+//!
+//! The repetition stays after the limit rose from 3 to 8 seconds (TSK-1774):
+//! the two readings that failed on a hosted runner were cut off at 3
+//! seconds, so nobody knows that 8 would have been enough for them.
 
+use codeflow_core::hooks::guard_deadline::{GUARD_DEADLINE_SECS, GUARD_GIT_READ_SECS};
 use std::process::Output;
 use std::time::{Duration, Instant};
 
-/// The limit the guards put on such a child
-/// (`crates/codeflow-core/src/security/git_config.rs`).
-const LIMIT: Duration = Duration::from_secs(3);
+/// The limit the guards put on such a child.
+const LIMIT: Duration = Duration::from_secs(GUARD_GIT_READ_SECS);
 
 /// How often a case runs in all before its time-outs fail the test.
 const RUNS: usize = 3;
 
-/// Every reason a refusal gives when the limit ended a reading. The first
-/// names nothing else. The second also stands for output that cannot be read
-/// or is too long. The others replace the reason, so they stand for every
-/// reading fault as well.
+/// The refusal that names nothing but the limit.
+pub(super) fn child_exceeded() -> String {
+    format!("cannot verify Git configuration: child exceeded {GUARD_GIT_READ_SECS} seconds")
+}
+
+/// The refusal of a guard whose readings together reached its own deadline.
+fn guard_deadline() -> String {
+    format!("the guard reached no decision within {GUARD_DEADLINE_SECS} seconds")
+}
+
+/// The reasons that replace [`child_exceeded`], so they stand for every
+/// other reading fault as well.
 ///
 /// Two readings give no reason of their own when the limit ends them: the
 /// repository check of an agent's push form (`agent_transport.rs`) and the
 /// check for a `post-index-change` hook (`ref_authority.rs`). They only
 /// withhold a relief, so a case that needs one fails at once.
-const REASONS: [&str; 6] = [
-    "cannot verify Git configuration: child exceeded 3 seconds",
-    "cannot verify Git configuration: read failed or exceeded 3 seconds / 4 MiB",
+const REPLACED: [&str; 4] = [
     "cannot read the Git configuration that defines an alias",
     "cannot list the files the Git call stages",
     "cannot establish that a Git directory or work tree the line sets is the repository Git would use without it",
     "its configuration cannot be read",
 ];
 
-/// Whether `out`, the answer of a hook that ran for `took`, is the refusal
+/// Whether `out`, the answer of a hook that ran for `took`, is a refusal
 /// the limit causes. A child that reached the limit kept the hook running
 /// for at least that long. A real reading fault has no such wait, so the
 /// time tells the two apart where the reason does not.
@@ -39,7 +49,9 @@ fn timed_out(out: &Output, took: Duration) -> bool {
     let stderr = String::from_utf8_lossy(&out.stderr);
     out.status.code() == Some(2)
         && took >= LIMIT
-        && REASONS.iter().any(|reason| stderr.contains(reason))
+        && (stderr.contains(&child_exceeded())
+            || stderr.contains(&guard_deadline())
+            || REPLACED.iter().any(|reason| stderr.contains(reason)))
 }
 
 /// The answer of `run` to `case`, for the caller to hold against its full
@@ -95,8 +107,16 @@ mod tests {
         }
     }
 
-    const SLOW: Duration = Duration::from_millis(3_100);
+    const SLOW: Duration = Duration::from_millis(GUARD_GIT_READ_SECS * 1_000 + 100);
     const FAST: Duration = Duration::from_millis(200);
+
+    /// Every reason a refusal gives when the limit ended a reading.
+    fn reasons() -> Vec<String> {
+        [child_exceeded(), guard_deadline()]
+            .into_iter()
+            .chain(REPLACED.map(String::from))
+            .collect()
+    }
 
     /// Gives `answers` in order and returns the settled one with the number
     /// of runs it took.
@@ -112,7 +132,7 @@ mod tests {
 
     #[test]
     fn a_time_out_runs_the_case_again_and_the_next_answer_counts() {
-        for reason in REASONS {
+        for reason in &reasons() {
             let (out, runs) = settle(&[(2, reason, SLOW), (0, "", FAST)]);
             assert_eq!((out.status.code(), runs), (Some(0), 2), "{reason}");
             // A wrong answer after a time-out is the answer, too.
@@ -120,7 +140,11 @@ mod tests {
             assert_eq!(out.stderr, b"another rule", "{reason}");
             assert_eq!(runs, 2, "{reason}");
         }
-        let (out, runs) = settle(&[(2, REASONS[0], SLOW), (2, REASONS[2], SLOW), (0, "", FAST)]);
+        let (out, runs) = settle(&[
+            (2, &child_exceeded(), SLOW),
+            (2, REPLACED[0], SLOW),
+            (0, "", FAST),
+        ]);
         assert_eq!((out.status.code(), runs), (Some(0), 3));
     }
 
@@ -134,13 +158,17 @@ mod tests {
             // Wrong at once: another reason, however long it took, and
             // another exit code.
             (2, "policy rule git.hook_integrity (block)", SLOW),
-            (1, REASONS[0], SLOW),
+            (
+                2,
+                "cannot verify Git configuration: output is over 4 MiB",
+                SLOW,
+            ),
+            (1, &child_exceeded(), SLOW),
             // A real reading fault gives the same reason without the wait.
-            (2, REASONS[1], FAST),
-            (2, REASONS[2], FAST),
-            (2, REASONS[3], FAST),
-            (2, REASONS[4], FAST),
-            (2, REASONS[5], FAST),
+            (2, REPLACED[0], FAST),
+            (2, REPLACED[1], FAST),
+            (2, REPLACED[2], FAST),
+            (2, REPLACED[3], FAST),
         ] {
             let (out, runs) = settle(&[(code, stderr, took)]);
             assert_eq!(out.status.code(), Some(code), "{stderr}");
@@ -153,20 +181,19 @@ mod tests {
     #[should_panic(expected = "reached its limit in all 3 runs of a case")]
     fn three_time_outs_fail() {
         settle(&[
-            (2, REASONS[0], SLOW),
-            (2, REASONS[1], SLOW),
-            (2, REASONS[2], SLOW),
+            (2, &child_exceeded(), SLOW),
+            (2, &guard_deadline(), SLOW),
+            (2, REPLACED[0], SLOW),
         ]);
     }
 
-    /// The guards still write every reason and still have this limit, so a
-    /// changed text or limit is changed here too.
+    /// The guards still write every reason that replaces the limit's own, so
+    /// a changed text is changed here too. The tests below and
+    /// `a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline` see the
+    /// two texts that name a limit.
     #[test]
-    fn the_reasons_and_the_limit_are_the_guards_own() {
-        let reader = include_str!("../../../codeflow-core/src/security/git_config.rs");
-        for (reason, source) in REASONS.into_iter().zip([
-            reader,
-            reader,
+    fn the_replaced_reasons_are_the_guards_own() {
+        for (reason, source) in REPLACED.into_iter().zip([
             include_str!("../../../codeflow-core/src/security/interpreter/git_reads.rs"),
             include_str!("../../../codeflow-core/src/security/interpreter/git_staging.rs"),
             include_str!("../../../codeflow-core/src/security/interpreter/git_repository.rs"),
@@ -174,19 +201,15 @@ mod tests {
         ]) {
             assert!(source.contains(reason), "no longer written: {reason}");
         }
-        let limit = format!("Instant::now() + Duration::from_secs({})", LIMIT.as_secs());
-        assert!(reader.contains(&limit));
     }
 
-    /// The real guard with a Git child that is slow once: the guard refuses
-    /// with the reason that does not name the limit, and the runner every
-    /// case uses comes to the verdict in the next run.
+    /// A repository with a harmless alias, and a folder whose `git` runs
+    /// `script` first and then the real Git, for the front of `PATH`.
     #[cfg(unix)]
-    #[test]
-    fn a_child_that_is_slow_once_leaves_the_verdict() {
-        use super::super::{
-            codeflow, git, guard_payload, init_repo, run_once, run_with_stdin, write_agent_policy,
-        };
+    fn repository_with_a_git_that(
+        script: &str,
+    ) -> (tempfile::TempDir, std::path::PathBuf, std::ffi::OsString) {
+        use super::super::{git, init_repo, write_agent_policy};
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -206,15 +229,11 @@ mod tests {
         assert!(!real.is_empty(), "git is on PATH");
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        // The read that sleeps, counted down by each one.
-        let count = dir.path().join("count");
         let wrapper = bin.join("git");
+        let script = script.replace("{dir}", dir.path().to_str().unwrap());
         std::fs::write(
             &wrapper,
-            format!(
-                "#!/bin/sh\ncase \" $* \" in *' --show-prefix '*) n=$(($(cat '{0}') - 1)); echo $n > '{0}'; if [ $n -eq 0 ]; then sleep 4; fi ;; esac\nexec '{real}' \"$@\"\n",
-                count.display()
-            ),
+            format!("#!/bin/sh\n{script}\nexec '{real}' \"$@\"\n"),
         )
         .unwrap();
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -222,19 +241,48 @@ mod tests {
             std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
         )
         .unwrap();
+        (dir, root, path)
+    }
+
+    /// The real guard with a Git child that is slow once: the guard refuses
+    /// with the reason that does not name the limit, and the runner every
+    /// case uses comes to the verdict in the next run.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_is_slow_once_leaves_the_verdict() {
+        use super::super::{codeflow, guard_payload, run_once, run_with_stdin};
+
+        // The read that sleeps, counted down by each one.
+        let (dir, root, path) = repository_with_a_git_that(&format!(
+            "case \" $* \" in *' --show-prefix '*) n=$(($(cat '{{dir}}/count') - 1)); echo $n > '{{dir}}/count'; if [ $n -eq 0 ]; then exec sleep {}; fi ;; esac",
+            GUARD_GIT_READ_SECS + 5
+        ));
+        let count = dir.path().join("count");
         let mut cmd = codeflow();
         cmd.args(["hook", "git-guard"])
             .current_dir(&root)
             .env("PATH", &path);
         let payload = guard_payload("git inspect", &root);
-        // The guard reads the configuration several times. One of these
-        // reads is the alias reading that drops the reason of its failure.
-        let nth = (1..=12)
+        // Without a slow read: how many readings the guard makes in a row.
+        std::fs::write(&count, "1000").unwrap();
+        let start = Instant::now();
+        let out = run_with_stdin(&mut cmd, &payload);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let left = std::fs::read_to_string(&count).unwrap();
+        let readings = 1_000 - left.trim().parse::<i32>().unwrap();
+        println!(
+            "`git inspect`: {readings} readings in {:?}",
+            start.elapsed()
+        );
+        // One of these reads is the alias reading that drops the reason of
+        // its failure.
+        let nth = (1..=readings)
             .find(|nth| {
                 std::fs::write(&count, nth.to_string()).unwrap();
                 let start = Instant::now();
                 let out = run_once(&mut cmd, payload.as_bytes());
-                String::from_utf8_lossy(&out.stderr).contains(REASONS[2])
+                println!("reading {nth} is slow: {:?} {out:?}", start.elapsed());
+                String::from_utf8_lossy(&out.stderr).contains(REPLACED[0])
                     && timed_out(&out, start.elapsed())
             })
             .expect("a slow alias reading gives its own reason");
@@ -243,5 +291,56 @@ mod tests {
         let left = std::fs::read_to_string(&count).unwrap();
         assert!(left.trim().parse::<i32>().unwrap() < 0, "ran once: {left}");
         assert_eq!(out.status.code(), Some(0), "{out:?}");
+    }
+
+    /// TSK-1774: a Git that never answers any reading is refused by the
+    /// guard itself, however many readings a command takes. The guard has to
+    /// exit by itself: a guard its harness ends at the hook timeout lets the
+    /// command pass in Codex and Grok. `limits.rs` keeps the guard's deadline
+    /// inside that timeout, and here only a hang reaches the two minutes.
+    #[cfg(unix)]
+    #[test]
+    fn a_git_that_never_answers_is_refused_by_the_guard_itself() {
+        use super::super::{codeflow, guard_payload, run_once};
+
+        let (dir, root, path) =
+            repository_with_a_git_that("echo \"$*\" >> \"$CHILDREN\"; exec sleep 600");
+        let cases = [
+            ("git-guard", "git inspect"),
+            ("git-guard", "git add -A"),
+            ("git-guard", "git status && git inspect && git inspect"),
+            ("exec-guard", "git inspect"),
+            ("exec-guard", "git add -A"),
+        ];
+        let (answers, answered) = std::sync::mpsc::channel();
+        for (at, (guard, command)) in cases.into_iter().enumerate() {
+            let children = dir.path().join(format!("children-{at}"));
+            let mut cmd = codeflow();
+            cmd.args(["hook", guard, "--contract", "3"])
+                .current_dir(&root)
+                .env("PATH", &path)
+                .env("CHILDREN", &children);
+            let payload = guard_payload(command, &root);
+            let answers = answers.clone();
+            std::thread::spawn(move || {
+                let start = Instant::now();
+                let out = run_once(&mut cmd, payload.as_bytes());
+                let _ = answers.send((guard, command, out, start.elapsed(), children));
+            });
+        }
+        for _ in cases {
+            let (guard, command, out, took, children) = answered
+                .recv_timeout(Duration::from_secs(120))
+                .expect("every guard exits by itself");
+            let children = std::fs::read_to_string(children).unwrap_or_default();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            println!(
+                "{guard} `{command}`: {} Git children, {took:?}: {stderr}",
+                children.lines().count()
+            );
+            assert!(!children.is_empty(), "{guard} `{command}` asked no Git");
+            assert_eq!(out.status.code(), Some(2), "{guard} `{command}`: {stderr}");
+            assert!(timed_out(&out, took), "{guard} `{command}`: {stderr}");
+        }
     }
 }

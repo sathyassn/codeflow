@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use crate::hooks::guard_deadline::GUARD_GIT_READ_SECS;
+
 pub(crate) type Environment = BTreeMap<String, String>;
 type ConfigValue<'a> = (&'a str, &'a str, &'a [u8]);
 
@@ -151,6 +153,32 @@ thread_local! {
     pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// When one reading of Git's state has to end. [`bounded_output`] takes
+/// nothing else and only [`ReadingDeadline::start`] makes one, so every
+/// reading has the one declared limit, [`GUARD_GIT_READ_SECS`].
+#[derive(Clone, Copy)]
+pub(crate) struct ReadingDeadline(Instant);
+
+impl ReadingDeadline {
+    /// The deadline of a reading that starts now.
+    pub(crate) fn start() -> Self {
+        Self(Instant::now() + Duration::from_secs(GUARD_GIT_READ_SECS))
+    }
+
+    fn left(self) -> Duration {
+        self.0.saturating_duration_since(Instant::now())
+    }
+
+    fn is_over(self) -> bool {
+        self.left().is_zero()
+    }
+}
+
+/// The refusal of a reading whose Git child outlived the deadline.
+fn child_exceeded() -> String {
+    format!("cannot verify Git configuration: child exceeded {GUARD_GIT_READ_SECS} seconds")
+}
+
 /// `globals` contains only the options before the Git subcommand. Environment
 /// entries are allowlisted literal command-local assignments; inherited native
 /// bytes stay in the child environment. Unresolved shell expressions must be
@@ -162,7 +190,7 @@ pub(crate) fn read(
 ) -> Result<EffectiveConfig, String> {
     #[cfg(test)]
     READS.with(|reads| reads.set(reads.get() + 1));
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = ReadingDeadline::start();
     validate_environment(environment)?;
     let mut command = crate::git::command();
     command.current_dir(cwd).stdin(Stdio::null());
@@ -205,7 +233,7 @@ fn parse(
     bytes: &[u8],
     directory: &Path,
     environment: &Environment,
-    deadline: Instant,
+    deadline: ReadingDeadline,
 ) -> Result<EffectiveConfig, String> {
     if !bytes.is_empty() && !bytes.ends_with(&[0]) {
         return Err("cannot verify Git configuration: incomplete output".into());
@@ -311,7 +339,7 @@ fn parse(
 /// `git config --file`. Used for an include whose condition the caller
 /// cannot evaluate yet, such as one keyed on a worktree that does not exist.
 pub(crate) fn read_file(path: &Path, environment: &Environment) -> Result<EffectiveConfig, String> {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = ReadingDeadline::start();
     validate_environment(environment)?;
     // Include paths are canonical; Git on Windows does not accept the
     // verbatim `\\?\` spelling that canonicalization produces there.
@@ -345,7 +373,7 @@ pub(crate) fn read_file(path: &Path, environment: &Environment) -> Result<Effect
 /// [`crate::git::command`] with the same inherited `PATH`/`GIT_EXEC_PATH` while
 /// stripping `GIT_CONFIG_*` and repo-location overrides) because
 /// [`validate_environment`] rejects `PATH`/`GIT_EXEC_PATH`.
-fn runtime_prefix(deadline: Instant) -> Result<PathBuf, String> {
+fn runtime_prefix(deadline: ReadingDeadline) -> Result<PathBuf, String> {
     let mut command = crate::git::judging_command();
     command.env_remove("GIT_CONFIG").stdin(Stdio::null()).args([
         "--no-pager",
@@ -380,7 +408,7 @@ fn include_path(
     cwd: &Path,
     environment: &Environment,
     prefix: &mut Option<PathBuf>,
-    deadline: Instant,
+    deadline: ReadingDeadline,
 ) -> Result<PathBuf, String> {
     if let Some(rest) = value.strip_prefix("~/") {
         let mut home = match environment.get("HOME") {
@@ -499,7 +527,7 @@ pub(crate) fn repository_of(
     cwd: &Path,
     globals: &[String],
 ) -> Result<Option<(PathBuf, PathBuf)>, String> {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = ReadingDeadline::start();
     let mut probe = crate::git::command();
     probe.current_dir(cwd).stdin(Stdio::null());
     with_globals(&mut probe, cwd, globals)?;
@@ -526,11 +554,11 @@ pub(crate) fn repository_of(
 
 pub(crate) fn bounded_output(
     command: &mut std::process::Command,
-    deadline: Instant,
+    deadline: ReadingDeadline,
 ) -> Result<Vec<u8>, String> {
     const LIMIT: u64 = 4 * 1024 * 1024;
-    if Instant::now() >= deadline {
-        return Err("cannot verify Git configuration: child exceeded 3 seconds".into());
+    if deadline.is_over() {
+        return Err(child_exceeded());
     }
     let mut child = command
         .stdout(Stdio::piped())
@@ -550,15 +578,25 @@ pub(crate) fn bounded_output(
             .map(|_| bytes);
         let _ = sender.send(result);
     });
-    let result = receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    // Each fault has its own reason, so a slow machine is told apart from an
+    // answer that is too long or cannot be read.
+    let result = match receiver.recv_timeout(deadline.left()) {
+        Ok(Ok(bytes)) if bytes.len() as u64 <= LIMIT => Ok(bytes),
+        Ok(Ok(_)) => Err("cannot verify Git configuration: output is over 4 MiB".into()),
+        Ok(Err(error)) => Err(format!(
+            "cannot verify Git configuration: cannot read the output: {error}"
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(child_exceeded()),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("cannot verify Git configuration: the output reader stopped".into())
+        }
+    };
     let bytes = match result {
-        Ok(Ok(bytes)) if bytes.len() as u64 <= LIMIT => bytes,
-        _ => {
+        Ok(bytes) => bytes,
+        Err(why) => {
             let _ = child.kill();
             std::thread::spawn(move || child.wait());
-            return Err(
-                "cannot verify Git configuration: read failed or exceeded 3 seconds / 4 MiB".into(),
-            );
+            return Err(why);
         }
     };
     let status = loop {
@@ -568,10 +606,10 @@ pub(crate) fn bounded_output(
         {
             break status;
         }
-        if Instant::now() >= deadline {
+        if deadline.is_over() {
             let _ = child.kill();
             std::thread::spawn(move || child.wait());
-            return Err("cannot verify Git configuration: child exceeded 3 seconds".into());
+            return Err(child_exceeded());
         }
         std::thread::sleep(Duration::from_millis(5));
     };
@@ -884,7 +922,7 @@ mod tests {
             b"global\0file:/unused\0alias.st\n\xff\0local\0file:.git/config\0alias.st\nstatus\0",
             Path::new("/unused"),
             &Environment::new(),
-            Instant::now() + Duration::from_secs(3),
+            ReadingDeadline::start(),
         )
         .unwrap();
         assert_eq!(config.get("alias.st").unwrap(), Some("status"));
@@ -921,9 +959,11 @@ mod tests {
         )
         .unwrap();
         env.insert("GIT_CONFIG_GLOBAL".into(), global.to_str().unwrap().into());
-        let start = Instant::now();
-        assert!(read(dir.path(), &[], &env).unwrap_err().contains("4 MiB"));
-        assert!(start.elapsed() < Duration::from_secs(5));
+        // The size refuses it, not the time limit.
+        assert_eq!(
+            read(dir.path(), &[], &env).unwrap_err(),
+            "cannot verify Git configuration: output is over 4 MiB"
+        );
     }
 
     #[test]
@@ -963,17 +1003,21 @@ mod tests {
             .unwrap()
             .success());
         env.insert("GIT_CONFIG_GLOBAL".into(), fifo.to_str().unwrap().into());
-        // The errors name the product's three second limit. The child sleeps
-        // for longer than the test waits.
+        // Neither child ever answers: the first waits on the FIFO, the second
+        // sleeps for longer than the test waits. Both are refused, and the
+        // refusal names the product's limit.
+        let exceeded = format!(
+            "cannot verify Git configuration: child exceeded {GUARD_GIT_READ_SECS} seconds"
+        );
         let root = dir.path().to_path_buf();
         let error = within_a_minute(move || read(&root, &[], &env).map(|_| ()).unwrap_err());
-        assert!(error.contains("3 seconds"), "{error}");
+        assert_eq!(error, exceeded);
         let error = within_a_minute(|| {
             let mut child = std::process::Command::new("sh");
             child.args(["-c", "exec 1>&-; exec sleep 120"]);
-            bounded_output(&mut child, Instant::now() + Duration::from_secs(3)).unwrap_err()
+            bounded_output(&mut child, ReadingDeadline::start()).unwrap_err()
         });
-        assert!(error.contains("3 seconds"), "{error}");
+        assert_eq!(error, exceeded);
     }
 
     #[test]
@@ -993,7 +1037,7 @@ mod tests {
     #[test]
     fn prefix_include_resolves_against_git_runtime_prefix() {
         let (dir, mut env) = fixture();
-        let prefix = runtime_prefix(Instant::now() + Duration::from_secs(3)).unwrap();
+        let prefix = runtime_prefix(ReadingDeadline::start()).unwrap();
         assert!(prefix.is_absolute(), "{}", prefix.display());
 
         let global = dir.path().join("global");
@@ -1115,7 +1159,7 @@ mod tests {
             b"global\0file:/unused\0include.path\n~other/extra\0",
             dir.path(),
             &env,
-            Instant::now() + Duration::from_secs(3),
+            ReadingDeadline::start(),
         )
         .unwrap_err();
         assert!(
@@ -1134,7 +1178,7 @@ mod tests {
         );
 
         // An expired deadline fails closed when resolving the runtime prefix.
-        let err = runtime_prefix(Instant::now()).unwrap_err();
+        let err = runtime_prefix(ReadingDeadline(Instant::now())).unwrap_err();
         assert!(
             err.contains("cannot verify") && err.contains("exceeded"),
             "{err}"

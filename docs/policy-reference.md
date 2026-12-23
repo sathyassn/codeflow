@@ -2445,7 +2445,7 @@ origin and all values for multi-valued keys. Lookup folds section and variable
 names to lowercase while preserving subsection case, as Git does. Alias names
 are case-insensitive. Relative file origins resolve from Git's repository
 base, including invocations from subdirectories. A malformed configuration,
-include loop, unsupported include-path interpolation, or read beyond three
+include loop, unsupported include-path interpolation, or read beyond eight
 seconds or 4 MiB is reported as "cannot verify". Missing
 includes contribute nothing, as in Git, and remain in the diagnostic inventory.
 The include inventory is limited to 128 entries.
