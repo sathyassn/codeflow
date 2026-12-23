@@ -169,6 +169,83 @@ export async function checkUnsentReview(browser, origin) {
     assert.deepEqual((await shownReview(page)).notes, ["The first note."]);
   });
 
+  // The open editor asks before anything takes its place.
+  const assertAsks = async (page, typed) => {
+    await page.getByTestId("discard-prompt").waitFor({ timeout: 5_000 });
+    assert.equal(await page.getByTestId("discard-prompt").locator("p").innerText(), "This note is not saved yet.");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), typed);
+    await page.getByRole("button", { name: "Keep writing" }).click();
+    await page.getByTestId("discard-prompt").waitFor({ state: "detached" });
+  };
+
+  await run("text added while a note is being saved stays in the editor", async (page) => {
+    await startAreaNote(page, "The first words.");
+    await page.getByTestId("composer-text").fill("The first words. And more.");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.getByTestId("note-row").waitFor();
+    assert.equal(await page.getByTestId("composer").count(), 1, "the end of the save closed the editor over new text");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "The first words. And more.");
+    await page.getByTestId("composer-save").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    assert.deepEqual((await shownReview(page)).notes, ["The first words. And more."]);
+  });
+
+  await run("turning Comment off asks before it drops unsaved text", async (page) => {
+    await page.getByTestId("tool-whole-doc").click();
+    await page.getByTestId("composer-text").fill("Still writing.");
+    for (const button of ["comment-leave", "comment-btn"]) {
+      await page.getByTestId(button).click();
+      await assertAsks(page, "Still writing.");
+    }
+    await page.getByTestId("composer-save").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    // An editor whose text is the saved note does not hold Comment on, also
+    // when a shortcut key turns it off.
+    await page.getByTestId("note-edit").click();
+    await page.getByTestId("composer-text").waitFor();
+    await page.getByTestId("comment-leave").focus();
+    await page.keyboard.press("c");
+    await page.getByTestId("composer").waitFor({ state: "detached", timeout: 5_000 });
+  });
+
+  await run("Whole document and a note in the list ask before they drop unsaved text", async (page) => {
+    await saveDocumentNote(page, "A saved note.");
+    await page.getByTestId("tool-whole-doc").click();
+    await page.getByTestId("composer-text").fill("Still writing.");
+    for (const button of ["tool-whole-doc", "note-row", "note-edit"]) {
+      await page.getByTestId(button).evaluate((element) => element.click());
+      await assertAsks(page, "Still writing.");
+    }
+    await page.getByTestId("composer-save").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    assert.deepEqual((await shownReview(page)).notes, ["A saved note.", "Still writing."]);
+  });
+
+  await run("the text of an open editor comes back after a reload", async (page) => {
+    const reloadOpenEditor = async (typed) => {
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByTestId("composer-text").waitFor({ timeout: 5_000 });
+      assert.equal(await page.getByTestId("composer-text").inputValue(), typed);
+      await page.getByTestId("composer-save").click();
+      await page.getByTestId("composer").waitFor({ state: "detached" });
+      assert.deepEqual((await shownReview(page)).notes, [typed]);
+    };
+    await page.getByTestId("tool-whole-doc").click();
+    await page.getByTestId("composer-text").fill("A new note.");
+    await reloadOpenEditor("A new note.");
+    await page.getByTestId("note-edit").click();
+    await page.getByTestId("composer-text").fill("An edited note.");
+    await reloadOpenEditor("An edited note.");
+    // Discarded text stays gone.
+    await page.getByTestId("tool-whole-doc").click();
+    await page.getByTestId("composer-text").fill("Discarded.");
+    await page.getByTestId("composer-cancel").click();
+    await page.getByTestId("discard-note").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    await reload(page);
+    assert.equal(await page.getByTestId("composer").count(), 0, "the reload brought back discarded text");
+  });
+
   assert.deepEqual(failures, [], `${failures.length} unsent review cases failed`);
 }
 
