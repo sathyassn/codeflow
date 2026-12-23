@@ -14,7 +14,7 @@
   },
   "service": {
     "entrypoints": {
-      "present.app": "/app/assets/app-FDSWFPGK.js",
+      "present.app": "/app/assets/app-SFFBVNT2.js",
       "present.style": "/app/assets/app-6HDL7UBL.css"
     },
     "inline": {
@@ -58,14 +58,14 @@
         ]
       },
       {
-        "request_path": "/app/assets/app-FDSWFPGK.js",
-        "stored_path": "service/app-FDSWFPGK.js.br",
+        "request_path": "/app/assets/app-SFFBVNT2.js",
+        "stored_path": "service/app-SFFBVNT2.js.br",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "br",
-        "raw_bytes": 127795,
-        "encoded_bytes": 37310,
-        "sha256": "a6d75d9b5646bb124aa032f190edbd6a81c313d06b2daf5fb8c4de96e6168f51",
-        "etag": "\"sha256-ptddm1ZGuxJKoDLxkO29aoHDE9BrLa9fuMTeluYWj1E=\"",
+        "raw_bytes": 128494,
+        "encoded_bytes": 37551,
+        "sha256": "4db09c1ea1128be73fb9cdd8b10e028be7cdfc0df494a60d4f9989400e84ea02",
+        "etag": "\"sha256-TbCcHqESi+c/uc3YsQ4Ci+fN/A30lKYNT5mJQA6E6gI=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
@@ -98,14 +98,14 @@
         ]
       },
       {
-        "request_path": "/app/assets/app-FDSWFPGK.js",
-        "stored_path": "service/app-FDSWFPGK.js.gz",
+        "request_path": "/app/assets/app-SFFBVNT2.js",
+        "stored_path": "service/app-SFFBVNT2.js.gz",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "gzip",
-        "raw_bytes": 127795,
-        "encoded_bytes": 41966,
-        "sha256": "8b9dff9d9ba301a0e7c06bdf02d447267d623fff4781ee04a3a694a40aeda3c7",
-        "etag": "\"sha256-i53/nZujAaDnwGvfAtRHJn1iP/9Hge4Eo6aUpArto8c=\"",
+        "raw_bytes": 128494,
+        "encoded_bytes": 42214,
+        "sha256": "e63c4e006932f9ec9fd6773779e6bc66861a330e6cdbb92b9a35faac6416fcea",
+        "etag": "\"sha256-5jxOAGky+eyf1nc3eea8ZoYaMw5s27krmjX6rGQW/Oo=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
@@ -719,9 +719,9 @@
     "metrics": {
       "asset_count": 18,
       "representation_count": 36,
-      "raw_corpus_bytes": 1104135,
-      "brotli_corpus_bytes": 287950,
-      "gzip_corpus_bytes": 315062,
+      "raw_corpus_bytes": 1104834,
+      "brotli_corpus_bytes": 288191,
+      "gzip_corpus_bytes": 315310,
       "largest_gzip_chunk_bytes": 129480,
       "largest_raw_chunk_bytes": 181112,
       "largest_brotli_chunk_bytes": 129209
@@ -746,5 +746,5 @@
     "largest_gzip_chunk_bytes": 150000,
     "export_gzip_bytes": 295000
   },
-  "corpus_sha256": "f6fef5bb1c515ff4374af79444291ddbeb48a710f43c8923ab7c46174ce8e52a"
+  "corpus_sha256": "0417b12d51996ded0db2aa4d2d1ae05e72582bf800c30fd209505384c7b52502"
 }
