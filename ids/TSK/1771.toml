@@ -1,0 +1,11 @@
+id = "TSK-1771"
+uid = "612d545e-3e2d-4a67-97f0-84ba77990a76"
+kind = "TSK"
+title = "One changelog standard for CodeFlow and the projects that use it"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:10:41Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
