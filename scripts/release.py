@@ -1131,6 +1131,35 @@ def pending_text(
     names = ", ".join(path for path, _ in fragments)
     try:
         body, impacts = compose_fragments(fragments)
+        labels = {
+            path: [entry.label for entry in fragment_entries(path, text)] for path, text in fragments
+        }
+        sections = changelog_sections(written)
+        current = next(
+            (item for item in sections if semver(item.version) > semver(baseline)), None
+        )
+        differs = "" if current is None else (
+            f"CHANGELOG.md holds the pending section {current.version}, which differs from "
+            f"the section the fragments compose ({names}); finish `release.py assemble`, "
+            f"or move the section's entries into fragments, before `sync`"
+        )
+        if assembling and archived and current is not None:
+            # A stopped `assemble` left the written section and some of its
+            # fragments. The section is the truth when it holds each of them
+            # unchanged, so the next run only has to remove them. This comes
+            # before the rules for a new section: what is left may be only
+            # `none` entries, which could not make one.
+            if not holds_entries(current, fragments):
+                fail(differs)
+            if head is not None and (head.date, head.summary) != (
+                current.date, section_summary(current.body)
+            ):
+                fail(
+                    f"CHANGELOG.md already holds {current.version} from a stopped `assemble` with "
+                    "another date or summary; finish with the same --date and --summary-file, "
+                    "then edit the section in its reviewed pull request"
+                )
+            return Pending(written, None, current.version, impacts, labels)
         highest = max(impacts, key=lambda item: IMPACT_ORDER[item])
         if highest == "none":
             fail(
@@ -1144,13 +1173,6 @@ def pending_text(
                 f"## [{version}] - {head.date}\n\n{head.summary}\n\n{body}\n\n"
                 f"[{version}]: {comparison_link(head.repository, version, baseline)}"
             )
-        labels = {
-            path: [entry.label for entry in fragment_entries(path, text)] for path, text in fragments
-        }
-        sections = changelog_sections(written)
-        current = next(
-            (item for item in sections if semver(item.version) > semver(baseline)), None
-        )
         if current is not None:
             if not assembling:
                 fail(
@@ -1159,27 +1181,8 @@ def pending_text(
                     f"run `release.py assemble` to write the fragments into the section, or move "
                     f"the section's entries into fragments"
                 )
-            if archived:
-                # A stopped `assemble` left the written section and some of its
-                # fragments. The section is the truth when it holds each of
-                # them unchanged, so the next run only has to remove them.
-                complete = holds_entries(current, fragments)
-                if complete and head is not None and (head.date, head.summary) != (
-                    current.date, section_summary(current.body)
-                ):
-                    fail(
-                        f"CHANGELOG.md already holds {current.version} from a stopped `assemble` with "
-                        "another date or summary; finish with the same --date and --summary-file, "
-                        "then edit the section in its reviewed pull request"
-                    )
-                if complete:
-                    return Pending(written, section, current.version, impacts, labels)
-            if archived or current.body != body:
-                fail(
-                    f"CHANGELOG.md holds the pending section {current.version}, which differs from "
-                    f"the section the fragments compose ({names}); finish `release.py assemble`, "
-                    f"or move the section's entries into fragments, before `sync`"
-                )
+            if current.body != body:
+                fail(differs)
             return Pending(written, section, version, impacts, labels)
         first = re.search(r"(?m)^## \[", written)
         at = first.start() if first else len(written)

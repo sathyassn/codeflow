@@ -714,6 +714,32 @@ class ArchivedAssembleTests(ArchiveCase):
                 self.assertFalse((self.repo.root / "changelog.d").exists())
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
+    def test_a_stopped_run_with_only_none_entries_left_is_finished_by_the_next(self) -> None:
+        self.repo.fragment("TSK-003", [("none", "Move a page")], "Changed")
+        self.base = self.repo.commit("docs: move a page")
+        self.stop_after_removing(2)
+        written = (self.repo.root / "CHANGELOG.md").read_text()
+        self.assertEqual([path.name for path in (self.repo.root / "changelog.d").iterdir()], ["TSK-003.md"])
+        # A `none` entry the section does not hold is no part of that run.
+        self.repo.fragment("TSK-004", [("none", "Move another page")], "Changed")
+        with self.assertRaisesRegex(release.ReleaseError, "differs from the section the fragments compose"):
+            self.assemble()
+        (self.repo.root / "changelog.d/TSK-004.md").unlink()
+        self.assertEqual(self.assemble()["fragments"], ["changelog.d/TSK-003.md"])
+        self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), written)
+        self.assertFalse((self.repo.root / "changelog.d").exists())
+        self.verdict()
+        self.assertEqual(self.state()["version"], "2.1.0")
+
+    def test_only_none_entries_make_no_new_version(self) -> None:
+        for name in ["TSK-001", "TSK-002"]:
+            (self.repo.root / f"changelog.d/{name}.md").unlink()
+        self.repo.fragment("TSK-003", [("none", "Move a page")], "Changed")
+        before = self.changed()
+        with self.assertRaisesRegex(release.ReleaseError, "carry only `none` entries"):
+            self.assemble()
+        self.assertEqual(self.changed(), before)
+
     def test_the_next_run_does_not_change_the_date_or_the_summary(self) -> None:
         self.stop_after_removing(1)
         other = self.repo.root / ".git" / "other.txt"
