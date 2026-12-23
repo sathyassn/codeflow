@@ -183,7 +183,7 @@ reviewer; another task's criteria are never changed from this PR.
  build, with the tests in the same change
        |
        v
- merge the current line in; resolve conflicts in the task
+ merge the current line in (conflicts: the same section)
        |
        v
  ONE PR, the whole task change --> review: one holistic pass, other lineage
@@ -245,8 +245,9 @@ reviewer; another task's criteria are never changed from this PR.
   The primary runs the full gate once per batch candidate and links it. A
   standalone PR is its own candidate and runs its own gate.
 - Before asking for review, the builder merges the current integration line
-  into the task branch and resolves any conflicts there, so conflicts surface
-  in the task, not in the batch gate.
+  into the task branch, so a conflict shows before the batch gate.
+  `.codeflow/rules/worktrees.md` "Where a branch starts" says how it is
+  resolved.
 - Batch landing (candidate order, the red-gate diagnosis, which merges
   reopen review) is stated once in the `cf-method` skill, "Managing a body
   of work".

@@ -150,6 +150,7 @@ clause: "A later task may build on a predecessor's reviewed head, named with
 Only an epic has an integration line, and its tasks start from the latest
 head of that line. The worktree rules, "Where a branch starts", state the
 rule in full with its exceptions. A start on a predecessor that has not
-landed is no longer the way. `codeflow work claim` and `codeflow work start`
-still accept `--on`: the release planned for 2027-01-08 warns about it, and
-the release after that refuses it. The rest of this decision stays accepted.
+landed is no longer the way. The tool still allows it with `--on`, and still
+starts from another line's head when a completed predecessor is only there.
+The release planned for 2027-01-08 warns about both, and the release after it
+refuses both. The rest of this decision stays accepted.

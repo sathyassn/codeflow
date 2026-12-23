@@ -174,7 +174,8 @@ waive the clarity, safety, review or protected-branch conditions.
    `codeflow work start <task-id>` before product edits. Its one PR carries
    the code, tests, docs, any change to its own criteria, its status and its
    acceptance block. Before review, it merges the current integration line
-   into the task branch and resolves conflicts there. Each task still
+   into the task branch; `.codeflow/rules/worktrees.md` "Where a branch
+   starts" says how a conflict is resolved. Each task still
    completes its producer verification and cross-lineage review before it
    joins a batch.
 3. **Land in batches.** When a line lands, the primary puts every PR
@@ -206,7 +207,8 @@ waive the clarity, safety, review or protected-branch conditions.
    fix goes in that task's PR, and the rest is regated.
 5. **Drift control** (long-running epics): periodically **merge** `origin/main`
    *into* the integration branch. Merge only: never rebase a shared branch;
-   rebase only task branches.
+   rebase only task branches. A merge with conflicts goes through a task of
+   the epic, as the worktree rules' "Where a branch starts" says.
 6. **Finish once.** After the last batch lands, prove the epic once on the
    integration branch (the full gate over everything, `validate --docs`, the
    capability, doc and epic-record updates), close the epic, and raise

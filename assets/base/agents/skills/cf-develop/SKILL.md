@@ -64,8 +64,8 @@ assurance.
       stop for Plan vN+1 on a material graph mutation, and log only a
       material dependency or decision change in the task.
    b. **Review**: first merge the current integration line into the task
-      branch and resolve conflicts there; for a class fix, sweep for
-      siblings first. Then get the independent review of the whole unit at
+      branch; `.codeflow/rules/worktrees.md` "Where a branch starts" says how
+      a conflict is resolved. For a class fix, sweep for siblings first. Then get the independent review of the whole unit at
       this head that `.codeflow/rules/workflow-discipline.md` "Review
       verdicts" defines, by the other lineage, with `cf-reviewer` only as the
       fallback it names. When that fallback runs, for lifecycle-tracked

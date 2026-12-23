@@ -73,11 +73,12 @@ The builder and reviewer steps repeat for each task, and the primary gates
 each batch.
 
 - **The builder**, an agent seat, takes the task from start to pull request.
-  - It starts the task from the latest head of the epic's line, or from the
-    latest `main` when the task belongs to no epic.
+  - It starts the task with `codeflow work claim` and `codeflow work start`,
+    from the branch that the worktree rules name
+    (`.codeflow/rules/worktrees.md`, "Where a branch starts").
   - It builds with the tests in the same change.
-  - It merges the current integration line into the task branch, so conflicts
-    surface in the task.
+  - It merges the current integration line into the task branch, so a conflict
+    shows before the landing. The same section says how it is resolved.
   - It opens one pull request that carries the whole task: code, tests, docs,
     the task record with its status and criteria, and the acceptance block.
   - It cites its targeted tests and the quick gate in the pull request.
@@ -151,21 +152,10 @@ each batch.
   that never landed is still the task's own pull request and keeps the
   in-branch waiver route, as does a task pull request on a branch whose
   name carries no task id.
-- A task never builds on a predecessor that has not landed. There are three
-  ways forward:
-  - The task waits until the predecessor is on `main`. An epic's line first
-    merges `main`, and its task starts from the line's new head.
-  - Both tasks belong to one epic, and the second starts once the first is on
-    the epic's line.
-  - The two are one task, when neither can land without the other.
-
-  `codeflow work claim` and `codeflow work start` still accept
-  `--on TSK-NNN@<sha>`, which starts a task from a reviewed head that has not
-  landed. Do not use it for new work.
-- A task of an epic goes straight to `main` in two cases only: later checks of
-  the epic's line need it on `main` first, or it repairs a failing `main`. It
-  starts from the latest `main`, and the epic's line merges `main` right after
-  the task lands there.
+- A task never builds on a predecessor that has not landed. It waits until the
+  predecessor's accepted change is on the branch the task must start from. The
+  worktree rules, "Where a branch starts", name that branch, the other ways
+  forward, and the two cases in which an epic's task goes straight to `main`.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 Only the operator adds process. A rule that adds a pull request, an approval,
@@ -180,7 +170,7 @@ or CI runs.**
 
 | Stage | What must hold | Checked by |
 |---|---|---|
-| Start | The task record exists and is anchored: in the epic's planning change, or, for a standalone task, at head on its own branch. Code predecessors are complete, or reviewed and pinned with `--on TSK-NNN@<sha>` | `codeflow work claim`, `codeflow work start`; CI applies the same read-only check once per pull request |
+| Start | The task record exists and is anchored: in the epic's planning change, or, for a standalone task, at head on its own branch. The accepted change of each code predecessor is on the branch this task must start from (worktree rules, "Where a branch starts"); until then the task waits. Old behaviour kept for compatibility, not for new work: the command line still accepts a reviewed head that has not landed, named with `--on TSK-NNN@<sha>`, and still takes another line's head when a completed predecessor is only there | `codeflow work claim`, `codeflow work start`; CI applies the same read-only check once per pull request |
 | Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A pull request that names neither is refused, whatever it touches | `codeflow ci` |
 | Criteria | The task may change its own criteria, and CI prints the change for the reviewer. Other records' criteria stay frozen except for completed standalone wording corrections (ADR-0080) and record-only redactions (ADR-0084). Both preserve every criterion and tag; see [acceptance waivers and redactions](#acceptance-waivers-and-redactions) | `codeflow ci` |
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
@@ -340,8 +330,21 @@ Refused, naming the cause:
 | A change to a record whose home is the line | It changes only on the line, through a planning amendment that names the epic |
 | A task whose home `main` moved by a direct commit, a merge carrying more than records, or in a state the move does not permit | The line did not agree to that home; the import check names each such record |
 | A commit that is not a merge, before or after the merge or as the whole range | The commit is work of its own; it lands through its task |
-| A merge with a resolved conflict or a change of its own | Its tree differs from the clean merge of its parents; land it through a task |
+| A merge with a resolved conflict or a change of its own | Its tree differs from the clean merge of its parents; land it through a task, as below |
 | A branch named like a sync whose history is not one | A name proves nothing |
+
+When `main` conflicts with the line, a task of the epic brings it in:
+
+1. Use a task of the epic that targets the line. When none fits, file one in
+   the epic's planning amendment.
+2. Claim and start it from the line's latest head.
+3. Merge the fetched `origin/main` into the task branch and resolve the
+   conflicts there. Keep the line's version of every record whose home is the
+   line.
+4. Have the whole task reviewed at the result, then land it as in [landing a
+   task on its epic line](#landing-a-task-on-its-epic-line-without-a-pull-request).
+   When the line moved meanwhile, merge its new head into the task branch
+   first.
 
 ### Acceptance waivers and redactions
 

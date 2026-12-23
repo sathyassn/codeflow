@@ -317,7 +317,7 @@ the table below gives the commands.
 | Spec (SPC) | `codeflow spec new --for <epic-or-task>`, when a contract consumers rely on must be pinned; approved once it has no open questions |
 | Task (TSK) in an epic | `codeflow task new` on the epic's `plan/` branch; the record is anchored in that planning change |
 | Standalone task | `codeflow task new --standalone-reason <why>` on the task's own branch; the record and the code land in the same reviewed PR |
-| Start a task | `codeflow work claim TSK-NNN`, then `codeflow work start TSK-NNN` on `task/TSK-NNN-<slug>` before editing. The task starts from the latest `main`, or, when it belongs to an epic, from the latest head of the epic's line. If a predecessor has not landed, wait for it |
+| Start a task | `codeflow work claim TSK-NNN`, then `codeflow work start TSK-NNN` on `task/TSK-NNN-<slug>` before editing. The worktree rules (`.codeflow/rules/worktrees.md`, "Where a branch starts") say which branch it starts from and what to do when a predecessor has not landed |
 | A later change of scope | One batched epic amendment on a `plan/` branch, reviewed once; a task changes only its own criteria, in its own PR, and CI prints the change for the reviewer |
 | A team tracker already owns the portfolio | Link its ids in `external_refs`; do not mirror its status, specs or task trees |
 | Operator feedback (FB) | `codeflow feedback new --topic <topic> --source chat "<summary>"` for feedback that sets a standing rule, declines or reorders planned work, or spans several units; `codeflow feedback status` places, closes, declines or supersedes it, and `codeflow feedback list` shows it by topic. Topics are `[feedback] topics` in `.codeflow/project.toml` |
@@ -600,7 +600,8 @@ Each task follows these steps, and each step has a check.
 3. **Commit small.** The hooks in the table below check every commit, merge and
    push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
    before push, and merge the current integration line into the branch before
-   asking for review, so conflicts surface in the task.
+   asking for review. The worktree rules, "Where a branch starts", say how a
+   conflict is resolved.
 4. **Open one PR for the whole task.** Its body carries a `Task:` line,
    the template sections, and the test evidence with revision and command. [How
    work moves to main](delivery.md) gives the forms of that line and says when

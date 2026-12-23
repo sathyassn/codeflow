@@ -56,8 +56,16 @@ an old line or from a local copy.
   repository moves its work to `main`.
 - **A task of an epic goes straight to `main`** in two cases only: later
   checks of the epic's line need it on `main` first, or it repairs a failing
-  `main`. It starts from the latest `main`, and the epic's line merges `main`
-  right after the task lands there.
+  `main`. It goes in this order:
+  1. Its planning record on `main` says `integration_target: main`. When the
+     record names the epic's line, a planning pull request from a `plan/`
+     branch into `main` changes that field first, while the task is still
+     `todo` or `blocked`.
+  2. From a checkout of the latest `main`, run `codeflow work claim <id>`,
+     which reads the target from the record in that checkout. Then run
+     `codeflow work start <id>` in the task's worktree.
+  3. Its pull request goes into `main`. Right after it lands, the epic's line
+     merges `main`.
 - **A task whose predecessor has not landed** has three ways forward:
   - It waits until the predecessor is on `main`, then starts from there. An
     epic's line first merges `main`, and its task starts from the line's new
@@ -65,11 +73,20 @@ an old line or from a local copy.
   - Both tasks belong to one epic: the predecessor lands on the epic's line,
     then the task starts from the line's new head.
   - The two are one task, when neither can land without the other.
+- **Conflicts** are resolved against the latest head of the branch the task
+  goes back to, for an epic's task the epic's line, and before the task lands.
+  Merge that head into the task branch, resolve there, and have the whole task
+  reviewed at the result. The landing merge is then clean. Never resolve in
+  the landing merge itself: `codeflow integrate` stops at a conflict, and
+  `codeflow ci` refuses a landing merge that resolved one. When `main`
+  conflicts with an epic's line, a task of that epic merges the latest `main`
+  into its branch and resolves it the same way.
 
-`codeflow work claim` does not enforce this yet: it still starts a task from a
-predecessor's reviewed head that has not landed, when you name it with `--on`,
-and from another line's head, when a completed predecessor is only there, so
-use neither start.
+`codeflow work claim` still allows two old ways of starting: from a
+predecessor's reviewed head that has not landed, named with `--on`, and from
+another line's head, when a completed predecessor is only there. Use neither.
+The CodeFlow release planned for 8 January 2027 warns about both, and the
+release after it refuses both.
 
 ## Work-start check
 
@@ -89,8 +106,10 @@ delete mutation, make three ordered work-start assertions:
    three assertions inside the new worktree. Absence alone never authorizes
    repair.
 3. **CURRENCY:** `codeflow work claim <id>` fetches and selects the live
-   head of the task's target; check that it is the start "Where a branch
-   starts" names. The claim records its base and source in Git. `work start`
+   base, and reports its branch and commit. Before you edit, check them
+   against the freshly fetched head that "Where a branch starts" asks for. If
+   they differ, stop: do not build on that base. The claim records its base
+   and source in Git. `work start`
    fetches and refuses a HEAD missing that base; a source advancing after the
    claim does not revoke it. Without claim metadata, start requires the base
    selected from the current fetched refs. A failed fetch refuses admission.
@@ -196,10 +215,11 @@ candidate, and a PR that becomes ready later joins the next candidate; no
 PR waits for another PR's landing or hosted run. Only correctness
 serializes: one landing candidate at a time on a line tip, while different
 lines land in parallel. Before review,
-each builder merges the current line into the task branch and resolves the
-conflicts there. The primary assembles reviewed task heads on a candidate
-from the line tip in dependency order, resolves any remaining conflicts
-there, and inspects each landing merge: a clean merge does not reopen unit
+each builder merges the current line into the task branch; "Where a branch
+starts" says how a conflict is resolved. The primary assembles reviewed task
+heads on a candidate from the line tip in dependency order, returns a head
+that conflicts to its task, and inspects each landing merge: a clean merge
+does not reopen unit
 review; a hand-resolved product hunk returns its task to a whole-unit
 review at its new head (cf-method "Land in batches" where installed). Then
 one full gate runs on the exact candidate
