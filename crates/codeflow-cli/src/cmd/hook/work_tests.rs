@@ -115,10 +115,15 @@ fn work(root: &Path, guard: &str, line: &str) -> u64 {
         panic!("{guard} gave no count: {stdout}\n{stderr}");
     };
     let (code, bytes) = result.trim().split_once(' ').unwrap();
-    // A refusal for any other reason, such as a Git that did not answer in
-    // time, is not the work of judging the line.
+    // The guard names the last command, or the limit on the scripts it reads
+    // within one line. A refusal for any other reason, such as a Git that did
+    // not answer in time, is not the work of judging the line.
     assert_eq!(code, "2", "{guard} let the chain pass: {stderr}");
-    assert!(stderr.contains("$PWD/x"), "{guard}: {stderr}");
+    let judged = ["$PWD/x", "shell code exceeds the bounded reading"];
+    assert!(
+        judged.iter().any(|reason| stderr.contains(reason)),
+        "{guard}: {stderr}"
+    );
     bytes.parse().unwrap()
 }
 
