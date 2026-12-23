@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 const DRAFT_KEY = "cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001";
 const EMPTY = { verdict: "", summary: "", notes: [] };
@@ -244,6 +245,140 @@ export async function checkUnsentReview(browser, origin) {
     await page.getByTestId("composer").waitFor({ state: "detached" });
     await reload(page);
     assert.equal(await page.getByTestId("composer").count(), 0, "the reload brought back discarded text");
+  });
+
+  // Submit or End was pressed: either the editor speaks up or the review leaves.
+  const assertEmptiedHeld = async (page, sent, questions) => {
+    await page.locator("[data-testid=discard-prompt], [data-testid=review-sent], [data-testid=toast]").first().waitFor();
+    assert.deepEqual({ questions, sent }, { questions: [], sent: [] }, "the review left with the old text of an emptied note");
+    assert.equal(await page.getByTestId("discard-prompt").locator("p").innerText(), "This note is not saved yet.");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "");
+  };
+
+  for (const button of ["end-review", "submit-all"]) {
+    await run(`${button} asks about a note that was emptied`, async (page, sent) => {
+      const questions = [];
+      page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await saveDocumentNote(page, "The old words.");
+      await page.getByTestId("note-edit").click();
+      await page.getByTestId("composer-text").fill("");
+      await pressTwice(page, button);
+      await assertEmptiedHeld(page, sent, questions);
+      // Discard leaves the note as it was saved.
+      await page.getByTestId("discard-note").click();
+      await page.getByTestId("composer").waitFor({ state: "detached" });
+      assert.deepEqual((await shownReview(page)).notes, ["The old words."]);
+    });
+  }
+
+  await run("Submit review asks about a note that was emptied while it was being saved", async (page, sent) => {
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await startAreaNote(page, "The old words.");
+    await page.getByTestId("composer-text").fill("");
+    await pressTwice(page, "submit-all");
+    await page.evaluate(() => window.__gates.blob.release());
+    await assertEmptiedHeld(page, sent, []);
+    assert.deepEqual((await shownReview(page)).notes, ["The old words."]);
+  });
+
+  for (const [button, place] of [["note-remove", "in the list"], ["composer-delete", "in the editor"]]) {
+    await run(`Remove ${place} closes the editor, and Undo brings back its text`, async (page) => {
+      await saveDocumentNote(page, "The old words.");
+      await page.getByTestId("note-edit").click();
+      await page.getByTestId("composer-text").fill("The new words.");
+      await page.getByTestId(button).evaluate((element) => element.click());
+      await page.getByTestId("composer").waitFor({ state: "detached", timeout: 5_000 });
+      assert.deepEqual((await shownReview(page)).notes, []);
+      await page.getByTestId("undo-remove").click();
+      assert.deepEqual((await shownReview(page)).notes, ["The new words."]);
+    });
+  }
+
+  await run("a sent review closes the editor of a note it took", async (page) => {
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await saveDocumentNote(page, "A saved note.");
+    await page.getByTestId("note-edit").click();
+    await page.getByTestId("composer-text").waitFor();
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    // Left open, its Save would say "Note updated." of a note that is gone.
+    assert.equal(await page.getByTestId("composer").count(), 0, "the editor of a sent note stayed open");
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+  });
+
+  // Answers each review in turn: null loses the answer after the service has
+  // the request, a function makes the answer from the request.
+  const answerReviews = async (page, answers) => {
+    const posts = [];
+    await page.route("**/app/api/reviews", async (route) => {
+      const body = route.request().postDataJSON();
+      const answer = answers[posts.length];
+      posts.push(body);
+      if (answer) await route.fulfill(answer(body));
+      else await route.abort("connectionreset");
+    });
+    return posts;
+  };
+  const received = ({ event_id }) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ event_id, state: "received" }) });
+  const submitUnanswered = async (page) => {
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("toast").getByText("Review was not submitted").waitFor();
+  };
+
+  await run("a review whose answer was lost keeps its number over a reload", async (page) => {
+    const posts = await answerReviews(page, [null, null, received]);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.locator("#cf-review-instruction").fill("The summary.");
+    await submitUnanswered(page);
+    await reload(page);
+    await submitUnanswered(page);
+    assert.equal(posts[1].event_id, posts[0].event_id, "the second try has another number, so the service records the review twice");
+    // Another review is another number.
+    await page.locator("#cf-review-instruction").fill("Another summary.");
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    assert.notEqual(posts[2].event_id, posts[0].event_id, "a changed review was sent under the old number");
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+  });
+
+  await run("a second try without the picture ends when the service has the review", async (page) => {
+    // The service refuses a known number whose content differs, and after a
+    // reload the note has no picture any more. The page reads these words.
+    const refusal = "was reused with different content";
+    assert.ok((await readFile(new URL("../../src/state.rs", import.meta.url), "utf8")).includes(`"feedback event id {} ${refusal}"`), "the service words this refusal differently now");
+    const posts = await answerReviews(page, [null, (body) => body.event_id === posts[0].event_id
+      ? { status: 400, contentType: "text/plain", body: `presentation state is corrupt: feedback event id ${body.event_id} ${refusal}` }
+      : received(body)]);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await startAreaNote(page, "A note with a picture.");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.getByTestId("note-row").waitFor();
+    await submitUnanswered(page);
+    await reload(page);
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    assert.deepEqual(posts.map(({ notes }) => Boolean(notes[0].excerpt?.image)), [true, false]);
+    assert.equal(posts[1].event_id, posts[0].event_id, "the second try has another number, so the service records the note twice");
+    assert.deepEqual(await shownReview(page), EMPTY);
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+  });
+
+  await run("a reload while a note is being saved keeps it beside a second editor", async (page) => {
+    await startAreaNote(page, "The first note.");
+    await startSecondNote(page, "The second note.");
+    await page.reload({ waitUntil: "networkidle" });
+    await page.getByTestId("composer-text").waitFor();
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "The second note.");
+    assert.deepEqual((await shownReview(page)).notes, ["The first note."]);
+  });
+
+  await run("a reload while a note is being saved brings it back once", async (page) => {
+    await startAreaNote(page, "The only note.");
+    await page.reload({ waitUntil: "networkidle" });
+    assert.equal(await page.getByTestId("composer").count(), 0, "the note came back in an editor");
+    await openNotes(page);
+    assert.deepEqual((await shownReview(page)).notes, ["The only note."]);
   });
 
   assert.deepEqual(failures, [], `${failures.length} unsent review cases failed`);
