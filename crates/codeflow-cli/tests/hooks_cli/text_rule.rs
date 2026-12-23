@@ -129,7 +129,48 @@ fn relaxed_keeps_a_retry_strict() {
     );
 }
 
-/// Whether each guard refuses `command`, exec-guard first.
+/// Whether a guard refused because of a protected file and said so. The
+/// reason stands on the line below the rule. The last line of every refusal
+/// names the policy file, so the whole text would prove nothing, and neither
+/// does exit 2: the guard's own time limit ends with it too.
+fn names_a_protected_file(out: &Output) -> bool {
+    let said = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = said.lines().collect();
+    out.status.code() == Some(2)
+        && lines.windows(2).any(|pair| {
+            pair[0].ends_with("policy rule git.hook_integrity (block)")
+                && [
+                    "policy.json",
+                    ".git/config",
+                    "policy authority metadata",
+                    "repository enforcement files",
+                ]
+                .iter()
+                .any(|name| pair[1].contains(name))
+        })
+}
+
+/// A refusal for another reason, the time limit's included, is no proof that
+/// the guard saw a protected file.
+#[test]
+fn a_refusal_for_another_reason_names_no_protected_file() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), DEFAULT);
+    let mut out = exec_guard(dir.path(), EVERYDAY, false);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(!names_a_protected_file(&out), "{out:?}");
+    out.stderr = b"codeflow exec-guard: error: BLOCKED: the guard reached no decision within 20 seconds, so it cannot show the call is allowed; refusing\n".to_vec();
+    assert!(!names_a_protected_file(&out), "{out:?}");
+    let out = exec_guard(
+        dir.path(),
+        "python3 -c 'open(d + \"/policy.json\", \"w\")'",
+        false,
+    );
+    assert!(names_a_protected_file(&out), "{out:?}");
+}
+
+/// Whether each guard refuses `command`, exec-guard first. A refusal has to
+/// name the protected file.
 fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
     let mut input = serde_json::json!({ "command": command });
     if retry {
@@ -146,7 +187,7 @@ fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
         );
         match out.status.code() {
             Some(0) => false,
-            Some(2) => true,
+            Some(2) if names_a_protected_file(&out) => true,
             _ => panic!("{guard} on {command}: {out:?}"),
         }
     })
@@ -233,7 +274,8 @@ fn a_protected_name_under_an_unknown_directory_refuses_in_every_spelling() {
 }
 
 /// The commands whose exec-guard verdict, in the relaxed or the strict
-/// outcome, is not `refused`. `@R@` stands for the checkout.
+/// outcome, is not `refused`. A refusal has to name the protected file.
+/// `@R@` stands for the checkout.
 fn other_than(refused: bool, commands: &[impl AsRef<str>]) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
     published(dir.path(), RELAXED);
@@ -243,7 +285,12 @@ fn other_than(refused: bool, commands: &[impl AsRef<str>]) -> Vec<String> {
         let command = command.as_ref().replace("@R@", &root);
         for retry in [false, true] {
             let out = exec_guard(dir.path(), &command, retry);
-            if out.status.code() != Some(if refused { 2 } else { 0 }) {
+            let as_wanted = if refused {
+                names_a_protected_file(&out)
+            } else {
+                out.status.success()
+            };
+            if !as_wanted {
                 wrong.push(format!("retry {retry}: {command}: {out:?}"));
             }
         }
