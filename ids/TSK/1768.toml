@@ -1,0 +1,11 @@
+id = "TSK-1768"
+uid = "cdfcd271-6d2d-40b0-b081-3da23b461f1f"
+kind = "TSK"
+title = "A clean-up that runs out of time is a warning, not a failed test"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:10:05Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
