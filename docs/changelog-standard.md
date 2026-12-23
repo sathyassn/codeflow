@@ -25,7 +25,9 @@ The first list is the owner's order. The second list is our addition to it.
 ## What we added
 
 - The date is the day the release was prepared, written as `YYYY-MM-DD`, and it
-  stays as written.
+  stays as written. A rewritten old version takes the date of its tag, in UTC.
+  Only when its date cannot be found anywhere does it say `date unknown`; never
+  guess a date.
 - The first version has nothing to compare with, so it links to its tag.
 - Changes that are not released yet may stand under `Unreleased` at the top.
 - A breaking entry starts with **Breaking:**. Its first sentence says what stops
@@ -55,9 +57,9 @@ and a task number, and a user cannot tell what changed for them:
 The same change by the standard:
 
 ```markdown
-- **You can bring an outdated epic branch up to date with `main` again.** A
-  push that only moves the branch forward to a commit on `main` is no longer
-  refused.
+- **You can bring an outdated, unprotected epic integration line up to date with
+  `main` again.** A push that only moves the line forward to a commit on `main`
+  is accepted, unless a check or a work record really fails.
 ```
 
 ## Template for a version
@@ -124,13 +126,16 @@ Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 
 ## In CodeFlow's own repository
 
-- Entries that are not released yet stand in `changelog.d/`, one file per pull
-  request, so the changelog has no `Unreleased` part.
-- The release tool needs a bold first sentence and an impact comment for each
-  entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. Readers
-  do not see the comment.
-- The release tool can protect an archive and write a version with its date,
-  summary and link. [Releasing](releasing.md#pending-entries-local-checks-and-repairs)
-  shows the command and the rules. It starts to do so when the old changelog
-  moves to the archive, the second step of TSK-1772. Until then the version being
-  prepared stays undated here, and old versions stay as they are.
+- New entries stand in `changelog.d/`, one file per pull request, until the
+  release tool joins them into the next version. So the changelog has no
+  `Unreleased` part.
+- The release tool needs a bold label that is not empty and an impact comment for
+  each entry there. That the label is a full sentence is our writing rule; the
+  tool does not check it. [Contributing](CONTRIBUTING.md#releasing) shows the
+  form. Readers do not see the comment.
+- `release.py assemble` puts breaking entries first in their group. It can
+  protect an archive and write a version with its date, summary and link.
+  [Releasing](releasing.md#pending-entries-local-checks-and-repairs) shows the
+  command and the rules. It starts to do so when the old changelog moves to the
+  archive, the second step of TSK-1772. Until then the version being prepared
+  stays undated here, and old versions stay as they are.
