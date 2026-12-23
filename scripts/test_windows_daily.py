@@ -1190,7 +1190,7 @@ class PlacementWiringTests(unittest.TestCase):
         self.assertNotIn("windows-tier", ci)
         for moved in ("gates-coverage", "windows-build", "windows", "windows-release-journey"):
             with self.subTest(job=moved):
-                self.assertIn("needs: reuse", ci[moved])
+                self.assertNotIn("needs:", ci[moved])
                 self.assertNotIn("tier", ci[moved])
         self.assertIn("needs.gates-coverage.result != 'skipped'", ci["gates-coverage-report"])
         self.assertIn("needs.windows-build.result == 'success'", ci["windows-tests"])

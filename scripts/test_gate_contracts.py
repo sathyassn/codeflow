@@ -5,6 +5,8 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import subprocess
 import tomllib
 from pathlib import Path
 import unittest
@@ -199,23 +201,15 @@ class GateContracts(unittest.TestCase):
         # over every partition's results. TSK-265 builds the suite once into
         # an archive the partitions run, and runs the Python journeys beside
         # the partitions. None of them may forgive a failure, and one
-        # `windows` verdict, never skipped, passes only when all of them
-        # succeeded, or when the push reuse decision named a run and all were
-        # skipped. Publication requires that verdict by its name.
+        # `windows` verdict passes only when all of them succeeded in the same
+        # run. Publication requires that verdict by its name.
         workflow = read('.github/workflows/codeflow-ci.yml')
         parts = re.split(r'^  ([A-Za-z0-9_-]+):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
         jobs = dict(zip(parts[1::2], parts[2::2]))
         windows = {key: text for key, text in jobs.items() if key.startswith('windows')}
         gated = ('windows', 'windows-build', 'windows-tests', 'windows-journeys', 'windows-release-journey')
-        self.assertEqual(set(windows), {*gated, 'windows-verdict', 'windows-image'})
+        self.assertEqual(set(windows), {*gated, 'windows-verdict'})
         checks = json.loads(read('.release/config.json'))['required_publication_checks']
-        # TSK-359: `windows-image` only reads the push's Windows runner image
-        # for the reuse decision. It runs on pushes alone and is no gate.
-        image = windows['windows-image']
-        self.assertIn("    if: github.event_name == 'push'\n", image)
-        self.assertNotIn('needs:', image)
-        self.assertNotIn('continue-on-error', image)
-        self.assertNotIn(image.split('name: ', 1)[1].split('\n', 1)[0], checks)
         for key in gated:
             with self.subTest(job=key):
                 job = windows[key]
@@ -235,7 +229,7 @@ class GateContracts(unittest.TestCase):
         self.assertIn('pattern: windows-junit-*', journeys)
         release = windows['windows-release-journey']
         self.assertIn('journey-gate.py --part python --skip-benchmark', release)
-        self.assertIn('    needs: reuse\n', release)
+        self.assertNotIn('needs:', release)
         # AC-2: one build, and partitions that run the archive without compiling.
         self.assertIn('cargo nextest archive --workspace --profile codeflow', windows['windows-build'])
         tests = windows['windows-tests']
@@ -262,15 +256,15 @@ class GateContracts(unittest.TestCase):
         controls = {
             'an inserted exit 0': workflow.replace(guard, '          if result("windows-tests") == "failure":\n'
                                                           '              sys.exit(0)\n' + guard),
-            'reuse without a named run': workflow.replace(
-                'mode = "reuse" if result("reuse") == "success" and re.fullmatch(r"[0-9]+", reused) else "full"',
-                'mode = "reuse" if result("reuse") == "success" else "full"'),
             'a dropped job result': workflow.replace(
-                'jobs = sorted(job for job in needs if job != "reuse")',
-                'jobs = sorted(job for job in needs if job not in ("reuse", "windows-release-journey"))'),
+                'for job in sorted(needs):\n                  if result(job) != "success":',
+                'for job in sorted(needs.keys() - {"windows-release-journey"}):\n                  if result(job) != "success":'),
             'a pass with no job run': workflow.replace(
-                'if mode == "full" and all(result(job) == "skipped" for job in jobs):',
+                'if all(result(job) == "skipped" for job in needs):',
                 'if False:'),
+            'a pass on another run': workflow.replace(
+                '          errors = []\n          if all(', '          if needs.get("reuse"):\n              raise SystemExit\n'
+                '          errors = []\n          if all('),
             'continue-on-error': workflow.replace('    name: windows\n', '    name: windows\n    continue-on-error: true\n'),
         }
         for label, changed in controls.items():
@@ -281,27 +275,68 @@ class GateContracts(unittest.TestCase):
         renamed = workflow.replace('    name: windows\n', '    name: windows verdict\n')
         self.assertTrue(any('exactly one job must be named' in p for p in PARITY.windows_verdict_problems(renamed)))
 
-    def test_only_a_push_reuses_a_verdict_and_the_heavy_jobs_follow_it(self):
-        # TSK-265 AC-4: pull request runs never reuse; every gate and Windows
-        # job before the verdicts is skipped exactly when the decision names
-        # a run, and the decision's token reads only.
+    def test_a_short_run_is_never_taken_for_the_full_gate(self):
+        # A pull request and a push run only the short checks. No job reads
+        # another run's result, so only a run that ran every gate itself can
+        # give the two verdicts a release needs.
+        workflow = read('.github/workflows/codeflow-ci.yml')
+        self.assertEqual(PARITY.reuse_problems(workflow), [])
+        self.assertNotIn(': write', workflow)
+        self.assertNotIn('actions: read', workflow)
+        parts = re.split(r'^  ([A-Za-z0-9_-]+):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
+        jobs = dict(zip(parts[1::2], parts[2::2]))
+        night = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        for key in ('gates-build', 'gates', 'gates-release', 'gates-coverage', 'windows-build', 'windows',
+                    'windows-release-journey'):
+            with self.subTest(job=key):
+                self.assertIn("    if: ${{ !cancelled() && " + night + " }}\n", jobs[key])
+        for key in ('gates-verdict', 'windows-verdict'):
+            with self.subTest(job=key):
+                self.assertIn("    if: ${{ always() && " + night + " }}\n", jobs[key])
+        self.assertIn('    needs: gates-build\n', jobs['gates'])
+        self.assertIn("needs.windows-build.result == 'success'", jobs['windows-tests'])
+        self.assertIn("needs.windows-tests.result != 'skipped'", jobs['windows-journeys'])
+
+    def test_no_job_reads_the_night_run_s_result(self):
+        # A red night run must not close later merges. The checks a merge
+        # needs run in these workflows; none may ask GitHub for a scheduled or
+        # dispatched run, or for the two full verdicts.
+        for name in ('codeflow-policy', 'codeflow-admission', 'codeflow-release', 'codeflow-registry'):
+            text = '\n'.join(line for line in read(f'.github/workflows/{name}.yml').splitlines()
+                             if not line.lstrip().startswith('#'))
+            with self.subTest(workflow=name):
+                for mark in ('event=schedule', 'event=workflow_dispatch', '--require "codeflow gates"',
+                             '--require windows', '--require "windows"'):
+                    self.assertNotIn(mark, text)
+        self.assertEqual(re.findall(r'--require (".+?"|\S+)', read('.github/workflows/codeflow-policy.yml')),
+                         ['"secret scan"', '"security review"'])
+
+    def test_each_gate_part_writes_its_times_to_the_run_summary(self):
+        # The next morning's reader opens the run's summary page. The parts
+        # write their targets' minutes there; scripts/partition-check.py does
+        # the same for the coverage shards and the Windows partitions.
         workflow = read('.github/workflows/codeflow-ci.yml')
         parts = re.split(r'^  ([A-Za-z0-9_-]+):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
         jobs = dict(zip(parts[1::2], parts[2::2]))
-        reuse = jobs['reuse']
-        self.assertTrue(reuse.startswith("    if: github.event_name == 'push'\n"), reuse)
-        self.assertIn('    permissions:\n      contents: read\n      actions: read\n      pull-requests: read\n', reuse)
-        self.assertNotIn(': write', workflow)
-        self.assertIn('python3 -I scripts/ci-reuse.py', reuse)
-        self.assertIn("    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (", jobs['gates'])
-        self.assertIn('    needs: [reuse, gates-build]\n', jobs['gates'])
-        # TSK-1321: the coverage and Windows jobs follow the reuse decision.
-        for key in ('gates-coverage', 'windows-build', 'windows', 'windows-release-journey'):
+        for key in ('gates', 'gates-release'):
             with self.subTest(job=key):
-                self.assertIn("    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (", jobs[key])
-                self.assertIn('    needs: reuse\n', jobs[key])
-        self.assertIn("needs.windows-build.result == 'success'", jobs['windows-tests'])
-        self.assertIn("needs.windows-tests.result != 'skipped'", jobs['windows-journeys'])
+                step = jobs[key].split("      - name: Write the gate part's times to the run summary\n", 1)[1]
+                step = step.split('\n\n', 1)[0]
+                self.assertIn('        if: always()\n        continue-on-error: true\n', step)
+                self.assertIn('target/codeflow-gate/*/run.json >> "$GITHUB_STEP_SUMMARY"', step)
+
+    @unittest.skipIf(shutil.which('jq') is None, 'the step runs jq on the Linux runner')
+    def test_the_times_table_names_each_target_slowest_first(self):
+        workflow = read('.github/workflows/codeflow-ci.yml')
+        program = re.search(r"^        run: jq -r '(.+)' target/codeflow-gate", workflow, re.M).group(1)
+        record = {'outcomes': [{'name': 'quick', 'state': 'passed', 'duration_ms': 30_000},
+                               {'name': 'slow', 'state': 'failed', 'duration_ms': 390_000},
+                               {'name': 'left out', 'state': 'skipped'}]}
+        done = subprocess.run(['jq', '-r', program], input=json.dumps(record), capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines()[2:],
+                         ['| Target | State | Minutes |', '|---|---|---|', '| slow | failed | 6.5 |',
+                          '| quick | passed | 0.5 |', '| left out | skipped | 0 |'])
 
     # TSK-1040: pull request runs share one group per pull request and queue
     # (`queue: max`, no cancellation), so no event cancels or replaces a run.
@@ -464,10 +499,9 @@ class GateContracts(unittest.TestCase):
 
     def test_release_tier_targets_leave_the_hosted_landing_gate(self):
         # TSK-449 AC-4: prose-exhaustive, read-benchmark, present-browser and
-        # present-binary-delta run in gates-release, which runs on the release
-        # candidate (a pull request into main or master), pushes to main or
-        # master, the weekly schedule and manual runs, and never on a pull
-        # request into integration/**. The landing gate parts name none of them.
+        # present-binary-delta run in gates-release, which runs at night and on
+        # a manual run, never on a pull request or a push. The landing gate
+        # parts name none of them.
         workflow = read('.github/workflows/codeflow-ci.yml')
         parts = re.split(r'^  ([A-Za-z0-9_-]+):\n', workflow.split('\njobs:\n', 1)[1], flags=re.M)
         jobs = dict(zip(parts[1::2], parts[2::2]))
@@ -478,12 +512,11 @@ class GateContracts(unittest.TestCase):
         self.assertEqual(named('gates-release'), set(release_targets))
         condition = re.search(r'^    if: (.+)$', jobs['gates-release'], re.M).group(1)
         self.assertNotIn('integration/', condition)
-        # Every push to main/master, the daily schedule, and manual dispatch run
-        # the release parts; pull requests remain relaxed.
         self.assertNotIn('pull_request', condition)
-        for event in ("github.event_name == 'push'", "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
+        self.assertNotIn("'push'", condition)
+        for event in ("github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(event, condition)
-        self.assertIn('    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n',
+        self.assertIn('    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n',
                       jobs['gates-verdict'])
         # The local full gate keeps them: the test config still gives them a
         # full mode, since a schedule tier would change the adopter schema.
@@ -672,7 +705,7 @@ class GateContracts(unittest.TestCase):
         block = workflow.split('\nconcurrency:\n', 1)[0].rsplit('\n\n', 1)[1]
         comment = ' '.join(line.removeprefix('#').strip() for line in block.splitlines())
         for needle in ('Pull request runs, reruns included', 'No other run is cancelled in progress',
-                       'push rerun', 'run_id', 'run_attempt', 'never a reuse source'):
+                       'push rerun', 'run_id', 'run_attempt'):
             with self.subTest(needle=needle):
                 self.assertIn(needle, comment)
 

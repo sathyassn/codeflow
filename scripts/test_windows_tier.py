@@ -4,7 +4,7 @@
 The steps live in .github/workflows/codeflow-ci.yml. These tests execute
 the Linux verdict in bash and the Windows verdict in Python with recorded
 job-result fixtures. scripts/gate-parity.py pins both jobs. Event placement
-is separate: full suites run only on schedule and dispatch while relaxed.
+is separate: full suites run only at night and by hand.
 """
 
 import importlib.util
@@ -63,16 +63,14 @@ def needs(**results):
     return out
 
 
-FULL_RUN = dict(reuse=("success", {"run": ""}), windows="success", windows_build="success",
+FULL_RUN = dict(windows="success", windows_build="success",
                  windows_tests="success", windows_journeys=("success", {"missing": ""}),
                  windows_release_journey="success")
-FULL_WITHOUT_REUSE = {**FULL_RUN, "reuse": "skipped"}
 
 
 class VerdictTests(unittest.TestCase):
-    """AC-3: the verdict passes only when every Windows job succeeded, or a
-    reuse named a run and every job was skipped, and names each job that is
-    not green with its result."""
+    """AC-3: the verdict passes only when every Windows job succeeded in this
+    run, and names each job that is not green with its result."""
 
     def verdict(self, results: dict, *, raw=False):
         env = {"PATH": os.environ.get("PATH", ""), "NEEDS": json.dumps(results if raw else needs(**results)),
@@ -86,19 +84,14 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(VERDICT_ENV, {"NEEDS": "${{ toJSON(needs) }}"})
         self.assertIn("shell: python3 -I {0}", JOBS["windows-verdict"])
 
-    def test_a_full_run_passes_with_successful_or_skipped_reuse(self):
-        # While main is relaxed (operator decision, 2026-11-11) the verdict
-        # runs only on the schedule and a manual dispatch, which give the push
-        # form (reuse skipped); the pull request form returns with main's
-        # checks.
-        self.assertEqual(self.verdict(FULL_RUN)[0], 0)
-        code, out = self.verdict(FULL_WITHOUT_REUSE)
+    def test_a_full_run_passes(self):
+        code, out = self.verdict(FULL_RUN)
         self.assertEqual(code, 0, out)
         self.assertIn("every Windows job passed", out)
 
     def test_windows_not_selected_is_never_a_pass(self):
-        # Every Windows job skipped with no reuse is what a line pull request
-        # would look like here. It fails: there is no "not selected" pass.
+        # Every Windows job skipped is what a pull request or a push would
+        # look like here. It fails: there is no "not selected" pass.
         skipped = {job: "skipped" for job in FULL_RUN}
         code, out = self.verdict(skipped)
         self.assertEqual(code, 1, out)
@@ -122,7 +115,7 @@ class VerdictTests(unittest.TestCase):
         code, out = self.verdict({**FULL_RUN, "windows_tests": "skipped"})
         self.assertEqual(code, 1)
         self.assertIn("windows tests concluded skipped; a full run needs it", out)
-        code, out = self.verdict({**FULL_WITHOUT_REUSE, "windows_release_journey": "skipped"})
+        code, out = self.verdict({**FULL_RUN, "windows_release_journey": "skipped"})
         self.assertEqual(code, 1)
         self.assertIn("windows release journey concluded skipped; a full run needs it", out)
 
@@ -143,18 +136,18 @@ class VerdictTests(unittest.TestCase):
             self.assertIn(name, out)
 
     def test_a_missing_dependency_entry_fails(self):
-        for job in FULL_WITHOUT_REUSE:
+        for job in FULL_RUN:
             with self.subTest(job=job):
-                results = needs(**FULL_WITHOUT_REUSE)
+                results = needs(**FULL_RUN)
                 del results[job.replace("_", "-")]
                 code, out = self.verdict(results, raw=True)
                 self.assertEqual(code, 1, out)
                 self.assertIn(f"missing dependency {job.replace('_', '-')}", out)
 
     def test_a_missing_dependency_result_fails(self):
-        for job in FULL_WITHOUT_REUSE:
+        for job in FULL_RUN:
             with self.subTest(job=job):
-                results = needs(**FULL_WITHOUT_REUSE)
+                results = needs(**FULL_RUN)
                 del results[job.replace("_", "-")]["result"]
                 code, out = self.verdict(results, raw=True)
                 self.assertEqual(code, 1, out)
@@ -165,15 +158,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("windows-new-check concluded skipped; a full run needs it", out)
 
-    def test_reuse_passes_only_when_every_job_was_skipped_and_a_run_is_named(self):
-        skipped = {job: "skipped" for job in FULL_RUN if job != "reuse"}
+    def test_another_run_s_result_never_passes_skipped_jobs(self):
+        skipped = {job: "skipped" for job in FULL_RUN}
         code, out = self.verdict({**skipped, "reuse": ("success", {"run": "123"})})
-        self.assertEqual(code, 0, out)
-        self.assertIn("actions/runs/123", out)
-        code, out = self.verdict({**skipped, "reuse": ("success", {"run": "123"}), "windows_tests": "success"})
-        self.assertEqual(code, 1)
-        self.assertIn("windows tests concluded success; a reused run skips it", out)
-        self.assertEqual(self.verdict({**skipped, "reuse": ("success", {"run": "x1"})})[0], 1)
+        self.assertEqual(code, 1, out)
+        self.assertIn("windows tests concluded skipped; a full run needs it", out)
 
 
 class BashVerdict(unittest.TestCase):
@@ -196,8 +185,7 @@ class GatesVerdictTests(BashVerdict):
     coverage not selected."""
 
     SCRIPT = GATES_SCRIPT
-    FULL = {"PARTS": "success", "RELEASE": "success", "SHARDS": "success", "REPORT": "success",
-            "REUSE": "skipped", "REUSED": ""}
+    FULL = {"PARTS": "success", "RELEASE": "success", "SHARDS": "success", "REPORT": "success"}
 
     def test_the_step_reads_no_event_base_or_tier(self):
         self.assertEqual(set(GATES_ENV), set(self.FULL))

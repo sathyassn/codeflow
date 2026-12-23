@@ -8,7 +8,6 @@ Node versions, coordinator-owned binary paths and the parts of the split
 Linux full gate, its coverage shards and their report are also checked.
 """
 
-import hashlib
 import json
 import re
 import sys
@@ -204,22 +203,20 @@ def gate_part_problems(cfg: dict, workflow: str) -> list[str]:
         guarded = GATES_IF.match(line.group(1)) if line else None
         if guarded is None:
             problems.append("the gates job's condition must be exactly `if: ${{ !cancelled() && "
-                            "needs.reuse.outputs.run == '' && (<event condition>) }}`, so it runs on "
-                            "every protected-base pull request and push the reuse decision does not "
-                            f"cover; found {line.group(1) if line else 'none'}")
+                            "(<event condition>) }}`, so nothing but the event decides whether it "
+                            f"runs; found {line.group(1) if line else 'none'}")
         expected = verdict_job()
         if norm_job(text) != norm_job(expected):
             problems.append(
                 f"`{VERDICT}` ({name}) must be exactly the verdict job: run "
-                "`if: always()` except on a draft, need the reuse, gates and "
-                "coverage jobs, and fail unless each of them succeeded or the reuse decision named a "
-                "run and all of them were skipped; any other form could let a skipped, failed or "
-                "cancelled part read as passed. Expected:\n" + expected)
-    if "    needs: [reuse, gates-build]" not in [l.rstrip() for l in gate.splitlines()]:
-        problems.append("the gates job must need exactly the reuse job, whose output its condition reads, "
-                        "and the build job (`needs: [reuse, gates-build]`)")
+                "`if: always()` on the night and manual events, need the gates and "
+                "coverage jobs, and fail unless each of them succeeded in this run; any other form "
+                "could let a skipped, failed or cancelled part, or another run's result, read as "
+                "passed. Expected:\n" + expected)
+    if "    needs: gates-build" not in [l.rstrip() for l in gate.splitlines()]:
+        problems.append("the gates job must need exactly the build job (`needs: gates-build`)")
     problems.extend(build_job_problems(jobs, gate))
-    problems.extend(reuse_job_problems(jobs))
+    problems.extend(reuse_problems(workflow))
     line = re.search(r"^ {4}if:\s*(.+?)\s*$", gate, re.M)
     guarded = GATES_IF.match(line.group(1)) if line else None
     problems.extend(coverage_job_problems(cfg, jobs, guarded.group(1) if guarded else ""))
@@ -241,11 +238,10 @@ COVERAGE_SHARDS = 3
 SHARD_FILTER = "--partition hash:${{ matrix.shard }}/@COUNT@"
 COVERAGE_CANONICAL = "cargo llvm-cov nextest --workspace --no-fail-fast --fail-under-lines 90 --profile codeflow"
 COVERAGE_JOB = """\
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (@CONDITION@) }}
+    if: ${{ !cancelled() && (@CONDITION@) }}
     name: codeflow gates (coverage ${{ matrix.shard }} of @COUNT@)
-    needs: reuse
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -390,69 +386,19 @@ def coverage_job_problems(cfg: dict, jobs: dict[str, str], condition: str,
     return problems
 
 
-# TSK-265: a push reuses a pull request run's verdict only through this job,
-# pinned exactly like the verdict: it runs on a push only, holds read-only
-# permissions and decides through scripts/ci-reuse.py, whose unit tests
-# (scripts/test_ci_reuse.py) cover each condition.
-GATES_IF = re.compile(r"^\$\{\{ !cancelled\(\) && needs\.reuse\.outputs\.run == '' && \((.+)\) \}\}$")
-REUSE_JOB = """\
-    if: github.event_name == 'push'
-    name: reuse a pull request verdict
-    needs: [ubuntu-image, windows-image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    outputs:
-      run: ${{ steps.decide.outputs.run }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          filter: blob:none
-      - name: Decide from the tree ids and the pull request run
-        id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          PUSHED: ${{ github.sha }}
-          PUSHED_REF: ${{ github.ref }}
-          EVENT: ${{ github.event_name }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WINDOWS_IMAGE_OS: ${{ needs.windows-image.outputs.os }}
-          WINDOWS_IMAGE_VERSION: ${{ needs.windows-image.outputs.version }}
-          DECIDER_SHA256: @DECIDER_SHA256@
-        run: |
-          actual=$(sha256sum scripts/ci-reuse.py | cut -d ' ' -f 1)
-          if [ "$actual" != "$DECIDER_SHA256" ]; then
-            echo "ci-reuse: every job runs: scripts/ci-reuse.py ($actual) is not the script this workflow pins ($DECIDER_SHA256); changing it needs the same reviewed edit to this workflow"
-            exit 0
-          fi
-          python3 -I scripts/ci-reuse.py --repo "$REPOSITORY" --sha "$PUSHED" --event "$EVENT" \\
-            --workflow-ref "$WORKFLOW_REF" --ref "$PUSHED_REF" \\
-            --image-os "${ImageOS:-}" --image-version "${ImageVersion:-}" \\
-            --windows-image-os "$WINDOWS_IMAGE_OS" --windows-image-version "$WINDOWS_IMAGE_VERSION" \\
-            --push-only "reuse a pull request verdict" --push-only "read the Windows runner image" \\
-            --push-only "read the Ubuntu runner image" \\
-            --require "codeflow gates" --require windows
-"""
+GATES_IF = re.compile(r"^\$\{\{ !cancelled\(\) && \((.+)\) \}\}$")
 
 
 # TSK-265: the `windows` verdict, pinned exactly like `codeflow gates`: a
 # substring check would let an inserted second success path through. It
-# passes only when every Windows job succeeded, or when the reuse decision
-# named a run and every Windows job was skipped, or (TSK-1242) when the
-# reduced tier declared exactly its skips on a pull request into an integration
-# line and every job it keeps passed. Verdicts run on every event but a draft
-# pull request, which ends them neutral (TSK-449), including when gate
-# selection skips the work.
+# passes only when every Windows job succeeded in the same run. It runs on
+# the night run and a manual dispatch, the two events that run the jobs it
+# judges, and it runs there even when a job failed or was skipped.
 WINDOWS_VERDICT = "windows"
 WINDOWS_VERDICT_JOB = """\
-    if: ${{{{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
+    if: ${{{{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
     name: windows
-    needs: [reuse, windows, windows-build, windows-tests, windows-journeys, windows-release-journey]
+    needs: [windows, windows-build, windows-tests, windows-journeys, windows-release-journey]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -461,7 +407,7 @@ WINDOWS_VERDICT_JOB = """\
         env:
           NEEDS: ${{{{ toJSON(needs) }}}}
         run: |
-          import json, os, re, sys
+          import json, os, sys
           needs = json.loads(os.environ["NEEDS"])
           sha = os.environ["GITHUB_SHA"]
           names = {{"windows": "windows checks", "windows-build": "windows test build",
@@ -469,8 +415,8 @@ WINDOWS_VERDICT_JOB = """\
                    "windows-release-journey": "windows release journey"}}
           def result(job): return needs.get(job, {{}}).get("result", "missing")
           def output(job, key): return (needs.get(job, {{}}).get("outputs") or {{}}).get(key, "")
-          expected = {{"reuse", "windows", "windows-build", "windows-tests",
-                      "windows-journeys", "windows-release-journey"}}
+          expected = {{"windows", "windows-build", "windows-tests", "windows-journeys",
+                      "windows-release-journey"}}
           errors = [f"missing dependency {{job}}" for job in sorted(expected - needs.keys())]
           for job in sorted(needs):
               if not isinstance(needs[job], dict) or "result" not in needs[job]:
@@ -479,21 +425,13 @@ WINDOWS_VERDICT_JOB = """\
               for line in errors:
                   print(f"::error::{{line}}")
               sys.exit(1)
-          reused = output("reuse", "run")
-          jobs = sorted(job for job in needs if job != "reuse")
           errors = []
-          if result("reuse") not in {{"success", "skipped"}}:
-              errors.append(f"reuse concluded {{result('reuse')}}; expected success or skipped")
-          mode = "reuse" if result("reuse") == "success" and re.fullmatch(r"[0-9]+", reused) else "full"
-          if mode == "full" and all(result(job) == "skipped" for job in jobs):
-              errors.append("the Windows gates did not run; bases outside main or master cannot supply a "
-                            "passing verdict")
+          if all(result(job) == "skipped" for job in needs):
+              errors.append("the Windows gates did not run, so this run cannot supply a passing verdict")
           else:
-              want = "skipped" if mode == "reuse" else "success"
-              for job in jobs:
-                  if result(job) != want:
-                      declared = "a reused run skips it" if mode == "reuse" else "a full run needs it"
-                      errors.append(f"{{names.get(job, job)}} concluded {{result(job)}}; {{declared}}")
+              for job in sorted(needs):
+                  if result(job) != "success":
+                      errors.append(f"{{names.get(job, job)}} concluded {{result(job)}}; a full run needs it")
           missing = output("windows-journeys", "missing")
           if missing:
               errors.append(f"Windows test partition(s) {{missing}} ended without a report (a timeout or a "
@@ -502,9 +440,7 @@ WINDOWS_VERDICT_JOB = """\
               for line in errors:
                   print(f"::error::{{line}}")
               sys.exit(1)
-          url = f"{{os.environ.get('GITHUB_SERVER_URL', '')}}/{{os.environ.get('GITHUB_REPOSITORY', '')}}/actions/runs/{{reused}}"
-          line = {{"reuse": f"Windows passed on pull request run {{url}}, which tested this exact tree",
-                  "full": f"every Windows job passed at {{sha}}"}}[mode]
+          line = f"every Windows job passed at {{sha}}"
           print(line)
           with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as summary:
               print(line, file=summary)
@@ -530,8 +466,8 @@ def windows_verdict_problems(workflow: str) -> list[str]:
     name, text = verdicts[0]
     if norm_job(text) != norm_job(expected):
         return [f"`{WINDOWS_VERDICT}` ({name}) must be exactly the Windows verdict job: it passes only when every "
-                "Windows job succeeded, or when the reuse decision named a run and every Windows job was skipped; "
-                "any other form could let a skipped, failed or cancelled job read as passed. Expected:\n" + expected]
+                "Windows job succeeded in this run; any other form could let a skipped, failed or cancelled job, "
+                "or another run's result, read as passed. Expected:\n" + expected]
     return []
 
 
@@ -557,31 +493,29 @@ def build_job_problems(jobs: dict[str, str], gate: str) -> list[str]:
     return problems
 
 
-def reuse_job_problems(jobs: dict[str, str]) -> list[str]:
-    # The job pins the decider by hash (TSK-359), so editing scripts/ci-reuse.py
-    # needs the same reviewed edit to the workflow.
-    pin = hashlib.sha256((ROOT / "scripts" / "ci-reuse.py").read_bytes()).hexdigest()
-    expected = REUSE_JOB.replace("@DECIDER_SHA256@", pin)
-    if norm_job(jobs.get("reuse", "")) != norm_job(expected):
-        return ["the `reuse` job must be exactly this, so only a push can reuse a verdict, its token stays "
-                "read-only and the pinned scripts/ci-reuse.py decides:\n" + expected]
-    return []
+# No job takes over another run's result. A pull request and a push run only
+# the short checks, so a job that read their runs could pass the full gates on
+# short evidence.
+REUSE_MARKS = ("ci-reuse", "needs.reuse", "  reuse:")
+
+
+def reuse_problems(workflow: str) -> list[str]:
+    lines = norm_job(workflow)
+    return [f"the workflow must not take over another run's result; found {line.strip()!r}"
+            for line in lines if any(mark in line for mark in REUSE_MARKS)]
 
 
 # The one accepted form of the verdict job. A substring check let a false
 # condition, a forgiven exit or `continue-on-error` through (TSK-203 review),
 # so the job must match this text exactly, apart from blank lines, comments
-# and trailing spaces. Every event but a draft pull request must receive a
-# verdict; a draft's verdicts are skipped, which is neutral (TSK-449).
-# Rulings of 2026-11-11: no pull request or push runs the gates (a line
-# pull request until the line gate ships, by the Director; a line push for
-# good and main's while main is relaxed, by the operator), so both verdicts
-# run only on the daily schedule and a manual dispatch, and admission names
-# the security jobs instead (codeflow-policy.yml).
+# and trailing spaces. The gates run only on the night run of main's tip and
+# on a manual dispatch, so both verdicts run on those two events; a pull
+# request or a push has no gate to judge and gets no verdict, and admission
+# names the security jobs instead (codeflow-policy.yml).
 VERDICT_JOB = """\
-    if: ${{{{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
+    if: ${{{{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}}}
     name: codeflow gates
-    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]
+    needs: [gates, gates-release, gates-coverage, gates-coverage-report]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -592,15 +526,9 @@ VERDICT_JOB = """\
           RELEASE: ${{{{ needs.gates-release.result }}}}
           SHARDS: ${{{{ needs.gates-coverage.result }}}}
           REPORT: ${{{{ needs.gates-coverage-report.result }}}}
-          REUSE: ${{{{ needs.reuse.result }}}}
-          REUSED: ${{{{ needs.reuse.outputs.run }}}}
         run: |
-          if [ "$REUSE" = success ] && [ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ] && printf '%s' "$REUSED" | grep -Eqx '[0-9]+'; then
-            echo "the full gate passed on pull request run ${{GITHUB_SERVER_URL}}/${{GITHUB_REPOSITORY}}/actions/runs/${{REUSED}}, which tested this exact tree"
-            exit 0
-          fi
           if [ "$PARTS $SHARDS $REPORT" = "skipped skipped skipped" ]; then
-            echo "::error::the Linux gates did not run; bases outside main, master or integration/** cannot supply a passing verdict"
+            echo "::error::the Linux gates did not run, so this run cannot supply a passing verdict"
             exit 1
           fi
           if [ "$PARTS" != success ] || [ "$SHARDS" != success ] || [ "$REPORT" != success ]; then
@@ -647,15 +575,11 @@ GATE_STEP = """\
 
 
 # TSK-449 AC-4: the release-tier targets run in gates-release, never in the
-# hosted landing gate. That job takes the gates job's form, runs on the
-# release candidate (a ready pull request into main or master), pushes to
-# main or master, the schedule and manual runs, and never on a pull request
-# into integration/**.
+# hosted landing gate. That job takes the gates job's form and runs with it,
+# at night and on a manual run, never on a pull request or a push.
 RELEASE_TARGETS = ("prose-exhaustive", "read-benchmark", "present-browser", "present-binary-delta")
-# Temporary relaxation (operator decision, 2026-11-11): the release parts,
-# like every gate job, run only on the daily schedule and a manual dispatch.
-RELEASE_IF = ("${{ !cancelled() && needs.reuse.outputs.run == '' && "
-              "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}")
+RELEASE_IF = ("${{ !cancelled() && "
+              "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}")
 
 
 def release_job_problems(release: str, gate: str, workflow: str, released: list[str]) -> list[str]:
@@ -664,10 +588,10 @@ def release_job_problems(release: str, gate: str, workflow: str, released: list[
     problems = []
     condition = re.search(r"^ {4}if:\s*(.+?)\s*$", release, re.M)
     if not condition or condition.group(1) != RELEASE_IF:
-        problems.append(f"the gates-release job's condition must be exactly `if: {RELEASE_IF}`, so it runs on "
-                        "the release path and never on a pull request into integration/**")
-    if "    needs: [reuse, gates-build]" not in [line.rstrip() for line in release.splitlines()]:
-        problems.append("the gates-release job must need exactly `[reuse, gates-build]`")
+        problems.append(f"the gates-release job's condition must be exactly `if: {RELEASE_IF}`, so it runs with "
+                        "the gates and never on a pull request or a push")
+    if "    needs: gates-build" not in [line.rstrip() for line in release.splitlines()]:
+        problems.append("the gates-release job must need exactly `gates-build`")
     if sorted(released) != sorted(RELEASE_TARGETS):
         problems.append(f"the gates-release parts must name exactly {sorted(RELEASE_TARGETS)}; found {sorted(released)}")
     landing = re.findall(r"^\s*only:\s*(\S+)\s*$", gate, re.M)
@@ -1066,10 +990,11 @@ def gate_binary_problems(cfg: dict) -> list[str]:
 # checked; a remote or out-of-tree callee cannot, so its caller is refused.
 TIMEOUT_KEY = re.compile(r"^ {4}[\"']?timeout-minutes[\"']?:")
 TIMEOUT_LINE = re.compile(r"^ {4}timeout-minutes: ([1-9][0-9]*)(?:[ \t]+#.*)?$")
-# TSK-254 AC-1: a hung job frees its runner inside 45 minutes. GitHub's own
+# TSK-254 AC-1: a hung job frees its runner inside 60 minutes, at least twice
+# the longest measured Windows partition (23.8 minutes). GitHub's own
 # default is 360, the six-hour hold this task exists to stop, so a value
 # above this bound is refused even though it is a plain whole number.
-MAX_TIMEOUT_MINUTES = 45
+MAX_TIMEOUT_MINUTES = 60
 CALLER_LINE = re.compile(r"^ {4}[\"']?uses[\"']?:", re.M)
 CALLER_TARGET = re.compile(r"^ {4}[\"']?uses[\"']?:[ \t]*(?:\"([^\"]*)\"|'([^']*)'|([^\s#]*))[ \t]*(?:#.*)?$", re.M)
 WORKFLOW_DIRS = (Path(".github/workflows"), Path("assets/base/ci"))
@@ -1224,7 +1149,7 @@ def dist_problems(config_path: Path | None = None, release: Path | None = None) 
 # edits the workflow and this constant together, and
 # scripts/test_gate_parity.py checks that the pin itself keeps the AC-2 bound.
 # A step that installs without naming Playwright (a script file, an `eval`)
-# is outside a text check; the 45 minute job timeout still ends it.
+# is outside a text check; the job's own timeout still ends it.
 PLAYWRIGHT_STEPS = (
     r"""      - name: Read the locked Playwright version
         if: matrix.part == 'present'

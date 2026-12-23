@@ -5,8 +5,9 @@
 Suite placement is an operator decision (2026-11-05, "A plus Linux off line
 PRs"; 2026-11-06 15:34; 2026-11-11 19:40 to 20:35, which removed every line
 push run, kept Windows off line pull requests and relaxed `main` for a time;
-and 2026-12-20, which restored the full Linux, Windows and release suites on
-every push to `main` and `master`). The placement ADR (ADR-0097, "CI suite
+2026-12-20, which put the full Linux, Windows and release suites on every
+push to `main` and `master`; and 2026-12-22, which moved them to the night
+run and a manual run). The placement ADR (ADR-0097, "CI suite
 placement by event") and the maintainer page (docs/releasing.md, "Where CI
 suites run") each hold it as one table, by event and suite. An accepted ADR
 is never rewritten, so a placement change is appended to it as a dated note:
@@ -73,33 +74,28 @@ RUNS = {
 # request (into a line, main or any other base) runs only the short checks in
 # codeflow-ci.yml: provenance, the secret scan, its canary and the security
 # review (its commit standards and release impact run in codeflow-policy.yml
-# and codeflow-release.yml). Every push to main or master runs the image and
-# reuse jobs, the security jobs, every Linux, Windows and release suite, and
-# both verdicts (unless reuse proves an exact-tree PR already passed both
-# verdicts); the schedule and manual dispatch run the full suites and both
-# verdicts as well. The daily column describes the disabled
+# and codeflow-release.yml). A push to main or master runs the security jobs
+# only. The schedule and a manual dispatch run every Linux, Windows and
+# release suite and both verdicts. The daily column describes the disabled
 # windows-daily-run.yml worker at the resolved commit: Linux and Windows
 # without release gates. AC-11's active-line scope remains owed to the
 # Director; this table enables no workflow. Each row names its jobs' workflow:
 # ci for codeflow-ci.yml, daily for the daily runner.
 PLACEMENT = """\
 job                       workflow  line PR  draft line PR  main PR  draft main PR  other PR  line push  main push  scheduled  manual  daily
-ubuntu-image              ci        -        -              -        -              -         -          yes        -          -       -
-windows-image             ci        -        -              -        -              -         -          yes        -          -       -
-reuse                     ci        -        -              -        -              -         -          yes        -          -       -
 provenance                ci        yes      yes            yes      yes            yes       -          -          -          -       -
-gates-build               ci        -        -              -        -              -         -          yes        yes        yes     -
-gates                     ci        -        -              -        -              -         -          yes        yes        yes     -
-gates-release             ci        -        -              -        -              -         -          yes        yes        yes     -
-gates-coverage            ci        -        -              -        -              -         -          yes        yes        yes     -
-gates-coverage-report     ci        -        -              -        -              -         -          yes        yes        yes     -
-gates-verdict             ci        -        -              -        -              -         -          yes        yes        yes     -
-windows-build             ci        -        -              -        -              -         -          yes        yes        yes     -
-windows-tests             ci        -        -              -        -              -         -          yes        yes        yes     -
-windows                   ci        -        -              -        -              -         -          yes        yes        yes     -
-windows-release-journey   ci        -        -              -        -              -         -          yes        yes        yes     -
-windows-journeys          ci        -        -              -        -              -         -          yes        yes        yes     -
-windows-verdict           ci        -        -              -        -              -         -          yes        yes        yes     -
+gates-build               ci        -        -              -        -              -         -          -          yes        yes     -
+gates                     ci        -        -              -        -              -         -          -          yes        yes     -
+gates-release             ci        -        -              -        -              -         -          -          yes        yes     -
+gates-coverage            ci        -        -              -        -              -         -          -          yes        yes     -
+gates-coverage-report     ci        -        -              -        -              -         -          -          yes        yes     -
+gates-verdict             ci        -        -              -        -              -         -          -          yes        yes     -
+windows-build             ci        -        -              -        -              -         -          -          yes        yes     -
+windows-tests             ci        -        -              -        -              -         -          -          yes        yes     -
+windows                   ci        -        -              -        -              -         -          -          yes        yes     -
+windows-release-journey   ci        -        -              -        -              -         -          -          yes        yes     -
+windows-journeys          ci        -        -              -        -              -         -          -          yes        yes     -
+windows-verdict           ci        -        -              -        -              -         -          -          yes        yes     -
 secret-scan               ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
 gitleaks-canary           ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
 security-review           ci        yes      yes            yes      yes            yes       -          yes        yes        yes     -
@@ -479,7 +475,13 @@ class PlacementTests(unittest.TestCase):
                 run = {**RUNS["main PR"], "base": base}
                 self.assertTrue(triggered(workflow_text("ci"), run))
 
-    def test_every_other_event_starts_the_full_workflow(self):
+    def test_a_push_to_main_runs_the_short_checks_and_no_gate(self):
+        # The full set runs at night and by hand (operator, 2026-12-22).
+        self.assertEqual(ran_by("main push")["ci"], ran_by("main PR")["ci"] - {"provenance"})
+        self.assertEqual(ran_by("main push")["ci"], {"secret-scan", "gitleaks-canary", "security-review"})
+        self.assertEqual(ran_by("scheduled")["ci"], ran_by("manual")["ci"])
+
+    def test_every_other_event_starts_the_workflow(self):
         for kind in ("main push", "scheduled", "manual"):
             with self.subTest(run=kind):
                 self.assertTrue(triggered(workflow_text("ci"), RUNS[kind]))
@@ -520,9 +522,8 @@ SHORT_JOBS = {"secret scan": frozenset({"secret-scan", "gitleaks-canary"}),
 # Short checks of codeflow-policy.yml and codeflow-release.yml, on pull requests
 # only (OtherWorkflowTests).
 PR_ONLY_CHECKS = frozenset({"policy check", "commit standards", "release impact"})
-# Jobs that serve a run itself: images, reuse, provenance, verdicts.
-NOT_A_SUITE = frozenset({"ubuntu-image", "windows-image", "reuse", "provenance",
-                         "gates-verdict", "windows-verdict"})
+# Jobs that serve a run itself: provenance, verdicts.
+NOT_A_SUITE = frozenset({"provenance", "gates-verdict", "windows-verdict"})
 # The verdicts that run only where their suites run (ADR-0097). A line pull
 # request must leave no row of these names, skipped or not.
 MAIN_ONLY_NAMES = frozenset({"codeflow gates", "windows"})
@@ -538,13 +539,12 @@ SHORT_CELLS = {
     "yes; `commit standards` passes only on a ready run": (PR_SHORT, frozenset()),
     "no": (frozenset(), frozenset()),
     "no run": (frozenset(), frozenset()),
-    "secret scan, security review, image and reuse jobs, and `release state`":
-        (SCANS, frozenset({"ubuntu-image", "windows-image", "reuse"})),
+    "secret scan, security review and `release state`": (SCANS, frozenset()),
     "secret scan of the full history and dependency audit": (SCANS, frozenset()),
     "as the daily run": (SCANS, frozenset()),
 }
 # Every suite cell the table may hold. A reused cell runs the suite unless the
-# reuse job names a run, and then skips it; the restored push to main uses it.
+# reuse job names a run, and then skips it; no row holds one today.
 # "no run" skips, and no workflow may start. Any other text fails.
 SUITE_CELLS = {"yes": "runs", "no": "skips", "no run": "skips",
                "reused when the tree matches, else yes": "reused"}
@@ -766,7 +766,7 @@ class DocParityTests(unittest.TestCase):
         ci = self.texts["ci"]
         job = parity.workflow_jobs(ci)["windows-build"]
         widened = ci.replace(job, job.replace(
-            "(github.event_name == 'push'", "(github.event_name == 'pull_request' || github.event_name == 'push'",
+            "(github.event_name == 'schedule'", "(github.event_name == 'pull_request' || github.event_name == 'schedule'",
             1))
         self.assertNotEqual(widened, ci)
         self.assertFails(self.problems(texts={**self.texts, "ci": widened}),
@@ -789,7 +789,7 @@ class DocParityTests(unittest.TestCase):
 
     def test_the_adr_table_is_its_latest_dated_note_with_a_table(self):
         # The 2026-11-06 table in the Decision is kept as written; the latest
-        # dated note holds the placement in force (2026-12-20).
+        # dated note holds the placement in force (2026-12-22).
         with self.assertRaisesRegex(ValueError, "Decision's placement table has the columns"):
             adr_placement(self.adr.split(self.FIRST_TABLE_NOTE, 1)[0], "ADR")
         self.assertEqual(adr_placement(self.adr, "ADR"), placement_table(placement_section(self.doc), "doc"))
@@ -811,7 +811,7 @@ class DocParityTests(unittest.TestCase):
 
     def test_a_note_table_that_cannot_be_read_fails(self):
         adr = self.adr.replace("| Release gates |", "| Release checks |")
-        self.assertFails(self.problems(adr=adr), "note of 2026-12-20", "columns")
+        self.assertFails(self.problems(adr=adr), "note of 2026-12-22", "columns")
 
     def test_an_adr_without_a_note_falls_back_to_its_decision_table(self):
         table = self.raw_placement_table(placement_section(self.doc))
@@ -943,13 +943,14 @@ class CancelledExpression(Expression):
 
 class CancelledRunTests(unittest.TestCase):
     """A cancelled PR starts no always-running job that could hold its group.
-    Push, schedule and dispatch verdicts keep their always() behavior."""
+    Schedule and dispatch verdicts keep their always() behavior; a push runs
+    no gate and gets no verdict."""
 
     READY = {"github.event_name": "pull_request", "github.event.pull_request.draft": False}
     PUSH = {"github.event_name": "push", "github.event.pull_request.draft": None}
     SCHEDULED = {"github.event_name": "schedule", "github.event.pull_request.draft": None}
     VERDICTS = (("codeflow-ci.yml", "gates-verdict"), ("codeflow-ci.yml", "windows-verdict"))
-    RELAXED = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    RELAXED = "${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
 
     @staticmethod
     def conditions(file: str) -> dict[str, str]:
@@ -994,8 +995,8 @@ class CancelledRunTests(unittest.TestCase):
             with self.subTest(file=file, job=job):
                 self.assertEqual(condition, self.RELAXED)
                 self.assertFalse(truthy(CancelledExpression(condition, self.READY, {}, []).evaluate()))
-                for where in (self.PUSH, self.SCHEDULED):
-                    self.assertTrue(truthy(Expression(condition, where, {}, []).evaluate()))
+                self.assertFalse(truthy(Expression(condition, self.PUSH, {}, []).evaluate()))
+                self.assertTrue(truthy(Expression(condition, self.SCHEDULED, {}, []).evaluate()))
 
 
 class OtherWorkflowTests(unittest.TestCase):

@@ -264,3 +264,35 @@ Pull-request relaxation and line-push placement are unchanged.
 | Push to `main` | secret scan, security review, image and reuse jobs, and `release state` | reused when the tree matches, else yes | reused when the tree matches, else yes | reused when the tree matches, else yes |
 | Daily run, `main`'s tip | secret scan of the full history and dependency audit | yes | yes | yes |
 | Manual dispatch | as the daily run | yes | yes | yes |
+
+## Note, 2026-12-22: the full suites run at night and by hand
+
+By the operator's ruling of 2026-12-22, a push to `main` (and `master`) no
+longer runs the full suites. It runs the secret scan, its canary and the
+security review, as a pull request does. The full Linux gates, Windows
+checks, journeys and partitions, the release gates and both verdicts run
+every night on `main`'s tip and on a manual run. This replaces the note of
+2026-12-20.
+
+- The reuse decision and the two jobs that read the runner images are
+  removed from `codeflow-ci.yml`. No run takes over another run's result, so
+  a short run cannot stand as evidence of the full suites.
+- The provenance job of a pull request keeps its Linux record. Its Windows
+  record served only the reuse decision and is removed.
+- The accepted cost: a fault that only a build, a test or a Windows job
+  finds can be on `main` until the next night run. That run blocks no merge,
+  so it has to be read every morning.
+- A release still needs both verdicts passed on its exact commit, and both
+  from one and the same run.
+- The names of the required checks are unchanged. Line placement and the
+  pull-request relaxation are unchanged.
+
+| Event | Short checks | Linux build, lint, tests and coverage | Windows checks, journeys and partitions | Release gates |
+|---|---|---|---|---|
+| Draft pull request, any base | yes; `commit standards` passes only on a ready run | no | no | no |
+| Ready pull request into an integration line | yes | no | no | no |
+| Push to an integration line | no run | no run | no run | no run |
+| Ready pull request into `main`, while `main` is relaxed | yes | no | no | no |
+| Push to `main` | secret scan, security review and `release state` | no | no | no |
+| Daily run, `main`'s tip | secret scan of the full history and dependency audit | yes | yes | yes |
+| Manual dispatch | as the daily run | yes | yes | yes |

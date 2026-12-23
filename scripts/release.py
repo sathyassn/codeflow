@@ -2100,6 +2100,9 @@ CHECK_OWNING_WORKFLOWS = {
     "secret scan": MAIN_CI_WORKFLOW,
     "security review": MAIN_CI_WORKFLOW,
 }
+# The two verdicts of a full run. A release takes both from one run, never one
+# from the night run and the other from a manual run.
+FULL_RUN_CHECKS = ("codeflow gates", "windows")
 ACTION_RUN_URL_RE = re.compile(r"/actions/runs/([0-9]+)(?:/|$)")
 
 
@@ -2215,19 +2218,20 @@ def verify_checks(args: argparse.Namespace) -> None:
     # must have an explicit owning workflow in publication_workflows and is
     # bound strictly to that owner's suites (and, when details_url or html_url
     # carries /actions/runs/<run_id>/, to that owner's workflow run IDs).
-    # Passing checks count only from the owner's selected latest suites/runs,
+    # Passing checks count only from the owner's selected latest suites/runs, and
+    # only when the check's suite and its URL name the same run,
     # while any newer non-passing check run across all qualifying main suites
     # of that owner at this SHA overrides an earlier pass. Only `skipped`
     # conclusions from a codeflow-ci.yml push-only suite are ignored when a
     # check passed via workflow_dispatch or schedule; skipped-only checks and
-    # non-push skipped checks always fail closed.
-    selected_by_workflow: dict[str, set[int]] = {workflow: set() for workflow in workflows}
+    # non-push skipped checks always fail closed. The FULL_RUN_CHECKS must also
+    # have passed together in one selected codeflow-ci.yml run.
     qualifying_by_workflow: dict[str, set[int]] = {workflow: set() for workflow in workflows}
-    selected_run_ids_by_workflow: dict[str, set[int]] = {workflow: set() for workflow in workflows}
     qualifying_run_ids_by_workflow: dict[str, set[int]] = {
         workflow: set() for workflow in workflows
     }
     qualifying_events: dict[tuple[str, int], set[str]] = {}
+    selected_run_by_suite: dict[tuple[str, int], int] = {}
     for workflow in workflows:
         allowed_events = (
             MAIN_CI_ALLOWED_EVENTS
@@ -2281,11 +2285,12 @@ def verify_checks(args: argparse.Namespace) -> None:
                 if allowed_events == DEFAULT_PUBLICATION_WORKFLOW_EVENTS:
                     fail(f"latest {name} main-push workflow run is not successful")
                 fail(f"latest {name} main {event} workflow run is not successful")
-            selected_by_workflow[workflow].add(int(selected["check_suite_id"]))
-            selected_run_ids_by_workflow[workflow].add(int(selected["id"]))
+            selected_run_by_suite[(workflow, int(selected["check_suite_id"]))] = int(selected["id"])
     all_qualifying_suites: set[int] = set().union(*qualifying_by_workflow.values())
     latest: dict[str, tuple[dict[str, Any], int, bool]] = {}
     latest_any: dict[str, dict[str, Any]] = {}
+    # For each selected run, the latest check run of each full verdict.
+    full_runs: dict[int, dict[str, tuple[int, bool]]] = {}
     for run in runs:
         if run.get("name") not in required:
             continue
@@ -2330,17 +2335,20 @@ def verify_checks(args: argparse.Namespace) -> None:
                     f"publication check run for {name!r} references workflow run {url_run_id} "
                     f"outside owning workflow {owner}"
                 )
-            from_selected = (
-                suite_id in selected_by_workflow[owner]
-                and url_run_id in selected_run_ids_by_workflow[owner]
-            )
-        else:
-            from_selected = suite_id in selected_by_workflow[owner]
+        # The run its suite belongs to. A URL that names another run makes the
+        # record count for neither of the two.
+        selected_run = selected_run_by_suite.get((owner, suite_id))
+        from_selected = selected_run is not None and url_run_id in (None, selected_run)
         is_passing = (
             from_selected
             and run.get("status") == "completed"
             and run.get("conclusion") == "success"
         )
+        if selected_run is not None and from_selected and name in FULL_RUN_CHECKS:
+            verdicts = full_runs.setdefault(selected_run, {})
+            before = verdicts.get(name)
+            if before is None or run["id"] > before[0] or (run["id"] == before[0] and not is_passing):
+                verdicts[name] = (run["id"], is_passing)
         if name not in latest_any:
             latest_any[name] = run
         else:
@@ -2382,6 +2390,14 @@ def verify_checks(args: argparse.Namespace) -> None:
                 blocked.append(name)
     if blocked:
         fail(f"selected source lacks latest trusted successful checks: {', '.join(blocked)}")
+    full = [name for name in FULL_RUN_CHECKS if name in required]
+    if full and not any(
+        all(verdicts.get(name, (0, False))[1] for name in full) for verdicts in full_runs.values()
+    ):
+        fail(
+            f"no single full run on the selected source passed all of: {', '.join(full)}; "
+            f"passes from different runs do not count together"
+        )
     print(json.dumps({"status": "verified", "checks": required}, sort_keys=True))
 
 

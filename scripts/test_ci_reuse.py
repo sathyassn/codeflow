@@ -508,18 +508,21 @@ class ImageBindingTests(unittest.TestCase):
         self.assertIn("no image was compared", self.skipped(FakeApi(jobs={77: jobs})))
 
     def test_the_reused_jobs_come_from_the_pushed_workflow(self):
-        patterns = reuse.reused_jobs((ROOT / ".github" / "workflows" / "codeflow-ci.yml").read_text())
+        patterns = reuse.reused_jobs(WORKFLOW_TEXT)
 
         def reused(name):
             return any(p.fullmatch(name) for p in patterns)
-        for name in ("codeflow build", "codeflow gates (checks)", "codeflow gates (coverage 1 of 3)",
-                     "codeflow gates (coverage report)", "windows test build", "windows tests (3 of 16)",
-                     "windows checks (doc, clippy, Node)", "windows journeys", "windows release journey"):
+        for name in ("codeflow gates (checks)", "windows tests (3 of 16)"):
             self.assertTrue(reused(name), name)
-        for name in ("codeflow gates", "windows", "secret scan", "security review", "gitleaks allowlist canary",
-                     "reuse a pull request verdict", "read the Windows runner image",
-                     "record the tested merge (ci-provenance)"):
+        for name in ("codeflow gates", "windows"):
             self.assertFalse(reused(name), name)
+
+    def test_the_committed_workflow_leaves_nothing_to_reuse(self):
+        # No job of codeflow-ci.yml reads a reuse decision, so the decision
+        # refuses even a run whose every job passed.
+        text = (ROOT / ".github" / "workflows" / "codeflow-ci.yml").read_text()
+        self.assertEqual(reuse.reused_jobs(text), [])
+        self.assertTrue(self.skipped(FakeApi(), text=text))
 
     def test_the_runner_image_block_of_a_real_log_is_read(self):
         self.assertEqual(reuse.runner_image(log("windows-2025-vs2026", "20261021.278.1")),

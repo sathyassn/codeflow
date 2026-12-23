@@ -505,10 +505,9 @@ class GatePartControls(unittest.TestCase):
             with self.subTest(weaker=weaker):
                 self.assert_problem(WORKFLOW.replace(parity.PART_RUN, weaker), "must run exactly")
 
-    # Rulings of 2026-11-11 (lines until the line gate ships, the Director's;
-    # main while main is relaxed, the operator's): verdicts run only on the
-    # daily schedule and a manual dispatch.
-    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
+    # The verdicts run only with the gates they judge: on the night run and on
+    # a manual dispatch, never on a pull request or a push.
+    DRAFT_NEUTRAL = "${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"
     VERDICT_IF = (f"    if: {DRAFT_NEUTRAL}\n"
                   "    name: codeflow gates\n")
     EXACT = "must be exactly the verdict job"
@@ -517,9 +516,9 @@ class GatePartControls(unittest.TestCase):
         self.assertIn(self.VERDICT_IF, WORKFLOW)
         self.assert_problem(WORKFLOW.replace("    name: codeflow gates\n", "    name: gates verdict\n"),
                             "exactly one job must be named")
-        self.assert_problem(WORKFLOW.replace("    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: windows\n"), self.EXACT)
-        self.assert_problem(WORKFLOW.replace("    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [reuse, gates]\n"), self.EXACT)
-        self.assert_problem(WORKFLOW.replace("    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [reuse, gates, gates-coverage, gates-coverage-report]\n"), self.EXACT)
+        self.assert_problem(WORKFLOW.replace("    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: windows\n"), self.EXACT)
+        self.assert_problem(WORKFLOW.replace("    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [gates]\n"), self.EXACT)
+        self.assert_problem(WORKFLOW.replace("    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [gates, gates-coverage, gates-coverage-report]\n"), self.EXACT)
         self.assert_problem(WORKFLOW.replace(self.VERDICT_IF,
                                              "    if: github.event_name == 'push'\n    name: codeflow gates\n"),
                             self.EXACT)
@@ -536,13 +535,12 @@ class GatePartControls(unittest.TestCase):
                 "            exit 1\n          fi\n          echo \"every part",
                 "            exit 0\n          fi\n          echo \"every part"),
             "continue-on-error on the verdict": WORKFLOW.replace(
-                "    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n    continue-on-error: true\n"),
-            "a reuse that needs no skipped part": WORKFLOW.replace(
-                '[ "$REUSE" = success ] && [ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ]',
-                '[ "$REUSE" = success ]'),
-            "a reuse that needs only the parts skipped": WORKFLOW.replace(
-                '[ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ]', '[ "$PARTS" = skipped ]'),
-            "a verdict that accepts skipped release without reuse": WORKFLOW.replace(
+                "    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n    continue-on-error: true\n"),
+            "a verdict that names another run": WORKFLOW.replace(
+                '          if [ "$PARTS $SHARDS $REPORT" = "skipped skipped skipped" ]; then',
+                '          if [ "$PARTS" = skipped ]; then exit 0; fi\n'
+                '          if [ "$PARTS $SHARDS $REPORT" = "skipped skipped skipped" ]; then'),
+            "a verdict that accepts skipped release parts": WORKFLOW.replace(
                 'if [ "$RELEASE" != success ]; then',
                 'if [ "$RELEASE" != success ] && [ "$RELEASE" != skipped ]; then'),
         }
@@ -649,7 +647,7 @@ class GatePartControls(unittest.TestCase):
         })
 
     def test_comments_and_blank_lines_in_the_verdict_are_allowed(self):
-        workflow = WORKFLOW.replace("    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]\n\n    # the parts\n")
+        workflow = WORKFLOW.replace("    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n", "    needs: [gates, gates-release, gates-coverage, gates-coverage-report]\n\n    # the parts\n")
         self.assertNotEqual(workflow, WORKFLOW)
         self.assertEqual(self.problems(workflow), [])
 
@@ -673,30 +671,20 @@ def verdict_script(workflow: str = WORKFLOW, name: str = "gates-verdict") -> str
 class VerdictOutcomeControls(unittest.TestCase):
     """TSK-270 AC-3: the verdict fails when a part, a coverage shard or the
     coverage report failed, was cancelled or was skipped, and passes only
-    when all succeeded or the reuse decision named a run and all were
-    skipped. Each case runs the committed script in bash."""
+    when all succeeded. Each case runs the committed script in bash."""
 
-    def verdict(self, parts, shards, report, reuse="skipped", reused="", release="success"):
+    def verdict(self, parts, shards, report, release="success", **extra):
         env = {"PATH": os.environ.get("PATH", ""), "PARTS": parts, "SHARDS": shards, "REPORT": report,
-               "RELEASE": release,
-               "REUSE": reuse, "REUSED": reused, "GITHUB_SERVER_URL": "https://github.com",
-               "GITHUB_REPOSITORY": "sathyassn/codeflow"}
+               "RELEASE": release, **extra}
         return subprocess.run(["bash", "-c", verdict_script()], env=env, capture_output=True, text=True).returncode
 
     def test_it_passes_only_when_every_job_passed(self):
         self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
 
-    def test_the_release_parts_require_success_without_proven_reuse(self):
-        # Without proven reuse, the release parts must conclude success;
-        # skipped, failure and cancelled all fail the verdict.
-        self.assertEqual(self.verdict("success", "success", "success", release="success"), 0)
+    def test_the_release_parts_require_success(self):
         for release in ("skipped", "failure", "cancelled"):
             with self.subTest(release=release):
                 self.assertEqual(self.verdict("success", "success", "success", release=release), 1, release)
-        # Even when reuse succeeded without a valid numeric run id, skipped
-        # release parts fail.
-        self.assertEqual(self.verdict("success", "success", "success", reuse="success", reused="",
-                                      release="skipped"), 1)
 
     def test_a_failed_cancelled_or_skipped_job_fails_it(self):
         for outcome in ("failure", "cancelled", "skipped"):
@@ -708,39 +696,50 @@ class VerdictOutcomeControls(unittest.TestCase):
 
     def test_the_gates_verdict_fails_clearly_when_the_gates_did_not_run(self):
         # The Python Windows verdict is exercised in test_windows_tier.py.
-        env = {"PATH": os.environ.get("PATH", ""), "REUSE": "skipped", "REUSED": ""}
+        env = {"PATH": os.environ.get("PATH", "")}
         env.update({key: "skipped" for key in ("PARTS", "SHARDS", "REPORT", "RELEASE")})
         result = subprocess.run(["bash", "-c", verdict_script()], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
         self.assertIn("gates did not run", result.stdout)
 
-    def test_reuse_passes_only_when_every_job_was_skipped(self):
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "123", release="skipped"), 0)
-        for results in (
-            ("skipped", "success", "skipped", "skipped"),
-            ("skipped", "skipped", "failure", "skipped"),
-            ("success", "skipped", "skipped", "skipped"),
-            ("skipped", "skipped", "skipped", "success"),
-            ("skipped", "skipped", "skipped", "failure"),
-        ):
-            with self.subTest(results=results):
-                self.assertEqual(self.verdict(results[0], results[1], results[2], "success", "123",
-                                              release=results[3]), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "success", "", release="skipped"), 1)
-        self.assertEqual(self.verdict("skipped", "skipped", "skipped", "failure", "123", release="skipped"), 1)
+    def test_no_other_run_s_result_can_pass_a_run_that_skipped_its_gates(self):
+        # A short run (a pull request, a push) skips every gate. The values the
+        # removed reuse decision set must not turn that into a pass.
+        skipped = ("skipped", "skipped", "skipped")
+        self.assertEqual(self.verdict(*skipped, release="skipped", REUSE="success", REUSED="123"), 1)
+        self.assertEqual(self.verdict(*skipped, release="skipped"), 1)
+
+
+class ReuseControls(unittest.TestCase):
+    """No job of codeflow-ci.yml takes over another run's result."""
+
+    def test_the_committed_workflow_reads_no_other_run(self):
+        self.assertEqual(parity.reuse_problems(WORKFLOW), [])
+
+    def test_a_returning_reuse_job_or_reader_is_refused(self):
+        controls = {
+            "the job": WORKFLOW.replace("\n  provenance:\n", "\n  reuse:\n    runs-on: ubuntu-24.04\n\n  provenance:\n", 1),
+            "a reader": WORKFLOW.replace("    if: ${{ !cancelled() && (", "    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (", 1),
+            "the script": WORKFLOW.replace("        run: cargo build --release -p codeflow-cli\n",
+                                           "        run: python3 -I scripts/ci-reuse.py --repo x\n", 1),
+        }
+        for label, workflow in controls.items():
+            with self.subTest(label):
+                self.assertNotEqual(workflow, WORKFLOW)
+                problems = parity.gate_part_problems(CONFIG, workflow)
+                self.assertTrue(any("must not take over another run's result" in p for p in problems), problems)
 
 
 class HostedEventParityControls(unittest.TestCase):
     """Ready integration pull requests must keep both verdict contracts intact."""
 
-    # Director and operator rulings, 2026-11-11: no PR or push runs a gate job.
-    # Restoring main's checks adds clauses for a pull request into main and
-    # a push to main only; no line clause comes back.
-    READY = "github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    # No pull request and no push runs a gate job. The full set runs at night
+    # and by hand.
+    READY = "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
 
-    def test_both_verdicts_run_for_every_event_but_a_draft(self):
-        # TSK-449 AC-6: a draft's verdicts are skipped (neutral); every
-        # other event gets a verdict, and a weaker or missing guard is drift.
+    def test_both_verdicts_run_with_the_gates_and_on_no_other_event(self):
+        # A run without gates gets no verdict, and a weaker or missing guard is
+        # drift.
         for name in ("gates-verdict", "windows-verdict"):
             job = parity.workflow_jobs(WORKFLOW)[name]
             condition = re.search(r"^ {4}if:\s*(.+?)\s*$", job, re.M).group(1)
@@ -773,10 +772,10 @@ class HostedEventParityControls(unittest.TestCase):
                      "windows-build", "windows-tests", "windows", "windows-release-journey", "windows-journeys"):
             job = parity.workflow_jobs(WORKFLOW)[name]
             condition = re.search(r"^ {4}if:\s*(.+?)\s*$", job, re.M).group(1)
-            for event in ("push", "schedule", "workflow_dispatch"):
+            for event in ("schedule", "workflow_dispatch"):
                 self.assertIn(f"github.event_name == '{event}'", condition, name)
 
-    def test_push_to_main_triggers_the_full_gate_and_fails_if_reverted(self):
+    def test_a_push_to_main_runs_no_gate_and_adding_one_is_refused(self):
         trigger = WORKFLOW.split("permissions:", 1)[0]
         self.assertIn("  push:\n    branches: [main, master]", trigger)
         full_gate_jobs = (
@@ -787,17 +786,12 @@ class HostedEventParityControls(unittest.TestCase):
         jobs = parity.workflow_jobs(WORKFLOW)
         for name in full_gate_jobs:
             condition = re.search(r"^ {4}if:\s*(.+?)\s*$", jobs[name], re.M).group(1)
-            self.assertIn("github.event_name == 'push'", condition, name)
-        reverted = WORKFLOW.replace("github.event_name == 'push' || ", "")
-        self.assertNotEqual(reverted, WORKFLOW)
-        self.assertTrue(
-            parity.gate_part_problems(CONFIG, reverted),
-            "reverting push-to-main full-gate selection must fail gate_part_problems",
-        )
-        self.assertTrue(
-            parity.windows_verdict_problems(reverted),
-            "reverting push-to-main full-gate selection must fail windows_verdict_problems",
-        )
+            for event in ("push", "pull_request"):
+                self.assertNotIn(f"'{event}'", condition, name)
+        widened = WORKFLOW.replace("(github.event_name == 'schedule'", "(github.event_name == 'push' || github.event_name == 'schedule'")
+        self.assertNotEqual(widened, WORKFLOW)
+        self.assertTrue(parity.gate_part_problems(CONFIG, widened))
+        self.assertTrue(parity.windows_verdict_problems(widened))
 
     def ready_workflow(self):
         return WORKFLOW.replace(gate_event_condition(WORKFLOW), self.READY)
@@ -811,7 +805,7 @@ class HostedEventParityControls(unittest.TestCase):
     def test_a_windows_verdict_with_a_different_event_condition_is_refused(self):
         workflow = self.ready_workflow()
         job = parity.workflow_jobs(workflow)["windows-verdict"]
-        narrowed = job.replace("    if: ${{ always() && ", "    if: ${{ always() && github.event_name == 'push' && ")
+        narrowed = job.replace("    if: ${{ always() && ", "    if: ${{ always() && github.event_name == 'schedule' && ")
         self.assertNotEqual(job, narrowed)
         problems = parity.windows_verdict_problems(workflow.replace(job, narrowed))
         self.assertTrue(any("must be exactly the Windows verdict job" in p for p in problems), problems)
@@ -821,7 +815,7 @@ class WindowsTierControls(unittest.TestCase):
     """Hash partitions never use a reduced tier."""
 
     def test_no_tier_job_or_consumer_is_allowed(self):
-        self.assertEqual(parity.windows_tier_problems("jobs:\n  windows:\n    needs: reuse\n"), [])
+        self.assertEqual(parity.windows_tier_problems("jobs:\n  windows:\n    needs: windows-build\n"), [])
         for text in ("jobs:\n  windows-tier:\n    name: tier\n",
                      "jobs:\n  windows-tier-journeys:\n    name: tier journeys\n",
                      "jobs:\n  windows:\n    if: needs.windows-tier.outputs.tier == 'reduced'\n"):
@@ -986,17 +980,17 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
                             "job 'windows-journeys'", "exactly one")
 
     def test_a_timeout_above_the_ac1_bound_is_refused(self):
-        """AC-1: a hung job frees its runner inside 45 minutes, so GitHub's
+        """AC-1: a hung job frees its runner inside 60 minutes, so GitHub's
         six-hour default of 360 must not pass as a "positive whole number"."""
         journeys = "    runs-on: windows-latest\n    timeout-minutes: 10\n"
-        self.assertEqual(parity.MAX_TIMEOUT_MINUTES, 45)
-        for value in ("360", "46", "100"):
+        self.assertEqual(parity.MAX_TIMEOUT_MINUTES, 60)
+        for value in ("360", "61", "100"):
             with self.subTest(value=value):
                 workflow = WORKFLOW.replace(journeys, f"    runs-on: windows-latest\n    timeout-minutes: {value}\n")
-                self.assert_problem(workflow, "job 'windows-journeys'", "45 minutes")
-        at_bound = WORKFLOW.replace(journeys, "    runs-on: windows-latest\n    timeout-minutes: 45\n")
+                self.assert_problem(workflow, "job 'windows-journeys'", "60 minutes")
+        at_bound = WORKFLOW.replace(journeys, "    runs-on: windows-latest\n    timeout-minutes: 60\n")
         self.assertNotEqual(at_bound, WORKFLOW)
-        self.assertEqual(self.problems(at_bound), [], "45 itself is allowed")
+        self.assertEqual(self.problems(at_bound), [], "60 itself is allowed")
 
     def test_every_committed_workflow_and_template_is_within_the_bound(self):
         self.assertEqual(parity.all_timeout_problems(), [])

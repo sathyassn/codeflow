@@ -133,24 +133,10 @@ Local-artifact authority job:
     coverage shards and their report, which applies the line floor.
   - `windows` is the one verdict over the Windows build, checks, test
     partitions and journeys.
-  - On a push to main whose merge commit has
-    exactly the tree of a pull request head whose `codeflow-ci` run passed
-    every job, both verdicts pass by naming that run and the gate and
-    Windows jobs are skipped (`scripts/ci-reuse.py`, TSK-265, TSK-359). A
-    line push starts no run, so this applies to main only. This is the
-    reuse the workflows run today; after TSK-1452's restore, ruling 2 of
-    "Where CI suites run" widens it to every check, the security, policy
-    and admission jobs included, and a run that ran only the short checks
-    gives the push no heavy result to reuse. The
-    run must be the one for the merged pull request into main, and its
-    own recorded provenance (pull request number, base line, head, merge
-    tree, workflow file and Ubuntu and Windows runner images) must equal the
-    push's, with a recorded base the line already held. Every job the push
-    skips must have run on the push's runner image for its label, as
-    GitHub's job log records it. A push that changes a build cache
-    input (the CI workflow included), or for which neither the pushed line
-    nor main holds the present part's apt cache for the current runner
-    image, runs every job instead.
+  - Both run only on the night run and on a manual run. A push run of
+    `codeflow-ci` skips them, and a skipped check never passes, so the
+    release commit needs a passed full run of its own (see "A release needs
+    a full run on its commit" below).
 - It checks write-visible host collisions. Its write-scoped token can see draft
   releases.
 - It fails closed on a wrong tag, source or public release, a foreign draft, or
@@ -237,10 +223,10 @@ The event that starts a hosted run decides which suites it runs. A push to
 an integration line starts no hosted run (permanent placement, operator
 ruling 2026-11-11). Until the line gate ships, a pull request into a line
 runs only the short checks below (Director ruling, 2026-11-11). While pull requests into `main` are relaxed (operator decision, 2026-11-11),
-a pull request into `main` runs the same short checks; every push to `main`
-runs the full Linux, Windows and release suites (reusing an exact-tree pull
-request run when both verdicts already passed), alongside the daily run of
-`main`'s tip and a manual dispatch.
+a pull request into `main` runs the same short checks. A push to `main` runs
+the security checks among them and no suite (operator ruling, 2026-12-22).
+The full Linux, Windows and release suites run every night on `main`'s tip
+and on a manual run.
 [ADR-0097](decisions/ADR-0097-ci-suite-placement-by-event.md) records the
 placement by event and its dated history, and
 [ADR-0102](decisions/ADR-0102-a-marked-epic-reaches-main-once-and-complete-and.md)
@@ -321,7 +307,7 @@ The table below is what the workflows run today, while `main` is relaxed.
 | Ready pull request into an integration line | yes | no | no | no |
 | Push to an integration line | no run | no run | no run | no run |
 | Ready pull request into `main`, while `main` is relaxed | yes | no | no | no |
-| Push to `main` | secret scan, security review, image and reuse jobs, and `release state` | reused when the tree matches, else yes | reused when the tree matches, else yes | reused when the tree matches, else yes |
+| Push to `main` | secret scan, security review and `release state` | no | no | no |
 | Daily run, `main`'s tip | secret scan of the full history and dependency audit | yes | yes | yes |
 | Manual dispatch | as the daily run | yes | yes | yes |
 
@@ -343,18 +329,13 @@ The table below is what the workflows run today, while `main` is relaxed.
   targeted tests, the quick gate and a cross-family review (ruling 3). One
   local full gate runs on the line tip before the epic's pull request into
   `main`, and its result goes in that pull request's body. The bar is zero
-  failing tests. Windows proof comes from the nightly (today, daily) run or
-  a manual dispatch on `main`, and from any pull request into `main` that
-  touches gate, build or workflow files.
-- Verdict reuse applies only to a push to `main`. Today a push to `main`
-  runs the full Linux, Windows and release suites whenever reuse does not
-  prove an exact-tree pull request run already passed both `codeflow gates`
-  and `windows` (while pull requests into `main` run only short checks, no
-  pull request supplies both verdicts, so every push to `main` runs the
-  suites in full alongside the daily run and a manual dispatch). After the
-  restore, the push reuses every check its pull request's run passed, the
-  security, policy and admission jobs included, only under strict equality
-  (ruling 2).
+  failing tests. Windows proof comes from the night run or a manual run on
+  `main`. After the restore it also comes from any pull request into `main`
+  that touches gate, build or workflow files.
+- No run takes over another run's result today. `codeflow gates` and
+  `windows` pass only when every job they judge passed in the same run, so a
+  short run is never evidence of the full suites. Reuse on a push to `main`
+  (ruling 2) comes with the restore, only under strict equality.
 - A push to an integration line starts no run (permanent placement,
   operator ruling 2026-11-11), so no line push run is cancelled. A newer
   pull request run on a ref cancels the older one (the `concurrency` block
@@ -373,17 +354,52 @@ The workflows apply the table as follows:
 - While pull requests into `main` remain relaxed, every Linux gate job
   (including `gates-release`), every full-suite Windows job (the test build,
   the partitions, the checks and the journeys) and both verdict jobs in
-  `codeflow-ci.yml` run on every `push` to `main` or `master` (unless reuse
-  proves an exact-tree pull request run already passed both verdicts), on
-  `schedule` and on `workflow_dispatch`. The reduced Windows tier is
-  removed. The image and provenance helper jobs keep their other events. The
-  workflow's header lists what restoring `main`'s checks adds back; the
-  restore adds no clause for a line push or a line pull request.
+  `codeflow-ci.yml` run only on `schedule` and on `workflow_dispatch`, never
+  on a pull request or a `push`. The reduced Windows tier is removed. The
+  provenance job runs on pull requests, on one Linux runner. Restoring
+  `main`'s checks adds no clause for a line push or a line pull request.
 - The scheduled run of `codeflow-ci.yml` is daily (05:37 UTC), tests
   `main`'s tip and does not block a merge. The separate daily Windows
   workflows (`windows-daily.yml`, `windows-daily-verdict.yml`) are switched
   off by the operator while `main` is relaxed, so no line has a scheduled
   run.
+
+#### Reading the night run
+
+What a short run can let through, and the run that finds it:
+
+- A pull request and a push to `main` run none of the full suites: no Linux
+  lint, tests or coverage, no release gate and no Windows job. A change that
+  breaks one of them can reach `main` and stay there until the next night run.
+  Other jobs of these events still compile the `codeflow` program on Linux,
+  and a push to `main` builds the docs portal; neither runs the suites. The
+  local full gate before an epic's pull request finds a Linux-visible fault
+  earlier; it runs no Windows job.
+- The night run tests `main`'s tip, with everything merged since the night
+  before. When it is red, any of those merges can be the cause, or the
+  runner itself.
+- A red night run blocks no merge. No check that a pull request needs reads
+  it, so somebody has to open the run the next morning, in the list of
+  scheduled `codeflow-ci` runs, and get a failure repaired.
+- The run's summary page shows the minutes of each part: the targets of each
+  gate part, slowest first, the coverage shards and the Windows partitions. A
+  shard or partition past its margin has a warning there if it wrote its
+  report; a job that ran out of time may leave none. The job list shows
+  the time of every other job.
+
+#### A release needs a full run on its commit
+
+- `scripts/release.py verify-checks` refuses to publish until `codeflow
+  gates` and `windows` have passed on the exact release commit on `main`. A
+  push run skips both, and the check refuses a commit that has only skipped
+  ones. Both must have passed in one and the same run: `codeflow gates` of the
+  night run and `windows` of a manual run do not count together.
+- The night run gives that proof when the release commit is `main`'s tip at
+  that time. Otherwise start the full run by hand while the commit is the
+  tip: `gh workflow run codeflow-ci.yml --ref main`. Check that the run's
+  commit is the release commit, and wait until it has passed.
+- A run that failed is repaired or, for a fault of the runner, rerun. An
+  older green run on another commit does not count.
 
 ### Hash placement of hosted tests
 

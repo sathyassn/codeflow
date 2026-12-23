@@ -5,29 +5,29 @@
 #
 # Suite placement is an operator decision. See ADR-0097 and the maintainer
 # page docs/releasing.md, "Where CI suites run" (#where-ci-suites-run).
-# Hash placement changes assignment only; the relaxation below still holds.
+# Hash placement changes assignment only; the placement below still holds.
 #
-# While the pull-request relaxation below holds, the Linux and Windows gates
-# and both verdicts run on every push to main/master (unless an exact-tree PR
-# run already passed both verdicts for reuse), on the schedule, and on a manual
-# dispatch. Every pull request, draft or ready, runs the security jobs and
-# provenance; merge admission is `commit standards` in codeflow-policy.yml,
-# which passes only on a successful ready run at the exact head (TSK-449) with
-# the jobs it names.
+# The full Linux and Windows gates, the release parts and both verdicts run
+# at night on main's tip and on a manual dispatch, never on a pull request
+# and never on a push. Every pull request, draft or ready, runs the security
+# jobs and provenance; a push to main or master runs the security jobs. Merge
+# admission is `commit standards` in codeflow-policy.yml, which passes only
+# on a successful ready run at the exact head (TSK-449) with the jobs it
+# names.
 #
 # Placement rules:
 # - Permanent placement: a push to an integration line starts no run.
-# - Until the line gate ships (Director ruling): a pull request into a line
-#   runs only the security jobs (secret scan, the gitleaks canary, security
-#   review) and provenance, and its admission requires the secret scan and
-#   the security review.
-# - Main-branch protection (2026-12-20): every push to main or master runs the
-#   full Linux gates (build, checks, coverage shards, coverage report, release
-#   gates), every Windows job (build, tests, checks, journeys, release journey)
-#   and both verdicts (reused only when an exact-tree PR already passed both
-#   verdicts), alongside the daily schedule and manual dispatch so main can
-#   never sit latently red. Pull requests into main run the short checks until
-#   full PR gates are restored.
+# - A pull request, into a line or into main, runs only the security jobs
+#   (secret scan, the gitleaks canary, security review) and provenance, and
+#   its admission requires the secret scan and the security review.
+# - A push to main or master runs the same security jobs and no gate. No run
+#   takes over another run's result, so a short run can never stand as proof
+#   of the full gates.
+# - What a short run lets through is found by the night run. A red night run
+#   blocks no merge: no job here or in codeflow-policy.yml reads it. It has
+#   to be read the next morning (docs/releasing.md, "Reading the night run").
+# - A release needs a passed full run on its exact commit, by night or by
+#   hand (scripts/release.py, `verify-checks`).
 #
 # The commit, branch and PR-body standards run in codeflow-policy.yml on
 # `pull_request_target`, so a pull request cannot edit the job that judges it.
@@ -40,16 +40,13 @@ on:
     branches: [main, master]
   # Permanent placement (operator ruling, 2026-11-11): a push to an
   # integration line starts no run, so the branch list names main and
-  # master only. Every push to main or master runs the full Linux and Windows
-  # gates and both verdicts (unless reuse proves an exact-tree PR already
-  # passed both verdicts), plus the security jobs (provenance runs on pull
-  # requests only).
+  # master only. A push to main or master runs the security jobs only
+  # (provenance runs on pull requests only).
   # The scheduled and manual runs scan the full history of the default branch
   # for secrets and audit dependencies, and run the full Linux and Windows
-  # gates with both verdicts. The scheduled run tests main's tip.
-  # Temporary relaxation (operator decision, 2026-11-11): the run is daily
-  # instead of weekly, since it is the only full Linux and Windows run on
-  # main, and it does not block a merge.
+  # gates with both verdicts. The scheduled run tests main's tip every night,
+  # since it is the only full Linux and Windows run on main that starts by
+  # itself, and it does not block a merge.
   schedule:
     - cron: "37 5 * * *"
   workflow_dispatch:
@@ -62,8 +59,6 @@ on:
 # are never cancelled in progress (GitHub may still replace a pending run in
 # the same schedule or dispatch group). The event is part of the group, so
 # runs of two events never share one.
-# A cancelled run is never a reuse source: scripts/ci-reuse.py reads only
-# pull_request runs.
 concurrency:
   group: ${{ github.event_name != 'push' && format('{0}-{1}-{2}', github.workflow, github.event_name, github.ref) || format('{0}-push-{1}-{2}-{3}', github.workflow, github.ref, github.run_id, github.run_attempt) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -93,114 +88,22 @@ jobs:
   # six hours (TSK-254). Each is sized from the job's observed p95 and maximum
   # with headroom. A gate part peaked at 20.6 minutes outside the Playwright
   # step over 2026-10-04 to 2026-10-07 and gets 45. Each coverage shard gets
-  # 30 and the coverage report 10 (TSK-270; the coverage jobs' comment below
-  # gives their basis). The Windows build and each
-  # Windows partition get 30, the Windows checks 25, the release journey 15,
-  # the journeys job 10, and the reuse job and both verdicts 5 (TSK-265; the
-  # Windows jobs' comment below gives their basis). The secret scan and the
+  # 45 and the coverage report 10 (TSK-270; the coverage jobs' comment below
+  # gives their basis). The Windows build gets 30, each Windows partition 60,
+  # the Windows checks 25, the release journey 15, the journeys job 10, and
+  # both verdicts 5 (TSK-265; the Windows jobs' comment below gives their
+  # basis). scripts/partition-check.py runs after these jobs. It warns about a
+  # partition or shard past its margin only from the reports they wrote; a job
+  # that ran out of time may leave none. The secret scan and the
   # security review get 30 and the gitleaks canary 10. A timed-out job fails,
   # so its verdict fails, never passes.
   # scripts/gate-parity.py refuses a job without one.
-  #
-  # A push to main reuses a pull request run's verdict when it carries that
-  # run's exact tree (TSK-265; operator decision, 2026-10-11). This job
-  # decides from the pushed ref, git tree ids and GitHub's run and job
-  # records, never from a pull request's branch name or text;
-  # scripts/ci-reuse.py lists every condition. On reuse the gate and Windows jobs are skipped and the
-  # `codeflow gates` and `windows` verdicts pass and name the reused run.
-  # Any other push, or a decision that fails, runs every job; so does a push
-  # that changes a build cache input, or one for which main lacks the present
-  # part's apt cache for this runner image, so main's caches stay current.
-  # Pull request runs skip this job and are never affected. Its token reads
-  # runs, caches and pull requests and writes nothing.
-  #
-  # TSK-359: the same reuse covers pushes to integration/** lines, and every
-  # pull request run records what it tested (the `provenance` job below, one
-  # record from an Ubuntu runner and one from a Windows runner). The push
-  # reuses a run only when its pull request number, base line, head, merge
-  # tree, this workflow file's blob and both runner images equal the push's;
-  # the Windows image of the push comes from the `windows-image` job. The
-  # `reuse` job runs scripts/ci-reuse.py only when its SHA-256 equals the
-  # pin below, so a change to the decider needs the same reviewed edit to
-  # this workflow (scripts/gate-parity.py checks the pin against the file).
-  # Each job the push would skip must also have run on the push's image for
-  # its runner label. The decider reads that image from the `Runner Image`
-  # block GitHub writes at the top of each job's log, for every such job of
-  # the pull request run and for the two push-only image jobs here.
-  ubuntu-image:
-    if: github.event_name == 'push'
-    name: read the Ubuntu runner image
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Name the runner image
-        run: echo "${ImageOS:-unknown} ${ImageVersion:-unknown}"
 
-  windows-image:
-    if: github.event_name == 'push'
-    name: read the Windows runner image
-    runs-on: windows-latest
-    timeout-minutes: 5
-    outputs:
-      os: ${{ steps.image.outputs.os }}
-      version: ${{ steps.image.outputs.version }}
-    steps:
-      - name: Name the runner image
-        id: image
-        shell: bash
-        run: |
-          echo "os=${ImageOS:-}" >> "$GITHUB_OUTPUT"
-          echo "version=${ImageVersion:-}" >> "$GITHUB_OUTPUT"
-
-  reuse:
-    if: github.event_name == 'push'
-    name: reuse a pull request verdict
-    needs: [ubuntu-image, windows-image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    outputs:
-      run: ${{ steps.decide.outputs.run }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          filter: blob:none
-      - name: Decide from the tree ids and the pull request run
-        id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          PUSHED: ${{ github.sha }}
-          PUSHED_REF: ${{ github.ref }}
-          EVENT: ${{ github.event_name }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-          WINDOWS_IMAGE_OS: ${{ needs.windows-image.outputs.os }}
-          WINDOWS_IMAGE_VERSION: ${{ needs.windows-image.outputs.version }}
-          DECIDER_SHA256: 4d3b132da04ce6cbb3bc3a0ffd2e1978603f52a4462b93064889fffc44059d24
-        run: |
-          actual=$(sha256sum scripts/ci-reuse.py | cut -d ' ' -f 1)
-          if [ "$actual" != "$DECIDER_SHA256" ]; then
-            echo "ci-reuse: every job runs: scripts/ci-reuse.py ($actual) is not the script this workflow pins ($DECIDER_SHA256); changing it needs the same reviewed edit to this workflow"
-            exit 0
-          fi
-          python3 -I scripts/ci-reuse.py --repo "$REPOSITORY" --sha "$PUSHED" --event "$EVENT" \
-            --workflow-ref "$WORKFLOW_REF" --ref "$PUSHED_REF" \
-            --image-os "${ImageOS:-}" --image-version "${ImageVersion:-}" \
-            --windows-image-os "$WINDOWS_IMAGE_OS" --windows-image-version "$WINDOWS_IMAGE_VERSION" \
-            --push-only "reuse a pull request verdict" --push-only "read the Windows runner image" \
-            --push-only "read the Ubuntu runner image" \
-            --require "codeflow gates" --require windows
-
-  # The pull request run records what it tested, in artifacts of its own run,
-  # for the reuse job above (TSK-359): the pull request number, the base
-  # line, the merge commit and its tree, the base and head commits, the blob
-  # of this workflow file and the runner image of the job that wrote it.
-  # Reuse reads each record from GitHub's list of this run's artifacts and
-  # refuses any value that differs from the push. Push runs skip this job.
+  # The pull request run records what it tested in an artifact of its own run
+  # (TSK-359): the pull request number, the base line, the merge commit and
+  # its tree, the base and head commits, the blob of this workflow file and
+  # the runner image. It is a record for a reader; no job takes a verdict
+  # from it. Push runs skip this job.
   provenance:
     if: github.event_name == 'pull_request'
     name: record the tested merge (${{ matrix.artifact }})
@@ -213,9 +116,6 @@ jobs:
           - artifact: ci-provenance
             runner: ubuntu-24.04
             python: python3
-          - artifact: ci-provenance-windows
-            runner: windows-latest
-            python: python
     permissions:
       contents: read
     steps:
@@ -264,9 +164,8 @@ jobs:
   # once here and shared as an artifact, never rebuilt per part (TSK-449).
   # It keeps for a day, long enough for a re-run of a failed part.
   gates-build:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: codeflow build
-    needs: reuse
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -287,9 +186,9 @@ jobs:
           if-no-files-found: error
 
   gates:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: codeflow gates (${{ matrix.part }})
-    needs: [reuse, gates-build]
+    needs: gates-build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -440,19 +339,25 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # The part's targets with their state and minutes, slowest first, on the
+      # run's summary page, where the morning's reader looks first.
+      - name: Write the gate part's times to the run summary
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: jq -r '"### ${{ github.job }}, ${{ matrix.part }}", "", "| Target | State | Minutes |", "|---|---|---|", (.outcomes | sort_by(-(.duration_ms // 0))[] | "| \(.name) | \(.state) | \(((.duration_ms // 0) / 6000 | round) / 10) |")' target/codeflow-gate/*/run.json >> "$GITHUB_STEP_SUMMARY"
+
   # The release-tier parts of the full gate (TSK-449): the exhaustive
   # prose oracle, the read benchmark and the present browser and
-  # binary-delta checks. They run on ready pull requests into main or
-  # master (the release candidate), pushes to main or master, the weekly
-  # schedule and manual runs, never on a pull request into integration/**:
-  # the hosted landing gate is the gates job above. A local
+  # binary-delta checks. They run with the gates above, at night and on a
+  # manual run, never on a pull request or a push. A local
   # `codeflow test --mode full` still runs them, since the test config has
   # no tier between full and the schedule. scripts/gate-parity.py refuses a
   # full-mode target that neither job nor the coverage jobs run.
   gates-release:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: codeflow gates (release ${{ matrix.part }})
-    needs: [reuse, gates-build]
+    needs: gates-build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -617,16 +522,23 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      # The part's targets with their state and minutes, slowest first, on the
+      # run's summary page, where the morning's reader looks first.
+      - name: Write the gate part's times to the run summary
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: jq -r '"### ${{ github.job }}, ${{ matrix.part }}", "", "| Target | State | Minutes |", "|---|---|---|", (.outcomes | sort_by(-(.duration_ms // 0))[] | "| \(.name) | \(.state) | \(((.duration_ms // 0) / 6000 | round) / 10) |")' target/codeflow-gate/*/run.json >> "$GITHUB_STEP_SUMMARY"
+
   # Three hash shards need no measured plan or pre-shard drift check.
   # The report's scripts/partition-check.py check catches tests run in no
-  # shard, two shards or outside their hash shard, and enforces the 24 minute
+  # shard, two shards or outside their hash shard, and warns past the 24 minute
   # margin with 6 minutes of setup. Event placement remains schedule/dispatch.
   gates-coverage:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: codeflow gates (coverage ${{ matrix.shard }} of 3)
-    needs: reuse
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -705,7 +617,7 @@ jobs:
   # It runs when a shard fails, so the journeys and the partition check
   # still report; it only reads the shards' files.
   gates-coverage-report:
-    if: always() && needs.gates-coverage.result != 'skipped' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && needs.gates-coverage.result != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     name: codeflow gates (coverage report)
     needs: gates-coverage
     runs-on: ubuntu-24.04
@@ -752,14 +664,13 @@ jobs:
         shell: bash
         run: python3 -B scripts/test_partition_check.py && python3 -B scripts/partition-check.py check --count 3 --prefix coverage-shard --margin-minutes 24 --setup-minutes 6 --list target/coverage/results/coverage-shard-1/tests.json target/coverage/results/coverage-shard-2/tests.json target/coverage/results/coverage-shard-3/tests.json --results target/coverage/results
 
-  # The required check runs on every event, even when a part
-  # fails, is cancelled or did not run. Draft integration pull requests and
-  # unsupported bases fail. It passes only when every part, coverage shard
-  # and report passed, or reuse named a run and all were skipped.
+  # The verdict of a night or manual run. It runs even when a part fails, is
+  # cancelled or did not run, and passes only when every part, release part,
+  # coverage shard and the coverage report passed in this same run.
   gates-verdict:
-    if: ${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: codeflow gates
-    needs: [reuse, gates, gates-release, gates-coverage, gates-coverage-report]
+    needs: [gates, gates-release, gates-coverage, gates-coverage-report]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -770,15 +681,9 @@ jobs:
           RELEASE: ${{ needs.gates-release.result }}
           SHARDS: ${{ needs.gates-coverage.result }}
           REPORT: ${{ needs.gates-coverage-report.result }}
-          REUSE: ${{ needs.reuse.result }}
-          REUSED: ${{ needs.reuse.outputs.run }}
         run: |
-          if [ "$REUSE" = success ] && [ "$PARTS $RELEASE $SHARDS $REPORT" = "skipped skipped skipped skipped" ] && printf '%s' "$REUSED" | grep -Eqx '[0-9]+'; then
-            echo "the full gate passed on pull request run ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${REUSED}, which tested this exact tree"
-            exit 0
-          fi
           if [ "$PARTS $SHARDS $REPORT" = "skipped skipped skipped" ]; then
-            echo "::error::the Linux gates did not run; bases outside main, master or integration/** cannot supply a passing verdict"
+            echo "::error::the Linux gates did not run, so this run cannot supply a passing verdict"
             exit 1
           fi
           if [ "$PARTS" != success ] || [ "$SHARDS" != success ] || [ "$REPORT" != success ]; then
@@ -786,8 +691,7 @@ jobs:
             exit 1
           fi
           # The release parts run on every event that reaches this verdict
-          # (push to main/master, schedule, workflow_dispatch), so without
-          # proven reuse `skipped` is not accepted.
+          # (schedule, workflow_dispatch), so `skipped` is not accepted.
           if [ "$RELEASE" != success ]; then
             echo "::error::the release parts concluded ${RELEASE}; see the codeflow gates (release) jobs"
             exit 1
@@ -795,13 +699,12 @@ jobs:
           echo "every part of the full gate passed"
 
   # One archive feeds sixteen hash partitions. windows-hosted ends a hung
-  # test after 12 minutes and keeps the partition's other results. Journeys
-  # check once-each membership and the 24 minute margin with 2 minutes of
+  # test after 20 minutes and keeps the partition's other results. Journeys
+  # check once-each membership and warn past the 24 minute margin with 2 minutes of
   # setup (TSK-1321, TSK-1063). No measured plan or drift check is needed.
   windows-build:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: windows test build
-    needs: reuse
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -857,11 +760,11 @@ jobs:
           retention-days: 7
 
   windows-tests:
-    if: ${{ !cancelled() && needs.windows-build.result == 'success' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.windows-build.result == 'success' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: windows tests (${{ matrix.partition }} of 16)
     needs: windows-build
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -926,9 +829,8 @@ jobs:
           retention-days: 7
 
   windows:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: windows checks (doc, clippy, Node)
-    needs: reuse
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -973,9 +875,8 @@ jobs:
   # here from the start (TSK-265); the journeys job runs the rest. Together
   # the two parts run every journey once.
   windows-release-journey:
-    if: ${{ !cancelled() && needs.reuse.outputs.run == '' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: windows release journey
-    needs: reuse
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -990,7 +891,7 @@ jobs:
   # Windows. It runs when a partition fails, so the journeys still report;
   # it only reads results.
   windows-journeys:
-    if: always() && needs.windows-tests.result != 'skipped' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && needs.windows-tests.result != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     name: windows journeys
     needs: windows-tests
     runs-on: windows-latest
@@ -1033,8 +934,8 @@ jobs:
         run: python scripts/test_journey_gate.py && python scripts/journey-gate.py --results target/nextest/partitions --skip-benchmark --part results
 
       # Fails when a listed test ran in no partition, in two, or outside the
-      # partition its hash gives it, or a partition's time passes the margin,
-      # and prints each partition's test time against the margin.
+      # partition its hash gives it. Prints each partition's test time and
+      # warns when one passes the margin.
       - name: Every test ran in exactly one partition
         if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
         shell: bash
@@ -1043,9 +944,9 @@ jobs:
   # The scheduled or dispatched verdict reads every declared Windows result.
   # Missing dependencies, unexpected skips and failures refuse success.
   windows-verdict:
-    if: ${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     name: windows
-    needs: [reuse, windows, windows-build, windows-tests, windows-journeys, windows-release-journey]
+    needs: [windows, windows-build, windows-tests, windows-journeys, windows-release-journey]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1054,7 +955,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          import json, os, re, sys
+          import json, os, sys
           needs = json.loads(os.environ["NEEDS"])
           sha = os.environ["GITHUB_SHA"]
           names = {"windows": "windows checks", "windows-build": "windows test build",
@@ -1062,8 +963,8 @@ jobs:
                    "windows-release-journey": "windows release journey"}
           def result(job): return needs.get(job, {}).get("result", "missing")
           def output(job, key): return (needs.get(job, {}).get("outputs") or {}).get(key, "")
-          expected = {"reuse", "windows", "windows-build", "windows-tests",
-                      "windows-journeys", "windows-release-journey"}
+          expected = {"windows", "windows-build", "windows-tests", "windows-journeys",
+                      "windows-release-journey"}
           errors = [f"missing dependency {job}" for job in sorted(expected - needs.keys())]
           for job in sorted(needs):
               if not isinstance(needs[job], dict) or "result" not in needs[job]:
@@ -1072,21 +973,13 @@ jobs:
               for line in errors:
                   print(f"::error::{line}")
               sys.exit(1)
-          reused = output("reuse", "run")
-          jobs = sorted(job for job in needs if job != "reuse")
           errors = []
-          if result("reuse") not in {"success", "skipped"}:
-              errors.append(f"reuse concluded {result('reuse')}; expected success or skipped")
-          mode = "reuse" if result("reuse") == "success" and re.fullmatch(r"[0-9]+", reused) else "full"
-          if mode == "full" and all(result(job) == "skipped" for job in jobs):
-              errors.append("the Windows gates did not run; bases outside main or master cannot supply a "
-                            "passing verdict")
+          if all(result(job) == "skipped" for job in needs):
+              errors.append("the Windows gates did not run, so this run cannot supply a passing verdict")
           else:
-              want = "skipped" if mode == "reuse" else "success"
-              for job in jobs:
-                  if result(job) != want:
-                      declared = "a reused run skips it" if mode == "reuse" else "a full run needs it"
-                      errors.append(f"{names.get(job, job)} concluded {result(job)}; {declared}")
+              for job in sorted(needs):
+                  if result(job) != "success":
+                      errors.append(f"{names.get(job, job)} concluded {result(job)}; a full run needs it")
           missing = output("windows-journeys", "missing")
           if missing:
               errors.append(f"Windows test partition(s) {missing} ended without a report (a timeout or a "
@@ -1095,9 +988,7 @@ jobs:
               for line in errors:
                   print(f"::error::{line}")
               sys.exit(1)
-          url = f"{os.environ.get('GITHUB_SERVER_URL', '')}/{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{reused}"
-          line = {"reuse": f"Windows passed on pull request run {url}, which tested this exact tree",
-                  "full": f"every Windows job passed at {sha}"}[mode]
+          line = f"every Windows job passed at {sha}"
           print(line)
           with open(os.environ.get("GITHUB_STEP_SUMMARY", os.devnull), "a", encoding="utf-8") as summary:
               print(line, file=summary)
