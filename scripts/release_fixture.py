@@ -156,8 +156,15 @@ class Repository:
         self.archived = True
 
     def name_archive(self) -> None:
+        """Name the archive as it now is, its digest included."""
+        archive = self.root / ARCHIVE
+        data = archive.read_bytes() if archive.is_file() else b""
         value = json.loads(self.config.read_text())
-        value["changelog"] = {"archive": ARCHIVE, "repository": PROJECT}
+        value["changelog"] = {
+            "archive": ARCHIVE,
+            "archive_sha256": release.hashlib.sha256(data).hexdigest(),
+            "repository": PROJECT,
+        }
         self.write(".release/config.json", json.dumps(value, indent=2) + "\n")
 
     def write(self, path: str, value: str) -> None:

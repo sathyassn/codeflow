@@ -151,32 +151,37 @@ def validate_config(value: Any) -> dict[str, Any]:
             fail(f"release config is missing {key}")
     if not isinstance(value["bootstrap"], dict):
         fail("release bootstrap must be an object")
-    archive_repository(value)
+    archive_setting(value)
     return value
 
 
-def archive_repository(config: dict[str, Any]) -> str | None:
-    """The address the comparison links start with, when `config` says that
-    the old changelog is in an archive; None when it names no archive."""
+def archive_setting(config: dict[str, Any]) -> dict[str, str] | None:
+    """What `config` says about the archive of the old changelog: its name,
+    the SHA-256 of its bytes and the address the comparison links start with.
+    None when it names no archive. The digest is the archive's identity for a
+    check that has no target and no release to compare the archive with."""
     if "changelog" not in config:
         return None
     value = config["changelog"]
     if (
         not isinstance(value, dict)
-        or set(value) != {"archive", "repository"}
+        or set(value) != {"archive", "archive_sha256", "repository"}
         or value["archive"] != ARCHIVE_PATH
+        or not isinstance(value["archive_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", value["archive_sha256"])
         or not isinstance(value["repository"], str)
         or not re.fullmatch(r"https://[^\s/]+/[^\s/]+/[^\s/]+", value["repository"])
     ):
         fail(
             f"release config `changelog` must hold exactly `archive`, which is {ARCHIVE_PATH}, "
+            "`archive_sha256`, the SHA-256 of its bytes in 64 lowercase hex characters, "
             "and `repository`, an address such as https://github.com/owner/project"
         )
-    return value["repository"]
+    return value
 
 
-def archive_repository_at(ref: str, *, cwd: Path) -> str | None:
-    """`archive_repository` as the tree at `ref` states it. The tree decides,
+def archive_setting_at(ref: str, *, cwd: Path) -> dict[str, str] | None:
+    """`archive_setting` as the tree at `ref` states it. The tree decides,
     not the configuration this run was started with: the hosted check judges a
     pull request with the target's configuration, and one pull request may
     compare a tree from before the archive with one that has it."""
@@ -187,7 +192,7 @@ def archive_repository_at(ref: str, *, cwd: Path) -> str | None:
         value = json.loads(data)
     except ValueError as error:
         fail(f"cannot read {CONFIG_PATH} at {ref}: {error}")
-    return archive_repository(value) if isinstance(value, dict) else None
+    return archive_setting(value) if isinstance(value, dict) else None
 
 
 def is_placeholder(value: str) -> bool:
@@ -1320,9 +1325,12 @@ def published_texts(
         text, allow_legacy_unreleased=allow_legacy_unreleased, name=name
     ):
         if semver(section.version) <= semver(through):
-            raw = text[section.start : section.end].rstrip()
-            texts[section.version] = re.sub(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z", "", raw).rstrip()
+            texts[section.version] = without_links(text[section.start : section.end])
     return texts
+
+
+def without_links(section: str) -> str:
+    return re.sub(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z", "", section.rstrip()).rstrip()
 
 
 def published_snapshot(
@@ -1382,11 +1390,13 @@ def validate_published_sections(
 @dataclass(frozen=True)
 class Changelogs:
     """The changelog of one tree. Before the move to an archive there is one
-    file, and `archive` and `repository` are None."""
+    file, and the other fields are None. `archive_sha256` is the digest the
+    configuration names, which the file must have."""
 
     text: str
     archive: str | None = None
     repository: str | None = None
+    archive_sha256: str | None = None
 
 
 PLAIN = "a plain file"
@@ -1455,11 +1465,11 @@ def read_changelogs(
     """Both changelog files of a commit or tree, whose own configuration says
     whether it has an archive, or of a worktree path with its `config`."""
     if isinstance(source, Path):
-        repository = archive_repository(config or {})
+        setting = archive_setting(config or {})
     else:
-        repository = archive_repository_at(source, cwd=cwd)
+        setting = archive_setting_at(source, cwd=cwd)
     kinds = top_level(source, cwd=cwd)
-    if repository is None:
+    if setting is None:
         stray = next((name for name in kinds if name.casefold() == ARCHIVE_PATH.casefold()), None)
         if stray is not None:
             fail(f"{stray} exists, but {CONFIG_PATH} names no archive under `changelog`")
@@ -1469,7 +1479,8 @@ def read_changelogs(
     return Changelogs(
         plain_text(source, CHANGELOG_PATH, kinds, cwd=cwd),
         plain_text(source, ARCHIVE_PATH, kinds, cwd=cwd),
-        repository,
+        setting["repository"],
+        setting["archive_sha256"],
     )
 
 
@@ -1477,7 +1488,7 @@ def released_archive(baseline: Baseline, config: dict[str, Any], *, cwd: Path) -
     """The archive the last release holds; None when the release is older."""
     if baseline.version == str(config["bootstrap"]["published"].get("version", "")):
         return None
-    if archive_repository_at(baseline.source, cwd=cwd) is None:
+    if archive_setting_at(baseline.source, cwd=cwd) is None:
         return None
     return file_at_ref(baseline.source, ARCHIVE_PATH, cwd=cwd)
 
@@ -1491,8 +1502,10 @@ def validate_changelogs(
     the archive has its text in the archive. A release that has an archive
     fixes both files: the archive byte for byte, and each released version
     CHANGELOG.md held. A released version CHANGELOG.md holds besides those is
-    a rewrite, and needs its original in the archive."""
-    released = released_archive(baseline, config, cwd=cwd)
+    a rewrite, and needs its original in the archive. The digest in the
+    configuration fixes the whole archive from its first day, with what no
+    release holds yet."""
+    released =released_archive(baseline, config, cwd=cwd)
     if logs.archive is None:
         if released is not None:
             fail(f"release {baseline.version} has {ARCHIVE_PATH}, and this tree has none")
@@ -1519,6 +1532,8 @@ def validate_changelogs(
                     f"release {baseline.version}, or is missing"
                 )
         kept = set(published)
+    if hashlib.sha256(logs.archive.encode("utf-8")).hexdigest() != logs.archive_sha256:
+        fail(f"{ARCHIVE_PATH} does not have the `archive_sha256` {CONFIG_PATH} names; the archive never changes")
     released_versions = {
         version for version in written | originals if semver(version) <= semver(baseline.version)
     }
@@ -1633,13 +1648,13 @@ def archive_change(base: str, proposed: str, *, cwd: Path) -> str | None:
     A new archive is the base's CHANGELOG.md byte for byte, and an existing
     one never changes."""
     after = file_at_optional(proposed, ARCHIVE_PATH, cwd=cwd)
-    if archive_repository_at(base, cwd=cwd) is None:
-        if archive_repository_at(proposed, cwd=cwd) is None or after is None:
+    if archive_setting_at(base, cwd=cwd) is None:
+        if archive_setting_at(proposed, cwd=cwd) is None or after is None:
             return None  # No archive, or a missing file the tree check names.
         if after == file_at_optional(base, CHANGELOG_PATH, cwd=cwd):
             return None
         return f"a new {ARCHIVE_PATH} must equal the target's {CHANGELOG_PATH} byte for byte"
-    if archive_repository_at(proposed, cwd=cwd) is None:
+    if archive_setting_at(proposed, cwd=cwd) is None:
         return f"{CONFIG_PATH} must keep naming the archive under `changelog`"
     if after is None:
         return f"{ARCHIVE_PATH} cannot be removed"
@@ -1730,9 +1745,11 @@ def pr_verdict(
     if moved is not None and repair is None:
         fail(moved)
     if moved is not None:
-        # The one archive a repair may put back is the last release's own.
-        released = released_archive(resolve_baseline(config, state, cwd=args.root), config, cwd=args.root)
-        if released is None or file_at_optional(proposed, ARCHIVE_PATH, cwd=args.root) != released:
+        # The one archive a repair may put back is the one the base's
+        # configuration names, and a repair cannot change that configuration.
+        setting = archive_setting(config)
+        restored = file_at_optional(proposed, ARCHIVE_PATH, cwd=args.root)
+        if setting is None or hashlib.sha256(restored or b"").hexdigest() != setting["archive_sha256"]:
             fail(f"base release state is invalid ({repair}); {moved}")
     after = validate_release_tree(proposed, config, state, cwd=args.root)
     if adopting:
@@ -1754,7 +1771,7 @@ def pr_verdict(
     check_publishable(args.root, proposed, after)
     baseline = resolve_baseline(config, state, cwd=args.root)
     after_text = written_after
-    if archive_repository_at(base, cwd=args.root) is None and archive_repository_at(proposed, cwd=args.root):
+    if archive_setting_at(base, cwd=args.root) is None and archive_setting_at(proposed, cwd=args.root):
         # The pull request that starts the archive: the released text moved there.
         after_text = file_at_ref(proposed, ARCHIVE_PATH, cwd=args.root).decode()
     if repair is not None:
@@ -1950,8 +1967,8 @@ def typed_repair(
     # Path rules (ADR-0082): the changelog, its fragments, the coupled stamps
     # and the repair baselines. Entry text is held by `entry_change` instead.
     allowed = {CHANGELOG_PATH, *VERSION_STAMP_PATHS, *REPAIR_BASELINES}
-    if archive_repository(config) is not None:
-        allowed.add(ARCHIVE_PATH)  # Held to the last release's own by `pr_verdict`.
+    if archive_setting(config) is not None:
+        allowed.add(ARCHIVE_PATH)  # Held to the configuration's digest by `pr_verdict`.
     other = sorted(path for path in paths if path not in allowed and not is_fragment_path(path))
     if other:
         fail(
@@ -1976,27 +1993,75 @@ def rewrites_unchanged(
 ) -> None:
     """A repair keeps the words of each rewritten version. The tree check
     compares released text with the last release, and a rewrite added after
-    that release is not in it. Only its heading and its link may be repaired."""
-    if archive_repository_at(base, cwd=cwd) is None:
+    that release is not in it. Only its heading and its link may be repaired.
+
+    The base may be too broken to parse, so it is read heading by heading, and
+    what cannot be shown to stay the same is refused: each text that stood
+    under a rewritten version, or under a heading that names no version, still
+    stands in a released version, and each rewritten version has a text that
+    stood under its own heading or, when no heading named it, under another."""
+    if archive_setting_at(base, cwd=cwd) is None:
         return
-    texts = []
-    for ref in [base, proposed]:
-        written = (file_at_optional(ref, CHANGELOG_PATH, cwd=cwd) or b"").decode(errors="replace")
-        try:
-            found = published_texts(written, baseline.version)
-        except ReleaseError:
-            found = {}  # Unreadable at the base; the tree check reads the proposed one.
-        texts.append({version: text.partition("\n")[2].strip() for version, text in found.items()})
+
+    def refuse(why: str) -> NoReturn:
+        fail(f"base release state is invalid ({invariant}); {why}")
+
     kept: set[str] = set()
     if released_archive(baseline, config, cwd=cwd) is not None:
         source = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
         kept = set(published_texts(source, baseline.version))
     archive = file_at_ref(proposed, ARCHIVE_PATH, cwd=cwd).decode()
     originals = {section.version for section in changelog_sections(archive, name=ARCHIVE_PATH)}
-    before, after = texts
-    for version in sorted((set(before) & originals) - kept, key=semver):
-        if after.get(version) != before[version]:
-            fail(f"base release state is invalid ({invariant}); a repair cannot change the rewritten {version}")
+    rewritten = {version for version in originals - kept if semver(version) <= semver(baseline.version)}
+    # The tree check has read the proposed file; it may not read the base's.
+    broken = (file_at_optional(base, CHANGELOG_PATH, cwd=cwd) or b"").decode(errors="replace")
+    repaired = file_at_ref(proposed, CHANGELOG_PATH, cwd=cwd).decode()
+    after = {
+        version: text.partition("\n")[2].strip()
+        for version, text in published_texts(repaired, baseline.version).items()
+    }
+    before: dict[str, list[str]] = {}
+    unnamed: dict[str, str] = {}
+    others: set[str] = set()
+    for heading, words in heading_texts(broken):
+        version = named_version(heading)
+        if version in rewritten:
+            before.setdefault(version, []).append(words)
+            continue
+        others.add(words)
+        if version is None and words and not re.fullmatch(r"##[ \t]*\[?Unreleased\]?\s*", heading):
+            unnamed[words] = heading
+    for version in sorted(before, key=semver):
+        if after.get(version) not in before[version] or not set(before[version]) <= set(after.values()):
+            refuse(f"a repair cannot change the rewritten {version}")
+    for words, heading in unnamed.items():
+        if words not in after.values():
+            refuse(f"no released version of the repair holds the text that stood under '{heading.strip()[:60]}'")
+    for version in sorted((set(after) & rewritten) - set(before), key=semver):
+        if after[version] not in others:
+            refuse(f"no section of the base holds the rewritten {version} with this text")
+    linked = [{version for version, _ in LINK_LINE.findall(text)} for text in [broken, repaired]]
+    for version in sorted((linked[0] - linked[1]) & rewritten - set(before), key=semver):
+        refuse(f"the base links to {version} under no heading of its own, and the repair drops it")
+
+
+def heading_texts(text: str) -> list[tuple[str, str]]:
+    """Each second-level heading of a changelog, valid or not, with the text
+    under it as `published_texts` reads it. The errata are not a section."""
+    headings = list(re.finditer(r"(?m)^##(?!#).*$", text))
+    ends = [match.start() for match in headings[1:]] + [len(text)]
+    return [
+        (heading.group(0), without_links(text[heading.start() : end]).partition("\n")[2].strip())
+        for heading, end in zip(headings, ends, strict=True)
+        if not ERRATA_HEADING.fullmatch(heading.group(0).rstrip())
+    ]
+
+
+def named_version(heading: str) -> str | None:
+    """The one version a heading names in any form, or None."""
+    number = r"(?:0|[1-9]\d*)"
+    found = set(re.findall(rf"(?<![\w.])v?({number}\.{number}\.{number})(?![\w.+-])", heading))
+    return found.pop() if len(found) == 1 else None
 
 
 MANAGED_STAMP = re.compile(rb"<!-- codeflow:managed:begin scaffold=(\d+\.\d+\.\d+) -->")

@@ -70,6 +70,19 @@ class ArchiveCase(unittest.TestCase):
             release.check_state(self.repo.args(ref="HEAD", structural=False))
         return json.loads(output.getvalue())
 
+    def refused_in_the_worktree(self, message: str) -> None:
+        """`sync` and `assemble` refuse the worktree and write nothing."""
+        summary = self.repo.root / ".git" / "summary.txt"
+        summary.write_text("What a user notices.\n")
+        before = command(self.repo.root, "git", "status", "--porcelain")
+        written = (self.repo.root / "CHANGELOG.md").read_bytes()
+        for run in [release.sync, release.assemble]:
+            with self.subTest(run=run.__name__):
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    run(self.repo.args(cargo="missing-cargo", date="2026-02-02", summary_file=summary))
+                self.assertEqual((self.repo.root / "CHANGELOG.md").read_bytes(), written)
+                self.assertEqual(command(self.repo.root, "git", "status", "--porcelain"), before)
+
 
 class ArchiveStartTests(ArchiveCase):
     """The pull request that moves the old changelog to the archive. Its base
@@ -140,6 +153,24 @@ class ArchiveStartTests(ArchiveCase):
                 self.refused("must equal the target's CHANGELOG.md byte for byte", state=False)
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
+    def test_a_version_in_the_archive_that_no_release_holds_is_protected(self) -> None:
+        # 2.1.0 stands in the archive while 2.0.0 is the published version, so
+        # no comparison with released text sees it.
+        self.repo.archive(self.new)
+        good = self.repo.commit("docs(changelog): start the archive")
+        self.edit(ARCHIVE, "to the command", "to every command")
+        fault = "CHANGELOG-ARCHIVE.md does not have the `archive_sha256`"
+        self.refused_in_the_worktree(fault)
+        self.base = self.repo.commit("docs: change the archive")
+        with self.assertRaisesRegex(release.ReleaseError, fault):
+            self.state()
+        # Only the archive the configuration names repairs that base.
+        self.edit(ARCHIVE, "to every command", "to some commands")
+        with self.assertRaisesRegex(release.ReleaseError, "base release state is invalid.*stays byte for byte"):
+            self.verdict()
+        command(self.repo.root, "git", "checkout", "-q", good, "--", ARCHIVE)
+        self.assertIn("`archive_sha256`", str(self.verdict()["repair"]))
+
     def test_an_archive_and_the_setting_come_together(self) -> None:
         self.repo.archive(self.new)
         command(self.repo.root, "git", "checkout", "-q", self.base, "--", ".release/config.json")
@@ -160,10 +191,12 @@ class ArchiveStartTests(ArchiveCase):
 
     def test_the_setting_has_one_form(self) -> None:
         value = json.loads(self.repo.config.read_text())
-        good = {"archive": ARCHIVE, "repository": PROJECT}
+        good = {"archive": ARCHIVE, "archive_sha256": "0a" * 32, "repository": PROJECT}
         self.assertEqual(release.validate_config({**value, "changelog": good})["changelog"], good)
         for bad in [
             None, [], {}, {"archive": ARCHIVE}, {**good, "archive": "OLD.md"}, {**good, "more": 1},
+            {"archive": ARCHIVE, "repository": PROJECT}, {**good, "archive_sha256": 1},
+            {**good, "archive_sha256": "0A" * 32}, {**good, "archive_sha256": "0a" * 20},
             {**good, "repository": 1}, {**good, "repository": "https://github.com/owner"},
             {**good, "repository": "http://github.com/owner/project"},
         ]:
@@ -419,6 +452,75 @@ class ArchiveProtectionTests(ArchiveCase):
         self.refused("a repair cannot change the rewritten 2.0.0", state=False)
         self.edit("CHANGELOG.md", "You can use it now.", "You can use it.")
         self.assertIn("disagree", str(self.verdict()["repair"]))
+
+    def two_rewrites(self) -> tuple[str, str, str]:
+        """A base with 2.0.0 and 1.1.0 rewritten, in its three parts."""
+        self.older_versions()
+        older = standard_section("1.1.0", "### Added\n\n- An older feature.", previous="1.0.0", date="2025-12-01")
+        text = (self.repo.root / "CHANGELOG.md").read_text() + "\n"
+        at = text.index("## [2.0.0]")
+        self.write_changelog(text + older)
+        self.base = self.repo.commit("docs(changelog): rewrite 1.1.0")
+        return text[:at], text[at:], older
+
+    def repair(self, broken: str, fixed: str) -> dict[str, object]:
+        """The verdict on a pull request from the base `broken` to `fixed`."""
+        self.write_changelog(broken)
+        self.base = self.repo.commit("docs(changelog): break the changelog")
+        with self.assertRaises(release.ReleaseError):
+            self.state()
+        self.write_changelog(fixed)
+        return self.verdict()
+
+    def test_a_repair_of_an_unreadable_changelog_keeps_the_released_words(self) -> None:
+        top, newer, older = self.two_rewrites()
+        fixed = top + newer + older
+        heading = "## [1.1.0] - 2025-12-01"
+        for why, broken in {
+            "a version twice": top + newer + newer + older,
+            "out of order": top + older + newer,
+            "a heading in another form": top + newer + older.replace(heading, "## 1.1.0 (December)"),
+            "a heading without a version": top + newer + older.replace(heading, "## The older one"),
+            "a wrong number in a heading": top + newer + older.replace("## [1.1.0]", "## [1.1.1]"),
+        }.items():
+            with self.subTest(why=why):
+                self.assertIn("repair", self.repair(broken, fixed))
+                with self.assertRaisesRegex(release.ReleaseError, "base release state is invalid"):
+                    self.repair(broken, fixed.replace("An older feature.", "An older feature and more."))
+                with self.assertRaisesRegex(release.ReleaseError, "base release state is invalid"):
+                    self.repair(broken, top + newer)
+
+    def test_a_repair_that_cannot_show_the_released_words_is_refused(self) -> None:
+        top, newer, older = self.two_rewrites()
+        fixed = top + newer + older
+        changed = newer.replace("You can use it.", "You can use it now.")
+        lost = older.replace("## [1.1.0] - 2025-12-01\n\n", "")
+        pending = standard_section("2.0.1", "<!-- codeflow:release-impact patch -->\n- **Fix a crash.**")
+        headless = top + pending + newer.replace("## [2.0.0] - 2026-01-01\n\n", "- No comment above.\n\n") + older
+        first, second = "The first public version.\n\n### Added\n\n- You can use it.", (
+            "What a user notices.\n\n### Added\n\n- An older feature."
+        )
+        swapped = top + newer.replace(first, second) + older.replace(second, first)
+        nameless = "## The older one\n\n" + second + "\n"
+        for why, broken, repaired, message in [
+            ("two versions with each other's text", top + newer + newer + older, swapped, "cannot change the rewritten 1.1.0"),
+            ("a text that no heading or link names", top + newer + nameless, top + newer,
+             "no released version of the repair holds the text that stood under '## The older one'"),
+            ("two texts for one version", top + newer + changed + older, fixed, "cannot change the rewritten 2.0.0"),
+            ("a lost heading", top + newer + older + newer + lost, fixed, "cannot change the rewritten 2.0.0"),
+            ("a version the base does not hold", top + newer + newer, fixed, "no section of the base holds the rewritten 1.1.0"),
+            ("a released text among the pending entries", headless, top + pending + older,
+             "links to 2.0.0 under no heading of its own"),
+        ]:
+            with self.subTest(why=why):
+                self.repo.write_stamps("2.0.1" if "## [2.0.1]" in repaired else "2.0.0")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.repair(broken, repaired)
+
+    def test_a_repair_may_remove_a_version_that_was_never_released(self) -> None:
+        top, newer, older = self.two_rewrites()
+        invented = standard_section("1.0.5", "### Added\n\n- Never released.", previous="1.0.0", date="2025-11-15")
+        self.assertIn("rewrites 1.0.5", str(self.repair(top + newer + older + invented, top + newer + older)["repair"]))
 
     def test_an_erratum_names_a_released_version_of_either_file(self) -> None:
         self.older_versions()
