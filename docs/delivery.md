@@ -391,8 +391,6 @@ The installed `cf-method/references/project-organization.md` section
 | It affects a task already landed | That task is reopened and fixed in one pull request, unless it qualifies for a wording correction or record-only redaction |
 | It is a new or split outcome | One batched epic amendment with one other-lineage reviewer; nothing plans again per task |
 | A predecessor built on changes after review | Rebase on its new reviewed head and recheck what it touches |
-| The batch gate is red | Decide the failure by the guide. When evidence attributes it to a member, drop it and its dependents, fix in that task's pull request and regate the rest |
-| Repairs stop producing relevant evidence | Diagnose the stalled mechanism, the invalid assumption or the changed scope; split, redesign or take the intent question to the operator |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review; only when none is available, recorded as reduced assurance naming the missing review, never faked or silently waived |
 
 ### Related guides

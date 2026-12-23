@@ -86,5 +86,4 @@ Continue while repairs produce relevant
 evidence; diagnose a stalled mechanism, an invalid assumption or a materially
 changed scope, then split, redesign or take the intent question to the
 operator. That decision is never made by a round counter and never by
-automatic acceptance. A repeated attempt without a new hypothesis or changed
-evidence is not progress.
+automatic acceptance.

@@ -160,11 +160,8 @@ evidence returns to its owning stage for repair and proportional re-verification
 - unavailable required capability -> bounded recovery, then an explicit
   limitation or reduced-assurance outcome.
 
-Do not restart the entire lifecycle when only one stage failed. Rework
-continues while repairs produce relevant evidence, each repeat with a changed
-hypothesis or new evidence; diagnose a stalled mechanism, an invalid
-assumption or a materially changed scope, then surface a genuine external
-dependency or operator-owned choice with options and a recommendation.
+Do not restart the entire lifecycle when only one stage failed. Rework follows
+"Review verdicts" and "Navigate blockers" in the discipline rules.
 
 ## Evidence, safety, and closeout
 

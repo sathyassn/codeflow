@@ -33,5 +33,6 @@ result:
   cutoff, timeout with no test result) is missing *job* evidence, not a failed
   check. A green result of the same check from a sibling job or a local run
   is the gate's evidence.
+- A failing or missing gate cannot be overridden by model consensus.
 - A check with no completed result anywhere is a missing gate, never a pass.
   `cf-ship`'s `references/pr-evidence.md` says how to report it.
