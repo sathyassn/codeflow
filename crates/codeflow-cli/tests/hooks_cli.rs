@@ -11576,9 +11576,9 @@ fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
     writeln!(config, "[include]\n\tpath = {}", fifo.display()).unwrap();
     drop(config);
 
-    let started = Instant::now();
     let mut children = Vec::new();
     for (guard, command) in [("git-guard", "git status"), ("exec-guard", "ls")] {
+        let started = Instant::now();
         let mut child = codeflow()
             .args(["hook", guard, "--contract", "3"])
             .current_dir(&repo)
@@ -11594,7 +11594,7 @@ fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
             .unwrap()
             .write_all(guard_payload(command, &repo).as_bytes())
             .unwrap();
-        children.push((guard, child, stderr));
+        children.push((guard, child, stderr, started, None));
     }
     // Each guard must exit by itself, not only write its refusal: the harness
     // waits for the exit. The deadline is 20 s and the longest measured time
@@ -11602,16 +11602,24 @@ fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
     // timeout but inside this limit still passes; the printed time shows it.
     // `guard_deadline.rs` keeps the deadline itself inside the hook timeout.
     let limit = Duration::from_secs(120);
-    for (guard, mut child, stderr) in children {
-        while child.try_wait().unwrap().is_none() {
-            if started.elapsed() > limit {
+    // Both are watched at once, so each printed time is the guard's own.
+    while children.iter().any(|entry| entry.4.is_none()) {
+        for (guard, child, _, started, took) in &mut children {
+            if took.is_some() {
+                continue;
+            }
+            if child.try_wait().unwrap().is_some() {
+                *took = Some(started.elapsed());
+            } else if started.elapsed() > limit {
                 child.kill().unwrap();
                 child.wait().unwrap();
                 panic!("{guard} did not exit by itself within {limit:?}");
             }
-            std::thread::sleep(Duration::from_millis(100));
         }
-        let took = started.elapsed();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (guard, mut child, stderr, _, took) in children {
+        let took = took.unwrap();
         eprintln!("{guard} exited by itself after {took:?}");
         let status = child.wait().unwrap();
         let stderr = String::from_utf8_lossy(&stderr.join().unwrap()).into_owned();
