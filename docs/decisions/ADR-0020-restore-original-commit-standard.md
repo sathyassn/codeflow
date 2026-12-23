@@ -208,3 +208,33 @@ unparseable pattern a loud, hard error at the commit-msg hook, `codeflow ci`, an
 the config before enforcement runs — effective behavior fails **closed**. The
 fail-open path survives only as the loader's fallback behind that pre-check.
 (Append-only note; the decision body above is unchanged.)
+
+## Note (2026-12-23): the rules of form warn
+
+On 2026-12-23 the operator decided that the rules of form only warn at this
+stage. They come up again for tightening before the first new developers
+merge. The text above stays as the record of what was first decided.
+
+- **Warn by default:** the length of the commit title, the shape and length
+  of the commit body, the branch name, the sections and Summary of a pull
+  request, the planning order, and one task for each pull request. Each
+  prints a note and the work goes on.
+- **Still refused:** the commit type, the blank line after the subject and
+  the breaking footer, AI attribution, emoji, secrets, protected branches and
+  the test gate.
+- **Two new keys.** `git.commit_length` separates the two title lengths from
+  the commit type, which shared one level. It is never stricter than
+  `git.commit_format`. `git.pr_one_task` gives the one-task rule a level; at
+  `warn` the other checks judge the pull request by the task its branch
+  carries, else by the first one named, so none is skipped. The shipped
+  policy file lists neither key, because an older binary rejects a file with
+  a key it does not know.
+- **A required footer keeps its refusal.** `commit_required_footers` shared
+  the body's level. A sign-off that a project asks for is not a rule of
+  length, so it now runs at the `git.commit_format` level.
+- **Two cases stay refusals.** With work tracking on, a pull request that
+  names no task or epic on a branch that carries none has nothing the checks
+  could judge. A secret-scan exemption must name exactly its own work.
+- **Existing projects.** A level a project changed is kept. `codeflow update`
+  moves a level that still equals the earlier shipped default and says which.
+  The way back is one line for each key: set it to `block`.

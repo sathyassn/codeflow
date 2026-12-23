@@ -68,6 +68,18 @@ steps under Security to replace packages with known vulnerabilities.
   checks dates in a register of your own, change it as the example in the CI
   guide (`assets/base/ci/README.md`) shows.
 
+<!-- codeflow:release-impact minor -->
+- **Rules of form now warn, and the work goes on.** This covers the length of
+  a commit title and body, the branch name, the sections and Summary of a pull
+  request, the planning order, and one task for each pull request. The commit
+  type, AI attribution, emoji, secrets, protected branches and the test gate
+  still refuse. `codeflow update` moves a level that still holds the earlier
+  shipped `block` and names it; set the key to `block` again to keep refusing.
+  Two keys are new: `git.commit_length` and `git.pr_one_task`. Add them to
+  your policy file only when every binary you run and pin is 4.2.0 or later.
+  A footer from `git.commit_required_footers` now follows
+  `git.commit_format`, so it still refuses.
+
 <!-- codeflow:release-impact patch -->
 - **The guard refuses more commands whose program text names a protected file,
   and this can include a harmless one.** The message says how to write a path

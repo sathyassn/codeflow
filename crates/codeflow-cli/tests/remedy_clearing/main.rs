@@ -701,7 +701,7 @@ fn clears_commit_length() {
         DEFAULTS,
         "feat: add a thing whose description runs well past the fifty character budget",
         "feat: add x",
-        "git.commit_format",
+        "git.commit_length",
     );
 }
 
@@ -745,7 +745,7 @@ fn clears_commit_required_footers() {
         r#"{"git": {"commit_required_footers": ["Signed-off-by"], "commit_footer_tokens": ["Signed-off-by"]}}"#,
         "feat: add x",
         "feat: add x\n\nSigned-off-by: Proof <proof@example.test>",
-        "git.commit_body",
+        "git.commit_format",
     );
 }
 

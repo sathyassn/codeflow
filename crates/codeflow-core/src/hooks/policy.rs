@@ -438,19 +438,27 @@ pub struct GitPolicy {
     /// policy file does not list it, so an older binary never meets the key.
     pub required_checks: Vec<String>,
     pub commit_format: PolicyLevel,
+    /// The level of the two title lengths, `commit_desc_max_len` and
+    /// `commit_subject_max_len` (ADR-0020, note of 2026-12-23). Level
+    /// (off/warn/allow/block); default `warn`: a long title is noted and the
+    /// commit goes on, while the type stays under `commit_format`. It is
+    /// never stricter than `commit_format`; read it through
+    /// [`GitPolicy::commit_length_level`]. The shipped policy file does not
+    /// list it, so an older binary never meets the key.
+    pub commit_length: PolicyLevel,
     pub commit_types: Vec<String>,
     /// Max length of the commit *description* — the text after `type(scope): `.
     /// Integer characters; default 50 (the restored v1 subject budget, ADR-0020).
-    /// Enforced under `commit_format`.
+    /// Judged at the `commit_length` level.
     pub commit_desc_max_len: u32,
     /// Max length of the whole subject line (git's 72-column wrap). Integer
-    /// characters; default 72 (ADR-0020). Enforced under `commit_format`.
+    /// characters; default 72 (ADR-0020). Judged at the `commit_length` level.
     pub commit_subject_max_len: u32,
     /// Whether the commit-body shape is enforced (ADR-0020). Level
-    /// (off/warn/allow/block); default `block`. When active, the body is only
+    /// (off/warn/allow/block); default `warn`. When active, the body is only
     /// `- ` bullets (≤ `commit_body_max_bullets`, each ≤ `commit_body_bullet_max_len`
     /// chars), blank lines, an optional `BREAKING CHANGE:` footer, and any opted-in
-    /// footer trailers; a prose paragraph, numbered list, or story blocks.
+    /// footer trailers; a prose paragraph, numbered list, or story is a finding.
     /// Auto-generated subjects (merge/revert/fixup/squash) are exempt.
     pub commit_body: PolicyLevel,
     /// Max number of `- ` bullets allowed in a commit body. Integer; default 3
@@ -481,8 +489,10 @@ pub struct GitPolicy {
     /// Footer-trailer tokens that MUST appear in every non-exempt commit (e.g.
     /// `["Signed-off-by"]` for DCO). Default empty. A required token is implicitly
     /// allowed (no need to also list it in
-    /// [`commit_footer_tokens`](GitPolicy::commit_footer_tokens)); a commit
-    /// missing one is blocked under `commit_body`.
+    /// [`commit_footer_tokens`](GitPolicy::commit_footer_tokens)); while
+    /// `commit_body` is active, a commit missing one is a finding at the
+    /// `commit_format` level, since a footer the project itself requires is
+    /// not a rule of length.
     pub commit_required_footers: Vec<String>,
     /// Ticket-reference footer tokens the project recognizes (e.g.
     /// `["Refs", "Closes"]`). Default empty = the ticket feature is off and a
@@ -527,10 +537,10 @@ pub struct GitPolicy {
     pub policy_characters: PolicyLevel,
     /// Structure of the PR/MR body — the section check `codeflow ci` runs when
     /// a PR body is provided (`--pr-body`, `--pr-body-file`, or
-    /// `CODEFLOW_PR_BODY`). Level (off/warn/allow/block); default `block`.
+    /// `CODEFLOW_PR_BODY`). Level (off/warn/allow/block); default `warn`.
     /// Governs both section lists below; the always-warn template-remnant
-    /// scan rides along. Missing bodies fail on PR events; local/push runs
-    /// without a body skip.
+    /// scan rides along. A missing body is a finding at this level on PR
+    /// events; local/push runs without a body skip.
     pub pr_sections: PolicyLevel,
     /// Generic release declaration syntax, consistency and breaking commit floor.
     /// Defaults to warn; off/allow disables this independent check.
@@ -538,11 +548,20 @@ pub struct GitPolicy {
     /// The shape of the PR body's Summary section, which `codeflow ci`
     /// checks on a provided body: one prose paragraph that anchors the
     /// reader, then a list or table, then at most one closing paragraph
-    /// (ADR-0071, note of 2026-10-03). Level (off/warn/allow/block); default
-    /// `block`, independent of `pr_sections`. It judges block shape, never a
-    /// word or sentence count. Runs at most at `warn` while a kept PR
-    /// template is diagnosed, and a trusted automation profile skips it.
+    /// (ADR-0071, notes of 2026-10-03 and 2026-12-23). Level
+    /// (off/warn/allow/block); default `warn`, independent of `pr_sections`.
+    /// It judges block shape, never a word or sentence count. Runs at most at
+    /// `warn` while a kept PR template is diagnosed, and a trusted automation
+    /// profile skips it.
     pub pr_summary: PolicyLevel,
+    /// Whether one pull request names one task: more than one `Task:` line or
+    /// task id, a line that differs from the task the branch carries, or
+    /// another new task record than its own. Accepts `block` or `warn`;
+    /// default `warn`. At `warn` the other checks judge the pull request by
+    /// the branch's task, else by the first one named, so none is skipped.
+    /// Read it through [`GitPolicy::pr_one_task_level`]. The shipped policy
+    /// file does not list it, so an older binary never meets the key.
+    pub pr_one_task: PolicyLevel,
     /// Minimum impact level for incompatibility (major by default).
     /// Pre-1.0 projects can explicitly choose minor.
     pub pr_breaking_level: String,
@@ -578,7 +597,7 @@ pub struct GitPolicy {
     /// The level of the planning checks `work start` and `codeflow ci` run
     /// once per task, on any work prefix (TSK-133): the visible workgraph is
     /// valid, the branch's task has a record, and that record is anchored on
-    /// its target. Accepts `block` or `warn`; default `block`. Read it
+    /// its target. Accepts `block` or `warn`; default `warn`. Read it
     /// through [`GitPolicy::work_planning_level`].
     pub work_planning: PolicyLevel,
     /// Globs naming the project's product code (SPC-013 R-70, R-114). A
@@ -766,6 +785,7 @@ impl Default for GitPolicy {
                 .map(ToString::to_string)
                 .collect(),
             commit_format: PolicyLevel::Block,
+            commit_length: PolicyLevel::Warn,
             commit_types: [
                 "feat", "fix", "docs", "refactor", "test", "chore", "ci", "perf", "build", "revert",
             ]
@@ -774,7 +794,7 @@ impl Default for GitPolicy {
             .collect(),
             commit_desc_max_len: 50,
             commit_subject_max_len: 72,
-            commit_body: PolicyLevel::Block,
+            commit_body: PolicyLevel::Warn,
             commit_body_max_bullets: 3,
             commit_body_bullet_max_len: 72,
             commit_body_exempt_commits: Vec::new(),
@@ -792,15 +812,16 @@ impl Default for GitPolicy {
             ai_attribution: PolicyLevel::Block,
             commit_emoji: PolicyLevel::Block,
             policy_characters: PolicyLevel::Warn,
-            pr_sections: PolicyLevel::Block,
+            pr_sections: PolicyLevel::Warn,
             pr_release_impact: PolicyLevel::Warn,
-            pr_summary: PolicyLevel::Block,
+            pr_summary: PolicyLevel::Warn,
+            pr_one_task: PolicyLevel::Warn,
             pr_breaking_level: "major".into(),
             pr_required_sections: DEFAULT_PR_REQUIRED_SECTIONS.map(String::from).to_vec(),
             pr_code_sections: DEFAULT_PR_CODE_SECTIONS.map(String::from).to_vec(),
             pr_body_max_words: 1000,
             work_records: PolicyLevel::Block,
-            work_planning: PolicyLevel::Block,
+            work_planning: PolicyLevel::Warn,
             product_paths: None,
             document_indexes: Vec::new(),
             direct_changes: "allow".to_string(),
@@ -808,7 +829,7 @@ impl Default for GitPolicy {
             pr_section_mapping: None,
             release_branch_pattern: None,
             import_authority_settled_before: None,
-            branch_naming: PolicyLevel::Block,
+            branch_naming: PolicyLevel::Warn,
             branch_prefixes: DEFAULT_BRANCH_PREFIXES
                 .iter()
                 .map(ToString::to_string)
@@ -838,6 +859,25 @@ impl GitPolicy {
     #[must_use]
     pub fn work_records_level(&self) -> PolicyLevel {
         if self.work_records == PolicyLevel::Warn {
+            PolicyLevel::Warn
+        } else {
+            PolicyLevel::Block
+        }
+    }
+
+    /// The level of the title lengths: `commit_length`, never stricter than
+    /// `commit_format`, so a project that lowered or switched off the format
+    /// check does not meet its lengths at a higher level.
+    #[must_use]
+    pub fn commit_length_level(&self) -> PolicyLevel {
+        self.commit_length.lower(self.commit_format)
+    }
+
+    /// The effective `pr_one_task` level: `warn` when the policy says so,
+    /// `block` otherwise, so no value switches the check off.
+    #[must_use]
+    pub fn pr_one_task_level(&self) -> PolicyLevel {
+        if self.pr_one_task == PolicyLevel::Warn {
             PolicyLevel::Warn
         } else {
             PolicyLevel::Block
@@ -1285,6 +1325,7 @@ impl GitPolicy {
         self.hook_integrity = PolicyLevel::Off;
         self.root_checkout_commits = PolicyLevel::Off;
         self.commit_format = PolicyLevel::Off;
+        self.commit_length = PolicyLevel::Off;
         self.commit_body = PolicyLevel::Off;
         // Neutralize the footer/ticket opt-ins so the scaffold commit is never
         // walled by a required trailer during the pre-first-commit grace window.
@@ -1409,11 +1450,17 @@ mod tests {
         assert_eq!(g.local_ref_protection, PolicyLevel::Block);
         assert_eq!(g.commit_format, PolicyLevel::Block);
         assert_eq!(g.commit_types.len(), 10);
+        // The rules of form warn (operator decision of 2026-12-23): title
+        // lengths, body, branch name, PR sections and Summary, planning order
+        // and one task for each pull request. The commit type is a refusal.
+        assert_eq!(g.commit_length, PolicyLevel::Warn);
+        assert_eq!(g.pr_one_task, PolicyLevel::Warn);
+        assert_eq!(g.work_planning, PolicyLevel::Warn);
         // Restored v1 commit standard (ADR-0020): 50-char description, 72-char
-        // subject line, and a block-level body-shape rule (≤3 bullets, ≤72 each).
+        // subject line, and a body-shape rule (≤3 bullets, ≤72 each).
         assert_eq!(g.commit_desc_max_len, 50);
         assert_eq!(g.commit_subject_max_len, 72);
-        assert_eq!(g.commit_body, PolicyLevel::Block);
+        assert_eq!(g.commit_body, PolicyLevel::Warn);
         assert_eq!(g.commit_body_max_bullets, 3);
         assert_eq!(g.commit_body_bullet_max_len, 72);
         // Footer/ticket amendment (ADR-0020): strict baseline — every footer
@@ -1432,15 +1479,15 @@ mod tests {
         // A writing guideline: it reports, and only a project that opts in
         // (CodeFlow itself) blocks on it.
         assert_eq!(g.policy_characters, PolicyLevel::Warn);
-        // PR-body structure gate: the doctrine sections ship block-enforced.
-        assert_eq!(g.pr_sections, PolicyLevel::Block);
+        // PR-body structure: the doctrine sections ship at warn.
+        assert_eq!(g.pr_sections, PolicyLevel::Warn);
         // The built-in default must not grow: a repository without an explicit
         // list would start blocking on a binary upgrade alone.
         assert_eq!(g.pr_required_sections, vec!["Summary", "Changes"]);
         assert_eq!(g.pr_release_impact, PolicyLevel::Warn);
-        // The Summary shape blocks by default, by the operator's decision of
-        // 2026-10-03 (ADR-0071 note); a project lowers it with this key.
-        assert_eq!(g.pr_summary, PolicyLevel::Block);
+        // The Summary shape warns by default (ADR-0071 note of 2026-12-23,
+        // which replaces the refusal of 2026-10-03); a project raises it here.
+        assert_eq!(g.pr_summary, PolicyLevel::Warn);
         assert_eq!(g.work_records, PolicyLevel::Block);
         assert_eq!(g.pr_breaking_level, "major");
         assert_eq!(g.pr_code_sections, vec!["Testing"]);
@@ -1454,7 +1501,7 @@ mod tests {
         );
         let off: Policy = serde_json::from_str(r#"{"git": {"pr_body_max_words": 0}}"#).unwrap();
         assert_eq!(off.git.pr_body_max_words, 0);
-        assert_eq!(g.branch_naming, PolicyLevel::Block);
+        assert_eq!(g.branch_naming, PolicyLevel::Warn);
         assert_eq!(g.branch_prefixes.len(), 13);
         assert_eq!(g.secret_scan, PolicyLevel::Block);
         assert_eq!(g.test_gate_on_push, PolicyLevel::Block);

@@ -341,11 +341,16 @@ fn print_levels(
         pr_sections,
         pr_summary,
     } = levels;
-    let rows: [(&str, PolicyLevel, PolicyLevel); 11] = [
+    let rows: [(&str, PolicyLevel, PolicyLevel); 13] = [
         (
             "commit_format",
             configured.commit_format,
             effective.commit_format,
+        ),
+        (
+            "commit_length",
+            configured.commit_length_level(),
+            effective.commit_length_level(),
         ),
         ("commit_body", configured.commit_body, effective.commit_body),
         (
@@ -376,6 +381,11 @@ fn print_levels(
         ),
         ("pr_summary", pr_summary.level, effective.pr_summary),
         (
+            "pr_one_task",
+            configured.pr_one_task_level(),
+            effective.pr_one_task_level(),
+        ),
+        (
             "work_records",
             configured.work_records_level(),
             configured.work_records_level(),
@@ -388,7 +398,7 @@ fn print_levels(
     ];
     for (key, level, applied) in rows {
         let runs = match key {
-            "pr_sections" | "pr_release_impact" | "pr_summary" => ran.has_body,
+            "pr_sections" | "pr_release_impact" | "pr_summary" | "pr_one_task" => ran.has_body,
             "work_records" | "work_planning" => ran.tracked,
             _ => true,
         };

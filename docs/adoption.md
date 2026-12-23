@@ -238,7 +238,7 @@ rules. Add a trusted profile per bot to `git.automation_profiles` in
 | What it skips | Branch naming, the commit message shape rules and the pull request (PR) Summary shape (`git.pr_summary`), since the bot writes its body to its own format |
 | What still runs | Tests, the secret scan, AI attribution, emoji, the dash rule, the release declaration, and PR sections at their configured level; `sections` only supplies the headings the bot body leaves out |
 | Trusted actor | Only in a GitHub Actions pull request event from the same repository, and only as that event's own actor. In a local run, in another CI and on a fork pull request, the actor is `unknown` whatever `--actor` says, and no profile applies |
-| `task` | Names the unit the bot's pull requests are. Every pull request needs a `Task:` line and a bot names no task record, so `codeflow ci` puts the profile's unit on that line when the bot body has none. A profile without `task` leaves every bot pull request refused for the missing line. This works where durable work tracking is off (the standard and minimal tiers), where any non-empty unit name is accepted |
+| `task` | Names the unit the bot's pull requests are. Every pull request needs a `Task:` line and a bot names no task record, so `codeflow ci` puts the profile's unit on that line when the bot body has none. A profile without `task` leaves every bot pull request with a finding for the missing line, a warning by default (`git.pr_one_task`). This works where durable work tracking is off (the standard and minimal tiers), where any non-empty unit name is accepted |
 | Bots at the full tier | The `Task:` line must name a `TSK-NNN` or `EPC-NNN` record, or every epic a planning amendment changes (`EPC-001, EPC-002`), so a bot's unit name is refused there. A dependency update lands through a task of its own, opened by a person or an agent, whose pull request carries the bump. The bot's pull request is closed once that task lands |
 
 **A PR template you already have.**
@@ -423,8 +423,27 @@ set is kept.
 | Key | Values | Effect |
 |---|---|---|
 | `git.work_records` | `block` or `warn` | An `off` from an unreleased build is rewritten to `warn` with a notice. In a project that already has epic, spec or task records, `update` also records `work_records_baseline` in `.codeflow/project.toml` once, as the current commit. Records whose bytes are unchanged since that commit keep the rules they were written under. A status change, a criteria change or a new record follows the status verbs' rules. A task completed before that commit, with no acceptance block, reopens with `codeflow task status <id> todo --reason <text>`, which keeps its Closeout and adds the line `- reopened: <text>` |
-| `git.work_planning` | `block` or `warn`, default `block` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
+| `git.work_planning` | `block` or `warn`, default `warn` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
 | `git.conflict_markers` | default `block` | Reported as added. The pre-commit hook and `codeflow ci` refuse an unresolved conflict marker on a line a change adds to a text file; existing lines are not judged. A file that must hold markers, such as a test fixture or a page about git, sets `conflict-marker-size` for its path in `.gitattributes` to a length its markers do not have. A team that wants a softer start sets the key to `warn` or `off` in a reviewed policy change |
+
+**Rules of form that only warn.** From 4.2.0 these print a note and the work
+goes on. To refuse one, set its key to `block` under `git` in
+`.codeflow/policy.json`.
+
+| Rule | Key | What an update does |
+|---|---|---|
+| Length of the commit title | `git.commit_length` | Nothing: the file does not list the key, so the new binary warns. Set `block` to refuse, once every binary you run and pin is 4.2.0 or later, since an older one rejects a key it does not know |
+| Shape and length of the commit body | `git.commit_body` | Moves a value that still equals the earlier shipped `block` to `warn` and names it. To keep refusing, set `block` again; a later update keeps it |
+| Branch name | `git.branch_naming` | The same |
+| Sections of a pull request | `git.pr_sections` | The same |
+| Shape of the Summary | `git.pr_summary` | Nothing, unless your file lists the key, whose value is kept |
+| Planning order | `git.work_planning` | Moves the earlier shipped `block` to `warn` and names it |
+| One task for each pull request | `git.pr_one_task` | Nothing, as for the title length |
+
+The commit type, AI attribution, emoji, secrets, protected branches and the
+test gate still refuse. A footer your project requires
+(`git.commit_required_footers`) is a finding at the `git.commit_format` level
+from 4.2.0, so it still refuses where the body only warns.
 
 #### Read token for `codeflow ci`
 
@@ -617,9 +636,9 @@ Each task follows these steps, and each step has a check.
 | Hook | Checks |
 |---|---|
 | `pre-commit` | Commit on a protected branch, secret scan, and unresolved conflict markers on added lines |
-| `commit-msg` | Conventional format, description of at most 50 characters, subject of at most 72, bullet-only body (ADR-0020), no AI attribution, no emoji |
+| `commit-msg` | Conventional format, no AI attribution, no emoji; by default it only warns about a description over 50 characters, a subject over 72 and a body that is not short bullets (ADR-0020) |
 | `pre-merge-commit`, `reference-transaction` | Protected-branch merge and ref rules; `reference-transaction` also catches fast-forward merges, `reset --hard` and `branch -D` |
-| `pre-push` | Branch naming, protected-branch rules, test gate |
+| `pre-push` | Protected-branch rules, test gate; branch naming, which only warns by default |
 
 ### Related guides
 

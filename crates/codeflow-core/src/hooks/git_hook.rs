@@ -380,10 +380,10 @@ fn scan_staged(
 // commit-msg
 // ---------------------------------------------------------------------------
 
-/// The `commit_format` sub-checks — conventional shape, the subject-length
-/// budget (ADR-0020), and the breaking-footer casing — each pushed at the
-/// `commit_format` level. Split out to keep [`commit_msg`] readable; only called
-/// when `commit_format` is active.
+/// The `commit_format` sub-checks: conventional shape, the blank line after
+/// the subject and the breaking-footer casing at the `commit_format` level,
+/// and the title lengths (ADR-0020) at the `commit_length` level. Split out to
+/// keep [`commit_msg`] readable; only called when `commit_format` is active.
 fn push_format_violations(
     policy: &GitPolicy,
     subject: &str,
@@ -398,14 +398,17 @@ fn push_format_violations(
             crate::remedy::COMMIT_TYPE.with(&[("types", &policy.commit_types.join(", "))]),
         ));
     }
+    let length = policy.commit_length_level();
     if let Some(reason) = standards::check_subject_length(
         subject,
         policy.commit_desc_max_len,
         policy.commit_subject_max_len,
-    ) {
+    )
+    .filter(|_| length.is_active())
+    {
         report.violations.push(Violation::new(
-            "git.commit_format",
-            policy.commit_format,
+            "git.commit_length",
+            length,
             reason,
             crate::remedy::COMMIT_LENGTH.with(&[
                 ("description", &policy.commit_desc_max_len.to_string()),
@@ -624,10 +627,13 @@ pub fn commit_msg_from(
         }
         if let Some(reason) =
             standards::check_required_footers(subject, &cleaned, &policy.commit_required_footers)
+                .filter(|_| policy.commit_format.is_active())
         {
+            // A footer the project itself requires (a DCO sign-off) is not a
+            // rule of length: it keeps the format level when the body warns.
             report.violations.push(Violation::new(
-                "git.commit_body",
-                policy.commit_body,
+                "git.commit_format",
+                policy.commit_format,
                 reason,
                 crate::remedy::COMMIT_REQUIRED_FOOTERS
                     .with(&[("footers", &policy.commit_required_footers.join(", "))]),
@@ -2530,30 +2536,71 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_msg_long_description_blocked() {
-        // ADR-0020: a description over the 50-char budget blocks at commit_format.
+    fn test_commit_msg_long_description_warns_and_the_type_still_blocks() {
+        // ADR-0020, note of 2026-12-23: a description over the 50-char budget
+        // is noted at commit_length; a malformed type is still refused.
         let subject = format!("feat: {}", "x".repeat(60));
-        let report = commit_msg(&GitPolicy::default(), &format!("{subject}\n"), false);
-        let v = report
-            .violations
-            .iter()
-            .find(|v| v.rule == "git.commit_format")
-            .expect("a commit_format violation");
-        assert!(v.message.contains("description"), "{}", v.message);
+        let long = |policy: &GitPolicy| {
+            commit_msg(policy, &format!("{subject}\n"), false)
+                .violations
+                .into_iter()
+                .map(|v| (v.rule, v.level, v.message))
+                .collect::<Vec<_>>()
+        };
+        let found = long(&GitPolicy::default());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].0, "git.commit_length");
+        assert_eq!(found[0].1, PolicyLevel::Warn);
+        assert!(found[0].2.contains("description"), "{found:?}");
+        let typed = commit_msg(&GitPolicy::default(), "Added stuff\n", false);
+        assert_eq!(typed.violations[0].level, PolicyLevel::Block);
+
+        // A project that sets block refuses the length again; the length is
+        // never stricter than the format level.
+        for (format, length, expected) in [
+            (PolicyLevel::Block, PolicyLevel::Block, PolicyLevel::Block),
+            (PolicyLevel::Warn, PolicyLevel::Block, PolicyLevel::Warn),
+        ] {
+            let policy = GitPolicy {
+                commit_format: format,
+                commit_length: length,
+                ..GitPolicy::default()
+            };
+            assert_eq!(long(&policy)[0].1, expected);
+        }
+        for (format, length) in [
+            (PolicyLevel::Off, PolicyLevel::Block),
+            (PolicyLevel::Block, PolicyLevel::Off),
+        ] {
+            let policy = GitPolicy {
+                commit_format: format,
+                commit_length: length,
+                ..GitPolicy::default()
+            };
+            assert!(long(&policy).is_empty(), "{:?}", long(&policy));
+        }
     }
 
     #[test]
-    fn test_commit_msg_story_body_blocked() {
-        // ADR-0020: a prose body blocks at commit_body, naming the offending line.
+    fn test_commit_msg_story_body_warns_unless_the_project_sets_block() {
+        // ADR-0020, note of 2026-12-23: a prose body is noted at commit_body,
+        // naming the offending line; a project that sets block refuses it.
         let msg = "feat: add a thing\n\nThis is a story about why the thing was added.\n";
-        let report = commit_msg(&GitPolicy::default(), msg, false);
-        let v = report
-            .violations
-            .iter()
-            .find(|v| v.rule == "git.commit_body")
-            .expect("a commit_body violation");
-        assert_eq!(v.level, PolicyLevel::Block);
-        assert!(v.message.contains("not a `- ` bullet"), "{}", v.message);
+        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+            let policy = GitPolicy {
+                commit_body: level,
+                ..GitPolicy::default()
+            };
+            let report = commit_msg(&policy, msg, false);
+            let v = report
+                .violations
+                .iter()
+                .find(|v| v.rule == "git.commit_body")
+                .expect("a commit_body violation");
+            assert_eq!(v.level, level);
+            assert!(v.message.contains("not a `- ` bullet"), "{}", v.message);
+        }
+        assert_eq!(GitPolicy::default().commit_body, PolicyLevel::Warn);
     }
 
     #[test]
@@ -2754,8 +2801,9 @@ mod tests {
         let v = missing
             .violations
             .iter()
-            .find(|v| v.rule == "git.commit_body" && v.message.contains("Signed-off-by"))
+            .find(|v| v.rule == "git.commit_format" && v.message.contains("Signed-off-by"))
             .expect("a missing-required-footer violation");
+        // The body warns by default; the sign-off a project requires does not.
         assert_eq!(v.level, PolicyLevel::Block);
         // Present (the required token is implicitly allowed) → clean.
         let ok = commit_msg(
@@ -3756,7 +3804,7 @@ mod tests {
     }
 
     #[test]
-    fn test_pre_push_branch_naming_blocked() {
+    fn test_pre_push_branch_naming_warns() {
         let dir = tempfile::tempdir().unwrap();
         init_repo(dir.path(), "bad-name");
         let refs = [pref(
@@ -3767,6 +3815,7 @@ mod tests {
         )];
         let report = pre_push(dir.path(), &GitPolicy::default(), &refs, false, false).unwrap();
         assert_eq!(report.violations[0].rule, "git.branch_naming");
+        assert_eq!(report.violations[0].level, PolicyLevel::Warn);
         assert!(report.violations[0].remedy.contains("feat/"));
     }
 

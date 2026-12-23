@@ -36,13 +36,14 @@ let the change choose the binary that judges it.
 
 ## PR body checks
 
-On recognized GitHub PR and GitLab MR events, a missing or empty body fails
-under the default `git.pr_sections: block` policy. Local and push runs can omit
+On recognized GitHub PR and GitLab MR events, a missing or empty body draws a
+warning under the default `git.pr_sections: warn` policy, as a missing section
+does; a project that sets `block` refuses both. Local and push runs can omit
 it. Bitbucket's [default variables](https://support.atlassian.com/bitbucket-cloud/docs/variables-and-secrets/)
 include a PR ID but no description channel. Without `CODEFLOW_PR_BODY`, its
 copy-in wrapper warns that body checks were skipped and explains how to supply
 one. A project-owned retrieval step can export that variable or pass
-`--pr-body-file`. An explicitly empty body still fails the default policy.
+`--pr-body-file`. An explicitly empty body is judged like a missing one.
 
 The parser recognizes unindented ATX headings outside closed HTML block
 containers, keeps nested evidence, and rejects duplicate required sections at
@@ -52,8 +53,9 @@ still count, and a warning names the unclosed tag. Depth two takes precedence
 over same-name depth-three subsections; setext underlines do not end a section.
 Fresh installs require Summary, Changes, Reviews and Release impact, plus
 Testing for ranges that touch code. Without an explicit list, the built-in
-default stays Summary and Changes. Existing section lists and enforcement
-levels stay unchanged on update. The PR template
+default stays Summary and Changes. An update keeps your section lists and
+every level you changed; a level that still held the earlier shipped default
+moves to the new one, and the update names it. The PR template
 ships at minimal, standard and full tiers through the usual managed-file merge.
 
 Presentation warnings cover an HTML block that never closes, a Testing
@@ -66,14 +68,14 @@ advisory and follow `pr_sections`; off/allow disables them. The length
 warning has no policy key of its own and never blocks, at any `pr_sections`
 level.
 
-`git.pr_summary` defaults to block independently. It checks the shape of the
+`git.pr_summary` defaults to warn independently. It checks the shape of the
 one Summary section: one prose paragraph, then a list or a table, then at
 most one closing paragraph. Only visible blocks count, so text in an HTML
 comment never supplies the lead or the list, and a heading, code block,
-quote or HTML block in the Summary fails. It judges shape, never a word or
-sentence count. It runs at warn while a kept PR template is diagnosed, a
-trusted automation profile skips it, and a project lowers it in its policy
-file. The shipped policy file does not list the key, so an older binary never
+quote or HTML block in the Summary is a finding. It judges shape, never a
+word or sentence count. It runs at warn at most while a kept PR template is
+diagnosed, a trusted automation profile skips it, and a project raises it to
+block in its policy file. The shipped policy file does not list the key, so an older binary never
 meets it; a project that sets it runs codeflow 3.1.0 or later locally and in
 CI.
 

@@ -202,6 +202,7 @@ pub fn apply_profile_exemptions(git: &GitPolicy) -> GitPolicy {
     let mut exempt = git.clone();
     exempt.branch_naming = PolicyLevel::Off;
     exempt.commit_format = PolicyLevel::Off;
+    exempt.commit_length = PolicyLevel::Off;
     exempt.commit_body = PolicyLevel::Off;
     exempt.commit_ticket_required = PolicyLevel::Off;
     exempt.commit_ticket_keys = Vec::new();

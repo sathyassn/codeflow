@@ -244,6 +244,7 @@ pub const LEVEL_KEYS: &[&str] = &[
     "hook_integrity",
     "root_checkout_commits",
     "commit_format",
+    "commit_length",
     "commit_body",
     "commit_ticket_required",
     "ai_attribution",
@@ -252,6 +253,7 @@ pub const LEVEL_KEYS: &[&str] = &[
     "pr_sections",
     "pr_release_impact",
     "pr_summary",
+    "pr_one_task",
     "work_records",
     "work_planning",
     "branch_naming",
@@ -272,6 +274,7 @@ const RULE_KEYS: &[(&str, &str)] = &[
     ("work.valid_graph", "work_planning"),
     ("work.stable_planning_anchor", "work_planning"),
     ("work.task_record", "work_planning"),
+    ("work.one_task", "pr_one_task"),
 ];
 
 /// The `git` policy key that sets `rule`'s level, when an adopter may adjust
