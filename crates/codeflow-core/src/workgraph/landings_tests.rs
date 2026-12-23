@@ -1,0 +1,508 @@
+//! The shared landing reads give the one-tip answers, and read each thing
+//! once. Both halves run the reads as they were before (`ONE_BY_ONE`) beside
+//! the shared ones, on made-up repositories.
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use git2::{Oid, Repository};
+
+use super::super::readiness::{backlog, landed, State, SPAWNS};
+use super::super::work_start::RECORD_PARSES;
+use super::{history, parse_raw, Landings};
+
+thread_local! {
+    /// Read as before the shared reads: one branch and one record at a time.
+    pub(super) static ONE_BY_ONE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// `read` with the reads as they were before.
+fn as_before<T>(read: impl FnOnce() -> T) -> T {
+    ONE_BY_ONE.with(|on| on.set(true));
+    let out = read();
+    ONE_BY_ONE.with(|on| on.set(false));
+    out
+}
+
+fn git_at(root: &Path, time: i64, args: &[&str]) -> String {
+    let out = history::command()
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("GIT_AUTHOR_DATE", format!("@{time} +0000"))
+        .env("GIT_COMMITTER_DATE", format!("@{time} +0000"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+const START: i64 = 1_790_000_000;
+
+/// A repository whose commits are a minute apart.
+struct Fixture {
+    dir: tempfile::TempDir,
+    time: Cell<i64>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let fixture = Self {
+            dir: tempfile::tempdir().unwrap(),
+            time: Cell::new(START),
+        };
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["config", "user.email", "test@example.com"],
+            &["config", "user.name", "Test"],
+            &["config", "commit.gpgsign", "false"],
+            &["config", "core.autocrlf", "false"],
+            &["config", "gc.auto", "0"],
+        ] {
+            fixture.git(args);
+        }
+        fixture.write(
+            "project-management/epics/EPC-001.md",
+            "---\nid: EPC-001\ntitle: outcome\nstatus: in_progress\nwork_type: feat\nspecs: []\ncreated: 2026-09-27\n---\n",
+        );
+        fixture
+    }
+
+    fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        self.time.set(self.time.get() + 60);
+        git_at(self.root(), self.time.get(), args)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.root().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn task(&self, id: &str, target: &str, deps: &str) {
+        self.write(
+            &format!("project-management/tasks/{id}.md"),
+            &format!(
+                "---\nid: {id}\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: {target}\ntitle: \"work {id}\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-27\n---\n\n# {id}\n"
+            ),
+        );
+    }
+
+    fn commit(&self, path: &str, text: &str) -> String {
+        self.write(path, text);
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", path]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// A new branch from `from` with one commit per path.
+    fn branch(&self, name: &str, from: &str, paths: &[&str]) -> Vec<String> {
+        self.git(&["switch", "-q", "-c", name, from]);
+        paths
+            .iter()
+            .map(|path| self.commit(path, &format!("{name} {path}\n")))
+            .collect()
+    }
+
+    /// The backlog's whole answer, or its error.
+    fn answer(&self) -> String {
+        format!("{:#?}", backlog(self.root()))
+    }
+
+    /// The shared reads answer as the reads before did, for the backlog and
+    /// for the session start text.
+    fn assert_same(&self, case: &str) {
+        let before = as_before(|| self.answer());
+        assert_eq!(self.answer(), before, "{case}: backlog");
+        let text = || crate::hooks::orient::generate(self.root()).into_string();
+        let before = as_before(text);
+        assert_eq!(text(), before, "{case}: session start text");
+    }
+
+    fn state(&self, id: &str) -> State {
+        let backlog = backlog(self.root()).unwrap();
+        let entry = backlog.entries.iter().find(|entry| entry.task_id == id);
+        entry.unwrap_or_else(|| panic!("no {id}")).state
+    }
+
+    /// Take a loose object away while `check` runs.
+    fn without_object(&self, id: &str, check: impl FnOnce()) {
+        let path = self
+            .root()
+            .join(".git/objects")
+            .join(&id[..2])
+            .join(&id[2..]);
+        let aside = self.dir.path().join(".git/aside");
+        fs::rename(&path, &aside).unwrap();
+        check();
+        fs::rename(&aside, &path).unwrap();
+    }
+
+    /// Put `text` at `path` under `.git` while `check` runs.
+    fn with_git_file(&self, path: &str, text: &str, check: impl FnOnce()) {
+        let path = self.root().join(".git").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        check();
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+const LINE: &str = "integration/EPC-001-line";
+
+/// One branch per way a branch can stand to its target.
+fn every_case() -> Fixture {
+    let f = Fixture::new();
+    for n in 1..=14 {
+        f.task(&format!("TSK-{n:03}"), "main", "[]");
+    }
+    f.task("TSK-020", LINE, "[]");
+    f.task("TSK-021", LINE, "[]");
+    f.task("TSK-022", "main", "[TSK-020]");
+    f.write("a b", "space\n");
+    f.write("run.sh", "echo run\n");
+    f.commit("base.txt", "base\n");
+    let base = f.git(&["rev-parse", "HEAD"]);
+
+    let squashed = f.branch("task/TSK-001-squashed", "main", &["squashed.txt"]);
+    let rebuilt = f.branch("task/TSK-002-rebuilt", "main", &["r1.txt", "r2.txt"]);
+    let part = f.branch("task/TSK-003-part", "main", &["p1.txt", "p2.txt"]);
+    f.branch("task/TSK-004-merged", "main", &["merged.txt"]);
+    f.branch("task/TSK-005-open", "main", &["open.txt"]);
+    f.branch("task/TSK-006-merge-inside", "main", &["inside.txt"]);
+    f.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "inside",
+        "task/TSK-005-open",
+    ]);
+    f.branch("task/TSK-007-empty", "main", &[]);
+    f.git(&["commit", "-q", "--allow-empty", "-m", "empty"]);
+    // The path main changes too, by another change.
+    f.branch("task/TSK-008-same-path", "main", &["squashed.txt"]);
+    let spaced = f.branch("task/TSK-009-spaced", "main", &["a b"]);
+    f.git(&["switch", "-q", "-c", "task/TSK-010-mode", "main"]);
+    f.git(&["update-index", "--chmod=+x", "run.sh"]);
+    f.git(&["commit", "-q", "-m", "mode"]);
+    let mode = f.git(&["rev-parse", "HEAD"]);
+    f.git(&["config", "core.fileMode", "false"]);
+    // Commits dated long before and long after their parents.
+    for (name, time) in [
+        ("task/TSK-013-dated-early", START - 9_000_000),
+        ("task/TSK-014-dated-late", START + 9_000_000),
+    ] {
+        f.git(&["switch", "-q", "-c", name, "main"]);
+        git_at(
+            f.root(),
+            time,
+            &["commit", "-q", "--allow-empty", "-m", "dated"],
+        );
+        f.commit(&format!("{name}.txt"), "dated\n");
+    }
+
+    f.git(&["switch", "-q", "main"]);
+    f.commit("moves.txt", "main moves\n");
+    f.git(&["cherry-pick", &squashed[0]]);
+    for pick in rebuilt.iter().chain(&part[..1]).chain([&mode]) {
+        f.git(&["cherry-pick", pick]);
+    }
+    f.git(&["mv", "a b", "ab"]);
+    f.git(&["commit", "-q", "-m", "rename"]);
+    f.git(&["cherry-pick", &spaced[0]]);
+    for name in ["task/TSK-004-merged", "task/TSK-013-dated-early"] {
+        f.git(&["merge", "-q", "--no-ff", "-m", "land", name]);
+    }
+    f.git(&["branch", "task/TSK-011-at-tip", "main"]);
+    f.git(&["branch", "task/TSK-012-at-base", &base]);
+
+    // A line of its own: one branch landed there, one open.
+    f.branch(LINE, &base, &["line.txt"]);
+    f.branch("task/TSK-020-on-line", LINE, &["on-line.txt"]);
+    f.branch("task/TSK-021-open-on-line", LINE, &["open-on-line.txt"]);
+    f.git(&["switch", "-q", LINE]);
+    f.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "land",
+        "task/TSK-020-on-line",
+    ]);
+    f.git(&["switch", "-q", "main"]);
+    f
+}
+
+/// Every branch tip with the tip of its target.
+fn claims(root: &Path) -> Vec<(String, Oid, Oid)> {
+    let repo = Repository::open(root).unwrap();
+    let at = |name: &str| repo.revparse_single(name).unwrap().id();
+    let (main, line) = (at("main"), at(LINE));
+    let branches = repo.branches(Some(git2::BranchType::Local)).unwrap();
+    branches
+        .map(|branch| branch.unwrap().0)
+        .filter_map(|branch| {
+            let name = crate::git::name::branch_name(&branch).unwrap();
+            let name = name.display().to_string();
+            let target = if name.contains("on-line") { line } else { main };
+            name.starts_with("task/")
+                .then(|| (name, branch.get().target().unwrap(), target))
+        })
+        .collect()
+}
+
+#[test]
+fn shared_reads_give_the_one_tip_verdict_on_every_kind_of_branch() {
+    let f = every_case();
+    let repo = Repository::open(f.root()).unwrap();
+    let _judgment = history::judgment();
+    let claims = claims(f.root());
+    assert_eq!(claims.len(), 16);
+    let mut shared = Landings::new(&repo, f.root());
+    for target in claims.iter().map(|claim| claim.2).collect::<BTreeSet<_>>() {
+        let tips = claims.iter().filter(|claim| claim.2 == target);
+        shared.prepare(target, tips.map(|claim| claim.1));
+    }
+    let mut done = Vec::new();
+    for (name, tip, target) in &claims {
+        let verdict = shared.shared_verdict(*tip, *target);
+        assert_eq!(
+            verdict,
+            Some(landed(&repo, f.root(), *tip, *target)),
+            "{name}"
+        );
+        if verdict == Some(true) {
+            done.push(&name["task/TSK-".len()..][..3]);
+        }
+    }
+    done.sort_unstable();
+    assert_eq!(done, ["001", "002", "004", "009", "010", "013", "020"]);
+}
+
+/// Two targets at one commit, each with its own branches, are both read.
+#[test]
+fn a_second_target_at_the_same_commit_keeps_its_own_branches() {
+    let f = every_case();
+    let repo = Repository::open(f.root()).unwrap();
+    let _judgment = history::judgment();
+    let mut shared = Landings::new(&repo, f.root());
+    let claims = claims(f.root());
+    let on = |id: &str| {
+        let claim = claims.iter().find(|claim| claim.0.contains(id)).unwrap();
+        (claim.1, claim.2)
+    };
+    let (first, second) = (on("TSK-001"), on("TSK-002"));
+    shared.prepare(first.1, [first.0]);
+    shared.prepare(second.1, [first.0, second.0]);
+    assert_eq!(shared.shared_verdict(first.0, first.1), Some(true));
+    assert_eq!(shared.shared_verdict(second.0, second.1), Some(true));
+}
+
+#[test]
+fn the_backlog_and_the_session_start_text_stay_the_same() {
+    let f = every_case();
+    f.assert_same("every kind of branch");
+    assert_eq!(f.state("TSK-001"), State::Landed);
+    assert_eq!(f.state("TSK-005"), State::Active);
+    assert_eq!(f.state("TSK-020"), State::Landed);
+
+    f.git(&["commit-graph", "write", "--reachable"]);
+    f.assert_same("with a commit-graph");
+
+    // The line is rebuilt without the branch that had landed on it.
+    f.git(&["branch", "-f", LINE, "task/TSK-012-at-base"]);
+    f.assert_same("a line that has moved");
+    assert_eq!(f.state("TSK-020"), State::Active);
+
+    // A remote whose copies stand apart from the local branches.
+    f.git(&["remote", "add", "origin", "."]);
+    for (name, at) in [
+        ("main", "main"),
+        (LINE, LINE),
+        ("task/TSK-001-squashed", "task/TSK-005-open"),
+        ("task/TSK-005-open", "task/TSK-005-open"),
+    ] {
+        f.git(&["update-ref", &format!("refs/remotes/origin/{name}"), at]);
+    }
+    f.assert_same("a remote copy that differs");
+    assert_eq!(f.state("TSK-001"), State::Active);
+}
+
+#[test]
+fn what_cannot_be_read_gives_the_same_answer() {
+    let f = every_case();
+    let base = f.git(&["rev-parse", "task/TSK-012-at-base"]);
+    f.with_git_file("shallow", &format!("{base}\n"), || {
+        f.assert_same("a shallow clone");
+    });
+    let moves = f.git(&["log", "-1", "--format=%H", "--", "moves.txt"]);
+    f.with_git_file("shallow", &format!("{moves}\n"), || {
+        f.assert_same("a shallow clone cut on main");
+    });
+    f.with_git_file("info/grafts", &format!("{moves}\n"), || {
+        f.assert_same("a graft");
+    });
+    f.with_git_file("refs/heads/task/TSK-005-gone", &"1".repeat(40), || {
+        f.assert_same("a branch at a missing commit");
+        assert!(backlog(f.root()).is_err());
+    });
+    f.with_git_file("refs/heads/task/TSK-005-torn", "not an id\n", || {
+        f.assert_same("an unreadable branch");
+    });
+    let tree = f.git(&["rev-parse", &format!("{moves}^{{tree}}")]);
+    let first_part = f.git(&["rev-parse", "task/TSK-003-part~1"]);
+    let record = f.git(&["rev-parse", "main:project-management/tasks/TSK-005.md"]);
+    for (object, case) in [
+        (tree, "a missing tree on main"),
+        (moves, "a missing commit on main"),
+        (first_part, "a missing commit inside a branch"),
+        (record, "a missing record"),
+    ] {
+        f.without_object(&object, || f.assert_same(case));
+    }
+    f.assert_same("everything back in place");
+}
+
+#[test]
+fn an_answer_that_does_not_name_every_commit_is_refused() {
+    let (one, two) = (
+        Oid::from_str(&"1".repeat(40)).unwrap(),
+        Oid::from_str(&"2".repeat(40)).unwrap(),
+    );
+    let asked = BTreeSet::from([one, two]);
+    // A path that spells a commit id stays a path.
+    let whole = format!("{one}\0:100644 100644 a b M\0{two}\0{two}\0");
+    let read = parse_raw(whole.as_bytes(), &asked).unwrap();
+    assert!(read[&one].is_some() && read[&two].is_none());
+    for torn in [
+        String::new(),
+        format!("{one}\0"),
+        format!("{two}\0{one}\0"),
+        format!("{one}\0{two}"),
+        format!("{one}\0{two}\0:100644 100644 a b M\0"),
+        format!("{one}\0{two}\0left over\0"),
+    ] {
+        assert!(parse_raw(torn.as_bytes(), &asked).is_err(), "{torn:?}");
+    }
+}
+
+/// What one session start reads.
+#[derive(Debug, Clone, Copy)]
+struct Work {
+    commits: usize,
+    processes: usize,
+    records: usize,
+}
+
+fn count(root: &Path) -> (Work, String) {
+    history::HISTORY_STEPS.with(|count| count.set(0));
+    SPAWNS.with(|count| count.set(0));
+    RECORD_PARSES.with(|count| count.set(0));
+    let text = crate::hooks::orient::generate(root).into_string();
+    let work = Work {
+        commits: history::HISTORY_STEPS.with(Cell::get),
+        processes: SPAWNS.with(Cell::get),
+        records: RECORD_PARSES.with(Cell::get),
+    };
+    (work, text)
+}
+
+/// The work of a session start grows with what the repository holds, never
+/// with branches times history. Before, every branch walked `main` again and
+/// every line and dependency parsed every record again.
+#[test]
+fn a_session_start_reads_each_commit_and_record_once() {
+    const BRANCHES: usize = 150;
+    const HISTORY: usize = 100;
+    const SQUASHED: usize = 3;
+    const LINES: usize = 4;
+    const WORKTREES: usize = 12;
+    let f = Fixture::new();
+    for n in 1..=BRANCHES {
+        // Some tasks wait on work that lands on a line.
+        let deps = if n % 10 == 0 { "[TSK-901]" } else { "[]" };
+        f.task(&format!("TSK-{n:03}"), "main", deps);
+    }
+    f.task("TSK-901", "integration/EPC-001-0", "[]");
+    f.commit("base.txt", "base\n");
+
+    let repo = Repository::open(f.root()).unwrap();
+    let time = Cell::new(f.time.get());
+    let child = |parent: Oid, path: &str, text: &str| {
+        time.set(time.get() + 60);
+        let who = git2::Signature::new("Test", "test@example.com", &git2::Time::new(time.get(), 0))
+            .unwrap();
+        let parent = repo.find_commit(parent).unwrap();
+        let blob = repo.blob(text.as_bytes()).unwrap();
+        let tree = git2::build::TreeUpdateBuilder::new()
+            .upsert(path, blob, git2::FileMode::Blob)
+            .unwrap()
+            .create_updated(&repo, &parent.tree().unwrap())
+            .unwrap();
+        let tree = repo.find_tree(tree).unwrap();
+        repo.commit(None, &who, &who, path, &tree, &[&parent])
+            .unwrap()
+    };
+    let set = |name: &str, oid: Oid| {
+        repo.reference(&format!("refs/heads/{name}"), oid, true, "fixture")
+            .unwrap();
+    };
+    let base = repo.head().unwrap().target().unwrap();
+    let mut main = vec![base];
+    for n in 0..HISTORY {
+        main.push(child(main[n], &format!("src/main-{n}.txt"), "main\n"));
+    }
+    for n in 1..=BRANCHES {
+        let path = format!("src/work-{n}.txt");
+        set(
+            &format!("task/TSK-{n:03}-work"),
+            child(main[n % HISTORY], &path, "work\n"),
+        );
+        if n <= SQUASHED {
+            main.push(child(main[main.len() - 1], &path, "work\n"));
+        }
+    }
+    set("main", main[main.len() - 1]);
+    for n in 0..LINES {
+        set(
+            &format!("integration/EPC-001-{n}"),
+            child(main[n], &format!("src/line-{n}.txt"), "line\n"),
+        );
+    }
+    f.git(&["reset", "-q", "--hard", "main"]);
+    let trees: Vec<PathBuf> = (0..WORKTREES)
+        .map(|n| f.root().join(".worktrees").join(format!("tree-{n}")))
+        .collect();
+    fs::create_dir_all(f.root().join(".worktrees")).unwrap();
+    for (n, tree) in trees.iter().enumerate() {
+        repo.worktree(&format!("tree-{n}"), tree, None).unwrap();
+    }
+
+    let (before, text_before) = as_before(|| count(f.root()));
+    let (now, text) = count(f.root());
+    assert_eq!(text, text_before);
+    assert!(text.contains("active 147"), "{text}");
+
+    // Every commit once, and the few own commits of each line for its row.
+    let commits = main.len() + BRANCHES + LINES;
+    let enough = commits + 4 * LINES;
+    assert!(now.commits <= enough, "{now:?}, {enough} are enough");
+    // One process names all changed paths; Git proves each landed branch.
+    assert_eq!(now.processes, 1 + SQUASHED, "{now:?}");
+    // Every task and the epic once, whatever number of lines holds them.
+    assert_eq!(now.records, BRANCHES + 2, "{now:?}");
+
+    // The same bounds refuse the reads as they were.
+    assert!(before.commits > 5 * enough, "{before:?}");
+    assert!(before.records > 5 * now.records, "{before:?}");
+}

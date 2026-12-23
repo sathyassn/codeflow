@@ -3881,6 +3881,47 @@ const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 thread_local! {
     /// How many trees `records_from_tree` has parsed on this thread.
     pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many record contents `records_from_tree` has parsed on this thread.
+    pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Records by the blob that holds them and the kind they were read as.
+type ParsedRecords = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
+
+thread_local! {
+    /// What the current [`history::judgment`] has parsed. A blob id names its
+    /// content, so lines and dependencies that share a record parse it once.
+    static PARSED_RECORDS: std::cell::RefCell<ParsedRecords> =
+        std::cell::RefCell::new(ParsedRecords::new());
+}
+
+pub(super) fn clear_parsed_records() {
+    PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+}
+
+/// The record in `blob`. `read` gives its checked text, and runs once per
+/// judgment; a content that could not be read is an error and is not kept.
+fn record_in_blob(
+    blob: Oid,
+    kind: RecordKind,
+    read: impl FnOnce() -> Result<String, String>,
+) -> Result<Result<Record, String>, String> {
+    let known = PARSED_RECORDS.with(|parsed| parsed.borrow().get(&(blob, kind)).cloned());
+    if let Some(record) = known {
+        return Ok(record);
+    }
+    let record = parse_record(&read()?, kind);
+    #[cfg(test)]
+    {
+        RECORD_PARSES.with(|parses| parses.set(parses.get() + 1));
+        if super::landings::one_by_one() {
+            return Ok(record);
+        }
+    }
+    if history::in_judgment() {
+        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().insert((blob, kind), record.clone()));
+    }
+    Ok(record)
 }
 
 pub(crate) fn records_from_tree(
@@ -3930,30 +3971,32 @@ pub(crate) fn records_from_tree_matching(
         if !include(path, kind) {
             return crate::git::Walk::Continue;
         }
-        // A record's size is read from its object header before its bytes,
-        // so a hostile tip cannot make every reader load it.
-        let size = match odb.read_header(entry.id()) {
-            Ok((size, _)) => size,
+        let record = record_in_blob(entry.id(), kind, || {
+            // A record's size is read from its object header before its bytes,
+            // so a hostile tip cannot make every reader load it.
+            let (size, _) = odb
+                .read_header(entry.id())
+                .map_err(|error| format!("{path}: cannot read record size: {error}"))?;
+            if u64::try_from(size).map_or(true, |size| size > MAX_RECORD_BYTES) {
+                return Err(format!(
+                    "{path}: record exceeds the 4 MiB bound for a work record"
+                ));
+            }
+            let blob = repo
+                .find_blob(entry.id())
+                .map_err(|_| format!("{path}: cannot read blob"))?;
+            std::str::from_utf8(blob.content())
+                .map(str::to_owned)
+                .map_err(|_| format!("{path}: record is not UTF-8"))
+        });
+        let record = match record {
+            Ok(record) => record,
             Err(error) => {
-                failure = Some(format!("{path}: cannot read record size: {error}"));
+                failure = Some(error);
                 return crate::git::Walk::Stop;
             }
         };
-        if u64::try_from(size).map_or(true, |size| size > MAX_RECORD_BYTES) {
-            failure = Some(format!(
-                "{path}: record exceeds the 4 MiB bound for a work record"
-            ));
-            return crate::git::Walk::Stop;
-        }
-        let Ok(blob) = repo.find_blob(entry.id()) else {
-            failure = Some(format!("{path}: cannot read blob"));
-            return crate::git::Walk::Stop;
-        };
-        let Ok(content) = std::str::from_utf8(blob.content()) else {
-            failure = Some(format!("{path}: record is not UTF-8"));
-            return crate::git::Walk::Stop;
-        };
-        match parse_record(content, kind) {
+        match record {
             Ok(record) => {
                 if records.insert(record.id.clone(), record).is_some() {
                     failure = Some(format!("{path}: duplicate work id"));

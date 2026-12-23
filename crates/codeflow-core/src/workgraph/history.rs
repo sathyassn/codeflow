@@ -48,8 +48,14 @@ impl Drop for Judgment {
         if self.owner {
             JUDGMENT.with(|memo| *memo.borrow_mut() = None);
             super::acceptance::clear_import_cache();
+            super::work_start::clear_parsed_records();
         }
     }
+}
+
+/// Whether this thread is inside a [`judgment`], where reads may be shared.
+pub(super) fn in_judgment() -> bool {
+    JUDGMENT.with(|memo| memo.borrow().is_some())
 }
 
 /// Discard a snapshot after an object fetch may have updated shallow metadata.
@@ -77,6 +83,12 @@ fn snapshot(repo: &Repository) -> Snapshot {
 
 #[cfg(test)]
 thread_local! { static SNAPSHOT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+thread_local! {
+    /// Commits this thread has read in walks and for landing verdicts.
+    pub(super) static HISTORY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Test only: restart this thread's count of snapshot reads.
 #[cfg(test)]
@@ -229,6 +241,8 @@ impl Walk<'_> {
 impl Iterator for Walk<'_> {
     type Item = Result<Oid, Error>;
     fn next(&mut self) -> Option<Self::Item> {
+        #[cfg(test)]
+        HISTORY_STEPS.with(|steps| steps.set(steps.get() + 1));
         if let Err(error) = self.graph.check() {
             return Some(Err(unverified(error)));
         }

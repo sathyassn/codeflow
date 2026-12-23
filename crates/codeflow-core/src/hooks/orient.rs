@@ -28,6 +28,9 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         return crate::git::TextBlock::new();
     }
 
+    // One read-only judgment for the whole digest: the tasks line and the
+    // line rows share the history facts and the work records they read.
+    let _judgment = crate::workgraph::history::judgment();
     // Orient is a read command (SPC-013 R-103): it never fetches, so line
     // rows show the remote-tracking refs as last fetched.
     let remote = line_remote(root);
