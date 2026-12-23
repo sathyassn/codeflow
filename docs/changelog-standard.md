@@ -25,7 +25,8 @@ The first list is the owner's order. The second list is our addition to it.
 ## What we added
 
 - The date is the day the release was prepared, written as `YYYY-MM-DD`, and it
-  stays as written.
+  stays as written. Only a rewritten old version whose date cannot be found says
+  `date unknown` instead; never guess a date.
 - The first version has nothing to compare with, so it links to its tag.
 - Changes that are not released yet may stand under `Unreleased` at the top.
 - A breaking entry starts with **Breaking:**. Its first sentence says what stops
@@ -55,9 +56,9 @@ and a task number, and a user cannot tell what changed for them:
 The same change by the standard:
 
 ```markdown
-- **You can bring an outdated epic branch up to date with `main` again.** A
-  push that only moves the branch forward to a commit on `main` is no longer
-  refused.
+- **You can bring an outdated, unprotected epic integration line up to date with
+  `main` again.** A push that only moves the line forward to a commit on `main`
+  is accepted, unless a check or a work record really fails.
 ```
 
 ## Template for a version
@@ -127,9 +128,12 @@ Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 - New entries stand in `changelog.d/`, one file per pull request, until the
   release tool joins them into the next version. So the changelog has no
   `Unreleased` part.
-- The release tool needs a bold first sentence and an impact comment for each
-  entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. Readers
-  do not see the comment.
+- The release tool needs a bold label that is not empty and an impact comment for
+  each entry there. That the label is a full sentence is our writing rule; the
+  tool does not check it. [Contributing](CONTRIBUTING.md#releasing) shows the
+  form. Readers do not see the comment.
+- Today the release tool orders the entries of a group by file name, not breaking
+  entries first. TSK-1772 changes that.
 - Until TSK-1772 changes the release tool, it refuses a date on the version
   being prepared, and it refuses changes to the text of a released version. So
   that version stays undated here, and old versions stay as they are.
