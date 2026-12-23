@@ -12,4 +12,5 @@
   is still owed, with an owner and a date. The other rules and
   skills link to the guide. The task and epic templates mark each acceptance
   criterion `(must)` or `(can follow)`; one without a mark counts as "must",
-  so existing records stay valid. `codeflow update` brings the new texts.
+  so existing records stay valid. A tag such as `(journey)` right after the
+  mark still counts. `codeflow update` brings the new texts.
