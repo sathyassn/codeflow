@@ -80,13 +80,12 @@ description: Land finished work (docs and capability updates, then a PR through 
    [references/pr-evidence.md](references/pr-evidence.md), "After opening":
    no polling by default. Only where the adopted policy requires hosted
    checks green before landing, wait for them with a bounded poll (once a
-   minute, at most thirty minutes). Then fix assertion-red without asking,
-   report infra-incomplete as missing evidence, and report readiness with
-   the PR URL the tool printed.
+   minute, at most thirty minutes). Then report readiness with the PR URL
+   the tool printed.
 8. Merge by target once required *checks* are evidenced green, locally or in
-   completed CI jobs (a gate is the check, not the job name; the quality
-   contract classifies redness). For red or unfinished CI jobs, follow
-   [PR checks](references/pr-checks.md#redness-classes). The primary merges a
+   completed CI jobs (a gate is the check, not the job name). For red or
+   unfinished CI jobs, follow
+   [PR checks](references/pr-checks.md#red-or-stuck-checks). The primary merges a
    green, reviewed PR into an `integration/` branch no protected-branch policy
    covers (`main`, `master`, `.codeflow/policy.json` globs) without fast
    forward or with `codeflow integrate <branch> --into <target>`, once the

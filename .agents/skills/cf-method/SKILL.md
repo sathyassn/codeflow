@@ -198,10 +198,10 @@ waive the clarity, safety, review or protected-branch conditions.
    every target and refuse failures, skips and incomplete gates. A repository
    with no targets retains the loud warning that the merge is not test-verified
    and may land. Neither variant pushes.
-4. **A red batch is diagnosed first.** Drop a member only when evidence
-   attributes the failure to it; it and its dependents leave the batch, the
-   fix goes in that task's PR, and the rest is regated. A shared runner or
-   environment defect is fixed at its owner and the same candidate regated.
+4. **A red batch is diagnosed first**, by the discipline rules' "When a check
+   fails or an issue turns up". Drop a member only when evidence attributes
+   the failure to it; it and its dependents leave the batch, the
+   fix goes in that task's PR, and the rest is regated.
 5. **Drift control** (long-running epics): periodically **merge** `origin/main`
    *into* the integration branch. Merge only: never rebase a shared branch;
    rebase only task branches.

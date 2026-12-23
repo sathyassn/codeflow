@@ -13,13 +13,13 @@ Four rules hold everywhere:
 - Work that changes the repository or produces a durable artifact has a
   task record, however small, before substantive work starts. Research,
   review and consult work that produces no durable artifact needs none.
-  Review, confirmation and repairs reuse the current task; a finding, a
-  reviewer turn or a status reply never creates one.
+  Review, confirmation and repairs reuse the current task; a reviewer turn or
+  a status reply never creates one.
 - Planning happens only when a brief or spec is broken into an epic and its
   tasks.
 - Review runs at the four stages "Review verdicts" in the discipline rules
-  states: only material findings block, nits get a disposition, and no
-  round count or other hard number decides anything.
+  states, and no round count or other hard number decides anything. "When a
+  check fails or an issue turns up" there decides every failure and finding.
 - Only the operator adds process (section 8).
 
 ## 1. The whole flow
@@ -299,24 +299,15 @@ reviewer; another task's criteria are never changed from this PR.
 
 | Other situation | What happens |
 |---|---|
-| A nit or preference in review | Recorded with the surface and the event that revisits it; never blocks, never another pass, never a task |
 | A predecessor you built on changes after review | Rebase on its new reviewed head and recheck what it touches |
-| The batch gate is red | Diagnose first. When evidence attributes the failure to a member, drop it and its dependents, fix in that task's PR and regate the rest; a shared runner or environment defect is fixed at its owner and the same candidate regated |
-| Repairs stop producing relevant evidence | Diagnose the stalled mechanism, the invalid assumption or the materially changed scope; split, redesign or take the intent question to the operator |
-| Blocked by something outside the task | Mark it blocked; escalate an external dependency or an operator-owned choice with evidence, options and a recommendation |
 | An approved spec needs a change | Before it ships: amended in place, reviewed. After: frozen, a new record carries the change |
 | One decision changes several epics | One planning amendment names each epic on its `Task:` line and carries its docs and the `AGENTS.md` project section; it lands on `main` once and each integration line merges `main` (ADR-0078) |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review (any other family counts as cross-family); only when none is available, recorded as reduced assurance naming the review that is missing; never faked, never silently waived, never turned into a finding |
-| Recorded nits at epic close | Folded into the next breakdown or dropped with a reason |
 
 ## 6. Review
 
-What makes a finding material, and what is a nit, is defined once in the
-workflow discipline rules, "Review verdicts" (`.codeflow/rules/`). Confidence
-is stated apart from consequence, and effort to fix never lowers materiality.
-The builder gives each nit one disposition in the PR body: fix now, track once
-(one line in the epic's planning notes, or the task's follow-ups when there is
-no epic, with the event that revisits it), or drop with the reason.
+The workflow discipline rules, "Review verdicts" (`.codeflow/rules/`), define
+a material finding and a nit.
 
 ## 7. What the process produces
 

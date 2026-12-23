@@ -141,9 +141,8 @@ gated tree. Reviewed work that becomes ready later joins the next candidate.
 `integration/<epic>` branch (agents merge there) in batches: every
 reviewed task head ready when the line lands goes on one candidate, gated
 once, one candidate per line at a time (see `worktrees.md`, "Parallel work
-and integration"). A red candidate is
-diagnosed first, and a member and its dependents leave it only when
-evidence attributes the failure to it. Only the finished body
+and integration"). When a candidate is red, a member and its dependents leave
+it only when evidence attributes the failure to it. Only the finished body
 reaches `main`, via one human-reviewed PR that the operator merges. See
 cf-method, "Managing a body of work" (standard and full tiers).
 

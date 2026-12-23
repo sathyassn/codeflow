@@ -144,7 +144,7 @@ Set `verdict` from the finding enums and gate state, never from prose:
   triaged (accepted only with recorded justification or revisit event).
 - Low / Info map to `minor` advisory findings (with disposition).
 - `approved` is legal only when every non-deferred criterion is verified on
-  this head, all required gates and mandatory deterministic scanner floors
+  this head or settled as `cf-review` says, all required gates and mandatory deterministic scanner floors
   pass, zero blocking findings remain, and `attack_log` is non-empty recording
   the assume-breach attempts actually made and why each failed. Anything less
   is `changes_requested`.

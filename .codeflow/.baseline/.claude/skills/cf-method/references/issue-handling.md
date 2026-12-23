@@ -15,19 +15,19 @@ report -> intake -> cause and class -> sibling sweep -> group by cause
 
 1. **Intake.** The primary reproduces the report with a failing test or one
    bounded probe, or records why it cannot, as the workflow discipline rules'
-   "Navigate blockers" says. It judges the report against the critical
-   criteria below and says which one holds, or that none does. The
-   reproduction and the severity call go in the PR Summary or the design note.
+   "Navigate blockers" says. It decides the report by "When a check fails
+   or an issue turns up" there, judges it against the critical criteria below
+   and says which one holds, or that none does. The reproduction and the
+   decision go in the PR Summary or the design note.
 2. **Cause and class.** Name the mechanism with file:line and the defect
    class: the rule the code broke, in one sentence someone can search for,
    such as "a strict decode of text the operating system supplies" or "a
    substring match over prose". They go in the same place.
 3. **Sibling sweep.** Search for the class wherever the rule reaches (this
    tree, the shipped copies adopters receive, the docs and records that
-   state the rule) and list every site with file:line, or write "none found" with what was searched. Every site goes
-   in the same unit. When a split reason from the planning rules applies (size,
-   a risk boundary, an operator decision), each deferred site gets its own
-   issue now, naming the class, never after the fix lands.
+   state the rule) and list every site with file:line, or write "none found" with what was searched. Decide each
+   site by the same guide; each deferred site gets its own task now, naming the class, with
+   an owner and a date.
 4. **Group by cause.** Issues that share a class, or that change the same
    rule, become one unit with one design before anyone branches. A defect in
    a guard, parser, matcher, policy, acceptance rule, hook or CI gets a short
@@ -70,7 +70,7 @@ of these:
 
 The primary marks the issue critical at intake, with the `critical` label
 where the host has labels, and names the criterion that holds. Every other
-defect keeps its place in the plan.
+defect follows the guide alone.
 
 The responses, in order. The fix is prioritized when the interim guidance
 does not clear the block. Every critical defect then gets a release
