@@ -24,16 +24,13 @@ Set a time limit for test probes and prefer targeted probes over unbounded full-
 | Where | Evidence to check |
 |---|---|
 | Local | Run fast checks before handoff. Verify the builder's targeted and quick test results and any required local candidate gate on the matching revision. Run focused probes for doubtful claims or missing coverage. Check the configured coverage floor and run `codeflow validate --docs` (the docs spine ships from standard tier up) or `codeflow validate` at minimal. |
-| CI | Check every hosted run that exists or is required for the reviewed head. A red hosted check blocks approval. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
+| CI | Check every hosted run that exists or is required for the reviewed head. Decide a red one by the guide, "When a check fails or an issue turns up" in `.codeflow/rules/workflow-discipline.md`. Repositories that configure hosted PR/MR CI for requests to `main` keep integration-branch checks fast and local when no hosted checks exist or are required for the head. On merge, reuse a green hosted result only when the resulting tree and required inputs match the reviewed run. Verify the run and its reuse evidence. Pending, cancelled, stale, missing, or skipped required jobs need passing evidence. |
 | Both | Check applicable lint, build, tests, commit and policy validation, and scanners wherever the repository runs them. Cite each required result with its revision and scope. Local and hosted results each satisfy the gate assigned to that surface. |
 
 For an external repository that has never adopted `.codeflow/policy.json`,
 record the absent policy and any unavailable optional local scanners (such as
 `osv-scanner`) together in one non-blocking `not_verified` environment note.
 Any gate the repository requires still needs passing evidence.
-
-Never rerun a build just to make a flaky check pass. Report the failure
-and its evidence.
 
 ## Always-on security floor
 
@@ -75,14 +72,12 @@ fires:
 - **Outcomes capture audit.** Read the accepted spec, epic, or task for each affected user's observable
   outcome, working conditions, and failure boundaries. Check what the user
   will see on success and on failure, and test each material claim at this head.
-  Missing acceptance criteria block. If every criterion passes but the result
+  A task without acceptance criteria blocks. If every criterion passes but the result
   the task names is not reached, raise an `axis: spec` finding that returns the
   task to planning. For each criterion, name its `AC-n` and answer both
   questions. Is it supported by evidence on this revision? Does the result
   achieve the outcome for the affected user? Record file:line or reproducible
-  evidence and a short explanation. No evidence means `not_verified`. Withhold
-  approval if either question is unresolved or answered in the negative for
-  a non-deferred criterion. After-release criteria are never verified at build
+  evidence and a short explanation. No evidence means `not_verified`. After-release criteria are never verified at build
   time. Record them as `deferred` with an owner, window, and follow-up.
 - Verify every ticket or work-item key or ID in the PR/MR title, description,
   and commits in the repository's configured tracker. Confirm each item exists
@@ -232,8 +227,8 @@ Use these four sections in order. Mark an empty section as `None`.
 
 ### Blocking
 
-List blockers and majors in consequence order, with confidence separate from
-severity. For each, state its `axis: standards` or `axis: spec` (or both),
+List blockers and majors in consequence order when point 2 or 3 of the guide
+holds them, with confidence separate from severity; the others go to Follow-up. For each, state its `axis: standards` or `axis: spec` (or both),
 trigger, consequence, priority rationale, smallest evidenced remedy, and
 verification criterion. Include the security checklist's finding metadata
 when it applies. Effort never lowers severity.
@@ -246,9 +241,8 @@ verification of a required criterion belongs in Blocking.
 
 ### Follow-up
 
-List minor findings and deferred work with one disposition per item.
-Use `fix now`, `track once` with a deterministic revisit event, or `drop` with
-a reason.
+List the other findings and deferred work with one disposition per item:
+`fix now`, `track once` with an owner and a date, or `drop` with a reason.
 For deferred criteria give the owner, window, and follow-up.
 
 ### Ticket-check
@@ -266,9 +260,11 @@ For a requested policy, hook, CI, template, schema, or instruction change,
 cite the applicable rule. Use a precedent commit only as supporting evidence.
 Count a root cause once and link its related sites.
 
-Use `approved` only when all non-deferred criteria and required gates,
-including applicable scanner floors, pass on the reviewed head, Blocking
-is empty, and the required disclosures are present. A confirmed live secret,
+Use `approved` only when each non-deferred criterion passes on the reviewed
+head or has a recorded decision to ship, with an owner and a date, all
+required gates, including applicable scanner floors, pass there, Blocking
+is empty, and the required disclosures are present. A check the host requires must
+have passed; each other failed test needs its decision under the guide. A confirmed live secret,
 reachable injection, or critical/high security finding with confirmed or
 likely confidence blocks. Otherwise return `changes_requested`. In a
 `cf-consult` review, close with `VERDICT: approved|changes_requested at <head>`.

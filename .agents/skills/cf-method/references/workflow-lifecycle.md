@@ -155,15 +155,13 @@ evidence returns to its owning stage for repair and proportional re-verification
 - review concern -> the affected producer, then the finder's delta
   confirmation the discipline rules' "Review verdicts" states;
 - documentation or PR evidence gap -> `cf-ship` or the standalone docs owner;
-- deterministic gate failure -> fix or honor the gate, never bypass it;
+- deterministic gate failure -> the discipline rules' "When a check fails or
+  an issue turns up";
 - unavailable required capability -> bounded recovery, then an explicit
   limitation or reduced-assurance outcome.
 
-Do not restart the entire lifecycle when only one stage failed. Rework
-continues while repairs produce relevant evidence, each repeat with a changed
-hypothesis or new evidence; diagnose a stalled mechanism, an invalid
-assumption or a materially changed scope, then surface a genuine external
-dependency or operator-owned choice with options and a recommendation.
+Do not restart the entire lifecycle when only one stage failed. Rework follows
+"Review verdicts" and "Navigate blockers" in the discipline rules.
 
 ## Evidence, safety, and closeout
 

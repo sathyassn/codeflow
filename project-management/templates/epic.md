@@ -62,7 +62,8 @@ created: {{DATE}}
      test merely to make the record look verifiable. "Works correctly" is not
      a criterion. An epic is one outcome: when its criteria describe two
      outcomes, make it two epics on one integration line.
-     List each as `- AC-n <criterion>` with no checkbox; a task criterion
+     List each as `- AC-n (must) <criterion>` with no checkbox, or with
+     `(can follow)` in place of `(must)`; no mark counts as "must". A task criterion
      serves one with `(serves EPC-NNN AC-m)`. `codeflow epic status` closes
      the epic only when every task is terminal and every criterion is
      verified. -->
@@ -109,7 +110,7 @@ created: {{DATE}}
 
 ## Planning notes
 
-<!-- Tracked nits, one line each with the event that revisits it, and hotspot
+<!-- Tracked nits, one line each with its owner and date, and hotspot
      notes: files that two tasks restructure, one writer at a time. Recorded
      nits are folded into the next breakdown or dropped with a reason at epic
      close. -->

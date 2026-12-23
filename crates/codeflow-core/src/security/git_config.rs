@@ -939,6 +939,19 @@ mod tests {
             .contains("128 includes"));
     }
 
+    /// Run `work` on its own thread and fail after a minute, so a call that
+    /// lost its own limit fails the test and cannot hold it for ever.
+    #[cfg(unix)]
+    fn within_a_minute<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        receiver
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the call ended by itself within a minute")
+    }
+
     #[cfg(unix)]
     #[test]
     fn fifo_configuration_and_child_exit_share_the_deadline() {
@@ -950,18 +963,17 @@ mod tests {
             .unwrap()
             .success());
         env.insert("GIT_CONFIG_GLOBAL".into(), fifo.to_str().unwrap().into());
-        let start = Instant::now();
-        assert!(read(dir.path(), &[], &env)
-            .unwrap_err()
-            .contains("3 seconds"));
-        assert!(start.elapsed() < Duration::from_secs(5));
-        let mut child = std::process::Command::new("sh");
-        child.args(["-c", "exec 1>&-; exec sleep 10"]);
-        let start = Instant::now();
-        assert!(bounded_output(&mut child, start + Duration::from_secs(3))
-            .unwrap_err()
-            .contains("3 seconds"));
-        assert!(start.elapsed() < Duration::from_secs(5));
+        // The errors name the product's three second limit. The child sleeps
+        // for longer than the test waits.
+        let root = dir.path().to_path_buf();
+        let error = within_a_minute(move || read(&root, &[], &env).map(|_| ()).unwrap_err());
+        assert!(error.contains("3 seconds"), "{error}");
+        let error = within_a_minute(|| {
+            let mut child = std::process::Command::new("sh");
+            child.args(["-c", "exec 1>&-; exec sleep 120"]);
+            bounded_output(&mut child, Instant::now() + Duration::from_secs(3)).unwrap_err()
+        });
+        assert!(error.contains("3 seconds"), "{error}");
     }
 
     #[test]

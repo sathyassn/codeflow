@@ -1128,7 +1128,7 @@ fn design_review_and_security_roles_cannot_silently_drift() {
         "failing or missing gate cannot be overridden by model consensus",
         "A **gate** is the verification check",
         "missing *job* evidence, not a failed check",
-        "An infra-incomplete duplicate job does not",
+        "from a sibling job or a local run is the gate's evidence",
     ] {
         assert!(
             normalize_whitespace(&quality).contains(required),
@@ -1220,7 +1220,7 @@ fn always_loaded_reasoning_and_output_contract_survives_refactors() {
         "trace causes and consequences across affected domains",
         "compare short- and long-term routes",
         "An unfinished CI job is missing evidence",
-        "Honor a red check.",
+        "Understand it first, then decide.",
         "Write only what earns its keep.",
         "every material complexity maps to a current requirement",
         "DRY with judgment",
@@ -1822,7 +1822,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D20 candidate set", "candidate impact set (callers, consumers, upstream inputs, downstream effects, sibling code with the same mechanism, data and schema, configuration, tests, docs)", TSK131_FINDINGS),
     ("D20 actual set", "refine it during verification into the actual impact set", TSK131_FINDINGS),
     ("D20 classification", "classify analogous occurrences by mechanism and materiality", TSK131_FINDINGS),
-    ("D20 siblings", "Same-cause occurrences inside the authorized scope are repaired together", TSK131_FINDINGS),
+    ("D20 siblings", "Same-cause occurrences to fix now are repaired together", TSK131_FINDINGS),
     ("D20 discovery", "other discoveries route through `fix now`, `track once` or `drop` under [materiality](materiality.md)", TSK131_FINDINGS),
     ("D20 stacking", "separately authorized work stacks only where a dependency justifies it", TSK131_FINDINGS),
     ("D20 selection body", "Run the tests of the change's dependents and consumers and of the journey the change sits in", TSK131_FINDINGS),
@@ -1842,7 +1842,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D22 options", "a finding that is an operator decision or a design question carries the options instead", TSK131_FINDINGS),
     ("D22 read-only", "The reviewer stays read-only, never writes a redesign or a new `DESIGN_INTENT` to fill the field, and never reopens settled design without a demonstrated defect", TSK131_FINDINGS),
     ("D22 minor", "A missing remedy on a minor is not incompleteness.", TSK131_FINDINGS),
-    ("D22 no second flag", "Blocking is derived from the existing severity, confidence and gate policy; no second flag.", TSK131_FINDINGS),
+    ("D22 no second flag", "There is no second flag for blocking.", TSK131_FINDINGS),
     ("D22 security", "The security reviewer's `remediation` field is the same duty under its existing name.", TSK131_FINDINGS),
     ("D22 reviewer field", "smallest evidenced remedy, and verification criterion.", TSK131_REVIEW_SPEC),
     ("D22 routing brief", "the remedy expected on every blocker and major finding, and the provenance the reply must carry", TSK131_FINDINGS),
@@ -1933,7 +1933,7 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     // TSK-184: no round or cycle cap. TSK-452: the cadence and the finder's
     // confirmation are stated once in "Review verdicts"; findings points there.
     for required in [
-        "The review stages, the finder's delta confirmation between them, the one final holistic pass, the pre-review sibling sweep and the rule that only material findings block are stated once in `.codeflow/rules/workflow-discipline.md` \"Review verdicts\".",
+        "The review stages, the finder's delta confirmation between them, the one final holistic pass and the pre-review sibling sweep are stated once in `.codeflow/rules/workflow-discipline.md` \"Review verdicts\"; which findings hold the merge, in its \"When a check fails or an issue turns up\".",
         "That decision is never made by a round counter and never by automatic acceptance.",
     ] {
         assert!(
@@ -1980,7 +1980,7 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     assert!(
         normalize_whitespace(&read(TSK131_DISCIPLINE))
             .contains("Between stages the finder confirms each material fix on the delta plus the affected tests")
-            && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains("Nits need no confirmation.")
+            && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains("the material ones confirmed as the stages above say")
             && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains(
                 "There is no round cap: continue while repairs produce relevant evidence"
             ),
@@ -2170,6 +2170,84 @@ fn shipped_texts() -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     walk(&repo_root().join("assets/base"), &mut out);
     out
+}
+
+/// The guide for a failed check or an issue is written once, in the rule file
+/// every tier installs. Each other place links to it, and the sentences that
+/// blocked on every failure stay gone.
+#[test]
+fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
+    const HOME: &str = "assets/base/rules/workflow-discipline.md";
+    const TITLE: &str = "When a check fails or an issue turns up";
+    let texts = shipped_texts();
+    let guide = &texts[HOME];
+    for sentence in [
+        "Understand it first, then decide.",
+        "Never weaken a test to make it pass.",
+        "A security fault, data loss or harm to customer data always blocks.",
+        "fix now, ship and fix by a named date, or change the requirement.",
+        "it gets a task with an owner and a date, and one plain line in the pull request",
+        "A check that ran nowhere on this version is still owed, with an owner and a date.",
+        "until then point 6 applies.",
+        "the merge of the part it touches waits from the start",
+        "Never run the same thing again unchanged.",
+        "put off again; if they do not agree, the owner does.",
+        "must pass, always: repair or correct it, never bypass it.",
+        "an unmarked one counts as \"must\"",
+    ] {
+        assert!(guide.contains(sentence), "the guide lost: {sentence}");
+        let copies: Vec<_> = texts
+            .iter()
+            .filter(|(path, text)| *path != HOME && text.contains(sentence))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(copies.is_empty(), "{sentence:?} is repeated in {copies:?}");
+    }
+    assert!(read("assets/base/claude/workflows/pipeline.workflow.js").contains(TITLE));
+    let homes: Vec<_> = texts
+        .iter()
+        .filter(|(_, text)| text.contains(&format!("## {TITLE}")))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    assert_eq!(homes, [HOME]);
+
+    let skills = "assets/base/agents/skills";
+    let method = "assets/base/claude/skills/cf-method";
+    for path in [
+        "assets/base/AGENTS.md.tmpl".to_string(),
+        "assets/base/AGENTS.full.md.tmpl".to_string(),
+        "assets/base/AGENTS.minimal.md.tmpl".to_string(),
+        "assets/base/rules/worktrees.md".to_string(),
+        format!("{skills}/cf-model-orchestrator/SKILL.md"),
+        format!("{skills}/cf-model-orchestrator/resources/quality/blockers-and-gates.md"),
+        format!("{skills}/cf-model-orchestrator/resources/quality/completion.md"),
+        format!("{skills}/cf-model-orchestrator/resources/quality/findings.md"),
+        format!("{skills}/cf-model-orchestrator/resources/quality/materiality.md"),
+        format!("{skills}/cf-review/SKILL.md"),
+        format!("{skills}/cf-ship/references/pr-checks.md"),
+        format!("{method}/SKILL.md"),
+        format!("{method}/references/autonomy.md"),
+        format!("{method}/references/delivery-process.md"),
+        format!("{method}/references/issue-handling.md"),
+        format!("{method}/references/workflow-lifecycle.md"),
+    ] {
+        assert!(
+            texts[&path].contains(TITLE),
+            "{path} does not link to the guide"
+        );
+    }
+    for (path, text) in &texts {
+        for retired in [
+            "fix, or do not ship",
+            "A red hosted check blocks approval",
+            "Only material findings block",
+            "only material findings block",
+            "Honor a red check",
+            "Every site goes in the same unit",
+        ] {
+            assert!(!text.contains(retired), "{path} still says {retired:?}");
+        }
+    }
 }
 
 /// The `## The work lifecycle` section of cf-method's project-organization
@@ -2686,7 +2764,7 @@ fn review_and_research_briefs_name_the_whole_unit_and_no_fence() {
     for (path, required) in [
         ("assets/base/claude/agents/cf-reviewer.md", "Follow that skill as the same-family fallback, including its triggered reads and verdict format."),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Return one verdict for the full commit SHA. Include `head`, `widened`, `checklists_loaded`, `test_quality`, `not_verified`"),
-        ("assets/base/agents/skills/cf-review/SKILL.md", "Use `approved` only when all non-deferred criteria and required gates"),
+        ("assets/base/agents/skills/cf-review/SKILL.md", "Use `approved` only when each non-deferred criterion passes on the reviewed head or has a recorded decision to ship"),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Otherwise return `changes_requested`."),
         ("assets/base/agents/skills/cf-review/SKILL.md", "Follow `.codeflow/rules/workflow-discipline.md` (\"Review verdicts\" and \"Ground it in evidence\")"),
         ("assets/base/agents/skills/cf-consult/SKILL.md", "`VERDICT: approved|changes_requested at <head>`"),
@@ -2816,7 +2894,7 @@ fn review_cadence_and_security_lens_are_stated_once() {
         "Between stages the finder confirms each material fix on the delta plus the affected tests;",
         "One final holistic pass over the whole unit on the final substantive revision precedes approval;",
         "Before the first review of a class fix (a defect whose mechanism can recur elsewhere), the builder sweeps for siblings and lists each site with file:line in the PR.",
-        "Only material findings block; each nit gets a disposition.",
+        "\"When a check fails or an issue turns up\" decides whether a finding holds the merge.",
         "This is the one statement of when `cf-reviewer` runs.",
         "the one other-lineage whole-unit review runs with the `cf-review` security checklist (`.agents/skills/cf-review/references/security.md`) as its attacker lens, and the Claude side triages the deterministic scanner output inside its integrated judgment.",
     ] {
@@ -3033,7 +3111,7 @@ const LIVE_STATE_OBLIGATIONS: &[LiveStateObligation] = &[
     LiveStateObligation {
         path: "assets/base/rules/workflow-discipline.md",
         section: "Check changeable state live",
-        clause: "\"Navigate blockers\" bounds recovery within one attempt: one confirmation of a failure, then a new hypothesis, never the same retry unchanged.",
+        clause: "\"Navigate blockers\" bounds recovery within one attempt: a new hypothesis each time, never the same retry unchanged.",
         reversed: "\"Navigate blockers\" allows unlimited recovery within one attempt: repeat the same failed probe unchanged.",
     },
     LiveStateObligation {

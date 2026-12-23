@@ -76,10 +76,25 @@ fn is_date(word: &str) -> bool {
         })
 }
 
-/// Whether `tag` opens or closes `text` (R-50). Sentence punctuation after
-/// a closing tag (`... (journey).`) does not hide it.
-fn opens_or_closes(text: &str, tag: &str) -> bool {
+/// The planning marks that may stand before a criterion's text. A record
+/// without one reads as `(must)`.
+const PLANNING_MARKS: [&str; 2] = ["(must)", "(can follow)"];
+
+/// `text` trimmed, without the planning mark that opens it, so a tag after
+/// the mark still opens the criterion.
+fn without_planning_mark(text: &str) -> &str {
     let text = text.trim_matches([' ', '\t']);
+    PLANNING_MARKS
+        .iter()
+        .find_map(|mark| text.strip_prefix(mark))
+        .map_or(text, |rest| rest.trim_start_matches([' ', '\t']))
+}
+
+/// Whether `tag` opens or closes `text` (R-50). Sentence punctuation after
+/// a closing tag (`... (journey).`) does not hide it, and neither does a
+/// planning mark before an opening one.
+fn opens_or_closes(text: &str, tag: &str) -> bool {
+    let text = without_planning_mark(text);
     let closing = text.trim_end_matches(['.', ',', ';', ':']);
     text.starts_with(tag) || closing.ends_with(tag)
 }
@@ -229,7 +244,7 @@ impl Criterion {
 /// `text` names. Sentence punctuation after a closing tag does not hide it;
 /// a tag inside the text is not a tag.
 fn serves_tag(text: &str) -> Option<(String, String)> {
-    let text = text.trim_matches([' ', '\t']);
+    let text = without_planning_mark(text);
     let closing = text.trim_end_matches(['.', ',', ';', ':']);
     let inner = if let Some(rest) = text.strip_prefix(SERVES) {
         &rest[..rest.find(')')?]
@@ -1950,6 +1965,48 @@ mod tests {
             Some(("EPC-001".to_string(), "AC-2".to_string()))
         );
         assert!(!list.uses_checkboxes());
+    }
+
+    /// A tag that opens the criterion still opens it after a planning mark.
+    #[test]
+    fn a_leading_tag_is_read_after_a_planning_mark() {
+        let list = parse_criteria(
+            "## Acceptance Criteria\n\n\
+             - AC-1 (must) (journey) On a fresh project the tool shall act\n\
+             - AC-2 (can follow) (after release) Adopters shall see fewer failures\n\
+             - AC-3 (must) (serves EPC-001 AC-2) The tool shall report\n\
+             - AC-4 (must) The tool shall read (journey) inside the text as text\n\
+             - AC-5 (maybe) (journey) On a fresh project the tool shall act\n",
+        );
+        assert!(list.errors.is_empty(), "{:?}", list.errors);
+        assert!(list.items[0].is_journey());
+        assert!(list.items[1].is_after_release());
+        assert_eq!(
+            list.items[2].serves(),
+            Some(("EPC-001".to_string(), "AC-2".to_string()))
+        );
+        assert!(!list.items[3].is_journey());
+        assert!(list.items[3].has_inner_journey());
+        assert!(!list.items[4].is_journey());
+    }
+
+    /// The planning mark after the id is criterion text: it changes no tag,
+    /// and a record without it reads as before.
+    #[test]
+    fn a_must_or_can_follow_mark_leaves_the_other_tags_readable() {
+        let list = parse_criteria(
+            "## Acceptance Criteria\n\n\
+             - AC-1 (must) When run, the tool shall act (journey)\n\
+             - AC-2 (can follow) When run, the tool shall report (serves EPC-001 AC-2)\n\
+             - AC-3 (can follow) Adopters shall see fewer failures (after release)\n\
+             - AC-4 When run, the tool shall stop (journey)\n",
+        );
+        assert!(list.errors.is_empty(), "{:?}", list.errors);
+        assert_eq!(list.items.len(), 4);
+        assert!(list.items[0].is_journey());
+        assert!(list.items[1].serves().is_some());
+        assert!(list.items[2].is_after_release());
+        assert!(list.items[3].is_journey());
     }
 
     fn criterion(text: &str) -> Criterion {

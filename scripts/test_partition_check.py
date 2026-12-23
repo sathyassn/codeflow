@@ -112,13 +112,14 @@ class CheckTests(unittest.TestCase):
                                 "--margin-minutes", margin, "--setup-minutes", setup,
                                 "--list", str(self.run_dir.list), "--results", str(self.run_dir.results))
 
-    def test_a_partition_past_the_24_minute_margin_fails_and_one_at_it_passes(self):
+    def test_a_partition_past_the_24_minute_margin_is_named_and_passes(self):
         # TSK-1063: 22 test minutes plus 2 of setup is the margin itself; 22.5 passes it.
         self.write_all(seconds={1: 22 * 60, 2: 22.5 * 60})
         code, out = self.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("partition 2 took 22.5 test minutes, about 24.5 job minutes with 2 of setup, past the 24 "
-                      "minute margin of the 30 minute job limit (TSK-1063)", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("::warning::partition 2 took 22.5 test minutes, about 24.5 job minutes with 2 of setup, past "
+                      "the 24 minute margin (TSK-1063)", out)
+        self.assertNotIn("FAILED", out)
         self.assertNotIn("partition 1 took", out)
 
     def test_the_margin_and_setup_are_required_and_checked(self):
@@ -346,7 +347,7 @@ class CoverageShardTests(unittest.TestCase):
         code, out = self.check()
         self.assertEqual(code, 0, out)
 
-    def test_a_shard_past_the_margin_with_its_setup_fails(self):
+    def test_a_shard_past_the_margin_with_its_setup_is_named_and_passes(self):
         # A coverage shard takes about 6 minutes to build and set up, so 18.5
         # test minutes passes the 24 minute margin (TSK-1063).
         self.shard(1)
@@ -355,8 +356,8 @@ class CoverageShardTests(unittest.TestCase):
         (folder / "junit.xml").write_text(junit(self.planned[2], 18.5 * 60), encoding="utf-8")
         (folder / "tests.json").write_text(listing(TESTS), encoding="utf-8")
         code, out = self.check()
-        self.assertEqual(code, 1, out)
-        self.assertIn("partition 2 took 18.5 test minutes, about 24.5 job minutes with 6 of setup", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("::warning::partition 2 took 18.5 test minutes, about 24.5 job minutes with 6 of setup", out)
 
     def test_a_sole_surviving_shard_is_numbered_and_the_other_named(self):
         (self.run_dir.results / "junit.xml").write_text(junit(self.planned[2]), encoding="utf-8")

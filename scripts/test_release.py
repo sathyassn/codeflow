@@ -2976,6 +2976,89 @@ class PublicationWorkflowTests(unittest.TestCase):
         ]
         self._verify(checks, [ci_push, ci_schedule], [rel_push])
 
+    def test_both_full_verdicts_come_from_one_run(self) -> None:
+        # A night run that passed only the Linux gates and a manual run that
+        # passed only Windows are two half runs, never one full run.
+        ci_push = self._make_workflow_run(".github/workflows/codeflow-ci.yml", 900, event="push")
+        rel_push = self._make_workflow_run(".github/workflows/codeflow-release.yml", 901, event="push")
+        night = self._make_workflow_run(".github/workflows/codeflow-ci.yml", 902, event="schedule")
+        manual = self._make_workflow_run(".github/workflows/codeflow-ci.yml", 903, event="workflow_dispatch")
+        short = [
+            self._make_check(1, "release state", 901),
+            self._make_check(2, "secret scan", 900),
+            self._make_check(3, "security review", 900),
+        ]
+
+        def in_run(check: dict[str, object], run_id: int) -> dict[str, object]:
+            url = f"https://example.invalid/owner/project/actions/runs/{run_id}/job/1"
+            return {**check, "details_url": url, "html_url": url}
+
+        split = {
+            "the other verdict is absent": [
+                self._make_check(6, "codeflow gates", 902),
+                self._make_check(7, "windows", 903),
+            ],
+            "the other verdict was skipped earlier": [
+                self._make_check(4, "windows", 902, conclusion="skipped"),
+                self._make_check(5, "codeflow gates", 903, conclusion="skipped"),
+                self._make_check(6, "codeflow gates", 902),
+                self._make_check(7, "windows", 903),
+            ],
+            "the other verdict failed earlier": [
+                self._make_check(4, "windows", 902, conclusion="failure"),
+                self._make_check(6, "codeflow gates", 902),
+                self._make_check(7, "windows", 903),
+            ],
+            "the checks name their runs": [
+                in_run(self._make_check(6, "codeflow gates", 902), 902),
+                in_run(self._make_check(7, "windows", 903), 903),
+            ],
+        }
+        for label, checks in split.items():
+            for first, second in ((night, manual), (manual, night)):
+                with self.subTest(split=label, first=first["event"]):
+                    with self.assertRaisesRegex(release.ReleaseError, "no single full run"):
+                        self._verify([*short, *checks], [ci_push, first, second], [rel_push])
+
+        # A record whose suite and URL name different runs counts for neither.
+        for suite, named in ((903, 902), (902, 903)):
+            with self.subTest(suite=suite, named=named):
+                gates_run = 902
+                disagreeing = in_run(self._make_check(7, "windows", suite), named)
+                gates = in_run(self._make_check(6, "codeflow gates", gates_run), gates_run)
+                with self.assertRaisesRegex(release.ReleaseError, "checks: windows$"):
+                    self._verify([*short, gates, disagreeing], [ci_push, night, manual], [rel_push])
+                # It cannot stand after a full run, and an earlier one does no harm.
+                whole = in_run(self._make_check(5, "windows", gates_run), gates_run)
+                with self.assertRaisesRegex(release.ReleaseError, "checks: windows$"):
+                    self._verify([*short, whole, gates, disagreeing], [ci_push, night, manual], [rel_push])
+                earlier = in_run(self._make_check(4, "windows", suite), named)
+                self._verify([*short, earlier, whole, gates], [ci_push, night, manual], [rel_push])
+
+        # Two full runs whose checks were created in turns: each passed both.
+        self._verify(
+            [
+                *short,
+                self._make_check(4, "windows", 902),
+                self._make_check(5, "codeflow gates", 903),
+                self._make_check(6, "codeflow gates", 902),
+                self._make_check(7, "windows", 903),
+            ],
+            [ci_push, night, manual],
+            [rel_push],
+        )
+        # One full run beside a run that gave only one verdict is enough.
+        self._verify(
+            [
+                *short,
+                in_run(self._make_check(4, "codeflow gates", 902), 902),
+                in_run(self._make_check(5, "windows", 902), 902),
+                in_run(self._make_check(6, "windows", 903), 903),
+            ],
+            [ci_push, night, manual],
+            [rel_push],
+        )
+
     def test_newer_failure_after_earlier_success_fails_closed(self) -> None:
         # (c) earlier workflow_dispatch pass must never mask a newer failure at the same SHA.
         ci_push = self._make_workflow_run(".github/workflows/codeflow-ci.yml", 900, event="push")

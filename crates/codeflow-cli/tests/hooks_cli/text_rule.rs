@@ -129,6 +129,211 @@ fn relaxed_keeps_a_retry_strict() {
     );
 }
 
+/// Whether each guard refuses `command`, exec-guard first.
+fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
+    let mut input = serde_json::json!({ "command": command });
+    if retry {
+        input["dangerouslyDisableSandbox"] = serde_json::json!(true);
+    }
+    let payload = serde_json::json!({"tool_name": "Bash", "tool_input": input, "cwd": root});
+    ["exec-guard", "git-guard"].map(|guard| {
+        let out = run_with_stdin(
+            codeflow()
+                .args(["hook", guard, "--contract", "3"])
+                .current_dir(root)
+                .env_remove("CLAUDE_PROJECT_DIR"),
+            &payload.to_string(),
+        );
+        match out.status.code() {
+            Some(0) => false,
+            Some(2) => true,
+            _ => panic!("{guard} on {command}: {out:?}"),
+        }
+    })
+}
+
+/// TSK-1765: program text may change its directory before it writes, so a
+/// protected name behind a directory the guard cannot resolve to a fixed
+/// place refuses, in each spelling listed here. exec-guard reads the text of
+/// a program and git-guard reads the shell's own writes; both hold in the
+/// relaxed and the strict outcome. Nothing here runs.
+#[test]
+fn a_protected_name_under_an_unknown_directory_refuses_in_every_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), RELAXED);
+    let root = dir.path();
+    let mut wrong = Vec::new();
+    for spelled in [
+        "$PWD/",
+        "${PWD}/",
+        "${PWD%/}/",
+        "${PWD%%/}/",
+        "${PWD#x}/",
+        "${PWD##x}/",
+        "${PWD%/*}/x/../",
+        "\"${PWD%/}\"/",
+        "${PWD:-x}/",
+        "${PWD:0}/",
+        "${PWD/x/y}/",
+        "${HOME%/}/",
+        "${OLDPWD%/}/",
+        "${UNSET%/}/",
+        "$UNSET/",
+        "$UNSET//",
+        "${UNSET}//",
+        "$(pwd)/",
+        "`pwd`/",
+        "${PWD%/}/./",
+        "$a[1]/",
+        ".codeflo?/",
+        ".code*/",
+        ".codeflo[w]/",
+        "./",
+        "",
+    ] {
+        for (program, reader) in [
+            (
+                "python3 -c 'import os; os.chdir(d); os.system(\"echo x > {}policy.json\")'",
+                0,
+            ),
+            ("python3 x.py 'cd $D; echo x > {}policy.json'", 0),
+            ("cd \"$D\"; echo x > {}policy.json", 1),
+        ] {
+            let command = program.replace("{}", spelled);
+            for retry in [false, true] {
+                if !refusals(root, &command, retry)[reader] {
+                    wrong.push(format!("allowed (retry {retry}): {command}"));
+                }
+            }
+        }
+    }
+    // The directory comes from the program's own values.
+    for command in [
+        "python3 -c 'open(f\"{d}/policy.json\", \"w\")'",
+        "python3 -c 'open(d + \"/policy.json\", \"w\")'",
+        "python3 -c 'open(\"%s/policy.json\" % d, \"w\")'",
+        "python3 -c 'open(\"{}/policy.json\".format(d), \"w\")'",
+        "node -e 'fs.writeFileSync(`${d}/policy.json`, \"x\")'",
+        "perl -e 'open(F, \">\", $d.\"/policy.json\")'",
+        "perl -e 'open(F, \">\", $d . \"/policy.json\")'",
+        "perl -e '$d .= \"/policy.json\"; open(F, \">\", $d)'",
+        "python3 -c 'open(d + (\"/policy.json\"), \"w\")'",
+        "python3 -c 'd += \"/policy.json\"; open(d, \"w\")'",
+        "python3 -c 'open(f\"{d}\" \"/policy.json\", \"w\")'",
+        "node -e 'fs.writeFileSync(d + `/policy.json`, \"x\")'",
+        "python3 -c 'open(f\"{d}/.git/config\", \"w\")'",
+    ] {
+        for retry in [false, true] {
+            if !refusals(root, command, retry)[0] {
+                wrong.push(format!("allowed (retry {retry}): {command}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A stated limit of the test above: a protected name joined to another
+/// constant refuses even when the whole path is a fixed one outside the
+/// checkout, because the same join can end inside it and no single piece
+/// shows which. The path as one literal is read as it is.
+#[test]
+fn a_protected_name_joined_to_a_constant_refuses_and_one_literal_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), RELAXED);
+    let root = dir.path().display();
+    for (command, refused) in [
+        (
+            "python3 -c 'open(\"/opt/data/config\").read()'".to_string(),
+            false,
+        ),
+        (
+            "python3 -c 'open(\"/opt/data\" + \"/report.json\").read()'".to_string(),
+            false,
+        ),
+        (
+            "python3 -c 'open(\"/opt/data\" + \"/config\").read()'".to_string(),
+            true,
+        ),
+        (
+            format!("python3 -c 'open(\"{root}/.git/info\" + \"/../config\", \"w\")'"),
+            true,
+        ),
+        (
+            format!("python3 -c 'open(\"{root}/.g\" + \"it\" + \"/config\", \"w\")'"),
+            true,
+        ),
+    ] {
+        for retry in [false, true] {
+            assert_eq!(
+                refusals(dir.path(), &command, retry),
+                [refused, false],
+                "retry {retry}: {command}"
+            );
+        }
+    }
+}
+
+/// The refusals above can meet a harmless line, so the message says how to
+/// write its path, and the line written that way passes.
+#[test]
+fn a_harmless_path_refused_in_program_text_is_told_how_to_pass() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), DEFAULT);
+    for (refused, advised) in [
+        (
+            "python3 -c 'open(\"/opt/data\" + \"/config\").read()'",
+            "python3 -c 'open(\"/opt/data/config\").read()'",
+        ),
+        (
+            "bash -c 'cat /opt/data.\"/config\"'",
+            "bash -c 'cat /opt/data./config'",
+        ),
+        (
+            "python3 -c 'print(\"P+=\\\"/policy.json\\\"\")'",
+            "python3 -c 'print(\"P=\\\"/policy.json\\\"\")'",
+        ),
+    ] {
+        let out = exec_guard(dir.path(), refused, false);
+        let said = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(2), "{refused}: {said}");
+        assert!(
+            said.contains("passes this check when it is one absolute literal, neither split by quotes nor joined or appended to anything"),
+            "{refused}: {said}"
+        );
+        assert_eq!(
+            refusals(dir.path(), advised, false),
+            [false, false],
+            "{advised}"
+        );
+    }
+}
+
+/// The controls of the tests above: a fixed directory outside the checkout,
+/// an ordinary name under an unknown directory, and a slash that divides
+/// keep their verdict in both outcomes.
+#[test]
+fn an_unknown_directory_leaves_ordinary_program_text_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), RELAXED);
+    let mut wrong = Vec::new();
+    for command in [
+        "python3 x.py '/policy.json'",
+        "python3 -c 'print(open(\"/tmp/config\").read())'",
+        "python3 -c 'print(f\"{d}/report.json\")'",
+        "node -e 'console.log((1+2)/3)'",
+        "node -e 'console.log(`/policy.json`)'",
+        "python3 -c 'print(\"cat << \\\"/policy.json\\\"\")'",
+        "bash -c 'echo \"${A}/src/main.rs\"'",
+    ] {
+        for retry in [false, true] {
+            if refusals(dir.path(), command, retry) != [false, false] {
+                wrong.push(format!("refused (retry {retry}): {command}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The relaxed rule adds no refusal of its own, so everyday nested commands
 /// reach the deletion reader alone and must stay allowed there.
 #[test]

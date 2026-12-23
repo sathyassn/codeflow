@@ -523,21 +523,10 @@ mod tests {
         let path = dir.path().join("nonexistent_subdir").join("status.json");
         assert!(!path.parent().unwrap().exists());
 
-        let start = std::time::Instant::now();
-        let result = locked_read_critical(&path, 5);
-        let elapsed = start.elapsed();
-
-        assert!(result.is_err());
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("parent directory does not exist"),
-            "unexpected error: {err}"
-        );
-        // Should return quickly (no retries), well under the 50ms first backoff
-        assert!(
-            elapsed.as_millis() < 50,
-            "took {elapsed:?}, expected immediate failure when parent dir missing"
-        );
+        // Only the check before the first read gives this error; a retried read
+        // reports "critical read failed after 5 retries".
+        let err = locked_read_critical(&path, 5).unwrap_err();
+        assert_eq!(err, "read: parent directory does not exist");
     }
 
     #[test]

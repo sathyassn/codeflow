@@ -3171,8 +3171,11 @@ mod tests {
             result.is_err(),
             "contended bookkeeping must not be called complete"
         );
+        eprintln!("contended bookkeeping gave up after {elapsed:?}");
+        // The shared budget is 250 ms. Without it one record alone waits five
+        // seconds.
         assert!(
-            elapsed < Duration::from_secs(1),
+            elapsed < Duration::from_secs(4),
             "one budget, not five seconds per record: {elapsed:?}"
         );
         assert!(

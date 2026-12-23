@@ -53,21 +53,70 @@ the departure form ("Navigate blockers"). Reuse the current evidence set:
 the only search to skip is a second search of a decision that set already
 settles.
 
+## When a check fails or an issue turns up
+
+This is the one guide for a red check, a review finding, a missed criterion,
+a reported defect and a blocker. Understand it first, then decide. This holds
+during development, not only before a merge. Take the points in order; 5 and
+6 are for a check or finding that does not yet say anything about the product.
+
+1. **Is the test or finding right, and does it make sense?** Read the
+   assertion and the log. If it is not right, correct it so that it proves
+   the agreed behavior. Never weaken a test to make it pass. Removing an
+   assertion that proves nothing agreed is a correction. A green test that
+   proves less than agreed is a finding too.
+2. **Show stopper.** What does it break, and for whom? If the product is
+   wrong, unusable or unsafe, or loses data, fix it before shipping. There is
+   no other option. "Wrong" means that it does not do what it is for, or gives
+   a false result that people rely on. A limit in a special case that nobody
+   relies on belongs to point 4, or to 3 if it is required. A security fault,
+   data loss or harm to customer data always blocks.
+3. **Required.** A "must" criterion or key requirement is not met, or the
+   owner (the operator) or a project team member wants it fixed now. Do not
+   ship it quietly. Bring them three options and a recommendation: fix now,
+   ship and fix by a named date, or change the requirement. They decide; if
+   they differ, the owner does. Before the merge each "must" criterion is met
+   or has a recorded decision to ship, with an owner and a date. Other work
+   goes on. A show stopper never gets these options.
+4. **Everything else ships and is fixed after,** once the fault is known to
+   be small; until then point 6 applies. The lead (the primary) decides, and
+   the reviewer checks the decision. Before the merge it gets a task with an
+   owner and a date, and one plain line in the pull request, plus one in the
+   release notes if users can notice it.
+5. **The environment failed, not the product:** a browser that does not
+   start, no runner, a full disk. Run the check elsewhere and repair the
+   environment; the work and the merge go on. An unfinished CI job is missing
+   evidence, not a failed test. A pass elsewhere on the same version is
+   evidence for the team; a check the host requires must show its own result
+   at the host. A check that ran nowhere on this version is still owed, with
+   an owner and a date.
+6. **Not clear yet,** a check or a finding: the merge of the part it touches
+   waits from the start; other work goes on. After 15 minutes ask a second
+   model. The lead says when it is clear, and the reviewer checks it. Never
+   run the same thing again unchanged.
+
+"Fix later" without an owner and a date does not count. When the same small
+flaw was put off twice, the project team decides before it is put off again;
+if they do not agree, the owner does. When planning, mark each acceptance
+criterion "must" or "can follow"; an unmarked one counts as "must".
+
+A check the host requires must pass, always: repair or correct it, never
+bypass it. A decision with an owner and a date can settle only a missed
+criterion, a small fault or a check that is not required. Agreement between
+models never turns a red check green.
+
 ## Navigate blockers
 
 **Navigate blockers; do not orbit them.** Classify the impediment: a
 discoverable fact or technical failure, a reversible implementation choice
 inside accepted intent, an external dependency or gate, or an
-operator-owned decision. Reproduce and isolate a technical block, record
-the failed attempt and new evidence, then try one bounded probe tied to a
-different hypothesis. One bounded confirmation of a prior failure is
-allowed only when current provenance or freshness materially matters;
-after it confirms the same failure, change hypothesis or strategy and never
-retry it again unchanged. A fresh check before a later decision is not such
-a retry ("Check changeable state live"). If the tactic fails, step back to the real
-constraint and critical path, compare viable routes, and take the safest
-evidence-backed reversible route that preserves accepted outcome, scope,
-authority, and quality. Escalate only an external dependency or a choice
+operator-owned decision. Reproduce and isolate a technical block, then try
+one bounded probe tied to a new hypothesis, never the same retry. A fresh
+check before a later decision is not such a retry ("Check changeable state
+live"). If the tactic fails, step back to the real constraint and critical
+path, compare viable routes, and take the safest evidence-backed
+reversible route that preserves accepted outcome, scope, authority, and
+quality. Escalate only an external dependency or a choice
 that changes intent, public behavior, risk, authority, or an irreversible
 tradeoff; include evidence, attempts, real options, consequences, and a
 recommendation. At the standard and full tiers,
@@ -86,9 +135,7 @@ the standard and full tiers, `autonomy.md` "While a question is open" has
 the rule). A lost seat or route gets bounded recovery, then an explicit
 limitation, never a silent solo run. A cancellation stops the work and
 preserves approvals, evidence and dirty state for disposition; a resume
-rechecks the facts that may have changed. Honor a red check. An unfinished CI job is missing
-evidence, not a failed test; a completed same-check counts. Job redness is
-not an operator decision.
+rechecks the facts that may have changed.
 
 ## Find broadly
 
@@ -99,22 +146,16 @@ reachability, blast radius, urgency, recurrence or systemic leverage, and
 dependencies. Remediation effort informs sequencing, never severity. Lead
 with material strategic, architectural, structural, correctness, security,
 robustness, operability, and meaningful edge or error concerns. Repeated
-small symptoms may reveal one systemic issue; isolated preferences and nits
-stay explicitly non-blocking and are batched. A finding inside an open
-task is fixed in that task's PR, never as a new task. Route an evidenced
-material issue that no open item covers to one tracked item, escalating an
-imminent severe risk, without silently expanding scope or mutating external
-state.
+small symptoms may reveal one systemic issue. Decide each issue by "When a
+check fails or an issue turns up", escalating an imminent severe risk,
+without silently expanding scope or mutating external state.
 "Nothing material found" is valid; never farm issues. For multi-step work,
 keep the current dependency or blocker controlling the accepted outcome
 explicit and reassess when evidence, dependencies, or gates change.
 Critical-path focus never relaxes accepted quality, testing, security,
 review, documentation, or recovery. Fix a clear, safe, local, in-scope
-improvement while context is warm when validation is bounded. Batch
-uncertain deferrals; before the PR leaves draft, dispose of each once: fix
-now, track once, or drop. A worthwhile deferral gets one durable home in the existing
-task system and an event-based revisit trigger; preference-only nits create
-no task.
+improvement while context is warm when validation is bounded.
+Preference-only nits create no task.
 
 ## Challenge decisions
 
@@ -168,8 +209,7 @@ say why not; the written rule wins over a precedent; when nothing exists
 yet, choose the boundary the repository will have to live with. A hotfix or
 other deliberate shortcut, a known-worse shape chosen over the durable one,
 is allowed only when a code comment at the site names the shortcut and its
-tracked follow-up, and that follow-up is tracked once with its revisit event
-in the deferral homes "Find broadly" names; an unmarked shortcut is
+tracked follow-up, with its owner and date; an unmarked shortcut is
 under-design and a reviewer refuses it. A shortcut never weakens a guard,
 hook, gate, policy, credential path, input validation or other security
 control; those stay under "Match the gate".
@@ -207,7 +247,7 @@ which carries every PR ready when its line lands, and a standalone PR is its
 own candidate. Gates, full ones included, run in parallel as host capacity
 allows. Adopted push and CI
 gates still run, and completed evidence is reused only for the same tree.
-Honor what the gate reports; the project's policy sets its level.
+The project's policy sets a gate's level.
 
 ## Claims need evidence
 
@@ -243,8 +283,8 @@ other files point here.
   gets its own check. A check made for a decision covers the action that
   immediately carries it out; a later decision needs a check of its own.
 - **A fresh check is not a retry.** "Navigate blockers" bounds recovery
-  within one attempt: one confirmation of a failure, then a new hypothesis,
-  never the same retry unchanged. A check before a later decision is a new
+  within one attempt: a new hypothesis each time, never the same retry
+  unchanged. A check before a later decision is a new
   observation for that decision, so it runs even when the same probe failed
   for an earlier one. If it fails, that decision takes its fallback with no
   further retries; if it succeeds, the decision uses the recovered state.
@@ -352,9 +392,8 @@ that checklist. There is no separate security pass on top; an extra-family
 review on the routing policy's security trigger joins that one review as
 another lineage, not a pass on top.
 
-Only material findings block; each nit gets a disposition.
-
-A finding is **material** when, shipped unfixed, it would:
+"When a check fails or an issue turns up" decides whether a finding holds the
+merge. A finding is **material** when, shipped unfixed, it would:
 
 - leave a criterion or the outcome unmet, or met only in the tested case;
 - give a user, adopter or operator wrong behaviour, a wrong message or a
@@ -373,23 +412,21 @@ A finding is **material** when, shipped unfixed, it would:
 Confidence is stated apart from consequence, and the effort to fix never
 lowers materiality. Everything else is a **nit**: style, naming and wording
 with no such reading, structure preference, or an alternative with no
-demonstrated defect. Each
-nit gets one disposition in the findings record: `fix now`, `track once` (one line
-in the epic's planning notes, or the task's follow-ups when there is no
-epic, or one entry in the harness's task tools, with the event that
-revisits it), or `drop` with the reason. Every finding of a review lives in
-one findings record linked from the PR's review row: the reviewer's verdict,
-with the disposition and evidence of each finding added to it.
+demonstrated defect; it never holds the merge. Each finding gets one
+disposition in the findings record: `fix now`, `track once` (the guide's task
+with an owner and a date, which small flaws can share), or `drop` with the
+reason. Every finding of a review lives in one findings record linked from
+the PR's review row: the reviewer's verdict, with the disposition and
+evidence of each finding added to it.
 
-The material findings of a pass are fixed in one batch in the open PR,
-never as a task per finding, and confirmed as the stages above say. Nits
-need no confirmation. There is no round cap: continue while repairs produce
-relevant evidence; diagnose a stalled mechanism, an invalid assumption or a
-materially changed scope (split, redesign or an intent question), never a
-round counter and never automatic acceptance. Review ends when every
-criterion not marked deferred has evidence on the reviewed revision, the
-needed checks are green, no material finding is open and every nit has a
-disposition.
+The findings to fix now are fixed in one batch in the open PR, and the
+material ones confirmed as the stages above say. There is no round cap:
+continue while repairs produce relevant evidence; diagnose a stalled
+mechanism, an invalid assumption or a materially changed scope (split,
+redesign or an intent question), never a round counter and never automatic
+acceptance. Review ends when every criterion not marked deferred has evidence
+on the reviewed revision or its decision under the guide, the required checks
+are green and every finding has a disposition.
 
 Use `codeflow models resolve` where installed to identify standing reviews
 owed for the changed areas. Include them in the PR and review verdict.
@@ -439,7 +476,8 @@ the full gate.
 
 ## Planning
 
-Every piece of work states acceptance criteria before building starts.
+Every piece of work states acceptance criteria before building starts, each
+marked "must" or "can follow".
 Missing intent, public behavior, security boundaries, authority, or an
 irreversible tradeoff is an operator decision: ask, never assume. Ask the
 smallest consequential question, with options and a recommendation. Verify
@@ -458,7 +496,7 @@ to an existing task or a new one before substantive work starts; at the
 standard and minimal tiers the task is the harness's tracked unit. Research,
 review and consult work that produces no durable artifact needs no task
 record of its own. Review, confirmation and repairs reuse the current task,
-never a task per finding, reviewer turn or status reply. The smallest unit
+never a task per reviewer turn or status reply. The smallest unit
 is one standalone task whose record and code land in one reviewed PR.
 
 Change only work you own. Every change that goes into a repository is part

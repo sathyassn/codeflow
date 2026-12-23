@@ -93,7 +93,7 @@ jobs:
     name: windows tests (${{ matrix.partition }} of 16)
     needs: windows-build
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -296,7 +296,7 @@ jobs:
   gates-coverage:
     name: linux coverage (${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -524,3 +524,8 @@ jobs:
         env:
           LLVM_PROFILE_FILE_NAME: codeflow-%4m.profraw
         run: codeflow test --mode full --strict --all --only ${{ matrix.only }}
+      - name: Write the gate part's times to the run summary
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: jq -r '"### ${{ github.job }}, ${{ matrix.part }}", "", "| Target | State | Minutes |", "|---|---|---|", (.outcomes | sort_by(-(.duration_ms // 0))[] | "| \(.name) | \(.state) | \(((.duration_ms // 0) / 6000 | round) / 10) |")' target/codeflow-gate/*/run.json >> "$GITHUB_STEP_SUMMARY"

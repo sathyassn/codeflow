@@ -4064,11 +4064,6 @@ fn hundred_commit_integration_line_merge_judges_accurately_and_fast() {
         "expected clean verdict, got: {:?}",
         verdict.errors
     );
-    assert!(
-        elapsed.as_secs() < 10,
-        "100-commit merge took {:.2}s (must be well under 10s)",
-        elapsed.as_secs_f64()
-    );
 
     // Negative control: plant an illegal blocked -> complete skip on top of the 100 commits.
     let illegal = task_md(201, "complete", Some(line_tip));

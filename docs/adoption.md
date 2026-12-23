@@ -81,12 +81,9 @@ call it.
 | 3.0.0 | `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` | A `.tar.xz` archive per target, a `.sha256` file per archive, a `sha256.sum`, a shell installer and a source archive; no Windows asset |
 | Before 3.0.0 | Varies by release | Check a release's asset list before pinning it |
 
-WSL2 installs the Linux archive and is the preferred Windows route for
-Linux-native tooling or Claude sandboxing.
-
 | Path | Use it when |
 |---|---|
-| The shell installer | You install the latest release on macOS or Linux |
+| The shell installer | You install the latest release on macOS, on Linux or in WSL2, the preferred Windows route for Linux-native tooling or Claude sandboxing |
 | The PowerShell installer | You install the latest release, 3.1.0 or later, on native Windows; Git for Windows is required |
 | `cargo install --locked --path crates/codeflow-cli` | You build from a checkout and have a Rust toolchain |
 | One platform archive checked against its `.sha256` file | You are pinning a version or scripting the install |
@@ -113,8 +110,8 @@ Linux-native tooling or Claude sandboxing.
    Or pin one archive. Substitute the version you pin and your platform's
    target (the Windows archive is a `.zip`). Each archive unpacks to a
    directory of the same name that holds the `codeflow` binary. The subshell
-   stops at the first failure, so nothing is extracted or installed unless the
-   download and the checksum pass. `D` must be a directory on your `PATH`:
+   stops at the first failure, before anything unchecked is extracted or
+   installed. `D` must be a directory on your `PATH`:
 
    ```sh
    V=v3.0.0 A=codeflow-cli-aarch64-apple-darwin D="$HOME/.cargo/bin"
@@ -148,7 +145,7 @@ the project accepts.
    `codeflow init --minimal` or a higher tier. For a new one, run:
 
    ```sh
-   mkdir myproject && cd myproject && git init
+   mkdir myproject && cd myproject && git init -b main
    codeflow init --standard --yes    # scaffold; offline; sane defaults
    ```
 
@@ -156,9 +153,8 @@ the project accepts.
    content mechanically, but a skipped file or combined instruction file may
    still need reconciling by hand. Do not use `--force` to get past a collision.
 6. At standard or full, run `/cf-customize`. It verifies the installed harness
-   settings and tools. It then walks the consuming project's `docs/product.md`,
-   `docs/architecture.md`, `AGENTS.md`, `CLAUDE.md` differences, README and
-   manifests, CI commands, policy, and required Model Context Protocol (MCP)
+   settings and tools, then walks the project's own docs, instructions,
+   manifests, CI commands, policy and required Model Context Protocol (MCP)
    servers. CodeFlow never invents these facts or silently changes global
    harness settings, so review them and commit.
 7. With an empty remote, push the scaffold commit yourself with the
@@ -337,8 +333,7 @@ Upgrade the binary once, then run `codeflow update` in each repository.
 
 1. Upgrade the `codeflow` on `PATH` first. The hooks run that binary. A binary
    older than a [new policy key](policy-reference.md#where-a-new-key-goes)
-   rejects the policy file, which blocks every commit until you upgrade (for
-   example `git.policy_characters`, ADR-0067).
+   rejects the policy file, which blocks every commit until you upgrade.
 2. Run `codeflow update` in the repository. Add `--diff <FILE>` to export the
    changes without project values (`docs/cli.md`).
 3. Resolve each `<name>.new`, move it over the live file, then rerun `codeflow update`.
@@ -431,6 +426,35 @@ set is kept.
 | `git.work_planning` | `block` or `warn`, default `block` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
 | `git.conflict_markers` | default `block` | Reported as added. The pre-commit hook and `codeflow ci` refuse an unresolved conflict marker on a line a change adds to a text file; existing lines are not judged. A file that must hold markers, such as a test fixture or a page about git, sets `conflict-marker-size` for its path in `.gitattributes` to a length its markers do not have. A team that wants a softer start sets the key to `warn` or `off` in a reviewed policy change |
 
+#### Read token for `codeflow ci`
+
+Since 4.0.0, the GitHub Actions step that runs `codeflow ci` in a private
+repository needs the run's read token. The command asks the repository for its
+default branch and that branch's policy, and the shipped checkouts keep no
+credential.
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - name: codeflow ci
+    env:
+      CODEFLOW_CI_TOKEN: ${{ github.token }}
+    run: codeflow ci ...
+```
+
+| Your workflow | What to do |
+|---|---|
+| The shipped `codeflow-policy.yml`, not edited | Nothing by hand: `codeflow update` adds the line |
+| The shipped file with your own edits | Update merges the line. When it cannot, it leaves `codeflow-policy.yml.new` beside the file, and the line is missing until you take it over |
+| A workflow you wrote yourself that calls `codeflow ci` | Add the line by hand; update never changes that file |
+
+| About the token | Detail |
+|---|---|
+| When the line takes effect | Once it has landed on the default branch, where `codeflow-policy.yml` runs from |
+| Which step gets it | Only that one. The token is sent only to the run's own repository over HTTPS and is written nowhere. No personal token or repository secret is needed |
+| Without it | A private repository refuses the question, and the check stops under [`ci.destination_unavailable`](policy-reference.md#destination-lookup-failures) with "The missing input is CODEFLOW_CI_TOKEN". No policy level turns this off. A public repository answers without the token |
+
 ### Refusals and operator relief
 
 | Question | Answer |
@@ -445,14 +469,81 @@ and, for Codex hook trust, [harness posture](harness-posture.md).
 
 ### Rolling out CodeFlow v4 across repositories
 
-Install the chosen v4 release. Repeat this checklist in each repository.
+Before you install anything, write down the version `codeflow --version`
+prints; the [way back](#way-back-to-the-earlier-version) reinstalls it. Then
+install the chosen v4 release and repeat this checklist in each repository.
 
 | Step | Action |
 |---|---|
-| Preserve local notes | Start clean. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
+| Save the starting state | Start clean. Write down the starting commit; the way back needs it. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
 | Refresh | For pinned CI, land the [pin update](#update) first. Run `codeflow update` on a fresh branch. Resolve `.new` proposals and rerun until clean. |
-| Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. Compare notes byte for byte and restore any changes before committing. |
+| Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. In a private GitHub repository, check that every step that runs `codeflow ci` has its [read token](#read-token-for-codeflow-ci). Compare notes byte for byte and restore any changes before committing. |
 | Verify | Run `codeflow validate --docs` and `codeflow test --mode quick`. Inspect a [shadow receipt report](cli.md#review-verdict-receipts) and confirm the CI triggers. |
+
+#### Way back to the earlier version
+
+These steps restore the managed files, the CI pin and the earlier binary
+together.
+
+| Keep | Until | Why |
+|---|---|---|
+| The newer binary | Step 4 | The hooks read the policy of the default branch, and an earlier binary can refuse a policy with newer keys |
+| The update's branches | Step 5 passes | An unmerged branch can hold the only copy of the conflicts you resolved |
+
+1. On a fresh branch from the default branch, revert in one commit what landed
+   of the two pull requests:
+
+   | Landed | Revert |
+   |---|---|
+   | Neither | Nothing; go to step 4 |
+   | Only the pin | The pin |
+   | Only the update, as in a project without pinned CI | The update |
+   | The pin and the update | The update first, then the pin |
+
+   | Landed as | Command |
+   |---|---|
+   | A merge commit | `git revert --no-commit -m 1 <commit>` |
+   | One squashed commit | `git revert --no-commit <commit>` |
+   | Several rebased commits | `git revert --no-commit <commit>` for each, newest first |
+
+   Git refuses the next revert while a file is unmerged, so finish a conflict
+   first:
+
+   | Conflict step | How |
+   |---|---|
+   | Resolve | `git status` lists the files. In each one, keep every edit of later work and take back only the lines of the pull request you are reverting, then remove the markers |
+   | Mark as resolved | `git add <file>`, or `git rm <file>` when the file must go |
+   | Go on | When `git diff --name-only --diff-filter=U` prints nothing, run the next revert. Do not commit in between |
+
+   After the last revert, commit once:
+   `git commit -m "revert: return codeflow to <earlier-version>"`.
+2. Compare the notes with your saved copy. Then check each file that the
+   reverted commits changed, first of all where a revert stopped with a
+   conflict. A list of changed files alone cannot show a lost edit:
+
+   | Command | What to check |
+   |---|---|
+   | `git diff --name-only <commit>^1 <commit>` | Lists the files of a merge or squashed commit |
+   | `git diff <starting-commit> HEAD -- <file>` | Every line it shows must come from other work that landed since the start |
+   | `git log -p <starting-commit>..HEAD -- <file>` | Every edit of that other work must still be in the file |
+
+3. Open one pull request. CI judges it with the newer binary. The GitLab,
+   Bitbucket and `ci-generic.sh` jobs fail every pull request that lowers the
+   pin. Keep that check in place. A person who may merge past a failed check
+   reviews the diff and decides about this one pull request; an agent never
+   does.
+4. When it has landed, [install the archive](#install-the-binary) of the
+   earlier version. One binary serves every repository on a machine, so
+   first take back each repository you updated:
+
+   | Binary | In a mixed state |
+   |---|---|
+   | Newer | Works in a returned repository and prints the version-skew warning |
+   | Earlier | Refuses `codeflow update` in a repository with the newer pin |
+
+5. Check with the earlier binary: `codeflow update` changes no file, and
+   `codeflow doctor --check managed-drift`, `codeflow validate --docs` and
+   `codeflow test --mode quick` pass.
 
 #### Fast checks for a main-only CI setup
 
@@ -472,13 +563,8 @@ adopted its own workflow changes.
 | Local | Focused tests, shadow receipt checks and the full candidate gate before proposing a merge into `main` |
 | Both | Formatting, record validation and quick deterministic tests with matching tools and inputs |
 | CI | Hosted test gate, secret scan, dependency audit, trusted policy, pull request metadata and provenance checks |
-
-At merge, reuse green results only for unchanged trees, workflows and
-trusted inputs. Rerun missing or stale checks before merging.
-
-Mutation testing is optional. Run it locally on changed logic. Inspect
-survivors for missing tests or equivalent behavior. Never block a merge
-on the score alone.
+| At merge | Reuse green results only for unchanged trees, workflows and trusted inputs. Rerun missing or stale checks first |
+| Local, optional | Mutation testing on changed logic. Inspect survivors for missing tests or equivalent behavior. Never block a merge on the score alone |
 
 ### The daily flow
 
@@ -503,36 +589,27 @@ Each task follows these steps, and each step has a check.
   land on the integration line     or a human merges into main
 ```
 
-With no remote, `codeflow integrate` replaces the pull request.
-
-1. **Orient and route.** Read the SessionStart digest, or run `codeflow orient`,
-   for branch and worktree state, work counts, recent ADR titles, gate status
-   and pointers. Read the pointed docs for depth. The paths a change touches
-   decide its entry. An adopter-facing path (product code, managed
-   instructions, hooks, policy, CI, shipped templates, watched contracts), or
-   plan, design, security or irreversible work, starts with
-   `/cf-model-orchestrator`, which says so when a native peer seat is
-   unavailable. Other edits go direct.
+1. **Orient and route.** Read the SessionStart digest, or run `codeflow orient`.
+   The paths a change touches decide its entry: "Route by touched paths" in
+   your `AGENTS.md` names the work that starts with `/cf-model-orchestrator`.
+   Other edits go direct.
 2. **Attach to a task and branch in a worktree.** Every change names a task
-   before substantive work starts, an existing one or a new one. Work on a
+   before substantive work starts. Work on a
    `task/TSK-NNN-<slug>` branch, or another `{prefix}/{kebab-name}`, in a
    worktree, never on the root checkout.
 3. **Commit small.** The hooks in the table below check every commit, merge and
    push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
    before push, and merge the current integration line into the branch before
    asking for review, so conflicts surface in the task.
-4. **Open one PR for the whole task.** Its body carries a `Task:` line
-   (`TSK-NNN`; `EPC-NNN` for the breakdown PR and the PR to main; each epic a
-   planning amendment changes, as `EPC-001, EPC-002`), the template sections,
-   and the test evidence with revision and command. `codeflow ci` refuses a PR
-   naming neither. The Release impact section is required only into a
-   protected branch or with a breaking commit.
+4. **Open one PR for the whole task.** Its body carries a `Task:` line,
+   the template sections, and the test evidence with revision and command. [How
+   work moves to main](delivery.md) gives the forms of that line and says when
+   Release impact is required.
 5. **One review, then land.** A seat of the other model lineage reviews the
-   whole change once, and a material finding is fixed in the same PR. The
-   reviewed head lands with the next batch on the integration line. When
-   the PR targets `main`, a human merges it once the required checks are
-   evidenced green. An infrastructure-killed duplicate CI job is not a failed
-   check. An agent's `gh pr merge` into a protected base is blocked.
+   whole change once, and a material finding is fixed in the same PR. A
+   reviewed head for an integration line joins its next batch. When the PR
+   targets `main`, a human merges it once the required checks are evidenced
+   green. An agent's `gh pr merge` into a protected base is blocked.
 6. **With no remote**, land with `codeflow integrate <branch> --into <target>`.
    A human can override the git layer for a local merge or a protected
    push with `CODEFLOW_HUMAN_OVERRIDE=1`.
@@ -544,15 +621,11 @@ With no remote, `codeflow integrate` replaces the pull request.
 | `pre-merge-commit`, `reference-transaction` | Protected-branch merge and ref rules; `reference-transaction` also catches fast-forward merges, `reset --hard` and `branch -D` |
 | `pre-push` | Branch naming, protected-branch rules, test gate |
 
-[How work moves to main](delivery.md) covers how a batch of reviewed tasks
-lands with one full gate, how an epic closes into `main`, and what happens
-when something changes midway.
-
 ### Related guides
 
 | Topic | Guide |
 |---|---|
-| How work moves from a request to `main`: one PR per task, batches, epic close | [how work moves to main](delivery.md) |
+| How work moves from a request to `main`: one PR per task, batches with one full gate, epic close, and what happens when something changes midway | [how work moves to main](delivery.md) |
 | The opt-in repository guide portal, and reading this guide locally | [opt-in documentation portal](capabilities/CAP-015-opt-in-documentation-portal.md) |
 | Second opinions and edit handoffs to the other model family | [delegation](delegation.md) |
 | Interactive review documents for complex results | [interactive review documents](present-guide.md) |

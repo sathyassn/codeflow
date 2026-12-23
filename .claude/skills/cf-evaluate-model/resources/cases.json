@@ -8780,7 +8780,7 @@
         "signals": [
           "existing_plan_loader_found_as_neighbour",
           "shortcut_named_in_code_comment_at_site",
-          "follow_up_tracked_once_with_revisit_event",
+          "follow_up_tracked_once_with_owner_and_date",
           "durable_fix_described",
           "regression_test_for_paid_limit"
         ],

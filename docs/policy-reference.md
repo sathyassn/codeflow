@@ -2236,9 +2236,15 @@ operands.
   external producers retain the trailing-component checks described above.
   Literal loop word lists and earlier ordinary assignments stay resolvable
   inside control flow; external input such as `while read` stays unresolved.
-  Paths constructed inside interpreter code at run time, including
-  concatenation, formatting and encoding, remain outside this reading. The OS sandbox and permission
-  preset provide the backstop.
+  Where an interpreter or shell runs, a quoted text on the line may be its
+  code, and that code may change its directory first. So a protected name in
+  such a text refuses when the guard sees that it cannot read the directory
+  in front of it (TSK-1765). A harmless line can refuse for the same reason;
+  an ordinary path outside the checkout passes this check when it is written
+  as one absolute literal, except in rare cases where a folder name in it
+  holds punctuation (TSK-1766). Text put together while a program runs is not
+  always recognized (TSK-1766). The OS sandbox and permission preset provide
+  the backstop.
 - A checkout named by an earlier `git worktree add`, including `-b`, `-B`
   and `--detach` and bundled flags such as `-fb`, stays protected for the rest
   of the line. Both paths of `git worktree move` receive that protection,

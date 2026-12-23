@@ -336,10 +336,20 @@ fn checkout_identity_home_code_paths_include_the_own_checkout() {
                 "git worktree list",
                 r#"python3 -c 'print("~")'"#,
                 r#"python3 -c 'open(os.path.expanduser("~")+"/."+"zsh"+"rc", "a")'"#,
-                r#"node -e 'require("fs").rmSync(require("os").homedir()+"/repo/.worktrees/w/.claude/settings.json")'"#,
             ] {
                 expect(&f.command(cwd, guard, command), 0, command, &mut wrong);
             }
+        }
+        // This line changes a protected file of the checkout, so exec-guard
+        // refuses it (TSK-1765). The verdict of git-guard is as before.
+        let removal = r#"node -e 'require("fs").rmSync(require("os").homedir()+"/repo/.worktrees/w/.claude/settings.json")'"#;
+        for (guard, verdict) in [("git-guard", 0), ("exec-guard", 2)] {
+            expect(
+                &f.command(cwd, guard, removal),
+                verdict,
+                removal,
+                &mut wrong,
+            );
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

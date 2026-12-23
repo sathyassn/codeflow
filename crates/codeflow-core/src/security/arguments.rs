@@ -290,7 +290,7 @@ fn evaluate_rule(
     // trailing components with authority at its fixed level (TSK-302
     // review round 7).
     if opaque {
-        for word in outward::literal_words(line) {
+        for word in possible_code_words(line) {
             reaches.extend(opaque_line_word(&word, OPAQUE));
         }
     }
@@ -328,7 +328,7 @@ fn evaluate_rule(
             }
         }
         for text in outward::quoted_texts(line) {
-            for word in outward::literal_words(&text) {
+            for word in possible_code_words(&text) {
                 reaches.extend(opaque_line_word(&word, QUOTED));
             }
         }
@@ -1137,7 +1137,18 @@ const OPAQUE: &str = "an interpreter on this line runs code the guard cannot rea
 const PRINTF: &str =
     "a value `printf` joins on a line where a shell or interpreter runs may be its code";
 /// Why a quoted string is judged: a shell or interpreter runs on the line.
-const QUOTED: &str = "a quoted string on a line where a shell or interpreter runs may be its code";
+/// It says how to write a harmless path, since this reading refuses some.
+const QUOTED: &str = "a quoted string on a line where a shell or interpreter runs may be its code; an ordinary path outside the checkout passes this check when it is one absolute literal, neither split by quotes nor joined or appended to anything";
+
+/// The words of a text that may be code: each word as spelled, and each
+/// path recognized as joined to a directory the text leaves open
+/// ([`outward::unknown_directory_tails`]). Such code may change its
+/// directory before it uses the path, so that path is read by its names.
+fn possible_code_words(text: &str) -> impl Iterator<Item = String> {
+    outward::literal_words(text)
+        .into_iter()
+        .chain(outward::unknown_directory_tails(text))
+}
 
 /// A word on a line whose shell or interpreter code the guard cannot read
 /// in full, or a word of a quoted string where one runs, judged by its
@@ -1163,6 +1174,7 @@ fn tail_reach(word: &str, shown: &str, why: &str) -> Option<Reach> {
     } else {
         format!(" (`{word}` when what is filled in is empty)")
     };
+    let shown = git_guard::shown_word(shown);
     if let Some(name) = tail_names_authority(word) {
         return Some(Reach::Authority(format!(
             "`{shown}` could be policy authority metadata `{name}`{empty}: {why}"
@@ -1506,7 +1518,10 @@ fn tail_names_authority(value: &str) -> Option<&'static str> {
         .find(|(_, c)| matches!(c, '$' | '`' | '\u{1}' | '\u{2}'))
         .map(|(at, _)| at);
     let tail = match cut {
-        Some(cut) => value[cut..].split_once('/').map(|(_, tail)| tail)?,
+        // Repeated slashes read as one (TSK-1765).
+        Some(cut) => value[cut..]
+            .split_once('/')
+            .map(|(_, tail)| tail.trim_start_matches('/'))?,
         None => value,
     };
     let tail = tail.trim_start_matches("./");

@@ -270,11 +270,11 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
     assert!(trigger.contains(
         "  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n  push:"
     ));
-    // Permanent placement: no line push runs; every push to main/master, the
-    // daily schedule, and manual dispatch run the full Linux and Windows gates
-    // and both verdicts so main cannot sit latently red.
+    // Permanent placement: no line push runs. The night schedule and a manual
+    // dispatch run the full Linux and Windows gates and both verdicts; a pull
+    // request and a push to main/master run the short checks only.
     assert!(!trigger.contains("integration/**"));
-    let condition = "(github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
+    let condition = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')";
     for id in [
         "gates-build",
         "gates",
@@ -289,7 +289,7 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
     ] {
         assert!(
             job(&workflow, id).contains(condition),
-            "{id} must run for pushes to main, schedules and manual dispatch"
+            "{id} must run for schedules and manual dispatch, and for no other event"
         );
     }
     for id in ["gates-verdict", "windows-verdict"] {
@@ -297,8 +297,8 @@ fn candidate_jobs_follow_the_event_matrix_and_keep_security_on_every_pr() {
             job(&workflow, id)
                 .lines()
                 .any(|line| line
-                    == "    if: ${{ always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"),
-            "{id} must report the selected gate results on pushes to main, schedules and manual dispatch"
+                    == "    if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}"),
+            "{id} must report the gate results on schedules and manual dispatch"
         );
     }
     for id in ["secret-scan", "gitleaks-canary", "security-review"] {

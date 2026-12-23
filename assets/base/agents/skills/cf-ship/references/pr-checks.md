@@ -1,4 +1,4 @@
-# Waiting on and classifying PR checks
+# Waiting on and judging PR checks
 
 Read from `pr-evidence.md`, "After opening", when a required check is red or
 stuck, or the adopted policy requires hosted checks green before landing.
@@ -20,25 +20,13 @@ only, replace the watch with `timeout 30m gh pr checks <url> --watch
 runs to the project gates. A gate with no readable matching run is missing
 evidence.
 
-## Redness classes
+## Red or stuck checks
 
-Classify each red or stuck check with the quality contract's redness classes:
+Decide each one by "When a check fails or an issue turns up" in
+`.codeflow/rules/workflow-discipline.md`. What this page adds:
 
-- **Assertion-red, caused by this change.** Return it to its owner (skill
-  step 1), fix it, run the check locally where you can, and push. Do not
-  wait for the operator to name the job. A fix that changes the accepted
+- Read the log with `gh run view <run-id> --log-failed`, and run the check
+  locally where you can. Do not wait for the operator to name the job.
+- A fix goes back to its owner (skill step 1); one that changes the accepted
   contract goes back to `cf-plan`.
-- **Red, and you cannot run it locally.** Read its log with
-  `gh run view <run-id> --log-failed`. Fix it if the cause is in the change;
-  otherwise report it as red with the failing line. It still blocks the PR.
-- **Infrastructure-incomplete.** The job was queued past the budget,
-  cancelled, lost its runner, or never started, for example because GitHub
-  Actions was refused for billing or a spending limit. Report it as missing
-  evidence with the reason the tool gave, not as a product defect. A
-  completed green run of the same check still counts, as the quality contract
-  says. Do not rerun the same job without a new reason.
-
-Classify CI redness with the quality contract: assertion-red blocks;
-an infra-killed job that only restacks already-green checks does not. If
-the host merge UI still requires that unfinished job by name, the human
-waits, reruns, or overrides. That is merge authorization, not a failed test.
+- Report an unfinished job as missing evidence with the reason the tool gave.

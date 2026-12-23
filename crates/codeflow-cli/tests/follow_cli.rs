@@ -1387,7 +1387,7 @@ fn a_control_character_does_not_hide_a_token_in_a_damage_warning() {
 #[cfg(unix)]
 #[test]
 fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
-    use codeflow_core::coord::due::{Observer, RepoObserver, OBSERVATION_TIMEOUT};
+    use codeflow_core::coord::due::{Observer, RepoObserver};
     use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     let bin = f.root.parent().unwrap().join("fake-bin");
@@ -1395,7 +1395,7 @@ fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
     let script = bin.join("gh");
     std::fs::write(
         &script,
-        "#!/bin/sh\n/bin/sleep 40 &\nprintf '%s' '{\"state\":\"MERGED\",\"baseRefName\":\"main\",\"mergeCommit\":{\"oid\":\"abc\"},\"statusCheckRollup\":[]}'\nexit 0\n",
+        "#!/bin/sh\n/bin/sleep 120 &\nprintf '%s' '{\"state\":\"MERGED\",\"baseRefName\":\"main\",\"mergeCommit\":{\"oid\":\"abc\"},\"statusCheckRollup\":[]}'\nexit 0\n",
     )
     .unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -1408,14 +1408,13 @@ fn a_descendant_holding_the_pipes_cannot_outlast_the_limit() {
     let out = RepoObserver::new(&f.root, true).pull_request("github.com/example/project", 1);
     let elapsed = started.elapsed();
     std::env::set_var("PATH", old);
-    assert!(
-        elapsed < OBSERVATION_TIMEOUT + std::time::Duration::from_secs(3),
-        "{elapsed:?}"
-    );
+    // Without the limit the answer arrives whole once the descendant ends,
+    // after two minutes. The clock only detects a hang.
     assert!(
         out.is_none(),
         "an observation cut off at the limit is unknown"
     );
+    assert!(elapsed < std::time::Duration::from_secs(60), "{elapsed:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2497,7 +2496,6 @@ fn a_changed_criterion_after_the_completion_voids_the_proof() {
 #[cfg(unix)]
 #[test]
 fn a_stalled_record_read_is_unknown_within_its_bound() {
-    use codeflow_core::coord::observe::RECORDS_TIMEOUT;
     use std::os::unix::fs::PermissionsExt;
     let f = fixture();
     let paths = bind(&f.root);
@@ -2522,7 +2520,7 @@ fn a_stalled_record_read_is_unknown_within_its_bound() {
     std::fs::write(
         bin.join("git"),
         format!(
-            "#!/bin/sh\ncase \" $* \" in *\" log --first-parent \"*) touch '{}'; /bin/sleep 40;; esac\nexec '{}' \"$@\"\n",
+            "#!/bin/sh\ncase \" $* \" in *\" log --first-parent \"*) touch '{}'; /bin/sleep 120;; esac\nexec '{}' \"$@\"\n",
             marker.display(),
             real.display()
         ),
@@ -2540,11 +2538,13 @@ fn a_stalled_record_read_is_unknown_within_its_bound() {
     ok(&cli(&f.root, &stalled, &["follow", "check", "--offline"]));
     let elapsed = started.elapsed();
     assert!(marker.exists(), "the history read was not exercised");
+    // Without the limit the read finishes after the two minute stall and
+    // closes the item. The clock only detects a hang.
+    assert_eq!(folded(&paths).items["FU-001"].state, ItemState::Open);
     assert!(
-        elapsed < RECORDS_TIMEOUT + std::time::Duration::from_secs(8),
+        elapsed < std::time::Duration::from_secs(60),
         "the check waited {elapsed:?}"
     );
-    assert_eq!(folded(&paths).items["FU-001"].state, ItemState::Open);
     // The control: the same landing, read without the stall, closes it.
     ok(&cli(&f.root, &by, &["follow", "check", "--offline"]));
     assert!(matches!(

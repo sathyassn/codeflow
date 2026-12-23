@@ -158,9 +158,7 @@ validation, coverage and security), whether or not the host marks them
 required.
 
 When a required check is red or stuck, or the adopted policy requires
-hosted checks green before landing, follow [PR checks](pr-checks.md): the
-bounded wait and the redness classes (assertion-red, red you cannot run
-locally, infrastructure-incomplete).
+hosted checks green before landing, follow [PR checks](pr-checks.md).
 
 A PR reported ready goes back to draft (`gh pr ready <n> --undo`) before
 any further change to its branch, and is reported ready again only once the
@@ -170,7 +168,8 @@ When the evidence is complete, send one readiness report without being
 asked. It opens with the result the change gives its consumer and where it
 stands. It gives the PR URL exactly as `gh pr create` or
 `gh pr view --json url` printed it, never one built from a number or
-guessed. It lists each required check with its state, any missing evidence
+guessed. It lists each required check with its state, the decision on each
+red one, any missing evidence
 with its reason, every review finding in the record the quality contract's
 completion gate defines, and the next action. Who merges a green PR depends on its
 target, as `cf-ship` step 8 says: for every protected target, including a
@@ -181,5 +180,5 @@ check has a completed green result of the same check at the PR head, locally
 or in a completed hosted job. Paste the local full gate summary with the head
 SHA, and name each hosted job that never ran with the reason the tool gave. A
 required check with no completed result anywhere and no local equivalent is a
-missing gate: name it as the blocker, keep the PR draft where required
-evidence is missing, and continue other authorized work.
+missing gate, never a pass: name it with its owner and date, and keep the PR
+draft only when the host requires that check.

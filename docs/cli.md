@@ -236,8 +236,10 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--docs` | Also run the doc-graph referential-integrity lint. |
 | | `--portal <DIR>` | Verify a portal evidence manifest without executing project code. |
 | | `--since <REF>` | Also judge every record changed since REF (a commit or branch) against the lifecycle transition rules, as CI judges a pull request. |
-| `codeflow review receipt-check <PATH>` | | Check a JSON verdict receipt and report findings in shadow mode by default |
-| | `--strict` | Exit 1 on receipt validation errors. |
+| `codeflow review receipt-check <PATH>` | | Check a JSON verdict receipt against the expected revision and report findings in shadow mode by default |
+| | `--head <SHA>` | Full SHA the reviewed head must be. Without it the revision is not compared and the receipt is not valid. |
+| | `--base <SHA>` | Full SHA the comparison base must be. Goes with --head. |
+| | `--strict` | Exit 1 on receipt validation errors, a different revision or no expected revision. |
 | `codeflow integrate <BRANCH>` | | Land a branch locally after gating a rebase or merge candidate |
 | | `<BRANCH>` | Branch to integrate. |
 | | `--into <INTO>` | Target branch to land on. Default `main`. |
@@ -672,8 +674,14 @@ name and branch must match; cross-repository pull requests are refused.
 
 #### Review verdict receipts
 
-Run `codeflow review receipt-check receipt.json` offline, with one JSON
-object per review:
+Run the check offline with the full SHAs of the head and base you expect the
+review to cover:
+
+```sh
+codeflow review receipt-check receipt.json --head <head-sha> --base <base-sha>
+```
+
+A receipt holds one JSON object per review:
 
 ```json
 {
@@ -688,16 +696,33 @@ object per review:
 
 | Field | Rule |
 |---|---|
-| `head_sha`, `base_sha` | The reviewed HEAD and the comparison base, 40 hexadecimal digits each |
+| `head_sha`, `base_sha` | The reviewed HEAD and the comparison base, 40 hexadecimal digits each; they must name the same commits as `--head` and `--base` |
 | `verdict` | `APPROVE` or `CHANGES`; `APPROVE` requires zero blocking and high findings |
 | `severity_counts` | All four counts, as nonnegative integers |
 | `reviewer_independence` | Nonblank: model-family independence or its limits |
 | `not_verified` | Nonblank: what the review left unchecked |
 
-The JSON report contains `mode`, `valid` and a `findings` array; each finding
-names a `field` (`$` is the whole file) and a `message`. Shadow mode exits 0
-even for unreadable or malformed input; `--strict` exits 1 on receipt
-validation errors. A valid `CHANGES` receipt passes both modes. The check
+The JSON report contains:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `shadow` or `strict` |
+| `valid` | Whether the receipt is complete and names the expected revision. It says nothing about the verdict |
+| `verdict` | The recorded `APPROVE` or `CHANGES`; `null` when the receipt holds neither |
+| `scope` | The recorded `head_sha`, `base_sha` and `not_verified`; `null` for each one missing |
+| `findings` | An array; each finding names a `field` (`$` is the whole file) and a `message` |
+
+An approval of the expected revision needs both `"valid": true` and
+`"verdict": "APPROVE"`. The report prints the verdict and scope as recorded,
+also when the receipt is not valid.
+
+Both modes report the same findings. A receipt for another revision, or one
+that repeats a field, is not valid. Without `--head` and `--base` the report
+says that the revision was not compared, and `valid` is false. Shadow mode
+exits 0 even for an unreadable or malformed receipt; `--strict` exits 1 unless
+`valid` is true. Only one of the two SHAs, or one that is not 40 hexadecimal
+digits, is a usage error (exit 2) in both modes. A valid `CHANGES` receipt
+passes both modes, so read `verdict` as well as the exit code. The check
 cannot authenticate a reviewer, confirm Git history or grant approval.
 
 ### Remember notes

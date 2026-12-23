@@ -26,7 +26,7 @@ candidate impact set (callers, consumers, upstream inputs, downstream effects,
 sibling code with the same mechanism, data and schema, configuration, tests,
 docs), refine it during verification into the actual impact set, and classify
 analogous occurrences by mechanism and materiality. Same-cause occurrences
-inside the authorized scope are repaired together; other discoveries route
+to fix now are repaired together; other discoveries route
 through `fix now`, `track once` or `drop` under [materiality](materiality.md);
 separately authorized work stacks only where a dependency justifies it. Run
 the tests of the change's dependents and consumers and of the journey the
@@ -41,8 +41,7 @@ and a bounded diagnostic next step; a finding that is an operator decision or
 a design question carries the options instead. The reviewer stays read-only,
 never writes a redesign or a new `DESIGN_INTENT` to fill the field, and never
 reopens settled design without a demonstrated defect. A missing remedy on a
-minor is not incompleteness. Blocking is derived from the existing severity,
-confidence and gate policy; no second flag. The security reviewer's
+minor is not incompleteness. There is no second flag for blocking. The security reviewer's
 `remediation` field is the same duty under its existing name.
 
 A review brief names the unit, its full range as `<base>...<head>`, the
@@ -62,9 +61,9 @@ in Herdr.
 ### Review rounds
 
 The review stages, the finder's delta confirmation between them, the one
-final holistic pass, the pre-review sibling sweep and the rule that only
-material findings block are stated once in
-`.codeflow/rules/workflow-discipline.md` "Review verdicts". This section
+final holistic pass and the pre-review sibling sweep are stated once in
+`.codeflow/rules/workflow-discipline.md` "Review verdicts"; which findings
+hold the merge, in its "When a check fails or an issue turns up". This section
 covers what the builder does with findings. The builder collects the findings into one dependency-ordered batch
 with provenance preserved, deduplicates them by mechanism, evaluates each
 proposed remedy against the diagnosed mechanism and the impact set, and
@@ -74,9 +73,7 @@ to the reviewer who raised it. Conflicting remedies are investigated against
 the mechanism, the impact evidence and the accepted contract. One consolidated
 decision goes to the operator in the departure form under
 [blocker navigation](blockers-and-gates.md) only when resolution needs
-operator-owned intent, authority or risk acceptance. Material findings are
-fixed in the open task's PR; nits are recorded with a disposition and never
-start another pass.
+operator-owned intent, authority or risk acceptance.
 
 Apply the accepted batch as one apply-and-verify cycle (stacked dependents from
 Change impact stay separate) and re-verify the impact set. The finder
@@ -88,5 +85,4 @@ Continue while repairs produce relevant
 evidence; diagnose a stalled mechanism, an invalid assumption or a materially
 changed scope, then split, redesign or take the intent question to the
 operator. That decision is never made by a round counter and never by
-automatic acceptance. A repeated attempt without a new hypothesis or changed
-evidence is not progress.
+automatic acceptance.

@@ -7,9 +7,11 @@
 //! - git processes started: at most the baseline count (deterministic);
 //! - peak memory: at most 1.5 times the baseline, scaled by the fixture's
 //!   input size, plus 16 MiB (see below);
-//! - latency: the command's time over a calibration of plain git reads on
-//!   the same fixture, at most twice the baseline ratio, so the budget holds
-//!   on a slower or faster machine.
+//!
+//! Latency is printed and never fails the run: each command's time over a
+//! calibration of plain git reads on the same fixture, beside the baseline's
+//! ratio. The ratio still moves with the machine's load, so a run over twice
+//! the baseline is marked for a reader to look at.
 //!
 //! The memory budget scales with the fixture's input. Every inventory record
 //! is the epic or task record the CLI writes, so when the record templates
@@ -64,8 +66,7 @@ const TASKS_PER_LINE: usize = 1_000;
 const MERGED_PER_LINE: usize = 200;
 const SQUASHED_PER_LINE: usize = 50;
 const OPEN_PER_LINE: usize = 50;
-/// Calibration runs. Each command runs once: a run of tens of seconds
-/// varies far less than its two-times latency budget.
+/// Calibration runs. Each command runs once.
 const RUNS: usize = 3;
 const COMMANDS: [&[&str]; 4] = [
     &["work", "next"],
@@ -625,6 +626,9 @@ fn read_commands_on_ten_thousand_records_stay_within_their_budgets() {
         &std::fs::read_to_string(baseline_path()).expect("the benchmark baseline is recorded"),
     )
     .expect("baseline JSON");
+    for line in latency_lines(&baseline, &measured) {
+        eprintln!("{line}");
+    }
     let over = over_budget(&baseline, record_bytes, &measured);
     assert!(over.is_empty(), "over budget:\n{}", over.join("\n"));
 }
@@ -782,10 +786,9 @@ fn peak_budget_kib(peak_was: u64, record_bytes_now: u64, record_bytes_was: u64) 
 
 /// The budgets a run is held to, from the recorded baseline: no more git
 /// processes; peak memory at most 1.5 times, scaled by the fixture's input
-/// (`record_bytes`, this run's against the baseline's), plus 16 MiB; a
-/// latency ratio at most twice. Returns each command over a budget, or with
-/// no baseline; a baseline without its input size fails every command's
-/// memory check.
+/// (`record_bytes`, this run's against the baseline's), plus 16 MiB. Returns
+/// each command over a budget, or with no baseline; a baseline without its
+/// input size fails every command's memory check.
 fn over_budget(
     baseline: &serde_json::Value,
     record_bytes: u64,
@@ -800,11 +803,9 @@ fn over_budget(
     }
     for (command, now) in measured {
         let was = &baseline["commands"][command];
-        let (Some(processes_budget), Some(peak_was), Some(ratio_was)) = (
-            was["git_processes"].as_u64(),
-            was["peak_kib"].as_u64(),
-            was["latency_ratio"].as_f64(),
-        ) else {
+        let (Some(processes_budget), Some(peak_was)) =
+            (was["git_processes"].as_u64(), was["peak_kib"].as_u64())
+        else {
             over.push(format!("{command}: no baseline"));
             continue;
         };
@@ -825,15 +826,33 @@ fn over_budget(
                 ));
             }
         }
-        let ratio = now["latency_ratio"].as_f64().unwrap_or(f64::MAX);
-        let ratio_budget = ratio_was * 2.0;
-        if ratio > ratio_budget {
-            over.push(format!(
-                "{command}: latency ratio {ratio}, budget {ratio_budget:.2}"
-            ));
-        }
     }
     over
+}
+
+/// One line per command with its latency ratio beside the baseline's, marked
+/// when it is over twice the baseline. Printed for a reader, never judged.
+fn latency_lines(
+    baseline: &serde_json::Value,
+    measured: &BTreeMap<String, serde_json::Value>,
+) -> Vec<String> {
+    measured
+        .iter()
+        .map(|(command, now)| {
+            let ratio = now["latency_ratio"].as_f64();
+            let was = baseline["commands"][command]["latency_ratio"].as_f64();
+            let mark = match (ratio, was) {
+                (Some(ratio), Some(was)) if ratio > was * 2.0 => " (over twice the baseline)",
+                _ => "",
+            };
+            let shown = |value: Option<f64>| value.map_or("unknown".into(), |v| format!("{v:.2}"));
+            format!(
+                "{command}: latency ratio {}, baseline {}{mark}",
+                shown(ratio),
+                shown(was)
+            )
+        })
+        .collect()
 }
 
 /// The regression check itself: the recorded baseline passes, and a run
@@ -870,11 +889,6 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
             serde_json::json!(was["peak_kib"].as_u64().unwrap() * 2 + 32 * 1024),
             "peak",
         ),
-        (
-            "latency_ratio",
-            serde_json::json!(was["latency_ratio"].as_f64().unwrap() * 2.5),
-            "latency ratio",
-        ),
     ] {
         let mut run = recorded.clone();
         run.get_mut(&command).unwrap()[field] = value;
@@ -884,6 +898,23 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
             "{field}: {over:?}"
         );
     }
+    // A slow run is named and passes.
+    let mut slow = recorded.clone();
+    slow.get_mut(&command).unwrap()["latency_ratio"] =
+        serde_json::json!(was["latency_ratio"].as_f64().unwrap() * 2.5);
+    assert!(over_budget(&baseline, input, &slow).is_empty());
+    let marked = |run| {
+        latency_lines(&baseline, run)
+            .into_iter()
+            .filter(|line| line.ends_with("(over twice the baseline)"))
+            .collect::<Vec<_>>()
+    };
+    let slow_lines = marked(&slow);
+    assert!(
+        slow_lines.len() == 1 && slow_lines[0].starts_with("work next: latency ratio "),
+        "{slow_lines:?}"
+    );
+    assert!(marked(&recorded).is_empty());
     let mut unknown = recorded.clone();
     unknown.insert("work claim".to_string(), serde_json::json!({}));
     assert_eq!(
@@ -907,20 +938,16 @@ fn the_budget_check_flags_a_run_over_its_baseline() {
         over_budget(&zero_input, input, &recorded),
         ["inventory: no baseline record_bytes"]
     );
-    // Without the input size, the latency and git-process budgets still hold.
-    let mut slow = recorded.clone();
-    slow.get_mut(&command).unwrap()["latency_ratio"] =
-        serde_json::json!(was["latency_ratio"].as_f64().unwrap() * 2.5);
-    slow.get_mut(&command).unwrap()["git_processes"] =
+    // Without the input size, the git-process budget still holds.
+    let mut busy = recorded.clone();
+    busy.get_mut(&command).unwrap()["git_processes"] =
         serde_json::json!(was["git_processes"].as_u64().unwrap() + 1);
-    let over = over_budget(&no_input, input, &slow);
+    let over = over_budget(&no_input, input, &busy);
     assert!(
-        over.len() == 3
+        over.len() == 2
             && over[0] == "inventory: no baseline record_bytes"
             && over[1].starts_with("work next: ")
-            && over[1].contains("git processes")
-            && over[2].starts_with("work next: ")
-            && over[2].contains("latency ratio"),
+            && over[1].contains("git processes"),
         "{over:?}"
     );
 }

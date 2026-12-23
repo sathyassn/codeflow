@@ -668,15 +668,82 @@ pub(crate) fn interpreter_calls_with_home(
     calls
 }
 
+/// Whether [`literal_words`] keeps `c` inside a word.
+fn path_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '~' | '+' | '-' | '@' | '=' | ':' | '$')
+}
+
 pub(crate) fn literal_words(code: &str) -> Vec<String> {
     code.replace("${HOME}", "$HOME")
-        .split(|c: char| {
-            !(c.is_alphanumeric()
-                || matches!(c, '_' | '.' | '/' | '~' | '+' | '-' | '@' | '=' | ':' | '$'))
-        })
+        .split(|c: char| !path_char(c))
         .filter(|word| !word.is_empty())
         .map(str::to_string)
         .collect()
+}
+
+/// The paths in `text` that [`directory_is_unknown`] recognizes as joined to
+/// a directory the text does not spell as a fixed place, each with that
+/// directory shown as a substitution placeholder. [`literal_words`] splits a
+/// text at the characters that end such a directory, which leaves a tail that
+/// looks like an absolute path, while the program joins it to whatever the
+/// directory turns out to be. What stands in front of the slash decides
+/// (TSK-1765).
+pub(crate) fn unknown_directory_tails(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tails = Vec::new();
+    let mut paired = true;
+    for (at, &c) in chars.iter().enumerate() {
+        if c == '`' {
+            paired = !paired;
+        }
+        if c == '/' && directory_is_unknown(&chars[..at], paired) {
+            let tail = chars[at..].iter().take_while(|c| path_char(**c));
+            tails.push(
+                std::iter::once(&crate::hooks::git_target::SUBSTITUTED)
+                    .chain(tail)
+                    .collect(),
+            );
+        }
+    }
+    tails
+}
+
+/// Whether the text in front of a slash ends in a directory the program
+/// fills in or matches when it runs: a closed expansion, substitution, index
+/// or template field, a wildcard, a `%s` field, or a value that the string
+/// opening here is joined to with `+` or `.`, assigned on to with `+=` or
+/// `.=`, or put next to. Quotes, spaces and opening brackets in between are
+/// looked past, since they do not separate the pieces. `paired` says every
+/// backquote so far has its partner, so a last one ends a substitution and
+/// opens no string. Other ways of joining are not recognized (TSK-1766).
+///
+/// A join of constants counts too: its result may lie in the checkout, and
+/// only the whole path, which no single piece shows, could tell.
+fn directory_is_unknown(before: &[char], paired: bool) -> bool {
+    if let [.., '%', field] = before {
+        if field.is_ascii_alphabetic() {
+            return true;
+        }
+    }
+    let quote = |c: char| matches!(c, '\'' | '"' | '\\') || (c == '`' && !paired);
+    let rest = trim_end(before, quote);
+    if matches!(rest.last(), Some('}' | ')' | ']' | '*' | '?' | '`')) {
+        return true;
+    }
+    if rest.len() == before.len() {
+        return false;
+    }
+    let value = trim_end(rest, |c| quote(c) || c == '(' || c.is_whitespace());
+    matches!(
+        value,
+        [.., '+' | '.' | '}' | ')' | ']'] | [.., '+' | '.', '=']
+    )
+}
+
+/// `chars` without the last ones that `drop` names.
+fn trim_end(chars: &[char], drop: impl Fn(char) -> bool) -> &[char] {
+    let end = chars.iter().rposition(|c| !drop(*c)).map_or(0, |at| at + 1);
+    &chars[..end]
 }
 
 fn visit(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Parsed) {
@@ -4129,6 +4196,50 @@ fn shell_inputs(command: &str, out: &mut Parsed) {
 
 #[cfg(test)]
 mod tests {
+    /// TSK-1765: a path is read under an unknown directory by what stands
+    /// in front of its slash; a fixed absolute path is not.
+    #[test]
+    fn tails_are_read_under_a_directory_the_text_leaves_open() {
+        for text in [
+            "${D}/n",
+            "$(pwd)/n",
+            "`pwd`/n",
+            "a[1]/n",
+            "x*/n",
+            "x?/n",
+            "%s/n",
+            "\"${D}\"/n",
+            "d + \"/n\"",
+            "$d.\"/n\"",
+            "$d . \"/n\"",
+            "d + (\"/n\")",
+            "d + `/n`",
+            "d += \"/n\"",
+            "$d .= \"/n\"",
+            "f\"{d}\" \"/n\"",
+            "\"x\" + \"/n\"",
+            "{}/n",
+        ] {
+            assert_eq!(super::unknown_directory_tails(text), ["\u{1}/n"], "{text}");
+        }
+        assert_eq!(super::unknown_directory_tails("${D}//n"), ["\u{1}//n"]);
+        for text in [
+            "/n",
+            "\"/n\"",
+            "f(\"/n\")",
+            "f(d, \"/n\")",
+            "x = \"/n\"",
+            "cat << \"/n\"",
+            "`/n`",
+            "> /n",
+            "a/n",
+            "$D/n",
+            "x: '/n'",
+        ] {
+            assert!(super::unknown_directory_tails(text).is_empty(), "{text}");
+        }
+    }
+
     #[test]
     fn fd_hands_its_roots_to_the_command_it_runs() {
         let read = |line: &str| {
