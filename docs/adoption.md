@@ -445,11 +445,13 @@ and, for Codex hook trust, [harness posture](harness-posture.md).
 
 ### Rolling out CodeFlow v4 across repositories
 
-Install the chosen v4 release. Repeat this checklist in each repository.
+Before you install anything, write down the version `codeflow --version`
+prints; the [way back](#way-back-to-the-earlier-version) reinstalls it. Then
+install the chosen v4 release and repeat this checklist in each repository.
 
 | Step | Action |
 |---|---|
-| Save the starting state | Start clean. Write down the starting commit and the version `codeflow --version` prints; the [way back](#way-back-to-the-earlier-version) needs both. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
+| Save the starting state | Start clean. Write down the starting commit; the way back needs it. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
 | Refresh | For pinned CI, land the [pin update](#update) first. Run `codeflow update` on a fresh branch. Resolve `.new` proposals and rerun until clean. |
 | Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. Compare notes byte for byte and restore any changes before committing. |
 | Verify | Run `codeflow validate --docs` and `codeflow test --mode quick`. Inspect a [shadow receipt report](cli.md#review-verdict-receipts) and confirm the CI triggers. |
@@ -457,22 +459,40 @@ Install the chosen v4 release. Repeat this checklist in each repository.
 #### Way back to the earlier version
 
 These steps restore the managed files, the CI pin and the earlier binary
-together. If no pull request of the update has landed, delete its branches and
-go to step 4.
+together. Keep the newer binary installed until step 4: the hooks read the
+policy of the default branch, and an earlier binary can refuse a policy with
+newer keys. Keep the update's branches too until step 5 passes. An unmerged
+branch can hold the only copy of the conflicts you resolved.
 
-1. Keep the newer binary installed. The hooks read the policy of the default
-   branch, and an earlier binary can refuse a policy with newer keys. On a
-   fresh branch from the default branch, revert the update and the pin in one
-   commit, the later one first:
+1. Find out which of the two pull requests landed. On a fresh branch from the
+   default branch, revert what landed in one commit:
 
-   ```sh
-   git revert --no-commit -m 1 <update-merge> <pin-merge>
-   git commit -m "revert: return codeflow to <earlier-version>"
-   ```
+   | Landed | Revert |
+   |---|---|
+   | Neither | Nothing; go to step 4 |
+   | Only the pin | The pin |
+   | The pin and the update | The update first, then the pin |
 
-   Leave out `-m 1` when the pull requests landed as squashed commits.
-2. Run `git diff --stat <starting-commit> HEAD`. It must list only work that
-   landed since the start. Compare the notes with your saved copy.
+   How a pull request landed decides the command:
+
+   | Landed as | Command |
+   |---|---|
+   | A merge commit | `git revert --no-commit -m 1 <commit>` |
+   | One squashed commit | `git revert --no-commit <commit>` |
+   | Several rebased commits | `git revert --no-commit <commit>` for each, newest first |
+
+   Then commit: `git commit -m "revert: return codeflow to <earlier-version>"`.
+2. Check each file that the reverted commits changed. For a merge or squashed
+   commit, `git diff --name-only <commit>^1 <commit>` lists them. A list of
+   changed files alone cannot show a lost edit, so read these two for each
+   file, first of all where the revert stopped with a conflict:
+
+   - `git diff <starting-commit> HEAD -- <file>`: every line it shows must
+     come from other work that landed since the start.
+   - `git log -p <starting-commit>..HEAD -- <file>`: every edit of that other
+     work must still be in the file.
+
+   Compare the notes with your saved copy.
 3. Open one pull request. CI judges it with the newer binary. The GitLab,
    Bitbucket and `ci-generic.sh` jobs fail every pull request that lowers the
    pin, and `codeflow doctor` warns about it. Keep that check in place. A
