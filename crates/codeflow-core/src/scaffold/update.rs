@@ -1894,10 +1894,62 @@ mod tests {
         };
         for text in [ours, &proposal] {
             assert!(!text.contains("\n  release-impact:\n"), "{text}");
-            assert!(!text.contains("scripts/release.py"), "{text}");
+            assert!(!calls_release_py(text), "{text}");
         }
         assert!(own.contains("\n  release-impact:\n"));
         assert!(own.contains("scripts/release.py check-pr"));
+    }
+
+    /// Whether `workflow` names `scripts/release.py` outside the comment
+    /// header at the top of the file: its leading lines that start with `#` in
+    /// the first column or are empty. Before the first content line no value
+    /// can be open, so a line there can only be a comment. From that line on
+    /// everything is searched, comments included, since a `#` can stand inside
+    /// a value or a script. Lines end where YAML ends them, so a header line
+    /// hides no content.
+    fn calls_release_py(workflow: &str) -> bool {
+        workflow
+            .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+            .skip_while(|line| line.is_empty() || line.starts_with('#'))
+            .any(|line| line.contains("scripts/release.py"))
+    }
+
+    #[test]
+    fn release_py_is_found_everywhere_but_in_the_comment_header() {
+        // The comment of this repository's own file, as it stands there.
+        let own = "#   hand (scripts/release.py, `verify-checks`).";
+        for header in [
+            format!("{own}\nname: ci\n"),
+            format!("# a comment\r\n\r\n{own}\r\nname: ci\r\n"),
+        ] {
+            assert!(!calls_release_py(&header), "{header:?}");
+        }
+        for searched in [
+            // After the first content line, in the first column too, and in a
+            // file without a header.
+            format!("# a comment\nname: ci\n{own}\n"),
+            format!("name: ci\n{own}\n"),
+            format!("name: ci\njobs:\n    {own}\n"),
+            "run: python3 scripts/release.py check-pr\n".to_string(),
+        ] {
+            assert!(calls_release_py(&searched), "{searched:?}");
+        }
+        for call in [
+            "      - run: python3 scripts/release.py check-pr",
+            "        python3 scripts/release.py check-pr # a comment",
+            "      - run: echo done # scripts/release.py",
+            // The `#` is part of the script, which runs the file.
+            "      - run: |\n          path=\"\\\n          #scripts/release.py\"\n          python3 \"${path:1}\" verify-checks",
+            // A quoted value that goes on in the first column.
+            "      - run: \"python3\n#scripts/release.py\"",
+        ] {
+            assert!(calls_release_py(&format!("# a comment\n\njobs:\n{call}\n")), "{call}");
+        }
+        // Each of these ends a comment for a YAML reader.
+        for end in ['\r', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let workflow = format!("# a comment{end}run: python3 scripts/release.py\n");
+            assert!(calls_release_py(&workflow), "{workflow:?}");
+        }
     }
 
     #[test]
