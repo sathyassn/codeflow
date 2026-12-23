@@ -590,10 +590,11 @@ key to make the hook pass.
 | One carrier | A tree holds its pending entries in fragments or in one written pending section, never both; `check-pr` and `check-state` refuse both, naming the fragments and `assemble` |
 | A refusal | Names the fragment: a label two fragments share, a heading or kind it does not allow, an entry without a heading, marker or label, or a misnamed file |
 | `sync` | Stamps the version the fragments bump to and writes no section |
-| `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow --date YYYY-MM-DD --summary-file <file>` writes the composed section into `CHANGELOG.md` above the newest published section, with the date, the summary and the comparison link, removes the fragments and runs `sync`. It refuses to run without a date or a summary. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
+| `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. In a repository with a changelog archive, described below, it also needs `--date YYYY-MM-DD --summary-file <file>`, and writes them with the comparison link; without an archive it refuses both options. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
 
-A stopped `assemble` is finished by running the same command again:
+With an archive, a stopped `assemble` is finished by running the same command
+again:
 
 | The run stopped | What is there | The next run |
 |---|---|---|
@@ -601,12 +602,15 @@ A stopped `assemble` is finished by running the same command again:
 | Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged; refuses another date or summary |
 | Before `sync` ended | The new section and old version stamps | Runs `sync` |
 
-**The two changelog files.** `CHANGELOG.md` follows the
-[changelog standard](changelog-standard.md). `CHANGELOG-ARCHIVE.md` is the
-changelog as it was up to 4.2.0, and never changes. `changelog` in
-`.release/config.json` names the archive and the address the comparison links
-start with. `check-pr`, `check-state`, `sync` and `assemble` refuse a tree that
-breaks one of these rules, and change nothing:
+**A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
+changelog and never changes, and `CHANGELOG.md` follows the
+[changelog standard](changelog-standard.md). A repository has an archive when
+`changelog` in its `.release/config.json` names it, together with the address
+the comparison links start with. The tool reads this from the tree it judges.
+Until then the rules for one file hold as before, and a file named
+`CHANGELOG-ARCHIVE.md` without the setting is refused. With an archive,
+`check-pr`, `check-state`, `sync` and `assemble` refuse a tree that breaks one of
+these rules, and change nothing:
 
 | Rule | Detail |
 |---|---|
@@ -680,8 +684,9 @@ refused until the repair lands.
 
 **Errata.** Published sections stay byte-frozen. A correction is a dated
 note in the `## Errata` block of `CHANGELOG.md`, before the first version
-section, written as `- YYYY-MM-DD, X.Y.Z: note` and naming a published version
-of either changelog file. The erratum from before the archive stays there.
+section, written as `- YYYY-MM-DD, X.Y.Z: note` and naming a published version.
+With an archive, the version may stand in either file, and an erratum from before
+the archive stays there.
 
 ### Releases ship from `main`
 

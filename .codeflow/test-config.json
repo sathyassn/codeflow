@@ -275,10 +275,10 @@
       "runner": "custom",
       "modes": {
         "essential": {
-          "command": "python3 -B scripts/test_release.py"
+          "command": "python3 -B scripts/test_release.py && python3 -B scripts/test_release_archive.py"
         },
         "full": {
-          "command": "python3 -B scripts/test_release.py"
+          "command": "python3 -B scripts/test_release.py && python3 -B scripts/test_release_archive.py"
         }
       },
       "timeout_seconds": 1200,
@@ -289,6 +289,8 @@
       "narrow": [
         "scripts/release.py",
         "scripts/test_release.py",
+        "scripts/test_release_archive.py",
+        "scripts/release_fixture.py",
         "scripts/changelog_split.py",
         "scripts/fixtures/**",
         ".release/**",

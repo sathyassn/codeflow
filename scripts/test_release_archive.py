@@ -1,0 +1,651 @@
+#!/usr/bin/env python3
+"""Tests of the changelog archive and the changelog standard in release.py
+(TSK-1772). That the older rules also hold with an archive is tested by the
+`Archived*` classes of test_release.py."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+from pathlib import Path
+import re
+import unittest
+from unittest import mock
+
+from release_fixture import (
+    ARCHIVE,
+    PROJECT,
+    PUBLISHED_CHANGELOG,
+    REWRITTEN,
+    STANDARD_CHANGELOG,
+    STANDARD_PREAMBLE,
+    Repository,
+    check_pr_json,
+    command,
+    fake_updater,
+    publish,
+    release,
+    standard_section,
+)
+
+
+class ArchiveCase(unittest.TestCase):
+    """A fixture whose `head` commits what a test changed and whose checks
+    are the two that guard `main`: the pull request and the state."""
+
+    start_archived = True
+
+    def setUp(self) -> None:
+        self.repo = Repository(archived=self.start_archived)
+        self.base = self.repo.target
+
+    def tearDown(self) -> None:
+        self.repo.cleanup()
+
+    def write_changelog(self, text: str) -> None:
+        self.repo.write("CHANGELOG.md", text)
+
+    def edit(self, path: str, old: str, new: str) -> None:
+        text = (self.repo.root / path).read_bytes().decode()
+        self.assertIn(old, text)
+        (self.repo.root / path).write_bytes(text.replace(old, new, 1).encode())
+
+    def verdict(self, impact: str = "none", **values: str) -> dict[str, object]:
+        head = self.repo.commit("docs(changelog): change under test")
+        return check_pr_json(self.repo, self.base, head, self.repo.body(impact, **values))
+
+    def refused(self, message: str, *, state: bool = True, impact: str = "none") -> None:
+        """The pull request is refused, and so is the tree it would leave
+        when the tree alone shows the fault (`state`)."""
+        with self.assertRaisesRegex(release.ReleaseError, message):
+            self.verdict(impact)
+        if state:
+            with self.assertRaisesRegex(release.ReleaseError, message):
+                self.state()
+
+    def state(self) -> dict[str, object]:
+        """`check-state` against the host, as the push to `main` runs it."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            release.check_state(self.repo.args(ref="HEAD", structural=False))
+        return json.loads(output.getvalue())
+
+
+class ArchiveStartTests(ArchiveCase):
+    """The pull request that moves the old changelog to the archive. Its base
+    has 2.1.0 written without a date, as 4.2.0 stood in this repository."""
+
+    start_archived = False
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo.pending("2.1.0", [("minor", "Add a flag", "to the command")])
+        self.base = self.repo.commit("feat: a flag")
+        entry = "<!-- codeflow:release-impact minor -->\n- **Add a flag.** to the command"
+        self.new = STANDARD_PREAMBLE + standard_section("2.1.0", f"### Added\n\n{entry}") + REWRITTEN
+
+    def test_the_move_is_accepted_while_the_version_is_pending(self) -> None:
+        self.repo.archive(self.new)
+        result = self.verdict()
+        self.assertEqual((result["added"], result["edited"], result["withdrawn"]), ([], [], []))
+        state = self.state()
+        self.assertEqual((state["version"], state["pending"], state["baseline"]), ("2.1.0", True, "2.0.0"))
+
+    def test_the_move_is_accepted_when_the_version_is_already_public(self) -> None:
+        publish(self.repo, "2.1.0", self.base)
+        self.repo.archive(self.new)
+        self.verdict()
+        state = self.state()
+        self.assertEqual((state["version"], state["pending"], state["baseline"]), ("2.1.0", False, "2.1.0"))
+
+    def test_a_public_version_keeps_its_published_text_in_the_archive(self) -> None:
+        # The words differ, and both the target and the archive hold them: only
+        # the comparison with the release can refuse this.
+        publish(self.repo, "2.1.0", self.base)
+        self.edit("CHANGELOG.md", "to the command", "to every command")
+        self.base = self.repo.commit("docs: change published text")
+        self.repo.archive(self.new)
+        self.repo.commit("docs(changelog): start the archive")
+        with self.assertRaisesRegex(release.ReleaseError, r"exact public source \(CHANGELOG-ARCHIVE\.md\)"):
+            self.state()
+
+    def test_the_archive_holds_the_last_release(self) -> None:
+        publish(self.repo, "2.1.0", self.base)
+        self.repo.write("CHANGELOG.md", PUBLISHED_CHANGELOG)
+        self.repo.archive(self.new)
+        self.repo.commit("docs(changelog): start the archive")
+        with self.assertRaisesRegex(release.ReleaseError, r"CHANGELOG-ARCHIVE\.md lacks 2\.1\.0, the last release"):
+            self.state()
+
+    def test_the_archive_equals_the_old_changelog_byte_for_byte(self) -> None:
+        # Each change leaves every version's text as it was.
+        for old, new in [("# Changelog\n", "# Archive\n"), ("- public\n", "- public\n\n"), ("\n", "\r\n")]:
+            with self.subTest(new=new):
+                self.repo.archive(self.new)
+                self.edit(ARCHIVE, old, new)
+                self.refused("must equal the target's CHANGELOG.md byte for byte", state=False)
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_an_archive_and_the_setting_come_together(self) -> None:
+        self.repo.archive(self.new)
+        command(self.repo.root, "git", "checkout", "-q", self.base, "--", ".release/config.json")
+        self.refused("exists, but .release/config.json names no archive")
+        command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+        self.repo.name_archive()
+        self.refused("CHANGELOG-ARCHIVE.md is missing")
+
+    def test_a_target_that_starts_the_archive_first_makes_the_pull_request_stale(self) -> None:
+        command(self.repo.root, "git", "switch", "-q", "-c", "elsewhere")
+        self.repo.write("work.txt", "work\n")
+        head = self.repo.commit("chore: work")
+        command(self.repo.root, "git", "switch", "-q", "main")
+        self.repo.archive(self.new)
+        self.base = self.repo.commit("docs(changelog): start the archive")
+        with self.assertRaisesRegex(release.ReleaseError, "stale.*CHANGELOG-ARCHIVE.md"):
+            check_pr_json(self.repo, self.base, head, self.repo.body("none"))
+
+    def test_the_setting_has_one_form(self) -> None:
+        value = json.loads(self.repo.config.read_text())
+        good = {"archive": ARCHIVE, "repository": PROJECT}
+        self.assertEqual(release.validate_config({**value, "changelog": good})["changelog"], good)
+        for bad in [
+            None, [], {}, {"archive": ARCHIVE}, {**good, "archive": "OLD.md"}, {**good, "more": 1},
+            {**good, "repository": 1}, {**good, "repository": "https://github.com/owner"},
+            {**good, "repository": "http://github.com/owner/project"},
+        ]:
+            with self.subTest(bad=bad), self.assertRaisesRegex(release.ReleaseError, "release config `changelog`"):
+                release.validate_config({**value, "changelog": bad})
+
+    def test_the_judged_tree_decides_and_its_setting_must_be_readable(self) -> None:
+        # The hosted check runs with the target's configuration, so a broken
+        # one in the pull request must not read as "no archive".
+        self.repo.write(".release/config.json", "{\n")
+        broken = self.repo.commit("chore: break the configuration")
+        with self.assertRaisesRegex(release.ReleaseError, r"cannot read \.release/config\.json at"):
+            release.read_changelogs(broken, cwd=self.repo.root)
+        with self.assertRaisesRegex(release.ReleaseError, "cannot list no-such-commit"):
+            release.read_changelogs("no-such-commit", cwd=self.repo.root)
+
+    def test_a_pull_request_that_adopts_the_first_format_keeps_the_archive_rules(self) -> None:
+        # The oldest carrier: [Unreleased], replaced by the bounded legacy group.
+        self.repo.write("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n- old\n\n## [2.0.0] - 2026-01-01\n\n- public\n")
+        self.base = self.repo.commit("docs: the oldest form")
+        self.repo.archive(STANDARD_CHANGELOG.replace("### Added", "legacy-group=\n\n### Added"))
+        self.edit(ARCHIVE, "- old", "- new")
+        self.refused("must equal the target's CHANGELOG.md byte for byte", state=False)
+
+    def test_assemble_takes_no_date_or_summary_before_the_archive(self) -> None:
+        for values in [{"date": "2026-02-02"}, {"summary_file": self.repo.config}]:
+            with self.subTest(values=values), self.assertRaisesRegex(release.ReleaseError, "names no archive"):
+                release.assemble(self.repo.args(cargo="missing-cargo", **values))
+        self.assertEqual(command(self.repo.root, "git", "status", "--porcelain"), "")
+
+
+class ArchiveFileTests(ArchiveCase):
+    """Both files are plain text files in the top folder, in a commit and in
+    the worktree `sync` and `assemble` read."""
+
+    def damage(self, path: str, kind: str) -> None:
+        if kind == "another spelling":
+            # `git mv`: where file names ignore case, `git add` misses it.
+            command(self.repo.root, "git", "mv", path, path.lower())
+            return
+        file = self.repo.root / path
+        data = file.read_bytes()
+        file.unlink()
+        if kind == "missing":
+            return
+        if kind == "link":
+            self.repo.write("elsewhere.md", data.decode())
+            file.symlink_to("elsewhere.md")
+        elif kind == "folder":
+            self.repo.write(f"{path}/inside.md", "x\n")
+        elif kind == "empty":
+            file.write_bytes(b"")
+        elif kind == "only spaces":
+            file.write_bytes(b" \n\n")
+        elif kind == "not UTF-8":
+            file.write_bytes(data + b"\xff\n")
+        elif kind == "a NUL byte":
+            file.write_bytes(data + b"\0\n")
+        elif kind == "no version":
+            file.write_bytes(b"# Changelog\n\nNothing here.\n")
+
+    KINDS = {
+        "missing": "{0} is missing",
+        "link": "{0} must be a plain file; it is a link",
+        "folder": "{0} must be a plain file; it is a folder",
+        "empty": "{0} is empty",
+        "only spaces": "{0} is empty",
+        "not UTF-8": "{0} is not UTF-8 text",
+        "a NUL byte": "{0} is not a text file",
+        "no version": "{0} has no stable version sections",
+        "another spelling": "must be named {0} exactly",
+    }
+
+    def test_each_damaged_file_is_refused_in_a_commit_and_in_the_worktree(self) -> None:
+        for path in ["CHANGELOG.md", ARCHIVE]:
+            for kind, message in self.KINDS.items():
+                with self.subTest(path=path, kind=kind):
+                    self.repo.cleanup()
+                    self.repo = Repository(archived=True)
+                    self.damage(path, kind)
+                    pattern = message.format(re.escape(path))
+                    with self.assertRaisesRegex(release.ReleaseError, pattern):
+                        self.worktree()
+                    self.repo.commit("docs(changelog): damage a file")
+                    with self.assertRaisesRegex(release.ReleaseError, pattern):
+                        self.state()
+
+    def worktree(self) -> None:
+        """Read and check the worktree's files, as `sync` and `assemble` do."""
+        root, config = self.repo.root, self.repo.load()
+        logs = release.read_changelogs(root, cwd=root, config=config)
+        baseline = release.Baseline("2.0.0", "v2.0.0", self.repo.baseline, self.repo.baseline)
+        release.validate_changelogs(logs, baseline, config, cwd=root)
+
+    def test_a_submodule_or_an_executable_file_is_refused(self) -> None:
+        for mode, target, message in [
+            ("160000", self.base, "it is a submodule"),
+            ("100755", command(self.repo.root, "git", "rev-parse", f"HEAD:{ARCHIVE}"), "it is an executable file"),
+        ]:
+            with self.subTest(mode=mode):
+                command(self.repo.root, "git", "update-index", "--cacheinfo", f"{mode},{target},{ARCHIVE}")
+                tree = command(self.repo.root, "git", "write-tree")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    release.read_changelogs(tree, cwd=self.repo.root)
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_a_refused_file_leaves_sync_and_assemble_without_a_write(self) -> None:
+        self.repo.fragment("TSK-001", [("patch", "Fix the parser")], "Fixed")
+        self.repo.write("summary.txt", "What a user notices.\n")
+        (self.repo.root / ARCHIVE).unlink()
+        before = command(self.repo.root, "git", "status", "--porcelain")
+        written = (self.repo.root / "CHANGELOG.md").read_bytes()
+        for run in [release.sync, release.assemble]:
+            with self.subTest(run=run.__name__), self.assertRaisesRegex(release.ReleaseError, "is missing"):
+                run(self.repo.args(
+                    cargo="missing-cargo", date="2026-02-02", summary_file=self.repo.root / "summary.txt"
+                ))
+        self.assertEqual((self.repo.root / "CHANGELOG.md").read_bytes(), written)
+        self.assertEqual(command(self.repo.root, "git", "status", "--porcelain"), before)
+
+
+class ArchiveProtectionTests(ArchiveCase):
+    """An existing archive and released text never change."""
+
+    THREE = (
+        "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public\n\n"
+        "## [1.1.0] - 2025-12-01\n\n- older\n\n## [1.0.0] - 2025-11-01\n\n- oldest\n"
+    )
+
+    def older_versions(self) -> None:
+        """A fixture whose published changelog holds three versions."""
+        self.repo.cleanup()
+        self.repo = Repository()
+        self.repo.write("CHANGELOG.md", self.THREE)
+        config = json.loads(self.repo.config.read_text())
+        config["bootstrap"]["published"]["changelog_sha256"] = release.hashlib.sha256(
+            release.published_snapshot(self.THREE, "2.0.0").encode()
+        ).hexdigest()
+        self.repo.write(".release/config.json", json.dumps(config, indent=2) + "\n")
+        self.repo.commit("docs: older versions")
+        self.repo.archive(STANDARD_PREAMBLE + REWRITTEN.replace(
+            "releases/tag/v2.0.0", "compare/v1.1.0...v2.0.0"
+        ))
+        self.base = self.repo.commit("docs(changelog): start the archive")
+
+    def test_an_existing_archive_is_never_changed(self) -> None:
+        changes = {
+            "one word": lambda: self.edit(ARCHIVE, "# Changelog", "# Archive"),
+            "a line end": lambda: (self.repo.root / ARCHIVE).write_bytes(
+                (self.repo.root / ARCHIVE).read_bytes() + b"\n"
+            ),
+            "added a second time": lambda: (self.repo.root / ARCHIVE).write_bytes(
+                (self.repo.root / "CHANGELOG.md").read_bytes()
+            ),
+        }
+        for why, change in changes.items():
+            with self.subTest(why=why):
+                change()
+                self.refused("stays byte for byte as it is on the target", state=False)
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_an_existing_archive_is_never_removed(self) -> None:
+        (self.repo.root / ARCHIVE).unlink()
+        self.refused("CHANGELOG-ARCHIVE.md cannot be removed", state=False)
+
+    def test_the_archive_and_its_setting_cannot_go_together(self) -> None:
+        # The tree alone looks like one from before the archive.
+        (self.repo.root / ARCHIVE).unlink()
+        self.write_changelog(PUBLISHED_CHANGELOG)
+        command(self.repo.root, "git", "checkout", "-q", f"{self.base}~1", "--", ".release/config.json")
+        self.refused("must keep naming the archive", state=False)
+
+    def test_a_rewritten_version_is_added_with_its_original(self) -> None:
+        self.older_versions()
+        older = standard_section("1.1.0", "### Added\n\n- An older feature.", previous="1.0.0", date="2025-12-01")
+        self.write_changelog((self.repo.root / "CHANGELOG.md").read_text() + "\n" + older)
+        self.verdict()
+        self.assertEqual(self.state()["version"], "2.0.0")
+
+    def test_a_rewritten_version_without_its_original_is_refused(self) -> None:
+        self.older_versions()
+        invented = standard_section("1.0.5", "### Added\n\n- Never released.", previous="1.0.0", date="2025-11-15")
+        self.write_changelog((self.repo.root / "CHANGELOG.md").read_text() + "\n" + invented)
+        self.refused("rewrites 1.0.5, but CHANGELOG-ARCHIVE.md does not hold its original")
+
+    def test_a_rewritten_version_is_released_text_too(self) -> None:
+        self.edit("CHANGELOG.md", "You can use it.", "You can use it now.")
+        self.refused("published changelog sections are frozen", state=False)
+        command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        self.edit("CHANGELOG.md", REWRITTEN, "")
+        self.refused("lacks section 2.0.0", state=False, impact="patch")
+
+    def test_duplicates_and_order_are_judged_inside_each_file(self) -> None:
+        # 2.0.0 stands in both files, which is no duplicate.
+        self.assertEqual(self.state()["version"], "2.0.0")
+        self.older_versions()
+        text = (self.repo.root / "CHANGELOG.md").read_text()
+        older = standard_section("1.1.0", "### Added\n\n- An older feature.", previous="1.0.0", date="2025-12-01")
+        second = text[text.index("## [2.0.0]"):]
+        for why, changed in [("twice", text + "\n" + second), ("out of order", text.replace("## [2.0.0]", older + "## [2.0.0]"))]:
+            with self.subTest(why=why):
+                self.write_changelog(changed)
+                self.refused("CHANGELOG.md sections must be unique and newest-first")
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_a_release_with_an_archive_fixes_both_files(self) -> None:
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        source = self.repo.commit("fix: a crash")
+        publish(self.repo, "2.0.1", source)
+        self.repo.commit("chore: host")
+        self.assertEqual(self.state()["baseline"], "2.0.1")
+        fault = "in CHANGELOG.md differs from its exact public source"
+        for path, old, new, message in [
+            (ARCHIVE, "# Changelog", "# Archive", "differs from the archive of release 2.0.1"),
+            ("CHANGELOG.md", "Fix a crash", "Fix two crashes", f"2.0.1 {fault}"),
+            ("CHANGELOG.md", "You can use it.", "You can use it now.", f"2.0.0 {fault}"),
+            ("CHANGELOG.md", REWRITTEN, "", f"2.0.0 {fault}"),
+        ]:
+            with self.subTest(new=new):
+                self.edit(path, old, new)
+                self.repo.commit("docs: change released text")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.state()
+                command(self.repo.root, "git", "reset", "-q", "--hard", "HEAD~1")
+
+    def test_a_tree_without_the_archive_of_the_last_release_is_refused(self) -> None:
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        publish(self.repo, "2.0.1", self.repo.commit("fix: a crash"))
+        (self.repo.root / ARCHIVE).unlink()
+        command(self.repo.root, "git", "checkout", "-q", f"{self.base}~1", "--", ".release/config.json")
+        self.repo.commit("docs: drop the archive")
+        with self.assertRaisesRegex(release.ReleaseError, "release 2.0.1 has CHANGELOG-ARCHIVE.md, and this tree has none"):
+            self.state()
+
+    def test_a_repair_puts_back_only_the_archive_of_the_last_release(self) -> None:
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        publish(self.repo, "2.0.1", self.repo.commit("fix: a crash"))
+        good = (self.repo.root / ARCHIVE).read_bytes()
+        self.edit(ARCHIVE, "# Changelog", "# Damaged")
+        self.base = self.repo.commit("docs: damage the archive")
+        self.edit(ARCHIVE, "# Damaged", "# Something else")
+        with self.assertRaisesRegex(release.ReleaseError, "base release state is invalid.*stays byte for byte"):
+            self.verdict()
+        (self.repo.root / ARCHIVE).write_bytes(good)
+        self.assertIn("differs from the archive of release 2.0.1", str(self.verdict()["repair"]))
+
+    def test_a_repair_keeps_the_words_of_a_rewritten_version(self) -> None:
+        self.repo.write_stamps("2.0.1")
+        self.base = self.repo.commit("chore: break the stamps")
+        self.repo.write_stamps("2.0.0")
+        self.edit("CHANGELOG.md", "You can use it.", "You can use it now.")
+        self.refused("a repair cannot change the rewritten 2.0.0", state=False)
+        self.edit("CHANGELOG.md", "You can use it now.", "You can use it.")
+        self.assertIn("disagree", str(self.verdict()["repair"]))
+
+    def test_an_erratum_names_a_released_version_of_either_file(self) -> None:
+        self.older_versions()
+        note = "## Errata\n\n- 2026-03-01, {0}: the note meant `run`.\n\n"
+        text = (self.repo.root / "CHANGELOG.md").read_text()
+        self.write_changelog(text.replace("## [2.0.0]", note.format("1.0.0") + "## [2.0.0]", 1))
+        self.verdict()
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        text = (self.repo.root / "CHANGELOG.md").read_text().replace("releases/tag/v2.0.0", "compare/v1.1.0...v2.0.0")
+        self.write_changelog(text.replace("## [2.0.1]", note.format("2.0.1") + "## [2.0.1]", 1))
+        self.refused("erratum names 2.0.1, which is not a published section", impact="patch")
+
+
+class StandardFormTests(ArchiveCase):
+    """What the files themselves show of the changelog standard."""
+
+    def test_each_missing_part_is_refused(self) -> None:
+        link = f"[2.0.1]: {PROJECT}/compare/v2.0.0...v2.0.1"
+        cases = {
+            "no link to the archive": ("[archive](CHANGELOG-ARCHIVE.md)", "archive", "must link to CHANGELOG-ARCHIVE.md"),
+            "no date": ("## [2.0.1] - 2026-02-02", "## [2.0.1]", "has the heading '## \\[2.0.1\\]'"),
+            "a date that does not exist": ("2026-02-02", "2026-02-30", "2.0.1 in CHANGELOG.md has no real date"),
+            "another heading form": ("## [2.0.1] - 2026-02-02", "## 2.0.1 - 2026-02-02", "has the heading '## 2.0.1"),
+            "a version before the final one": ("## [2.0.1] -", "## [2.0.1-rc.1] -", "has the heading '## \\[2.0.1-rc.1\\]"),
+            "no summary": ("What a user notices.\n\n", "", "2.0.1 in CHANGELOG.md needs a summary"),
+            "a list for a summary": ("What a user notices.", "> Notes", "2.0.1 in CHANGELOG.md needs a summary"),
+            "no link": (link, "", "2.0.1 in CHANGELOG.md needs exactly one link line"),
+            "a link to another comparison": ("compare/v2.0.0...", "compare/v1.0.0...", "needs exactly one link line"),
+            "a link to another project": (f"{PROJECT}/compare", "https://github.com/other/project/compare", "exactly one link line"),
+            "a second link": (link, f"{link}\n{link}", "needs exactly one link line"),
+            "a wrong link to the first version": ("releases/tag/v2.0.0", "releases/tag/v1.0.0", "2.0.0 in CHANGELOG.md needs"),
+        }
+        self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+        good = (self.repo.root / "CHANGELOG.md").read_text()
+        self.repo.commit("fix: a crash")
+        self.assertEqual(self.state()["version"], "2.0.1")
+        for why, (old, new, message) in cases.items():
+            with self.subTest(why=why):
+                self.assertIn(old, good)
+                self.write_changelog(good.replace(old, new, 1))
+                self.repo.commit("docs: break the form")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.state()
+
+    def test_a_link_into_the_archive_leads_to_a_heading(self) -> None:
+        self.assertEqual(
+            release.heading_anchors("# Changelog\n\n## [4.0.0]\n\n### Added\n\n## [2.0.0] - 2026-07-03\n\n### Added\n"),
+            {"changelog", "400", "added", "200---2026-07-03", "added-1"},
+        )
+        for anchor, right in [("200---2026-01-01", True), ("200", False), ("", False)]:
+            with self.subTest(anchor=anchor):
+                self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+                self.edit("CHANGELOG.md", "What a user notices.", f"More is in the [archive]({ARCHIVE}#{anchor}).")
+                self.repo.commit("docs: link to an old version")
+                if right:
+                    self.assertEqual(self.state()["version"], "2.0.1")
+                    continue
+                with self.assertRaisesRegex(release.ReleaseError, "no heading there has that anchor"):
+                    self.state()
+
+    def test_a_relative_link_in_the_archive_leads_to_a_file(self) -> None:
+        self.repo.cleanup()
+        self.repo = Repository()
+        self.repo.write("docs/guide one.md", "guide\n")
+        text = PUBLISHED_CHANGELOG.replace(
+            "# Changelog\n",
+            "# Changelog\n\n[a](docs/guide%20one.md#part), [b](https://example.invalid/x), [c](#top), [d]\n\n"
+            "[d]: docs/releasing.md\n",
+        )
+        self.repo.write("CHANGELOG.md", text)
+        self.repo.commit("docs: links")
+        self.repo.archive()
+        self.base = self.repo.commit("docs(changelog): start the archive")
+        self.assertEqual(self.state()["version"], "2.0.0")
+        for path in ["docs/guide one.md", "docs/releasing.md"]:
+            with self.subTest(path=path):
+                (self.repo.root / path).unlink()
+                self.repo.write(f"{path}/index.md", "now a folder\n")
+                self.refused("CHANGELOG-ARCHIVE.md links to docs/.*leads to no file")
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_a_link_out_of_the_repository_leads_to_no_file(self) -> None:
+        for target in ["../outside.md", "/etc/hosts", ".."]:
+            with self.subTest(target=target), self.assertRaisesRegex(release.ReleaseError, "leads to no file"):
+                release.validate_archive_links(self.repo.root, f"[x]({target})\n", cwd=self.repo.root)
+
+
+class ArchivedAssembleTests(ArchiveCase):
+    """`assemble` writes a version by the standard, and a run stopped at any
+    point is finished by the same command."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.repo.fragment("TSK-001", [("minor", "Add a flag", "to the command")], "Added")
+        self.repo.fragment("TSK-002", [("patch", "Fix the parser")], "Fixed")
+        self.repo.write_stamps("2.1.0")
+        self.base = self.repo.commit("feat: a flag and a fix")
+        self.summary = self.repo.root / ".git" / "summary.txt"
+        self.summary.write_text("The command has a flag,\nand reads more files.\n")
+
+    def assemble(self, **values: object) -> dict[str, object]:
+        output = io.StringIO()
+        given = {"cargo": "missing-cargo", "date": "2026-02-02", "summary_file": self.summary, **values}
+        with contextlib.redirect_stdout(output):
+            release.assemble(self.repo.args(**given))
+        return json.loads(output.getvalue())
+
+    def changed(self) -> str:
+        return command(self.repo.root, "git", "status", "--porcelain")
+
+    EXPECTED = (
+        STANDARD_PREAMBLE + "## [2.1.0] - 2026-02-02\n\nThe command has a flag,\nand reads more files.\n\n"
+        "### Added\n\n<!-- codeflow:release-impact minor -->\n- **Add a flag.** to the command\n\n"
+        "### Fixed\n\n<!-- codeflow:release-impact patch -->\n- **Fix the parser.**\n\n"
+        f"[2.1.0]: {PROJECT}/compare/v2.0.0...v2.1.0\n\n" + REWRITTEN
+    )
+
+    def finished(self) -> None:
+        self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), self.EXPECTED)
+        self.assertFalse((self.repo.root / "changelog.d").exists())
+        self.assertFalse((self.repo.root / ".CHANGELOG.md.partial").exists())
+        self.verdict()
+        self.assertEqual((self.state()["version"], self.state()["pending"]), ("2.1.0", True))
+
+    def test_the_version_has_its_date_summary_and_link(self) -> None:
+        self.assertEqual(self.assemble()["status"], "assembled")
+        self.finished()
+        head = command(self.repo.root, "git", "rev-parse", "HEAD")
+        notes = release.release_notes(self.repo.root, head, "v2.1.0", head, "owner/project")
+        self.assertTrue(notes.startswith("The command has a flag,\nand reads more files.\n\n### Added"), notes)
+
+    def test_a_missing_or_wrong_date_or_summary_writes_nothing(self) -> None:
+        for name, text in [("empty", " \n"), ("heading", "### Added\n"), ("list", "- one\n"),
+                           ("comment", "Good <!-- x -->\n"), ("two paragraphs", "One.\n\nTwo.\n"),
+                           ("link line", f"One.\n[2.1.0]: {PROJECT}\n")]:
+            (self.repo.root / ".git" / name).write_text(text)
+        folder = self.repo.root / ".git"
+        for values, message in [
+            ({"date": None}, "needs --date"),
+            ({"summary_file": None}, "needs --date YYYY-MM-DD.*--summary-file"),
+            ({"date": "2026-02-30"}, "must be a real date"),
+            ({"date": "20260202"}, "must be a real date"),
+            ({"summary_file": folder / "empty"}, "is empty"),
+            *(({"summary_file": folder / name}, "one paragraph of plain sentences")
+              for name in ["heading", "list", "comment", "two paragraphs", "link line"]),
+        ]:
+            with self.subTest(values=values), self.assertRaisesRegex(release.ReleaseError, message):
+                self.assemble(**values)
+            self.assertEqual(self.changed(), "")
+
+    def test_released_text_is_checked_before_the_first_write(self) -> None:
+        self.edit(ARCHIVE, "- public", "- changed")
+        before = self.changed()
+        with self.assertRaisesRegex(release.ReleaseError, "published changelog sections differ"):
+            self.assemble()
+        self.assertEqual(self.changed(), before)
+
+    def test_a_run_stopped_before_the_changelog_is_replaced_changes_nothing(self) -> None:
+        with mock.patch.object(release.os, "replace", side_effect=OSError("stopped")), self.assertRaises(OSError):
+            self.assemble()
+        self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), STANDARD_CHANGELOG)
+        self.assertEqual(self.changed(), "?? .CHANGELOG.md.partial")
+        self.assemble()
+        self.finished()
+
+    def stop_after_removing(self, count: int) -> None:
+        """Stop `assemble` once it has removed `count` fragments."""
+        real, removed = Path.unlink, []
+
+        def unlink(path: Path, *args: object, **values: object) -> None:
+            if path.parent.name == "changelog.d":
+                if len(removed) == count:
+                    raise OSError("stopped")
+                removed.append(path)
+            real(path, *args, **values)
+
+        with mock.patch.object(Path, "unlink", unlink), self.assertRaises(OSError):
+            self.assemble()
+
+    def test_a_run_stopped_between_the_fragments_is_finished_by_the_next(self) -> None:
+        for count in [0, 1]:
+            with self.subTest(removed=count):
+                self.stop_after_removing(count)
+                self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), self.EXPECTED)
+                self.repo.commit("chore: a stopped run")
+                with self.assertRaisesRegex(release.ReleaseError, "one carrier"):
+                    self.state()
+                command(self.repo.root, "git", "reset", "-q", "--soft", "HEAD~1")
+                self.assertEqual(self.assemble()["status"], "assembled")
+                self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), self.EXPECTED)
+                self.assertFalse((self.repo.root / "changelog.d").exists())
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_the_next_run_does_not_change_the_date_or_the_summary(self) -> None:
+        self.stop_after_removing(1)
+        other = self.repo.root / ".git" / "other.txt"
+        other.write_text("Something else.\n")
+        before = self.changed()
+        for values in [{"date": "2026-02-03"}, {"summary_file": other}]:
+            with self.subTest(values=values), self.assertRaisesRegex(release.ReleaseError, "another date or summary"):
+                self.assemble(**values)
+            self.assertEqual(self.changed(), before)
+
+    def test_a_fragment_the_section_does_not_hold_is_never_removed(self) -> None:
+        self.assemble()
+        self.repo.fragment("TSK-003", [("patch", "Fix the lexer")], "Fixed")
+        self.repo.fragment("TSK-002", [("patch", "Fix the parser")], "Changed")
+        for name in ["TSK-003", "TSK-002"]:
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(release.ReleaseError, "differs from the section the fragments compose"):
+                    self.assemble()
+                self.assertTrue((self.repo.root / f"changelog.d/{name}.md").exists())
+            (self.repo.root / f"changelog.d/{name}.md").unlink()
+
+    def test_a_run_stopped_before_sync_is_finished_by_the_next(self) -> None:
+        self.repo.write_stamps("2.0.0")
+        cargo = fake_updater(self.repo, "2.0.0", "2.1.0")
+        with mock.patch.object(release, "synchronize", side_effect=OSError("stopped")), self.assertRaises(OSError):
+            self.assemble(cargo=cargo)
+        result = self.assemble(cargo=cargo)
+        self.assertEqual((result["status"], result["version"], result["fragments"]), ("assembled", "2.1.0", []))
+        stamps = {path: (self.repo.root / path).read_bytes() for path in release.VERSION_STAMP_PATHS}
+        self.assertEqual(release.validate_version_stamps(stamps), "2.1.0")
+
+    def test_a_repeated_run_changes_nothing(self) -> None:
+        self.assemble()
+        self.repo.commit("chore(release): assemble")
+        self.assertEqual(self.assemble()["status"], "nothing to assemble")
+        self.assertEqual(self.changed(), "")
+
+    def test_sync_moves_the_link_with_the_version_and_keeps_the_date(self) -> None:
+        self.assemble()
+        self.edit("CHANGELOG.md", "impact minor", "impact major")
+        self.repo.write_stamps("3.0.0")
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.sync(self.repo.args(cargo="missing-cargo"))
+        text = (self.repo.root / "CHANGELOG.md").read_text()
+        self.assertIn("## [3.0.0] - 2026-02-02\n", text)
+        self.assertIn(f"[3.0.0]: {PROJECT}/compare/v2.0.0...v3.0.0\n", text)
+        self.assertNotIn("2.1.0", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

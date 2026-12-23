@@ -1701,7 +1701,7 @@ def pr_verdict(
     floor = commit_impact(base, head, cwd=args.root)
     if IMPACT_ORDER[fields["impact"]] < IMPACT_ORDER[floor]:
         changed = set(changed_paths(base, head, cwd=args.root))
-        metadata = set(VERSION_STAMP_PATHS) | {CHANGELOG_PATH, ARCHIVE_PATH, CONFIG_PATH}
+        metadata = set(VERSION_STAMP_PATHS) | {CHANGELOG_PATH, CONFIG_PATH}
         other = {path for path in changed - metadata if not matches_any(path, [f"{FRAGMENT_DIR}/**"])}
         if fields["impact"] != "none" or other:
             fail(f"declared impact {fields['impact']} is below marker floor {floor}")
@@ -1717,15 +1717,8 @@ def pr_verdict(
     written_after = file_at_ref(proposed, "CHANGELOG.md", cwd=args.root).decode()
     adopting = bool(re.search(r"(?m)^## \[Unreleased\]\s*$", written_before)) and "legacy-group=" in written_after
     repair: str | None = None
-    if adopting:
-        moved = archive_change(base, proposed, cwd=args.root)
-        if moved is not None:
-            fail(moved)
-        after = validate_release_tree(proposed, config, state, cwd=args.root)
-        before_version: str | None = after["version"]
-        comparable_before = re.sub(r"(?m)^## \[Unreleased\]\s*$", "", written_before)
-        pending_before, pending_after = comparable_before, written_after
-    else:
+    before_version: str | None = None
+    if not adopting:
         try:
             before_version = validate_release_tree(base, base_config, state, cwd=args.root)["version"]
         except ReleaseError as error:
@@ -1733,16 +1726,20 @@ def pr_verdict(
             # by a typed repair, judged with the base's configuration.
             config = base_config
             repair = typed_repair(base, head, proposed, paths, config, str(error), cwd=args.root)
-            before_version = None
-        moved = archive_change(base, proposed, cwd=args.root)
-        if moved is not None and repair is None:
-            fail(moved)
-        if moved is not None:
-            # The one archive a repair may put back is the last release's own.
-            released = released_archive(resolve_baseline(config, state, cwd=args.root), config, cwd=args.root)
-            if released is None or file_at_optional(proposed, ARCHIVE_PATH, cwd=args.root) != released:
-                fail(f"base release state is invalid ({repair}); {moved}")
-        after = validate_release_tree(proposed, config, state, cwd=args.root)
+    moved = archive_change(base, proposed, cwd=args.root)
+    if moved is not None and repair is None:
+        fail(moved)
+    if moved is not None:
+        # The one archive a repair may put back is the last release's own.
+        released = released_archive(resolve_baseline(config, state, cwd=args.root), config, cwd=args.root)
+        if released is None or file_at_optional(proposed, ARCHIVE_PATH, cwd=args.root) != released:
+            fail(f"base release state is invalid ({repair}); {moved}")
+    after = validate_release_tree(proposed, config, state, cwd=args.root)
+    if adopting:
+        before_version = after["version"]
+        comparable_before = re.sub(r"(?m)^## \[Unreleased\]\s*$", "", written_before)
+        pending_before, pending_after = comparable_before, written_after
+    else:
         if repair is not None:
             repair_baselines(base, proposed, paths, after["version"], repair, cwd=args.root)
         comparable_before = written_before
@@ -1955,7 +1952,7 @@ def typed_repair(
     allowed = {CHANGELOG_PATH, *VERSION_STAMP_PATHS, *REPAIR_BASELINES}
     if archive_repository(config) is not None:
         allowed.add(ARCHIVE_PATH)  # Held to the last release's own by `pr_verdict`.
-    other =sorted(path for path in paths if path not in allowed and not is_fragment_path(path))
+    other = sorted(path for path in paths if path not in allowed and not is_fragment_path(path))
     if other:
         fail(
             f"base release state is invalid ({invariant}); a repair changes only CHANGELOG.md, "
@@ -2190,10 +2187,15 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     return {"status": "synchronized", "baseline": baseline.version, "version": version}
 
 
-def version_head(args: argparse.Namespace, repository: str) -> VersionHead:
+def version_head(args: argparse.Namespace, repository: str | None) -> VersionHead | None:
     """The date and the summary `assemble` was given, or a refusal. The date
-    is the day the release was prepared; nothing compares it with the clock."""
+    is the day the release was prepared; nothing compares it with the clock.
+    Before the archive a version is written without either."""
     date, path = getattr(args, "date", None), getattr(args, "summary_file", None)
+    if repository is None:
+        if date or path:
+            fail(f"{CONFIG_PATH} names no archive under `changelog`, so assemble takes no --date or --summary-file")
+        return None
     if not date or not path:
         fail("assemble needs --date YYYY-MM-DD, the day the release is prepared, and --summary-file")
     if not real_date(date):
@@ -2222,7 +2224,7 @@ def assemble(args: argparse.Namespace) -> None:
     validate_metadata_paths(args.root)
     logs = read_changelogs(args.root, cwd=args.root, config=config)
     archived = logs.archive is not None
-    head = version_head(args, logs.repository) if logs.repository is not None else None
+    head = version_head(args, logs.repository)
     composed = pending_text(
         args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head
     )

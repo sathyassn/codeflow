@@ -13,10 +13,6 @@
       "version": "2.1.0"
     }
   },
-  "changelog": {
-    "archive": "CHANGELOG-ARCHIVE.md",
-    "repository": "https://github.com/sathyassn/codeflow"
-  },
   "legacy_pending_group": {
     "id": "pre-policy-v3",
     "impact": "major",
@@ -43,7 +39,6 @@
     "assets/**",
     "Cargo.lock",
     "Cargo.toml",
-    "CHANGELOG-ARCHIVE.md",
     "CHANGELOG.md",
     "changelog.d/**",
     "crates/codeflow-cli/src/**",
