@@ -212,10 +212,11 @@ request.
 
 2. **Land the planning records before any task targets the line.** The
    planning pull request files the epic record and its task records, each
-   with `epic_id: EPC-NNN` and
-   `integration_target: integration/EPC-NNN-<slug>`, and reaches `main`
-   before any task is claimed, started or landed on the line. Until then
-   `work claim`, `work start` and the line checks refuse the line.
+   with `epic_id: EPC-NNN`, and reaches `main` before any task is claimed,
+   started or landed on the line. Until then `work claim`, `work start` and
+   the line checks refuse the line. A task that lands on the line has
+   `integration_target: integration/EPC-NNN-<slug>`. The worktree rules,
+   "Where a branch starts", name the two cases in which it has `main`.
 
    The binding is read from trusted records, never from the task branch
    alone. The records at the protected branch's tip, or at the pushed

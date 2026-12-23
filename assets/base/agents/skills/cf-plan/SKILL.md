@@ -74,14 +74,15 @@ when a single outcome becomes one standalone task.
    names the allocation verbs and dependency forms.
    - **Epic breakdown:** on a `plan/` branch, one planning PR creates the epic,
      every task with its criteria, and the edges. For each multi-task epic,
-     the shared `integration/<epic-id>-<slug>` branch is passed with `--into`
-     for every task; task branches land there and only the integrated body
-     reaches the protected target through one human-reviewed PR. Select this
-     shape without asking the operator to choose the routine landing
-     mechanism; a different landing shape needs an explicit rationale in the
-     approved plan before allocation. Nothing later plans again. A single task
-     goes straight to the protected target only in the two cases, and by the
-     steps, that `.codeflow/rules/worktrees.md` "Where a branch starts" gives.
+     a task normally names the epic's line, the shared
+     `integration/<epic-id>-<slug>` branch, with `--into`. Its branch lands
+     there, and the integrated body reaches the protected target through one
+     human-reviewed PR. Select this shape without asking the operator to
+     choose the routine landing mechanism; a different landing shape needs an
+     explicit rationale in the approved plan before allocation. A task under
+     the exception in `.codeflow/rules/worktrees.md` "Where a branch starts"
+     names `main` instead; that section gives the two cases and the steps.
+     Nothing later plans again.
    - **Standalone task:** on the task branch, allocate the record with
      `codeflow task new --standalone-reason "<why>"`; the record and its code
      are reviewed together and land in one PR.

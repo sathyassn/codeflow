@@ -170,7 +170,7 @@ waive the clarity, safety, review or protected-branch conditions.
    `depends_on`; it is validated, reviewed once and merged there. Later
    changes ride in the batched epic amendment.
 2. **One PR per task.** Each task works on `task/<task-id>-<slug>` from the
-   integration branch, in its own worktree, and runs
+   latest head of the task's declared target, in its own worktree, and runs
    `codeflow work start <task-id>` before product edits. Its one PR carries
    the code, tests, docs, any change to its own criteria, its status and its
    acceptance block. Before review, merge the latest head of the task's

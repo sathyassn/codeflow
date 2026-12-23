@@ -62,8 +62,11 @@ starts from another task's branch, from an old line or from a local copy.
      names the old target, and the line can take the change only when both
      hold: the task is `todo` or `blocked` with no acceptance block, before
      and after the change; and the line has not changed its copy of the
-     record since it last merged `main`. Otherwise `codeflow ci` refuses the
-     merge of `main` into the line.
+     record since the commit the check compares with. That is normally the
+     merge base, the last commit the line and `main` have in common. If a
+     later planning merge on the line, with planning records only, took over
+     a version of the record that `main` held since then, it is that merge.
+     Otherwise `codeflow ci` refuses the merge of `main` into the line.
   2. From a checkout of the latest `main`, run `codeflow work claim <id>`,
      which reads the target from the record in that checkout. Then run
      `codeflow work start <id>` in the task's worktree.
