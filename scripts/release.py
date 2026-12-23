@@ -1414,13 +1414,21 @@ GIT_KINDS = {
 
 def top_level(source: str | Path, *, cwd: Path) -> dict[str, str]:
     """What each name in the top folder is. `source` is a commit or tree, or
-    a worktree path."""
+    a worktree path, where a file is what git would commit it as."""
     if isinstance(source, Path):
+        # Without `core.fileMode`, as on Windows, git ignores the executable
+        # bit in the folder and keeps the one in its index.
+        setting = run(["git", "config", "--type=bool", "core.fileMode"], cwd=source, check=False).stdout.strip()
+        indexed = set()
+        if setting == "false":
+            listed = git("ls-files", "-s", "--", CHANGELOG_PATH, ARCHIVE_PATH, cwd=source).splitlines()
+            indexed = {line.partition("\t")[2] for line in listed if line.startswith("100755 ")}
         kinds = {}
         for name in os.listdir(source):
             mode = (source / name).lstat().st_mode
             if stat.S_ISREG(mode):
-                kinds[name] = PLAIN
+                executable = name in indexed if setting == "false" else mode & stat.S_IXUSR
+                kinds[name] = GIT_KINDS["100755"] if executable else PLAIN
             elif stat.S_ISLNK(mode):
                 kinds[name] = "a link"
             else:

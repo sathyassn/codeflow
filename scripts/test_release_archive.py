@@ -303,19 +303,31 @@ class ArchiveFileTests(ArchiveCase):
                     release.read_changelogs(tree, cwd=self.repo.root)
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
+    def test_an_executable_file_is_refused_in_a_commit_and_in_the_worktree(self) -> None:
+        root = self.repo.root
+        for path in ["CHANGELOG.md", ARCHIVE]:
+            with self.subTest(path=path):
+                command(root, "git", "config", "core.fileMode", "true")
+                (root / path).chmod(0o755)
+                message = re.escape(f"{path} must be a plain file; it is an executable file")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.worktree()
+                # Where git ignores the bit in the folder, its index decides.
+                command(root, "git", "config", "core.fileMode", "false")
+                self.worktree()
+                command(root, "git", "update-index", "--chmod=+x", path)
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.worktree()
+                command(root, "git", "commit", "-q", "-m", "docs(changelog): set the bit")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.state()
+                command(root, "git", "reset", "-q", "--hard", self.base)
+                (root / path).chmod(0o644)
+
     def test_a_refused_file_leaves_sync_and_assemble_without_a_write(self) -> None:
         self.repo.fragment("TSK-001", [("patch", "Fix the parser")], "Fixed")
-        self.repo.write("summary.txt", "What a user notices.\n")
         (self.repo.root / ARCHIVE).unlink()
-        before = command(self.repo.root, "git", "status", "--porcelain")
-        written = (self.repo.root / "CHANGELOG.md").read_bytes()
-        for run in [release.sync, release.assemble]:
-            with self.subTest(run=run.__name__), self.assertRaisesRegex(release.ReleaseError, "is missing"):
-                run(self.repo.args(
-                    cargo="missing-cargo", date="2026-02-02", summary_file=self.repo.root / "summary.txt"
-                ))
-        self.assertEqual((self.repo.root / "CHANGELOG.md").read_bytes(), written)
-        self.assertEqual(command(self.repo.root, "git", "status", "--porcelain"), before)
+        self.refused_in_the_worktree("is missing")
 
 
 class ArchiveProtectionTests(ArchiveCase):
