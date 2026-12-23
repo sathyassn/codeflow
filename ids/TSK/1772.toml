@@ -1,0 +1,11 @@
+id = "TSK-1772"
+uid = "ff5f4d95-130e-4d10-a165-36be9babfc10"
+kind = "TSK"
+title = "CodeFlow's own changelog is rewritten to the standard back to 2.0.0"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:10:53Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
