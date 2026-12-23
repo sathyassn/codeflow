@@ -1028,6 +1028,27 @@ export function assertExpectedPageArtifacts(pages, artifacts) {
   }
 }
 
+// Pagefind can report success and leave its entry empty, and then the search
+// box finds nothing. The entry is written last, so it stands for the index. A
+// site without any Pagefind file has search turned off, which is no fault.
+export async function assertSearchIndex(root, artifacts) {
+  const paths = new Set(artifacts.map((artifact) => artifact.path));
+  if (![...paths].some((item) => item.startsWith("dist/pagefind/"))) return;
+  const name = "dist/pagefind/pagefind-entry.json";
+  const refuse = (what) => { throw new Error(`the search index is not usable: ${name} ${what}. Run the build again; if it fails again, delete dist first`); };
+  if (!paths.has(name)) refuse("is missing");
+  const text = (await readBoundedRegularFile(path.join(root, "pagefind/pagefind-entry.json"), 1024 * 1024, "search index entry")).toString("utf8");
+  if (text.trim() === "") refuse("is empty");
+  let entry;
+  try { entry = JSON.parse(text); } catch { refuse("is not valid JSON"); }
+  const languages = Object.entries(entry?.languages ?? {});
+  if (languages.length === 0) refuse("names no language");
+  for (const [language, record] of languages) {
+    if (typeof record?.hash !== "string" || record.hash === "") refuse(`names no index for the language ${language}`);
+    if (!paths.has(`dist/pagefind/pagefind.${record.hash}.pf_meta`)) refuse(`names an index for the language ${language} that was not written`);
+  }
+}
+
 export async function hashBoundedRegularFile(file, maximumBytes, label = "file", testHooks = {}) {
   if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 0) throw new Error("maximumBytes: expected a non-negative safe integer");
   if (testHooks.afterOpen !== undefined && typeof testHooks.afterOpen !== "function") throw new Error("afterOpen: expected a function");

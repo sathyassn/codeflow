@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { amendmentHeadings, checkoutEquivalentBytes, collectPageIds, committedDirectoryPaths, compareBacklinks, compareDeterministicText, compareIdAwareText, decorateAltitude, excerptFor, extractPageRelationships, headingAnchors, localRouteFor, parseMarkdown, pinnedSourceUrl, recordFilesFor, recoverUnavailableIds, referencedIds, renderStageFences, rewriteRepositoryMarkdown, safeRelative, sha256, stripLeadingTitleHeading, titleFor, validateBase, validatePageMetadata, validatePortalConfig, validatePrimitiveTokens, validateRecordsSwitch, validRepositoryUrl, withBase } from "../scripts/lib.mjs";
-import { assertExpectedPageArtifacts, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, publishOwnedCorpus, readBoundedRegularFile, recoverOwnedCorpus, withWorkflowLease } from "../scripts/publication.mjs";
+import { assertExpectedPageArtifacts, assertSearchIndex, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, publishOwnedCorpus, readBoundedRegularFile, recoverOwnedCorpus, withWorkflowLease } from "../scripts/publication.mjs";
 import { boundedPathspecBatches, GitSnapshot, hardenedGitEnvironment } from "../scripts/git-snapshot.mjs";
 import { assertEvidenceEnvelope, assertEvidencePageLimits, EVIDENCE_LIMITS } from "../scripts/limits.mjs";
 import { assertArtifactClaims, discoverSurfaceRoutes, meaningfulRuntimeDiagnostics, writeBrowserEvidence } from "../scripts/browser-verify.mjs";
@@ -241,6 +241,33 @@ test("built page identity is case-sensitive", () => {
   const pages = [{ route: "records/EPC-001" }];
   assert.doesNotThrow(() => assertExpectedPageArtifacts(pages, [{ path: "dist/records/EPC-001/index.html" }]));
   assert.throws(() => assertExpectedPageArtifacts(pages, [{ path: "dist/records/epc-001/index.html" }]), /exact page route/);
+});
+
+test("the build refuses a search index that would find nothing", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-search-index-"));
+  try {
+    await mkdir(path.join(root, "pagefind"));
+    const page = { path: "dist/index.html" };
+    const entry = { path: "dist/pagefind/pagefind-entry.json" };
+    const index = { path: "dist/pagefind/pagefind.en_1.pf_meta" };
+    const good = JSON.stringify({ version: "1.5.2", languages: { en: { hash: "en_1", wasm: "en", page_count: 1 } } });
+    const judge = async (text, artifacts) => {
+      await writeFile(path.join(root, "pagefind/pagefind-entry.json"), text);
+      await assertSearchIndex(root, artifacts);
+    };
+    await judge(good, [page, entry, index]);
+    await judge("", [page]);
+    for (const [text, artifacts, reason] of [
+      ["", [page, entry, index], /pagefind-entry\.json is empty\. Run the build again/],
+      ["\n", [page, entry, index], /is empty/],
+      ["{", [page, entry, index], /is not valid JSON/],
+      ["null", [page, entry, index], /names no language/],
+      [JSON.stringify({ version: "1.5.2", languages: {} }), [page, entry, index], /names no language/],
+      [JSON.stringify({ version: "1.5.2", languages: { en: {} } }), [page, entry, index], /names no index for the language en/],
+      [good, [page, entry], /language en that was not written/],
+      [good, [page, index], /is missing/],
+    ]) await assert.rejects(judge(text, artifacts), reason);
+  } finally { await rm(root, treeRemoval); }
 });
 
 test("browser evidence binds actual dist bytes and known source providers", () => {

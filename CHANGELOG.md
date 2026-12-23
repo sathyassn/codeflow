@@ -122,6 +122,11 @@ steps under Security to replace packages with known vulnerabilities.
 - **`codeflow update` no longer removes the last line break of
   `.codeflow/docs-portal.json`.**
 
+<!-- codeflow:release-impact patch -->
+- **The docs portal build now fails when its search index is empty or
+  incomplete.** It used to report success, and the published search box then
+  found nothing.
+
 ### Security
 
 <!-- codeflow:release-impact patch -->

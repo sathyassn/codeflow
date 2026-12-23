@@ -1,5 +1,5 @@
 import path from "node:path";
-import { assertExpectedPageArtifacts, assertNoSymlink, collectBuiltArtifacts, readBoundedRegularFile, withPublicationLease, writeText } from "./publication.mjs";
+import { assertExpectedPageArtifacts, assertNoSymlink, assertSearchIndex, collectBuiltArtifacts, readBoundedRegularFile, withPublicationLease, writeText } from "./publication.mjs";
 import { assertEvidenceEnvelope } from "./limits.mjs";
 import { assertGeneratorIdentity } from "./generator.mjs";
 
@@ -12,6 +12,7 @@ await withPublicationLease(root, async ({ refresh }) => {
   const dist = path.join(root, "dist");
   const artifacts = await collectBuiltArtifacts(dist, { onProgress: refresh });
   assertExpectedPageArtifacts(evidence.pages, artifacts);
+  await assertSearchIndex(dist, artifacts);
   await refresh();
   await assertNoSymlink(root, ".portal/generated/evidence.json");
   evidence.artifacts = artifacts;

@@ -82,7 +82,7 @@
     },
     "scripts/evidence.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "37087b488dfbd010322197279510e487d3403384b33d21d6a93963ab6757e927"
+      "pristine_sha256": "70eeccacdefb32aff39b0d98fdfe8ec53f1804c9dfb0b2133648b9378f0b0530"
     },
     "scripts/figure-declaration-rules.json": {
       "ownership": "managed",
@@ -122,7 +122,7 @@
     },
     "scripts/publication.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "db33c373bdb2398f387f5bed609ed31b26efd6442beb4ff79eb5e15b18a7edd9"
+      "pristine_sha256": "6694db8635130a6471f406e6a720cbf50c684c36d6e6789f1f7bad9c5dbb95c9"
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
@@ -230,7 +230,7 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "c3f9990c166ff9b6cf96db49cc9ba6b41348fdb9a699e04f4e688d47692165f8"
+      "pristine_sha256": "8c4d85bc33d3f60363a9a84bbc606526a47c84f125960a140549cb87348208da"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",
