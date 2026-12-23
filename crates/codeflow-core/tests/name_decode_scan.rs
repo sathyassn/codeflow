@@ -1556,6 +1556,16 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "schema-reject-only",
     ),
+    // TSK-1765: looks past the space between a slash's text and the value it
+    // is joined to. Looking past more characters can only find more joins,
+    // so it only refuses more. No name or path is trimmed.
+    (
+        "crates/codeflow-core/src/security/outward.rs",
+        "directory_is_unknown",
+        "is_whitespace",
+        1,
+        "grammar:program-text-joins",
+    ),
     // TSK-1390: a stored tree or index name read strictly as UTF-8. One that
     // is not reads as a name that lands on every enforcement path, and refuses
     // when its position can reach one, so a failed decode never reads as an
