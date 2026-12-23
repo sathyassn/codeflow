@@ -12,6 +12,9 @@ use std::process::{Command, Output, Stdio};
 #[path = "hooks_cli/checkout_identity.rs"]
 mod checkout_identity;
 
+#[path = "hooks_cli/git_child_limit.rs"]
+mod git_child_limit;
+
 #[path = "hooks_cli/host_isolation.rs"]
 mod host_isolation;
 use host_isolation::{git_command, isolate_clone, isolate_git};
@@ -125,7 +128,16 @@ fn run_with_stdin(cmd: &mut Command, stdin: &str) -> Output {
     run_with_stdin_bytes(cmd, stdin.as_bytes())
 }
 
+/// Runs `cmd` for its verdict: a refusal that only the time limit of a
+/// guard's Git child causes runs again (`git_child_limit`).
 fn run_with_stdin_bytes(cmd: &mut Command, stdin: &[u8]) -> Output {
+    let args: Vec<_> = cmd.get_args().map(std::ffi::OsStr::to_owned).collect();
+    let case = format!("{args:?} {}", String::from_utf8_lossy(stdin));
+    git_child_limit::settled(&case, || run_once(cmd, stdin))
+}
+
+/// Runs `cmd` once, whatever it answers.
+fn run_once(cmd: &mut Command, stdin: &[u8]) -> Output {
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

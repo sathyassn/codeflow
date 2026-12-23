@@ -1,7 +1,7 @@
 //! TSK-379: built hooks judge the repository holding a target.
 use super::{
     codeflow, enforced_repo, expansion_codeflow, git_command, guard_payload, line_allows,
-    line_refuses, run_time_word_refusal, run_with_stdin, shell_path,
+    line_refuses, run_once, run_time_word_refusal, run_with_stdin, shell_path,
 };
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -4663,14 +4663,14 @@ fn earlier_writes_make_the_next_runner_state_unknown() {
     for global in [Path::new("/dev/null"), lfs.as_path()] {
         for hook in ["exec-guard", "git-guard"] {
             let run = |cwd: &Path, command: &str| {
-                run_with_stdin(
+                run_once(
                     codeflow()
                         .args(["hook", hook, "--contract", "3"])
                         .current_dir(cwd)
                         .env("HOME", f.temp.path())
                         .env("USERPROFILE", f.temp.path())
                         .env("GIT_CONFIG_GLOBAL", global),
-                    &guard_payload(command, cwd),
+                    guard_payload(command, cwd).as_bytes(),
                 )
             };
             for command in [
@@ -4749,7 +4749,7 @@ fn a_slow_git_child_is_refused_and_only_that_refusal_is_tolerated() {
     let stage = f.temp.path().join("stage");
     std::fs::create_dir(&stage).unwrap();
     let run = |command: &str, path: &std::ffi::OsStr| {
-        run_with_stdin(
+        run_once(
             codeflow()
                 .args(["hook", "git-guard", "--contract", "3"])
                 .current_dir(&stage)
@@ -4757,7 +4757,7 @@ fn a_slow_git_child_is_refused_and_only_that_refusal_is_tolerated() {
                 .env("USERPROFILE", f.temp.path())
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
                 .env("PATH", path),
-            &guard_payload(command, &stage),
+            guard_payload(command, &stage).as_bytes(),
         )
     };
     let out = run("git -C . status", &path);
