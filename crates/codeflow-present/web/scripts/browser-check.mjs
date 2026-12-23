@@ -829,8 +829,11 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
     });
   }
 
-  // Text note (tools open composer directly)
+  // Text note (tools open composer directly). The pin of a selection closes the
+  // notes sheet at this width, so the sheet opens only after the chip shows:
+  // opened earlier, it closes again under the tool.
   await selectFixtureText(page);
+  await waitForTextChip(page, "Text note selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Keep this exact wording.");
   if ((await page.locator(".cf-note-row").count()) !== 1) throw new Error("Text note did not land in the rail");
@@ -845,11 +848,15 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
 
   // Limit
   await selectFixtureText(page);
+  await waitForTextChip(page, "Second text note selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Second note body.");
+  // At the limit no chip comes: the pin of the selection names the limit, and
+  // the tool opens no composer either.
   await selectFixtureText(page);
-  await clickTool("tool-add-text");
   await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 10000 });
+  await clickTool("tool-add-text");
+  assert.equal(await page.getByTestId("composer").count(), 0, "The tool opened a composer past the note limit");
   if ((await page.locator(".cf-note-row").count()) !== 2) {
     throw new Error("Review note limit was not enforced before creating an unsendable review");
   }
@@ -950,6 +957,7 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   }
 
   await selectFixtureText(page);
+  await waitForTextChip(page, "Text excerpt selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Text excerpt check.");
   const textReview = await submitCapturedReview();
@@ -1128,10 +1136,14 @@ async function assertBundledFonts(page) {
   }
 }
 
+// The words stand at the top first, so the chip of their pin, which floats
+// below them and above the notes sheet, stays clear of the sheet's tools.
 async function selectFixtureText(page) {
   await page.evaluate(() => {
-    const text = document.getElementById("selection-target")?.firstChild;
+    const target = document.getElementById("selection-target");
+    const text = target?.firstChild;
     if (!text) throw new Error("Selection fixture missing");
+    target.scrollIntoView({ block: "start", behavior: "instant" });
     const range = document.createRange();
     range.setStart(text, 0);
     range.setEnd(text, 11);
