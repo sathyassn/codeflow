@@ -37,6 +37,7 @@ if (!rootArg) {
 }
 const root = path.resolve(rootArg);
 const grammar = await import(pathToFileURL(path.join(root, "scripts/figure-grammar.mjs")).href);
+const { launchEngine } = await import(pathToFileURL(path.join(root, "scripts/process-environment.mjs")).href);
 const playwright = createRequire(path.join(root, "package.json"))("@playwright/test");
 
 const styles = path.join(root, "src/styles");
@@ -187,8 +188,8 @@ function solve(composition, measured) {
 
 const files = (await walk(path.join(root, "figures"))).filter((file) => !filters.length || filters.some((filter) => file.includes(filter))).sort();
 const engines = await Promise.all(["chromium", "firefox", "webkit"].map(async (name) => {
-  const browser = await playwright[name].launch({ headless: true });
-  return { browser, page: await browser.newPage() };
+  const { browser, close } = await launchEngine(name, playwright[name]);
+  return { close, page: await browser.newPage() };
 }));
 let unresolvedCount = 0;
 let movedCount = 0;
@@ -222,7 +223,7 @@ try {
     if (!check && output !== text) await writeFile(file, output);
   }
 } finally {
-  await Promise.all(engines.map(({ browser }) => browser.close()));
+  await Promise.all(engines.map(({ close }) => close()));
 }
 console.log(`${check ? "would move" : "moved"} ${movedCount} labels; ${unresolvedCount} unresolved`);
 process.exit(check && (movedCount || unresolvedCount) ? 1 : unresolvedCount ? 1 : 0);

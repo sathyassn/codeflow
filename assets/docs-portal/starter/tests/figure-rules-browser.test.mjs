@@ -8,7 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, firefox, webkit } from "@playwright/test";
 import { bindDerivedData, canonicalJson, composeFigure, FIGURE_RULES, figureDomFailures, figureRuleFailures, probeFigures, readFigureDom, renderFigure, THRESHOLDS } from "../scripts/figure-grammar.mjs";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
 import { specimen, specimens } from "./page-shapes.mjs";
 import { serveBuiltSite } from "../scripts/site-server.mjs";
 
@@ -185,7 +185,7 @@ const SIGNING = JSON.stringify({ channels: { release: ["binaries", "archives", "
 test("a coverage grid is not boxed text and its narrow labels clear the cells they do not label", { skip: process.platform === "win32", timeout: 300_000 }, async () => {
   const css = await sheet();
   for (const [engineName, engine] of Object.entries({ chromium, webkit, firefox })) {
-    const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+    const { browser, close } = await launchEngine(engineName, engine);
     try {
       const page = await browser.newPage();
       for (const name of ["coverage-derived.json", "coverage-wrapped.json"]) {
@@ -196,7 +196,7 @@ test("a coverage grid is not boxed text and its narrow labels clear the cells th
       }
       const boxed = figureRuleFailures(await probe(page, css, renderFigure(await specimen("controls/boxed-text.json"), { idPrefix: "b" })));
       assert.deepEqual(boxed.filter((failure) => failure.rule === 7).map((failure) => failure.message.split(":")[0]), ["wide", "narrow", "wide dark", "narrow dark"], `${engineName}: ${canonicalJson(boxed)}`);
-    } finally { await browser.close(); }
+    } finally { await close(); }
   }
 });
 
@@ -208,12 +208,12 @@ test("a short narrow extent bar keeps its value clear of its row label", { skip:
   const declaration = await specimen("controls/extent-short.json");
   const css = await sheet();
   for (const [engineName, engine] of Object.entries({ chromium, webkit, firefox })) {
-    const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+    const { browser, close } = await launchEngine(engineName, engine);
     try {
       const page = await browser.newPage();
       const failures = figureRuleFailures(await probe(page, css, renderFigure(declaration, { idPrefix: "e" })));
       assert.deepEqual(failures, [], `${engineName}: ${canonicalJson(failures)}`);
-    } finally { await browser.close(); }
+    } finally { await close(); }
   }
 });
 
@@ -243,7 +243,7 @@ test("rule 7 finds labels in boxes however the rest of the figure is drawn", { s
   const coverageBound = bindDerivedData(coverage.figure, (relative) => (relative === "config/signing.json" ? SIGNING : null));
   const css = await sheet();
   for (const [engineName, engine] of Object.entries({ chromium, webkit, firefox })) {
-    const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+    const { browser, close } = await launchEngine(engineName, engine);
     try {
       const page = await browser.newPage();
       const sevens = async (declaration, bound = null) => figureRuleFailures(await probe(page, css, renderFigure(declaration, { idPrefix: "r", bound }))).filter((failure) => failure.rule === 7).map((failure) => failure.message);
@@ -252,7 +252,7 @@ test("rule 7 finds labels in boxes however the rest of the figure is drawn", { s
       }
       assert.deepEqual(await sevens(bars, barsBound), [], `${engineName}, extent bars with bound value labels`);
       assert.deepEqual(await sevens(coverage, coverageBound), [], `${engineName}, coverage cells with bound column names`);
-    } finally { await browser.close(); }
+    } finally { await close(); }
   }
 });
 
@@ -313,7 +313,7 @@ test("the derived extent layout clears rule 8 in Chromium, WebKit and Firefox", 
   longUnit.figure.layout.unit = "chars per line";
   const css = await sheet();
   for (const [name, engine] of Object.entries({ chromium, webkit, firefox })) {
-    const browser = await engine.launch({ headless: true, env: hardenedChildEnvironment() });
+    const { browser, close } = await launchEngine(name, engine);
     try {
       for (const [variant, declaration] of [["specimen", specimen], ["long unit", longUnit]]) {
         const { bound, composed, evidence } = fidelity(declaration);
@@ -323,7 +323,7 @@ test("the derived extent layout clears rule 8 in Chromium, WebKit and Firefox", 
         assert.deepEqual(failures.filter((failure) => failure.rule === 8), [], `${name}, ${variant}: ${JSON.stringify(failures)}`);
         assert.deepEqual(failures, [], `${name}, ${variant}: ${JSON.stringify(failures)}`);
       }
-    } finally { await browser.close(); }
+    } finally { await close(); }
   }
 });
 

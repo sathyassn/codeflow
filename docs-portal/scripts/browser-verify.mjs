@@ -13,7 +13,7 @@ import { PORTAL_ACCENT_BACKGROUNDS, pinnedSourceUrl, safeRelative, validatePorta
 import { REGENERATE, RUNTIME_SCRIPTS_FILE, allowedInlineScripts, scriptSha256 } from "./runtime-scripts.mjs";
 import { canonicalJson, composeFigure, FIGURE_RULES, figureDomFailures, figureRuleFailures, probeFigures, readFigureDom, renderFigure, THRESHOLDS } from "./figure-grammar.mjs";
 import { ALTITUDE_PANELS, CARRIER_ELEMENTS, PAGE_CLASSES, RECORD_POINTER_COLUMNS, assertDeclaredCarriers, assertNoRecordRoutes, assertNoStaleSources, assertPageClassCoverage, classifyPortalPages } from "./page-classes.mjs";
-import { hardenedChildEnvironment } from "./process-environment.mjs";
+import { browserEnvironment } from "./process-environment.mjs";
 import { assertNoSymlink, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, readBoundedRegularFile, withWorkflowLease } from "./publication.mjs";
 import { serveBuiltSite } from "./site-server.mjs";
 
@@ -123,6 +123,7 @@ async function verifyPortal(lifecycle) {
 
 async function verifyEngine(name, engine, { origin, siteRoot, output, config, generated, surfaces, assignments, declarations, kitSheets, inlineScripts, lifecycle }) {
   const profile = await mkdtemp(path.join(os.tmpdir(), `codeflow-portal-${runId}-${name}-`));
+  const data = await mkdtemp(path.join(os.tmpdir(), `codeflow-portal-${runId}-${name}-data-`));
   const trace = path.join(output, `${name}-trace.zip`);
   const runtime = { console: [], page: [], request: [], remote: [] };
   let context;
@@ -131,7 +132,7 @@ async function verifyEngine(name, engine, { origin, siteRoot, output, config, ge
   try {
     context = await lifecycle.acquire(engine.launchPersistentContext(profile, {
       headless: true,
-      env: hardenedChildEnvironment(),
+      env: browserEnvironment(name, data),
       colorScheme: "dark",
       reducedMotion: "reduce",
       hasTouch: true,
@@ -236,6 +237,7 @@ async function verifyEngine(name, engine, { origin, siteRoot, output, config, ge
     if (context) await context.close().catch(() => {});
     removeContextCleanup();
     await rm(profile, { recursive: true, force: true });
+    await rm(data, { recursive: true, force: true });
   }
 }
 
