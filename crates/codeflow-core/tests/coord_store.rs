@@ -1528,10 +1528,12 @@ fn refusals_and_damage_never_echo_a_secret() {
 fn an_unconfigured_remote_is_never_contacted() {
     let dir = repo();
     // The URL names a listener of this test, so a contact is seen as one: an
-    // attempt waits in the listener's queue until it is accepted.
+    // attempt waits in the listener's queue until it is accepted. HTTPS is a
+    // transport the observer lets Git use, so nothing but the observer's own
+    // check keeps Git away.
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}/x", listener.local_addr().unwrap());
+    let url = format!("https://{}/x", listener.local_addr().unwrap());
     let mut observer = due::RepoObserver::new(dir.path(), true);
     assert_eq!(observer.branch_deleted(&url, "main"), None);
     assert_eq!(

@@ -595,15 +595,36 @@ fn verify_profile_path(root: &Path, profile_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// How the cleanup learned that a browser's process group had ended.
+#[cfg(unix)]
+#[derive(Debug, PartialEq, Eq)]
+enum GroupEnd {
+    /// It saw that no member runs any more.
+    Seen,
+    /// It spent the whole grace first, and the browser was gone after that.
+    GraceSpent,
+    /// It had to send SIGKILL after the grace.
+    Forced,
+}
+
+/// The time a browser's process group has to end by itself after SIGTERM.
+#[cfg(unix)]
+const GRACEFUL_END: Duration = Duration::from_secs(3);
+
 #[cfg(unix)]
 fn terminate_qualified_process(pid: u32, instance_id: Uuid, profile_dir: &Path) -> Result<()> {
+    end_qualified_group(pid, instance_id, profile_dir).map(drop)
+}
+
+#[cfg(unix)]
+fn end_qualified_group(pid: u32, instance_id: Uuid, profile_dir: &Path) -> Result<GroupEnd> {
     match process_identity(pid, instance_id, profile_dir)? {
         ProcessIdentity::Owned => {}
         ProcessIdentity::Absent | ProcessIdentity::Reused => {
             if owned_process_candidates(instance_id, profile_dir)?.is_empty()
                 && profile_resources_released(profile_dir)?
             {
-                return Ok(());
+                return Ok(GroupEnd::Seen);
             }
             return Err(PresentError::BrowserUnavailable(orphan_recovery_message(
                 "the recorded browser PID is absent or reused, but exact owned resources remain",
@@ -621,12 +642,12 @@ fn terminate_qualified_process(pid: u32, instance_id: Uuid, profile_dir: &Path) 
                 error,
             ));
         }
-        return Ok(());
+        return Ok(GroupEnd::Seen);
     }
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + GRACEFUL_END;
     while Instant::now() < deadline {
         if unsafe { libc::kill(-pid, 0) } != 0 || process_group_holds_only_exited_members(pid)? {
-            return Ok(());
+            return Ok(GroupEnd::Seen);
         }
         thread::sleep(Duration::from_millis(50));
     }
@@ -635,7 +656,7 @@ fn terminate_qualified_process(pid: u32, instance_id: Uuid, profile_dir: &Path) 
     })?;
     if process_identity(raw_pid, instance_id, profile_dir)? != ProcessIdentity::Owned {
         if owned_process_candidates(instance_id, profile_dir)?.is_empty() {
-            return Ok(());
+            return Ok(GroupEnd::GraceSpent);
         }
         return Err(PresentError::BrowserUnavailable(orphan_recovery_message(
             "browser ownership changed before forced escalation",
@@ -649,12 +670,12 @@ fn terminate_qualified_process(pid: u32, instance_id: Uuid, profile_dir: &Path) 
                 error,
             ));
         }
-        return Ok(());
+        return Ok(GroupEnd::GraceSpent);
     }
     let kill_deadline = Instant::now() + Duration::from_secs(1);
     while Instant::now() < kill_deadline {
         if process_group_is_absent(pid)? || process_group_holds_only_exited_members(pid)? {
-            return Ok(());
+            return Ok(GroupEnd::Forced);
         }
         thread::sleep(Duration::from_millis(25));
     }
@@ -3013,9 +3034,12 @@ mod tests {
         }
         let reaper = thread::spawn(move || leader.wait().unwrap());
 
-        let started = Instant::now();
-        terminate_qualified_process(pid, instance, &profile).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(60));
+        // Without a look at the members' states the unreaped one keeps the
+        // group, and the cleanup spends its whole grace.
+        assert_eq!(
+            end_qualified_group(pid, instance, &profile).unwrap(),
+            GroupEnd::Seen
+        );
         assert!(!reaper.join().unwrap().success());
         drop(stdin);
         exited.wait().unwrap();
@@ -3105,7 +3129,10 @@ mod tests {
             process_identity(pid, wrong, &profile).unwrap(),
             ProcessIdentity::Reused
         );
-        terminate_qualified_process(pid, instance, &profile).unwrap();
+        assert_eq!(
+            end_qualified_group(pid, instance, &profile).unwrap(),
+            GroupEnd::Seen
+        );
         let status = waiter.join().unwrap();
         drop(stdin);
         // Ended by the graceful signal, never escalated to SIGKILL.
@@ -3163,7 +3190,10 @@ mod tests {
             ProcessIdentity::Owned
         );
 
-        terminate_qualified_process(pid, instance, &profile).unwrap();
+        assert_eq!(
+            end_qualified_group(pid, instance, &profile).unwrap(),
+            GroupEnd::Forced
+        );
         let status = waiter.join().unwrap();
         drop(stdin);
         assert!(!status.success());

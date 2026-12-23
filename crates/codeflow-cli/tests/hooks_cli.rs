@@ -10268,17 +10268,15 @@ fn shell_directory_chain(count: usize, join: &str) -> String {
 ///
 /// Each chain runs once, after a control a quarter or half its length, and
 /// both times are printed. Their ratio is not judged: a loaded host changes
-/// it (TSK-1774). What makes the time grow is counted instead, by
-/// `a_long_chain_reads_its_whole_line_once_per_reader` in `git_guard.rs` and
-/// `each_owner_is_opened_once_per_guard_evaluation` in `repo.rs`. Here the
-/// guard has to answer by itself, and for the control with a decision
-/// instead of its own deadline.
+/// it (TSK-1774). The work is counted instead, by
+/// `a_long_chain_costs_no_quadratic_work` in `git_guard.rs`. Here the guard
+/// has to refuse by itself: the control for a rule, as a refusal that only a
+/// time limit causes is no decision, and the long chain at its deadline at
+/// the latest.
 #[test]
 fn shell_expansion_chains_have_bounded_guard_time() {
-    use codeflow_core::hooks::guard_deadline::GUARD_DEADLINE_SECS;
     let tmp = tempfile::tempdir().unwrap();
     enforced_repo(tmp.path());
-    let deadline = format!("the guard reached no decision within {GUARD_DEADLINE_SECS} seconds");
     let mut failures = Vec::new();
     let routes = [
         " || ", " && ", "eval", "eval-or", "here", "process", "pipe", "source",
@@ -10297,18 +10295,18 @@ fn shell_expansion_chains_have_bounded_guard_time() {
     for (guard, join, tail, control_count, chain_count) in groups {
         for count in [control_count, chain_count] {
             let case = format!("{guard}: {count} commands joined by {join:?}, tail={tail}");
-            let Some((elapsed, code, stderr)) =
-                time_guard_chain(tmp.path(), guard, join, tail, count)
-            else {
-                failures.push(format!(
-                    "{case}: did not finish within {GUARD_TIME_HANG_CAP:?}"
-                ));
-                break;
+            let run = || guard_chain_answer(tmp.path(), guard, join, tail, count, &case);
+            let control = count == control_count;
+            let out = if control {
+                git_child_limit::settled(&case, run)
+            } else {
+                run()
             };
-            let undecided = stderr.contains(&deadline);
-            println!("{case}: exit {code:?} in {elapsed:?}, own deadline reached: {undecided}");
-            if !matches!(code, Some(0 | 2)) || (undecided && count == control_count) {
-                failures.push(format!("{case}: exit {code:?}: {stderr}"));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let limit = git_child_limit::names_a_limit(&stderr);
+            let decided = stderr.contains("policy rule ") && !limit;
+            if out.status.code() != Some(2) || !(decided || (limit && !control)) {
+                failures.push(format!("{case}: {}: {stderr}", out.status));
             }
         }
     }
@@ -10319,16 +10317,16 @@ fn shell_expansion_chains_have_bounded_guard_time() {
 /// at its own deadline of 20 seconds.
 const GUARD_TIME_HANG_CAP: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Time one guard call on a chain of `count` directory changes, with its
-/// exit code and its reason, or `None` when it is still running at the hang
-/// cap.
-fn time_guard_chain(
+/// The answer of one guard call to a chain of `count` directory changes. Its
+/// time is printed. A call still running at the hang cap fails the test.
+fn guard_chain_answer(
     root: &Path,
     guard: &str,
     join: &str,
     tail: &str,
     count: usize,
-) -> Option<(std::time::Duration, Option<i32>, String)> {
+    case: &str,
+) -> Output {
     use std::io::Write as _;
     use std::time::{Duration, Instant};
     let chain = shell_directory_chain(count, join);
@@ -10360,11 +10358,14 @@ fn time_guard_chain(
     let Some(status) = child.try_wait().unwrap() else {
         child.kill().unwrap();
         child.wait().unwrap();
-        return None;
+        panic!("{case}: did not finish within {GUARD_TIME_HANG_CAP:?}");
     };
-    let elapsed = start.elapsed();
-    let stderr = String::from_utf8_lossy(&stderr.join().unwrap()).into_owned();
-    Some((elapsed, status.code(), stderr))
+    println!("{case}: {status} in {:?}", start.elapsed());
+    Output {
+        status,
+        stdout: Vec::new(),
+        stderr: stderr.join().unwrap(),
+    }
 }
 
 fn expansion_codeflow() -> Command {
