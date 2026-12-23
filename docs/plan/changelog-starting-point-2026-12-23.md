@@ -1,20 +1,25 @@
 # How a repository starts with the changelog standard
 
-Status: proposal for the owner's decision. It says how a repository moves to the
+Status: decided on 23 December 2026. This page says how a repository moves to the
 [changelog standard](../changelog-standard.md) when its old entries do not follow
 it.
 
-## Recommendation
+## Decision
 
-**Archive the old file unchanged and start a clean one.** Rewriting old versions
-is optional and can follow later, because the archive keeps the original text.
-CodeFlow does both in TSK-1772.
+**First archive the old file unchanged and start a clean one. Then rewrite the
+released versions by the standard.** Both steps belong to the same task, and the
+rewrite has its own date: 26 December 2026 for CodeFlow (TSK-1772), 29 December
+2026 for the other repositories. The archive keeps the original text.
 
-| | Archive, then start clean | Rewrite only |
+| | Archive first, then rewrite | Rewrite without an archive |
 |---|---|---|
-| Work to start | One rename and one new file | Every old entry; 558 in CodeFlow |
-| Risk of a wrong statement about an old version | None | In every rewritten entry |
-| Weak point | Two files to read | The first useful result comes late |
+| Before the first new version | One rename and one new file | Every old entry; 558 in CodeFlow |
+| A wrong statement in a rewritten version | Can be checked against the archive | The original is only in the Git history |
+| Weak point | Two files | The first useful result comes late |
+
+Where a repository has hundreds of old entries, a rewritten version may be short:
+the summary, the breaking changes, the few entries a user noticed, and the link
+to the archive.
 
 ## How a repository starts
 
@@ -26,8 +31,10 @@ CodeFlow does both in TSK-1772.
 3. Create `CHANGELOG.md` from the template, with the link to the archive.
 4. Write the next version by the standard.
 5. In a repository with CodeFlow, turn the check on, as described below.
+6. If there is an archive, rewrite the released versions in `CHANGELOG.md` by the
+   date above.
 
-A repository without CodeFlow stops after step 4, and a reviewer checks the
+A repository without CodeFlow leaves out step 5, and a reviewer checks the
 result. One that already follows the standard needs only step 5. CodeFlow itself
 cannot do step 2 or 3 with today's release tool; TSK-1772 changes both together.
 
@@ -132,9 +139,10 @@ without a part such as `-rc.1`, and that stays.
 
 - **TSK-1772:** the archive and the change to `release.py`, with tests; two tests
   and one scan that name `CHANGELOG.md`; the release configuration, runbook and
-  checklist; and a decision record that amends ADR-0062 and ADR-0082. Rewriting
-  is extra: 558 entries to check against the old text, 448 of them in 4.0.0 and
-  3.0.0.
+  checklist; and a decision record that amends ADR-0062 and ADR-0082. The
+  rewrite covers 558 entries, each checked against the old text; 4.0.0 and 3.0.0
+  hold 448 of them and take the short form.
 - **TSK-1773:** one rule file, one policy key and one check, with tests.
-- **Other repositories:** one small pull request each, and with CodeFlow a second
-  one to turn the check on, after its programs and CI are up to date.
+- **Other repositories:** one small pull request each to start, one with the
+  rewritten versions, and with CodeFlow another one to turn the check on, after
+  its programs and CI are up to date.
