@@ -662,7 +662,7 @@ is in
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |
 | Predecessor reviewed but not landed | Wait until its accepted change is on the branch this task must start from, as in the first row. Old behaviour kept for compatibility, not for new work: claim and start still accept current reviewed `--on TSK@SHA` pins. After rebasing, explicit replacement pins renew only a reviewed claim once current review, ancestry and planning checks pass and Git records the new base. Once the predecessor lands, ordinary completion checks replace the pin requirement. |
 | Source fetch fails | Claim and start refuse, naming the remote and last fetch time, or unknown; missing live evidence blocks even at `git.work_planning: warn`. |
-| Head lacks the current target | Before review, merge the target into the task branch; the worktree rules, "Where a branch starts", say how a conflict is resolved. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
+| Head lacks the current target | Before review, merge the latest head of the task's declared target into its branch and resolve conflicts on the task branch. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
 
 For a branch claimed the old way, a `work start --on` pin names the
 predecessor branch tip. Its Reviews section

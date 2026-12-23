@@ -77,8 +77,8 @@ each batch.
     from the branch that the worktree rules name
     (`.codeflow/rules/worktrees.md`, "Where a branch starts").
   - It builds with the tests in the same change.
-  - It merges the current integration line into the task branch, so a conflict
-    shows before the landing. The same section says how it is resolved.
+  - Before review, it merges the latest head of the task's declared target
+    into its branch and resolves conflicts on the task branch.
   - It opens one pull request that carries the whole task: code, tests, docs,
     the task record with its status and criteria, and the acceptance block.
   - It cites its targeted tests and the quick gate in the pull request.
@@ -339,7 +339,7 @@ When `main` conflicts with the line, a task of the epic brings it in:
    the epic's planning amendment.
 2. Claim and start it from the line's latest head.
 3. Merge the fetched `origin/main` into the task branch and resolve the
-   conflicts there. Keep the line's version of every record whose home is the
+   conflicts on the task branch. Keep the line's version of every record whose home is the
    line.
 4. Have the whole task reviewed at the result, then land it as in [landing a
    task on its epic line](#landing-a-task-on-its-epic-line-without-a-pull-request).

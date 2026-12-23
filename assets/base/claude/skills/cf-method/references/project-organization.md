@@ -147,7 +147,7 @@ codeflow work next -> codeflow work claim TSK-NNN
 task/<TSK-NNN>-<slug> worktree -> codeflow work start TSK-NNN
         |
         v
-implement -> verify -> merge the line in -> cross-lineage review ->
+implement -> verify -> merge the target in -> cross-lineage review ->
 integrated judgment -> ship
         |
         v

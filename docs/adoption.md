@@ -599,9 +599,8 @@ Each task follows these steps, and each step has a check.
    worktree, never on the root checkout.
 3. **Commit small.** The hooks in the table below check every commit, merge and
    push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
-   before push, and merge the current integration line into the branch before
-   asking for review. The worktree rules, "Where a branch starts", say how a
-   conflict is resolved.
+   before push. Before review, merge the latest head of the task's declared
+   target into its branch and resolve conflicts on the task branch.
 4. **Open one PR for the whole task.** Its body carries a `Task:` line,
    the template sections, and the test evidence with revision and command. [How
    work moves to main](delivery.md) gives the forms of that line and says when

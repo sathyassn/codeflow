@@ -352,7 +352,7 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Sync the line before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge the task's target in before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
 see = [
   { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },

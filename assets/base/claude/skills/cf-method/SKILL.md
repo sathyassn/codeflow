@@ -173,9 +173,9 @@ waive the clarity, safety, review or protected-branch conditions.
    integration branch, in its own worktree, and runs
    `codeflow work start <task-id>` before product edits. Its one PR carries
    the code, tests, docs, any change to its own criteria, its status and its
-   acceptance block. Before review, it merges the current integration line
-   into the task branch; `.codeflow/rules/worktrees.md` "Where a branch
-   starts" says how a conflict is resolved. Each task still
+   acceptance block. Before review, merge the latest head of the task's
+   declared target into its branch and resolve conflicts on the task branch
+   (`.codeflow/rules/worktrees.md` "Where a branch starts"). Each task still
    completes its producer verification and cross-lineage review before it
    joins a batch.
 3. **Land in batches.** When a line lands, the primary puts every PR

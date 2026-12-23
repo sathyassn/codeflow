@@ -625,7 +625,7 @@
         [
           "build",
           "the builder",
-          "builds with tests in the same change, merges the line in, opens one pull request with the whole task and cites its quick gate"
+          "builds with tests in the same change, merges the task's target in, opens one pull request with the whole task and cites its quick gate"
         ],
         [
           "review",

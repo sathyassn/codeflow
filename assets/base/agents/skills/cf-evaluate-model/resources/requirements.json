@@ -1641,7 +1641,7 @@
           "path": ".agents/skills/cf-method/references/project-organization.md",
           "markers": [
             "The work lifecycle",
-            "implement -> verify -> merge the line in -> cross-lineage review ->",
+            "implement -> verify -> merge the target in -> cross-lineage review ->",
             "Implementation discoveries follow one boundary"
           ]
         },

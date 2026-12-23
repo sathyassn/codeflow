@@ -43,9 +43,8 @@ edits, and a linked worktree outside `git.worktree_locations`.
 ## Where a branch starts
 
 All work starts from the latest `main`. Only an epic has an integration line.
-Its tasks start from the latest head of that line, go back to it, and
-conflicts are resolved there. Nothing starts from another task's branch, from
-an old line or from a local copy.
+Its tasks start from the latest head of that line and go back to it. Nothing
+starts from another task's branch, from an old line or from a local copy.
 
 - **Latest** means the head just fetched from the remote, such as
   `origin/main` or `origin/<line>`. Only a repository with no remote uses its
@@ -59,8 +58,12 @@ an old line or from a local copy.
   `main`. It goes in this order:
   1. Its planning record on `main` says `integration_target: main`. When the
      record names the epic's line, a planning pull request from a `plan/`
-     branch into `main` changes that field first, while the task is still
-     `todo` or `blocked`.
+     branch into `main` changes that field first. The line's copy then still
+     names the old target, and the line can take the change only when both
+     hold: the task is `todo` or `blocked` with no acceptance block, before
+     and after the change; and the line has not changed its copy of the
+     record since it last merged `main`. Otherwise `codeflow ci` refuses the
+     merge of `main` into the line.
   2. From a checkout of the latest `main`, run `codeflow work claim <id>`,
      which reads the target from the record in that checkout. Then run
      `codeflow work start <id>` in the task's worktree.
@@ -73,10 +76,10 @@ an old line or from a local copy.
   - Both tasks belong to one epic: the predecessor lands on the epic's line,
     then the task starts from the line's new head.
   - The two are one task, when neither can land without the other.
-- **Conflicts** are resolved against the latest head of the branch the task
-  goes back to, for an epic's task the epic's line, and before the task lands.
-  Merge that head into the task branch, resolve there, and have the whole task
-  reviewed at the result. The landing merge is then clean. Never resolve in
+- **Conflicts:** Before review, merge the latest head of the task's declared
+  target into its branch and resolve conflicts on the task branch. The review
+  covers the whole task at the result. When the target moves later and
+  conflicts, do the same again, review included. Never resolve in
   the landing merge itself: `codeflow integrate` stops at a conflict, and
   `codeflow ci` refuses a landing merge that resolved one. When `main`
   conflicts with an epic's line, a task of that epic merges the latest `main`
@@ -214,9 +217,9 @@ When a line lands, every PR reviewed and ready at that moment goes on one
 candidate, and a PR that becomes ready later joins the next candidate; no
 PR waits for another PR's landing or hosted run. Only correctness
 serializes: one landing candidate at a time on a line tip, while different
-lines land in parallel. Before review,
-each builder merges the current line into the task branch; "Where a branch
-starts" says how a conflict is resolved. The primary assembles reviewed task
+lines land in parallel. Before review, merge the latest head of the task's
+declared target into its branch and resolve conflicts on the task branch
+("Where a branch starts"). The primary assembles reviewed task
 heads on a candidate from the line tip in dependency order, returns a head
 that conflicts to its task, and inspects each landing merge: a clean merge
 does not reopen unit
