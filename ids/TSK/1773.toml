@@ -1,0 +1,11 @@
+id = "TSK-1773"
+uid = "42ba447d-a6e5-477e-949e-cb5e22ec569b"
+kind = "TSK"
+title = "A check that each pull request follows the changelog standard"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:11:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
