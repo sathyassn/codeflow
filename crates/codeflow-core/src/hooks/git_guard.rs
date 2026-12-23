@@ -134,7 +134,7 @@ pub fn read_branch_name(
     name: &str,
 ) -> Result<String, String> {
     let mut cmd = crate::git::command();
-    cmd.current_dir(cwd).stdin(std::process::Stdio::null());
+    cmd.current_dir(cwd);
     match target {
         Some(t) if t.git_dir => {
             cmd.arg(format!("--git-dir={}", t.path));
@@ -145,7 +145,7 @@ pub fn read_branch_name(
         None => {}
     }
     cmd.args(["check-ref-format", "--branch", name]);
-    match cmd.output() {
+    match crate::git::running::output(&mut cmd) {
         // OS text rule (issue 79): the name is judged against protected
         // branch globs. One that is not valid UTF-8 reads as the sentinel
         // every branch rule treats as protected, as the hook plane does.
@@ -7151,6 +7151,9 @@ thread_local! {
     static LINE_READS_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// How many times [`line_names_ripgrep_config`] read a whole line.
     static RIPGREP_LINE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many bytes [`split_into_segments`] was given: the text the guards
+    /// split into commands, however often they come back to it.
+    static SPLIT_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 thread_local! {
@@ -10583,6 +10586,8 @@ pub(crate) fn shell_inline_code(program: &str, args: &[String]) -> Option<String
 /// or a data substitution stored in a variable that is later `eval`ed.
 #[allow(clippy::too_many_lines)] // one character state machine
 fn split_into_segments(command: &str, out: &mut Vec<String>, depth: usize, code_context: bool) {
+    #[cfg(test)]
+    SPLIT_BYTES.with(|bytes| bytes.set(bytes.get() + command.len()));
     if depth > NESTING_LIMIT {
         // Text nested deeper than the guard reads is never passed as read:
         // the marker segment refuses the line (TSK-216 round 19).
@@ -20077,6 +20082,61 @@ mod tests {
         let (reads, rules) = judge(&long);
         assert_eq!(reads, single, "reads grew with the segment count");
         assert_eq!(rules, single_rules);
+    }
+
+    /// The work of both guards on the chains that
+    /// `shell_expansion_chains_have_bounded_guard_time` runs through the
+    /// command line, counted and not timed (TSK-1774): a guard that comes
+    /// back to the whole line for each command splits four times the text
+    /// for a chain twice as long.
+    ///
+    /// Up to 64 directories a line joined by `&&` costs more than its length,
+    /// because the guard lists each place the line may be in. The first two
+    /// forms are therefore measured past that limit.
+    #[test]
+    fn a_long_chain_costs_no_quadratic_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        git2::Repository::init(&root).unwrap();
+        let policy = GitPolicy::default();
+        let context = ctx(&policy, "task/example");
+        let levels = crate::hooks::policy::SecuritySection::default();
+        for (part, join, count) in [
+            ("cd d#", " || ", 80),
+            ("cd d#", " && ", 80),
+            ("eval \"cd d#\"", "; ", 20),
+            ("eval \"cd d# || cd e#\"", "; ", 20),
+            ("bash <<< \"cd d#\"", "; ", 20),
+            ("bash <(echo \"cd d#\")", "; ", 20),
+            ("echo \"cd d#\" | bash", "; ", 20),
+            ("source <(echo \"cd d#\")", "; ", 20),
+        ] {
+            for guard in ["git-guard", "exec-guard"] {
+                let work = |count: usize| {
+                    let chain: Vec<_> = (0..count)
+                        .map(|at| part.replace('#', &format!("{at:02}")))
+                        .collect();
+                    let line = format!("{}; rm -rf $PWD/x", chain.join(join));
+                    super::SPLIT_BYTES.with(|bytes| bytes.set(0));
+                    if guard == "git-guard" {
+                        let _ = super::evaluate_report_at(&line, &context, &root);
+                    } else {
+                        let _ = crate::hooks::exec_guard::evaluate_at(
+                            &line,
+                            &levels,
+                            PolicyLevel::Block,
+                            &root,
+                            &root,
+                        );
+                    }
+                    super::SPLIT_BYTES.with(std::cell::Cell::get)
+                };
+                let (short, long) = (work(count), work(2 * count));
+                println!("{guard}, `{part}` joined by `{join}`: {short} and {long} bytes");
+                assert!(short > 0, "{guard} `{part}`");
+                assert!(long <= 3 * short, "{guard} `{part}`: {short} to {long}");
+            }
+        }
     }
 
     /// Every kept line reading equals the reading made with no cache, for a

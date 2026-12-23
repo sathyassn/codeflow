@@ -660,16 +660,15 @@ fn bounded(mut command: std::process::Command, deadline: Duration) -> Result<Str
         use std::os::unix::process::CommandExt as _;
         command.process_group(0);
     }
-    let mut child = command
-        .spawn()
+    // Dropped before its exit is known, the child is killed with its group.
+    let child = super::running::Running::start(&mut command)
         .map_err(|error| Failure::Other(format!("could not start git: {error}")))?;
-    let Some(stdout) = child.stdout.take() else {
-        kill_group(&mut child);
+    let Some(stdout) = child.stdout() else {
         return Err(Failure::Other("could not read its answer".to_string()));
     };
     // Read diagnostics only to classify authentication failures. Never return
     // remote stderr: a helper or URL could include credential material.
-    let stderr = child.stderr.take();
+    let stderr = child.stderr();
     let diagnostics = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         let read = match stderr {
@@ -696,20 +695,15 @@ fn bounded(mut command: std::process::Command, deadline: Duration) -> Result<Str
         match receiver.recv_timeout(Duration::from_millis(20)) {
             Ok(Ok(bytes)) => break bytes,
             Ok(Err(error)) => {
-                kill_group(&mut child);
                 return Err(Failure::Other(format!(
                     "reading its answer failed: {error}"
                 )));
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !expired() => {}
-            Err(_) => {
-                kill_group(&mut child);
-                return Err(timed_out());
-            }
+            Err(_) => return Err(timed_out()),
         }
     };
     if bytes.len() > MAX_ANSWER_BYTES {
-        kill_group(&mut child);
         return Err(Failure::Other(format!(
             "its answer is over {} MiB",
             MAX_ANSWER_BYTES >> 20
@@ -720,7 +714,6 @@ fn bounded(mut command: std::process::Command, deadline: Duration) -> Result<Str
     // timeout cleanup, and keep the same deadline for this pipe too.
     while !diagnostics.is_finished() {
         if expired() {
-            kill_group(&mut child);
             return Err(timed_out());
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -735,10 +728,7 @@ fn bounded(mut command: std::process::Command, deadline: Duration) -> Result<Str
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if !expired() => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                kill_group(&mut child);
-                return Err(timed_out());
-            }
+            _ => return Err(timed_out()),
         }
     };
     if !status.success() {
@@ -805,12 +795,13 @@ fn batch_ssh_command(root: &Path) -> Result<String, Failure> {
     // another program.
     let mut configured = from_env("GIT_SSH_COMMAND")?;
     if configured.is_none() {
-        let out = crate::git::command()
-            .arg("-C")
-            .arg(root)
-            .args(["config", "--null", "--get", "core.sshCommand"])
-            .output()
-            .map_err(|error| Failure::Other(format!("cannot read core.sshCommand: {error}")))?;
+        let out = super::running::output(crate::git::command().arg("-C").arg(root).args([
+            "config",
+            "--null",
+            "--get",
+            "core.sshCommand",
+        ]))
+        .map_err(|error| Failure::Other(format!("cannot read core.sshCommand: {error}")))?;
         if out.status.success() {
             // `--null` frames the value with a NUL, so a value that ends in a
             // carriage return keeps it.
@@ -844,21 +835,6 @@ fn batch_ssh_command(root: &Path) -> Result<String, Failure> {
     }
     let configured = configured.unwrap_or_else(|| "ssh".to_string());
     Ok(format!("{configured} -o BatchMode=yes"))
-}
-
-/// Kill a child and, on Unix, the process group it leads (an SSH or
-/// credential helper it started), then reap it.
-fn kill_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
-    if let Ok(group) = i32::try_from(child.id()) {
-        // SAFETY: the child leads its own process group (`process_group(0)`),
-        // whose id is its pid; SIGKILL to it is best-effort.
-        unsafe {
-            libc::killpg(group, libc::SIGKILL);
-        }
-    }
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[cfg(test)]

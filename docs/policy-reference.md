@@ -2555,7 +2555,8 @@ does (TSK-1082):
 - A guard that has reached no decision 20 seconds after it starts refuses
   with exit 2 and the reason on stderr, naming `codeflow doctor --check
   git-config-includes`. Exit 2 with a reason blocks in Claude Code, Codex
-  and Grok.
+  and Grok. It ends the Git process it waits for first, so none is left
+  running (TSK-1774).
 - Every shipped guard hook entry carries `"timeout": 30` (seconds, in all
   three harnesses), so the refusal arrives before the harness gives up.
 - Claude's guard entries also carry `"onFailure": "block"` (Claude Code

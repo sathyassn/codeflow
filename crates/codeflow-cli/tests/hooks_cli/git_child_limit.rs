@@ -41,17 +41,22 @@ const REPLACED: [&str; 4] = [
     "its configuration cannot be read",
 ];
 
+/// Whether the reason of a refusal can stand for a limit that was reached: a
+/// Git child's, or the guard's own.
+pub(super) fn names_a_limit(stderr: &str) -> bool {
+    stderr.contains(&child_exceeded())
+        || stderr.contains(&guard_deadline())
+        || REPLACED.iter().any(|reason| stderr.contains(reason))
+}
+
 /// Whether `out`, the answer of a hook that ran for `took`, is a refusal
 /// the limit causes. A child that reached the limit kept the hook running
 /// for at least that long. A real reading fault has no such wait, so the
 /// time tells the two apart where the reason does not.
 fn timed_out(out: &Output, took: Duration) -> bool {
-    let stderr = String::from_utf8_lossy(&out.stderr);
     out.status.code() == Some(2)
         && took >= LIMIT
-        && (stderr.contains(&child_exceeded())
-            || stderr.contains(&guard_deadline())
-            || REPLACED.iter().any(|reason| stderr.contains(reason)))
+        && names_a_limit(&String::from_utf8_lossy(&out.stderr))
 }
 
 /// The answer of `run` to `case`, for the caller to hold against its full
@@ -293,18 +298,45 @@ mod tests {
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
 
+    /// What a Git does that never answers while its guard lives. It writes
+    /// its process id to `$CHILDREN`, and it ends by itself once the guard is
+    /// gone, so no test leaves it behind. Then it writes to `$CHILDREN.left`:
+    /// the guard went without ending it.
+    #[cfg(unix)]
+    const SILENT: &str = "echo $$ >> \"$CHILDREN\"; while kill -0 $PPID 2>/dev/null; do sleep 1 >/dev/null; done; echo $$ >> \"$CHILDREN.left\"; exit 1";
+
+    /// Waits until the process `pid` is gone.
+    #[cfg(unix)]
+    fn wait_until_gone(pid: &str) {
+        let pid: libc::pid_t = pid.parse().unwrap();
+        let start = Instant::now();
+        // SAFETY: signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "the Git child {pid} runs on without its guard"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// TSK-1774: a Git that never answers any reading is refused by the
     /// guard itself, however many readings a command takes. The guard has to
     /// exit by itself: a guard its harness ends at the hook timeout lets the
-    /// command pass in Codex and Grok. `limits.rs` keeps the guard's deadline
-    /// inside that timeout, and here only a hang reaches the two minutes.
+    /// command pass in Codex and Grok. That it exits early enough follows
+    /// from the values: the assertions in `limits.rs` keep the guard's
+    /// deadline inside the hook timeout. The two minutes here only end a
+    /// hang.
+    ///
+    /// No Git child outlives its guard, the one that runs when the guard's
+    /// own deadline ends it included.
     #[cfg(unix)]
     #[test]
     fn a_git_that_never_answers_is_refused_by_the_guard_itself() {
         use super::super::{codeflow, guard_payload, run_once};
 
-        let (dir, root, path) =
-            repository_with_a_git_that("echo \"$*\" >> \"$CHILDREN\"; exec sleep 600");
+        let (dir, root, path) = repository_with_a_git_that(SILENT);
+        let mut deadlines = 0;
         let cases = [
             ("git-guard", "git inspect"),
             ("git-guard", "git add -A"),
@@ -332,15 +364,23 @@ mod tests {
             let (guard, command, out, took, children) = answered
                 .recv_timeout(Duration::from_secs(120))
                 .expect("every guard exits by itself");
-            let children = std::fs::read_to_string(children).unwrap_or_default();
+            let pids = std::fs::read_to_string(&children).unwrap_or_default();
             let stderr = String::from_utf8_lossy(&out.stderr);
             println!(
                 "{guard} `{command}`: {} Git children, {took:?}: {stderr}",
-                children.lines().count()
+                pids.lines().count()
             );
-            assert!(!children.is_empty(), "{guard} `{command}` asked no Git");
+            assert!(!pids.is_empty(), "{guard} `{command}` asked no Git");
             assert_eq!(out.status.code(), Some(2), "{guard} `{command}`: {stderr}");
             assert!(timed_out(&out, took), "{guard} `{command}`: {stderr}");
+            deadlines += usize::from(stderr.contains(&guard_deadline()));
+            pids.lines().for_each(wait_until_gone);
+            let left = std::fs::read_to_string(children.with_extension("left"));
+            assert!(
+                left.is_err(),
+                "{guard} `{command}` left its child: {left:?}"
+            );
         }
+        assert!(deadlines > 0, "no guard ended at its own deadline");
     }
 }

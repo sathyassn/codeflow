@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+use crate::git::running::Running;
 use crate::hooks::guard_deadline::GUARD_GIT_READ_SECS;
 
 pub(crate) type Environment = BTreeMap<String, String>;
@@ -560,14 +561,11 @@ pub(crate) fn bounded_output(
     if deadline.is_over() {
         return Err(child_exceeded());
     }
-    let mut child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+    // Dropped before its exit is known, the child is killed.
+    let child = Running::start(command.stdout(Stdio::piped()).stderr(Stdio::null()))
         .map_err(|error| format!("cannot verify Git configuration: {error}"))?;
     let stdout = child
-        .stdout
-        .take()
+        .stdout()
         .ok_or("cannot verify Git configuration: no output pipe")?;
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -580,7 +578,7 @@ pub(crate) fn bounded_output(
     });
     // Each fault has its own reason, so a slow machine is told apart from an
     // answer that is too long or cannot be read.
-    let result = match receiver.recv_timeout(deadline.left()) {
+    let bytes = match receiver.recv_timeout(deadline.left()) {
         Ok(Ok(bytes)) if bytes.len() as u64 <= LIMIT => Ok(bytes),
         Ok(Ok(_)) => Err("cannot verify Git configuration: output is over 4 MiB".into()),
         Ok(Err(error)) => Err(format!(
@@ -588,17 +586,9 @@ pub(crate) fn bounded_output(
         )),
         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(child_exceeded()),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            Err("cannot verify Git configuration: the output reader stopped".into())
+            Err("cannot verify Git configuration: the output reader stopped".to_string())
         }
-    };
-    let bytes = match result {
-        Ok(bytes) => bytes,
-        Err(why) => {
-            let _ = child.kill();
-            std::thread::spawn(move || child.wait());
-            return Err(why);
-        }
-    };
+    }?;
     let status = loop {
         if let Some(status) = child
             .try_wait()
@@ -607,8 +597,6 @@ pub(crate) fn bounded_output(
             break status;
         }
         if deadline.is_over() {
-            let _ = child.kill();
-            std::thread::spawn(move || child.wait());
             return Err(child_exceeded());
         }
         std::thread::sleep(Duration::from_millis(5));

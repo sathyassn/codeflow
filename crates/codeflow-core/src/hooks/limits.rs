@@ -170,6 +170,24 @@ pub const LIMITS: [Limit; 9] = [
     GUARD_REFUSAL_WRITE_WAIT,
 ];
 
+// The guard's budgets nest (TSK-1774). They stand outside the tests, so every
+// build checks them, and so does the clippy run of the quick test mode.
+
+// Codex and Grok let the command pass when its hook times out. A guard whose
+// Git never answers exits with its refusal at least 5 seconds before that.
+const _: () = assert!(
+    GUARD_DEADLINE.default + GUARD_REFUSAL_WRITE_WAIT.default + 5 <= GUARD_HOOK_TIMEOUT.default
+);
+// Two waits spent in full, whichever they are, leave the guard time to name
+// the reason before its own deadline ends it. A third one meets the deadline.
+const _: () = assert!(2 * GUARD_GIT_READ_WAIT.default + 2 <= GUARD_DEADLINE.default);
+const _: () = assert!(
+    GUARD_GIT_READ_WAIT.default + GUARD_REMOTE_QUERY_WAIT.default + 2 <= GUARD_DEADLINE.default
+);
+const _: () = assert!(
+    GUARD_REMOTE_QUERY_WAIT.default + GUARD_PR_LOOKUP_WAIT.default + 5 <= GUARD_DEADLINE.default
+);
+
 /// The accepted values of `limit`, for messages.
 #[must_use]
 pub fn bounds_text(limit: &Limit) -> String {
@@ -191,7 +209,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_default_sits_inside_its_bounds_and_the_guard_budgets_nest() {
+    fn every_default_sits_inside_its_bounds() {
         for limit in LIMITS {
             assert!(limit.default >= limit.min, "{}", limit.name);
             assert!(
@@ -206,27 +224,6 @@ mod tests {
                 limit.name
             );
         }
-        const {
-            assert!(
-                GUARD_REMOTE_QUERY_WAIT.default + GUARD_PR_LOOKUP_WAIT.default + 5
-                    <= GUARD_DEADLINE.default
-            );
-        };
-        // Two readings that never answer, or one and a remote lookup, leave
-        // the guard time to name the reason before its deadline.
-        const { assert!(2 * GUARD_GIT_READ_WAIT.default + 2 <= GUARD_DEADLINE.default) };
-        const {
-            assert!(
-                GUARD_GIT_READ_WAIT.default + GUARD_REMOTE_QUERY_WAIT.default + 2
-                    <= GUARD_DEADLINE.default
-            );
-        };
-        const {
-            assert!(
-                GUARD_DEADLINE.default + GUARD_REFUSAL_WRITE_WAIT.default + 5
-                    <= GUARD_HOOK_TIMEOUT.default
-            );
-        };
         assert_eq!(
             for_key("git.remote_query_attempts"),
             Some(&REMOTE_QUERY_ATTEMPTS)

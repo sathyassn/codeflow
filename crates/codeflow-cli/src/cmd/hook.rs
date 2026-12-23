@@ -167,9 +167,17 @@ fn arm_guard_deadline(guard: &'static str) -> std::io::Result<()> {
             // thread may hold, and the exit never waits on it for longer than
             // REFUSAL_WRITE_WAIT: a stderr pipe nobody reads blocks a raw
             // write too, and the exit has to come first.
-            write_within(line.into_bytes(), REFUSAL_WRITE_WAIT, |bytes| {
-                let _ = write_stderr_unlocked(bytes);
-            });
+            write_within(
+                line.into_bytes(),
+                REFUSAL_WRITE_WAIT,
+                |bytes| {
+                    let _ = write_stderr_unlocked(bytes);
+                },
+                finished_within,
+            );
+            // A Git child the guard waits for would outlive it. Kept to the
+            // exit, so no thread takes the killed child for an answer.
+            let _ended = codeflow_core::git::running::end_all();
             std::process::exit(2);
         })
         .map(drop)
@@ -182,11 +190,13 @@ const REFUSAL_WRITE_WAIT: std::time::Duration =
 
 /// Run `write` on its own thread and wait at most `wait` for it to finish;
 /// whether it finished in time. A write that blocks keeps its thread, which
-/// the process exit ends.
+/// the process exit ends. `hold` does the waiting ([`finished_within`]);
+/// a test gives its own and sees the wait it is asked for.
 fn write_within(
     bytes: Vec<u8>,
     wait: std::time::Duration,
     write: impl FnOnce(&[u8]) + Send + 'static,
+    hold: impl FnOnce(&std::sync::mpsc::Receiver<()>, std::time::Duration) -> bool,
 ) -> bool {
     let (done, finished) = std::sync::mpsc::channel();
     let started = std::thread::Builder::new()
@@ -195,7 +205,11 @@ fn write_within(
             write(&bytes);
             let _ = done.send(());
         });
-    started.is_ok() && finished.recv_timeout(wait).is_ok()
+    started.is_ok() && hold(&finished, wait)
+}
+
+fn finished_within(finished: &std::sync::mpsc::Receiver<()>, wait: std::time::Duration) -> bool {
+    finished.recv_timeout(wait).is_ok()
 }
 
 /// Write to the process's stderr through a duplicate of its descriptor or
@@ -952,21 +966,33 @@ mod tests {
     }
 
     /// TSK-1082 review nit 3: a write that never finishes, such as one to a
-    /// stderr pipe nobody reads, holds the exit back by at most the wait.
+    /// stderr pipe nobody reads, holds the exit back by at most the wait. The
+    /// wait is read as a value, so no clock judges it.
     #[test]
     fn a_write_that_never_finishes_holds_the_exit_back_only_for_the_wait() {
         let (_never, blocked) = std::sync::mpsc::channel::<()>();
-        let blocked = std::sync::Mutex::new(blocked);
-        let wait = std::time::Duration::from_millis(200);
-        let started = std::time::Instant::now();
-        let finished = super::write_within(b"x".to_vec(), wait, move |_| {
-            let _ = blocked.lock().unwrap().recv();
-        });
+        let mut waits = Vec::new();
+        let finished = super::write_within(
+            b"x".to_vec(),
+            super::REFUSAL_WRITE_WAIT,
+            move |_| {
+                let _ = blocked.recv();
+            },
+            |finished, wait| {
+                waits.push(wait);
+                super::finished_within(finished, wait)
+            },
+        );
         assert!(!finished);
-        // The write never ends, so this line is the proof that it was left.
-        println!("left the write after {:?}", started.elapsed());
+        let declared = codeflow_core::hooks::limits::GUARD_REFUSAL_WRITE_WAIT.default;
+        assert_eq!(waits, [std::time::Duration::from_secs(declared)]);
         let hang = std::time::Duration::from_secs(60);
-        assert!(super::write_within(b"x".to_vec(), hang, |_| {}));
+        assert!(super::write_within(
+            b"x".to_vec(),
+            hang,
+            |_| {},
+            super::finished_within
+        ));
     }
 
     #[test]
