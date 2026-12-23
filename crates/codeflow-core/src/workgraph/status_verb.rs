@@ -765,9 +765,7 @@ fn receiving_tip(repo: &git2::Repository, name: &str) -> Result<Option<git2::Oid
     let reference = if remotes.is_empty() {
         format!("refs/heads/{name}")
     } else {
-        let origin = remotes
-            .iter()
-            .any(|remote| matches!(remote, Ok(Some("origin"))));
+        let origin = remotes.iter().any(|remote| matches!(remote, Ok("origin")));
         if !origin {
             return Err(format!(
                 "this clone has remotes but no `origin`, so the target `{name}` has no receiving source; add the remote that carries it as `origin` and fetch it (`git fetch origin {name}`)"

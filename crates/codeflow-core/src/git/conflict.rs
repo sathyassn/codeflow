@@ -302,7 +302,7 @@ mod tests {
         // calls below hold regardless of the host's `init.defaultBranch`
         // (GitHub runners default to `master`, not `main`).
         let mut init_opts = git2::RepositoryInitOptions::new();
-        init_opts.initial_head("main");
+        init_opts.initial_head("main").unwrap();
         let repo = git2::Repository::init_opts(dir, &init_opts).unwrap();
         let sig = git2::Signature::now("Test", "test@example.com").unwrap();
 

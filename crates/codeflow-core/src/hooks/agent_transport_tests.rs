@@ -135,7 +135,7 @@ impl Fixture {
         let parent = crate::portable_path::canonicalize(dir.path()).unwrap();
         let root = parent.join("repo");
         let mut options = git2::RepositoryInitOptions::new();
-        options.initial_head("main");
+        options.initial_head("main").unwrap();
         let repo = git2::Repository::init_opts(&root, &options).unwrap();
         let main = commit(&repo, landed, None);
         let work = commit(&repo, WORK_POLICY, Some(main));
@@ -1732,7 +1732,7 @@ fn a_push_into_an_unreadable_repository_is_refused() {
     let f = Fixture::new("");
     let other = f.parent.join("other");
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head("trunk");
+    options.initial_head("trunk").unwrap();
     let repo = git2::Repository::init_opts(&other, &options).unwrap();
     let trunk = commit(&repo, "{ not json", None);
     repo.reference("refs/heads/trunk", trunk, true, "fixture")

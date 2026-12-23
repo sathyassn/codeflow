@@ -693,7 +693,7 @@ pub(super) fn home_tip(repo: &Repository, home: &str) -> Result<Option<Oid>, Str
         .iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
-    let known = |remote: &String| configured.contains(&Some(remote.as_str()));
+    let known = |remote: &String| configured.contains(&remote.as_str());
     let mut remote = super::super::readiness::target_fetch_remote(repo, home)?.filter(known);
     if remote.is_none() {
         // A retired line may use the default target's fetch remote, but

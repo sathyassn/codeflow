@@ -26,11 +26,11 @@
     },
     "package-lock.json": {
       "ownership": "managed",
-      "pristine_sha256": "95addabc52df33af70a6f1fc97428fc41d0846b2a949cb869f044f5d61f43a8d"
+      "pristine_sha256": "432c9676f8f4c3c15e90a509cef3459783f4c552e9d76313d06ee35cf3874786"
     },
     "package.json": {
       "ownership": "managed",
-      "pristine_sha256": "6045f2b828de0d962ed83636615ec65db354ff8d8010b09e6563aea88a6b3a1d"
+      "pristine_sha256": "56ae4600491461119f906d616bccf4b179b086f14fbeffdb0d7103c4b48e1ff4"
     },
     "portal.config.json": {
       "ownership": "user-owned",
@@ -126,7 +126,7 @@
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
-      "pristine_sha256": "f5b4689b3c7f843e8216d44b4d5d7403cf9fee629e48a049df581d073fe3f74e"
+      "pristine_sha256": "ce8928d085b17c54891a1c9f8bb02483fadc602e197310f3158e79e4392ee1f0"
     },
     "scripts/runtime-scripts.mjs": {
       "ownership": "managed",

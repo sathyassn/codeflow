@@ -41,7 +41,7 @@ fn commit(repo: &git2::Repository, files: &[(&str, &str)]) {
 
 fn init(dir: &Path) -> git2::Repository {
     let mut options = git2::RepositoryInitOptions::new();
-    options.initial_head("main");
+    options.initial_head("main").unwrap();
     git2::Repository::init_opts(dir, &options).unwrap()
 }
 
