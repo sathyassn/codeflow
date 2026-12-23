@@ -3722,7 +3722,13 @@ fn brace_sequence(inner: &str) -> Option<Vec<String>> {
 /// round 16). `Some("")` when the filled-in part is the last component.
 fn unresolved_tail(word: &str) -> Option<&str> {
     let cut = word.rfind(['$', '`', SUBSTITUTED, SUBSTITUTED_BARE])?;
-    Some(word[cut..].split_once('/').map_or("", |(_, tail)| tail))
+    // Repeated slashes read as one, so `$x//name` is read as `name` under
+    // a directory filled in at run time, as `$x/name` is (TSK-1765).
+    Some(
+        word[cut..]
+            .split_once('/')
+            .map_or("", |(_, tail)| tail.trim_start_matches('/')),
+    )
 }
 
 /// A tilde prefix the guard cannot resolve to a directory (`~-`, `~user`,

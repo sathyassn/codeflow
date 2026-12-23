@@ -20,7 +20,7 @@ use super::git_guard::{capture_backtick, capture_balanced, starts_word};
 /// Stands in a segment's text for a `$(…)` or backtick substitution the
 /// splitter cut out from inside double quotes: the shell will put that
 /// command's output there, as part of one word, and the guard cannot know it.
-pub(super) const SUBSTITUTED: char = '\u{1}';
+pub(crate) const SUBSTITUTED: char = '\u{1}';
 
 /// Stands for a substitution the splitter cut out from outside quotes: its
 /// output is also split into words and globbed, so it can add, remove or

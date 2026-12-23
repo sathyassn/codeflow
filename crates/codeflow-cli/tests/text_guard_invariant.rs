@@ -28,8 +28,15 @@
 //! where a hardening item says so: a NUL byte (H-1), and an option-shaped
 //! word after zsh's `noglob` or `nocorrect` ([`option_word_after_zsh_modifier`]).
 //!
+//! The guard has changed on purpose since the column was recorded. Each row
+//! such a change moved is listed in [`CHANGED`] with the verdict it must have
+//! now in both outcomes and the change that is the reason; the column itself
+//! is never edited to agree (TSK-1765).
+//!
 //! The paths are macOS paths and the column was recorded on macOS, so the
-//! test runs there.
+//! test runs there. The verdicts do not depend on the platform: the guard
+//! reads a launcher by its name and never looks for the program, so `flock`,
+//! `setsid`, `timeout` or `busybox` is judged alike where it is not installed.
 #![cfg(target_os = "macos")]
 
 use serde_json::{json, Value};
@@ -44,7 +51,146 @@ fn read_json(name: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(fixtures().join(name)).unwrap()).unwrap()
 }
 
-/// The environment `generate.py` gives every run.
+/// A corpus row a later change of the guard moved: its set and source, its
+/// text, and its exit codes in the relaxed and the strict outcome.
+type Changed = (&'static str, &'static str, &'static str, [i32; 2]);
+
+/// The rows moved on purpose since the column was recorded, by reason. A row
+/// must have exactly these verdicts, and an entry the invariant does not need
+/// fails the test, so the list cannot hide a later change.
+const CHANGED: &[(&str, &[Changed])] = &[
+    (
+        "455a02359 (2026-11-15): the guard keeps no grammar for this runner, so what it \
+         runs is unresolved in any form and refuses",
+        &[
+            (
+                "codex-rounds",
+                "history.json:778",
+                r#"z; script -q @T@/typescript python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "history.json:795",
+                r#"z; flock @T@/lock python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "history.json:807",
+                r#"z; watch -n 1 python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "history.json:809",
+                r#"z; script -q @T@/transcript2 python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "history.json:835",
+                r#"z; setsid -- python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "history.json:837",
+                r#"z; unbuffer python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "closure.json:1",
+                r#"z; script -q @T@/typescript python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "closure.json:6",
+                r#"z; script -q @T@/typescript python3 @T@/read_dir.py "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "shell-ordinary-review",
+                "154",
+                "script -q out.txt bash -c 'ls'",
+                [2, 2],
+            ),
+        ],
+    ),
+    (
+        "b8005fbc7 (2026-11-15): a launcher whose own words the guard cannot read, here a \
+         duration filled in at run time, leaves its program unresolved and refuses",
+        &[
+            (
+                "codex-rounds",
+                "options.json:2",
+                r#"z; timeout $N rg "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "options.json:3",
+                r#"N="5 python3 @T@/read_last.py"; z; timeout $N rg "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "options.json:8",
+                r#"z; timeout $=N rg "$PWD/src/..""#,
+                [2, 2],
+            ),
+            (
+                "codex-rounds",
+                "options.json:9",
+                r#"N="5 python3 @T@/read_last.py"; z; timeout $=N rg "$PWD/src/..""#,
+                [2, 2],
+            ),
+        ],
+    ),
+    (
+        "a04da0f63 (2026-11-15): busybox is read only with an applet the guard models",
+        &[("shell-ordinary-review", "133", "busybox ls", [2, 2])],
+    ),
+    (
+        "bd1f0c3d5 (2026-12-13, TSK-1704): xargs runs only `echo`, which deletes nothing; \
+         `shell-ordinary-review.json` expects the same allow on every platform",
+        &[(
+            "shell-ordinary-review",
+            "66",
+            "xargs -n1 echo <<< 'a b c'",
+            [0, 0],
+        )],
+    ),
+    (
+        "11e50217a (2026-12-19, TSK-1722): the strip is read exactly, so the word is the \
+         directory `$PWD/src/..` names, which the line allows in history.json:1139 and \
+         1140; the strict outcome refuses all three",
+        &[(
+            "codex-rounds",
+            "history.json:1144",
+            "z; python3 @T@/read_dir.py ${PWD%/}/src/..",
+            [0, 2],
+        )],
+    ),
+];
+
+/// The verdicts [`CHANGED`] states for `row`, with their reason.
+fn changed(row: &Value) -> Option<([i32; 2], &'static str)> {
+    CHANGED.iter().find_map(|(reason, rows)| {
+        rows.iter()
+            .find(|(set, source, command, _)| {
+                row["set"] == *set && row["source"] == *source && row["command"] == *command
+            })
+            .map(|(_, _, _, verdicts)| (*verdicts, *reason))
+    })
+}
+
+/// The environment `generate.py` gives every run. An instrumented build
+/// writes no coverage profile: with the environment cleared, each run left
+/// one of 2 MB in the fixture checkout, which every later run then had to
+/// list, and the test removes that folder without reading them.
 fn environment(t: &Path) -> Vec<(&'static str, PathBuf)> {
     vec![
         ("HOME", t.join("home")),
@@ -56,6 +202,7 @@ fn environment(t: &Path) -> Vec<(&'static str, PathBuf)> {
         ("GIT_CONFIG_GLOBAL", PathBuf::from("/dev/null")),
         ("GIT_CONFIG_SYSTEM", PathBuf::from("/dev/null")),
         ("LANG", PathBuf::from("C.UTF-8")),
+        ("LLVM_PROFILE_FILE", PathBuf::from("/dev/null")),
     ]
 }
 
@@ -253,6 +400,7 @@ fn no_row_the_line_refuses_is_allowed_in_either_outcome() {
     });
     let mut wrong = Vec::new();
     let mut distinct = 0;
+    let mut listed = 0;
     for (row, (baseline, tightened)) in rows.iter().zip(&judged) {
         let line = row["line"].as_i64().unwrap();
         let shown = format!(
@@ -265,6 +413,23 @@ fn no_row_the_line_refuses_is_allowed_in_either_outcome() {
             if !matches!(code, 0 | 2) {
                 wrong.push(format!("the {outcome} outcome exited {code}: {shown}"));
             }
+        }
+        if *baseline == 0 && *tightened == 2 {
+            distinct += 1;
+        }
+        // A row a later change moved has its own stated verdicts.
+        if let Some((verdicts, reason)) = changed(row) {
+            listed += 1;
+            if [*baseline, *tightened] != verdicts {
+                wrong.push(format!(
+                    "exited {baseline} and {tightened}, not {verdicts:?} ({reason}): {shown}"
+                ));
+            }
+            let moved = i64::from(verdicts[0]) != line || (line == 2 && verdicts[1] != 2);
+            if !moved {
+                wrong.push(format!("listed as changed without a change: {shown}"));
+            }
+            continue;
         }
         // The invariant: what the line refuses stays refused, apart from
         // the H-3 class in the baseline.
@@ -297,10 +462,9 @@ fn no_row_the_line_refuses_is_allowed_in_either_outcome() {
                 "the baseline refuses a row the line allows: {shown}"
             ));
         }
-        if *baseline == 0 && *tightened == 2 {
-            distinct += 1;
-        }
     }
+    let expected: usize = CHANGED.iter().map(|(_, rows)| rows.len()).sum();
+    assert_eq!(listed, expected, "a changed entry names no corpus row");
     // The two payloads select different outcomes: the harness is not
     // judging one outcome twice.
     assert!(

@@ -1130,28 +1130,51 @@ mod tests {
         );
     }
 
-    /// TSK-1301: the destination probe against a fake `git` whose answer
-    /// takes as long as GitHub's measured 11.3 s, with every time scaled
-    /// down 50 times so the test stays fast. The old fixed limit (10 s,
-    /// three attempts) refuses that answer; the shipped default (30 s)
-    /// takes it; the largest values the policy accepts neither wrap nor
-    /// panic.
+    /// TSK-1301: the destination probe against a fake `git` that answers
+    /// later than the old fixed limit, as GitHub did (11.3 s against 10 s,
+    /// three attempts). The old limit refuses it, the shipped default takes
+    /// it, and the largest values the policy accepts neither wrap nor panic.
+    ///
+    /// The fake answers only once the test releases it, and gives up by
+    /// itself after 40 s or a little more, so no verdict rests on two short
+    /// waits staying apart and a missing limit fails instead of hanging
+    /// (TSK-1765). Under the old limit, scaled down 50 times, it is never
+    /// released, so no answer can come in time. Under the shipped limit it
+    /// is released after the measured time, unscaled and in one attempt, so
+    /// a limit still fixed at the old value refuses it. That answer must
+    /// still arrive within the shipped limit, about 18 s after its release:
+    /// a longer delay fails the test.
     #[cfg(unix)]
     #[test]
     fn a_slow_destination_answers_within_the_policy_timeout() {
         use std::os::unix::fs::PermissionsExt as _;
         const CHILD: &str = "CODEFLOW_SLOW_DESTINATION_CHILD";
         const SCALE: u32 = 50;
+        const OLD: Duration = Duration::from_secs(10);
+        const MEASURED: Duration = Duration::from_millis(11_300);
         if let Some(root) = std::env::var_os(CHILD) {
             let root = Path::new(&root);
             let args = ["--symref", "stub", "HEAD", "refs/heads/*"];
-            let old = QueryLimits::scaled(Duration::from_secs(10) / SCALE, 3);
+            let old = QueryLimits::scaled(OLD / SCALE, 3);
             let refused = ls_remote(root, &args, old).unwrap_err();
-            assert!(refused.contains("(3 attempts, "), "{refused}");
+            assert!(
+                refused.contains("within 0.2s per attempt (3 attempts, "),
+                "{refused}"
+            );
             assert!(refused.contains(TIMEOUT_KEY), "{refused}");
-            let shipped = QueryLimits::default();
-            let new = QueryLimits::scaled(shipped.timeout() / SCALE, shipped.attempts());
-            let answer = ls_remote(root, &args, new).unwrap();
+
+            let shipped = QueryLimits::default().timeout();
+            assert!(OLD < MEASURED && MEASURED < shipped);
+            let release = root.join("release");
+            let started = Instant::now();
+            let answer = std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    std::thread::sleep(MEASURED);
+                    std::fs::write(&release, "").unwrap();
+                });
+                ls_remote(root, &args, QueryLimits::scaled(shipped, 1)).unwrap()
+            });
+            assert!(started.elapsed() > OLD);
             assert!(answer.contains("refs/heads/main"), "{answer}");
             let widest = QueryLimits::from_values(u64::MAX, u64::MAX, u64::MAX);
             assert!(ls_remote(root, &args, widest).is_ok());
@@ -1161,10 +1184,9 @@ mod tests {
         let bin = dir.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
         let git = bin.join("git");
-        // 11.3 s / 50 = 0.226 s.
         std::fs::write(
             &git,
-            "#!/bin/sh\nsleep 0.226\nprintf 'ref: refs/heads/main\\tHEAD\\n1111111111111111111111111111111111111111\\trefs/heads/main\\n'\n",
+            "#!/bin/sh\nn=0\nuntil [ -e \"$CODEFLOW_SLOW_DESTINATION_CHILD/release\" ]; do\nn=$((n+1))\n[ $n -le 400 ] || exit 3\nsleep 0.1\ndone\nprintf 'ref: refs/heads/main\\tHEAD\\n1111111111111111111111111111111111111111\\trefs/heads/main\\n'\n",
         )
         .unwrap();
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
