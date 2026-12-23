@@ -431,6 +431,40 @@ set is kept.
 | `git.work_planning` | `block` or `warn`, default `block` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
 | `git.conflict_markers` | default `block` | Reported as added. The pre-commit hook and `codeflow ci` refuse an unresolved conflict marker on a line a change adds to a text file; existing lines are not judged. A file that must hold markers, such as a test fixture or a page about git, sets `conflict-marker-size` for its path in `.gitattributes` to a length its markers do not have. A team that wants a softer start sets the key to `warn` or `off` in a reviewed policy change |
 
+#### Read token for `codeflow ci`
+
+Since 4.0.0, the step that runs `codeflow ci` on GitHub Actions needs the
+run's read token when the repository is private. `codeflow ci` asks the
+repository for its default branch and that branch's policy, and the shipped
+checkouts keep no credential for it.
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - name: codeflow ci
+    env:
+      CODEFLOW_CI_TOKEN: ${{ github.token }}
+    run: codeflow ci ...
+```
+
+| Your workflow | What to do |
+|---|---|
+| The shipped `codeflow-policy.yml`, not edited | Nothing by hand: `codeflow update` adds the line |
+| The shipped file with your own edits | Update merges the line. When it cannot, it leaves `codeflow-policy.yml.new` beside the file, and the line is missing until you take it over |
+| A workflow you wrote yourself that calls `codeflow ci` | Add the line by hand; update never changes that file |
+
+- `codeflow-policy.yml` runs from the default branch, so the line takes
+  effect once it has landed there.
+- Give the token to that one step. It is sent only to the run's own
+  repository over HTTPS and is written nowhere. No personal token or
+  repository secret is needed.
+- Without the token, a private repository refuses the question. The check
+  then stops under
+  [`ci.destination_unavailable`](policy-reference.md#destination-lookup-failures)
+  with "The missing input is CODEFLOW_CI_TOKEN". No policy level turns this
+  off. A public repository answers without the token.
+
 ### Refusals and operator relief
 
 | Question | Answer |
@@ -453,7 +487,7 @@ install the chosen v4 release and repeat this checklist in each repository.
 |---|---|
 | Save the starting state | Start clean. Write down the starting commit; the way back needs it. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
 | Refresh | For pinned CI, land the [pin update](#update) first. Run `codeflow update` on a fresh branch. Resolve `.new` proposals and rerun until clean. |
-| Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. Compare notes byte for byte and restore any changes before committing. |
+| Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. In a private GitHub repository, check that every step that runs `codeflow ci` has its [read token](#read-token-for-codeflow-ci). Compare notes byte for byte and restore any changes before committing. |
 | Verify | Run `codeflow validate --docs` and `codeflow test --mode quick`. Inspect a [shadow receipt report](cli.md#review-verdict-receipts) and confirm the CI triggers. |
 
 #### Way back to the earlier version
@@ -486,7 +520,8 @@ branch can hold the only copy of the conflicts you resolved.
    one; Git refuses the next revert while a file is unmerged:
 
    1. `git status` lists the files. In each one, keep every edit of later work
-      and take back only the update's lines, then remove the markers.
+      and take back only the lines of the pull request you are reverting, then
+      remove the markers.
    2. Mark each file as resolved: `git add <file>`, or `git rm <file>` when the
       file must go.
    3. When `git diff --name-only --diff-filter=U` prints nothing, run the next
