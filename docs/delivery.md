@@ -73,7 +73,8 @@ The builder and reviewer steps repeat for each task, and the primary gates
 each batch.
 
 - **The builder**, an agent seat, takes the task from start to pull request.
-  - It starts the task from the line tip or a predecessor's reviewed head.
+  - It starts the task from the latest head of the epic's line, or from the
+    latest `main` when the task belongs to no epic.
   - It builds with the tests in the same change.
   - It merges the current integration line into the task branch, so conflicts
     surface in the task.
@@ -99,9 +100,8 @@ each batch.
   intent midway, and reviews and merges that one pull request into `main`.
   Agents never merge there.
 
-- A standalone pull request is its own candidate. It lands on the integration
-  line it targets, or, when it targets `main`, it is the pull request the
-  operator merges. Its required checks count only when they ran on the
+- A standalone pull request is its own candidate. It goes to `main`, where
+  the operator merges it. Its required checks count only when they ran on the
   current tip of `main`; under ADR-0081 the `main` ruleset requires an
   up-to-date branch, so a pull request that is behind is updated first. A
   clean update leaves a completed task's acceptance block standing, also
@@ -151,17 +151,17 @@ each batch.
   that never landed is still the task's own pull request and keeps the
   in-branch waiver route, as does a task pull request on a branch whose
   name carries no task id.
-- A later task may build on a predecessor before it lands, named with
-  `--on TSK-NNN@<sha>`. The pin names the predecessor branch tip. Its Reviews
-  section must approve that tip or an ancestor whose later commits change
-  only the predecessor's own task record, and in it only its status and
-  Closeout. Every intervening commit is checked, so a change later reverted
-  still needs a new review, and a merge after the review is refused: the
-  predecessor's own acceptance binding refuses a merge unless it is a clean
-  re-merge of its target, and that re-merge changes more than the record,
-  so this check refuses it too. The
-  predecessor still lands first. Any other post-review change needs a new
-  review, then a rebase and a recheck.
+- A task never builds on a predecessor that has not landed. There are three
+  ways forward:
+  - The task waits until the predecessor is on `main`. An epic's line first
+    merges `main`, and its task starts from the line's new head.
+  - Both tasks belong to one epic, and the second starts once the first is on
+    the epic's line.
+  - The two are one task, when neither can land without the other.
+
+  `codeflow work claim` and `codeflow work start` still accept
+  `--on TSK-NNN@<sha>`, which starts a task from a reviewed head that has not
+  landed. Do not use it for new work.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 Only the operator adds process. A rule that adds a pull request, an approval,
@@ -390,7 +390,7 @@ The installed `cf-method/references/project-organization.md` section
 | It is inside the open task's outcome | Handled in the same open pull request: a finding is fixed and its finder confirms; a sharper criterion is printed by CI and approved by the reviewer |
 | It affects a task already landed | That task is reopened and fixed in one pull request, unless it qualifies for a wording correction or record-only redaction |
 | It is a new or split outcome | One batched epic amendment with one other-lineage reviewer; nothing plans again per task |
-| A predecessor built on changes after review | Rebase on its new reviewed head and recheck what it touches |
+| A predecessor changes after the task started from its landed work | Once that change has landed, merge the target's latest head into the task branch and recheck what it touches |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review; only when none is available, recorded as reduced assurance naming the missing review, never faked or silently waived |
 
 ### Related guides

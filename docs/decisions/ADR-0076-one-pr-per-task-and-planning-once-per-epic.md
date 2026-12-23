@@ -140,3 +140,14 @@ section of `AGENTS.md`, with the managed block byte-identical to the
 target's. CI reports each change per named epic and refuses a change to an
 epic the line does not name. The amendment lands once on `main`, and an
 integration line takes it by merging `main`. This decision stays accepted.
+
+## Note (2026-12-23): no start on a predecessor that has not landed
+
+This note replaces one sentence of the "One full gate per batch candidate"
+clause: "A later task may build on a predecessor's reviewed head, named with
+`--on TSK-NNN@<sha>`, and the predecessor still lands first." Since
+2026-12-23, by the operator's rule, all work starts from the latest `main`.
+Only an epic has an integration line, and its tasks start from the latest
+head of that line. A start on a predecessor that has not landed is no longer
+the way. `codeflow work claim` and `codeflow work start` still accept `--on`
+until their own change lands. The rest of this decision stays accepted.

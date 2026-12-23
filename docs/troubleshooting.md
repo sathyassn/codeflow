@@ -362,7 +362,6 @@ not change the result. One of these routes clears it:
 
 - Wait until the predecessor is complete on the target, merge the target
   into the task branch, then run `codeflow work start TSK-NNN`.
-- Stack on the predecessor's reviewed head with `--on TSK-MMM@SHA`.
 - Remove or narrow the edge first. For a standalone task, open a pull
   request whose only change is the task's own record, and within it only
   `depends_on`: drop an edge, turn a code edge into a `research` or
