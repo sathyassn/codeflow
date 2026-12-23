@@ -171,6 +171,31 @@ class ArchiveStartTests(ArchiveCase):
         command(self.repo.root, "git", "checkout", "-q", good, "--", ARCHIVE)
         self.assertIn("`archive_sha256`", str(self.verdict()["repair"]))
 
+    def test_no_link_compares_with_a_version_that_was_withdrawn(self) -> None:
+        # 2.1.0 is withdrawn before its release and stands only in the archive.
+        self.repo.archive(STANDARD_CHANGELOG)
+        self.repo.fragment("TSK-001", [("minor", "Add an option")], "Added")
+        self.repo.write_stamps("2.1.0")
+        summary = self.repo.root / ".git" / "summary.txt"
+        summary.write_text("What a user notices.\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.assemble(self.repo.args(cargo="missing-cargo", date="2026-02-02", summary_file=summary))
+            # The next version is another one, and `sync` writes its link.
+            self.edit("CHANGELOG.md", "impact minor", "impact major")
+            self.repo.write_stamps("3.0.0")
+            release.sync(self.repo.args(cargo="missing-cargo"))
+        link = f"[3.0.0]: {PROJECT}/compare/v2.0.0...v3.0.0"
+        self.assertIn(link, (self.repo.root / "CHANGELOG.md").read_text())
+        source = self.repo.commit("feat!: another option")
+        self.assertEqual((self.state()["version"], self.state()["pending"]), ("3.0.0", True))
+        publish(self.repo, "3.0.0", source)
+        self.repo.commit("chore: host")
+        self.assertEqual((self.state()["version"], self.state()["pending"]), ("3.0.0", False))
+        self.edit("CHANGELOG.md", link, link.replace("v2.0.0", "v2.1.0"))
+        self.repo.commit("docs: compare with the withdrawn version")
+        with self.assertRaisesRegex(release.ReleaseError, "3.0.0 in CHANGELOG.md needs exactly one link line"):
+            self.state()
+
     def test_an_archive_and_the_setting_come_together(self) -> None:
         self.repo.archive(self.new)
         command(self.repo.root, "git", "checkout", "-q", self.base, "--", ".release/config.json")
@@ -204,8 +229,9 @@ class ArchiveStartTests(ArchiveCase):
                 release.validate_config({**value, "changelog": bad})
 
     def test_the_judged_tree_decides_and_its_setting_must_be_readable(self) -> None:
-        # The hosted check runs with the target's configuration, so a broken
-        # one in the pull request must not read as "no archive".
+        # The job `trusted: release impact` runs with the default branch's
+        # configuration, so a broken one in the pull request must not read as
+        # "no archive".
         self.repo.write(".release/config.json", "{\n")
         broken = self.repo.commit("chore: break the configuration")
         with self.assertRaisesRegex(release.ReleaseError, r"cannot read \.release/config\.json at"):
@@ -577,6 +603,19 @@ class StandardFormTests(ArchiveCase):
                 with self.assertRaisesRegex(release.ReleaseError, message):
                     self.state()
 
+    def test_the_headings_are_read_with_either_line_ending(self) -> None:
+        for version in ["2.0.0", "9.9.9"]:
+            with self.subTest(version=version):
+                note = f"## Errata\n\n- 2026-03-01, {version}: the note meant `run`.\n\n## [2.0.0]"
+                text = STANDARD_CHANGELOG.replace("## [2.0.0]", note, 1).replace("\n", "\r\n")
+                (self.repo.root / "CHANGELOG.md").write_bytes(text.encode())
+                self.repo.commit("docs(changelog): add an erratum")
+                if version == "2.0.0":
+                    self.assertEqual(self.state()["version"], "2.0.0")
+                    continue
+                with self.assertRaisesRegex(release.ReleaseError, "erratum names 9.9.9"):
+                    self.state()
+
     def test_a_link_into_the_archive_leads_to_a_heading(self) -> None:
         self.assertEqual(
             release.heading_anchors("# Changelog\n\n## [4.0.0]\n\n### Added\n\n## [2.0.0] - 2026-07-03\n\n### Added\n"),
@@ -690,6 +729,12 @@ class ArchivedAssembleTests(ArchiveCase):
         with self.assertRaisesRegex(release.ReleaseError, "published changelog sections differ"):
             self.assemble()
         self.assertEqual(self.changed(), before)
+
+    def test_a_version_too_large_to_publish_is_refused_before_the_first_write(self) -> None:
+        with mock.patch.object(release, "GITHUB_JOB_OUTPUT_LIMIT", release.PLAN_RESERVE):
+            with self.assertRaisesRegex(release.ReleaseError, "2.1.0 changelog section would make the release plan"):
+                self.assemble()
+        self.assertEqual(self.changed(), "")
 
     def test_a_run_stopped_before_the_changelog_is_replaced_changes_nothing(self) -> None:
         with mock.patch.object(release.os, "replace", side_effect=OSError("stopped")), self.assertRaises(OSError):

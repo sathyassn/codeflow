@@ -182,9 +182,10 @@ def archive_setting(config: dict[str, Any]) -> dict[str, str] | None:
 
 def archive_setting_at(ref: str, *, cwd: Path) -> dict[str, str] | None:
     """`archive_setting` as the tree at `ref` states it. The tree decides,
-    not the configuration this run was started with: the hosted check judges a
-    pull request with the target's configuration, and one pull request may
-    compare a tree from before the archive with one that has it."""
+    not the configuration this run was started with: the job `trusted: release
+    impact` judges a pull request with the default branch's configuration, and
+    one pull request may compare a tree from before the archive with one that
+    has it."""
     data = file_at_optional(ref, CONFIG_PATH, cwd=cwd)
     if data is None:
         return None
@@ -548,6 +549,7 @@ class Baseline:
     tag: str
     source: str
     comparison_commit: str
+    tagged: frozenset[str] = frozenset()  # Every version with a stable tag.
 
 
 def bootstrap_shape(config: dict[str, Any]) -> None:
@@ -650,7 +652,10 @@ def resolve_baseline(
         ):
             fail(f"public {tag} has an asset without SHA-256 identity")
         public.append(Baseline(version, tag, source, source))
-    baseline = max(public, key=lambda item: semver(item.version))
+    baseline = replace(
+        max(public, key=lambda item: semver(item.version)),
+        tagged=frozenset(tag.removeprefix("v") for tag in tags if STABLE_TAG.fullmatch(tag)),
+    )
     allowed_tag, allowed_source = allow_attempt or ("", "")
     for tag, target in tags.items():
         if (
@@ -1348,7 +1353,7 @@ def published_snapshot(
     )
 
 
-ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t]*$")
+ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t\r]*$")  # `\r` in a checkout with CRLF.
 ERRATUM = re.compile(r"- (\d{4}-\d{2}-\d{2}), (\d+\.\d+\.\d+): \S")
 
 
@@ -1555,7 +1560,14 @@ def validate_changelogs(
     for version in sorted((written & released_versions) - kept - originals, key=semver, reverse=True):
         fail(f"{CHANGELOG_PATH} rewrites {version}, but {ARCHIVE_PATH} does not hold its original")
     validate_errata(logs.text, released_versions)
-    validate_standard(logs, originals)
+    # A version that was withdrawn before its release has no tag, so no link
+    # can compare with it. The versions up to the bootstrap are all public.
+    first = semver(str(config["bootstrap"]["published"]["version"]))
+    unpublished = {
+        version for version in written | originals
+        if semver(version) > first and version != baseline.version and version not in baseline.tagged
+    }
+    validate_standard(logs, originals, unpublished)
 
 
 VERSION_LINE = re.compile(r"## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}\s*")
@@ -1564,7 +1576,9 @@ LINK_LINE = re.compile(r"(?m)^ {0,3}\[(\d+\.\d+\.\d+)\]:[ \t]*(.*?)\s*$")
 
 def comparison_link(repository: str, version: str, previous: str | None) -> str:
     """Where a reader sees all changes of `version`: the comparison with the
-    version before it, or the tag of the first version."""
+    published version before it, or the tag of the first version. For the
+    pending version that is the published baseline, which `assemble` and
+    `sync` write; `validate_standard` finds it for every version."""
     if previous is None:
         return f"{repository}/releases/tag/v{version}"
     return f"{repository}/compare/v{previous}...v{version}"
@@ -1601,10 +1615,13 @@ def heading_anchors(text: str) -> set[str]:
     return anchors
 
 
-def validate_standard(logs: Changelogs, originals: set[str]) -> None:
+def validate_standard(
+    logs: Changelogs, originals: set[str], unpublished: set[str] | frozenset[str] = frozenset()
+) -> None:
     """What docs/changelog-standard.md asks of CHANGELOG.md and the files
     themselves can show: the link to the archive, and for each version its
-    date, its summary and its one comparison link."""
+    date, its summary and its one comparison link, never with a version that
+    is `unpublished`."""
     assert logs.repository is not None and logs.archive is not None
     text = logs.text
     anchors = heading_anchors(logs.archive)
@@ -1617,7 +1634,7 @@ def validate_standard(logs: Changelogs, originals: set[str]) -> None:
     sections = changelog_sections(text)
     if f"]({ARCHIVE_PATH})" not in text[: sections[0].start]:
         fail(f"{CHANGELOG_PATH} must link to {ARCHIVE_PATH} before its first version")
-    versions = sorted({section.version for section in sections} | originals, key=semver)
+    published = sorted(({section.version for section in sections} | originals) - unpublished, key=semver)
     links: dict[str, list[str]] = {}
     for version, target in LINK_LINE.findall(text):
         links.setdefault(version, []).append(target)
@@ -1626,8 +1643,8 @@ def validate_standard(logs: Changelogs, originals: set[str]) -> None:
             fail(f"{section.version} in {CHANGELOG_PATH} has no real date: {section.date}")
         if not is_summary(section_summary(section.body)):
             fail(f"{section.version} in {CHANGELOG_PATH} needs a summary before its first group")
-        at = versions.index(section.version)
-        link = comparison_link(logs.repository, section.version, versions[at - 1] if at else None)
+        before = [version for version in published if semver(version) < semver(section.version)]
+        link = comparison_link(logs.repository, section.version, before[-1] if before else None)
         if links.get(section.version) != [link]:
             fail(f"{section.version} in {CHANGELOG_PATH} needs exactly one link line: [{section.version}]: {link}")
 
@@ -2297,7 +2314,8 @@ def assemble(args: argparse.Namespace) -> None:
     delete the fragments and run `sync`. Its pull request declares `Impact:
     none`, since every entry keeps its label, impact and bytes. Once the
     changelog has an archive, it also writes the date, the summary and the
-    comparison link. Without fragments it changes nothing.
+    comparison link. Without fragments it writes no section, and runs `sync`
+    only when the version stamps are not those of the changelog.
 
     Everything is checked before the first write. A run stopped between two
     writes is finished by running the same command again."""
@@ -2324,6 +2342,7 @@ def assemble(args: argparse.Namespace) -> None:
             # Stopped after the last fragment was removed: only `sync` is left.
             print(json.dumps({**synchronize(args), "status": "assembled", "fragments": []}, sort_keys=True))
         return
+    refuse_unpublishable(composed.text, str(composed.version))
     replace_source(args.root / CHANGELOG_PATH, composed.text)
     for path in composed.fragments:
         (args.root / path).unlink()
@@ -2354,7 +2373,11 @@ def check_publishable(root: Path, ref: str, release: dict[str, Any]) -> None:
         return
     version = release["version"]
     # The section the release will carry: written, or composed from fragments.
-    text = pending_text(ref, release["baseline"], cwd=root).text
+    refuse_unpublishable(pending_text(ref, release["baseline"], cwd=root).text, version)
+
+
+def refuse_unpublishable(text: str, version: str) -> None:
+    """Refuse the section `version` of `text` when its release could not carry it."""
     size = plan_output_size(section_bytes(text, version))
     if size > GITHUB_JOB_OUTPUT_LIMIT:
         fail(

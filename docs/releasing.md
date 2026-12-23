@@ -610,7 +610,7 @@ changelog and never changes, and `CHANGELOG.md` follows the
 `changelog` in its `.release/config.json` names it: `archive`, its file name;
 `archive_sha256`, the SHA-256 of its bytes; and `repository`, the address the
 comparison links start with. The tool reads this from the tree it judges.
-Until then the rules for one file hold as before, and a file named
+Until then the rules for one file hold, and a file named
 `CHANGELOG-ARCHIVE.md` without the setting is refused. The reasons are under
 [Why the old changelog is an archive](#why-the-old-changelog-is-an-archive).
 With an archive, `check-pr`, `check-state`, `sync` and `assemble` refuse a tree
@@ -623,7 +623,7 @@ that breaks one of these rules, and change nothing:
 | Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held |
 | Rewritten versions | A released version may stand in `CHANGELOG.md` as a rewrite when the archive holds its original. It needs no impact comments. Once it is on `main` it is frozen too |
 | Order | Newest first and no version twice, inside each file. A version may stand once in each |
-| Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line with the right comparison |
+| Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line that compares it with the published version before it. A version that was withdrawn before its release has no tag and is skipped |
 | Links | A link into the archive leads to one of its headings. Every relative link in the archive leads to a file, so a page it links to stays or leaves a page behind |
 
 `check-pr` matches pending entries by label.
@@ -704,14 +704,19 @@ released version in new words when the archive holds its original.
 |---|---|
 | Keep the old text in an archive and rewrite beside it | The old entries describe source code, checks and task numbers, and readers could not use them. Each new statement can still be checked against its original |
 | The configuration names the SHA-256 of the archive | A release from before the archive does not hold it, and the archive may hold a version that is not released yet. Without the digest only `check-pr`, which has a target to compare with, would see a change there |
-| The tree that is judged says whether it has an archive | `check-pr` runs with the configuration of the target, and the pull request that adds the archive changes that configuration |
+| The tree that is judged says whether it has an archive | The job `trusted: release impact` judges a pull request with the `release.py` and the configuration of the default branch, and the pull request that adds the archive changes that configuration |
 | `assemble` takes the date and the summary | The standard asks for both and for a comparison link. The date is the day the release was prepared. Nothing compares it with the clock, so a stopped publication can be tried again from the same source |
-| The tool lands first, the archive in a second pull request | The required check `release impact` runs the `release.py` of `main`, and the one from before this decision refuses an archive |
+| The tool lands first, the archive in a second pull request | The job `release impact` runs the pull request's own `release.py`, and `trusted: release impact` that of the default branch. The one from before this decision refuses an archive |
 
 This changes two points of earlier decisions for a repository with an archive:
 the pending heading of ADR-0062 has a date once `assemble` has written it, and
 `assemble` in ADR-0082 also writes the date, the summary and the link. Released
 text stays frozen, and pending entries still live in fragments.
+
+Without an archive, these things change too. In each group breaking entries stand
+first. `assemble` checks the released text and the size of the new version before
+its first write. When there is no fragment and the version stamps are not those
+of the changelog, it runs `sync`, which it did not do before.
 
 It has a price. There are two files. A page the archive links to can only be
 removed when a page stays in its place. A mistake in a rewritten version on
