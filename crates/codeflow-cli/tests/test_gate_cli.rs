@@ -169,16 +169,45 @@ fn the_spawn_helper_drains_both_streams_past_a_pipe_buffer() {
     assert_eq!(rx.iter().count(), 1_048_576 / 4);
 }
 
-/// Wait for a stderr line containing `needle`; panics after five minutes
-/// without a line, which only a hang takes.
+/// Wait for a stderr line containing `needle`; panics after five minutes in
+/// all, which only a hang takes. Other lines do not extend the wait.
 fn wait_for(rx: &Receiver<String>, needle: &str) -> String {
+    wait_for_until(rx, needle, Instant::now() + Duration::from_secs(300))
+}
+
+fn wait_for_until(rx: &Receiver<String>, needle: &str, end: Instant) -> String {
     loop {
-        match rx.recv_timeout(Duration::from_secs(300)) {
+        // Checked here too: `recv_timeout` still returns a line that is
+        // already queued when no time is left.
+        let left = end.saturating_duration_since(Instant::now());
+        assert!(
+            !left.is_zero(),
+            "no stderr line containing {needle:?} before the wait ended"
+        );
+        match rx.recv_timeout(left) {
             Ok(line) if line.contains(needle) => return line,
             Ok(_) => {}
             Err(e) => panic!("no stderr line containing {needle:?}: {e}"),
         }
     }
+}
+
+/// A gate that keeps writing other lines does not keep the wait alive.
+#[test]
+#[should_panic(expected = "no stderr line containing \"wanted\"")]
+fn other_lines_do_not_extend_the_wait_for_a_line() {
+    let (send, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Ends when the receiver is gone, or after a minute of lines.
+        for _ in 0..6_000 {
+            if send.send("other".to_string()).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = send.send("wanted".to_string());
+    });
+    wait_for_until(&rx, "wanted", Instant::now() + Duration::from_millis(200));
 }
 
 fn start(name: &str, mode: &str) -> String {

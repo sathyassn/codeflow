@@ -11596,19 +11596,23 @@ fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
             .unwrap();
         children.push((guard, child, stderr));
     }
-    // A hang detector for a guard with no deadline. The refusal below names
-    // the deadline, and `guard_deadline.rs` keeps it five seconds inside the
-    // hook timeout.
-    let limit = Duration::from_secs(300);
+    // Each guard must exit by itself, not only write its refusal: the harness
+    // waits for the exit. The deadline is 20 s and the longest measured time
+    // 20.5 s, so 120 s leaves a slow machine room. An exit after the hook
+    // timeout but inside this limit still passes; the printed time shows it.
+    // `guard_deadline.rs` keeps the deadline itself inside the hook timeout.
+    let limit = Duration::from_secs(120);
     for (guard, mut child, stderr) in children {
         while child.try_wait().unwrap().is_none() {
             if started.elapsed() > limit {
                 child.kill().unwrap();
-                panic!("{guard} still ran after {limit:?}");
+                child.wait().unwrap();
+                panic!("{guard} did not exit by itself within {limit:?}");
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         let took = started.elapsed();
+        eprintln!("{guard} exited by itself after {took:?}");
         let status = child.wait().unwrap();
         let stderr = String::from_utf8_lossy(&stderr.join().unwrap()).into_owned();
         assert_eq!(status.code(), Some(2), "{guard}: {stderr}");
