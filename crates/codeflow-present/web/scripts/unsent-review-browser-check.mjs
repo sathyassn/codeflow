@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+
+const DRAFT_KEY = "cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001";
+const EMPTY = { verdict: "", summary: "", notes: [] };
+
+/**
+ * What a reviewer typed is never lost: an unsent review comes back after a
+ * reload, and a review never leaves without a note that is still being saved.
+ * Every case runs, so one failure does not hide the next.
+ */
+export async function checkUnsentReview(browser, origin) {
+  const failures = [];
+  const run = async (name, work) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      const errors = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      const sent = await openFixture(page, origin);
+      await work(page, sent);
+      assert.deepEqual(errors, [], "the page reported an error");
+      process.stdout.write(`PASS unsent review: ${name}\n`);
+    } catch (error) {
+      failures.push(name);
+      process.stdout.write(`FAIL unsent review: ${name}: ${error.message}\n`);
+    } finally {
+      await context.close();
+    }
+  };
+
+  for (const { name, entered, notice } of [
+    { name: "a verdict and a summary", entered: { verdict: "request_changes", summary: "Name the owner.", notes: [] }, notice: "Restored your unsent review." },
+    { name: "a verdict alone", entered: { verdict: "approve", summary: "", notes: [] }, notice: "Restored your unsent review." },
+    { name: "a summary alone", entered: { verdict: "", summary: "Only a summary.", notes: [] }, notice: "Restored your unsent review." },
+    { name: "a note, a verdict and a summary", entered: { verdict: "approve_with_notes", summary: "All three.", notes: ["A saved note."] }, notice: "Restored 1 unsent note." },
+  ]) {
+    await run(`${name} come back after a reload, and not once sent or cleared`, async (page, sent) => {
+      for (const body of entered.notes) await saveDocumentNote(page, body);
+      if (entered.verdict) await page.locator("#cf-review-verdict").selectOption(entered.verdict);
+      await page.locator("#cf-review-instruction").fill(entered.summary);
+      await reload(page);
+      assert.deepEqual(await shownReview(page), entered, "the reload lost part of the review");
+      assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), notice);
+
+      if (entered.verdict) {
+        await page.getByTestId("submit-all").click();
+        await page.getByTestId("review-sent").waitFor();
+        assert.deepEqual(sent.map(({ step, body }) => [step, body.verdict, body.instruction ?? "", body.notes.map((note) => note.body)]),
+          [["review", entered.verdict, entered.summary, entered.notes]]);
+      } else {
+        await page.locator("#cf-review-instruction").fill("");
+      }
+      assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+      await reload(page);
+      assert.deepEqual(await shownReview(page), EMPTY, "the reload brought back a review that is gone");
+    });
+  }
+
+  for (const { name, button, verdict, pictureFails, steps } of [
+    { name: "End review waits for the note being saved", button: "end-review", verdict: "approve_with_notes", pictureFails: false, steps: ["review", "end"] },
+    { name: "End review sends the note without its picture when that fails", button: "end-review", verdict: "approve_with_notes", pictureFails: true, steps: ["review", "end"] },
+    { name: "Submit review waits for the note being saved", button: "submit-all", verdict: "approve", pictureFails: false, steps: ["review"] },
+  ]) {
+    await run(name, async (page, sent) => {
+      const questions = [];
+      page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+      await page.locator("#cf-review-verdict").selectOption(verdict);
+      await startAreaNote(page, "The last note.");
+      await pressTwice(page, button);
+      // The other button is no way around the wait either.
+      await pressTwice(page, button === "end-review" ? "submit-all" : "end-review");
+      const early = { questions: questions.length, sent: sent.length };
+      if (pictureFails) await page.evaluate(() => { HTMLCanvasElement.prototype.getContext = () => { throw new Error("no canvas"); }; });
+      await page.evaluate(() => window.__gates.blob.release());
+      if (steps.includes("end")) await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+      else await page.getByTestId("review-sent").waitFor();
+
+      const reviews = sent.filter(({ step }) => step === "review").map(({ body }) => body);
+      assert.deepEqual(
+        { steps: sent.map(({ step }) => step), notes: reviews.map((review) => review.notes.map((note) => note.body)) },
+        { steps, notes: [["The last note."]] },
+        "the review left without the note, or was sent twice",
+      );
+      assert.deepEqual(early, { questions: 0, sent: 0 }, "the page went on before the note was saved");
+      assert.equal(Boolean(reviews[0].notes[0].excerpt?.image), !pictureFails, "the note's picture");
+      assert.deepEqual(questions, button === "end-review" ? ["End this review? Your 1 draft note is sent first, then this window closes."] : []);
+      assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
+    });
+  }
+
+  await run("End review without a verdict keeps the session and the note that was being saved", async (page, sent) => {
+    let asked = false;
+    page.on("dialog", (dialog) => { asked = true; void dialog.dismiss(); });
+    await startAreaNote(page, "The last note.");
+    await pressTwice(page, "end-review");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.locator("[data-testid=note-row]").waitFor();
+    assert.equal(asked, false, "End review asked to end without a verdict");
+    await page.getByTestId("verdict-error").waitFor();
+    assert.equal(await page.getByTestId("verdict-error").innerText(), "Choose a verdict first.");
+    assert.deepEqual(await shownReview(page), { ...EMPTY, notes: ["The last note."] });
+    assert.deepEqual(sent, []);
+  });
+
+  for (const { button, steps } of [
+    { button: "end-review", steps: ["review", "end"] },
+    { button: "submit-all", steps: ["review"] },
+  ]) {
+    await run(`${button} keeps an editor with unsaved text open`, async (page, sent) => {
+      const questions = [];
+      page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+      const text = page.getByTestId("composer-text");
+      const assertHeld = async (typed) => {
+        await pressTwice(page, button);
+        // Either the editor speaks up or the review leaves.
+        await page.locator("[data-testid=discard-prompt], [data-testid=review-sent], [data-testid=toast]").first().waitFor();
+        assert.deepEqual({ questions, sent }, { questions: [], sent: [] }, "the review left while the editor held unsaved text");
+        assert.equal(await page.getByTestId("discard-prompt").locator("p").innerText(), "This note is not saved yet.");
+        assert.equal(await text.inputValue(), typed);
+      };
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await page.getByTestId("tool-whole-doc").click();
+      await text.fill("A new note.");
+      await assertHeld("A new note.");
+      await page.getByRole("button", { name: "Keep writing" }).click();
+      await page.getByTestId("composer-save").click();
+      await page.getByTestId("composer").waitFor({ state: "detached" });
+      // An edit of a saved note is unsaved text as well.
+      await page.getByTestId("note-edit").click();
+      await text.fill("An edited note.");
+      await assertHeld("An edited note.");
+      await page.getByTestId("composer-save").click();
+      await page.getByTestId("composer").waitFor({ state: "detached" });
+      // An editor whose text is the saved note holds nothing back.
+      await page.getByTestId("note-edit").click();
+      await text.waitFor();
+      await pressTwice(page, button);
+      if (steps.includes("end")) await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+      else await page.getByTestId("review-sent").waitFor();
+      assert.deepEqual(sent.map(({ step }) => step), steps);
+      assert.deepEqual(sent[0].body.notes.map((note) => note.body), ["An edited note."]);
+    });
+  }
+
+  await run("the end of a save leaves a second editor and its text alone", async (page) => {
+    await startAreaNote(page, "The first note.");
+    await startSecondNote(page, "The second note.");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.getByTestId("note-row").waitFor();
+    assert.equal(await page.getByTestId("composer").count(), 1, "the first save closed the second editor");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "The second note.");
+    await page.getByTestId("composer-save").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    assert.deepEqual((await shownReview(page)).notes, ["The first note.", "The second note."]);
+  });
+
+  await run("End review waits for the first note and then keeps the second editor open", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await startAreaNote(page, "The first note.");
+    await startSecondNote(page, "The second note.");
+    await pressTwice(page, "end-review");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.getByTestId("note-row").waitFor();
+    assert.deepEqual({ questions, sent }, { questions: [], sent: [] }, "the review left while the second editor held unsaved text");
+    assert.equal(await page.getByTestId("discard-prompt").locator("p").innerText(), "This note is not saved yet.");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "The second note.");
+    assert.deepEqual((await shownReview(page)).notes, ["The first note."]);
+  });
+
+  assert.deepEqual(failures, [], `${failures.length} unsent review cases failed`);
+}
+
+/**
+ * Makes the page's pictures wait on request. The page loads an image to make
+ * a drawing's crop (a blob URL) and to re-encode a crop (decode); each waits
+ * while its gate is held.
+ */
+export async function holdPictures(page) {
+  await page.addInitScript(() => {
+    const gate = () => {
+      const state = { held: false, waiting: 0 };
+      state.open = new Promise((done) => { state.release = () => { state.held = false; done(); }; });
+      return state;
+    };
+    const gates = { blob: gate(), decode: gate() };
+    window.__gates = gates;
+    const decode = HTMLImageElement.prototype.decode;
+    HTMLImageElement.prototype.decode = async function held() {
+      if (gates.decode.held) {
+        gates.decode.waiting += 1;
+        await gates.decode.open;
+      }
+      return decode.call(this);
+    };
+    const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+    Object.defineProperty(HTMLImageElement.prototype, "src", {
+      configurable: true,
+      get() { return source.get.call(this); },
+      set(value) {
+        if (gates.blob.held && String(value).startsWith("blob:")) {
+          gates.blob.waiting += 1;
+          void gates.blob.open.then(() => source.set.call(this, value));
+          return;
+        }
+        source.set.call(this, value);
+      },
+    });
+  });
+}
+
+/**
+ * Saves an area note on the stage drawing, whose crop loads an image, and
+ * returns while that save is still under way. Save is pressed twice.
+ */
+export async function startAreaNote(page, body) {
+  await page.evaluate(() => { window.__gates.blob.held = true; });
+  const stage = page.locator("figure[aria-label='Stage fixture'] svg");
+  await stage.scrollIntoViewIfNeeded();
+  const box = await stage.boundingBox();
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + 10, box.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 30, { steps: 10 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await page.getByTestId("float-comment").click();
+  await page.getByTestId("composer-text").fill(body);
+  await pressTwice(page, "composer-save");
+  await page.waitForFunction(() => window.__gates.blob.waiting > 0);
+  assert.equal(await page.getByTestId("composer").count(), 1, "the held save finished early");
+}
+
+// Leaves the editor whose note is still being saved and writes another note.
+async function startSecondNote(page, body) {
+  await page.getByTestId("composer-cancel").click();
+  await page.getByTestId("discard-note").click();
+  await page.getByTestId("composer").waitFor({ state: "detached" });
+  await page.getByTestId("tool-whole-doc").click();
+  await page.getByTestId("composer-text").fill(body);
+}
+
+// Two presses in one step: the second comes before the page can disable the
+// button, so only the page's own guard can stop it.
+async function pressTwice(page, button) {
+  await page.getByTestId(button).evaluate((element) => { element.click(); element.click(); });
+}
+
+// The requests the page makes to send and to end the review, in order.
+async function openFixture(page, origin) {
+  const sent = [];
+  await holdPictures(page);
+  // The session stays open: the poll ends quietly instead of taking the
+  // fixture's session_closed reply.
+  await page.route("**/app/api/events/poll", (route) => route.fulfill({ status: 410, contentType: "application/json", body: "{}" }));
+  await page.route("**/app/api/reviews", async (route) => {
+    sent.push({ step: "review", body: route.request().postDataJSON() });
+    await route.fulfill({ status: 200, contentType: "application/json", body: '{"event_id":"evt-unsent-review","state":"received"}' });
+  });
+  await page.route("**/app/api/session/end", async (route) => {
+    sent.push({ step: "end" });
+    await route.fulfill({ status: 200, contentType: "application/json", body: '{"state":"closed"}' });
+  });
+  await page.goto(`${origin}/app?case=unsent`, { waitUntil: "networkidle" });
+  await openNotes(page);
+  return sent;
+}
+
+async function openNotes(page) {
+  await page.getByTestId("comment-btn").click();
+  await page.locator("#cf-feedback-panel[data-open='true']").waitFor();
+}
+
+async function reload(page) {
+  await page.reload({ waitUntil: "networkidle" });
+  await openNotes(page);
+}
+
+async function saveDocumentNote(page, body) {
+  await page.getByTestId("tool-whole-doc").click();
+  await page.getByTestId("composer-text").fill(body);
+  await page.getByTestId("composer-save").click();
+  await page.getByTestId("composer").waitFor({ state: "detached" });
+}
+
+async function shownReview(page) {
+  return {
+    verdict: await page.locator("#cf-review-verdict").inputValue(),
+    summary: await page.locator("#cf-review-instruction").inputValue(),
+    notes: await page.getByTestId("note-row").locator(".b").allInnerTexts(),
+  };
+}
