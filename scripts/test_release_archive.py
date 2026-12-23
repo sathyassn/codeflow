@@ -782,12 +782,98 @@ class ArchivedAssembleTests(ArchiveCase):
         self.assemble()
         self.edit("CHANGELOG.md", "- **Fix the parser.**", "- **Fix the parser.** " + "More words. " * 100_000)
         oversized = (self.repo.root / "CHANGELOG.md").read_text()
-        for stamps, impact, version in [("2.0.0", "minor", "2.1.0"), ("2.1.0", "major", "3.0.0")]:
-            with self.subTest(version=version):
+        cases = [("2.0.0", "minor", "2.1.0"), ("2.1.0", "major", "3.0.0"), ("2.1.0", "minor", "2.1.0")]
+        for stamps, impact, version in cases:
+            with self.subTest(stamps=stamps, version=version):
                 self.write_changelog(oversized.replace("impact minor", f"impact {impact}", 1))
                 self.repo.write_stamps(stamps)
                 self.repo.commit("chore: an oversized version")
                 self.refused_in_the_worktree(f"{version} changelog section would make the release plan")
+
+    def test_every_check_refuses_a_version_too_large_to_publish(self) -> None:
+        self.assemble()
+        self.edit("CHANGELOG.md", "- **Fix the parser.**", "- **Fix the parser.** " + "More words. " * 100_000)
+        source = self.repo.commit("fix: an oversized version")
+        body = self.repo.root / ".git" / "body.md"
+        body.write_text(self.repo.body("patch"))
+        message = "2.1.0 changelog section would make the release plan"
+        pull = {"base": self.base, "head": source, "target_ref": self.base, "body_file": body, "body_env": None}
+        for name, run, values in [
+            ("check-pr", release.check_pr, pull),
+            ("check-state", release.check_state, {"ref": source, "structural": False}),
+            ("check-state --structural", release.check_state, {"ref": source, "structural": True}),
+            ("verify-publication", release.verify_publication, {"source": source, "main_source": source, "tag": "v2.1.0"}),
+        ]:
+            with self.subTest(name), self.assertRaisesRegex(release.ReleaseError, message):
+                run(self.repo.args(**values))
+        args = self.repo.args(head=source, base=self.base, body_file=None)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), mock.patch.dict(release.os.environ, {"CODEFLOW_PR_DRAFT": ""}):
+            release.preflight(args)
+        result = json.loads(output.getvalue())
+        self.assertEqual((result["status"], getattr(args, "exit_code", 0)), ("blocked", 1))
+        self.assertIn(message, " ".join(result["notes"]))
+
+    def test_assemble_without_fragments_moves_an_older_heading(self) -> None:
+        self.assemble()
+        self.edit("CHANGELOG.md", "impact minor", "impact major")
+        self.repo.write_stamps("3.0.0")
+        self.assertEqual(self.assemble()["status"], "assembled")
+        self.assertIn("## [3.0.0] - 2026-02-02\n", (self.repo.root / "CHANGELOG.md").read_text())
+        self.repo.commit("feat!: another version")
+        self.assertEqual(self.state()["version"], "3.0.0")
+        self.assertEqual(self.assemble()["status"], "nothing to assemble")
+
+    MANIFEST = (
+        '[workspace]\nmembers = []\n\n[workspace.package]\nedition = "2021"\nversion = "2.0.0"\n'
+        '[workspace.dependencies]\nserde = "1"\n'
+    )
+
+    def test_only_the_version_changes_in_the_manifest(self) -> None:
+        self.repo.write_stamps("2.0.0")
+        cargo = fake_updater(self.repo, "2.0.0", "2.1.0")
+        self.base = self.repo.commit("chore: old stamps")
+        blank = self.MANIFEST.replace("\n[workspace.dep", "\n\n\n[workspace.dep")
+        cases = {
+            "another table follows": self.MANIFEST,
+            "blank lines and a table follow": blank,
+            "Windows line endings, a table follows": self.MANIFEST.replace("\n", "\r\n"),
+            "Windows line endings, blank lines follow": blank.replace("\n", "\r\n"),
+            "no line break at the end": self.MANIFEST.split("\n[workspace.dep")[0],
+            "spaces after the version": self.MANIFEST.replace('"2.0.0"\n', '"2.0.0"  \n'),
+        }
+        for name, text in cases.items():
+            for run in [release.sync, release.assemble]:
+                with self.subTest(name, run=run.__name__):
+                    (self.repo.root / "Cargo.toml").write_bytes(text.encode())
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        run(self.repo.args(cargo=cargo, date="2026-02-02", summary_file=self.summary))
+                    self.assertEqual(
+                        (self.repo.root / "Cargo.toml").read_bytes(), text.replace("2.0.0", "2.1.0").encode()
+                    )
+                    self.repo.commit("chore: stamp")
+                    self.assertEqual(self.state()["version"], "2.1.0")
+                    command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_a_repair_sees_a_lost_line_break_beside_the_version(self) -> None:
+        text = self.MANIFEST.replace("\n[workspace.dep", "\n\n[workspace.dep").encode()
+        neutral = release.stamp_neutral("Cargo.toml", text)
+        self.assertEqual(release.stamp_neutral("Cargo.toml", text.replace(b"2.0.0", b"2.1.0")), neutral)
+        self.assertNotEqual(release.stamp_neutral("Cargo.toml", self.MANIFEST.encode()), neutral)
+
+    def test_a_manifest_the_stamp_would_damage_is_refused_before_the_first_write(self) -> None:
+        self.repo.write_stamps("2.0.0")
+        # The only line in the form the tool replaces stands inside a text.
+        text = "version = '2.0.0'\ndescription = '''\nversion = \"2.0.0\"\n'''\n"
+        self.repo.write("Cargo.toml", self.MANIFEST.replace('version = "2.0.0"\n', text))
+        self.repo.commit("chore: a version inside a text")
+        self.refused_in_the_worktree("would not hold version 2.1.0 with everything else unchanged")
+        self.repo.write("Cargo.toml", self.MANIFEST)
+        self.repo.commit("chore: another table follows")
+        # An expression that also takes the line break, as the tool's once did.
+        eats = re.compile(r'(?m)^(version\s*=\s*)"[^"]+"\s*$')
+        with mock.patch.object(release, "WORKSPACE_VERSION", eats):
+            self.refused_in_the_worktree("Cargo.toml would not be valid TOML with version 2.1.0")
 
     def test_fragments_too_large_to_publish_change_no_metadata(self) -> None:
         self.repo.fragment("TSK-003", [("patch", "Fix the lexer", "More words. " * 100_000)], "Fixed")

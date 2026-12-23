@@ -591,7 +591,7 @@ key to make the hook pass.
 | Composition | `release.py` composes the fragments into the pending section every check reads: the kinds in the order above, empty kinds left out; under each kind the breaking entries first, those with a `major` impact or a label that starts with `Breaking:`, then the others; both by file name in byte order, then in file order. Its version is the published baseline bumped once by the highest impact. Zero-pad numbered names, as `000-01` |
 | One carrier | A tree holds its pending entries in fragments or in one written pending section, never both; `check-pr` and `check-state` refuse both, naming the fragments and `assemble` |
 | A refusal | Names the fragment: a label two fragments share, a heading or kind it does not allow, an entry without a heading, marker or label, or a misnamed file |
-| `sync` | Stamps the version the fragments bump to and writes no section. Like `assemble`, it refuses a version whose section is too large to publish, before its first write |
+| `sync` | Stamps the version the fragments bump to and writes no section. Like `assemble`, it refuses a version whose section is too large to publish, and a `Cargo.toml` in which it cannot replace the version and nothing else, before its first write |
 | `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. In a repository with a changelog archive, described below, it also needs `--date YYYY-MM-DD --summary-file <file>`, and writes them with the comparison link; without an archive it refuses both options. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
 
@@ -646,7 +646,7 @@ Three planes check release state, from cheapest to authoritative:
 
 | Plane | What runs | Blocks |
 |---|---|---|
-| Pre-push | `release.py preflight` for each pushed branch | only a push that breaks a release tree its base kept valid |
+| Pre-push | `release.py preflight` for each pushed branch | only a push that breaks a release tree its base kept valid, also with a version too large to publish |
 | `codeflow integrate` | `release.py check-state --structural` in the test stage | an invalid tree |
 | CI, `codeflow-release.yml` | `release impact` (full `check-pr`) on pull requests; `release state` on pushes to `main`; a line push starts no run | yes |
 
@@ -715,9 +715,11 @@ text stays frozen, and pending entries still live in fragments.
 
 Without an archive, these things change too. In each group breaking entries stand
 first. `assemble` checks the released text before its first write. `assemble` and
-`sync` also check the size of the new version and the form of `Cargo.toml` before
-theirs. When there is no fragment and the version stamps are not those of the
-changelog, `assemble` runs `sync`, which it did not do before.
+`sync` also check the size of the new version and the new text of `Cargo.toml`
+before theirs. The pre-push preflight and `verify-publication` check the size too,
+as `check-pr` and `check-state` already did. When there is no fragment and the
+version stamps or the heading are not those of the entries, `assemble` runs
+`sync`, which it did not do before.
 
 It has a price. There are two files. A page the archive links to can only be
 removed when a page stays in its place. A mistake in a rewritten version on

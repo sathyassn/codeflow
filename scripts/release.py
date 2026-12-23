@@ -2142,6 +2142,9 @@ def file_at_optional(ref: str, path: str, *, cwd: Path) -> bytes | None:
 
 
 STAMP = "<stamp>"
+# The version line of `[workspace.package]`: the key as written, then the value.
+# What follows the value stays, a line ending of either kind included.
+WORKSPACE_VERSION = re.compile(r'(?m)^(version[ \t]*=[ \t]*)"[^"\n]*"(?=[ \t]*\r?$)')
 
 
 def stamp_neutral(path: str, data: bytes | None) -> Any:
@@ -2156,7 +2159,7 @@ def stamp_neutral(path: str, data: bytes | None) -> Any:
     if path == "Cargo.toml":
         section = re.search(r"(?ms)^\[workspace\.package\]\s*$.*?(?=^\[|\Z)", text)
         if section:
-            neutral = re.sub(r'(?m)^version\s*=\s*"[^"]*"\s*$', f'version = "{STAMP}"', section.group(0))
+            neutral = WORKSPACE_VERSION.sub(rf'\g<1>"{STAMP}"', section.group(0))
             text = text[: section.start()] + neutral + text[section.end() :]
         return text
     if path == "Cargo.lock":
@@ -2190,17 +2193,24 @@ def stamp_neutral(path: str, data: bytes | None) -> Any:
 
 
 def workspace_manifest(path: Path, version: str) -> str:
-    """The text of the workspace's Cargo.toml with `version` as its version."""
+    """The text of the workspace's Cargo.toml with `version` as its version, or
+    a refusal: the new text is read again, and nothing else may differ in it."""
     text = read_source(path)
     section = re.search(r"(?ms)^\[workspace\.package\]\s*$.*?(?=^\[|\Z)", text)
     if not section:
         fail("Cargo.toml lacks [workspace.package]")
-    replacement, count = re.subn(
-        r'(?m)^version\s*=\s*"[^"]+"\s*$', f'version = "{version}"', section.group(0)
-    )
+    replacement, count = WORKSPACE_VERSION.subn(rf'\g<1>"{version}"', section.group(0))
     if count != 1:
         fail("workspace package must contain exactly one version")
-    return text[: section.start()] + replacement + text[section.end() :]
+    stamped = text[: section.start()] + replacement + text[section.end() :]
+    try:
+        expected, found = tomllib.loads(text), tomllib.loads(stamped)
+    except tomllib.TOMLDecodeError as error:
+        fail(f"Cargo.toml would not be valid TOML with version {version}: {error}")
+    expected["workspace"]["package"]["version"] = version
+    if found != expected:
+        fail(f"Cargo.toml would not hold version {version} with everything else unchanged")
+    return stamped
 
 
 def validate_metadata_paths(root: Path) -> None:
@@ -2338,7 +2348,7 @@ def assemble(args: argparse.Namespace) -> None:
     none`, since every entry keeps its label, impact and bytes. Once the
     changelog has an archive, it also writes the date, the summary and the
     comparison link. Without fragments it writes no section, and runs `sync`
-    only when the version stamps are not those of the changelog.
+    only when the version stamps or the heading are not those of its entries.
 
     Everything is checked before the first write. A run stopped between two
     writes is finished by running the same command again."""
@@ -2358,15 +2368,18 @@ def assemble(args: argparse.Namespace) -> None:
         composed.text, baseline, config, strict=False, archive=logs.archive
     )
     stamps = version_stamp_values({path: (args.root / path).read_bytes() for path in VERSION_STAMP_PATHS})
+    # What `sync` would refuse is refused here, before the fragments go and
+    # before any answer that reports success.
+    synced_text = synced_changelog(
+        replace(logs, text=composed.text), version, baseline, config, cwd=args.root
+    )
     if not composed.fragments:
-        if set(stamps.values()) == {version}:
+        if set(stamps.values()) == {version} and synced_text == composed.text:
             print(json.dumps({"status": "nothing to assemble", "fragments": []}, sort_keys=True))
         else:
             # Stopped after the last fragment was removed: only `sync` is left.
             print(json.dumps({**synchronize(args), "status": "assembled", "fragments": []}, sort_keys=True))
         return
-    # What `sync` would refuse is refused here, before the fragments go.
-    synced_changelog(replace(logs, text=composed.text), version, baseline, config, cwd=args.root)
     if set(stamps.values()) != {version}:
         workspace_manifest(args.root / "Cargo.toml", version)
     replace_source(args.root / CHANGELOG_PATH, composed.text)
@@ -2497,8 +2510,9 @@ def resolve_pr_base(args: argparse.Namespace, head: str, config: dict[str, Any])
 
 
 def tree_error(ref: str, config: dict[str, Any], state: dict[str, Any], *, cwd: Path) -> str | None:
+    """Why `check-state` would refuse the tree at `ref`, or None."""
     try:
-        validate_release_tree(ref, config, state, cwd=cwd)
+        check_publishable(cwd, ref, validate_release_tree(ref, config, state, cwd=cwd))
     except ReleaseError as error:
         return str(error)
     return None
@@ -3046,6 +3060,7 @@ def verify_publication(args: argparse.Namespace) -> None:
     )
     if not result["pending"] or args.tag != result["tag"]:
         fail("requested tag does not match selected main pending state")
+    check_publishable(args.root, source, result)
     print(json.dumps({"status": "authorized", "source": source, "tag": args.tag}, sort_keys=True))
 
 
