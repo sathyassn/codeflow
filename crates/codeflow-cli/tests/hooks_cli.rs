@@ -10275,9 +10275,16 @@ fn shell_directory_chain(count: usize, join: &str) -> String {
 /// `a_long_chain_costs_the_whole_guard_no_quadratic_work` for the whole guard
 /// and by `a_long_chain_costs_no_quadratic_work` for the text it splits. Here
 /// the guard has to refuse by itself, for the rule that judges the last
-/// command and for no other.
+/// command. The exec-guard names every rule a line breaks in one answer, so
+/// the other rules these lines break may stand beside it, and no more.
 #[test]
 fn shell_expansion_chains_have_bounded_guard_time() {
+    const BESIDE: &[&str] = &[
+        "security.dangerous_commands",
+        "security.secret_reads",
+        "git.policy_authority",
+        "git.hook_integrity",
+    ];
     let tmp = tempfile::tempdir().unwrap();
     enforced_repo(tmp.path());
     let mut failures = Vec::new();
@@ -10313,7 +10320,8 @@ fn shell_expansion_chains_have_bounded_guard_time() {
                 run()
             };
             let stderr = String::from_utf8_lossy(&out.stderr);
-            match chain_refusal(out.status.code(), &stderr, rule, control) {
+            let beside = if guard == "exec-guard" { BESIDE } else { &[] };
+            match chain_refusal(out.status.code(), &stderr, rule, beside, control) {
                 Ok(true) => {}
                 Ok(false) => println!("{case}: a time limit came first, the rule is not checked"),
                 Err(why) => failures.push(format!("{case}: {why}: {stderr}")),
@@ -10323,14 +10331,15 @@ fn shell_expansion_chains_have_bounded_guard_time() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Whether a guard refused a chain for `rule` alone (`Ok(true)`), or only
-/// because a time limit came first (`Ok(false)`). A slow host can cause that,
-/// so it is an answer for the long chain. It is none for the control, which
-/// has to show the rule.
+/// Whether a guard refused a chain for `rule`, with none but the rules
+/// `beside` it (`Ok(true)`), or only because a time limit came first
+/// (`Ok(false)`). A slow host can cause that, so it is an answer for the long
+/// chain. It is none for the control, which has to show the rule.
 fn chain_refusal(
     code: Option<i32>,
     stderr: &str,
     rule: &str,
+    beside: &[&str],
     control: bool,
 ) -> Result<bool, String> {
     if code != Some(2) {
@@ -10343,16 +10352,18 @@ fn chain_refusal(
             Ok(false)
         };
     }
-    let mut named: Vec<_> = stderr
+    let named: Vec<_> = stderr
         .split("policy rule ")
         .skip(1)
         .filter_map(|rest| rest.split_whitespace().next())
         .collect();
-    named.dedup();
-    if named == [rule] {
+    let known = |name: &&str| *name == rule || beside.contains(name);
+    if named.contains(&rule) && named.iter().all(known) {
         Ok(true)
     } else {
-        Err(format!("refused for {named:?} and not for {rule}"))
+        Err(format!(
+            "refused for {named:?}, wanted {rule} with none but {beside:?}"
+        ))
     }
 }
 
@@ -10365,9 +10376,22 @@ fn a_chain_refused_for_another_rule_fails() {
     let right = answer(expected);
     let other = answer("git.push_to_protected");
     let both = format!("{right}{other}");
+    let listed = answer("git.policy_authority");
     let limit = format!("{right}  {}", git_child_limit::child_exceeded());
     for control in [true, false] {
-        let judge = |code, stderr: &str| chain_refusal(code, stderr, expected, control);
+        let judge = |code, stderr: &str| chain_refusal(code, stderr, expected, &[], control);
+        let beside = |stderr: &str| {
+            chain_refusal(
+                Some(2),
+                stderr,
+                expected,
+                &["git.policy_authority"],
+                control,
+            )
+        };
+        assert_eq!(beside(&format!("{listed}{right}")), Ok(true));
+        assert!(beside(&listed).is_err());
+        assert!(beside(&both).is_err());
         assert_eq!(judge(Some(2), &right), Ok(true));
         assert_eq!(judge(Some(2), &format!("{right}{right}")), Ok(true));
         assert!(judge(Some(2), &other).is_err());
