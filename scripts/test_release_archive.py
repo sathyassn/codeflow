@@ -98,6 +98,20 @@ class ArchiveStartTests(ArchiveCase):
         state = self.state()
         self.assertEqual((state["version"], state["pending"], state["baseline"]), ("2.1.0", False, "2.1.0"))
 
+    def test_the_move_may_reword_an_entry_only_as_the_state_of_its_version_allows(self) -> None:
+        # Pending: the new label is an added entry, so its impact and the
+        # withdrawal are declared. Public: the archive holds the original.
+        self.repo.archive(self.new.replace("**Add a flag.**", "**The command has a flag.**"))
+        self.refused("declared impact none must equal the impact of the pending entries", state=False)
+        head = command(self.repo.root, "git", "rev-parse", "HEAD")
+        with self.assertRaisesRegex(release.ReleaseError, "requires withdrawal rationale"):
+            check_pr_json(self.repo, self.base, head, self.repo.body("minor"))
+        result = check_pr_json(self.repo, self.base, head, self.repo.body("minor", withdrawal="clearer words"))
+        self.assertEqual((result["added"], result["withdrawn"]), (["The command has a flag."], ["Add a flag."]))
+        publish(self.repo, "2.1.0", self.base)
+        result = check_pr_json(self.repo, self.base, head, self.repo.body("none"))
+        self.assertEqual((result["added"], result["withdrawn"]), ([], []))
+
     def test_a_public_version_keeps_its_published_text_in_the_archive(self) -> None:
         # The words differ, and both the target and the archive hold them: only
         # the comparison with the release can refuse this.
