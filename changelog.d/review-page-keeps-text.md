@@ -23,3 +23,19 @@
   Turning Comment off or opening another note now says that the note is not
   saved yet. Text you add while the note is being saved stays in the editor, and
   a reload brings the open editor back.
+
+<!-- codeflow:release-impact patch -->
+- **A note you emptied is no longer sent with its old text.** End review and
+  Submit review now ask about it first, as about any other unsaved edit.
+
+<!-- codeflow:release-impact patch -->
+- **Remove now also closes the open editor of that note.** Undo brings the note
+  back with the text that was in the editor.
+
+<!-- codeflow:release-impact patch -->
+- **Sending a review again after a lost answer and a reload no longer records it
+  twice.** The page keeps the number of the review with your draft.
+
+<!-- codeflow:release-impact patch -->
+- **A reload no longer loses a note whose picture is still being made.** The note
+  comes back without its picture.
