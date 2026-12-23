@@ -1,47 +1,42 @@
 # Changelog standard
 
 A changelog tells the people who use a project what changes for them. This page
-says how to write one, for CodeFlow and for every repository that uses it. It
-follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and
-[Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+says how to write one. It holds for every repository of ours, with or without
+CodeFlow. It follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)
+and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
-## The rules
+The first list is the owner's order. The second list is our addition to it.
 
-**Versions**
+## The rules the owner ordered
 
 - The newest version comes first.
-- Each version shows its number, its release date as `YYYY-MM-DD`, and a link
-  to the comparison with the version before it. The first version links to its
-  tag.
-- Changes that are not released yet may stand under `Unreleased` at the top.
-
-**Summary**
-
+- Each version shows its number, its date and a link to the comparison with the
+  version before it.
 - Each version begins with a summary of 2 to 5 lines that says what a user
   notices.
-- If something breaks, the summary says so.
-
-**Groups**
-
 - After the summary come the groups, in this order: Added, Changed, Deprecated,
-  Removed, Fixed, Security.
-- Each group appears at most once, and only when it has an entry.
+  Removed, Fixed, Security. Each appears at most once, and only when it has an
+  entry.
+- An entry is one or two plain sentences about what a user notices.
+- An entry names no customer or person and no internal path, and does not tell
+  the history of the task.
+- A breaking change, and what to do about it, is easy to find.
 
-**Entries**
+## What we added
 
-- An entry is one or two plain sentences about what a user notices. A bold
-  first sentence counts as one of them.
-- A change that no user notices gets no entry.
-- An entry names no customer or person. It carries no task, decision or pull
-  request number and does not tell how the work went.
-- An entry names no path inside the project's own source code. A command, a
+- The date is the day the release was prepared, written as `YYYY-MM-DD`, and it
+  stays as written.
+- The first version has nothing to compare with, so it links to its tag.
+- Changes that are not released yet may stand under `Unreleased` at the top.
+- A breaking entry starts with **Breaking:**. Its first sentence says what stops
+  working, its second says what to do. Breaking entries stand before the others
+  in their group, and the summary mentions them.
+- An entry carries no task, decision or pull request number.
+- An internal path is a path in the project's own source code. A command, a
   setting or a file that users have in their own repository is fine.
-- When one entry needs more room, link to a page that explains it.
-
-**Breaking changes**
-
-- The entry starts with **Breaking:** and stands first in its group. Its first
-  sentence says what stops working, its second says what to do.
+- A bold first sentence counts as one of the two sentences.
+- A change that no user notices gets no entry.
+- When an entry needs more room, it links to a page that explains it.
 
 ## One entry, before and after
 
@@ -67,13 +62,13 @@ The same change by the standard:
 
 ## Template for a version
 
-Replace the words in angle brackets and delete the groups you do not use.
+Replace the words in angle brackets and delete the groups you do not use. Leave
+out **Breaking:** when nothing breaks.
 
 ```markdown
 ## [<X.Y.Z>] - <YYYY-MM-DD>
 
-<What a user notices in this version, in 2 to 5 lines. Say whether anything
-breaks.>
+<What a user notices in this version, in 2 to 5 lines.>
 
 ### Added
 
@@ -103,9 +98,13 @@ breaks.>
 [<X.Y.Z>]: https://github.com/<owner>/<project>/compare/v<previous>...v<X.Y.Z>
 ```
 
+The link of the first version is
+`https://github.com/<owner>/<project>/releases/tag/v<X.Y.Z>`. A project on
+another host uses that host's addresses.
+
 ## Template for an empty changelog
 
-Delete the line about older versions when there is no archive.
+This works before the first release, because it links to no version.
 
 ```markdown
 # Changelog
@@ -114,11 +113,13 @@ This file says what changes for the users of <project>, newest version first.
 It follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
-Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
-
 ## [Unreleased]
+```
 
-[Unreleased]: https://github.com/<owner>/<project>/compare/v<X.Y.Z>...HEAD
+If older versions stand in an archive, add this line before `Unreleased`:
+
+```markdown
+Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 ```
 
 ## In CodeFlow's own repository
@@ -126,8 +127,8 @@ Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 - Entries that are not released yet stand in `changelog.d/`, one file per pull
   request, so the changelog has no `Unreleased` part.
 - The release tool needs a bold first sentence and an impact comment for each
-  entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. The
-  comment is not visible to readers.
-- The release tool does not accept a date on a version before its release, and
-  it refuses every edit of a released version. Until the tool is changed, the
-  version being prepared stays undated here.
+  entry there. [Contributing](CONTRIBUTING.md#releasing) shows the form. Readers
+  do not see the comment.
+- Until TSK-1772 changes the release tool, it refuses a date on the version
+  being prepared, and it refuses changes to the text of a released version. So
+  that version stays undated here, and old versions stay as they are.

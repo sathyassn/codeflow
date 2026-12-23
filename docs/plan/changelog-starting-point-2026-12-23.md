@@ -8,26 +8,26 @@ it.
 
 **Archive the old file unchanged and start a clean one.** Rewriting old versions
 is optional and can follow later, because the archive keeps the original text.
-CodeFlow does both: it archives its 7 released versions, and TSK-1772 rewrites
-them.
+CodeFlow does both in TSK-1772.
 
 | | Archive, then start clean | Rewrite only |
 |---|---|---|
 | Work to start | One rename and one new file | Every old entry; 558 in CodeFlow |
 | Risk of a wrong statement about an old version | None | In every rewritten entry |
-| Old wording | Linked from the new file | Only in the Git history |
 | Weak point | Two files to read | The first useful result comes late |
 
 ## How a repository starts
 
 1. Rename `CHANGELOG.md` to `CHANGELOG-ARCHIVE.md` without an edit. It stays in
-   the same folder, so its links keep working.
+   the same folder, so its links keep working. If a file with that name exists,
+   stop and look at it first; never overwrite it.
 2. Create `CHANGELOG.md` from the template, with the link to the archive.
 3. Write the next version by the standard.
+4. In a repository with CodeFlow, turn the check on, as described below.
 
-The check protects the archive. It accepts a new archive only when it equals the
-target branch's `CHANGELOG.md` byte for byte, and refuses every later change. A
-repository that already follows the standard does nothing.
+A repository without CodeFlow does steps 1 to 3, and a reviewer checks the
+result. One that already follows the standard needs only step 4. CodeFlow itself
+cannot do step 1 or 2 with today's release tool; TSK-1772 changes both together.
 
 ## What exists today, and what is missing
 
@@ -35,56 +35,100 @@ repository that already follows the standard does nothing.
 |---|---|---|
 | `changelog.d/`, only in CodeFlow's repository | One file per pull request. Unknown or repeated groups are refused, and entries without a bold label or impact comment | A place for the summary |
 | `release.py assemble` | Joins the files into one version, groups in the standard's order | Summary, date, comparison link |
-| Other `release.py` checks | Refuse a wrong version number or order, a date before the release, and any change to a released version | They would refuse TSK-1772 |
-| Check of the release text | Refuses internal comments, staging notes and text that is too long | Nothing reads the wording; people do, before the tag |
+| Protection of released versions | `CHANGELOG.md` must hold the last released version, and the text of released versions must equal the published one. Spaces at the end of a version may differ. The comparison with the published text also ignores link lines there; the pull request check does not | It cannot read an archive |
+| Making the release text | Removes impact comments and staging notes. Text that is too long for the host is cut to the bold labels, with a link. It refuses only if a comment or note is left over, or the short form is still too long | Nothing reads the wording; people do, before the tag |
 | Dash rule | Reads `docs/`, `project-management/` and the skills | Does not read the changelog |
-| Other repositories | Release impact fields in pull requests | A changelog rule, template and check |
+| Other repositories | Release impact fields in pull requests, with CodeFlow | A changelog rule, template and check |
 
-## What changes
+## The archive and the release tool change together (TSK-1772)
 
-- **`codeflow update`** brings the standard with its templates as the rule file
-  `.codeflow/rules/changelog.md`, and one policy key for the check. It never
-  creates or edits a `CHANGELOG.md`, which belongs to the project. The page
-  `docs/changelog-standard.md` then becomes a link to the rule file.
-- **`changelog.d/`** stays as it is. Each entry follows the standard when it is
-  written, so nothing is rewritten at release.
+One pull request adds the archive, the new `CHANGELOG.md` and the change to
+`release.py`. The changed tool checks:
+
+- **A plain file.** `CHANGELOG-ARCHIVE.md` is an ordinary text file in Git, in
+  the top folder. A link, a submodule or a file that is not UTF-8 text is
+  refused.
+- **The same text.** A new archive equals the target branch's `CHANGELOG.md`
+  byte for byte.
+- **The last released version.** If the last release came before the archive,
+  that version must stand in the archive with its published text. If the release
+  already has an archive, both files are compared with that release.
+- **An archive that already exists.** It stays byte for byte as it is on the
+  target branch. It cannot be added a second time, replaced or removed.
+- **Rewritten old versions.** `CHANGELOG.md` may hold a rewritten old version only
+  when the archive holds the original.
+- **Links to old versions.** `CHANGELOG.md` links to the archive, every version
+  stands in at least one of the two files, and relative links in the archive
+  still lead to a file. A link elsewhere in the repository to the heading of an old
+  version is changed to the archive. Today there is none.
+
+If one of these fails, or one of the two files is missing, the tool refuses and
+changes nothing. Released versions in the new file are protected as before.
+
+## What changes besides
+
+- **`changelog.d/`** stays as it is; its entries follow the standard.
 - **`assemble`** takes the summary and the date as input, writes them with the
-  comparison link, and refuses to run without them.
-- **Publication** refuses a date that is neither the current day in UTC nor the
-  day before. If a release slips further, a small pull request corrects the date.
-- **Released text stays protected.** In the pull request that adds the archive,
-  the protection moves from the old text in `CHANGELOG.md` to the archive. The
-  new text is protected from then on.
+  comparison link, and refuses to run without them. The date is the day the
+  release was prepared. Publication does not compare it with the clock, so a
+  stopped release can be tried again from the same source.
+- **`codeflow update`** brings the standard as the rule file
+  `.codeflow/rules/changelog.md`. It never creates or edits a `CHANGELOG.md`. The
+  page `docs/changelog-standard.md` then becomes a link to the rule file.
 
-## What the later check does (TSK-1773)
+## How the check is turned on (TSK-1773)
 
-It runs in `codeflow ci`, in every repository, and judges only what a pull
-request adds or changes. What `release.py` already refuses is not built again.
+- One policy key sets the check to `off`, `warn` or `block`. While the key is
+  missing, nothing is checked.
+- **An update never adds the key.** The key is not in the policy file CodeFlow
+  ships; an update adds only keys that are. This also holds for new repositories.
+- The repository adds the key itself in step 4. Before that, every `codeflow`
+  that reads its policy must know the key: the program on each computer and the
+  version its CI uses. An older one refuses the whole policy file, even when the
+  key says `warn`.
+- We recommend `warn` until the first version by the standard is released, then
+  `block`.
 
-| Refuses, because a program can be certain | Only warns, because it needs judgement |
+## What the check does
+
+It runs in `codeflow ci` and reads `CHANGELOG.md` and the archive. It judges only
+versions that the pull request adds or changes.
+
+| Refuses, because the file itself shows it | Only warns |
 |---|---|
-| A version without a valid number, or out of order | A summary outside 2 to 5 lines |
-| A numbered version without a date, comparison link or summary | An entry longer than two sentences |
-| An unknown, repeated, empty or misplaced group | Text that looks like a source code path |
-| A CodeFlow record number, such as a task or decision, in an entry | An em or en dash |
-| A pull request declared as breaking without a **Breaking:** entry | A shipped change without an entry |
-| A changed or removed archive | |
+| A version that stands twice or out of order | A summary outside 2 to 5 lines |
+| A version without a date, a link or a summary | An entry longer than two sentences |
+| An unknown, repeated, empty or misplaced group | A task or decision number, a source code path, or a dash |
+| A changed or removed archive | A heading in a form it does not know |
+| | A pull request declared as breaking without a **Breaking:** entry |
+| | A shipped change without an entry |
+| | Anything it finds in `changelog.d/` |
 
-- Names of customers and people are checked by the reviewer. A program cannot
-  recognise them, and a list of forbidden names would publish them.
-- An existing repository starts with warnings only, and turns refusal on once it
-  has started with the standard. CodeFlow and new repositories refuse at once.
+The last three need more than the changelog: the entry may stand in `changelog.d/`
+or be written later by a release tool. Names of customers and people are checked
+by the reviewer, because a list of forbidden names would publish them.
+
+The check knows these forms:
+
+| Part | Form |
+|---|---|
+| Version | `## [1.2.3] - 2026-12-23`; `## [1.2.3]` alone is a version without a date |
+| Version before the final one | `## [1.2.3-rc.1] - 2026-12-23`; it is older than `1.2.3`, as Semantic Versioning orders them |
+| Withdrawn version | `## [1.2.3] - 2026-12-23 [YANKED]` |
+| Not released yet | `## [Unreleased]`, above all versions; it needs no date, link or summary |
+| Link | A line `[1.2.3]: https://...` anywhere in the file, with the same text as in the heading |
+
+A heading in another form, such as one a release tool writes, gives a warning and
+is not judged further. CodeFlow's own `release.py` accepts only final versions,
+without a part such as `-rc.1`, and that stays.
 
 ## What it costs
 
-- **TSK-1772:** 558 entries to check against the old text, 448 of them in 4.0.0
-  and 3.0.0. The same pull request changes `release.py`, two tests and one scan
-  that name `CHANGELOG.md`, the release runbook and its checklist, and adds a
-  decision record that amends ADR-0062 and ADR-0082. It alters a protection of
-  released text, so a reviewer from another model family reads it.
-- **TSK-1773:** one rule file, one policy key and one check, with tests. An older
-  `codeflow` refuses a policy file with an unknown key, so users must upgrade the
-  program before they run `codeflow update`.
-- **Other repositories:** one small pull request each. Where another tool writes
-  the changelog, it must be set to the standard's groups, or the check stays at
-  warnings.
+- **TSK-1772:** the archive and the change to `release.py`, with tests; two tests
+  and one scan that name `CHANGELOG.md`; the release configuration, runbook and
+  checklist; and a decision record that amends ADR-0062 and ADR-0082. Rewriting
+  is extra: 558 entries to check against the old text, 448 of them in 4.0.0 and
+  3.0.0.
+- **TSK-1773:** one rule file, one policy key and one check, with tests.
+- **Other repositories:** one small pull request each, and with CodeFlow a second
+  one to turn the check on, after its programs and CI are up to date.
