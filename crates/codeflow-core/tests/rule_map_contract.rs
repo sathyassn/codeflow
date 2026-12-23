@@ -101,6 +101,7 @@ const C1_HEADINGS: &[(&str, &str)] = &[
         "claude/skills/cf-method/references/autonomy.md",
         "Multi-session coordination",
     ),
+    ("rules/worktrees.md", "Where a branch starts"),
     ("rules/worktrees.md", "Work-start check"),
     ("rules/worktrees.md", "Cleanup"),
     ("rules/writing.md", "Replies and status"),

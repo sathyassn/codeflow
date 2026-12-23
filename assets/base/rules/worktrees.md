@@ -40,6 +40,30 @@ marks the session, and only warn a human at their own terminal. `codeflow
 doctor` reports the root branch, a root checkout off it or holding task
 edits, and a linked worktree outside `git.worktree_locations`.
 
+## Where a branch starts
+
+All work starts from the latest `main`. Only an epic has an integration line.
+Its tasks start from the latest head of that line, go back to it, and
+conflicts are resolved there. Nothing starts from another task's branch, from
+an old line or from a local copy.
+
+- **Latest** means the head just fetched from the remote, `origin/main` or
+  `origin/<line>`. Only a repository with no remote uses its own branch.
+- **`main`** here is the repository's default branch. For an umbrella's own
+  files it is the umbrella's root branch ("Where work happens").
+- **A task whose predecessor has not landed** has three ways forward:
+  - It waits until the predecessor is on `main`, then starts from there. An
+    epic's line first merges `main`, and its task starts from the line's new
+    head.
+  - Both tasks belong to one epic: the predecessor lands on the epic's line,
+    then the task starts from the line's new head.
+  - The two are one task, when neither can land without the other.
+
+`codeflow work claim` does not enforce this yet: it still starts a task from a
+predecessor's reviewed head that has not landed, when you name it with `--on`,
+and from another line's head, when a completed predecessor is only there, so
+use neither start.
+
 ## Work-start check
 
 Before a task's first branch, worktree, commit, merge, rebase, push, or
@@ -58,17 +82,13 @@ delete mutation, make three ordered work-start assertions:
    three assertions inside the new worktree. Absence alone never authorizes
    repair.
 3. **CURRENCY:** `codeflow work claim <id>` fetches and selects the live
-   tip holding the needed work: the task's target, or a predecessor's line
-   when its completed work has not reached the target. Two unmerged source
-   lines require line sync first. An unlanded predecessor uses its exact
-   reviewed head with `--on TSK-NNN@<sha>`. The claim records its base and
-   source in Git. `work start` fetches and refuses a HEAD missing that base;
-   a source advancing after the claim does not revoke it. An explicit new
-   reviewed pin renews only a reviewed claim after current review, ancestry
-   and planning checks pass and Git records the new base. Without claim
-   metadata, start requires the base selected from the current fetched refs.
-   A failed fetch refuses admission. Before review, merge the target's current
-   tip into the task branch; `codeflow ci` warns until it is contained.
+   head of the task's target; check that it is the start "Where a branch
+   starts" names. The claim records its base and source in Git. `work start`
+   fetches and refuses a HEAD missing that base; a source advancing after the
+   claim does not revoke it. Without claim metadata, start requires the base
+   selected from the current fetched refs. A failed fetch refuses admission.
+   Before review, merge the target's current tip into the task branch;
+   `codeflow ci` warns until it is contained.
 
 Work claims count local branches, branches on `origin` when configured, and
 branches on the target's fetch remote. Other remote branches are reported as

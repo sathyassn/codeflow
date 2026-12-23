@@ -65,8 +65,7 @@ Four rules hold everywhere:
 The smallest unit of work is a standalone task: it has no epic, its record is
 allocated on its own branch with `codeflow task new --standalone-reason`, and
 its record and code land in the same reviewed PR. That PR is its own
-candidate: it lands on the integration line it targets, or, when it targets
-`main`, it is the PR the operator merges.
+candidate and goes to `main`, where the operator merges it.
 
 ## 2. From a spec to an epic and tasks
 
@@ -178,7 +177,7 @@ reviewer; another task's criteria are never changed from this PR.
 
 ```text
  PER TASK
- worktree and work start (from the line tip, or a predecessor's reviewed head)
+ worktree and work start (worktree rules, "Where a branch starts")
        |
        v
  build, with the tests in the same change
@@ -261,9 +260,9 @@ reviewer; another task's criteria are never changed from this PR.
 - The review stages, the finder's delta confirmation, the final holistic
   pass and when review ends are stated once in the discipline rules,
   "Review verdicts".
-- A later task may build on a predecessor's exact reviewed head before that
-  predecessor lands, named with `--on TSK-A@<sha>`. The predecessor still
-  lands first; a change to it after review means rebase and recheck.
+- A task never builds on a predecessor that has not landed.
+  `.codeflow/rules/worktrees.md` "Where a branch starts" says what it does
+  instead.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 ### Task states
@@ -299,7 +298,7 @@ reviewer; another task's criteria are never changed from this PR.
 
 | Other situation | What happens |
 |---|---|
-| A predecessor you built on changes after review | Rebase on its new reviewed head and recheck what it touches |
+| A predecessor changes after you started from its landed work | Once the change lands, merge the target's latest head into the task branch and recheck what it touches |
 | An approved spec needs a change | Before it ships: amended in place, reviewed. After: frozen, a new record carries the change |
 | One decision changes several epics | One planning amendment names each epic on its `Task:` line and carries its docs and the `AGENTS.md` project section; it lands on `main` once and each integration line merges `main` (ADR-0078) |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review (any other family counts as cross-family); only when none is available, recorded as reduced assurance naming the review that is missing; never faked, never silently waived, never turned into a finding |

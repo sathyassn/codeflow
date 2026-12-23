@@ -45,7 +45,7 @@ Delivery, in the order work moves:
 | take a request | Select mode. Name outcome, user, proof and scope. | `workflow-discipline.md` "Planning" |
 | plan work | Plan once, with criteria and dependencies. | `workflow-discipline.md` "Planning" for sizing; `git-rules.md` "Bodies of work" |
 | settle design | Settle direction before building. | `workflow-discipline.md` "Challenge decisions" |
-| start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Pin unlanded predecessors to their reviewed SHA. | `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
+| start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Start the branch only where the branch rule allows. | `worktrees.md` "Where a branch starts"; `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
 | build | Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full gate belongs to the landing candidate. | `workflow-discipline.md` "Write only what earns its keep" |
 | verify | Exercise the real journey and disclose gaps. | `workflow-discipline.md` "Prove it at every surface" |
 | open a PR | One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. the `Task:` line names the tracked unit. | MUST OPEN `git-rules.md` "PR bodies" (CI evidence) |

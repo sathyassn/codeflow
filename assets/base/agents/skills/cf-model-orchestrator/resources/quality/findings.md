@@ -28,10 +28,11 @@ docs), refine it during verification into the actual impact set, and classify
 analogous occurrences by mechanism and materiality. Same-cause occurrences
 to fix now are repaired together; other discoveries route
 through `fix now`, `track once` or `drop` under [materiality](materiality.md);
-separately authorized work stacks only where a dependency justifies it. Run
-the tests of the change's dependents and consumers and of the journey the
-change sits in, and verify each same-mechanism sibling repaired with it; the
-consumers' checks are the targeted tests "Prove it at every surface" defines.
+separately authorized work gets its own branch, started where
+`.codeflow/rules/worktrees.md` "Where a branch starts" says. Run the tests of
+the change's dependents and consumers and of the journey the change sits in,
+and verify each same-mechanism sibling repaired with it; the consumers' checks
+are the targeted tests "Prove it at every surface" defines.
 
 ### Findings and remedies
 
@@ -75,8 +76,8 @@ decision goes to the operator in the departure form under
 [blocker navigation](blockers-and-gates.md) only when resolution needs
 operator-owned intent, authority or risk acceptance.
 
-Apply the accepted batch as one apply-and-verify cycle (stacked dependents from
-Change impact stay separate) and re-verify the impact set. The finder
+Apply the accepted batch as one apply-and-verify cycle (separately authorized
+work from Change impact stays separate) and re-verify the impact set. The finder
 confirms each material fix on the delta, as "Review verdicts" in
 `.codeflow/rules/workflow-discipline.md` says. A cycle that introduces an attributable regression is a failed cycle. The required gates and the [completion](completion.md) section
 are unchanged.
