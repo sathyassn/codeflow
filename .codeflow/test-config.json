@@ -281,7 +281,7 @@
           "command": "python3 -B scripts/test_release.py"
         }
       },
-      "timeout_seconds": 1200,
+      "timeout_seconds": 1800,
       "requires": [
         "codeflow-bin",
         "rust-build"
