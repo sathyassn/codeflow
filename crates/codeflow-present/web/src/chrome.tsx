@@ -77,7 +77,7 @@ interface PendingPin {
   readonly clientY: number;
   readonly targetRect?: DOMRect;
   /** The element an element pin resolved to, for "select enclosing". */
-  readonly element?: Element;
+  readonly element?: Element | undefined;
   /** The top of the selected line, where a text note's marker points. */
   readonly lineTop?: number;
 }
@@ -193,10 +193,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [regionDraft, setRegionDraft] = useState<RegionDraft | null>(null);
   const [markerEpoch, setMarkerEpoch] = useState(0);
   const [hintMode, setHintMode] = useState<HintMode>("element");
-  const [pendingPin, setPendingPin] = useState<PendingPin | null>(null);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [composerBody, setComposerBody] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingPin, setPendingPin] = useState<PendingPin | null>(draft?.editor?.pin ?? null);
+  const [composerOpen, setComposerOpen] = useState(Boolean(draft?.editor));
+  const [composerBody, setComposerBody] = useState(draft?.editor?.body ?? "");
+  const [editingId, setEditingId] = useState<string | null>(draft?.editor?.editingId ?? null);
   const [discardPrompt, setDiscardPrompt] = useState<string | null>(null);
   const [removedNote, setRemovedNote] = useState<{ note: PendingFeedback; index: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -254,6 +254,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const pressTargetRef = useRef<Element | null>(null);
   const composerOpenRef = useRef(false);
   const pendingPinRef = useRef<PendingPin | null>(null);
+  // The keyboard handler outlives the render it was made in, so it reads this.
+  const editingIdRef = useRef<string | null>(null);
   const pinCaptureRef = useRef<(c: CapturedTarget, x: number, y: number, o?: PinOptions) => void>(() => undefined);
   const saveComposerRef = useRef<() => void>(() => undefined);
   const settingsOpenRef = useRef(false);
@@ -273,6 +275,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   notesRef.current = notes;
   composerOpenRef.current = composerOpen;
   pendingPinRef.current = pendingPin;
+  editingIdRef.current = editingId;
   // The float is placed near the pointer, then kept inside the viewport by
   // its measured width, so ESC is never cut off (QA defect 7).
   useLayoutEffect(() => {
@@ -386,21 +389,15 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   };
 
   const armComment = (on: boolean): void => {
+    if (!on && heldByEditor()) return;
     setCommentMode(on);
     commentModeRef.current = on;
     if (!on) {
-      lastPinnedSelectionRef.current = "";
+      closeComposer();
       toolbarSelectionRef.current = null;
       setPanelOpen(false);
       setCaptureMode(null);
       captureModeRef.current = null;
-      setRegionDraft(null);
-      regionDraftRef.current = null;
-      setPendingPin(null);
-      setComposerOpen(false);
-      setComposerBody("");
-      setEditingId(null);
-      clearHot();
       dragGestureRef.current = null;
       window.getSelection()?.removeAllRanges();
       setStatus(notesCountRef.current ? `${notesCountRef.current} note${notesCountRef.current === 1 ? "" : "s"} saved as drafts · Comment off` : "Ready for review.");
@@ -442,9 +439,15 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // A layout effect: the stored draft changes in the same step as the notes
   // on the page, so a reload never brings back a note that was just sent.
   useLayoutEffect(() => {
-    if (!closedRef.current) writeDraft(config.session_id, config.revision, notes, verdict, instruction);
-  }, [notes, verdict, instruction]);
+    if (closedRef.current) return;
+    // A pin is stored with its target and place, without its live element.
+    const pin = pendingPin && { ...pendingPin, element: undefined };
+    const editor = composerOpen && isUnsaved(composerBody, editingId, notes) ? { body: composerBody, editingId, pin } : null;
+    writeDraft(config.session_id, { revision: config.revision, notes, verdict, instruction, editor });
+  }, [notes, verdict, instruction, composerOpen, composerBody, editingId, pendingPin]);
   useEffect(() => {
+    // A restored editor belongs to Comment mode, as it did before the reload.
+    if (draft?.editor) armComment(true);
     // A restored draft is named in the notes panel, never over the editor,
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
@@ -1007,6 +1010,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       setStatus("The review is being sent. Add the note when it is done.");
       return;
     }
+    if (heldByEditor()) return;
     if (notesCountRef.current >= config.review_limits.max_notes) {
       setStatus(noteLimitMessage(config.review_limits.max_notes));
       if (!commentModeRef.current) armComment(true);
@@ -1139,19 +1143,19 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       // The reviewer can leave this editor while the picture is made. What
       // they opened since then is not this save's to close.
       if (pendingPinRef.current !== pendingPin) return;
-      lastPinnedSelectionRef.current = "";
-      window.getSelection()?.removeAllRanges();
+      // Text added since Save was pressed stays open, as an edit of this note.
+      const typed = composerTextRef.current?.value.trim();
+      if (typed && typed !== body) {
+        editingIdRef.current = clientId;
+        setEditingId(clientId);
+        return;
+      }
     }
-    clearHot();
-    setRegionDraft(null);
-    regionDraftRef.current = null;
-    setPendingPin(null);
-    setComposerOpen(false);
+    window.getSelection()?.removeAllRanges();
+    closeComposer();
     // At once, as for the note: a review that waited for this save must not
     // take the closed editor for an open one.
     composerOpenRef.current = false;
-    setComposerBody("");
-    setEditingId(null);
     if (!sheetLayout()) setPanelOpen(true);
     else {
       setPanelOpen(true);
@@ -1162,7 +1166,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     void saveComposer();
   };
 
-  function cancelComposer(): void {
+  /** Closes the editor and lets go of its target. Callers settle unsaved text first. */
+  function closeComposer(): void {
     setDiscardPrompt(null);
     releaseCapturedSelection(pendingPinRef.current);
     setComposerOpen(false);
@@ -1179,17 +1184,16 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   function editorHasUnsavedText(): boolean {
     if (!composerOpenRef.current) return false;
     const typed = composerTextRef.current?.value ?? "";
-    const saved = editingId ? notesRef.current.find(note => note.client_id === editingId)?.body ?? "" : "";
-    return Boolean(typed.trim()) && typed !== saved;
+    return isUnsaved(typed, editingIdRef.current, notesRef.current);
   }
 
   function requestCancelComposer(): void {
     // Ask only when typed words would be lost.
     if (editorHasUnsavedText()) setDiscardPrompt("Discard this unsaved note?");
-    else cancelComposer();
+    else closeComposer();
   }
 
-  /** Keeps the review open while the editor holds unsaved text, and says so in the editor. */
+  /** True while the editor holds unsaved text, and says so in the editor: nothing may close or replace it then. */
   function heldByEditor(): boolean {
     if (!editorHasUnsavedText()) return false;
     setDiscardPrompt("This note is not saved yet.");
@@ -1206,7 +1210,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   }
 
   function openNoteEditor(note: PendingFeedback, at?: { x: number; y: number }): void {
-    if (submittingRef.current) return;
+    if (submittingRef.current || heldByEditor()) return;
     editAtRef.current = at ?? null;
     setDiscardPrompt(null);
     setEditingId(note.client_id);
@@ -1829,14 +1833,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
             type="button"
             class="esc"
             data-testid="float-esc"
-            onClick={() => {
-              releaseCapturedSelection(pendingPin);
-              setPendingPin(null);
-              lastPinnedSelectionRef.current = "";
-              clearHot();
-              setRegionDraft(null);
-              regionDraftRef.current = null;
-            }}
+            onClick={closeComposer}
           >
             Cancel
           </button>
@@ -1875,7 +1872,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           {discardPrompt ? <div class="cf-discard" role="alert" data-testid="discard-prompt">
             <p>{discardPrompt}</p>
             <button type="button" onClick={() => { setDiscardPrompt(null); composerTextRef.current?.focus(); }}>Keep writing</button>
-            <button type="button" data-testid="discard-note" onClick={cancelComposer}>Discard note</button>
+            <button type="button" data-testid="discard-note" onClick={closeComposer}>Discard note</button>
           </div> : null}
           <div class="row">
             <button type="button" class="pri" data-testid="composer-save" disabled={busy || !composerBody.trim()} onClick={saveComposer}>
@@ -1889,7 +1886,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
                 disabled={busy}
                 onClick={() => {
                   removeNote(editingId);
-                  cancelComposer();
+                  closeComposer();
                   setStatus("Note removed.");
                 }}
               >
@@ -2384,11 +2381,18 @@ interface Draft {
   readonly notes: readonly PendingFeedback[];
   readonly verdict: ReviewVerdict | "";
   readonly instruction: string;
+  /** The open editor, while it holds words no note has. */
+  readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction }: Pick<Draft, "notes" | "verdict" | "instruction">): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "";
+function hasDraft({ notes, verdict, instruction, editor }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor);
+}
+
+/** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note. */
+function isUnsaved(typed: string, editingId: string | null, notes: readonly PendingFeedback[]): boolean {
+  return Boolean(typed.trim()) && typed !== (notes.find((note) => note.client_id === editingId)?.body ?? "");
 }
 
 const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
@@ -2404,13 +2408,13 @@ function readDraft(sessionId: string): Draft | null {
 
 // The stored draft keeps the reviewer's words and anchors, never a picture of
 // the page: a note restored after a reload is sent without its picture.
-function writeDraft(sessionId: string, revision: number, notes: readonly PendingFeedback[], verdict: ReviewVerdict | "", instruction: string): void {
-  if (!hasDraft({ notes, verdict, instruction })) {
+function writeDraft(sessionId: string, draft: Draft): void {
+  if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;
   }
   try {
-    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({ revision, notes: notes.map(withoutPicture), verdict, instruction }));
+    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({ ...draft, notes: draft.notes.map(withoutPicture) }));
   } catch {
     // Storage full or unavailable: give up quietly, the notes stay on screen.
   }

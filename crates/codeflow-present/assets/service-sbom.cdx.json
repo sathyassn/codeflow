@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-SFFBVNT2.js.br",
-      "name": "service/app-SFFBVNT2.js.br",
+      "bom-ref": "service/app-PNNELWAA.js.br",
+      "name": "service/app-PNNELWAA.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "4db09c1ea1128be73fb9cdd8b10e028be7cdfc0df494a60d4f9989400e84ea02"
+          "content": "0ea4d8237c8f4c387a6d7b895a38db760bcf03f9b259b446187099c5ac6db6c7"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-SFFBVNT2.js.gz",
-      "name": "service/app-SFFBVNT2.js.gz",
+      "bom-ref": "service/app-PNNELWAA.js.gz",
+      "name": "service/app-PNNELWAA.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "e63c4e006932f9ec9fd6773779e6bc66861a330e6cdbb92b9a35faac6416fcea"
+          "content": "17044ed89cf6cfc5637431253a7759e500db55c73d75dc0ffd977dc969be8777"
         }
       ]
     },

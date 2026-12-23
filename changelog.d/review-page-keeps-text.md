@@ -17,3 +17,9 @@
 <!-- codeflow:release-impact patch -->
 - **Starting a second note while the first is being saved no longer loses the
   second one's text.** The end of a save now closes only its own editor.
+
+<!-- codeflow:release-impact patch -->
+- **The review page no longer drops the text of an open note without asking.**
+  Turning Comment off or opening another note now says that the note is not
+  saved yet. Text you add while the note is being saved stays in the editor, and
+  a reload brings the open editor back.
