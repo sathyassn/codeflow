@@ -148,7 +148,7 @@ the project accepts.
    `codeflow init --minimal` or a higher tier. For a new one, run:
 
    ```sh
-   mkdir myproject && cd myproject && git init
+   mkdir myproject && cd myproject && git init -b main
    codeflow init --standard --yes    # scaffold; offline; sane defaults
    ```
 
@@ -449,10 +449,44 @@ Install the chosen v4 release. Repeat this checklist in each repository.
 
 | Step | Action |
 |---|---|
-| Preserve local notes | Start clean. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
+| Save the starting state | Start clean. Write down the starting commit and the version `codeflow --version` prints; the [way back](#way-back-to-the-earlier-version) needs both. If you created the optional `.codeflow/review-notes.md`, save a private copy. The scaffold manifest excludes this file, so `codeflow update` never overwrites it. Never copy notes between repositories. |
 | Refresh | For pinned CI, land the [pin update](#update) first. Run `codeflow update` on a fresh branch. Resolve `.new` proposals and rerun until clean. |
 | Inspect | Review managed files, baseline and manifest together. Preserve local policy and required checks. Compare notes byte for byte and restore any changes before committing. |
 | Verify | Run `codeflow validate --docs` and `codeflow test --mode quick`. Inspect a [shadow receipt report](cli.md#review-verdict-receipts) and confirm the CI triggers. |
+
+#### Way back to the earlier version
+
+These steps restore the managed files, the CI pin and the earlier binary
+together. If no pull request of the update has landed, delete its branches and
+go to step 4.
+
+1. Keep the newer binary installed. The hooks read the policy of the default
+   branch, and an earlier binary can refuse a policy with newer keys. On a
+   fresh branch from the default branch, revert the update and the pin in one
+   commit, the later one first:
+
+   ```sh
+   git revert --no-commit -m 1 <update-merge> <pin-merge>
+   git commit -m "revert: return codeflow to <earlier-version>"
+   ```
+
+   Leave out `-m 1` when the pull requests landed as squashed commits.
+2. Run `git diff --stat <starting-commit> HEAD`. It must list only work that
+   landed since the start. Compare the notes with your saved copy.
+3. Open one pull request. CI judges it with the newer binary. The GitLab,
+   Bitbucket and `ci-generic.sh` jobs fail every pull request that lowers the
+   pin, and `codeflow doctor` warns about it. Keep that check in place. A
+   person who may merge past a failed check reviews the diff and decides
+   about this one pull request; an agent never does.
+4. When it has landed, [install the archive](#install-the-binary) of the
+   earlier version. One binary serves every repository on a machine, so
+   first take back each repository you updated. Until then the newer binary
+   works in a returned repository and prints the version-skew warning, while
+   the earlier one refuses `codeflow update` in a repository with the newer
+   pin.
+5. Check with the earlier binary: `codeflow update` changes no file, and
+   `codeflow doctor --check managed-drift`, `codeflow validate --docs` and
+   `codeflow test --mode quick` pass.
 
 #### Fast checks for a main-only CI setup
 
