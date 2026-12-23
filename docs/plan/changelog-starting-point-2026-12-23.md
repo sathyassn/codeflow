@@ -121,17 +121,24 @@ The check does not exist yet; TSK-1773 adds it.
 ## What the check does
 
 It runs in `codeflow ci` and reads `CHANGELOG.md` and, if there is one, the
-archive. The rules for a version hold for `CHANGELOG.md` only, and there only for
-versions that the pull request adds or changes. The originals in the archive stay
-word for word as they were released and are not judged for date, link or summary.
-Duplicates and order are checked inside each file, so a rewritten version and its
-original in the archive are no duplicate.
+archive:
+
+- **For `CHANGELOG.md` only:** the rules for date, link, summary, groups and the
+  form of entries. They are checked for versions that the pull request adds or
+  changes. The originals in the archive stay word for word as they were released.
+- **For both files:** no version stands twice, and the newest comes first. Each
+  file is checked by itself, so a rewritten version and its original in the
+  archive are no duplicate.
+
+The check accepts `date unknown` only where the archive holds the original.
+`release.py` accepts real dates only; that is enough, because it writes new
+versions only and every released CodeFlow version from 2.0.0 on has a tag.
 
 | Refuses, because the file itself shows it | Only warns |
 |---|---|
 | A version that stands twice in the same file, or out of order there | A summary outside 2 to 5 lines |
 | A version in `CHANGELOG.md` without a date, a link or a summary | An entry longer than two sentences |
-| An unknown, repeated, empty or misplaced group | A task or decision number, a source code path, or a dash |
+| An unknown, repeated, empty or misplaced group in `CHANGELOG.md` | A task or decision number, a source code path, or a dash |
 | A changed or removed archive | A heading in a form it does not know |
 | | A pull request declared as breaking without a **Breaking:** entry |
 | | A shipped change without an entry |
@@ -160,11 +167,12 @@ without a part such as `-rc.1`, and that stays.
 
 - **TSK-1772:** two pull requests, with the change to `release.py` and its tests
   in the first and the archive in the second; two tests and one scan that name
-  `CHANGELOG.md`; the release configuration, runbook and checklist; and a
-  decision record that amends ADR-0062 and ADR-0082. The old changelog
-  holds 579 entries. The 21 of 4.2.0 already follow the standard; the others are
-  rewritten and checked against the old text. 4.0.0 and 3.0.0 hold 448 of them
-  and take the short form.
+  `CHANGELOG.md`; and the release configuration, runbook and checklist. The
+  reasons stand in `docs/releasing.md`; a decision record that amends ADR-0062
+  and ADR-0082 follows later. The old changelog holds 579 entries. The 21 of
+  4.2.0 are taken over as they are, with their summary and link; its heading
+  still needs the date. The others are rewritten and checked against the old
+  text. 4.0.0 and 3.0.0 hold 448 of them and take the short form.
 - **TSK-1773:** one rule file, one policy key and one check, with tests.
 - **Other repositories:** one small pull request each to start, one with the
   rewritten versions, and with CodeFlow another one to turn the check on, after
