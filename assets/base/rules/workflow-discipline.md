@@ -99,8 +99,10 @@ flaw was put off twice, the project team decides before it is put off again;
 if they do not agree, the owner does. When planning, mark each acceptance
 criterion "must" or "can follow"; an unmarked one counts as "must".
 
-A check the host requires stays required: repair or correct it, never bypass
-it. Agreement between models never turns a red check green.
+A check the host requires must pass, always: repair or correct it, never
+bypass it. A decision with an owner and a date can settle only a missed
+criterion, a small fault or a check that is not required. Agreement between
+models never turns a red check green.
 
 ## Navigate blockers
 

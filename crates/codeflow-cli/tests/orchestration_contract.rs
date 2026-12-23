@@ -1128,7 +1128,7 @@ fn design_review_and_security_roles_cannot_silently_drift() {
         "failing or missing gate cannot be overridden by model consensus",
         "A **gate** is the verification check",
         "missing *job* evidence, not a failed check",
-        "An infra-incomplete duplicate job does not",
+        "from a sibling job or a local run is the gate's evidence",
     ] {
         assert!(
             normalize_whitespace(&quality).contains(required),
@@ -2192,7 +2192,7 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
         "the merge of the part it touches waits from the start",
         "Never run the same thing again unchanged.",
         "put off again; if they do not agree, the owner does.",
-        "A check the host requires stays required",
+        "must pass, always: repair or correct it, never bypass it.",
         "an unmarked one counts as \"must\"",
     ] {
         assert!(guide.contains(sentence), "the guide lost: {sentence}");
@@ -2203,6 +2203,7 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
             .collect();
         assert!(copies.is_empty(), "{sentence:?} is repeated in {copies:?}");
     }
+    assert!(read("assets/base/claude/workflows/pipeline.workflow.js").contains(TITLE));
     let homes: Vec<_> = texts
         .iter()
         .filter(|(_, text)| text.contains(&format!("## {TITLE}")))

@@ -178,8 +178,7 @@ review at its new head (cf-method "Land in batches" where installed). Then
 one full gate runs on the exact candidate
 and is attached to the PRs it covers; a standalone PR is its own
 candidate. Decide a red gate by "When a check fails or an issue turns up"
-(`workflow-discipline.md`); a member and its dependents are dropped only when
-evidence attributes the failure to it. On green the line moves to a tree equal to the gated candidate.
-Generated files are regenerated, never hand-merged. Rebase task branches,
+(`workflow-discipline.md`). On green the line moves to a tree equal to the
+gated candidate. Generated files are regenerated, never hand-merged. Rebase task branches,
 never a shared integration branch; use `codeflow integrate` where no PR
 path exists.

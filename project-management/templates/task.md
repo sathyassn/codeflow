@@ -84,8 +84,8 @@ created: {{DATE}}
      a hard-coded or meaningless test merely to satisfy the record. The
      reviewer checks the named evidence, and unsupported claims are defects.
      List each criterion as `- AC-n (must) <criterion>` with no checkbox, or
-     with `(can follow)` in place of `(must)`; no mark counts as "must". An
-     unmet "can follow" criterion moves to its follow-up task. Ids are unique
+     with `(can follow)` in place of `(must)`; no mark counts as "must". A
+     tag that opens the criterion comes right after the mark. An unmet "can follow" criterion moves to its follow-up task. Ids are unique
      and never renumbered. This task's own PR may amend them, with a reason in
      its PR body for each one it removes. End a criterion with
      `(serves EPC-NNN AC-m)` when it serves an epic criterion, or with

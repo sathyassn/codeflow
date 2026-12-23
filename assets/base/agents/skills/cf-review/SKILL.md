@@ -262,9 +262,11 @@ For a requested policy, hook, CI, template, schema, or instruction change,
 cite the applicable rule. Use a precedent commit only as supporting evidence.
 Count a root cause once and link its related sites.
 
-Use `approved` only when all non-deferred criteria and required gates
-pass on the reviewed head or have their decision to ship under the guide,
-applicable scanner floors pass, Blocking is empty, and the required disclosures are present. A confirmed live secret,
+Use `approved` only when all non-deferred criteria and required gates,
+including applicable scanner floors, pass on the reviewed head, Blocking
+is empty, and the required disclosures are present. A check the host requires
+must pass, always. A decision under the guide, with an owner and a date, can
+settle only a missed criterion or a check that is not required. A confirmed live secret,
 reachable injection, or critical/high security finding with confirmed or
 likely confidence blocks. Otherwise return `changes_requested`. In a
 `cf-consult` review, close with `VERDICT: approved|changes_requested at <head>`.

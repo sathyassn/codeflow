@@ -6,12 +6,13 @@ its PR body show:
 - one approval of the plan's shape, with any recorded settled dissent on
   named reversible items, and for a mode without implementation the
   final research, analysis, plan or review artifact in its place;
-- every acceptance criterion not marked deferred is evidenced, and the result
+- every acceptance criterion not marked deferred is evidenced or has its
+  decision, with an owner and a date, under the discipline rules' "When a
+  check fails or an issue turns up", and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;
-- required deterministic gates are green, and each red check and unmet
-  criterion has its decision under the discipline rules' "When a check fails
-  or an issue turns up" ([what counts as a result](blockers-and-gates.md));
+- required deterministic gates are green, always; another red check has its
+  decision there ([what counts as a result](blockers-and-gates.md));
 - the PR's required evidence exists and is cited, hosted checks awaited only
   as `cf-ship` step 7 says, never an open-ended poll; the operator received
   the readiness report with the PR URL the tool printed; no agent merged a

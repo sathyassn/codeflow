@@ -267,7 +267,7 @@ relaxed checks are restored (TSK-1452):
    landing.
 4. Each failed test is decided by the guide, "When a check fails or an issue
    turns up" in `.codeflow/rules/workflow-discipline.md` (operator,
-   2026-12-22). It replaces the bar of zero failing tests here and below. A
+   2026-12-22), in place of the bar of zero failing tests. A
    release tag still needs a passed full run on its exact commit. A
    records-only pull request runs the short checks only. There is no merge
    queue and no hosted trigger on a line.
@@ -342,8 +342,8 @@ The table below is what the workflows run today, while `main` is relaxed.
 - A line has no hosted run of its own. A task lands on its line on its
   targeted tests, the quick gate and a cross-family review (ruling 3). One
   local full gate runs on the line tip before the epic's pull request into
-  `main`, and its result goes in that pull request's body. The bar is zero
-  failing tests. Windows proof comes from the nightly (today, daily) run or
+  `main`, and its result goes in that pull request's body with the decision
+  on each failed test (ruling 4). Windows proof comes from the nightly (today, daily) run or
   a manual dispatch on `main`, and from any pull request into `main` that
   touches gate, build or workflow files.
 - Verdict reuse applies only to a push to `main`. Today a push to `main`
