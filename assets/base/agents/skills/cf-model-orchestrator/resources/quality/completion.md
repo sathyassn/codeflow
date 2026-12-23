@@ -11,8 +11,10 @@ its PR body show:
   check fails or an issue turns up", and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;
-- required deterministic gates are green, always; another red check has its
-  decision there ([what counts as a result](blockers-and-gates.md));
+- each required check owed at this point has passed: the repository's own
+  full test and every check the host requires. A decision settles only a
+  missed criterion or a check that is not required, never the red required
+  check that showed it ([what counts as a result](blockers-and-gates.md));
 - the PR's required evidence exists and is cited, hosted checks awaited only
   as `cf-ship` step 7 says, never an open-ended poll; the operator received
   the readiness report with the PR URL the tool printed; no agent merged a

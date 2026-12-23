@@ -130,7 +130,7 @@ const SECURITY_VERDICT = {
 let attempts = 0; // build executions — the shared rework budget counts these
 const ctx = { analysis: '', spec: '', findings: [], buildSummary: '' };
 
-const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A check the host requires must pass, always. Settled means: a missed criterion or a check that is not required has a recorded decision with an owner and a date. Never make that decision yourself.';
+const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A required check: the repository\'s own full test and every check the host requires. It must have passed. Settled means: a missed criterion or a check that is not required has a recorded decision with an owner and a date, never the red required check that showed it. Never make that decision yourself.';
 
 // Independent gate stage: evidence-required reviewer prompt mirroring the
 // validated run's reviewer shape. Defaults to the cf-reviewer role and its
@@ -230,7 +230,7 @@ const STAGES = {
       rule: "SET your `verdict` from the SecurityFinding enums and gate state, never from prose — the gate branches on that verdict: return 'changes_requested' when any finding has severity in {critical,high} AND confidence in {confirmed,likely}, when any confirmed live secret or reachable injection is found, when any required gate or mandatory deterministic scanner fails or is missing, when any non-deferred criterion is neither verified nor settled, or when `attack_log` is empty; otherwise 'approved' (recording single-vendor reduced assurance and the assume-breach attempts actually made in `attack_log`). One finding string per issue.",
     }),
   review: gate('review',
-    'Run `codeflow validate` and `codeflow test --mode quick --strict`; a nonzero exit is changes_requested unless each failure in it is settled. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: that is not-verified, treat it as changes_requested, never as a pass.'),
+    'Run `codeflow validate` and `codeflow test --mode quick --strict`; a nonzero exit is changes_requested unless each failure in it is settled, which a required check never is. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: that is not-verified, treat it as changes_requested, never as a pass.'),
   qa: gate('qa',
     'QA lens: exercise each acceptance criterion against actual behavior — run the code and tests, record observed vs expected per criterion; an unmet criterion that is not settled fails.'),
   // Optional independent-review consult: a fresh-context second read of the built
@@ -249,7 +249,8 @@ const STAGES = {
       'Genuine cross-vendor consult is interactive-only (the cf-consult skill, CodeFlow ADR-0023); this unattended stage cannot reach that lane, so perform a rigorous independent second read yourself in this fresh context.',
       UNIT,
       'Review the built diff against the criteria, cite file:line, and challenge the builder summary rather than trusting it — verify each point against the actual diff.',
-      "Return verdict 'changes_requested' ONLY for substantive defects you can confirm; otherwise 'approved'. One finding string per issue.",
+      SETTLED,
+      "Return verdict 'changes_requested' for a substantive defect you can confirm that is not settled, and for a finding that is not clear yet: it keeps the merge waiting (point 6), so no approval. Otherwise 'approved'. One finding string per issue.",
     ].filter(Boolean).join('\n\n'),
   },
   verify: {
@@ -258,7 +259,7 @@ const STAGES = {
     schema: VERDICT,
     prompt: () => [
       `Final verification gate for: ${TASK}`, WHERE,
-      'Run the affected targeted checks, then `codeflow test --mode essential --strict` when a target in `.codeflow/test-config.json` defines an `essential` mode, else `codeflow test --mode quick --strict`; say which ran and report the exact exit code as a finding; a nonzero exit is changes_requested unless each failure in it is settled. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: a no-op is not-verified, report it as changes_requested, never approved.',
+      'Run the affected targeted checks, then `codeflow test --mode essential --strict` when a target in `.codeflow/test-config.json` defines an `essential` mode, else `codeflow test --mode quick --strict`; say which ran and report the exact exit code as a finding; a nonzero exit is changes_requested unless each failure in it is settled, which a required check never is. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: a no-op is not-verified, report it as changes_requested, never approved.',
       `Then check every acceptance criterion one by one, citing evidence per criterion in findings:\n${CRITERIA}`,
       SETTLED,
       "Verdict 'approved' only when targeted checks and that gate ran green or each failure is settled (never on a NoTargets/no-op run) and every criterion is met or settled. The primary runs the full gate once on the exact landing candidate.",
