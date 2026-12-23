@@ -23,6 +23,7 @@
 use super::shown;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 
 use clap::{ArgGroup, Args};
 use codeflow_core::hooks::{
@@ -173,7 +174,7 @@ fn arm_guard_deadline(guard: &'static str) -> std::io::Result<()> {
                 |bytes| {
                     let _ = write_stderr_unlocked(bytes);
                 },
-                finished_within,
+                Receiver::recv_timeout,
             );
             // A Git child the guard waits for would outlive it. Kept to the
             // exit, so no thread takes the killed child for an answer.
@@ -190,13 +191,13 @@ const REFUSAL_WRITE_WAIT: std::time::Duration =
 
 /// Run `write` on its own thread and wait at most `wait` for it to finish;
 /// whether it finished in time. A write that blocks keeps its thread, which
-/// the process exit ends. `hold` does the waiting ([`finished_within`]);
-/// a test gives its own and sees the wait it is asked for.
+/// the process exit ends. `receive` does the waiting: the channel's own
+/// `recv_timeout`, or a test's, which sees the wait it is asked for.
 fn write_within(
     bytes: Vec<u8>,
     wait: std::time::Duration,
     write: impl FnOnce(&[u8]) + Send + 'static,
-    hold: impl FnOnce(&std::sync::mpsc::Receiver<()>, std::time::Duration) -> bool,
+    receive: impl FnOnce(&Receiver<()>, std::time::Duration) -> Result<(), RecvTimeoutError>,
 ) -> bool {
     let (done, finished) = std::sync::mpsc::channel();
     let started = std::thread::Builder::new()
@@ -205,11 +206,7 @@ fn write_within(
             write(&bytes);
             let _ = done.send(());
         });
-    started.is_ok() && hold(&finished, wait)
-}
-
-fn finished_within(finished: &std::sync::mpsc::Receiver<()>, wait: std::time::Duration) -> bool {
-    finished.recv_timeout(wait).is_ok()
+    started.is_ok() && receive(&finished, wait).is_ok()
 }
 
 /// Write to the process's stderr through a duplicate of its descriptor or
@@ -947,6 +944,9 @@ fn session_summary(stdin: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::time::Duration;
+
     /// TSK-1082 review nit 3: the deadline's reason is written without the
     /// lock `std::io::stderr()` holds, so a main thread holding that lock
     /// cannot keep the refusal from being written.
@@ -965,51 +965,50 @@ mod tests {
         assert_eq!(result, Ok(true));
     }
 
+    /// Longer than any test run, so nothing but the end of the writer ends it.
+    const HOUR: Duration = Duration::from_secs(3_600);
+
     /// TSK-1082 review nit 3: a write that never finishes, such as one to a
     /// stderr pipe nobody reads, holds the exit back by at most the wait. The
-    /// wait is read as a value, so no clock judges it.
+    /// receiving call is asked for that wait and for no other, read as a
+    /// value, so no clock judges it.
     #[test]
     fn a_write_that_never_finishes_holds_the_exit_back_only_for_the_wait() {
-        let (_never, blocked) = std::sync::mpsc::channel::<()>();
-        let mut waits = Vec::new();
-        let finished = super::write_within(
-            b"x".to_vec(),
-            super::REFUSAL_WRITE_WAIT,
-            move |_| {
-                let _ = blocked.recv();
-            },
-            |finished, wait| {
-                waits.push(wait);
-                super::finished_within(finished, wait)
-            },
-        );
-        assert!(!finished);
         let declared = codeflow_core::hooks::limits::GUARD_REFUSAL_WRITE_WAIT.default;
-        assert_eq!(waits, [std::time::Duration::from_secs(declared)]);
-        let hang = std::time::Duration::from_secs(60);
-        assert!(super::write_within(
-            b"x".to_vec(),
-            hang,
-            |_| {},
-            super::finished_within
-        ));
+        assert_eq!(super::REFUSAL_WRITE_WAIT, Duration::from_secs(declared));
+        for wait in [super::REFUSAL_WRITE_WAIT, Duration::from_millis(10), HOUR] {
+            let (_never, blocked) = std::sync::mpsc::channel::<()>();
+            let mut asked = Vec::new();
+            let finished = super::write_within(
+                b"x".to_vec(),
+                wait,
+                move |_| {
+                    let _ = blocked.recv();
+                },
+                |_, wait| {
+                    asked.push(wait);
+                    Err(RecvTimeoutError::Timeout)
+                },
+            );
+            assert!(!finished, "a write that never finished counts as finished");
+            assert_eq!(asked, [wait]);
+        }
     }
 
-    /// The waiter keeps to the wait it is given: 10 ms, for a writer that
-    /// never finishes. The limit only catches a hang. It is the time between
-    /// the guard's own refusal and the end of its hook, and far more than
-    /// twice the longest time measured.
+    /// The end of the writer ends the wait: with the message as finished, and
+    /// without one as unfinished. A wait that slept out its hour would run
+    /// into the time limit of the test run.
     #[test]
-    fn the_waiter_gives_up_after_the_wait_it_is_given() {
-        let (_never, blocked) = std::sync::mpsc::channel::<()>();
-        let (answer, answered) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let wait = std::time::Duration::from_millis(10);
-            let _ = answer.send(super::finished_within(&blocked, wait));
-        });
-        let hang = std::time::Duration::from_secs(5);
-        let finished = answered.recv_timeout(hang);
-        assert_eq!(finished, Ok(false), "the waiter ignored its wait");
+    fn the_end_of_the_writer_ends_the_wait() {
+        let written = super::write_within(b"x".to_vec(), HOUR, |_| {}, Receiver::recv_timeout);
+        assert!(written);
+        let stopped = super::write_within(
+            b"x".to_vec(),
+            HOUR,
+            |_| std::panic::resume_unwind(Box::new("the writer stopped")),
+            Receiver::recv_timeout,
+        );
+        assert!(!stopped);
     }
 
     #[test]
