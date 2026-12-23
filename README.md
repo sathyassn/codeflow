@@ -204,6 +204,7 @@ The docs are listed in reading order, by what the reader needs next.
 
 **Maintain**
 
+- [docs/changelog-standard.md](docs/changelog-standard.md): how to write a changelog, in this and every other repository of ours
 - [docs/releasing.md](docs/releasing.md): the release runbook, and versioning in a project that uses CodeFlow
 - [docs/release-checklist.md](docs/release-checklist.md): the evidence every release needs
 - [docs/troubleshooting.md](docs/troubleshooting.md): fixing what `codeflow doctor` reports
