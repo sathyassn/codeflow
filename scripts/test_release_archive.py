@@ -611,6 +611,7 @@ class StandardFormTests(ArchiveCase):
             with self.subTest(path=path):
                 (self.repo.root / path).unlink()
                 self.repo.write(f"{path}/index.md", "now a folder\n")
+                self.refused_in_the_worktree("CHANGELOG-ARCHIVE.md links to docs/.*leads to no file")
                 self.refused("CHANGELOG-ARCHIVE.md links to docs/.*leads to no file")
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 

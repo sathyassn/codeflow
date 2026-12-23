@@ -2217,6 +2217,8 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     text = logs.text
     archived = logs.archive is not None
     validate_changelogs(logs, baseline, config, cwd=args.root)
+    if logs.archive is not None:
+        validate_archive_links(args.root, logs.archive, cwd=args.root)
     # The target comes from the worktree's fragments and any written section
     # through the one reader; a section is never written here (ADR-0082).
     composed = pending_text(
@@ -2305,6 +2307,8 @@ def assemble(args: argparse.Namespace) -> None:
         args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head
     )
     validate_changelogs(replace(logs, text=composed.text), baseline, config, cwd=args.root)
+    if logs.archive is not None:
+        validate_archive_links(args.root, logs.archive, cwd=args.root)
     version, _, _ = expected_pending(
         composed.text, baseline, config, strict=False, archive=logs.archive
     )
