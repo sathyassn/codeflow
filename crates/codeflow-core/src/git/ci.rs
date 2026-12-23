@@ -1309,9 +1309,9 @@ mod tests {
             poll_interval_seconds: 5,
             ..CiWaitConfig::default()
         };
-        // Cap the whole test at 10 s — `gh pr checks 99999999` returns
+        // Cap the whole test: `gh pr checks 99999999` returns
         // quickly whether it's a 404 (installed+auth) or a spawn error
-        // (no gh). If the environment makes gh hang longer than 10 s,
+        // (no gh). If the environment makes gh hang longer than the cap,
         // tokio::time::timeout bails out cleanly.
         // A fake `gh` that fails at once: the real spawn path runs, and no
         // request leaves the machine, which a Codex builder seat's sandbox
@@ -1331,7 +1331,10 @@ mod tests {
             dir
         };
         let fut = wait_for_ci_green(99_999_999, &cfg);
-        let result = tokio::time::timeout(Duration::from_secs(10), fut).await;
+        // On Windows the real `gh` runs, its result is not judged, and the
+        // wait may be spent in full, so it stays short there.
+        let limit = Duration::from_secs(if cfg!(unix) { 60 } else { 10 });
+        let result = tokio::time::timeout(limit, fut).await;
         GH_PROGRAM.with(|slot| *slot.borrow_mut() = None);
         // The fake refuses every `gh` call, so the wrapper must report an
         // error (here it cannot read the identity) and not hang or pass.

@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium, firefox, webkit } from "playwright-core";
 import { codeflowBinary } from "./codeflow-binary.mjs";
 import { installedChrome, playwrightBuild } from "./browser-executables.mjs";
+import { engineOptions } from "./browser-start.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const binary = codeflowBinary(repo);
@@ -46,7 +47,7 @@ for (const engine of selected) for (const width of widths) {
     const bootstrap = opened.match(/owner-private bootstrap file (.+?) in a qualified/u)?.[1];
     assert.ok(id && bootstrap,opened);
     const [browser, executablePath] = engines[engine];
-    context = await browser.launchPersistentContext(join(root,"profile"),{executablePath,headless:true,viewport:{width,height:900}});
+    context = await browser.launchPersistentContext(join(root,"profile"),{executablePath,headless:true,viewport:{width,height:900},...await engineOptions(engine,root)});
     const page = context.pages()[0] ?? await context.newPage();
     const errors=[]; page.on("pageerror",e => { errors.push(e.message); console.error(`${engine} page error: ${e.message}`); });
     const requestedAssets = new Map();

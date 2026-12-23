@@ -486,12 +486,9 @@ fn unrewritten(target: &Path, url: &str) -> Option<()> {
         &["remote", "get-url", "origin"][..],
         &["remote", "get-url", "--push", "origin"][..],
     ] {
-        let output = crate::git::command()
-            .current_dir(target)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
-            .ok()?;
+        let output =
+            crate::git::running::output(crate::git::command().current_dir(target).args(args))
+                .ok()?;
         if !output.status.success() {
             return None;
         }

@@ -158,6 +158,8 @@ export async function checkSelectionLifecycle(browser, origin) {
     await arm();
     await page.locator("details.cf-tools").evaluate((el) => { el.open = true; });
     await select("selection-repeat", 6, 12);
+    // The chip shows before the press, so a late press finds the same page.
+    await expectQuote("passed");
     await tool.dispatchEvent("pointerdown", { button: 0 });
     await page.evaluate(() => {
       getSelection().removeAllRanges();
@@ -167,6 +169,7 @@ export async function checkSelectionLifecycle(browser, origin) {
     await tool.dispatchEvent("click");
     await page.getByText("Select text inside one reviewable block, then add a note.").waitFor();
     assert.equal(await page.getByTestId("composer").count(), 0, "Invalid toolbar capture reused an older stash");
+    await dismiss();
     await select("selection-limit", 0, 17);
     await tool.dispatchEvent("pointerdown", { button: 0 });
     await tool.dispatchEvent("click");

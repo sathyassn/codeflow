@@ -492,7 +492,8 @@ fn slow_ls_remote(a: &Adopter, delay: Option<&str>) -> std::ffi::OsString {
         |delay| format!("sleep {delay}"),
     );
     let script = format!(
-        "#!/bin/sh\nfor word in \"$@\"; do\n  if [ \"$word\" = ls-remote ]; then\n    {wait}\n    break\n  fi\ndone\nexec '{}' \"$@\"\n",
+        "#!/bin/sh\nfor word in \"$@\"; do\n  if [ \"$word\" = ls-remote ]; then\n    : > '{}'\n    {wait}\n    break\n  fi\ndone\nexec '{}' \"$@\"\n",
+        remote_asked(a).display(),
         real.display()
     );
     let git = bin.join("git");
@@ -502,6 +503,13 @@ fn slow_ls_remote(a: &Adopter, delay: Option<&str>) -> std::ffi::OsString {
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap()
+}
+
+/// The file the `git` of [`slow_ls_remote`] writes when it is asked for the
+/// remote's refs.
+#[cfg(unix)]
+fn remote_asked(a: &Adopter) -> std::path::PathBuf {
+    a.temp.path().join("slow-bin").join("asked")
 }
 
 #[cfg(unix)]
@@ -680,7 +688,7 @@ fn a_head_sets_no_wait_for_the_hook_and_ci_reads_the_authority_it_names() {
 #[cfg(unix)]
 #[test]
 fn no_configured_wait_reaches_a_guard() {
-    use codeflow_core::hooks::guard_deadline::{GUARD_DEADLINE_SECS, GUARD_REMOTE_QUERY_SECS};
+    use codeflow_core::hooks::guard_deadline::GUARD_REMOTE_QUERY_SECS;
     use std::time::{Duration, Instant};
     for (seconds, attempts) in [(1, 1), (60, 5)] {
         let policy = format!(
@@ -710,8 +718,9 @@ fn no_configured_wait_reaches_a_guard() {
             took >= Duration::from_secs(GUARD_REMOTE_QUERY_SECS),
             "{took:?}"
         );
-        assert!(took < Duration::from_secs(GUARD_DEADLINE_SECS), "{took:?}");
+        // The lookup's own refusal, not the one of the guard's deadline.
         assert!(!text.contains("reached no decision"), "{text}");
+        assert!(remote_asked(&a).exists(), "{text}");
         assert!(
             text.contains(&format!(
                 "no answer within {GUARD_REMOTE_QUERY_SECS}s per attempt (1 attempt, "
@@ -730,10 +739,7 @@ fn no_configured_wait_reaches_a_guard() {
         let text = said(&guard);
         println!("authority, keys {seconds} s and {attempts} ({took:?}):\n{text}");
         assert_eq!(guard.status.code(), Some(0), "{text}");
-        assert!(
-            took < Duration::from_secs(GUARD_REMOTE_QUERY_SECS / 2),
-            "{took:?}"
-        );
+        assert!(!remote_asked(&a).exists(), "the guard asked: {text}");
     }
 }
 
@@ -870,8 +876,9 @@ fn the_guard_refuses_a_silent_remote_after_its_wait_and_a_fetch_clears_it() {
         took >= Duration::from_secs(GUARD_REMOTE_QUERY_SECS),
         "{took:?}"
     );
-    assert!(took < Duration::from_secs(GUARD_DEADLINE_SECS), "{took:?}");
+    // The lookup's own refusal, not the one of the guard's deadline.
     assert!(!text.contains("reached no decision"), "{text}");
+    assert!(remote_asked(&a).exists(), "{text}");
     assert!(
         text.contains(&format!(
             "a session guard waits at most {GUARD_REMOTE_QUERY_SECS}s for each such lookup, whatever git.remote_query_timeout_seconds says, and its {GUARD_DEADLINE_SECS}s deadline bounds the whole command"
@@ -899,14 +906,12 @@ fn the_guard_refuses_a_silent_remote_after_its_wait_and_a_fetch_clears_it() {
     {
         a.git(&["remote", "set-head", "origin", "main"]);
     }
+    std::fs::remove_file(remote_asked(&a)).unwrap();
     let started = Instant::now();
     let guard = a.codeflow_on(&silent, &["hook", "git-guard"], &payload);
     let took = started.elapsed();
     let text = said(&guard);
     println!("guard after the fetch ({took:?}):\n{text}");
     assert_eq!(guard.status.code(), Some(0), "{text}");
-    assert!(
-        took < Duration::from_secs(GUARD_REMOTE_QUERY_SECS / 2),
-        "{took:?}"
-    );
+    assert!(!remote_asked(&a).exists(), "the guard asked: {text}");
 }

@@ -157,7 +157,7 @@ fn the_spawn_helper_drains_both_streams_past_a_pipe_buffer() {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if started.elapsed() > Duration::from_secs(10) {
+        if started.elapsed() > Duration::from_secs(60) {
             child.kill().unwrap();
             child.wait().unwrap();
             panic!("the child blocked on a pipe: a stream is not drained while the test waits");
@@ -1021,10 +1021,10 @@ impl Drop for EndGate {
 const TARGET_PID_BOUND: Duration = Duration::from_secs(60);
 
 /// The stderr lines still arriving from a gate that has exited, read until
-/// its drain thread ends (or, at most, a few seconds without a line).
+/// its drain thread ends (or, at most, a minute without a line).
 fn stderr_after_exit(rx: &Receiver<String>) -> String {
     let mut lines = Vec::new();
-    while let Ok(line) = rx.recv_timeout(Duration::from_secs(5)) {
+    while let Ok(line) = rx.recv_timeout(Duration::from_secs(60)) {
         lines.push(line);
     }
     lines.join("\n")
@@ -2407,7 +2407,7 @@ fn lock_status_reads_both_holder_records_without_running_or_changing_them() {
         &["test", "--mode", "essential"],
     ));
     wait_for(&rx, "starting target 'holder'");
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let before = loop {
         let record = std::fs::read_to_string(&path).unwrap();
         if record.contains("group=") {

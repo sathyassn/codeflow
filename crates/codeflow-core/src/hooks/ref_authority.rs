@@ -208,11 +208,12 @@ fn config_entries(listing: &[u8]) -> Vec<(String, String)> {
 
 fn update_remotes(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
     // Read the same effective config as Git, including includes and global scope.
-    let config = crate::git::command()
-        .current_dir(root)
-        .args(["config", "--null", "--list"])
-        .output()
-        .map_err(|error| format!("cannot inspect remote update configuration: {error}"))?;
+    let config = crate::git::running::output(
+        crate::git::command()
+            .current_dir(root)
+            .args(["config", "--null", "--list"]),
+    )
+    .map_err(|error| format!("cannot inspect remote update configuration: {error}"))?;
     if !config.status.success() {
         return Err("cannot inspect remote update configuration; the operator checks git config --show-origin --list".into());
     }
@@ -481,16 +482,12 @@ fn fetch_option_refusal(args: &[String], pull: bool) -> Option<String> {
 /// fails refuses.
 fn configured_fetch_refusal(root: &Path) -> Option<String> {
     const INSPECT: &str = "the operator inspects git config --show-origin --get-regexp '^(remote|fetch|submodule)\\.'";
-    let output = match crate::git::command()
-        .current_dir(root)
-        .args([
-            "config",
-            "--null",
-            "--get-regexp",
-            r"^(remote\..*\.(fetch|tagopt|prunetags)|fetch\.(prunetags|recursesubmodules)|submodule\.recurse)$",
-        ])
-        .output()
-    {
+    let output = match crate::git::running::output(crate::git::command().current_dir(root).args([
+        "config",
+        "--null",
+        "--get-regexp",
+        r"^(remote\..*\.(fetch|tagopt|prunetags)|fetch\.(prunetags|recursesubmodules)|submodule\.recurse)$",
+    ])) {
         Ok(output) => output,
         Err(error) => {
             return Some(format!(
@@ -627,11 +624,11 @@ fn fetch_from_repository(
         Err(error) => return Some(format!("cannot read raw remote.{name}.url: {error}; the operator inspects git config --show-origin --get remote.{name}.url")),
     };
     // Git applies includes and insteadOf at every scope; compare its resolved URL.
-    let effective = match crate::git::command()
-        .current_dir(root)
-        .args(["remote", "get-url", name])
-        .output()
-    {
+    let effective = match crate::git::running::output(
+        crate::git::command()
+            .current_dir(root)
+            .args(["remote", "get-url", name]),
+    ) {
         Ok(output) => output,
         Err(error) => {
             return Some(format!(

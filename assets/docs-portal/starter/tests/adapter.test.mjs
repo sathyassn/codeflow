@@ -9,13 +9,13 @@ import path from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
 import { amendmentHeadings, checkoutEquivalentBytes, collectPageIds, committedDirectoryPaths, compareBacklinks, compareDeterministicText, compareIdAwareText, decorateAltitude, excerptFor, extractPageRelationships, headingAnchors, localRouteFor, parseMarkdown, pinnedSourceUrl, recordFilesFor, recoverUnavailableIds, referencedIds, renderStageFences, rewriteRepositoryMarkdown, safeRelative, sha256, stripLeadingTitleHeading, titleFor, validateBase, validatePageMetadata, validatePortalConfig, validatePrimitiveTokens, validateRecordsSwitch, validRepositoryUrl, withBase } from "../scripts/lib.mjs";
-import { assertExpectedPageArtifacts, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, publishOwnedCorpus, readBoundedRegularFile, recoverOwnedCorpus, withWorkflowLease } from "../scripts/publication.mjs";
+import { assertExpectedPageArtifacts, assertSearchIndex, assertToolOutputRoots, collectBuiltArtifacts, hashBoundedRegularFile, publishOwnedCorpus, readBoundedRegularFile, recoverOwnedCorpus, withWorkflowLease } from "../scripts/publication.mjs";
 import { boundedPathspecBatches, GitSnapshot, hardenedGitEnvironment } from "../scripts/git-snapshot.mjs";
 import { assertEvidenceEnvelope, assertEvidencePageLimits, EVIDENCE_LIMITS } from "../scripts/limits.mjs";
 import { assertArtifactClaims, discoverSurfaceRoutes, meaningfulRuntimeDiagnostics, writeBrowserEvidence } from "../scripts/browser-verify.mjs";
 import { assertReviewedInstallScripts, REVIEWED_IGNORED_LIFECYCLE_SCRIPTS } from "../scripts/install-dependencies.mjs";
 import { stopChild } from "../scripts/child-lifecycle.mjs";
-import { hardenedChildEnvironment } from "../scripts/process-environment.mjs";
+import { browserEnvironment, hardenedChildEnvironment, launchEngine } from "../scripts/process-environment.mjs";
 import { GENERATOR, assertGeneratorIdentity } from "../scripts/generator.mjs";
 import { lockDigestFailure, REGENERATE } from "../scripts/runtime-scripts.mjs";
 import { adapterPath, buildFixture, commitFixture, configureFixture, git, initializedFixture, portalFixture, runAdapter, runLocalAdapter, selfContainedPortalFixture, starterRoot } from "./portal-fixture.mjs";
@@ -241,6 +241,110 @@ test("built page identity is case-sensitive", () => {
   const pages = [{ route: "records/EPC-001" }];
   assert.doesNotThrow(() => assertExpectedPageArtifacts(pages, [{ path: "dist/records/EPC-001/index.html" }]));
   assert.throws(() => assertExpectedPageArtifacts(pages, [{ path: "dist/records/epc-001/index.html" }]), /exact page route/);
+});
+
+// The files of a site whose search works, and each way one of them can fail:
+// `undefined` leaves the file out.
+const SEARCH_FILES = {
+  "pagefind.js": "export {};",
+  "pagefind-entry.json": JSON.stringify({ version: "1.5.2", languages: { en: { hash: "en_1", wasm: "en", page_count: 1 }, tlh: { hash: "tlh_2", wasm: null, page_count: 1 } } }),
+  "pagefind.en_1.pf_meta": "meta",
+  "pagefind.tlh_2.pf_meta": "meta",
+  "wasm.en.pagefind": "wasm",
+  "wasm.unknown.pagefind": "wasm",
+};
+const SEARCH_FAULTS = [
+  ["pagefind-entry.json", undefined, /dist\/pagefind\/pagefind-entry\.json is missing, but search is on/],
+  ["pagefind-entry.json", "", /pagefind-entry\.json is empty\. Run the build again/],
+  ["pagefind-entry.json", "\n", /pagefind-entry\.json is empty/],
+  ["pagefind-entry.json", "{", /is not valid JSON/],
+  ["pagefind-entry.json", "null", /names no language/],
+  ["pagefind-entry.json", JSON.stringify({ version: "1.5.2", languages: {} }), /names no language/],
+  ["pagefind-entry.json", JSON.stringify({ version: "1.5.2", languages: { en: {} } }), /names no index for the language en/],
+  ["pagefind-entry.json", JSON.stringify({ languages: { en: { hash: "en_1", wasm: "en" } } }), /names no version/],
+  ["pagefind-entry.json", JSON.stringify({ version: " ", languages: { en: { hash: "en_1", wasm: "en" } } }), /names no version/],
+  ...["pagefind.js", "pagefind.en_1.pf_meta", "pagefind.tlh_2.pf_meta", "wasm.en.pagefind", "wasm.unknown.pagefind"].flatMap((file) => [
+    [file, undefined, new RegExp(`dist/pagefind/${file} is missing`)],
+    [file, "", new RegExp(`dist/pagefind/${file} is empty`)],
+  ]),
+];
+
+async function writeSite(dist, searchFiles) {
+  await rm(dist, treeRemoval);
+  for (const page of ["", "orient/product"]) {
+    await mkdir(path.join(dist, page), { recursive: true });
+    await writeFile(path.join(dist, page, "index.html"), "<h1>Fixture</h1>");
+  }
+  const files = Object.entries(searchFiles).filter(([, text]) => text !== undefined);
+  if (files.length) await mkdir(path.join(dist, "pagefind"));
+  for (const [file, text] of files) await writeFile(path.join(dist, "pagefind", file), text);
+}
+
+test("the build refuses a search index that would find nothing", async () => {
+  const dist = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-search-index-"));
+  try {
+    const judge = async (searchFiles, search) => {
+      await writeSite(dist, searchFiles);
+      await assertSearchIndex(dist, await collectBuiltArtifacts(dist), search);
+    };
+    await judge(SEARCH_FILES, true);
+    for (const [file, text, reason] of SEARCH_FAULTS) await assert.rejects(judge({ ...SEARCH_FILES, [file]: text }, true), reason);
+    // The setting says that search is off, never the missing files.
+    await assert.rejects(judge({}, true), /is missing, but search is on/);
+    await judge({}, false);
+    await assert.rejects(judge({}, undefined), /search setting must be true or false/);
+  } finally { await rm(dist, treeRemoval); }
+});
+
+test("npm run build ends with the search index check, by the site's setting", async () => {
+  const root = await portalFixture();
+  try {
+    // The real workflow, adapter and last step. Only Astro is a stand-in: it
+    // copies the site this test prepared, as a build with a faulty Pagefind.
+    for (const item of [".gitignore", ".node-version", "astro.config.mjs", "package.json", "package-lock.json", "scripts", "src", "public", "tsconfig.json"]) await cp(path.join(starterRoot, item), path.join(root, item), { recursive: true });
+    await writeFile(path.join(root, "docs/product.md"), "# Product\n");
+    commitFixture(root, "add the runtime and a page");
+    const modules = path.join(starterRoot, "node_modules");
+    await mkdir(path.join(root, "node_modules/astro/bin"), { recursive: true });
+    for (const name of await readdir(modules)) {
+      if (name !== "astro" && !name.startsWith(".")) await symlink(path.join(modules, name), path.join(root, "node_modules", name), "junction");
+    }
+    await writeFile(path.join(root, "node_modules/astro/bin/astro.mjs"), `import { cp, rm } from "node:fs/promises";
+await rm("dist", { recursive: true, force: true });
+await cp("prepared", "dist", { recursive: true });
+`);
+    const command = JSON.parse(await readFile(path.join(starterRoot, "package.json"), "utf8")).scripts.build.split(" ");
+    assert.equal(command.shift(), "node");
+    const build = async (searchFiles) => {
+      await writeSite(path.join(root, "prepared"), searchFiles);
+      return spawnSync(process.execPath, command, { cwd: root, encoding: "utf8" });
+    };
+    const refused = async (searchFiles, reason) => {
+      const result = await build(searchFiles);
+      assert.notEqual(result.status, 0, result.stdout);
+      assert.match(result.stderr, reason);
+    };
+    const passes = async (searchFiles) => {
+      const result = await build(searchFiles);
+      assert.equal(result.status, 0, result.stderr);
+    };
+    await passes(SEARCH_FILES);
+    await refused({}, /is missing, but search is on/);
+    await refused({ ...SEARCH_FILES, "pagefind.en_1.pf_meta": "" }, /pagefind\.en_1\.pf_meta is empty/);
+    await refused({ ...SEARCH_FILES, "wasm.en.pagefind": undefined }, /wasm\.en\.pagefind is missing/);
+    const settings = path.join(root, "scripts/lib.mjs");
+    const source = await readFile(settings, "utf8");
+    assert(source.includes("export const SITE_SEARCH = true;"));
+    await writeFile(settings, source.replace("export const SITE_SEARCH = true;", "export const SITE_SEARCH = false;"));
+    commitFixture(root, "turn search off");
+    await passes({});
+  } finally { await rm(root, treeRemoval); }
+});
+
+test("Astro builds the search index by the setting the last step reads", async () => {
+  const config = await readFile(path.join(starterRoot, "astro.config.mjs"), "utf8");
+  assert.match(config, /^import \{ SITE_SEARCH, validatePortalConfig \} from "\.\/scripts\/lib\.mjs";$/m);
+  assert.match(config, /^      pagefind: SITE_SEARCH,$/m);
 });
 
 test("browser evidence binds actual dist bytes and known source providers", () => {
@@ -2545,6 +2649,41 @@ test("Git snapshot child environments exclude inherited credentials and injectio
   for (const key of ["AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "LD_PRELOAD"]) {
     assert.equal(key in environment, false, `${key} escaped the child-environment allowlist`);
   }
+});
+
+test("Firefox on macOS starts with a data folder of its own, which goes when it ends", async () => {
+  const seen = [];
+  const engine = (fails) => ({
+    launch: async ({ headless, env }) => {
+      seen.push({ headless, env, files: await readdir(env.MOZ_APP_DATA) });
+      if (fails) throw new Error("no start");
+      return { close: async () => {} };
+    },
+  });
+  const { close } = await launchEngine("firefox", engine(false), "darwin");
+  const [{ headless, env, files }] = seen;
+  assert.deepEqual({ headless, files }, { headless: true, files: [] });
+  assert.equal(env.MOZ_LOCAL_APP_DATA, env.MOZ_APP_DATA);
+  assert.equal(path.dirname(env.MOZ_APP_DATA), os.tmpdir());
+  await close();
+  await assert.rejects(readdir(env.MOZ_APP_DATA), { code: "ENOENT" });
+  await assert.rejects(launchEngine("firefox", engine(true), "darwin"), /no start/);
+  await assert.rejects(readdir(seen[1].env.MOZ_APP_DATA), { code: "ENOENT" });
+  // No other start gets the two names, and neither comes from the shell.
+  for (const [name, platform] of [["firefox", "linux"], ["webkit", "darwin"], ["chromium", "darwin"]]) {
+    assert.deepEqual(browserEnvironment(name, "/data", platform), hardenedChildEnvironment(), `${name} on ${platform}`);
+  }
+  assert.equal("MOZ_APP_DATA" in hardenedChildEnvironment({ PATH: "/safe/bin", MOZ_APP_DATA: "/inherited" }), false);
+});
+
+test("every portal check that starts Firefox gives it that folder", async () => {
+  for (const name of ["browser-keyboard.test.mjs", "figure-gate.test.mjs", "figure-rules-browser.test.mjs"]) {
+    const source = await readFile(new URL(name, import.meta.url), "utf8");
+    assert.ok(source.includes("await launchEngine("), name);
+    assert.equal(source.includes("engine.launch("), false, `${name} starts an engine past launchEngine`);
+  }
+  const verifier = await readFile(new URL("../scripts/browser-verify.mjs", import.meta.url), "utf8");
+  assert.ok(verifier.includes("env: browserEnvironment(name, data),"), "browser-verify.mjs");
 });
 
 test("all portal child classes execute without inherited provider secrets", () => {

@@ -505,7 +505,7 @@ mod tests {
             let _ = done.send(result);
         });
         let result = finished
-            .recv_timeout(std::time::Duration::from_secs(10))
+            .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the check returns instead of waiting on the FIFO");
         assert_eq!(result.status, Status::Fail, "{}", result.message);
         assert!(

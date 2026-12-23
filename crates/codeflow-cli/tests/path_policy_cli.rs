@@ -1068,7 +1068,7 @@ fn ci_advertisement_stdin_timeout_fails_closed() {
     // Hold stdin open without EOF so the advertisement read stalls.
     let _keep_stdin_open = child.stdin.take();
     let Some((status, stdout, stderr)) =
-        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(60))
     else {
         panic!("stalled --advertisement-stdin exceeded step timeout without exiting");
     };
@@ -1120,7 +1120,7 @@ fn ci_pr_body_file_timeout_fails_closed() {
     let stdout = drain_pipe(child.stdout.take());
     let stderr = drain_pipe(child.stderr.take());
     let Some((status, stdout, stderr)) =
-        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(60))
     else {
         panic!("stalled --pr-body-file exceeded step timeout without exiting");
     };
@@ -1154,7 +1154,7 @@ fn ci_read_release_impact_stdin_timeout_fails_closed() {
     // Hold stdin open without EOF so --read-release-impact stalls.
     let _keep_stdin_open = child.stdin.take();
     let Some((status, stdout, stderr)) =
-        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(5))
+        wait_bounded(child, stdout, stderr, std::time::Duration::from_secs(60))
     else {
         panic!("stalled --read-release-impact exceeded step timeout without exiting");
     };

@@ -1,4 +1,5 @@
 //! TSK-379: built hooks judge the repository holding a target.
+use super::git_child_limit::child_exceeded;
 use super::{
     codeflow, enforced_repo, expansion_codeflow, git_command, guard_payload, line_allows,
     line_refuses, run_once, run_time_word_refusal, run_with_stdin, shell_path,
@@ -133,7 +134,7 @@ fn refused_as_unread_push(out: &Output) -> bool {
 
 /// `Ok(true)` when the guard allowed the command, `Ok(false)` when it
 /// refused only because a Git child it runs to read state outlived its
-/// 3 s bound, as on a busy hosted runner, and `Err` for any other result.
+/// time limit, as on a busy hosted runner, and `Err` for any other result.
 /// That refusal is the guard failing closed, a correct answer for a
 /// command it should otherwise allow (TSK-1318 AC-9).
 fn allowed_or_slow_child(out: &Output) -> Result<bool, String> {
@@ -141,7 +142,7 @@ fn allowed_or_slow_child(out: &Output) -> Result<bool, String> {
         return Ok(true);
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
-    if refused(out) && stderr.contains("exceeded 3 seconds") {
+    if refused(out) && stderr.contains(&child_exceeded()) {
         Ok(false)
     } else {
         Err(format!("{out:?}"))
@@ -4644,7 +4645,7 @@ fn empty_copy_operands_read_as_the_current_directory() {
 // guard read before the line ran. With or without global callbacks, the
 // next Git command there is refused; ordinary writes that create no
 // repository state keep passing. An ordinary command may also be refused
-// because a Git child the guard runs outlived its 3 s bound on a busy
+// because a Git child the guard runs outlived its time limit on a busy
 // runner (TSK-1318 AC-9, job 127565744853); at least one of them must pass.
 #[test]
 fn earlier_writes_make_the_next_runner_state_unknown() {
@@ -4715,9 +4716,9 @@ fn earlier_writes_make_the_next_runner_state_unknown() {
     assert!(allowed > 0, "no ordinary command passed");
 }
 
-/// TSK-1318 AC-9: a Git child that outlives the guard's 3 s bound is
+/// TSK-1318 AC-9: a Git child that outlives the guard's time limit is
 /// refused, failing closed, and [`allowed_or_slow_child`] accepts only that
-/// refusal. A `git` on `PATH` that sleeps before `rev-parse --show-prefix`
+/// refusal. A `git` on `PATH` that never answers `rev-parse --show-prefix`
 /// stands in for a busy runner, so the case is deterministic.
 #[cfg(unix)]
 #[test]
@@ -4736,7 +4737,7 @@ fn a_slow_git_child_is_refused_and_only_that_refusal_is_tolerated() {
     std::fs::write(
         &wrapper,
         format!(
-            "#!/bin/sh\ncase \" $* \" in *' --show-prefix '*) sleep 4 ;; esac\nexec '{real}' \"$@\"\n"
+            "#!/bin/sh\ncase \" $* \" in *' --show-prefix '*) exec sleep 120 ;; esac\nexec '{real}' \"$@\"\n"
         ),
     )
     .unwrap();
@@ -4763,8 +4764,7 @@ fn a_slow_git_child_is_refused_and_only_that_refusal_is_tolerated() {
     let out = run("git -C . status", &path);
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("cannot verify Git configuration: child exceeded 3 seconds"),
+        String::from_utf8_lossy(&out.stderr).contains(&child_exceeded()),
         "{out:?}"
     );
     assert_eq!(allowed_or_slow_child(&out), Ok(false));
