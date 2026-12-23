@@ -18,16 +18,18 @@ CodeFlow does both in TSK-1772.
 
 ## How a repository starts
 
-1. Rename `CHANGELOG.md` to `CHANGELOG-ARCHIVE.md` without an edit. It stays in
-   the same folder, so its links keep working. If a file with that name exists,
-   stop and look at it first; never overwrite it.
-2. Create `CHANGELOG.md` from the template, with the link to the archive.
-3. Write the next version by the standard.
-4. In a repository with CodeFlow, turn the check on, as described below.
+1. **No `CHANGELOG.md` yet:** create it from the empty template. There is no
+   archive and no link to one. Go on with step 4.
+2. Otherwise rename `CHANGELOG.md` to `CHANGELOG-ARCHIVE.md` without an edit. It
+   stays in the same folder, so its links keep working. If a file with that name
+   exists, stop and look at it first; never overwrite it.
+3. Create `CHANGELOG.md` from the template, with the link to the archive.
+4. Write the next version by the standard.
+5. In a repository with CodeFlow, turn the check on, as described below.
 
-A repository without CodeFlow does steps 1 to 3, and a reviewer checks the
-result. One that already follows the standard needs only step 4. CodeFlow itself
-cannot do step 1 or 2 with today's release tool; TSK-1772 changes both together.
+A repository without CodeFlow stops after step 4, and a reviewer checks the
+result. One that already follows the standard needs only step 5. CodeFlow itself
+cannot do step 2 or 3 with today's release tool; TSK-1772 changes both together.
 
 ## What exists today, and what is missing
 
@@ -35,8 +37,8 @@ cannot do step 1 or 2 with today's release tool; TSK-1772 changes both together.
 |---|---|---|
 | `changelog.d/`, only in CodeFlow's repository | One file per pull request. Unknown or repeated groups are refused, and entries without a bold label or impact comment | A place for the summary |
 | `release.py assemble` | Joins the files into one version, groups in the standard's order | Summary, date, comparison link |
-| Protection of released versions | `CHANGELOG.md` must hold the last released version, and the text of released versions must equal the published one. Spaces at the end of a version may differ. The comparison with the published text also ignores link lines there; the pull request check does not | It cannot read an archive |
-| Making the release text | Removes impact comments and staging notes. Text that is too long for the host is cut to the bold labels, with a link. It refuses only if a comment or note is left over, or the short form is still too long | Nothing reads the wording; people do, before the tag |
+| Protection of released versions | `CHANGELOG.md` must hold the last released version, and the text of released versions must equal the published one. Spaces at the end of a version may differ. The comparison with the published text also ignores link lines that stand together at the end of a version; a link line anywhere else in it counts as text. The pull request check ignores no link line | It cannot read an archive |
+| Making the release text | First refuses if a file is left in `changelog.d/`, or if the version is missing from `CHANGELOG.md` or has no text. Then removes impact comments and staging notes, and cuts text that is too long for the host to the bold labels, with a link. Refuses if a comment or note is left over, or the short form is still too long | Nothing reads the wording; people do, before the tag |
 | Dash rule | Reads `docs/`, `project-management/` and the skills | Does not read the changelog |
 | Other repositories | Release impact fields in pull requests, with CodeFlow | A changelog rule, template and check |
 
@@ -55,8 +57,10 @@ One pull request adds the archive, the new `CHANGELOG.md` and the change to
   already has an archive, both files are compared with that release.
 - **An archive that already exists.** It stays byte for byte as it is on the
   target branch. It cannot be added a second time, replaced or removed.
-- **Rewritten old versions.** `CHANGELOG.md` may hold a rewritten old version only
-  when the archive holds the original.
+- **Rewritten old versions.** A version may stand once in `CHANGELOG.md`, as the
+  rewrite, and once in the archive, as the original. A rewrite without its
+  original is refused. Duplicates and order are checked inside each file, not
+  across both.
 - **Links to old versions.** `CHANGELOG.md` links to the archive, every version
   stands in at least one of the two files, and relative links in the archive
   still lead to a file. A link elsewhere in the repository to the heading of an old
@@ -82,7 +86,7 @@ changes nothing. Released versions in the new file are protected as before.
   missing, nothing is checked.
 - **An update never adds the key.** The key is not in the policy file CodeFlow
   ships; an update adds only keys that are. This also holds for new repositories.
-- The repository adds the key itself in step 4. Before that, every `codeflow`
+- The repository adds the key itself in step 5. Before that, every `codeflow`
   that reads its policy must know the key: the program on each computer and the
   version its CI uses. An older one refuses the whole policy file, even when the
   key says `warn`.
@@ -91,12 +95,14 @@ changes nothing. Released versions in the new file are protected as before.
 
 ## What the check does
 
-It runs in `codeflow ci` and reads `CHANGELOG.md` and the archive. It judges only
-versions that the pull request adds or changes.
+It runs in `codeflow ci` and reads `CHANGELOG.md` and, if there is one, the
+archive. It judges only versions that the pull request adds or changes. Duplicates
+and order are checked inside each file, so a rewritten version and its original in
+the archive are no duplicate.
 
 | Refuses, because the file itself shows it | Only warns |
 |---|---|
-| A version that stands twice or out of order | A summary outside 2 to 5 lines |
+| A version that stands twice in the same file, or out of order there | A summary outside 2 to 5 lines |
 | A version without a date, a link or a summary | An entry longer than two sentences |
 | An unknown, repeated, empty or misplaced group | A task or decision number, a source code path, or a dash |
 | A changed or removed archive | A heading in a form it does not know |
