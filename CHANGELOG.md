@@ -107,7 +107,8 @@ steps under Security to replace packages with known vulnerabilities.
 <!-- codeflow:release-impact patch -->
 - **On a slow or busy machine the guards refuse fewer harmless Git commands.**
   They now wait 8 seconds instead of 3 for an answer from Git, and still refuse
-  the command when none comes.
+  the command when none comes. A guard that gives up after 20 seconds no longer
+  leaves the Git process it waited for running.
 
 <!-- codeflow:release-impact patch -->
 - **The `work-records` and `work-checks` steps of `codeflow ci` are much faster
@@ -123,9 +124,19 @@ steps under Security to replace packages with known vulnerabilities.
   `.codeflow/docs-portal.json`.**
 
 <!-- codeflow:release-impact patch -->
-- **The docs portal build now fails when its search index is empty or
+- **The docs portal build now fails when its search index is missing, empty or
   incomplete.** It used to report success, and the published search box then
-  found nothing.
+  found nothing. A site without search sets `SITE_SEARCH` in `scripts/lib.mjs`
+  to `false`.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal's browser checks can start Firefox on macOS 27.** The
+  system protects the folder of an installed Firefox, and the check's own
+  Firefox waited there without end. It now gets a folder of its own.
+
+<!-- codeflow:release-impact patch -->
+- **In a presentation, a note you have just sent can no longer come back as a
+  draft when you reload the page at that moment.**
 
 ### Security
 
