@@ -17,6 +17,289 @@ erratum below, never an edit of the section.
   the tag stays where it is. See "Public version baseline" in
   `docs/releasing.md`.
 
+## [4.2.0]
+
+### Added
+
+<!-- codeflow:release-impact minor -->
+- **Review receipt check.** Run `codeflow review receipt-check` offline to validate a JSON review
+  receipt against the expected `--head` and `--base`. Shadow mode reports
+  errors without failing the command. Use `--strict` with both SHAs to exit 1 on
+  validation errors, including an approval with blocking or high findings.
+
+<!-- codeflow:release-impact minor -->
+- **The review receipt check compares the reviewed revision.** Pass the
+  expected full SHAs to `codeflow review receipt-check` with `--head` and
+  `--base`. A receipt for another revision is reported as a mismatch, with
+  the same message in both modes, and `--strict` exits 1. Before this, a well-formed
+  receipt for any revision passed `--strict`. Without the two SHAs the report
+  now says that the revision was not compared, `valid` is false and `--strict`
+  exits 1, so add both to a script that uses it. A receipt that repeats a
+  field, such as two heads, is refused too. The report also prints the recorded
+  `verdict` and `scope`, so a valid request for changes is told apart from an
+  approval. See `docs/cli.md` (TSK-1719).
+
+<!-- codeflow:release-impact minor -->
+- **Outcomes, failure boundaries, and project review notes in planning templates and `cf-plan`.**
+  Updated the `spec`, `epic`, and `task` templates and the `cf-plan` skill to
+  require observable user outcomes, `## Failure boundaries` (stop conditions,
+  caller-visible responses, and invariants that stay intact), and `## Edge
+  cases` paired with concrete expected results and verifiable acceptance
+  criteria. Documented project-owned `.codeflow/review-notes.md` outside the
+  managed scaffold so projects can keep invariants, pitfalls, and custom checks
+  preserved across `codeflow update`, backed by record-generation, update, and
+  manifest-parity tests.
+
+### Changed
+
+<!-- codeflow:release-impact minor -->
+- **Streaming `git.hook_integrity` patch scans up to 512 MiB.**
+  `git.hook_integrity` now stream-inspects `git apply` and `git am` patch and
+  mailbox headers in O(1) memory instead of buffering whole patch files,
+  raising the patch size limit from 64 MiB to 512 MiB (`536870912` bytes) while
+  capping candidate header lines fail-closed at 64 KiB. Patch path evaluation
+  also covers `.git/` deny targets (`.git/hooks/**`, `.git/config`) alongside
+  `.codeflow/`, and oversized patch refusals report both the actual byte size
+  and the exact byte limit (TSK-1758).
+
+<!-- codeflow:release-impact none -->
+- **Upgrade note: on a private GitHub repository `codeflow ci` needs
+  `CODEFLOW_CI_TOKEN`.** This holds since 4.0.0, so for 4.1.0 and this release
+  too; the behavior is unchanged here. The step that runs `codeflow ci` needs
+  `CODEFLOW_CI_TOKEN: ${{ github.token }}` under `env`, and its job needs
+  `permissions: contents: read`. `codeflow update` adds the line to the shipped
+  `codeflow-policy.yml`. When you have edited that file and the change does not
+  merge, the line stays in the `.new` file until you take it over. A workflow you
+  wrote yourself is never changed, so add the line there by hand. Without it the
+  check stops under `ci.destination_unavailable` and names the missing variable.
+  See "Read token for `codeflow ci`" in `docs/adoption.md`.
+
+<!-- codeflow:release-impact patch -->
+- **Design Systems v7.2 rollout and `cf-design` boundary.** Clarified that
+  `cf-design` governs consuming products while the CodeFlow and Agent Fleet
+  house design system governs `cf-present`, `cf-docs-portal`, and surfaces
+  built on them. Shipped canonical v7.2 artifacts (`tokens-v7.2.json`,
+  `theme-contract-v7.2.json`, `example-project-theme.json`, and
+  `validate_theme_and_contrast.py`) across both skills and mirrors, upgraded
+  generated Graphite default-look tokens (`border-control`, `fig-line-soft`,
+  light `positive`/`warning`/`fig-warn`, and darkest green `accent-strong`
+  `#07312e` at 0.128 OKLab against the 0.105 brand-green floor), documented
+  required theme keys, file placement, and `--cf-*`/`--af-*` CSS custom
+  property mapping, and wired `scripts/test_design_v72.py` into the gate suite.
+
+<!-- codeflow:release-impact minor -->
+- **One guide decides what happens when a check fails or an issue turns up.**
+  The shipped rules said in several places that every red check must be fixed
+  before a merge. One section of `workflow-discipline.md` now decides: correct
+  a wrong test, fix a show stopper before shipping, bring a missed "must"
+  criterion to the operator with three options, ship everything else with a
+  task, an owner and a date, and repair a failed environment without holding
+  the work. Security faults, data loss and harm to customer data still block,
+  and a check that the host requires stays required. A check that ran nowhere
+  is still owed, with an owner and a date. The other rules and
+  skills link to the guide. The task and epic templates mark each acceptance
+  criterion `(must)` or `(can follow)`; one without a mark counts as "must",
+  so existing records stay valid. A tag such as `(journey)` right after the
+  mark still counts. `codeflow update` brings the new texts.
+
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **On Windows a killed gate's hold on `full-gate.lock` now lasts until its
+  target's processes have finished exiting.** The fence watcher released
+  the lock as soon as the target's job reported no process left, but
+  Windows reports that as a process starts to exit, before it has closed
+  its files and freed its memory. On a hosted runner an older CodeFlow gate
+  got the lock 15 to 30 ms before the killed target had ended. The watcher
+  now keeps a handle to each process of the job and releases the lock only
+  once every one of them has ended.
+
+<!-- codeflow:release-impact patch -->
+- **Guard checks read parsed commands and paths instead of quoted or heredoc text (TSK-1621).**
+  `git.hook_integrity` now preserves shell quote provenance in line-wide name scans,
+  disambiguates GNU and BSD `sed -i` script and backup arguments, allows passive
+  expression text in `sed` calls targeting files outside every repository and
+  enforcement path, and resolves absent parent directories by their longest existing
+  ancestor. `git.policy_authority`
+  no longer resolves `git -C` strings inside passive non-shell interpreter source
+  that is proven to only print or write string literals. `security.shell_startup`
+  recognizes read-only `date` calls and allows `patch -p1 --dry-run` on scratch
+  copies outside shell startup files, and
+  `security.dangerous_commands` allows recursive removal of a user-owned scratch
+  folder strictly below the working directory (or a verified scratch root) and
+  strictly below a system directory, while refusing `$HOME` and its ancestors.
+  All real enforcement writes, process-executing heredocs, startup writes, and
+  system directory removals remain refused.
+
+<!-- codeflow:release-impact patch -->
+- **The git guard reads quoted pattern characters in writer operands as
+  literal text.** An `rm`, `mv`, `cp`, in-place `sed`, or other listed writer
+  given a fully quoted or partly quoted operand holding `#`, `*`, `?`, `[`,
+  `(` or `^` (single quotes, double quotes, or backslash escapes) was refused
+  under `git.hook_integrity` as if it targeted repository enforcement files.
+  The guard now judges fully quoted operands by their literal name and partly
+  quoted operands with only their unquoted pattern characters active, while
+  keeping refusals for quoted enforcement paths, active wildcards reaching
+  enforcement paths, unquoted patterns, locale-quoted strings (`$"..."`), and
+  re-parsed commands (`sh -c`, `eval`, `find -exec`, `xargs`, `watch`,
+  `parallel`) (TSK-1684).
+
+<!-- codeflow:release-impact none -->
+- **The adoption guide has a way back, and its first push finds `main`.**
+  `docs/adoption.md` now says how to restore the managed files, the CI
+  pin and the earlier binary together after an update, also when only the pin
+  has landed. The new-repository step names `main` as the first branch, so the
+  first push no longer fails where Git starts with another name (TSK-1719).
+
+<!-- codeflow:release-impact patch -->
+- **Hooks keep working while another session removes its worktree.** A guard
+  evaluation no longer fails with `cannot read worktree registration: No such
+  file or directory` when a sibling linked worktree is removed or pruned
+  between reading the worktree list and reading that worktree's `gitdir`. A
+  registration whose `gitdir` is gone is read as Git reads it, as prunable;
+  its administrative directory stays protected, and every other broken
+  `gitdir` still refuses (TSK-1737).
+
+<!-- codeflow:release-impact patch -->
+- **Non-blocking doctor warning for Linux `bwrap` `.git/config.lock` multi-worktree placeholder races (`doctor`, TSK-1746).**
+  Added a non-destructive `codeflow doctor --check startup-files` warning
+  (`DOCTOR_STARTUP_BWRAP_RACE`) when `.claude/settings.json` lists
+  `.git/config.lock` or other known ephemeral lock/tmp entries (`.git/**/*.lock`,
+  `.codeflow/**/*.lock`, `*.setup.lock`, or `*.tmp`) in
+  `sandbox.filesystem.denyWrite` or legacy `sandbox.denyWrite`, leaving durable
+  package-manager lockfiles (such as `Cargo.lock` or `pixi.lock`) unflagged.
+  The diagnostic guides operators to keep `.git/config.lock` protection intact,
+  cap concurrent Linux seats, and use retry/backoff across linked worktrees
+  sharing one `.git` directory; preset generation and `codeflow update` remove
+  no `denyWrite` or `permissions.deny` protections.
+
+<!-- codeflow:release-impact patch -->
+- **Certified prose allows safe working-tree `git grep` quoted patterns (`TSK-1750`).**
+  Extended the strict certified-prose tokenizer (`security::prose`) to
+  certify read-only `git grep` searches with no global Git options, only
+  full-word allowlisted options (keeping `-O`, `--open-files-in-pager`,
+  `--textconv`, `--cached`, `-f`, and abbreviated long options uncertified),
+  and no tree-ish or object revision operands before `--` (restricting
+  certification to working-tree, `--untracked`, and `--no-index` searches so
+  partial-clone lazy fetches and empty-pattern-file revision parsing cannot
+  trigger). Quoted alternations containing `|su` or launcher text in
+  certified `git grep` searches now pass `exec-guard`, while real unquoted
+  pipes to `su`, unsafe options, and tree-ish searches keep the raw
+  `security.privilege_escalation` floor.
+
+<!-- codeflow:release-impact patch -->
+- **Prevent `git.policy_authority` from scanning `grep` data file arguments as executed scripts (`TSK-1751`).**
+  Narrowed `git-guard` speculative `unread_starts` script inspection and
+  trailing-`$` program-word expansion handling so plain non-executable data
+  files over the 256 KiB `SCRIPT_INSPECT_LIMIT` passed to `grep`, `egrep`,
+  `fgrep`, or `rg` (including unquoted `$` regex anchors and single-segment
+  unread-launcher wrappers without write redirections or substitutions) are no
+  longer misclassified as executed scripts. On non-Unix platforms, skipping
+  requires an explicit allowlisted plain data-file extension. Explicit shells
+  and interpreters (`sh`, `bash`, `python3`, `node`, `perl`, `ruby`, `source`),
+  direct executable or `#!` scripts, `rg --pre` preprocessors, multi-segment
+  and quoted/escaped/path-qualified `chmod` chains, and unresolved command
+  substitutions (`$(...)`) remain inspected fail-closed.
+
+<!-- codeflow:release-impact patch -->
+- **Dedicated Grep-tool refusal remedy and read-only `flock --version`/`flock --help` allowlist (`TSK-1752`).**
+  Added the catalogued `GREP_SEARCH` remedy for `security.text_guard` and
+  `security.secret_reads` refusals on `grep`, `egrep`, `fgrep`, `rg`, and
+  `git grep` commands so agents are directed to the harness Grep tool or
+  literal single-quoted patterns and paths instead of generic interpreter
+  boilerplate, without weakening any refusal or changing direct secret-store
+  `OUTWARD_ACTION` handling. Allowed strictly read-only `flock --version` and
+  `flock --help` invocations (with no lock file, `-c`/`--command`, or
+  positional inner command) so they do not trip
+  `git.agent_push_refused_branches`, while every `flock <lock> <cmd>` or
+  extra-argument form remains fail-closed.
+
+<!-- codeflow:release-impact patch -->
+- **Eliminated `work-records` and `work-checks` CI timeouts on large integration-line and chunk merges.** Replaced superlinear per-record tree walks, repeated full-history ancestry queries, and per-task `git log --merges` subprocesses with shared `project-management/` diff overlays, blob metadata and tree indexes, range-scoped ancestry sets, and a per-run validation cache so 100-commit integration-line merges and 20-commit / 55-record chunk merges finish in seconds with identical lifecycle and acceptance invariants (TSK-1760).
+
+<!-- codeflow:release-impact patch -->
+- **exec-guard refuses a protected file name in program text in more cases.**
+  Program text on a command line may change its directory before it writes.
+  A protected name behind a directory the guard cannot read was not always
+  refused there. It is now refused in more cases, under
+  `git.hook_integrity`, in both settings of `security.text_guard`. A line
+  that was allowed may therefore be refused, a harmless one included. The
+  message says how to write an ordinary path outside the checkout so that this
+  check passes: as one absolute literal. No configuration changes. See
+  `docs/policy-reference.md` (TSK-1765).
+
+<!-- codeflow:release-impact none -->
+- **The full test on macOS judges the guard corpus and the slow remote correctly.**
+  The guard corpus test states the reviewed verdict and its reason for each of
+  the 16 rows that guard changes moved on purpose since it was recorded. It no
+  longer leaves a coverage profile per run in the folder the guard inspects.
+  The slow-destination test no longer depends on two short waits staying
+  apart. The answer it accepts must still arrive within the shipped limit of
+  30 s, about 18 s after it is released, so a longer delay can still fail it
+  (TSK-1765).
+
+<!-- codeflow:release-impact none -->
+- **This repository's own tests give a slow machine more time.** Several
+  checks on elapsed time wait longer or only print the time. Four test targets
+  have longer limits. In the hosted Windows profile a test may run for 20
+  minutes, 12 before. A test partition past its margin gives a warning. A run
+  that reaches a limit still fails, and the product's own time limits are
+  unchanged (TSK-1765).
+
+<!-- codeflow:release-impact patch -->
+- **Published-release verification resolves annotated tags.**
+  The post-announce verification workflow read the tag's commit through
+  `commits/tags/<tag>`, which GitHub answers with HTTP 422 for an annotated
+  tag, so verifying v4.1.0 failed after publication. It now reads
+  `commits/refs/tags/<tag>`, which resolves an annotated tag to its commit,
+  and the release contract test refuses the short form.
+
+<!-- codeflow:release-impact patch -->
+- **A redirection no longer reads as a recursive `chmod` operand.** The
+  dangerous-command check refused `chmod -R u+w <worktree>/.dev/lanes/...
+  2> /dev/null` as a recursive permission change on a system directory,
+  because it read the redirection target `/dev/null` as an operand. It now
+  removes unquoted redirections and their targets before judging the
+  operands of `chmod`, `chown` and `chgrp`. Real system directories such as
+  `/dev`, `/etc` and `/usr` stay refused with or without a redirection, a
+  quoted or escaped `>` stays a literal argument, and an operand fused to a
+  redirection (`/etc>/dev/null`) is now judged on its own.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow update` keeps the final newline of the portal state.** The
+  docs portal state, `.codeflow/docs-portal.json`, was written without a
+  trailing newline, so each update removed the one a committed copy carried.
+  Setup, update and transfer now write it ending in exactly one LF.
+
+### Security
+
+<!-- codeflow:release-impact patch -->
+- **The `codeflow` binary no longer links a `git2` release with a known
+  advisory.** RUSTSEC-2026-0706 affects every `git2` release before 0.22.0: a
+  function that reads the content of a changed binary file could use a null
+  pointer. CodeFlow does not call that function. The lockfile now resolves
+  `git2` 0.22.0 and `libgit2-sys` 0.19.0. No command or output changes.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal starter takes the fixed `parse5` release.**
+  GHSA-wp8c-jm64-5g84 affects `parse5` from 7.0.0 up to, but not including,
+  8.1.1: certain invalid characters in a page make the parser stop with an
+  error, which can end the program that uses it. The starter's lockfile moves
+  from `parse5` 7.3.0 to 8.1.1. `codeflow update` installs it.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal starter takes fixed `domutils` and
+  `postcss-selector-parser` releases.** New advisories against `domutils`
+  3.2.2 and `postcss-selector-parser` 7.1.6 fail a blocking dependency audit
+  in a project with the portal. The starter's `package.json` now overrides
+  `domutils` to 4.1.2, `postcss-selector-parser` to 7.1.8 and `css-select` to
+  7.0.0. `css-select` moves too because version 6 calls a `domutils` function
+  that version 4 no longer exports. `codeflow update` installs both files.
+  Advisories for `domutils`: GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj,
+  GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762, GHSA-pvqx-4ghw-x6gp and
+  GHSA-qx47-vpjg-465w. Advisory for `postcss-selector-parser`:
+  GHSA-67xj-gfww-g738.
+
 ## [4.1.0]
 
 ### Added
