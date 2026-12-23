@@ -328,10 +328,10 @@ The table below is what the workflows run today, while `main` is relaxed.
 - A line has no hosted run of its own. A task lands on its line on its
   targeted tests, the quick gate and a cross-family review (ruling 3). One
   local full gate runs on the line tip before the epic's pull request into
-  `main`, and its result goes in that pull request's body. The bar is zero
-  failing tests. Windows proof comes from the night run or a manual run on
-  `main`. After the restore it also comes from any pull request into `main`
-  that touches gate, build or workflow files.
+  `main`, and its result goes in that pull request's body. Each failed test
+  is decided by the guide in ruling 4. Windows proof comes from the night run
+  or a manual run on `main`. After the restore it also comes from any pull
+  request into `main` that touches gate, build or workflow files.
 - No run takes over another run's result today. `codeflow gates` and
   `windows` pass only when every job they judge passed in the same run, so a
   short run is never evidence of the full suites. Reuse on a push to `main`

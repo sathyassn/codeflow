@@ -44,8 +44,8 @@ fn timed_out(out: &Output, took: Duration) -> bool {
 
 /// The answer of `run` to `case`, for the caller to hold against its full
 /// expected verdict. Only the limit's own refusal runs the case again, and
-/// each one is printed. Any other answer is returned at once, right or
-/// wrong. A case that only times out fails.
+/// each one is printed with its text. Any other answer is returned at once,
+/// right or wrong. A case that only times out fails.
 pub(super) fn settled(case: &str, mut run: impl FnMut() -> Output) -> Output {
     settled_by(case, || {
         let start = Instant::now();
@@ -64,7 +64,7 @@ fn settled_by(case: &str, mut run: impl FnMut() -> (Output, Duration)) -> Output
         }
         last = String::from_utf8_lossy(&out.stderr).into_owned();
         eprintln!(
-            "run {attempt} of {RUNS}: a Git child of the guard reached its limit of {} s, the hook ran {:.2} s: {case}",
+            "run {attempt} of {RUNS}: a Git child of the guard reached its limit of {} s, the hook ran {:.2} s: {case}: {last}",
             LIMIT.as_secs(),
             took.as_secs_f64()
         );

@@ -22,7 +22,7 @@ erratum below, never an edit of the section.
 The guards now allow several harmless commands they used to refuse, and refuse
 more commands whose program text names a protected file. Two steps of `codeflow
 ci` are much faster on large merges. If you use the docs portal, follow the
-steps under Security to get packages without known vulnerabilities.
+steps under Security to replace packages with known vulnerabilities.
 
 ### Added
 

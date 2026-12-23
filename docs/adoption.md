@@ -606,9 +606,10 @@ Each task follows these steps, and each step has a check.
    work moves to main](delivery.md) gives the forms of that line and says when
    Release impact is required.
 5. **One review, then land.** A seat of the other model lineage reviews the
-   whole change once, and a material finding is fixed in the same PR. When
-   the PR targets `main`, a human merges it once the required checks are
-   evidenced green. An agent's `gh pr merge` into a protected base is blocked.
+   whole change once, and a material finding is fixed in the same PR. A
+   reviewed head for an integration line joins its next batch. When the PR
+   targets `main`, a human merges it once the required checks are evidenced
+   green. An agent's `gh pr merge` into a protected base is blocked.
 6. **With no remote**, land with `codeflow integrate <branch> --into <target>`.
    A human can override the git layer for a local merge or a protected
    push with `CODEFLOW_HUMAN_OVERRIDE=1`.
