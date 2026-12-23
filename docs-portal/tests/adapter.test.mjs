@@ -261,6 +261,8 @@ const SEARCH_FAULTS = [
   ["pagefind-entry.json", "null", /names no language/],
   ["pagefind-entry.json", JSON.stringify({ version: "1.5.2", languages: {} }), /names no language/],
   ["pagefind-entry.json", JSON.stringify({ version: "1.5.2", languages: { en: {} } }), /names no index for the language en/],
+  ["pagefind-entry.json", JSON.stringify({ languages: { en: { hash: "en_1", wasm: "en" } } }), /names no version/],
+  ["pagefind-entry.json", JSON.stringify({ version: " ", languages: { en: { hash: "en_1", wasm: "en" } } }), /names no version/],
   ...["pagefind.js", "pagefind.en_1.pf_meta", "pagefind.tlh_2.pf_meta", "wasm.en.pagefind", "wasm.unknown.pagefind"].flatMap((file) => [
     [file, undefined, new RegExp(`dist/pagefind/${file} is missing`)],
     [file, "", new RegExp(`dist/pagefind/${file} is empty`)],

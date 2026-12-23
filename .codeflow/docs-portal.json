@@ -122,7 +122,7 @@
     },
     "scripts/publication.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "a75fcee015e1d0b3f8d1ddd2782a9abc76443dcb9dc5bd7d2ce330e76b0ec51c"
+      "pristine_sha256": "03e4489af8505ebd38dcdfcc63e805257b55ed5325f2a552a2f67d2bb30bc0b6"
     },
     "scripts/runtime-scripts.json": {
       "ownership": "managed",
@@ -230,7 +230,7 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "3abbb73337817f38feefc7070f2a51c3db221571e12e8ae3ee814f6d317638ee"
+      "pristine_sha256": "2e9faf72ac886f247b57c659d8fe3cb5e0b7d988c760052bb08e05c594b01e09"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",

@@ -107,8 +107,8 @@ steps under Security to replace packages with known vulnerabilities.
 <!-- codeflow:release-impact patch -->
 - **On a slow or busy machine the guards refuse fewer harmless Git commands.**
   They now wait 8 seconds instead of 3 for an answer from Git, and still refuse
-  the command when none comes. A guard that gives up after 20 seconds no longer
-  leaves the Git process it waited for running.
+  the command when none comes. A guard that gives up after 20 seconds now ends
+  the Git process it waited for.
 
 <!-- codeflow:release-impact patch -->
 - **The `work-records` and `work-checks` steps of `codeflow ci` are much faster
@@ -126,8 +126,10 @@ steps under Security to replace packages with known vulnerabilities.
 <!-- codeflow:release-impact patch -->
 - **The docs portal build now fails when its search index is missing, empty or
   incomplete.** It used to report success, and the published search box then
-  found nothing. A site without search sets `SITE_SEARCH` in `scripts/lib.mjs`
-  to `false`.
+  found nothing. If your portal has its own `pagefind: false` in
+  `astro.config.mjs`, its build stops after the update until you also change
+  `export const SITE_SEARCH = true;` to `export const SITE_SEARCH = false;` in
+  the portal's `scripts/lib.mjs`.
 
 <!-- codeflow:release-impact patch -->
 - **The docs portal's browser checks can start Firefox on macOS 27.** The

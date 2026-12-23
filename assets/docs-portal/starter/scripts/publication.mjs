@@ -1049,6 +1049,7 @@ export async function assertSearchIndex(root, artifacts, search) {
   try { entry = JSON.parse(text); } catch { refuse(name, "is not valid JSON"); }
   const languages = Object.entries(entry?.languages ?? {});
   if (languages.length === 0) refuse(name, "names no language");
+  if (typeof entry.version !== "string" || entry.version.trim() === "") refuse(name, "names no version");
   for (const [language, record] of languages) {
     if (typeof record?.hash !== "string" || record.hash === "") refuse(name, `names no index for the language ${language}`);
     requireFile(`pagefind.${record.hash}.pf_meta`, `the language ${language} needs it`);
