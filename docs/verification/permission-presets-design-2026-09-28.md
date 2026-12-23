@@ -1002,7 +1002,7 @@ the operator's record, taken once for the whole workspace.
 - Discovery reads directories, which an agent can write; only the
   operator's decision, recorded outside the repository, counts.
 
-**This workspace.** `/Volumes/DATA/Local/software-workspace/projects/agentic-systems`
+**This workspace.** `<workspace-root>`
 is a CodeFlow minimal-tier repository whose `.gitignore` excludes the
 project folders (`agentic-systems/.gitignore:1-7`). Observed this pass by
 listing each child's `.git` and `.codeflow/policy.json`:

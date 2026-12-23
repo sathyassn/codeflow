@@ -65,9 +65,53 @@ The referenced project-owned file supplies only an accent for each appearance:
 These illustrative values are the Graphite accents; choose the actual accent
 for the repository and verify it against all three utility skins in both modes. Each opaque six-digit color
 must meet 4.5:1 contrast against every reader-selectable skin's surface and
-selected background. The portal import does not
-accept `cf-present`'s `colors`, typography or identity fields. Do not infer a
-configuration shape from another utility or from a partial installation.
+selected background. At portal build time, the adapter emits those accents as
+`:root, :root[data-cfp-skin]` and
+`:root[data-theme="dark"], :root[data-theme="dark"][data-cfp-skin]` CSS custom
+properties (`--cf-accent`, `--cf-accent-strong`, and `--sl-color-accent:
+var(--cf-accent)`). The portal v1 import does not accept `cf-present`'s
+`colors`, typography or identity fields. Do not infer a configuration shape
+from another utility or from a partial installation.
+
+### Design Systems v7.2 custom theme contract
+
+For full house-system custom theming across CodeFlow (`cf-present`,
+`cf-docs-portal`, work boards) and Agent Fleet (`agent-fleet-design`, Fleet
+Hub), follow `resources/design-system/theme-contract-v7.2.json` and
+`resources/design-system/example-project-theme.json`:
+
+- **Required theme JSON keys:** `schema` (`"design-systems-project-theme/1"`),
+  `name`, `kind` (`"project"` or `"fleet"`), `contract`
+  (`"theme-contract-v7.2.json"`), `light`, and `dark` (optional: `typefaces`,
+  `radii`, `notes`).
+- **Overridable tokens and floors:** up to 46 colour roles in six-digit
+  lowercase hex with strict `light`/`dark` parity, 3 font-family lists ending
+  in a generic family (`font-display`, `font-sans`, `font-mono`), and 4 corner
+  radii from `0px` to `24px` (`radius-chip`, `radius-ctl`, `radius-card`,
+  `radius-panel`). Every pair must meet WCAG 2.x floors (4.5:1 text, 3.0:1
+  marks and large text). Every chromatic colour in a `fleet` theme must keep
+  at least **`0.105` OKLab** distance from the five product brand colours
+  (`project` themes are reported against `0.105` OKLab). Fixed layout
+  geometry, type scale, spacing rhythm, and contrast floors cannot be set.
+- **Where theme files live:** keep a consuming project's v7.2 reference-contract
+  theme file in a committed repository-relative path (for example
+  `codeflow-theme.json` or `.codeflow/codeflow-theme.json`) and keep an Agent
+  Fleet theme in the fleet repository (for example `design/fleet-theme.json`).
+  Do not point `portal.config.json`'s `primitive_tokens` field at a v7.2 theme
+  file: the portal's current v1 `primitive_tokens` build seam accepts only a
+  file with exact keys `schema_version: 1`, `light: {"accent": "#rrggbb"}`,
+  and `dark: {"accent": "#rrggbb"}` (such as `<portal-dir>/primitive-tokens.json`)
+  and fails closed on any other schema.
+- **JSON-to-CSS custom property mapping:** `light.<role>` and `dark.<role>`
+  map to `--cf-<role>` on CodeFlow surfaces (`:root` /
+  `[data-theme="dark"]` in the portal, `[data-cf-mode-resolved]` in
+  `cf-present`) and `--af-<role>` on Agent Fleet surfaces; `typefaces` map to
+  `--cf-font-*` / `--af-font-*`; `radii` map to `--cf-radius-*` /
+  `--af-radius-*`. Validate any theme file with:
+
+```sh
+python3 resources/design-system/validate_theme_and_contrast.py --theme <path>
+```
 
 For an additional logo, use an unclaimed path such as
 `guide/public/brand/logo.png`. To display it in `docs/product.md`, use a path

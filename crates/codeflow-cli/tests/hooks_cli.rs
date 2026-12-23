@@ -2989,6 +2989,9 @@ fn exec_guard_allows_certified_prose_and_keeps_the_3_0_0_floor_elsewhere() {
     let allowed = [
         ("printf '%s\\n' 'first; such as this' > note.md", false),
         ("grep -n '; su' file.txt", true),
+        ("git grep -E 'foo|suite.*' -- crates/", true),
+        ("git grep --untracked -E 'foo|suite.*' -- crates/", true),
+        ("git grep --no-index -E 'foo|suite.*' -- crates/", true),
         (
             "cat <<'EOF' > a.md\nA3 (supersedes; summary below)\nEOF",
             false,
@@ -3249,6 +3252,31 @@ fn exec_guard_keeps_the_3_0_0_floor_on_every_line_it_cannot_certify() {
     assert!(err.contains("quoted heredoc delimiter"), "{err}");
 }
 
+#[test]
+fn exec_guard_blocks_unquoted_pipe_and_unsafe_options_on_git_grep() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "feat/x");
+    for command in [
+        "git grep -E 'foo|suite.*' | su -",
+        "git grep -E 'foo|suite.*' -- crates/ | su",
+        "git grep -O 'foo|su -' -- crates/",
+        "git grep --open 'foo|su -' -- crates/",
+        "git -c core.pager=less grep -E 'foo|su -'",
+        "git grep --cached -E 'foo|suite.*' -- crates/",
+        "git grep -f patterns.txt -e 'foo|suite.*' -- crates/",
+        "git grep -E 'foo|suite.*' HEAD -- crates/",
+        "git grep -e 'foo|suite.*' HEAD -- crates/",
+    ] {
+        let out = exec_guard_tool(dir.path(), "Bash", command);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "should block: {command}: {err}");
+        assert!(
+            err.contains("security.privilege_escalation"),
+            "{command}: {err}"
+        );
+    }
+}
+
 /// Run the exec-guard on `command` with `TMPDIR` set, from `repo`.
 fn exec_guard_with_tmpdir(repo: &Path, tmpdir: &Path, command: &str) -> Output {
     run_with_stdin(
@@ -3284,7 +3312,7 @@ fn exec_guard_allows_removal_below_temp_roots_and_blocks_system_paths() {
     // can redirect them), so the guard refuses them as unresolved temp paths.
     let unix_temp = [
         "rm -rf /private/var/folders/ab/cd123/T/scratch".to_string(),
-        "rm -rf /private/tmp/claude-501/work".to_string(),
+        "rm -rf /private/tmp/agent-1/work".to_string(),
         "rm -rf /var/tmp/cache && ls".to_string(),
     ];
     let mut allowed = Vec::new();
@@ -3323,7 +3351,7 @@ fn exec_guard_allows_removal_below_temp_roots_and_blocks_system_paths() {
         "rm -rf /var/tmp".to_string(),
         "rm -rf /private/var/folders/ab/cd123/T".to_string(),
         // Lexical escapes.
-        "rm -rf /private/tmp/claude-501/../../etc".to_string(),
+        "rm -rf /private/tmp/agent-1/../../etc".to_string(),
         "rm -rf //private//tmp/../etc/hosts".to_string(),
         // Lookalikes of the per-user root.
         "rm -rf /private/var/folders/not-xx/id/T/cache".to_string(),
@@ -12504,4 +12532,113 @@ fn installed_hooks_refuse_a_promisor_commit_on_an_old_git() {
         "Trace2 saw no process after the hook started: the observation is blind"
     );
     assert_eq!(transports, Vec::<String>::new());
+}
+
+/// TSK-1621 AC-7: CLI journey through `codeflow hook git-guard` and
+/// `codeflow hook exec-guard` in a fresh project, verifying the three free-text
+/// cases, the AC-4 enforcement-path controls, and the AC-8/AC-16 heredoc cases.
+#[test]
+fn tsk_1621_ac7_cli_journey_git_guard_and_exec_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    init_repo(dir.path(), "feat/tsk-1621");
+    let installed = codeflow()
+        .args(["init", "--minimal", "--yes"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        installed.status.success(),
+        "codeflow init failed: {}",
+        String::from_utf8_lossy(&installed.stderr)
+    );
+    std::fs::create_dir_all(dir.path().join(".dev")).unwrap();
+    std::fs::write(dir.path().join("install-kit.sh"), "REMOTE_URL=old\n").unwrap();
+    std::fs::create_dir_all(dir.path().join(".claude")).unwrap();
+    std::fs::write(dir.path().join(".claude/settings.json"), "{}\n").unwrap();
+
+    let scratch = tempfile::tempdir().unwrap();
+    let scratch_dir = scratch.path();
+    std::fs::write(scratch_dir.join("draft.md"), "notes\n").unwrap();
+
+    // Cases 1, 2, 3 allowed by git-guard.
+    for cmd in [
+        "cp install-kit.sh .dev/install-kit.sh && sed -i 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+        "cp install-kit.sh .dev/install-kit.sh && sed -i '' 's/^REMOTE_URL=.*/REMOTE_URL=x/' .dev/install-kit.sh",
+        "script=.dev/rehearsal.sh; chmod 0640 \"$script\" && bash -n \"$script\" && shasum \"$script\" && echo \"== rehearsal of the refusal (agent session)\"",
+        "orca terminal read t1 | grep ok > .dev/handoff/owner-kit/review/verdict.txt",
+    ] {
+        let out = run_with_stdin(
+            codeflow().args(["hook", "git-guard"]).current_dir(dir.path()),
+            &guard_payload(cmd, dir.path()),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "git-guard should allow: {cmd}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // AC-4 controls refused by git-guard.
+    for cmd in [
+        "cp install-kit.sh .codeflow/policy.json",
+        "chmod 0644 .git/hooks/pre-commit",
+        "sed -i 's/a/b/' .claude/settings.json",
+        "echo x > .codeflow/policy.json",
+        "cp install-kit.sh .codeflow/pol*",
+    ] {
+        let out = run_with_stdin(
+            codeflow()
+                .args(["hook", "git-guard"])
+                .current_dir(dir.path()),
+            &guard_payload(cmd, dir.path()),
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "git-guard must refuse AC-4 control: {cmd}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("git.hook_integrity"),
+            "AC-4 control should name git.hook_integrity: {cmd}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // AC-8 & AC-16 passive heredocs allowed by exec-guard; process-call control refused.
+    let ac8 = format!(
+        "cat <<'PYEOF' > {}/check.py\nprint('git -C /nonexistent/repo push')\nPYEOF",
+        scratch_dir.display()
+    );
+    let ac16_passive = format!(
+        "python3 -I - {}/draft.md <<'PYEOF'\nprint('git -C path push')\nPYEOF",
+        scratch_dir.display()
+    );
+    for cmd in [&ac8, &ac16_passive] {
+        let out = exec_guard_tool(dir.path(), "Bash", cmd);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "exec-guard should allow: {cmd}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let ac16_exec = format!(
+        "python3 -I - {}/draft.md <<'PYEOF'\nimport subprocess\nsubprocess.run(['git', '-C', 'path', 'push'])\nPYEOF",
+        scratch_dir.display()
+    );
+    let out = exec_guard_tool(dir.path(), "Bash", &ac16_exec);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "exec-guard must refuse AC-16 process-call control\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("git.policy_authority"),
+        "AC-16 process-call control should name git.policy_authority\nstderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

@@ -1,10 +1,13 @@
 // Drive headless Chrome over CDP: open the present bootstrap link, then capture the live page in six skin and mode pairs.
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const [,, chrome, bootstrap, outDir] = process.argv;
 const port = 9333;
-const proc = spawn(chrome, ["--headless", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`, "--window-size=1280,1000", "--user-data-dir=/tmp/claude-501/tsk444/profile", "about:blank"], { stdio: "ignore" });
+const profile = mkdtempSync(join(tmpdir(), "tsk444-profile-"));
+const proc = spawn(chrome, ["--headless", "--disable-gpu", "--hide-scrollbars", `--remote-debugging-port=${port}`, "--window-size=1280,1000", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 await sleep(1500);
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();

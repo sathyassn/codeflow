@@ -28,7 +28,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/lint
 
     assert.ok(styleLiterals(`a{${value}}`).length)
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/lint.test.ts:6:59)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/lint.test.ts:6:59)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)

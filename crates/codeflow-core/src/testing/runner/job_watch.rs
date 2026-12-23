@@ -17,6 +17,20 @@
 //! fences free. A watcher that cannot start, or cannot hold the fences,
 //! stops the target before it runs.
 //!
+//! An empty job does not yet mean an ended tree (TSK-1317). Windows takes a
+//! process out of its job's count as the process starts to exit, before it
+//! has closed its handles and freed its memory, and only then signals the
+//! process as ended. For a `PowerShell` process that took 15 to 30 ms on a
+//! hosted runner, and an older binary got in during it. So the watcher keeps
+//! a handle to each process of the job, opened while that process was still
+//! counted in it: the suspended target at start, each later one from its
+//! `JOB_OBJECT_MSG_NEW_PROCESS` message, and every member the job lists
+//! when the gate ends and while the watcher waits, including any announced
+//! in a message still queued once the job reads empty. Once the job is
+//! empty it waits until every one of those handles is signaled, and only
+//! then exits. A member it cannot open at all keeps the fences until its
+//! process ID names no process.
+//!
 //! The gate waits for the watcher only within the target's cleanup grace, as
 //! it does for the tree. A process that cannot end keeps the watcher running
 //! past that: the gate reports the target's termination as unconfirmed and
@@ -44,21 +58,24 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::OnceLock;
 
 use windows_sys::Win32::Foundation::{
-    DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    DuplicateHandle, GetLastError, ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, HANDLE,
+    INVALID_HANDLE_VALUE, STILL_ACTIVE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::JobObjects::{
-    JobObjectAssociateCompletionPortInformation, JobObjectBasicAccountingInformation,
-    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
-    JOBOBJECT_ASSOCIATE_COMPLETION_PORT, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+    IsProcessInJob, JobObjectAssociateCompletionPortInformation,
+    JobObjectBasicAccountingInformation, JobObjectBasicProcessIdList, QueryInformationJobObject,
+    SetInformationJobObject, TerminateJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_BASIC_PROCESS_ID_LIST,
 };
 use windows_sys::Win32::System::SystemServices::{
-    JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO, JOB_OBJECT_QUERY, JOB_OBJECT_SET_ATTRIBUTES,
-    JOB_OBJECT_TERMINATE,
+    JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO, JOB_OBJECT_MSG_NEW_PROCESS, JOB_OBJECT_QUERY,
+    JOB_OBJECT_SET_ATTRIBUTES, JOB_OBJECT_TERMINATE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentProcess, OpenProcess, SetEvent, WaitForMultipleObjects,
-    CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, EVENT_MODIFY_STATE, INFINITE, PROCESS_DUP_HANDLE,
+    CreateEventW, GetCurrentProcess, GetExitCodeProcess, OpenProcess, SetEvent,
+    WaitForMultipleObjects, WaitForSingleObject, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+    EVENT_MODIFY_STATE, INFINITE, PROCESS_DUP_HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, SYNCHRONIZATION_SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::{
@@ -72,8 +89,14 @@ pub const WATCH_ARG: &str = "__codeflow-fence-watch";
 static WATCHER: OnceLock<PathBuf> = OnceLock::new();
 
 #[cfg(test)]
+type TestLaunch = (PathBuf, Vec<String>, Vec<PathBuf>);
+
+#[cfg(test)]
 thread_local! {
     static WATCHER_FOR_TEST: std::cell::RefCell<Option<PathBuf>> = const {
+        std::cell::RefCell::new(None)
+    };
+    static LAUNCH_FOR_TEST: std::cell::RefCell<Option<TestLaunch>> = const {
         std::cell::RefCell::new(None)
     };
 }
@@ -167,9 +190,9 @@ const BACKSTOP_MS: u32 = 1000;
 
 /// A running fence watcher for one target's job. Releasing or dropping it
 /// signals the release, so the watcher ends the job and exits once the job
-/// is empty. Neither waits: the runner polls [`Self::finished`] under the
-/// target's cleanup grace, and a watcher still running past that keeps its
-/// fences.
+/// is empty and every one of its processes has finished exiting. Neither
+/// waits: the runner polls [`Self::finished`] under the target's cleanup
+/// grace, and a watcher still running past that keeps its fences.
 pub(super) struct JobWatch {
     release: OwnedHandle,
     child: Child,
@@ -186,25 +209,38 @@ impl JobWatch {
     /// when the watcher cannot be started, or when it ends before it holds
     /// the fences; the watcher is then ended.
     pub(super) fn start(job: HANDLE) -> std::io::Result<Option<Self>> {
-        let fences = crate::testing::gate_guard::watched_fence_paths();
-        if fences.is_empty() {
-            return Ok(None);
-        }
-        let Some(binary) = watcher() else {
-            return Err(std::io::Error::other(
-                "this process holds a fence but no fence watcher binary is designated",
-            ));
+        #[cfg(test)]
+        let test_launch = LAUNCH_FOR_TEST.with(|slot| slot.borrow().clone());
+        #[cfg(not(test))]
+        let test_launch: Option<(PathBuf, Vec<String>, Vec<PathBuf>)> = None;
+
+        let (binary, leading, fences) = if let Some(launch) = test_launch {
+            launch
+        } else {
+            let fences = crate::testing::gate_guard::watched_fence_paths();
+            if fences.is_empty() {
+                return Ok(None);
+            }
+            let Some(binary) = watcher() else {
+                return Err(std::io::Error::other(
+                    "this process holds a fence but no fence watcher binary is designated",
+                ));
+            };
+            #[cfg(test)]
+            let leading = STAND_IN_FOR_TEST
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .map_or_else(Vec::new, |(_, leading)| leading.clone());
+            #[cfg(not(test))]
+            let leading: Vec<String> = Vec::new();
+            (binary, leading, fences)
         };
         let release = new_event()?;
         let ready = new_event()?;
         let mut command = Command::new(&binary);
-        #[cfg(test)]
-        if let Some((_, leading)) = STAND_IN_FOR_TEST
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
-            command.args(leading);
+        if !leading.is_empty() {
+            command.args(&leading);
         }
         let mut child = command
             .arg(WATCH_ARG)
@@ -246,7 +282,8 @@ impl JobWatch {
     }
 
     /// Signal the release, so the watcher ends the job and exits once the
-    /// job is empty. Signaling again changes nothing.
+    /// job is empty and every one of its processes has finished exiting.
+    /// Signaling again changes nothing.
     pub(super) fn release(&self) {
         // SAFETY: the event is open; a failure leaves the gate's own exit
         // as the watcher's signal.
@@ -393,6 +430,15 @@ fn watch(args: &[OsString]) -> Result<(), String> {
             std::io::Error::last_os_error()
         ));
     }
+    // The target is still suspended, so the job lists it and it cannot end
+    // before its handle is open. Later processes arrive as messages.
+    let mut tree = Tree::new(job.as_raw_handle() as HANDLE);
+    if !tree.add_listed() {
+        return Err(format!(
+            "the job's processes could not be listed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
     // SAFETY: the event is open with EVENT_MODIFY_STATE.
     if unsafe { SetEvent(ready.as_raw_handle() as HANDLE) } == 0 {
         return Err(format!(
@@ -411,34 +457,245 @@ fn watch(args: &[OsString]) -> Result<(), String> {
         // SAFETY: the port stays open for the life of the process.
         unsafe { PostQueuedCompletionStatus(port_value as HANDLE, 0, END_KEY, std::ptr::null()) };
     });
-    let job = job.as_raw_handle() as HANDLE;
-    loop {
-        match next_message(port, INFINITE) {
-            // The tree ended by itself: nothing is left to keep out.
-            Some((JOB_KEY, JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO)) => return Ok(()),
-            Some((END_KEY, _)) => break,
-            Some(_) => {}
-            None => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
-    }
-    // SAFETY: the handle carries JOB_OBJECT_TERMINATE.
-    unsafe { TerminateJobObject(job, 1) };
-    while !job_is_empty(job) {
-        match next_message(port, BACKSTOP_MS) {
-            Some((JOB_KEY, JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO)) => break,
-            Some(_) => {}
-            // A timeout, or a failed wait: read the count again, after a
-            // pause so that a wait that fails at once cannot spin.
-            None => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
-    }
+    wait_for_tree(port, job.as_raw_handle() as HANDLE, &mut tree);
     // The tree is gone: the fences free as this process exits.
     drop(held);
     Ok(())
 }
 
-/// The next message on `port` within `wait_ms`, as its key and message.
-fn next_message(port: HANDLE, wait_ms: u32) -> Option<(usize, u32)> {
+/// Wait until the gate ends or the job empties by itself, end the job in
+/// the first case, then wait until the job is empty and every process of
+/// `tree` has ended.
+fn wait_for_tree(port: HANDLE, job: HANDLE, tree: &mut Tree) {
+    let ended_by_itself = loop {
+        match next_message(port, INFINITE) {
+            Some((JOB_KEY, JOB_OBJECT_MSG_NEW_PROCESS, pid)) => tree.add(pid),
+            // The job emptied by itself: wait for its last processes below.
+            Some((JOB_KEY, JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO, _)) => break true,
+            Some((END_KEY, ..)) => break false,
+            Some(_) => {}
+            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    };
+    if !ended_by_itself {
+        // Open every member before the kill takes it out of the job's list.
+        tree.add_listed();
+        // SAFETY: the handle carries JOB_OBJECT_TERMINATE.
+        unsafe { TerminateJobObject(job, 1) };
+        loop {
+            tree.add_listed();
+            if job_is_empty(job) {
+                break;
+            }
+            match next_message(port, BACKSTOP_MS) {
+                Some((JOB_KEY, JOB_OBJECT_MSG_NEW_PROCESS, pid)) => tree.add(pid),
+                Some((JOB_KEY, JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO, _)) => break,
+                Some(_) => {}
+                // A timeout, or a failed wait: read the count again, after a
+                // pause so that a wait that fails at once cannot spin.
+                None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+    }
+    drain_and_wait(port, tree);
+}
+
+/// Once the job reads empty: keep every process announced in a message
+/// still queued, since a process that joined before the job emptied was
+/// announced before the emptiness was, then wait for every kept process,
+/// as the job's last processes may still be exiting.
+fn drain_and_wait(port: HANDLE, tree: &mut Tree) {
+    while let Some((key, message, pid)) = next_message(port, 0) {
+        if key == JOB_KEY && message == JOB_OBJECT_MSG_NEW_PROCESS {
+            tree.add(pid);
+        }
+    }
+    tree.wait();
+}
+
+/// Handles to the processes of one job, each opened while the process was
+/// counted in the job, so the watcher can wait until every one of them has
+/// ended (TSK-1317). The job's count drops as a process starts to exit; its
+/// handle is signaled only once it has closed its handles and freed its
+/// memory. A handle already signaled is dropped as the next one is added.
+struct Tree {
+    job: HANDLE,
+    members: Vec<(u32, OwnedHandle)>,
+    /// Members this user could not open at all. Each keeps the fences held
+    /// until its ID names no process.
+    unopenable: Vec<u32>,
+    open: Opener,
+}
+
+/// Open the process with an ID for the access given, or the Windows error.
+type Opener = fn(u32, u32) -> Result<OwnedHandle, u32>;
+
+fn open_process(pid: u32, access: u32) -> Result<OwnedHandle, u32> {
+    // SAFETY: requests only the access given, with no handle inheritance;
+    // this does not change the process.
+    let raw = unsafe { OpenProcess(access, 0, pid) };
+    if raw.is_null() {
+        // SAFETY: reads this thread's last error, set by the failed call.
+        return Err(unsafe { GetLastError() });
+    }
+    // SAFETY: `raw` is a valid handle owned here exactly once.
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) })
+}
+
+impl Tree {
+    fn new(job: HANDLE) -> Self {
+        Self {
+            job,
+            members: Vec::new(),
+            unopenable: Vec::new(),
+            open: open_process,
+        }
+    }
+
+    /// Keep a handle to the process `pid`, announced or listed as a member
+    /// of the job. An ID that names no process means that process has
+    /// ended. A process that can be waited on but not queried is kept
+    /// unchecked. One that cannot be opened at all is kept as unopenable,
+    /// which holds the fences until its ID names no process. An open
+    /// process is dropped only when it is confirmed to be outside the job
+    /// and still running: no member can leave the job alive, since it
+    /// allows no breakaway, so that ID now names a different live process.
+    /// Any reading that fails keeps the handle.
+    fn add(&mut self, pid: usize) {
+        self.members.retain(|(_, handle)| !signaled(handle));
+        let Ok(pid) = u32::try_from(pid) else {
+            return;
+        };
+        if self.members.iter().any(|(id, _)| *id == pid) || self.unopenable.contains(&pid) {
+            return;
+        }
+        let handle = match (self.open)(pid, PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION)
+        {
+            Ok(handle) => handle,
+            Err(ERROR_INVALID_PARAMETER) => return,
+            Err(_) => {
+                match (self.open)(pid, PROCESS_SYNCHRONIZE) {
+                    Ok(handle) => self.members.push((pid, handle)),
+                    Err(ERROR_INVALID_PARAMETER) => {}
+                    Err(_) => self.unopenable.push(pid),
+                }
+                return;
+            }
+        };
+        if signaled(&handle) || (outside_job(&handle, self.job) && still_active(&handle)) {
+            return;
+        }
+        self.members.push((pid, handle));
+    }
+
+    /// Keep a handle to every process the job lists now. Whether the list
+    /// could be read; a list cut short by a job that grew meanwhile is read
+    /// again, a few times.
+    fn add_listed(&mut self) -> bool {
+        let header = std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList)
+            / std::mem::size_of::<usize>();
+        let mut room = 64_usize;
+        for _ in 0..4 {
+            let mut buffer = vec![0_usize; header + room];
+            let Ok(size) = u32::try_from(buffer.len() * std::mem::size_of::<usize>()) else {
+                return false;
+            };
+            // SAFETY: the buffer is usize-aligned and `size` bytes long, as
+            // the list's header and IDs need; the handle carries
+            // JOB_OBJECT_QUERY.
+            let read = unsafe {
+                QueryInformationJobObject(
+                    self.job,
+                    JobObjectBasicProcessIdList,
+                    buffer.as_mut_ptr().cast::<c_void>(),
+                    size,
+                    std::ptr::null_mut(),
+                )
+            };
+            // SAFETY: the buffer starts with the list's header, written by
+            // the call, or zeroes.
+            let list = unsafe { &*buffer.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>() };
+            let assigned = list.NumberOfAssignedProcesses as usize;
+            let listed = (list.NumberOfProcessIdsInList as usize).min(room);
+            if read == 0 {
+                let error = std::io::Error::last_os_error();
+                if error.raw_os_error() != i32::try_from(ERROR_MORE_DATA).ok() {
+                    return false;
+                }
+            }
+            for &pid in &buffer[header..header + listed] {
+                self.add(pid);
+            }
+            if read != 0 {
+                return true;
+            }
+            room = assigned.max(room) * 2;
+        }
+        false
+    }
+
+    /// Wait until every kept process has ended, and every unopenable
+    /// member's ID names no process. An unopenable ID that can now be opened
+    /// for waiting is waited on, even if another process took it, so a doubt
+    /// holds the fences longer. A process that cannot end keeps the watcher,
+    /// and so its fences, as long as it lasts.
+    fn wait(&mut self) {
+        loop {
+            for (_, handle) in self.members.drain(..) {
+                // SAFETY: the handle is open for the call.
+                unsafe { WaitForSingleObject(handle.as_raw_handle() as HANDLE, INFINITE) };
+            }
+            let open = self.open;
+            let mut waitable = Vec::new();
+            self.unopenable
+                .retain(|&pid| match open(pid, PROCESS_SYNCHRONIZE) {
+                    Ok(handle) => {
+                        waitable.push((pid, handle));
+                        false
+                    }
+                    Err(error) => error != ERROR_INVALID_PARAMETER,
+                });
+            self.members = waitable;
+            if self.members.is_empty() && self.unopenable.is_empty() {
+                return;
+            }
+            if self.members.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(u64::from(BACKSTOP_MS)));
+            }
+        }
+    }
+}
+
+/// Whether the process behind `handle` has ended. A failed wait counts as
+/// not ended.
+fn signaled(handle: &OwnedHandle) -> bool {
+    // SAFETY: the handle is open for the call, which does not wait.
+    unsafe { WaitForSingleObject(handle.as_raw_handle() as HANDLE, 0) == WAIT_OBJECT_0 }
+}
+
+/// Whether the process is confirmed to be outside `job`. A failed reading
+/// counts as inside.
+fn outside_job(process: &OwnedHandle, job: HANDLE) -> bool {
+    let mut inside = 1;
+    // SAFETY: the process handle carries limited query access and the job
+    // handle JOB_OBJECT_QUERY; `inside` is written only on success.
+    let read = unsafe { IsProcessInJob(process.as_raw_handle() as HANDLE, job, &raw mut inside) };
+    read != 0 && inside == 0
+}
+
+/// Whether the process is confirmed to be running, not exiting. A failed
+/// reading counts as exiting, so the handle is kept.
+fn still_active(process: &OwnedHandle) -> bool {
+    let mut code = 0_u32;
+    // SAFETY: the handle carries limited query access; `code` is written
+    // only on success.
+    let read = unsafe { GetExitCodeProcess(process.as_raw_handle() as HANDLE, &raw mut code) };
+    read != 0 && code == STILL_ACTIVE.cast_unsigned()
+}
+
+/// The next message on `port` within `wait_ms`, as its key, its message and
+/// its value, which for a job message is the process ID it concerns.
+fn next_message(port: HANDLE, wait_ms: u32) -> Option<(usize, u32, usize)> {
     let mut message = 0_u32;
     let mut key = 0_usize;
     let mut overlapped: *mut OVERLAPPED = std::ptr::null_mut();
@@ -452,7 +709,7 @@ fn next_message(port: HANDLE, wait_ms: u32) -> Option<(usize, u32)> {
             wait_ms,
         )
     };
-    (got != 0).then_some((key, message))
+    (got != 0).then_some((key, message, overlapped.addr()))
 }
 
 /// Whether the job `job` has no active process. A count that cannot be
@@ -473,4 +730,275 @@ fn job_is_empty(job: HANDLE) -> bool {
         )
     };
     read != 0 && info.ActiveProcesses == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    fn sleeper() -> Child {
+        Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    fn new_job() -> OwnedHandle {
+        // SAFETY: null attributes and name give a private, unnamed job.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        assert!(!raw.is_null(), "{}", std::io::Error::last_os_error());
+        // SAFETY: `raw` is a valid handle owned here exactly once.
+        unsafe { OwnedHandle::from_raw_handle(raw as RawHandle) }
+    }
+
+    fn assign(job: &OwnedHandle, child: &Child) {
+        // SAFETY: both handles are open for the call.
+        let assigned = unsafe {
+            AssignProcessToJobObject(
+                job.as_raw_handle() as HANDLE,
+                child.as_raw_handle() as HANDLE,
+            )
+        } != 0;
+        assert!(assigned, "{}", std::io::Error::last_os_error());
+    }
+
+    /// Run `work` on its own thread and return whether it is still running
+    /// after a short wait, with its handle.
+    fn still_waiting_after_a_pause(
+        work: impl FnOnce() + Send + 'static,
+    ) -> (bool, std::thread::JoinHandle<()>) {
+        let thread = std::thread::spawn(work);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        (!thread.is_finished(), thread)
+    }
+
+    /// TSK-1317 AC-2: the watcher keeps a handle to each process the job
+    /// lists, never to a running process outside the job that took a freed
+    /// ID, and its wait ends only once each kept process has ended.
+    #[test]
+    fn the_tree_keeps_the_jobs_members_and_waits_for_each_to_end() {
+        let owned = new_job();
+        let job = owned.as_raw_handle() as HANDLE;
+        let mut member = sleeper();
+        let mut outsider = sleeper();
+        assign(&owned, &member);
+
+        let mut tree = Tree::new(job);
+        assert!(tree.add_listed(), "the job's list can be read");
+        tree.add(outsider.id() as usize);
+        tree.add(member.id() as usize);
+        let kept: Vec<u32> = tree.members.iter().map(|(pid, _)| *pid).collect();
+        assert_eq!(kept, vec![member.id()], "only the member is kept, once");
+
+        // SAFETY: the handle carries every access, terminate included.
+        unsafe { TerminateJobObject(job, 1) };
+        tree.wait();
+        assert!(
+            member.try_wait().unwrap().is_some(),
+            "the wait ended only once the member had ended"
+        );
+        assert!(tree.members.is_empty());
+        assert!(
+            outsider.try_wait().unwrap().is_none(),
+            "the outsider was never touched"
+        );
+        outsider.kill().unwrap();
+        outsider.wait().unwrap();
+        member.wait().unwrap();
+    }
+
+    /// Whether the stand-in unopenable process still runs.
+    static UNOPENABLE_RUNS: AtomicBool = AtomicBool::new(true);
+
+    /// An opener for which the process is denied while it runs, then names
+    /// no process.
+    fn deny_while_it_runs(_pid: u32, _access: u32) -> Result<OwnedHandle, u32> {
+        Err(if UNOPENABLE_RUNS.load(Ordering::SeqCst) {
+            ERROR_ACCESS_DENIED
+        } else {
+            ERROR_INVALID_PARAMETER
+        })
+    }
+
+    /// TSK-1317 AC-2: a member that cannot be opened at all keeps the wait,
+    /// and so the fences, until its ID names no process.
+    #[test]
+    fn an_unopenable_member_keeps_the_wait_until_its_id_names_no_process() {
+        let owned = new_job();
+        let job = owned.as_raw_handle() as usize;
+        UNOPENABLE_RUNS.store(true, Ordering::SeqCst);
+        let (waiting, thread) = still_waiting_after_a_pause(move || {
+            let mut tree = Tree::new(job as HANDLE);
+            tree.open = deny_while_it_runs;
+            tree.add(4242);
+            assert_eq!(tree.unopenable, vec![4242], "the member is kept");
+            tree.wait();
+        });
+        assert!(
+            waiting,
+            "the wait goes on while the member's ID names a process"
+        );
+        UNOPENABLE_RUNS.store(false, Ordering::SeqCst);
+        thread.join().unwrap();
+    }
+
+    /// TSK-1317 AC-2: a process that joins the job late and is found only
+    /// by draining the port, after the job read empty, is still waited on.
+    #[test]
+    fn a_late_joiner_found_by_draining_the_port_is_waited_on() {
+        let owned = new_job();
+        let job = owned.as_raw_handle() as HANDLE;
+        // SAFETY: a new port with no file, closed when the test ends.
+        let port =
+            unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, std::ptr::null_mut(), 0, 1) };
+        assert!(!port.is_null(), "{}", std::io::Error::last_os_error());
+        // SAFETY: `port` is a valid handle owned here exactly once.
+        let port_owned = unsafe { OwnedHandle::from_raw_handle(port as RawHandle) };
+        let association = JOBOBJECT_ASSOCIATE_COMPLETION_PORT {
+            CompletionKey: std::ptr::without_provenance_mut(JOB_KEY),
+            CompletionPort: port,
+        };
+        // SAFETY: the pointer and size describe `association`.
+        let linked = unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectAssociateCompletionPortInformation,
+                std::ptr::from_ref(&association).cast::<c_void>(),
+                u32::try_from(std::mem::size_of::<JOBOBJECT_ASSOCIATE_COMPLETION_PORT>()).unwrap(),
+            )
+        };
+        assert_ne!(linked, 0, "{}", std::io::Error::last_os_error());
+        // Joins after the link, so the job announces it on the port; the
+        // tree has not listed it.
+        let mut joiner = sleeper();
+        assign(&owned, &joiner);
+
+        let (job_value, port_value) = (job as usize, port as usize);
+        let (waiting, thread) = still_waiting_after_a_pause(move || {
+            let mut tree = Tree::new(job_value as HANDLE);
+            drain_and_wait(port_value as HANDLE, &mut tree);
+        });
+        assert!(waiting, "the drained joiner is waited on while it runs");
+        // SAFETY: the handle carries every access, terminate included.
+        unsafe { TerminateJobObject(job, 1) };
+        thread.join().unwrap();
+        assert!(joiner.try_wait().unwrap().is_some(), "the joiner had ended");
+        joiner.wait().unwrap();
+        drop(port_owned);
+    }
+
+    fn new_kill_on_close_job() -> OwnedHandle {
+        let owned = new_job();
+        // SAFETY: an all-zero JOBOBJECT_EXTENDED_LIMIT_INFORMATION is valid
+        // (no limits); only the kill-on-close flag is set.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = u32::try_from(std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+            .expect("the limit structure fits in u32");
+        // SAFETY: the pointer and size describe `limits`, which outlives
+        // the call.
+        let set = unsafe {
+            SetInformationJobObject(
+                owned.as_raw_handle() as HANDLE,
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast::<c_void>(),
+                size,
+            )
+        };
+        assert_ne!(set, 0, "{}", std::io::Error::last_os_error());
+        owned
+    }
+
+    /// Not a test on its own: runs the real fence watcher (`watch`) for
+    /// [`killing_the_watcher_still_ends_the_targets_tree`]. Without the
+    /// watcher's argument it returns at once.
+    #[test]
+    fn fence_watcher_for_killed_watcher_test() {
+        let args: Vec<OsString> = std::env::args_os().collect();
+        let Some(at) = args
+            .iter()
+            .position(|arg| arg == std::ffi::OsStr::new(WATCH_ARG))
+        else {
+            return;
+        };
+        watch(&args[at + 1..]).unwrap();
+        std::process::exit(0);
+    }
+
+    /// TSK-1317 AC-3: when the watcher itself is killed, its job handle and
+    /// fence hold close with it, and when the gate's own job handle closes
+    /// the kill-on-close job still ends the target's tree.
+    #[test]
+    fn killing_the_watcher_still_ends_the_targets_tree() {
+        struct ResetLaunch;
+        impl Drop for ResetLaunch {
+            fn drop(&mut self) {
+                LAUNCH_FOR_TEST.with(|slot| *slot.borrow_mut() = None);
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let fence = dir.path().join("full-gate.lock");
+        let owned = new_kill_on_close_job();
+        let job = owned.as_raw_handle() as HANDLE;
+        let mut member = sleeper();
+        assign(&owned, &member);
+
+        let _reset = ResetLaunch;
+        LAUNCH_FOR_TEST.with(|slot| {
+            *slot.borrow_mut() = Some((
+                std::env::current_exe().unwrap(),
+                vec![
+                    "--exact".to_string(),
+                    "testing::runner::job_watch::tests::fence_watcher_for_killed_watcher_test"
+                        .to_string(),
+                    "--nocapture".to_string(),
+                ],
+                vec![fence.clone()],
+            ));
+        });
+        let mut watcher = JobWatch::start(job)
+            .unwrap()
+            .expect("the test launch always starts a watcher");
+        assert!(!watcher.finished(), "the watcher is running");
+        assert!(
+            !crate::testing::gate_guard::fence_is_free_for_test(&fence),
+            "the watcher holds the fence while alive"
+        );
+        assert!(
+            member.try_wait().unwrap().is_none(),
+            "the target is running"
+        );
+
+        // Kill the watcher itself; its fence frees and its copy of the job
+        // handle closes.
+        watcher.child.kill().unwrap();
+        watcher.child.wait().unwrap();
+        assert!(
+            crate::testing::gate_guard::fence_is_free_for_test(&fence),
+            "the fence frees once the killed watcher exits"
+        );
+
+        // Drop the gate's own job handle (simulating the gate ending after
+        // its watcher was killed); the kill-on-close job ends the target.
+        drop(watcher);
+        drop(owned);
+        // SAFETY: the child's process handle stays open while `member` is alive.
+        let waited = unsafe { WaitForSingleObject(member.as_raw_handle() as HANDLE, 5_000) };
+        assert_eq!(
+            waited, WAIT_OBJECT_0,
+            "the target tree ended after the killed watcher and gate closed the job"
+        );
+        assert!(member.try_wait().unwrap().is_some(), "the target had ended");
+        member.wait().unwrap();
+    }
 }

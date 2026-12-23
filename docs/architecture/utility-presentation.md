@@ -13,6 +13,12 @@ altitude and figure grammar apply to a bounded review session and to a durable
 repository guide.
 
 It is not the design system of a product that consumes CodeFlow.
+That product's design direction belongs to `cf-design`, which never governs
+these surfaces.
+
+This system is the CodeFlow and Agent Fleet house design system. Agent Fleet
+carries the same tokens and visual grammar in its `agent-fleet-design` skill,
+so a change to either is made and landed in both repositories together.
 
 The two surfaces differ only in job.
 
@@ -65,6 +71,7 @@ Older theme names still resolve.
 | Present blocks | `crates/codeflow-present` document schema under `.codeflow/schemas/present/` | present contract tests |
 | Type floors | micro 12.5 · caption 13 · ui 13.5 · body 15 px; measure 68ch; scales 0.94 / 1.00 / 1.12 | `utility-tokens.css` and `styles.css` values; token contract test |
 | Token equality | 27 kit roles × Graphite/Slate/Sage × light/dark, plus three typeface stacks and the mono stack | `portal_utility_tokens_match_present_skins` in `crates/codeflow-core/tests/manifest_consistency.rs` |
+| Design Systems v7.2 tokens and theme contract | `assets/base/agents/skills/{cf-present,cf-docs-portal}/resources/design-system/{tokens-v7.2.json,theme-contract-v7.2.json,example-project-theme.json,validate_theme_and_contrast.py}`: zero contrast failures (3,480 checks), darkest green `accent-strong` `#07312e` (`>= 0.105` OKLab brand-green floor), `border-control` / `fig-line-soft` (`#848484` light / `#737373` dark), compact opening spacing, single settings gear, required theme JSON keys (`schema`, `name`, `kind`, `contract`, `light`, `dark`), project and fleet file locations, and `--cf-*` / `--af-*` CSS variable mapping | `scripts/test_design_v72.py`, `validate_theme_and_contrast.py`, and `crates/codeflow-core/tests/design_kit.rs` |
 | Page classes | explanatory: the altitude trio with a family figure in every panel and in every how-to section, chosen by the altitude contract; illustrated; pass-through with a named reason; derived lookup, generated from a closed set of derivations; records are folders, not portal pages (ADR-0064) | `codeflow validate --portal`; portal composition gate |
 | Precedence | shared resource is normative; ADR-0053's design-intent note is historical evidence | ADR-0063 |
 

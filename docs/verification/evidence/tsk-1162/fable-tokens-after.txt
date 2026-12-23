@@ -1,4 +1,4 @@
-with-node: Node 26.4.0 from /Users/sathya/.asdf/installs/nodejs/26.4.0/bin
+with-node: Node 26.4.0 from /Users/<user>/.asdf/installs/nodejs/26.4.0/bin
 ✔ CIEDE2000 reproduces Sharma reference vectors, including hue wrap (0.721792ms)
 ✔ contrast and D65 lightness endpoints reproduce reference values (0.80325ms)
 ✔ simulation has identity endpoints and collapses identical pairs (0.511125ms)

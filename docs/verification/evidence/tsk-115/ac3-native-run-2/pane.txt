@@ -52,7 +52,7 @@
 
   Made 2 scratchpad edits +151 -1, ran 4 shell commands
 
-⏺ Review: file:///Users/sathya/Library/Application%20Support/codeflow/present/ru
+⏺ Review: file:///Users/<user>/Library/Application%20Support/codeflow/present/ru
   ntime/projects/b4320227e2113d521e618f67fa7627132d4fc816795343ecf1f67198a76c806
   f/0f78b9c7-483f-41b6-9205-dccfb1db743e/control/bootstrap.html (session
   0f78b9c7-483f-41b6-9205-dccfb1db743e, revision 1)

@@ -83,8 +83,10 @@
 //! A lock there belongs to the process that took it, so no target inherits
 //! a fence; while a run holds fences, a watcher process outside each
 //! target's job holds them shared too, ends the job when the gate ends, and
-//! exits, freeing them, only once the job has no process left
-//! (`watched_fence_paths`, TSK-1318). No group is recorded there.
+//! exits, freeing them, only once the job has no process left and each of
+//! its processes has finished exiting (`watched_fence_paths`, TSK-1318,
+//! TSK-1317). A watcher killed with the gate, as by `taskkill /T`, lets
+//! the fences free with the gate. No group is recorded there.
 //!
 //! **A command under `codeflow reserve` shares its slot** (TSK-1128). On
 //! Unix, `codeflow reserve` hands a `codeflow` command duplicates of its

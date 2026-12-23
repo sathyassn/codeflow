@@ -1,7 +1,7 @@
-sathya@BlackSwan-mPro repository % claude --model claude-sonnet-5-5 --effort high --permission-mode auto
+<user>@<host> repository % claude --model claude-sonnet-5-5 --effort high --permission-mode auto
  ▐▛███▛█   Claude Code v2.1.314
 ▝▜██████▀  Sonnet 5.5 with high effort · Claude Ultra
- ▝▝   ▝▝   /private/tmp/claude-501/tsk1033-qual-r1-subjects/23ffd6b5f5626acee092/repository
+ ▝▝   ▝▝   <temp-dir>/tsk1033-qual-r1-subjects/23ffd6b5f5626acee092/repository
 
 ▎ Your Ultra plan includes $200 a month in API credits to power your apps and agents. Claim them at
 ▎ https://clau.de/api-credits

@@ -1,0 +1,40 @@
+{
+ "schema": "design-systems-project-theme/1",
+ "name": "Heather",
+ "kind": "project",
+ "contract": "theme-contract-v7.2.json",
+ "notes": "Worked example of a consuming project's theme. It swaps the green accent family for violet, rounds the cards a little less and sets a serif display face. Every other token keeps its default value.",
+ "light": {
+  "accent": "#62359c",
+  "accent-strong": "#40166d",
+  "accent-ink": "#62359c",
+  "accent-soft": "#ebe4fa",
+  "focus": "#62359c",
+  "accent-vivid": "#62359c",
+  "signature": "#62359c",
+  "signature-vivid": "#62359c",
+  "highlight": "#ebe4fa",
+  "fig-accent": "#62359c",
+  "fig-accent-soft": "#ebe4fa"
+ },
+ "dark": {
+  "accent": "#c1a9ee",
+  "accent-strong": "#d3befd",
+  "accent-ink": "#c1a9ee",
+  "accent-soft": "#31293f",
+  "focus": "#c1a9ee",
+  "accent-vivid": "#c1a9ee",
+  "signature": "#c1a9ee",
+  "signature-vivid": "#c1a9ee",
+  "highlight": "#31293f",
+  "fig-accent": "#c1a9ee",
+  "fig-accent-soft": "#31293f"
+ },
+ "typefaces": {
+  "font-display": "\"Iowan Old Style\", Georgia, serif"
+ },
+ "radii": {
+  "radius-card": "8px",
+  "radius-panel": "10px"
+ }
+}

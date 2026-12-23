@@ -55,14 +55,108 @@ fn clears_secret_selection() {
     let printed = refused(
         root,
         "exec-guard",
-        "grep -r token loop",
+        "cp -r loop out",
         "security.secret_reads",
         "SECRET_SELECTION",
     );
     assert!(printed.contains("narrow the search roots"));
-    assert_passes(root, "exec-guard", "grep -r token src");
-    let output = run("grep", root, &["-r", "token", "src"]);
-    assert!(String::from_utf8(output.stdout).unwrap().contains("token"));
+    assert_passes(root, "exec-guard", "cp -r src out");
+    let output = run("cp", root, &["-r", "src", "out"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(read(root, "out/public.txt"), "token\n");
+}
+
+/// TSK-1752: `grep` and `git grep` refusals under `security.secret_reads`
+/// and `security.text_guard` print `GREP_SEARCH` (naming the Grep tool and
+/// single-quoted literal paths), and the printed single-quoted `git grep`
+/// command passes `exec-guard` and runs cleanly.
+#[test]
+fn clears_grep_search() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    write(root, "src/public.txt", "token\n");
+    commit_all(root, "chore: add searchable fixture");
+
+    // 1. `security.secret_reads` refusal on `git grep` pathspec magic.
+    let reads_printed = refused(
+        root,
+        "exec-guard",
+        "git grep token -- ':(exclude)src'",
+        "security.secret_reads",
+        "GREP_SEARCH",
+    );
+    assert!(reads_printed.contains("Grep tool"), "{reads_printed}");
+    assert!(reads_printed.contains("single-quoted"), "{reads_printed}");
+
+    // 2. `security.text_guard` strict refusals on `grep` and `git grep` with
+    // run-time expansions name `GREP_SEARCH`, not `INTERPRETER_ARGUMENT`.
+    let text_printed = refused(
+        root,
+        "exec-guard",
+        "grep -rn \"$PAT\" src",
+        "security.text_guard",
+        "GREP_SEARCH",
+    );
+    assert!(text_printed.contains("Grep tool"), "{text_printed}");
+    assert!(text_printed.contains("single-quoted"), "{text_printed}");
+    assert!(
+        !text_printed.contains("an interpreter can write"),
+        "{text_printed}"
+    );
+    let git_grep_printed = refused(
+        root,
+        "exec-guard",
+        "git grep \"$PAT\"",
+        "security.text_guard",
+        "GREP_SEARCH",
+    );
+    assert!(
+        !git_grep_printed.contains("an interpreter can write"),
+        "{git_grep_printed}"
+    );
+
+    // 3. The printed single-quoted `git grep` route passes `exec-guard`
+    // and finds the fixture line.
+    let step = printed_command(&text_printed, "GREP_SEARCH", None)
+        .replace("<pattern>", "token")
+        .replace("<path>", "src");
+    assert_passes(root, "exec-guard", &step);
+    let output = run("git", root, &["grep", "token", "--", "src"]);
+    assert!(output.status.success(), "{}", text(&output));
+    assert!(
+        String::from_utf8(output.stdout).unwrap().contains("token"),
+        "expected git grep match"
+    );
+}
+
+/// TSK-1752 journey: read-only `flock --version` and `flock --help` pass both
+/// `codeflow hook exec-guard` and `codeflow hook git-guard`, while `flock`
+/// with a lock file or inner command stays blocked under
+/// `git.agent_push_refused_branches`.
+#[test]
+fn flock_readonly_info_passes_both_hook_guards_while_inner_commands_refuse() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    for ok in ["flock --version", "flock --help"] {
+        assert_passes(root, "exec-guard", ok);
+        assert_passes(root, "git-guard", ok);
+    }
+    for blocked in [
+        "flock /tmp/lock git push origin main",
+        "flock --version git push origin main",
+        "flock -c 'git push origin main' /tmp/lock",
+    ] {
+        let exec_out = guard(root, "exec-guard", blocked);
+        assert!(
+            exec_out.contains("git.agent_push_refused_branches"),
+            "exec-guard must block `{blocked}`: {exec_out}"
+        );
+        let git_out = guard(root, "git-guard", blocked);
+        assert!(
+            git_out.contains("git.agent_push_refused_branches"),
+            "git-guard must block `{blocked}`: {git_out}"
+        );
+    }
 }
 
 /// TSK-1490: a build tool setting that names a program refuses on the

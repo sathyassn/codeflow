@@ -7,6 +7,7 @@ use codeflow_core::registry::codeflow_home;
 use codeflow_core::testing::gate::{
     gate_uses_cargo, run_gate_with_options, CoverageReport, FailureReport, GateOptions, GateOutcome,
 };
+use codeflow_core::testing::gate_grant::check_gate_grant;
 use codeflow_core::testing::gate_guard::{
     acquire_gate_lock, check_cargo_target_dir, gate_lock_status, lock_dirs, GateLock,
 };
@@ -316,7 +317,8 @@ fn nothing_ran(args: &TestArgs, reason: &str) -> i32 {
 }
 
 /// TSK-134 guards, checked before any target runs: a gate that runs cargo
-/// warns about a `CARGO_TARGET_DIR` outside the worktree, and essential or
+/// warns about a `CARGO_TARGET_DIR` outside the worktree, a full run that
+/// requires a gate grant refuses without a valid one, and essential or
 /// full mode takes a heavy-run slot (held until the returned value drops).
 /// Other heavy runs never refuse it (TSK-1145); a host-exclusive target
 /// holding the host makes it wait up to the run's bound, then refuse.
@@ -332,6 +334,9 @@ fn guard_gate(
         if let Some(warning) = check_cargo_target_dir(root, &cwd, value.as_deref()) {
             eprintln!("codeflow test: warning: {warning}");
         }
+    }
+    if let Some(admitted) = check_gate_grant(root, mode)? {
+        eprintln!("codeflow test: {admitted}");
     }
     if mode != "full" && mode != "essential" {
         return Ok(None);

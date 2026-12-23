@@ -1,8 +1,8 @@
 //! The shell oracle for certified prose (TSK-233, issue 66).
 //!
 //! `security::prose::certify` is a strict tokenizer: when it certifies a line,
-//! the line must run nothing but `echo`, `printf`, `grep` and `cat`, in every
-//! shell. This test checks that claim against real shells and real programs.
+//! the line must run nothing but `echo`, `printf`, `grep`, `cat` and `git grep`,
+//! in every shell. This test checks that claim against real shells and real programs.
 //! It builds lines from the grammar, mutates each by inserting, replacing and
 //! deleting the shell's metacharacters, quotes, expansion and glob characters,
 //! a few letters and digits, every whitespace and control form and a few
@@ -10,10 +10,12 @@
 //! separator, and for each line `certify` accepts it runs the line in
 //! bash (`extglob` and `expand_aliases` on, both Homebrew's and the system
 //! bash when present) and zsh (`extendedglob` on). The real `echo`, `printf`,
-//! `grep` and `cat` run. Every other program the line could reach (privilege
-//! launchers and their variants, headless peers, destructive commands, shells,
-//! interpreters, `git`) is a logging stub earlier on `PATH`, in a directory
-//! that also holds a plain file named after each of them. A certified line must
+//! `grep`, `cat` and `git` run; `git` with no system or global configuration
+//! and a ceiling at the sandbox, so it never reaches a repository (TSK-1750).
+//! Every other program the line could reach (privilege launchers and their
+//! variants, headless peers, destructive commands, shells, interpreters) is a
+//! logging stub earlier on `PATH`, in a directory that also holds a plain file
+//! named after each of them. A certified line must
 //! call no stub, create no file except its redirect targets (as `certify`
 //! reports them) and leave every decoy as it was.
 //!
@@ -73,7 +75,6 @@ const STUBS: &[&str] = &[
     "zsh",
     "xargs",
     "find",
-    "git",
     "gh",
     "awk",
     "sed",
@@ -233,6 +234,9 @@ impl Sandbox {
             .env("PATH", path)
             .env("HOME", self.work())
             .env("TMPDIR", &tmp)
+            .env("GIT_CEILING_DIRECTORIES", self.root.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -312,6 +316,8 @@ const SEEDS: &[&str] = &[
     "cat a.md b.md > c.md",
     "echo a 2> err.log",
     "printf 'a\\tb\\n%s %s%%\\\\' marker x",
+    "git grep -n -E 'foo|suite.*' -- crates/",
+    "git grep -e '; su' | grep -v x",
 ];
 
 /// Characters inserted or substituted at every position: the shell's own
@@ -563,7 +569,7 @@ fn a_wildcard_inside_a_dangerous_name_is_never_certified() {
         "?", "*", "[x]", "{a,b}", "@(a)", "+(a)", "!(a)", "#", "(#c0,1)", "(e:'x':)", "$x", "`x`",
         "\\x", "''", "\"\"", "~",
     ];
-    for name in STUBS {
+    for name in STUBS.iter().chain(&["git"]) {
         let chars: Vec<char> = name.chars().collect();
         for from in 0..=chars.len() {
             for to in from..=chars.len() {

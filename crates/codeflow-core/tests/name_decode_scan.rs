@@ -373,13 +373,13 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
-    // TSK-1390: a patch's text, read only for the paths it names. A byte that
-    // is not UTF-8 becomes U+FFFD, which adds or removes no newline, tab,
-    // space or quote, and a path component holding it is not ASCII, so it
-    // reads as landing on every enforcement path and only adds a refusal.
+    // TSK-1390 / TSK-1758: a streamed patch header line, read only for the paths
+    // it names. A byte that is not UTF-8 becomes U+FFFD, which adds or removes no
+    // newline, tab, space or quote, and a path component holding it is not ASCII,
+    // so it reads as landing on every enforcement path and only adds a refusal.
     (
         "codeflow-core/src/hooks/git_guard/path_writers.rs",
-        "read_patch",
+        "PatchContext::inspect_line",
         "from_utf8_lossy",
         1,
         "schema-reject-only",
@@ -1548,6 +1548,14 @@ fn the_scan_does_not_flag_the_strict_decodes() {
 // Exceptions concern prose, diagnostics, schema validation, or a language
 // whose lexical grammar explicitly includes Unicode separators. Counts reject both new calls and stale exceptions.
 const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // Only rejects blank review notes. No path, SHA or verdict is trimmed.
+    (
+        "crates/codeflow-core/src/review_receipt.rs",
+        "check",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
     // TSK-1390: a stored tree or index name read strictly as UTF-8. One that
     // is not reads as a name that lands on every enforcement path, and refuses
     // when its position can reach one, so a failed decode never reads as an
@@ -4220,6 +4228,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     (
         "crates/codeflow-core/src/security/dangerous.rs",
         "resolve_operand",
+        "obtain-absent:to_str",
+        1,
+        "unproven",
+    ),
+    // None means the canonicalized path is not valid UTF-8 and cannot be judged as text, failing closed on scratch-directory and $HOME containment checks (TSK-1621).
+    (
+        "crates/codeflow-core/src/security/dangerous.rs",
+        "canonical_operand",
         "obtain-absent:to_str",
         1,
         "unproven",
@@ -7286,9 +7302,10 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-cli/src/cmd/doctor.rs", "find_on_path", "is_file", 1, "Doctor's preflight report (TSK-452) only prints evidence and decides nothing; a PATH entry that is not a readable file is skipped and the executable reports as unavailable; doctor runs only codex, and only for the builder profile line (TSK-1003)."),
     ("crates/codeflow-cli/src/cmd/ci.rs", "run_checks", "ErrorKind::NotFound", 1, "Only native NotFound on symlink_metadata skips the quick-run citation warning (TSK-451); every other error counts the test config as present, the side that reports."),
     ("crates/codeflow-core/src/hooks/git_guard/runners.rs", "note_landings", "is_file", 1, "Type check on symlink_metadata; an error or any non-file keeps the copy destination a placement, the reading that refuses a later Git command there."),
-    ("crates/codeflow-core/src/hooks/git_guard/path_writers.rs", "read_patch", "is_file", 1, "Type check on metadata obtained with its error propagated as a refusal; a patch that is not a regular file also refuses, so a FIFO is never opened and nothing is read as absent (TSK-1390)."),
+    ("crates/codeflow-core/src/hooks/git_guard/path_writers.rs", "PatchContext::judge_file", "is_file", 2, "Type checks on metadata obtained with errors propagated as refusals (before and after opening); a patch that is not a regular file refuses, so a FIFO is never opened and a TOCTOU swap refuses, and nothing is read as absent (TSK-1390, TSK-1758)."),
     ("crates/codeflow-core/src/hooks/git_guard.rs", "glob_prefix_is_contained", "is_dir", 2, "Both calls inspect FileType returned by entry.file_type(); its error returns false, which refuses the glob fallback. The calls choose canonicalization and directory traversal, never infer absence. Canonicalization and directory-read errors also refuse containment."),
     ("crates/codeflow-core/src/security/git_config.rs", "parse", "is_file", 1, "Type check on successfully obtained metadata; an existing non-file returns cannot verify. Missing includes are separately inventoried to match Git's empty contribution."),
+    ("crates/codeflow-core/src/security/dangerous.rs", "is_user_owned_scratch_below_system_dir", "is_dir", 1, "Type check on symlink_metadata; an error, link, or non-directory returns false, refusing the scratch exemption (TSK-1621)."),
     ("crates/codeflow-core/src/security/git_config.rs", "parse", "ErrorKind::NotFound", 1, "Only native NotFound marks an include missing; Git silently skips that file and doctor retains and names its missing inventory entry. Other metadata errors remain cannot verify."),
     ("crates/codeflow-core/src/hooks/ref_authority.rs", "no_index_change_hook", "ErrorKind::NotFound", 1, "Only native NotFound on symlink_metadata of the hook file lets an unresolved-authority read-only call pass; a present file, a dangling link and every other error refuse, and the hooks directory comes from the configuration Git lists (TSK-1104)."),
     ("crates/codeflow-core/src/workgraph/history.rs", "check_command", "ErrorKind::NotFound", 1, "Git treats an absent GIT_SHALLOW_FILE as no boundary, including a dangling path; other read errors refuse. The installed CLI test compares relative, missing and empty overrides with native Git."),

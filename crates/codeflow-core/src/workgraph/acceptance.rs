@@ -1422,7 +1422,8 @@ pub fn worktree_changes(repo: &Repository) -> Result<Vec<crate::git::GitName>, g
     options
         .include_untracked(true)
         .recurse_untracked_dirs(true)
-        .include_ignored(false);
+        .include_ignored(false)
+        .update_index(false);
     Ok(repo
         .statuses(Some(&mut options))?
         .iter()

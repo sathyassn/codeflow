@@ -1019,6 +1019,64 @@ task PR.
 The hosted `codeflow-policy.yml` job passes no `--policy-from`, so it
 judges against the pull request's target only.
 
+## Completed work imported from another line
+
+An ordinary merge can bring completed work from `main` or a verified epic
+line ([how work moves to
+main](delivery.md#completed-work-imported-from-another-line)). The import
+check (`work.import_authority`) judges it this way:
+
+- The guarded history reader checks the source line, record identity, exact
+  contents, ancestry and home landing. Equal record text alone is not proof.
+  With a remote configured, the home must be published at
+  the selected fetch remote. The gate uses the configured upstream; a
+  retired line can use the default target's fetch remote (normally
+  `origin`). A local branch ahead of the remote-tracking ref supplies no
+  authority.
+  Local homes are usable only in a repository with no remotes. The local
+  gate trusts local remote-tracking refs and remoteless clones; git-guard
+  and hosted CI are the backstop.
+- After a home line lands on the default target and is deleted, the exact
+  record's first-parent landing on the published default target supplies
+  the proof. The landing and its source span must still pass the guarded
+  checks; a missing home without that landing remains unavailable.
+- A source task that merged its home after review retains its binding only
+  when that merge was clean and came from the home line. A task reopened
+  before its first landing keeps the criteria accepted at that landing.
+- Criteria amendments, reopenings and records brought unchanged from the
+  target stay attributed to its history; a task PR never claims them as its
+  own additions.
+- Receiving-line record edits and competing criteria introductions still
+  need their own judgment. A source landing with an unreviewed resolution,
+  an unavailable home without a proven default-target landing, or an
+  overlaid history supplies no import proof.
+  The receiver's own completion still binds all its product work. A line
+  merge that adds product changes outside verified source history and
+  reviewed task heads refuses even when no task completes in that range.
+  A task branch's pull request into an epic line judges its merges
+  against that line the same way, so a sync that hand-edits
+  a source task's file blocks there too. A merge that edits a completed
+  task's acceptance block, which neither of its parents holds, is refused
+  for that edit.
+  That task branch's push is the one exception: a merge whose other
+  parents are all already on the line's tip, as the destination
+  advertises it, is the branch's own sync of its line, and its
+  hand-resolved hunks do not stop the push. The pull request check at
+  ready and landing still refuses them until the head's review is
+  recorded. A sync of anything the line does not hold, a branch that
+  carries no task, a protected branch and the line's own push are judged
+  as before.
+  A line push after landing work whose completion is still pending waits
+  until the completion record lands, even if the work was reviewed earlier.
+
+When `work.import_authority` refuses, fetch the named home and its full
+history, or, for a retired home, the default target's history.
+Repair invalid source acceptance through that task's pull request on its
+home, then merge the reviewed result. A refusal naming target history never
+asks the receiver to reopen an unrelated task. Pass the intended
+`--branch` and `--base` when checking a detached or historical range; naming
+the same base by ref or commit id does not change the proof.
+
 ## Home moves a sync of main accepts
 
 `main` can move a task's home through a reviewed planning merge, as when it
@@ -2770,9 +2828,15 @@ quotes such a word (for example "; supersedes" in a heredoc) is refused like a
 launch. A line is exempt from those checks only when a separate strict
 tokenizer (`security/prose.rs`) certifies all of it:
 
-- every command is `echo`, `printf`, `grep` or `cat`, written bare and
+- every command is `echo`, `printf`, `grep`, `cat` or `git grep`, written bare and
   case-exact; a `printf` format holds only `%s`, `%%` and the escapes `\n`, `\t` and
-  `\\`;
+  `\\`; `git grep` takes no global option between `git` and `grep`, only
+  options written in full from a fixed list that runs no program (so never
+  `-O`, `--open-files-in-pager`, `--textconv`, `--cached`, `-f`, or an
+  abbreviated long option), and no tree-ish or object revision operands before
+  `--` (working-tree, `--untracked` and `--no-index` searches only, with any
+  pathspecs placed after `--`, so partial-clone lazy fetches and
+  empty-pattern-file revision parsing cannot trigger);
 - every argument is a plain word, a single-quoted string, or a double-quoted
   string with no backslash, `$` or backtick (inside quotes any other text is
   data, so a launcher word there is fine; outside quotes `$`, a backtick, `#`,
@@ -2794,12 +2858,12 @@ certified. The `Bash` tool is certified by name; a `run_terminal_command` call
 runs in the user's own shell, so it is certified only on a Unix host whose
 `SHELL` names bash or zsh, and otherwise keeps the raw rules. A certified line skips the privilege, headless-peer and
 dangerous-command checks (the composed deletion check in the dangerous module
-included, since none of the four programs deletes); the outward, interpreter,
+included, since none of the five programs deletes); the outward, interpreter,
 edit and git checks still run on it. Text that cannot take this shape, such as a
 commit or pull request body, goes in a file written with the editor tool and is
 passed by path (`git commit -F`, `gh pr create --body-file`). Two limits are
 stated: a definition in a shell startup file that changes how a certified line
-runs (an alias or function that shadows one of the four programs, or a zsh
+runs (an alias or function that shadows one of the five programs, or a zsh
 global alias that expands an argument) is not seen; agents are blocked from
 writing such files where a filesystem sandbox exists and the guard refuses it on
 a best-effort basis elsewhere (issue 86). And a certified line can create a document

@@ -22,7 +22,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.start (node:internal/test_runner/test:1242:17)
@@ -41,7 +41,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
@@ -62,7 +62,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
@@ -83,7 +83,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
@@ -104,7 +104,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
@@ -125,7 +125,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)
@@ -146,7 +146,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/vali
 
     assert.ok(validateColours(copy,floors).some(f=>f.rule===rule))
 
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/validate.test.ts:18:9)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.processPendingSubtests (node:internal/test_runner/test:960:18)

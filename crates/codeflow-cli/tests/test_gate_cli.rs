@@ -18,6 +18,8 @@ mod containment;
 mod drain_pipe;
 #[path = "test_gate_cli/evidence.rs"]
 mod evidence;
+#[path = "test_gate_cli/gate_grant.rs"]
+mod gate_grant;
 #[path = "test_gate_cli/named_config.rs"]
 mod named_config;
 #[path = "support/own_repository.rs"]
@@ -66,7 +68,11 @@ fn command(dir: &Path, home: &Path, args: &[&str]) -> Command {
         .current_dir(dir)
         .env("CODEFLOW_HOME", home)
         .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CI");
+        .env_remove("CI")
+        // A host that requires gate grants must not refuse these fixture
+        // full runs; tests that exercise the grant set these explicitly.
+        .env_remove("CODEFLOW_REQUIRE_GATE_GRANT")
+        .env_remove("CODEFLOW_GATE_GRANT_FILE");
     cmd
 }
 

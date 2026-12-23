@@ -24,6 +24,10 @@
 //! written out here, apart from the guard's own predicate, so a widening of
 //! the guard's predicate fails this test instead of passing as an exception.
 //!
+//! In the other direction, relaxed may refuse a row the line allowed only
+//! where a hardening item says so: a NUL byte (H-1), and an option-shaped
+//! word after zsh's `noglob` or `nocorrect` ([`option_word_after_zsh_modifier`]).
+//!
 //! The paths are macOS paths and the column was recorded on macOS, so the
 //! test runs there.
 #![cfg(target_os = "macos")]
@@ -173,6 +177,19 @@ fn judge(t: &Path, row: &Value, tightened: bool) -> i32 {
     child.wait().unwrap().code().unwrap_or(-1)
 }
 
+/// The second hardening item the line predates (e337f3bf7, "read runner
+/// option programs exactly"): zsh's `noglob` and `nocorrect` take no
+/// options, so a word after them that starts with `-` is the program they
+/// run, which the guard cannot establish and refuses. The line read such a
+/// word as an option and the command after it as the program. Written out
+/// here apart from the guard's own predicate: the line's first word is one
+/// of the two modifiers and its second word starts with `-`.
+fn option_word_after_zsh_modifier(text: &str) -> bool {
+    let mut words = text.split([' ', '\t']).filter(|word| !word.is_empty());
+    matches!(words.next(), Some("noglob" | "nocorrect"))
+        && words.next().is_some_and(|word| word.starts_with('-'))
+}
+
 /// The H-3 class: every simple command is a bare `cd`, `pushd` or `popd`,
 /// joined only by `&&`, `;` or newlines, and each argument is a literal
 /// word or a plain `"$NAME"`. No other command, quoting, expansion or
@@ -269,8 +286,13 @@ fn no_row_the_line_refuses_is_allowed_in_either_outcome() {
             ));
         }
         // The baseline is the line's rule: it refuses more only where a
-        // hardening item says so (H-1, a NUL byte).
-        if line == 0 && *baseline == 2 && !command.contains('\0') {
+        // hardening item says so (H-1, a NUL byte; an option-shaped word
+        // after a zsh precommand modifier).
+        if line == 0
+            && *baseline == 2
+            && !command.contains('\0')
+            && !option_word_after_zsh_modifier(command)
+        {
             wrong.push(format!(
                 "the baseline refuses a row the line allows: {shown}"
             ));

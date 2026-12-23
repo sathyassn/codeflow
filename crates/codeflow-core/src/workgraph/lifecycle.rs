@@ -3061,7 +3061,10 @@ pub fn changed_paths(
         repo.diff_tree_to_tree(Some(&base_tree), Some(&tree(head)?), None)
     } else {
         let mut options = git2::DiffOptions::new();
-        options.include_untracked(true).recurse_untracked_dirs(true);
+        options
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .update_index(false);
         repo.diff_tree_to_workdir_with_index(Some(&base_tree), Some(&mut options))
     }
     .map_err(|error| format!("cannot diff from {base}: {}", error.message()))?;

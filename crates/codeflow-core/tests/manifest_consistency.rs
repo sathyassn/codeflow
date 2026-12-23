@@ -2435,6 +2435,72 @@ fn presentation_skills_load_the_explanation_method_first() {
     );
 }
 
+/// `cf-design` designs a consuming project's own product; the shared
+/// `CodeFlow` and Agent Fleet house design system governs `cf-present`,
+/// `cf-docs-portal` and their kit, and changes land in both repositories.
+#[test]
+fn house_design_system_and_cf_design_keep_their_boundary() {
+    let skills = repo_root().join("assets/base/agents/skills");
+    let read = |path: &str| {
+        normalized_whitespace(
+            &std::fs::read_to_string(skills.join(path))
+                .unwrap_or_else(|error| panic!("{path} is readable: {error}")),
+        )
+    };
+    let design = read("cf-design/SKILL.md");
+    // The first clause sits only in the frontmatter description, the
+    // trigger a harness reads before it loads the skill.
+    for clause in [
+        "For a consuming project's own product; never for the CodeFlow and Agent Fleet house design system",
+        "It is not the CodeFlow and Agent Fleet house design system",
+        "Do not use this skill to change the house system",
+    ] {
+        assert!(
+            design.contains(clause),
+            "cf-design must state its boundary: {clause}"
+        );
+    }
+    for path in [
+        "cf-present/SKILL.md",
+        "cf-docs-portal/SKILL.md",
+        "cf-present/resources/design-system/README.md",
+        "cf-docs-portal/resources/design-system/README.md",
+    ] {
+        let text = read(path);
+        for clause in [
+            "CodeFlow and Agent Fleet house design system",
+            "`agent-fleet-design`",
+            "landed in both repositories together",
+        ] {
+            assert!(
+                text.contains(clause),
+                "{path} must name the shared house design system: {clause}"
+            );
+        }
+    }
+    for path in [
+        "cf-present/resources/design-system/README.md",
+        "cf-docs-portal/resources/design-system/README.md",
+    ] {
+        let text = read(path);
+        for clause in [
+            "tokens-v7.2.json",
+            "theme-contract-v7.2.json",
+            "example-project-theme.json",
+            "validate_theme_and_contrast.py",
+            "0.105",
+            "#07312e",
+            "--cf-<role>",
+            "--af-<role>",
+        ] {
+            assert!(
+                text.contains(clause),
+                "{path} must document the Design Systems v7.2 contract: {clause}"
+            );
+        }
+    }
+}
+
 /// One measured count per family, read off the SVG specimen's facts: stop
 /// bars, copies, act markers, calls, states, covered cells, compares and
 /// critical edges.
@@ -2757,8 +2823,8 @@ fn portal_utility_tokens_match_present_skins() {
             let roles = kit[&pair].as_object().expect("kit pair");
             assert_eq!(
                 roles.len(),
-                40,
-                "complete kit role set, including stage and accent-family roles"
+                41,
+                "complete kit role set, including border-control, stage and accent-family roles"
             );
             for (sheet, css, marker) in [
                 (
@@ -2838,6 +2904,56 @@ const COPY_GUIDE_SECTIONS: [&str; 14] = [
 fn repo_text(relative: &str) -> String {
     std::fs::read_to_string(repo_root().join(relative))
         .unwrap_or_else(|error| panic!("{relative} is readable: {error}"))
+}
+
+#[test]
+fn planning_templates_and_skill_match_both_manifests_and_installed_copies() {
+    use codeflow_core::scaffold::{sha256_hex, state::InstalledManifest};
+
+    let root = repo_root();
+    let shipped = ScaffoldManifest::load(&DirSource::new(root.join("assets"))).unwrap();
+    let installed = InstalledManifest::load_or_default(&root, "unused").unwrap();
+    let check = |src: &str, dest: &str| {
+        let entry = shipped.entries.iter().find(|e| e.dest == dest).unwrap();
+        assert_eq!(entry.src, src, "{dest}");
+        assert_eq!(entry.ownership, Ownership::Managed, "{dest}");
+        assert!(entry.tiers.contains(&Tier::Full), "{dest}");
+        let file = &installed.files[dest];
+        assert_eq!(file.src, src, "{dest}");
+        assert_eq!(file.ownership, entry.ownership, "{dest}");
+        let source = repo_text(&format!("assets/base/{src}"));
+        assert_eq!(file.sha256, sha256_hex(source.as_bytes()), "{dest}");
+        assert_eq!(repo_text(dest), source, "{dest}");
+        assert_eq!(repo_text(&format!(".codeflow/.baseline/{dest}")), source);
+        source
+    };
+    for kind in ["spec", "epic", "task"] {
+        let template = check(
+            &format!("pm/{kind}.md.tmpl"),
+            &format!("project-management/templates/{kind}.md"),
+        );
+        let sections = level_two_sections(&template);
+        for heading in ["Outcome", "Failure boundaries", "Edge cases"] {
+            assert!(
+                sections
+                    .iter()
+                    .any(|(name, body)| name == heading && !body.trim().is_empty()),
+                "{kind} needs a prompt under {heading}"
+            );
+        }
+    }
+    for harness in [".agents", ".claude"] {
+        let plan = check(
+            "agents/skills/cf-plan/SKILL.md",
+            &format!("{harness}/skills/cf-plan/SKILL.md"),
+        );
+        assert!(plan.lines().count() <= 140);
+        assert!(plan.contains(".codeflow/review-notes.md"));
+    }
+    assert!(shipped
+        .entries
+        .iter()
+        .all(|e| e.dest != ".codeflow/review-notes.md"));
 }
 
 /// The `## ` sections of a Markdown file, each as (heading, body).

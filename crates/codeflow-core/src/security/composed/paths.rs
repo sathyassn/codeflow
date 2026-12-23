@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub(crate) struct Command {
     pub(crate) text: String,
+    /// Each word of `text` this reader filled in from an unquoted expansion,
+    /// as it rendered it: the value quoted by its own model of the shell.
+    /// Those quotes are not the line's, so a reader of `text` must not take
+    /// them as the quoting such a word was written with; the other words
+    /// of `text` keep the quoting the line gave them.
+    pub(crate) rendered: Vec<String>,
     pub(crate) cwd: Option<PathBuf>,
     pub(crate) unresolved: Vec<String>,
     /// Literal builtin output, captured without executing a program.
@@ -93,6 +99,7 @@ fn read_commands(line: &str, cwd: &Path, home: Option<&Path>, environment: bool)
     let Ok((tokens, docs)) = lex(line) else {
         return vec![Command {
             text: line.into(),
+            rendered: Vec::new(),
             cwd: None,
             unresolved: vec![line.into()],
             stdout: None,
@@ -164,6 +171,13 @@ fn read_commands(line: &str, cwd: &Path, home: Option<&Path>, environment: bool)
             for word in command.unresolved {
                 if !prior.unresolved.contains(&word) {
                     prior.unresolved.push(word);
+                }
+            }
+            // A word one shell reading filled in stays filled in for the
+            // merged command, whichever reading came first.
+            for word in command.rendered {
+                if !prior.rendered.contains(&word) {
+                    prior.rendered.push(word);
                 }
             }
         } else {
@@ -632,6 +646,7 @@ fn stdin_redirect(token: &Tok) -> bool {
 fn unread_code(reason: &str) -> Command {
     Command {
         text: "__unresolved_shell_code".into(),
+        rendered: Vec::new(),
         cwd: None,
         unresolved: vec![reason.into()],
         stdout: None,
@@ -1006,6 +1021,7 @@ fn walk(
                 if producers.len() > 64 {
                     producers = vec![Command {
                         text: String::new(),
+                        rendered: Vec::new(),
                         cwd: None,
                         unresolved: vec!["pipeline input with too many reachable states".into()],
                         stdout: None,
@@ -1080,6 +1096,23 @@ fn walk(
         }
     }
     states
+}
+
+/// Whether `word` holds an expansion outside double quotes: a parameter,
+/// command substitution or arithmetic the shell splits and globs. The
+/// rendering of such a word quotes its value by this reader's model of the
+/// shell, not as the line wrote it ([`Command::rendered`]); a quoted
+/// expansion, ANSI-C text or a tilde is never globbed, so its rendering
+/// stays faithful.
+fn unquoted_expansion(word: &Word) -> bool {
+    word.parts.iter().any(|part| {
+        matches!(
+            part,
+            Part::Param { quoted: false, .. }
+                | Part::Subst { quoted: false, .. }
+                | Part::Arith { quoted: false, .. }
+        )
+    })
 }
 
 fn quote(text: &str) -> String {
@@ -1390,19 +1423,28 @@ fn simple(
     let mut here_input = None;
     let stdin = tokens.iter().rev().find(|token| stdin_redirect(token));
     let mut doc_headers = Vec::new();
+    // The words below filled in from an unquoted expansion, as rendered.
+    let mut rendered = Vec::new();
     for token in tokens {
         match token {
-            Tok::Word(word) => text.push(resolve(&mut run, word, Ctx::Fields, &mut unresolved)),
+            Tok::Word(word) => {
+                let value = resolve(&mut run, word, Ctx::Fields, &mut unresolved);
+                if value != word.raw && unquoted_expansion(word) {
+                    rendered.push(value.clone());
+                }
+                text.push(value);
+            }
             Tok::Redir {
                 op,
                 target: Some(word),
                 ..
             } => {
                 let before = unresolved.len();
-                let redirect = format!(
-                    "{op} {}",
-                    resolve(&mut run, word, Ctx::Fields, &mut unresolved)
-                );
+                let value = resolve(&mut run, word, Ctx::Fields, &mut unresolved);
+                if value != word.raw && unquoted_expansion(word) {
+                    rendered.push(value.clone());
+                }
+                let redirect = format!("{op} {value}");
                 if op.ends_with("<<<")
                     && stdin.is_some_and(|last| std::ptr::eq(token, last))
                     && unresolved.len() == before
@@ -1617,6 +1659,7 @@ fn simple(
         .cloned();
     output.push(Command {
         text: text.clone(),
+        rendered,
         cwd: position.state.directory.clone(),
         unresolved,
         stdout,

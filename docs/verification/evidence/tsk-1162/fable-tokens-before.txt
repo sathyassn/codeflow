@@ -1,4 +1,4 @@
-with-node: Node 26.4.0 from /Users/sathya/.asdf/installs/nodejs/26.4.0/bin
+with-node: Node 26.4.0 from /Users/<user>/.asdf/installs/nodejs/26.4.0/bin
 ✔ assets/base/agents/skills/cf-present/resources/design-system/source/colour.test.ts (160.986833ms)
 (node:87523) ExperimentalWarning: stripTypeScriptTypes is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
@@ -92,7 +92,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/gene
   -   warning: '#8f5f00'
     }
   
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/generate.test.ts:16:12)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/generate.test.ts:16:12)
       at async Test.run (node:internal/test_runner/test:1389:7)
       at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
     generatedMessage: false,
@@ -106,7 +106,7 @@ test at assets/base/agents/skills/cf-present/resources/design-system/source/gene
 test at assets/base/agents/skills/cf-present/resources/design-system/source/lint.test.ts:19:1
 ✖ value-named colour properties cannot disguise palette literals (14.507916ms)
   AssertionError [ERR_ASSERTION]: a{color:var(--cf-colour-fff)}
-      at TestContext.<anonymous> (file:///Volumes/DATA/Local/software-workspace/projects/agentic-systems/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/lint.test.ts:21:12)
+      at TestContext.<anonymous> (file://<workspace-root>/codeflow/.worktrees/tsk-1162/assets/base/agents/skills/cf-present/resources/design-system/source/lint.test.ts:21:12)
       at Test.runInAsyncScope (node:async_hooks:226:14)
       at Test.run (node:internal/test_runner/test:1382:25)
       at Test.start (node:internal/test_runner/test:1242:17)

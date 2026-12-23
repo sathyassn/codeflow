@@ -58,7 +58,7 @@
     },
     "public/tokens.js": {
       "ownership": "managed",
-      "pristine_sha256": "dd8b92feec0fecde2fc4815036a16e30907801126ce2238c233f2b2145fc589c"
+      "pristine_sha256": "0bcc2132727305e5ddf19771b85e1c6b1570afd3e21db73ff300f3133a2d9140"
     },
     "scripts/adapter.mjs": {
       "ownership": "managed",
@@ -222,11 +222,11 @@
     },
     "src/styles/utility-tokens.css": {
       "ownership": "managed",
-      "pristine_sha256": "152f3298b0cdd1fc1d2540df50f45289a3a41e756ad3197c7ebdb54b8130079e"
+      "pristine_sha256": "8fee37005fd3953c52b4946b52da5ae537ac863cbe23419ad247e1d3b6d6861e"
     },
     "src/tokens.ts": {
       "ownership": "managed",
-      "pristine_sha256": "c8a09c7721a0a3796038bb7a1362cd65436a0870862b40a7c87356b6500dee7c"
+      "pristine_sha256": "7582059f7eb17a6ab95ed7d17a026123eb974e04a0449d9b906849930a99fc91"
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",

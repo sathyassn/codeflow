@@ -5,10 +5,10 @@
     "family": "structure",
     "binding": "authored",
     "question": "What can the binary do, and which commands are never typed by hand?",
-    "idea": "Thirty subcommands sit in six jobs. The settings presets, git hooks and CI run three of them for you.",
+    "idea": "Thirty-one subcommands cover six jobs. The settings presets, git hooks and CI run three commands for you.",
     "title": "The command surface, by job",
     "kicker": "Command reference",
-    "caption": "You type twenty-seven commands, and the wiring that init installs calls hook, git-hook and ci.",
+    "caption": "You type twenty-eight commands, and the wiring that init installs calls hook, git-hook and ci.",
     "states": [
       {
         "name": "typed",
@@ -55,7 +55,7 @@
     ],
     "wide": {
       "width": 720,
-      "height": 298,
+      "height": 326,
       "draw": [
         {
           "text": "Scaffold",
@@ -349,14 +349,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 208,
+          "cx": 190,
           "cy": 139,
           "r": 7,
           "id": "g2c1"
         },
         {
           "text": "validate",
-          "x": 224,
+          "x": 206,
           "y": 144,
           "style": "mono",
           "for": [
@@ -366,14 +366,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 318,
+          "cx": 290,
           "cy": 139,
           "r": 7,
           "id": "g2c2"
         },
         {
           "text": "integrate",
-          "x": 334,
+          "x": 306,
           "y": 144,
           "style": "mono",
           "for": [
@@ -383,14 +383,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 428,
+          "cx": 399,
           "cy": 139,
           "r": 7,
           "id": "g2c3"
         },
         {
           "text": "doctor",
-          "x": 444,
+          "x": 415,
           "y": 144,
           "style": "mono",
           "for": [
@@ -400,14 +400,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 515,
+          "cx": 482,
           "cy": 139,
           "r": 7,
           "id": "g2c4"
         },
         {
           "text": "work",
-          "x": 531,
+          "x": 498,
           "y": 144,
           "style": "mono",
           "for": [
@@ -417,14 +417,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 587,
+          "cx": 548,
           "cy": 139,
           "r": 7,
           "id": "g2c5"
         },
         {
           "text": "reserve",
-          "x": 603,
+          "x": 564,
           "y": 144,
           "style": "mono",
           "for": [
@@ -434,14 +434,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 683,
+          "cx": 639,
           "cy": 139,
           "r": 7,
           "id": "g2c6"
         },
         {
-          "text": "pr",
-          "x": 699,
+          "text": "review",
+          "x": 655,
           "y": 144,
           "style": "mono",
           "for": [
@@ -449,31 +449,48 @@
           ]
         },
         {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 124,
+          "cy": 167,
+          "r": 7,
+          "id": "g2c7"
+        },
+        {
+          "text": "pr",
+          "x": 140,
+          "y": 172,
+          "style": "mono",
+          "for": [
+            "g2c7"
+          ]
+        },
+        {
           "deco": "rule",
           "shape": "line",
           "x1": 16,
-          "y1": 162,
+          "y1": 190,
           "x2": 704,
-          "y2": 162
+          "y2": 190
         },
         {
           "text": "Remember",
           "x": 16,
-          "y": 190,
+          "y": 218,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 124,
-          "cy": 185,
+          "cy": 213,
           "r": 7,
           "id": "g3c0"
         },
         {
           "text": "orient",
           "x": 140,
-          "y": 190,
+          "y": 218,
           "style": "mono",
           "for": [
             "g3c0"
@@ -483,14 +500,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 225,
-          "cy": 185,
+          "cy": 213,
           "r": 7,
           "id": "g3c1"
         },
         {
           "text": "status",
           "x": 241,
-          "y": 190,
+          "y": 218,
           "style": "mono",
           "for": [
             "g3c1"
@@ -500,14 +517,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 326,
-          "cy": 185,
+          "cy": 213,
           "r": 7,
           "id": "g3c2"
         },
         {
           "text": "recall",
           "x": 342,
-          "y": 190,
+          "y": 218,
           "style": "mono",
           "for": [
             "g3c2"
@@ -517,14 +534,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 427,
-          "cy": 185,
+          "cy": 213,
           "r": 7,
           "id": "g3c3"
         },
         {
           "text": "report",
           "x": 443,
-          "y": 190,
+          "y": 218,
           "style": "mono",
           "for": [
             "g3c3"
@@ -534,14 +551,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 528,
-          "cy": 185,
+          "cy": 213,
           "r": 7,
           "id": "g3c4"
         },
         {
           "text": "follow",
           "x": 544,
-          "y": 190,
+          "y": 218,
           "style": "mono",
           "for": [
             "g3c4"
@@ -551,28 +568,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 16,
-          "y1": 208,
+          "y1": 236,
           "x2": 704,
-          "y2": 208
+          "y2": 236
         },
         {
           "text": "Delegate",
           "x": 16,
-          "y": 236,
+          "y": 264,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 124,
-          "cy": 231,
+          "cy": 259,
           "r": 7,
           "id": "g4c0"
         },
         {
           "text": "delegate",
           "x": 140,
-          "y": 236,
+          "y": 264,
           "style": "mono",
           "for": [
             "g4c0"
@@ -582,14 +599,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 242,
-          "cy": 231,
+          "cy": 259,
           "r": 7,
           "id": "g4c1"
         },
         {
           "text": "models",
           "x": 258,
-          "y": 236,
+          "y": 264,
           "style": "mono",
           "for": [
             "g4c1"
@@ -599,28 +616,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 16,
-          "y1": 254,
+          "y1": 282,
           "x2": 704,
-          "y2": 254
+          "y2": 282
         },
         {
           "text": "Present",
           "x": 16,
-          "y": 282,
+          "y": 310,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 124,
-          "cy": 277,
+          "cy": 305,
           "r": 7,
           "id": "g5c0"
         },
         {
           "text": "portal",
           "x": 140,
-          "y": 282,
+          "y": 310,
           "style": "mono",
           "for": [
             "g5c0"
@@ -630,14 +647,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 225,
-          "cy": 277,
+          "cy": 305,
           "r": 7,
           "id": "g5c1"
         },
         {
           "text": "present",
           "x": 241,
-          "y": 282,
+          "y": 310,
           "style": "mono",
           "for": [
             "g5c1"
@@ -651,7 +668,7 @@
       "marks": "same",
       "reason": "Each job stays one row of the same marks at phone width; its subcommands wrap under the job name instead of changing form.",
       "width": 360,
-      "height": 454,
+      "height": 482,
       "draw": [
         {
           "text": "Scaffold",
@@ -1030,14 +1047,14 @@
         {
           "state": "typed",
           "shape": "circle",
-          "cx": 292,
+          "cx": 280,
           "cy": 263,
           "r": 7,
           "id": "g2c6"
         },
         {
-          "text": "pr",
-          "x": 306,
+          "text": "review",
+          "x": 294,
           "y": 268,
           "style": "mono",
           "for": [
@@ -1045,31 +1062,48 @@
           ]
         },
         {
+          "state": "typed",
+          "shape": "circle",
+          "cx": 110,
+          "cy": 291,
+          "r": 7,
+          "id": "g2c7"
+        },
+        {
+          "text": "pr",
+          "x": 124,
+          "y": 296,
+          "style": "mono",
+          "for": [
+            "g2c7"
+          ]
+        },
+        {
           "deco": "rule",
           "shape": "line",
           "x1": 8,
-          "y1": 282,
+          "y1": 310,
           "x2": 352,
-          "y2": 282
+          "y2": 310
         },
         {
           "text": "Remember",
           "x": 8,
-          "y": 306,
+          "y": 334,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 301,
+          "cy": 329,
           "r": 7,
           "id": "g3c0"
         },
         {
           "text": "orient",
           "x": 124,
-          "y": 306,
+          "y": 334,
           "style": "mono",
           "for": [
             "g3c0"
@@ -1079,14 +1113,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 201,
-          "cy": 301,
+          "cy": 329,
           "r": 7,
           "id": "g3c1"
         },
         {
           "text": "status",
           "x": 215,
-          "y": 306,
+          "y": 334,
           "style": "mono",
           "for": [
             "g3c1"
@@ -1096,14 +1130,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 329,
+          "cy": 357,
           "r": 7,
           "id": "g3c2"
         },
         {
           "text": "recall",
           "x": 124,
-          "y": 334,
+          "y": 362,
           "style": "mono",
           "for": [
             "g3c2"
@@ -1113,14 +1147,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 201,
-          "cy": 329,
+          "cy": 357,
           "r": 7,
           "id": "g3c3"
         },
         {
           "text": "report",
           "x": 215,
-          "y": 334,
+          "y": 362,
           "style": "mono",
           "for": [
             "g3c3"
@@ -1130,14 +1164,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 357,
+          "cy": 385,
           "r": 7,
           "id": "g3c4"
         },
         {
           "text": "follow",
           "x": 124,
-          "y": 362,
+          "y": 390,
           "style": "mono",
           "for": [
             "g3c4"
@@ -1147,28 +1181,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 8,
-          "y1": 376,
+          "y1": 404,
           "x2": 352,
-          "y2": 376
+          "y2": 404
         },
         {
           "text": "Delegate",
           "x": 8,
-          "y": 400,
+          "y": 428,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 395,
+          "cy": 423,
           "r": 7,
           "id": "g4c0"
         },
         {
           "text": "delegate",
           "x": 124,
-          "y": 400,
+          "y": 428,
           "style": "mono",
           "for": [
             "g4c0"
@@ -1178,14 +1212,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 218,
-          "cy": 395,
+          "cy": 423,
           "r": 7,
           "id": "g4c1"
         },
         {
           "text": "models",
           "x": 232,
-          "y": 400,
+          "y": 428,
           "style": "mono",
           "for": [
             "g4c1"
@@ -1195,28 +1229,28 @@
           "deco": "rule",
           "shape": "line",
           "x1": 8,
-          "y1": 414,
+          "y1": 442,
           "x2": 352,
-          "y2": 414
+          "y2": 442
         },
         {
           "text": "Present",
           "x": 8,
-          "y": 438,
+          "y": 466,
           "style": "strong"
         },
         {
           "state": "typed",
           "shape": "circle",
           "cx": 110,
-          "cy": 433,
+          "cy": 461,
           "r": 7,
           "id": "g5c0"
         },
         {
           "text": "portal",
           "x": 124,
-          "y": 438,
+          "y": 466,
           "style": "mono",
           "for": [
             "g5c0"
@@ -1226,14 +1260,14 @@
           "state": "typed",
           "shape": "circle",
           "cx": 201,
-          "cy": 433,
+          "cy": 461,
           "r": 7,
           "id": "g5c1"
         },
         {
           "text": "present",
           "x": 215,
-          "y": 438,
+          "y": 466,
           "style": "mono",
           "for": [
             "g5c1"
@@ -1260,7 +1294,7 @@
         ],
         [
           "Verify",
-          "`test`, `validate`, `integrate`, `doctor`, `work`, `reserve`, `pr`",
+          "`test`, `validate`, `integrate`, `doctor`, `work`, `reserve`, `review`, `pr`",
           "none"
         ],
         [

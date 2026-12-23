@@ -5,23 +5,23 @@
   "components": [
     {
       "type": "file",
-      "bom-ref": "service/app-GBKP73KV.css.br",
-      "name": "service/app-GBKP73KV.css.br",
+      "bom-ref": "service/app-6HDL7UBL.css.br",
+      "name": "service/app-6HDL7UBL.css.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "13df288a6e1d29de0776ef2e9b6ade0cb19bb4c3bfecbced4bc58361217fa7de"
+          "content": "6b4046566d040c7666678e4d4a907cca3fc36cfbf14cc09f5e832212a6854569"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-GBKP73KV.css.gz",
-      "name": "service/app-GBKP73KV.css.gz",
+      "bom-ref": "service/app-6HDL7UBL.css.gz",
+      "name": "service/app-6HDL7UBL.css.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "73e9414694ac541efbfcdcaecc4ac08d0e05560243e84bc6013009c4053d302b"
+          "content": "8470bd58ce77692e305637ee058d9018f52d511f3fee563c9a0eec3b15b16271"
         }
       ]
     },

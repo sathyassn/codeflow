@@ -101,6 +101,34 @@ pub(super) fn check_segment(
     policy: &GitPolicy,
     violations: &mut Vec<Violation>,
 ) {
+    check_segment_with_options(
+        segment, words, program, args, moved_cwd, cwd, policy, violations, false,
+    );
+}
+
+/// Inspect any script file executed by a single command segment for
+/// `GIT_CONFIG*` environment variable overrides.
+///
+/// When `skip_non_executable_data_file` is `true` (used strictly for
+/// speculative `unread_starts` candidates in `grep`/`egrep`/`fgrep`/`rg`
+/// data-file operand positions on a single clean segment with no write
+/// redirections or substitutions; `TSK-1751`), a direct-path
+/// (`ScriptKind::Auto`) operand that opens as a plain non-executable regular
+/// file with no `#!` shebang is skipped rather than misclassified as an
+/// executed script. Explicit shells, interpreters, `source`/`.`, executable
+/// files, and `#!` scripts remain inspected fail-closed.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn check_segment_with_options(
+    segment: &str,
+    words: &[String],
+    program: &str,
+    args: &[String],
+    moved_cwd: impl FnOnce() -> Cwd,
+    cwd: &Path,
+    policy: &GitPolicy,
+    violations: &mut Vec<Violation>,
+    skip_non_executable_data_file: bool,
+) {
     let candidates = script_operands(segment, words, program, args);
     if candidates.is_empty() {
         return;
@@ -123,6 +151,7 @@ pub(super) fn check_segment(
                 &mut visited,
                 &trust,
                 0,
+                skip_non_executable_data_file,
             );
         }
     }
@@ -683,6 +712,55 @@ fn is_compiled_binary(bytes: &[u8]) -> bool {
     valid_header && !prefix_has_git_config_assignment(bytes)
 }
 
+/// Explicit allowlist of plain non-executable data-file extensions used on
+/// non-Unix platforms (where POSIX execute mode bits do not exist), failing
+/// closed on unknown or extensionless paths (`TSK-1751`).
+#[cfg(any(not(unix), test))]
+fn is_plain_data_extension(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    matches!(
+        ext.as_deref(),
+        Some(
+            "txt"
+                | "log"
+                | "json"
+                | "jsonl"
+                | "md"
+                | "csv"
+                | "tsv"
+                | "xml"
+                | "yaml"
+                | "yml"
+                | "toml"
+        )
+    )
+}
+
+/// Whether an opened regular file is a plain non-executable data file (no `#!`
+/// shebang, and on Unix no execute bits set; on non-Unix, an explicit plain
+/// data-file extension from [`is_plain_data_extension`], failing closed
+/// otherwise). Used strictly for speculative `unread_starts` `grep`-family
+/// data-file arguments (`TSK-1751`).
+fn is_non_executable_data_file(meta: &std::fs::Metadata, bytes: &[u8], path: &Path) -> bool {
+    if bytes.starts_with(b"#!") {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = path;
+        meta.permissions().mode() & 0o111 == 0
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        is_plain_data_extension(path)
+    }
+}
+
 /// Open a regular script file without blocking on FIFOs (using `O_NONBLOCK` on
 /// Unix and verifying `is_file()` on the open descriptor), decode non-binary
 /// bytes with `from_utf8_lossy` (stripping NUL bytes), and report whether the
@@ -690,8 +768,15 @@ fn is_compiled_binary(bytes: &[u8]) -> bool {
 ///
 /// Compiled-binary skipping applies only to direct executable paths
 /// ([`ScriptKind::Auto`]); explicit shell or interpreter invocations always
-/// scan the NUL-stripped bytes as script text.
-fn read_script_file(path: &Path, kind: ScriptKind) -> ScriptRead {
+/// scan the NUL-stripped bytes as script text. When
+/// `skip_non_executable_data_file` is `true`, a direct-path
+/// ([`ScriptKind::Auto`]) candidate that is a plain non-executable data file
+/// with no `#!` shebang is also skipped.
+fn read_script_file(
+    path: &Path,
+    kind: ScriptKind,
+    skip_non_executable_data_file: bool,
+) -> ScriptRead {
     #[cfg(unix)]
     let file = {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -730,7 +815,11 @@ fn read_script_file(path: &Path, kind: ScriptKind) -> ScriptRead {
     if file.take(read_cap).read_to_end(&mut bytes).is_err() {
         return ScriptRead::Skip;
     }
-    if kind == ScriptKind::Auto && is_compiled_binary(&bytes) {
+    if kind == ScriptKind::Auto
+        && (is_compiled_binary(&bytes)
+            || (skip_non_executable_data_file
+                && is_non_executable_data_file(&opened_meta, &bytes, path)))
+    {
         return ScriptRead::Skip;
     }
 
@@ -818,11 +907,13 @@ fn inspect_script_path(
     visited: &mut HashSet<(PathBuf, bool)>,
     trust: &LandedTrust<'_>,
     depth: usize,
+    skip_non_executable_data_file: bool,
 ) {
     if !visited.insert(visit_key(path)) {
         return;
     }
-    let (body, oversized, blob) = match read_script_file(path, kind) {
+    let (body, oversized, blob) = match read_script_file(path, kind, skip_non_executable_data_file)
+    {
         ScriptRead::Skip => return,
         ScriptRead::Text(text, blob) => (text, false, blob),
         ScriptRead::OversizedPrefix(text) => (text, true, None),
@@ -894,6 +985,7 @@ fn inspect_script_path(
                             visited,
                             trust,
                             depth + 1,
+                            false,
                         );
                     }
                 }
@@ -3583,6 +3675,195 @@ subprocess.run(\"GIT_CONFIG_GLOBAL=/tmp/evil git status\", shell=True, executabl
                 policy_authority_blocks(&report.violations),
                 "expected env/shell execution `{cmd}` to be refused, got {:?}",
                 report.violations
+            );
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn grep_data_file_over_script_cap_is_not_misclassified_while_executed_scripts_refuse() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = GitPolicy::default();
+
+        // Plain non-executable data file (>256 KiB, no shebang).
+        let big_data = dir.path().join("big_data.txt");
+        let data_body = "plain log line\n".repeat((SCRIPT_INSPECT_LIMIT / 15) + 100);
+        assert!(data_body.len() > SCRIPT_INSPECT_LIMIT);
+        std::fs::write(&big_data, &data_body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&big_data, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let big_data_s = shell_path(&big_data);
+
+        // Oversized executable shell script (>256 KiB).
+        let mut big_sh_body = "#!/bin/sh\n".to_string();
+        big_sh_body.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+        let big_sh = write_script(dir.path(), "big.sh", &big_sh_body);
+        let big_sh_s = shell_path(&big_sh);
+
+        // Oversized Python script (>256 KiB, non-executable).
+        let big_py = dir.path().join("big.py");
+        let mut big_py_body = "print('ok')\n".to_string();
+        big_py_body.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+        std::fs::write(&big_py, &big_py_body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&big_py, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        let big_py_s = shell_path(&big_py);
+
+        // 1. Direct grep/egrep/fgrep/rg commands with unquoted `$` regex anchors
+        //    on the >256 KiB plain non-executable data file must not raise
+        //    git.policy_authority.
+        for cmd in [
+            format!("grep foo$ {big_data_s}"),
+            format!("grep -n ^foo$ {big_data_s}"),
+            format!("grep -E ^foo|bar$ {big_data_s}"),
+            format!("grep -E (foo|bar)$ {big_data_s}"),
+            format!("egrep ^foo|bar$ {big_data_s}"),
+            format!("fgrep foo$ {big_data_s}"),
+            format!("rg ^foo|bar$ {big_data_s}"),
+            format!("sh -c 'grep -E ^foo|bar$ {big_data_s}'"),
+        ] {
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                !policy_authority_blocks(&report.violations),
+                "did not expect git.policy_authority for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+
+        // 2. Unread-launcher / unread-runner wrappers (which exercise unread_starts)
+        //    wrapping grep/egrep/fgrep/rg on the >256 KiB plain data file must not
+        //    raise git.policy_authority (while their own launcher rules stay intact).
+        for cmd in [
+            format!("flock /tmp/x grep foo$ {big_data_s}"),
+            format!("flock /tmp/x egrep -n ^foo$ {big_data_s}"),
+            format!("flock /tmp/x fgrep foo$ {big_data_s}"),
+            format!("flock /tmp/x rg -n foo$ {big_data_s}"),
+            format!("flock /tmp/x /usr/bin/grep foo$ {big_data_s}"),
+            format!("flock /tmp/x ggrep -e foo$ {big_data_s}"),
+            format!("flock /tmp/x grep -f {big_data_s} /dev/null"),
+            format!("flock /tmp/x grep -n -- foo$ {big_data_s}"),
+            format!("flock /tmp/x grep chmod {big_data_s}"),
+            format!("xargs -P4 grep foo$ {big_data_s}"),
+            format!("xargs -I{{}} grep -e foo$ {big_data_s}"),
+            format!("timeout --bad 10 grep foo$ {big_data_s}"),
+            format!("env --bad grep foo$ {big_data_s}"),
+            format!("busybox grep foo$ {big_data_s}"),
+            format!("watch grep foo$ {big_data_s}"),
+            format!("setsid grep foo$ {big_data_s}"),
+            format!("unbuffer grep foo$ {big_data_s}"),
+            format!("parallel grep foo$ ::: {big_data_s}"),
+            format!("fd . -x grep foo$ {big_data_s}"),
+            format!("find . -ok grep foo$ {big_data_s} \\;"),
+        ] {
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                !policy_authority_blocks(&report.violations),
+                "did not expect git.policy_authority on grep data file for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+
+        // 3. Negative security tests: real executed scripts, interpreters,
+        //    direct paths, executable/shebang files, missing-pattern positions,
+        //    rg --pre, chmod chains, and command substitutions MUST stay refused
+        //    under git.policy_authority.
+        for cmd in [
+            format!("sh {big_sh_s}"),
+            format!("bash {big_sh_s}"),
+            format!("python3 {big_py_s}"),
+            format!("node {big_data_s}"),
+            "./big.sh".to_string(),
+            big_sh_s.clone(),
+            format!("flock /tmp/x {big_sh_s}"),
+            format!("flock /tmp/x sh {big_sh_s}"),
+            format!("flock /tmp/x python3 {big_py_s}"),
+            format!("flock /tmp/x grep foo$ sh {big_sh_s}"),
+            format!("flock /tmp/x grep foo$ python3 {big_py_s}"),
+            format!("env --bad grep foo$ node {big_data_s}"),
+            format!("env --bad grep {big_data_s}"),
+            format!("timeout --bad grep 10 {big_sh_s}"),
+            format!("flock /tmp/x rg --pre {big_sh_s} foo$ {big_data_s}"),
+            format!("grep $({big_sh_s}) {big_data_s}"),
+            format!("grep $(python3 {big_py_s}) {big_data_s}"),
+            format!("chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("'ch'mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("ch\\mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("c\"\"hmod +x {big_data_s}; flock /tmp/x grep foo$ {big_data_s}"),
+            format!("/bin/chmod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("flock /tmp/x 'ch'mod +x grep foo$ {big_data_s}"),
+            format!("sh -c \"'ch'mod +x {big_data_s} && flock /tmp/x grep foo$ {big_data_s}\""),
+            format!("echo '#!/bin/sh' > {big_data_s} && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("flock /tmp/x grep foo$ {big_data_s} > {big_data_s}"),
+            format!("cat <('ch'mod +x {big_data_s}) && flock /tmp/x grep foo$ {big_data_s}"),
+            format!("grep -E ^foo|$CMD {big_data_s}"),
+        ] {
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "expected git.policy_authority refusal for `{cmd}`, got {:?}",
+                report.violations
+            );
+        }
+
+        // Inline process substitution before grep is also blocked fail-closed.
+        let proc_sub = format!("flock /tmp/x <('ch'mod +x {big_data_s}) grep foo$ {big_data_s}");
+        let default_report = evaluate_report_at(&proc_sub, &ctx(&policy, "task/work"), dir.path());
+        assert!(
+            default_report
+                .violations
+                .iter()
+                .any(|v| v.level == PolicyLevel::Block),
+            "expected blocking refusal for `{proc_sub}`, got {:?}",
+            default_report.violations
+        );
+    }
+
+    #[test]
+    fn non_unix_plain_data_extension_uses_explicit_allowlist() {
+        for allowed in [
+            "report.txt",
+            "REPORT.TXT",
+            "app.log",
+            "events.json",
+            "trace.jsonl",
+            "README.md",
+            "rows.csv",
+            "rows.tsv",
+            "feed.xml",
+            "config.yaml",
+            "config.yml",
+            "Cargo.toml",
+        ] {
+            assert!(
+                super::is_plain_data_extension(std::path::Path::new(allowed)),
+                "expected plain data extension to be allowed: {allowed}"
+            );
+        }
+        for refused in [
+            "script",
+            "script.sh",
+            "script.py",
+            "script.ps1",
+            "script.bat",
+            "script.cmd",
+            "script.exe",
+            "payload.hta",
+            "payload.msi",
+            "payload.awk",
+            "payload.lua",
+            "payload.php",
+            "payload.ts",
+            "payload.unknown",
+        ] {
+            assert!(
+                !super::is_plain_data_extension(std::path::Path::new(refused)),
+                "expected non-allowlisted extension to fail closed: {refused}"
             );
         }
     }

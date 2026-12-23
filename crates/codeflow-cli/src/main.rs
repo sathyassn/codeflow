@@ -162,6 +162,9 @@ enum Command {
     Portal(cmd::portal::PortalArgs),
     /// Validate record frontmatter; --docs adds the doc-graph integrity lint.
     Validate(cmd::validate::ValidateArgs),
+    /// Check review evidence offline.
+    #[command(subcommand)]
+    Review(cmd::review::ReviewCommand),
     /// Verify a commit range + branch name against policy — the portable,
     /// binary-sourced CI check (auto-detects the CI platform's range).
     Ci(cmd::ci::CiArgs),
@@ -222,6 +225,7 @@ fn touches_registry(command: &Command) -> bool {
                 ..
             })
             | Command::Validate(_)
+            | Command::Review(_)
             | Command::Work(_)
             | Command::Estimate(_)
             | Command::Models(_)
@@ -467,6 +471,24 @@ fn main() -> std::process::ExitCode {
     }
 }
 
+/// Update itself is the cure, so it skips the nag. Read-only resolvers skip
+/// unrelated project-state reads to remain isolated.
+fn warn_on_version_skew(command: &Command, cwd: &std::path::Path) {
+    if matches!(
+        command,
+        Command::Update { .. }
+            | Command::Estimate(_)
+            | Command::Models(_)
+            | Command::Pr(_)
+            | Command::Review(_)
+    ) {
+        return;
+    }
+    if let Some(warning) = scaffold::version_skew_warning(cwd, BINARY_VERSION) {
+        eprintln!("{warning}");
+    }
+}
+
 fn run() -> anyhow::Result<()> {
     // Lock descriptors an enclosing `codeflow reserve` handed over become
     // close-on-exec before any thread or child starts (TSK-1128).
@@ -493,16 +515,7 @@ fn run() -> anyhow::Result<()> {
         return update_portal_only(&assets, &cwd);
     }
 
-    // Update itself is the cure, so it skips the nag. Read-only resolvers
-    // skip unrelated project-state reads to remain isolated.
-    if !matches!(
-        cli.command,
-        Command::Update { .. } | Command::Estimate(_) | Command::Models(_) | Command::Pr(_)
-    ) {
-        if let Some(warning) = scaffold::version_skew_warning(&cwd, BINARY_VERSION) {
-            eprintln!("{warning}");
-        }
-    }
+    warn_on_version_skew(&cli.command, &cwd);
 
     // Hooks, CI and read-only commands leave the user registry alone: they
     // run in sandboxes and CI, and forecast checking and model resolution are
@@ -556,6 +569,7 @@ fn run() -> anyhow::Result<()> {
         Command::Reserve(args) => std::process::exit(cmd::reserve::run(&args)),
         Command::Portal(args) => std::process::exit(cmd::portal::run(&args, &assets)),
         Command::Validate(args) => std::process::exit(cmd::validate::run(&args)),
+        Command::Review(command) => std::process::exit(cmd::review::run(&command)),
         Command::Ci(args) => std::process::exit(cmd::ci::run(&args)),
         Command::Pr(args) => std::process::exit(cmd::pr::run(&args, &cwd)),
         Command::Status(args) => std::process::exit(cmd::status::run(&args)),

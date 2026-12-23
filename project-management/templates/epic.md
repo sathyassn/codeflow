@@ -26,7 +26,7 @@ created: {{DATE}}
 
 ## Outcome
 
-<!-- One line saying the value this epic delivers once it lands, in the form
+<!-- State the observable result for the user in one line, in the form
      "after this merges, <who> can <do what>". `codeflow validate --docs`
      refuses an open record created after the project adopted this section
      when the line is missing (`outcome_present_uids` in
@@ -42,6 +42,16 @@ created: {{DATE}}
      Where a home is not known yet, give what is known, mark it provisional
      and name what decides it. `codeflow validate --docs` warns about an open
      epic created after adoption with no entry here. -->
+
+## Failure boundaries
+
+<!-- Where can the user journey fail across tasks? Describe what the user
+     sees, what stays intact and how the user can recover. -->
+
+## Edge cases
+
+<!-- Name unusual starting states or limits that change the journey and
+     the result users should see in each case. -->
 
 ## Acceptance Criteria
 

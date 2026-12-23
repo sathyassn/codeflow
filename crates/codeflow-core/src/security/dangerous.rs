@@ -3,7 +3,6 @@
 //! Checks for: recursive deletion of root/system dirs, disk operations,
 //! dangerous permission changes, fork bombs.
 
-#[cfg(test)]
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
@@ -339,13 +338,16 @@ const UNRESOLVED_ABSOLUTE_PATH: &str =
 
 /// Whether `op` lexically names a temp root itself (or a glob over one).
 fn lexical_temp_root(op: &str, norm: &str) -> bool {
-    if temp_root_depth(norm) == Some(0) {
+    let root = |path: &str| {
+        temp_root_depth(path) == Some(0) || linked_var_folders_temp_depth(path) == Some(0)
+    };
+    if root(norm) {
         return true;
     }
     if let Some(index) = op.find(['*', '?', '[']) {
         if !op[index..].contains('/') {
             let before = normalize_path(&op[..index]);
-            if temp_root_depth(&before) == Some(0) {
+            if root(&before) {
                 return true;
             }
         }
@@ -446,7 +448,9 @@ pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
     if lexical_temp_root(op, &norm) {
         return Some("temp root");
     }
-    if temp_root_depth(&norm).is_none() {
+    // Below a temp root the spelling names no protected place; where the
+    // operand really lands is judged after it resolves.
+    if temp_root_depth(&norm).is_none() && linked_var_folders_temp_depth(&norm).is_none() {
         if let Some(target) = protected_path(&norm) {
             return Some(target);
         }
@@ -464,31 +468,44 @@ pub(super) fn lexical_dangerous_rm_target(raw: &str) -> Option<&'static str> {
 /// quoting without stripping quotes from an entire line, which would
 /// false-positive on ordinary `echo` and commit-message strings.
 pub(super) fn dangerous_rm_target(raw: &str) -> Option<&'static str> {
-    dangerous_rm_target_with(raw, cfg!(windows))
+    dangerous_rm_target_with(raw, None, cfg!(windows))
 }
 
-fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static str> {
-    if let Some(target) = lexical_dangerous_rm_target(raw) {
-        return Some(target);
-    }
+/// Like [`dangerous_rm_target`], supplying the payload working directory for
+/// the user-owned scratch check below a system directory (TSK-1621 AC-18).
+pub(super) fn dangerous_rm_target_at(raw: &str, cwd: Option<&Path>) -> Option<&'static str> {
+    dangerous_rm_target_with(raw, cwd, cfg!(windows))
+}
+
+fn dangerous_rm_target_with(
+    raw: &str,
+    cwd: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<&'static str> {
+    let lexical = lexical_dangerous_rm_target(raw);
     let op = unquote_unescape(raw);
     let op = op.as_str();
     if !op.starts_with('/') {
-        return None;
+        return lexical;
     }
     #[cfg(windows)]
     {
-        let _ = rooted_unplaced;
-        Some(UNRESOLVED_ABSOLUTE_PATH)
+        let _ = (cwd, rooted_unplaced);
+        lexical.or(Some(UNRESOLVED_ABSOLUTE_PATH))
     }
     #[cfg(not(windows))]
     {
         if rooted_unplaced {
-            return Some(UNRESOLVED_ABSOLUTE_PATH);
+            return lexical.or(Some(UNRESOLVED_ABSOLUTE_PATH));
+        }
+        if let Some(target) = lexical {
+            if target != "system directory" || op.contains(['*', '?', '[']) {
+                return Some(target);
+            }
         }
         let norm = normalize_path(op);
         let Some(resolved) = resolve_operand(raw, op, temp_root_depth(&norm).is_some()) else {
-            return Some(UNRESOLVED_ABSOLUTE_PATH);
+            return lexical.or(Some(UNRESOLVED_ABSOLUTE_PATH));
         };
         let tmpdir = std::env::var_os("TMPDIR")
             .map(PathBuf::from)
@@ -514,7 +531,15 @@ fn dangerous_rm_target_with(raw: &str, rooted_unplaced: bool) -> Option<&'static
         if temp_root_depth(&resolved).is_some() {
             return None;
         }
-        protected_path(macos_data_volume(&resolved))
+        let target = protected_path(macos_data_volume(&resolved)).or(lexical);
+        if target == Some("system directory")
+            && !op.contains(['*', '?', '['])
+            && is_user_owned_scratch_below_system_dir(&resolved, cwd)
+        {
+            None
+        } else {
+            target
+        }
     }
 }
 
@@ -569,6 +594,220 @@ fn protected_path(norm: &str) -> Option<&'static str> {
         return Some("home directory");
     }
     None
+}
+
+/// How many components a canonical path lies strictly below a system
+/// directory: `Some(0)` for the system directory itself (including macOS
+/// `/private/etc`, `/private/var`), `Some(n)` for `n >= 1` components below
+/// it, and `None` when not under any system directory.
+#[cfg(not(windows))]
+fn system_dir_depth(canonical: &str) -> Option<usize> {
+    let rest = canonical.strip_prefix('/')?;
+    let parts: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+    let (&first, tail) = parts.split_first()?;
+    if !SYSTEM_DIRS.contains(&first) {
+        return None;
+    }
+    if first == "private" {
+        if let Some((&second, deeper)) = tail.split_first() {
+            if SYSTEM_DIRS.contains(&second) {
+                return Some(deeper.len());
+            }
+        }
+    }
+    Some(tail.len())
+}
+
+#[cfg(all(test, not(windows)))]
+thread_local! {
+    static TEST_OWNED_SCRATCH: std::cell::RefCell<Option<std::collections::HashSet<String>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_HOME: std::cell::RefCell<Option<String>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether `ancestor` is equal to `descendant` or is a proper directory
+/// ancestor of `descendant`.
+#[cfg(not(windows))]
+fn is_same_or_ancestor(ancestor: &str, descendant: &str) -> bool {
+    let a = ancestor.trim_end_matches('/');
+    let d = descendant.trim_end_matches('/');
+    if a.is_empty() {
+        return d.starts_with('/') || d.is_empty();
+    }
+    d == a || d.strip_prefix(a).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Whether `candidate` lies strictly below `root` (at least one non-empty
+/// path component deeper). Never treats `"/"` as a containment root.
+#[cfg(not(windows))]
+fn is_strictly_below(candidate: &str, root: &str) -> bool {
+    let c = candidate.trim_end_matches('/');
+    let r = root.trim_end_matches('/');
+    if r.is_empty() {
+        return false;
+    }
+    c.strip_prefix(r)
+        .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+}
+
+/// Resolve the current user's `$HOME` directory into logical canonical form.
+/// Returns `Ok(None)` when `$HOME` is unset or empty, and `Err(())` when it is
+/// set but cannot be resolved (fail closed).
+#[cfg(not(windows))]
+fn resolved_home_dir() -> Result<Option<String>, ()> {
+    #[cfg(test)]
+    if let Some(home) = TEST_HOME.with(|cell| cell.borrow().clone()) {
+        if !home.starts_with('/') {
+            return Err(());
+        }
+        return canonical_operand(&home).map(Some).ok_or(());
+    }
+    let Some(raw) = std::env::var_os("HOME") else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let home_str = raw.to_str().ok_or(())?;
+    if !home_str.starts_with('/') {
+        return Err(());
+    }
+    canonical_operand(home_str).map(Some).ok_or(())
+}
+
+/// Depth below a macOS per-user temp root when spelled without `/private`
+/// (`/var/folders/<xx>/<id>/T/...`).
+#[cfg(not(windows))]
+fn var_folders_temp_depth(path: &str) -> Option<usize> {
+    let parts: Vec<&str> = path.split('/').skip(1).collect();
+    let name = |part: &str, len: Option<usize>| {
+        !part.is_empty()
+            && len.is_none_or(|len| part.len() == len)
+            && part
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '+')
+    };
+    match parts.as_slice() {
+        ["var", "folders", bucket, id, "T", rest @ ..]
+            if name(bucket, Some(2)) && name(id, None) =>
+        {
+            Some(rest.iter().filter(|part| !part.is_empty()).count())
+        }
+        _ => None,
+    }
+}
+
+/// [`var_folders_temp_depth`] where `/var` is the link to `/private/var`
+/// that macOS ships, so the spelling names the per-user temp root
+/// [`temp_root_depth`] accepts below `/private`; `None` on any other host,
+/// where `/var/folders` is an ordinary system path.
+#[cfg(target_os = "macos")]
+fn linked_var_folders_temp_depth(norm: &str) -> Option<usize> {
+    static VAR_IS_PRIVATE: OnceLock<bool> = OnceLock::new();
+    let depth = var_folders_temp_depth(norm)?;
+    VAR_IS_PRIVATE
+        .get_or_init(|| {
+            std::fs::canonicalize("/var").is_ok_and(|real| real == Path::new("/private/var"))
+        })
+        .then_some(depth)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn linked_var_folders_temp_depth(_norm: &str) -> Option<usize> {
+    None
+}
+
+/// Whether `canonical` / `logical` lies strictly below a verified scratch root
+/// (`/tmp`, `/var/tmp`, `/private/tmp`, `/private/var/tmp`, or a per-user
+/// `/var/folders/<xx>/<id>/T` / `/private/var/folders/<xx>/<id>/T` temp dir).
+#[cfg(not(windows))]
+fn is_below_verified_scratch_root(canonical: &str, logical: &str) -> bool {
+    temp_root_depth(canonical).is_some_and(|depth| depth >= 1)
+        || temp_root_depth(logical).is_some_and(|depth| depth >= 1)
+        || var_folders_temp_depth(logical).is_some_and(|depth| depth >= 1)
+}
+
+/// Whether `logical` lies strictly below the payload working directory, when
+/// `payload_cwd` itself resolves strictly below `/` and is not a top-level
+/// system directory itself.
+#[cfg(not(windows))]
+fn is_below_payload_cwd(logical: &str, payload_cwd: Option<&Path>) -> bool {
+    let Some(cwd) = payload_cwd else {
+        return false;
+    };
+    let Some(cwd_str) = cwd.to_str() else {
+        return false;
+    };
+    if !cwd_str.starts_with('/') {
+        return false;
+    }
+    let Some(cwd_canonical) = canonical_operand(cwd_str) else {
+        return false;
+    };
+    let cwd_logical = macos_data_volume(&cwd_canonical);
+    if cwd_logical == "/" || system_dir_depth(cwd_logical) == Some(0) {
+        return false;
+    }
+    is_strictly_below(logical, cwd_logical)
+}
+
+/// Whether `canonical` is a resolved removal root that exists, is a directory
+/// owned by the current effective user, lies strictly below a system directory,
+/// is neither `$HOME` nor an ancestor of `$HOME`, and lies strictly below the
+/// payload working directory or a verified scratch root (TSK-1621 AC-18).
+/// Owning an ancestor is not enough: the root itself must exist and be owned by
+/// the current user; anything unresolvable or whose owner cannot be established
+/// fails closed (`false`).
+#[cfg(not(windows))]
+fn is_user_owned_scratch_below_system_dir(canonical: &str, payload_cwd: Option<&Path>) -> bool {
+    let logical = macos_data_volume(canonical);
+    if system_dir_depth(logical).is_none_or(|depth| depth < 1) {
+        return false;
+    }
+    match resolved_home_dir() {
+        Ok(Some(home)) => {
+            let home_logical = macos_data_volume(&home);
+            if is_same_or_ancestor(logical, home_logical) {
+                return false;
+            }
+        }
+        Ok(None) => {}
+        Err(()) => return false,
+    }
+    if !is_below_verified_scratch_root(canonical, logical)
+        && !is_below_payload_cwd(logical, payload_cwd)
+    {
+        return false;
+    }
+    #[cfg(test)]
+    if let Some(owned) = TEST_OWNED_SCRATCH.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .map(|set| set.contains(canonical) || set.contains(logical))
+    }) {
+        return owned;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(meta) = std::fs::symlink_metadata(canonical) else {
+            return false;
+        };
+        if !meta.is_dir() {
+            return false;
+        }
+        // SAFETY: geteuid has no preconditions and cannot fail.
+        let euid = unsafe { libc::geteuid() };
+        if euid == 0 {
+            return false;
+        }
+        meta.uid() == euid
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
 }
 
 /// The shared temp roots in canonical form: macOS keeps them below
@@ -676,7 +915,7 @@ fn canonical_operand(_path: &str) -> Option<String> {
 
 /// Canonicalize the longest existing prefix of an absolute path and append
 /// the rest, or `None` when that cannot be established.
-#[cfg(all(test, not(windows)))]
+#[cfg(not(windows))]
 fn canonical_operand(path: &str) -> Option<String> {
     let parts: Vec<&str> = path
         .split('/')
@@ -822,12 +1061,11 @@ fn fork_bomb_dot_re() -> &'static Regex {
 
 pub struct DangerousModule;
 
-impl SecurityModule for DangerousModule {
-    fn name(&self) -> &'static str {
-        "dangerous-commands"
-    }
-
-    fn check(&self, ctx: &CheckContext<'_>) -> Option<Verdict> {
+impl DangerousModule {
+    /// Like [`SecurityModule::check`], resolving relative removal operands
+    /// against `cwd` when supplied (TSK-1621 AC-18).
+    #[must_use]
+    pub fn check_at(&self, ctx: &CheckContext<'_>, cwd: Option<&Path>) -> Option<Verdict> {
         let cmd = ctx.command;
 
         // Substring pattern checks.
@@ -842,7 +1080,7 @@ impl SecurityModule for DangerousModule {
         }
 
         // Recursive deletion checks.
-        if let Some(v) = recursive_delete_verdict(cmd, cfg!(windows)) {
+        if let Some(v) = recursive_delete_verdict_at(cmd, cwd, cfg!(windows)) {
             return Some(v);
         }
 
@@ -862,6 +1100,16 @@ impl SecurityModule for DangerousModule {
         }
 
         None
+    }
+}
+
+impl SecurityModule for DangerousModule {
+    fn name(&self) -> &'static str {
+        "dangerous-commands"
+    }
+
+    fn check(&self, ctx: &CheckContext<'_>) -> Option<Verdict> {
+        self.check_at(ctx, None)
     }
 }
 
@@ -906,12 +1154,25 @@ fn composed_verdict(found: &super::deletion::Found) -> Verdict {
 /// expansion), consult the composed reader so concrete protected targets such
 /// as `"system directory"` take precedence over the generic fallback while
 /// keeping every non-protected `/`-rooted path refused fail-closed.
+#[cfg(test)]
 fn recursive_delete_verdict(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
-    if let Some(v) = check_recursive_delete_with(cmd, rooted_unplaced) {
+    recursive_delete_verdict_at(cmd, None, rooted_unplaced)
+}
+
+fn recursive_delete_verdict_at(
+    cmd: &str,
+    cwd: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<Verdict> {
+    let base = || {
+        cwd.map(Path::to_path_buf)
+            .or_else(|| std::env::current_dir().ok())
+    };
+    if let Some(v) = check_recursive_delete_with(cmd, cwd, rooted_unplaced) {
         if v.pattern != UNRESOLVED_ABSOLUTE_PATH {
             return Some(v);
         }
-        let base = std::env::current_dir().ok();
+        let base = base();
         if let Some(found) = super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced) {
             if found.unproven.is_none() {
                 return Some(composed_verdict(&found));
@@ -919,7 +1180,7 @@ fn recursive_delete_verdict(cmd: &str, rooted_unplaced: bool) -> Option<Verdict>
         }
         return Some(v);
     }
-    let base = std::env::current_dir().ok();
+    let base = base();
     super::deletion::read_deletion(cmd, base.as_deref(), rooted_unplaced)
         .map(|found| composed_verdict(&found))
 }
@@ -928,7 +1189,11 @@ fn recursive_delete_verdict(cmd: &str, rooted_unplaced: bool) -> Option<Verdict>
 /// are spelled. Tokenizes each simple command instead of pattern-matching the
 /// raw string, so `rm -r -f /`, `rm --recursive --force /`, `rm -rf -- /`, and
 /// `rm -rf "$HOME"` are all caught, not only the exact `rm -rf` form.
-fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdict> {
+fn check_recursive_delete_with(
+    cmd: &str,
+    cwd: Option<&Path>,
+    rooted_unplaced: bool,
+) -> Option<Verdict> {
     let mut unresolved = None;
     for seg in command_segments(cmd) {
         let tokens = effective_invocation(&command_tokens(seg));
@@ -939,7 +1204,7 @@ fn check_recursive_delete_with(cmd: &str, rooted_unplaced: bool) -> Option<Verdi
             continue;
         };
         for op in operands {
-            if let Some(target) = dangerous_rm_target_with(op, rooted_unplaced) {
+            if let Some(target) = dangerous_rm_target_with(op, cwd, rooted_unplaced) {
                 let verdict = block(
                     "Dangerous Command",
                     "Recursive deletion of a protected location",
@@ -1145,6 +1410,102 @@ fn check_disk_operations(cmd: &str) -> Option<Verdict> {
     None
 }
 
+/// Remove the unquoted redirections from one command segment, so the
+/// permission check reads only the operands the command receives.
+///
+/// The shell hands a redirection target to no program: in
+/// `chmod -R u+w build > /dev/null` the operand is `build`, and `/dev/null`
+/// only receives output. Read as an operand, that target was refused as a
+/// system directory. An operator is a `<` or `>` outside quotes and not
+/// escaped by a backslash, with an all-digit word before it as the
+/// redirected descriptor; its target word is removed with it. A quoted or
+/// escaped `>` is a literal argument and stays, so the operand after it is
+/// still judged. A redirection fused to an operand (`/etc>/dev/null`) is split
+/// off, so the operand is judged on its own. Segments arrive already split on
+/// `&` and `|` by [`command_segments`], so `>&` and `>|` forms reach here
+/// without their `&` or `|`.
+fn without_redirections(segment: &str) -> String {
+    let chars: Vec<char> = segment.chars().collect();
+    let mut out = String::with_capacity(segment.len());
+    let mut word_start = 0;
+    let mut quote: Option<char> = None;
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        index += 1;
+        if let Some(active) = quote {
+            out.push(ch);
+            if ch == active {
+                quote = None;
+            } else if ch == '\\' && active == '"' {
+                if let Some(&next) = chars.get(index) {
+                    out.push(next);
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        match ch {
+            '\'' | '"' => {
+                quote = Some(ch);
+                out.push(ch);
+            }
+            '\\' => {
+                out.push(ch);
+                if let Some(&next) = chars.get(index) {
+                    out.push(next);
+                    index += 1;
+                }
+            }
+            '<' | '>' => {
+                if out[word_start..].chars().all(|c| c.is_ascii_digit()) {
+                    out.truncate(word_start);
+                }
+                let op_start = index - 1;
+                while matches!(chars.get(index), Some('<' | '>')) {
+                    index += 1;
+                }
+                // Only the heredoc strip-tabs operator `<<-` owns a dash; after
+                // `>`, `>>` or `<` a bare `-` is a filename target.
+                if chars[op_start..index] == ['<', '<'] && chars.get(index) == Some(&'-') {
+                    index += 1;
+                }
+                while chars
+                    .get(index)
+                    .is_some_and(|c| crate::hooks::git_guard::shell_blank(*c))
+                {
+                    index += 1;
+                }
+                let mut target_quote: Option<char> = None;
+                while let Some(&next) = chars.get(index) {
+                    match target_quote {
+                        Some('"') if next == '\\' => index += 1,
+                        Some(active) if next == active => target_quote = None,
+                        None if next == '\'' || next == '"' => target_quote = Some(next),
+                        None if next == '\\' => index += 1,
+                        None if crate::hooks::git_guard::shell_blank(next)
+                            || next == '<'
+                            || next == '>' =>
+                        {
+                            break
+                        }
+                        Some(_) | None => {}
+                    }
+                    index += 1;
+                }
+                out.push(' ');
+                word_start = out.len();
+            }
+            c if crate::hooks::git_guard::shell_blank(c) => {
+                out.push(c);
+                word_start = out.len();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn check_permission_changes(cmd: &str) -> Option<Verdict> {
     if chmod_777_re().is_match(cmd) {
         return Some(block(
@@ -1168,7 +1529,7 @@ fn check_permission_changes(cmd: &str) -> Option<Verdict> {
         ));
     }
     for segment in command_segments(cmd) {
-        let tokens = effective_invocation(&command_tokens(segment));
+        let tokens = effective_invocation(&command_tokens(&without_redirections(segment)));
         let Some(program) = tokens.first().map(|token| program_name(token)) else {
             continue;
         };
@@ -1680,6 +2041,110 @@ mod tests {
             .is_none());
     }
 
+    /// A redirection target is not an operand: `> /dev/null` on a recursive
+    /// `chmod` of a worktree lane was refused as a system directory (v4.1.1).
+    #[test]
+    fn recursive_permission_change_ignores_redirection_targets() {
+        let lane = format!(
+            "{}/.dev/lanes/page-viewer/work/L1",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        for cmd in [
+            format!("chmod -R u+w {lane}"),
+            format!("chmod -R u+w {lane} 2> /dev/null"),
+            format!("chmod -R u+w {lane} > /dev/null 2>&1 || true"),
+            format!("chmod -R u+w {lane} >> /dev/null"),
+            format!("chmod -R u+w {lane} < /dev/null"),
+            format!("chmod -R u+w {lane} 2>/dev/null"),
+            "chmod -R u+w .dev/lanes/page-viewer/work/L1 2> /dev/null".to_string(),
+            "chown -R \"$USER\" .dev/lanes 1> /dev/null".to_string(),
+        ] {
+            assert!(
+                DangerousModule.check(&ctx(&cmd)).is_none(),
+                "should allow: {cmd}"
+            );
+        }
+    }
+
+    /// System directories stay refused whatever redirection surrounds them,
+    /// and a quoted or escaped `>` is a literal argument, never a redirection.
+    #[test]
+    fn recursive_permission_change_on_system_directories_still_blocks() {
+        for cmd in [
+            "chmod -R u+w /dev",
+            "chmod -R u+w /etc",
+            "chmod -R u+w /usr",
+            "chmod -R u+w /dev 2> /dev/null",
+            "chmod -R 755 /etc > /dev/null 2>&1",
+            "chmod -R 755 /etc>/dev/null",
+            "chmod -R 755 2>/dev/null /usr",
+            "chmod -R 755 > /dev/null /var",
+            "chmod -R 755 \">\" /etc",
+            "chmod -R 755 '>' /etc",
+            "chmod -R 755 \\> /etc",
+            "chown -R root /dev 2> /dev/null",
+            "sudo chgrp -R staff /bin < /dev/null",
+            "chmod -R 755 > - /etc",
+            "chmod -R 755 >- /etc",
+            r#"chmod -R 755 > "a\"b" /etc"#,
+            r#"chmod -R 755 >"a\"b" /etc"#,
+            r#"chmod -R 755 > "a\\" /etc"#,
+            "chmod -R 755 >\u{00A0} /etc",
+            "chmod -R 755 2>\u{00A0} /etc",
+        ] {
+            let verdict = DangerousModule.check(&ctx(cmd));
+            assert!(verdict.is_some(), "should block: {cmd}");
+        }
+    }
+
+    #[test]
+    fn without_redirections_removes_only_unquoted_operators_and_targets() {
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 > - /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 >- /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections(r#"chmod -R 755 > "a\"b" /etc"#)),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("cat <<-EOF x")),
+            ["cat", "x"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R u+w a 2> /dev/null")),
+            ["chmod", "-R", "u+w", "a"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R u+w a >/dev/null b")),
+            ["chmod", "-R", "u+w", "a", "b"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 /etc>/dev/null")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("cat <<-EOF x")),
+            ["cat", "x"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 \">\" /etc")),
+            ["chmod", "-R", "755", ">", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 > \"/dev/x y\" /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+        assert_eq!(
+            command_tokens(&without_redirections("chmod -R 755 >\u{00A0} /etc")),
+            ["chmod", "-R", "755", "/etc"]
+        );
+    }
+
     #[test]
     fn test_fork_bomb() {
         assert!(DangerousModule.check(&ctx(":(){ :|:& };:")).is_some());
@@ -1725,7 +2190,7 @@ mod tests {
         }
         for below in [
             "/tmp/scratch",
-            "/private/tmp/claude-501/work",
+            "/private/tmp/agent-1/work",
             "/private/var/tmp/cache",
             "/private/var/folders/ab/cd123/T/scratch",
             "/private/var/folders/a_/x+y_0/T/build/*",
@@ -1808,12 +2273,60 @@ mod tests {
         }
     }
 
+    /// macOS names the per-user temp root `/var/folders/<xx>/<id>/T`, the
+    /// spelling `TMPDIR` and `tempfile` use, and `/var` is a system
+    /// directory. Below that root a glob is judged where it lands, as its
+    /// `/private` spelling is, while the root itself and other `/var`
+    /// paths stay protected.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_var_spelling_of_the_user_temp_root_is_a_temp_root() {
+        let out = std::process::Command::new("getconf")
+            .arg("DARWIN_USER_TEMP_DIR")
+            .output()
+            .unwrap();
+        let temp = String::from_utf8(out.stdout).unwrap();
+        let temp = temp.trim().trim_end_matches('/');
+        assert!(
+            var_folders_temp_depth(temp) == Some(0),
+            "the user temp root is spelled below /var/folders: {temp}"
+        );
+        let absent = format!("{temp}/cf-absent-{}", std::process::id());
+        for below in [
+            format!("{absent}/build/*"),
+            format!("{absent}/build"),
+            format!("{absent}/*"),
+        ] {
+            assert_eq!(dangerous_rm_target(&below), None, "{below}");
+            assert!(
+                DangerousModule
+                    .check(&ctx(&format!("rm -rf {below}")))
+                    .is_none(),
+                "{below}"
+            );
+        }
+        for root in [temp.to_string(), format!("{temp}/"), format!("{temp}/*")] {
+            assert_eq!(dangerous_rm_target(&root), Some("temp root"), "{root}");
+        }
+        for system in [
+            "/var/folders/ab/cd123/C/build/*",
+            "/var/folders/ab/cd123/T-not/build/*",
+            "/var/db/*",
+        ] {
+            assert_eq!(
+                dangerous_rm_target(system),
+                Some("system directory"),
+                "{system}"
+            );
+        }
+    }
+
     #[test]
     fn a_lexical_escape_from_a_temp_root_is_not_below_it() {
         for path in [
             "/private/tmp/../etc/hosts",
             "//private//tmp/../etc/hosts",
-            "/private/tmp/claude-501/../../etc",
+            "/private/tmp/agent-1/../../etc",
         ] {
             assert!(
                 matches!(temp_place(path, None), TempPlace::Outside(_)),
@@ -1902,19 +2415,190 @@ mod tests {
             .is_none());
     }
 
+    /// TSK-1621 AC-18: each operand of a recursive removal is judged by its
+    /// resolved removal root; a user-owned scratch folder strictly below a
+    /// system directory is allowed, while system directories themselves,
+    /// wildcards over them, unowned or absent roots (even under an owned
+    /// ancestor), and mixed allowed+refused operands stay refused.
+    #[cfg(not(windows))]
+    #[test]
+    fn tsk_1621_ac18_user_owned_scratch_below_system_dir() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_OWNED_SCRATCH.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        let _reset = Reset;
+        TEST_OWNED_SCRATCH.with(|cell| {
+            let mut set = std::collections::HashSet::new();
+            set.insert("/srv/fleet/merge/rehearsal/runs".to_string());
+            // Owning an ancestor is not enough for an unowned child below it.
+            set.insert("/srv/fleet/merge/rehearsal".to_string());
+            *cell.borrow_mut() = Some(set);
+        });
+
+        let rehearsal = Path::new("/srv/fleet/merge/rehearsal");
+        // Allowed: relative scratch folder owned by user strictly below /srv.
+        assert!(
+            DangerousModule
+                .check_at(&ctx("rm -rf runs"), Some(rehearsal))
+                .is_none(),
+            "AC-18 should allow user-owned relative scratch folder below /srv"
+        );
+        // Allowed: absolute user-owned scratch folder strictly below /srv.
+        assert!(
+            DangerousModule
+                .check_at(
+                    &ctx("rm -rf /srv/fleet/merge/rehearsal/runs"),
+                    Some(rehearsal)
+                )
+                .is_none(),
+            "AC-18 should allow user-owned absolute scratch folder below /srv"
+        );
+
+        // Controls: all must stay refused.
+        for (cmd, cwd) in [
+            ("rm -rf /srv", rehearsal),
+            ("rm -rf /srv/", rehearsal),
+            ("rm -rf /srv/*", rehearsal),
+            ("rm -rf srv", Path::new("/")),
+            // Unowned removal root below /srv (even though ancestor is owned).
+            ("rm -rf unowned-child", rehearsal),
+            ("rm -rf /srv/fleet/merge/rehearsal/unowned-child", rehearsal),
+            // Wildcard over user-owned ancestor cannot prove ownership of every matched root.
+            ("rm -rf /srv/fleet/merge/rehearsal/*", rehearsal),
+            ("rm -rf *", rehearsal),
+            // Mixed allowed operand + refused operand.
+            ("rm -rf runs /srv", rehearsal),
+            ("rm -rf runs unowned-child", rehearsal),
+            // Target equal to payload cwd itself is not strictly below cwd.
+            ("rm -rf /srv/fleet/merge/rehearsal", rehearsal),
+            ("rm -rf .", rehearsal),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), Some(cwd)).is_some(),
+                "AC-18 control must refuse `{cmd}` from `{}`",
+                cwd.display()
+            );
+        }
+    }
+
+    /// Regression/control test for AC-18 narrowing: `rm -rf` on a user-owned
+    /// directory under `/opt` (outside payload `cwd`) or on `$HOME` / an
+    /// ancestor of `$HOME` must be refused, while genuine scratch paths under
+    /// payload `cwd` or verified scratch roots remain allowed.
+    #[cfg(not(windows))]
+    #[test]
+    fn tsk_1621_ac18_refuses_opt_outside_cwd_and_home_ancestors() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                TEST_OWNED_SCRATCH.with(|cell| *cell.borrow_mut() = None);
+                TEST_HOME.with(|cell| *cell.borrow_mut() = None);
+            }
+        }
+        let _reset = Reset;
+        TEST_OWNED_SCRATCH.with(|cell| {
+            let mut set = std::collections::HashSet::new();
+            set.insert("/opt/homebrew".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/svc".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/svc/home".to_string());
+            set.insert("/srv/fleet/merge/rehearsal/runs".to_string());
+            set.insert("/var/folders/ab/cdef1234/T/work".to_string());
+            set.insert("/private/var/folders/ab/cdef1234/T/work".to_string());
+            *cell.borrow_mut() = Some(set);
+        });
+        TEST_HOME.with(|cell| {
+            *cell.borrow_mut() = Some("/srv/fleet/merge/rehearsal/svc/home".to_string());
+        });
+
+        let project = Path::new("/Users/example/project");
+        let rehearsal = Path::new("/srv/fleet/merge/rehearsal");
+        let merge = Path::new("/srv/fleet/merge");
+
+        // Refused: user-owned dir under /opt outside payload cwd (and when cwd
+        // is /, /opt itself, /opt/homebrew itself, or None).
+        for (cmd, cwd) in [
+            ("rm -rf /opt/homebrew", Some(project)),
+            ("rm -rf /opt/homebrew", Some(rehearsal)),
+            ("rm -rf /opt/homebrew", Some(Path::new("/opt"))),
+            ("rm -rf /opt/homebrew", Some(Path::new("/"))),
+            ("rm -rf /opt/homebrew", Some(Path::new("/opt/homebrew"))),
+            ("rm -rf /opt/homebrew", None),
+            ("cd /opt && rm -rf homebrew", Some(project)),
+            // Refused: target is $HOME or an ancestor of $HOME, even when
+            // user-owned and strictly below payload cwd.
+            (
+                "rm -rf /srv/fleet/merge/rehearsal/svc/home",
+                Some(rehearsal),
+            ),
+            ("rm -rf /srv/fleet/merge/rehearsal/svc", Some(rehearsal)),
+            ("rm -rf svc", Some(rehearsal)),
+            ("rm -rf rehearsal", Some(merge)),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), cwd).is_some(),
+                "must refuse `{cmd}` from `{cwd:?}`"
+            );
+        }
+
+        // Allowed: genuine scratch folder strictly below payload cwd (not
+        // $HOME or an ancestor of $HOME) and verified scratch roots.
+        for (cmd, cwd) in [
+            ("rm -rf runs", Some(rehearsal)),
+            ("rm -rf /srv/fleet/merge/rehearsal/runs", Some(rehearsal)),
+            ("rm -rf /tmp/tsk1621-scratch", Some(project)),
+            ("rm -rf /private/tmp/tsk1621-scratch", Some(project)),
+            ("rm -rf /var/folders/ab/cdef1234/T/work", Some(project)),
+            (
+                "rm -rf /private/var/folders/ab/cdef1234/T/work",
+                Some(project),
+            ),
+        ] {
+            assert!(
+                DangerousModule.check_at(&ctx(cmd), cwd).is_none(),
+                "must allow genuine scratch `{cmd}` from `{cwd:?}`"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn absolute_rm_judges_intermediate_links_dotdot_and_unestablished_traversal() {
-        // Fixture under the build output directory: unprotected and not temp space.
+        // Fixture outside temp space and unprotected: below the build output
+        // directory, or, for a checkout that itself lives in temp space,
+        // below the user's cache or home directory.
         let build_dir = std::env::current_exe()
             .unwrap()
             .parent()
             .unwrap()
             .to_path_buf();
-        let scratch = tempfile::Builder::new()
-            .prefix("tsk1534-")
-            .tempdir_in(&build_dir)
-            .unwrap();
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let candidates = [
+            Some(build_dir),
+            home.as_ref().map(|home| home.join("Library/Caches")),
+            home.as_ref().map(|home| home.join(".cache")),
+            home,
+        ];
+        let outside = |dir: &Path| {
+            std::fs::canonicalize(dir).ok().is_some_and(|real| {
+                real.to_str().is_some_and(|real| {
+                    temp_root_depth(real).is_none() && protected_path(real).is_none()
+                })
+            })
+        };
+        let scratch = candidates
+            .iter()
+            .flatten()
+            .filter(|dir| outside(dir))
+            .find_map(|dir| {
+                tempfile::Builder::new()
+                    .prefix("tsk1534-")
+                    .tempdir_in(dir)
+                    .ok()
+            })
+            .expect("a writable directory outside temp roots for the fixture");
         let base = std::fs::canonicalize(scratch.path()).unwrap();
         let base = base.to_str().unwrap();
         assert!(

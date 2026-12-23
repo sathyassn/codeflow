@@ -137,8 +137,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::dangerous::{
-    dangerous_rm_target, lexical_dangerous_rm_target, normalize_path, program_name,
-    protected_names, recursive_rm_operands,
+    dangerous_rm_target, dangerous_rm_target_at, lexical_dangerous_rm_target, normalize_path,
+    program_name, protected_names, recursive_rm_operands,
 };
 
 /// A protected deletion found in a command.
@@ -5590,11 +5590,11 @@ impl Reader<'_> {
             }
             let landed = |path: &str| {
                 let real = self.real_path_checked(path);
-                let target = dangerous_rm_target(path).or_else(|| {
+                let target = dangerous_rm_target_at(path, self.base).or_else(|| {
                     real.as_ref()
                         .ok()
                         .and_then(|p| p.as_deref())
-                        .and_then(dangerous_rm_target)
+                        .and_then(|p| dangerous_rm_target_at(p, self.base))
                 });
                 (target, real.is_err())
             };

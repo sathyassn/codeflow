@@ -2470,3 +2470,97 @@ fn fetch_tag_and_submodule_forms_refuse() {
     }
     report(&wrong);
 }
+
+/// TSK-1752: read-only `flock --version` and `flock --help` with no
+/// positional inner command pass both guards, while every `flock` form that
+/// takes a lock file, `-c`/`--command`, extra args, abbreviations, or an
+/// inner command stays fail-closed under `git.agent_push_refused_branches`.
+#[test]
+fn flock_readonly_version_and_help_allowed_while_inner_commands_stay_blocked() {
+    let landed = LANDED_POLICY.replacen(r#"{"git":{"#, r#"{"git":{"hook_integrity":"off","#, 1);
+    let f = Fixture::landed(&landed, "", |_, _| {});
+    let strict = crate::hooks::sandbox_state::Outcome::Strict("default strict test trigger".into());
+    let mut wrong = Vec::new();
+
+    for cmd in [
+        "flock --version",
+        "flock --help",
+        "/usr/bin/flock --version",
+        "/usr/bin/flock --help",
+        "command flock --version",
+        "flock --version 2>&1",
+        "flock --version && echo ok",
+    ] {
+        let git = git_guard_verdict(&f.root, cmd);
+        if blocked(&git) {
+            wrong.push(format!("git-guard should pass: {cmd}: {}", shown(&git)));
+        }
+        let exec = evaluate_at(
+            cmd,
+            &SecuritySection::default(),
+            PolicyLevel::Block,
+            &f.root,
+            &f.root,
+        );
+        if blocked(&exec) {
+            wrong.push(format!("exec-guard should pass: {cmd}: {}", shown(&exec)));
+        }
+        let exec_strict = crate::hooks::exec_guard::evaluate_ruled(
+            cmd,
+            true,
+            &SecuritySection::default(),
+            PolicyLevel::Block,
+            &f.root,
+            &f.root,
+            &strict,
+        );
+        if blocked(&exec_strict) {
+            wrong.push(format!(
+                "exec-guard (strict) should pass: {cmd}: {}",
+                shown(&exec_strict)
+            ));
+        }
+    }
+
+    for cmd in [
+        "flock",
+        "flock /tmp/lock",
+        "flock /tmp/lock echo hi",
+        "flock /tmp/lock git status",
+        "flock /tmp/lock git push origin HEAD:refs/heads/integration/EPC-001-line",
+        "flock -c 'git push origin HEAD:refs/heads/integration/EPC-001-line' /tmp/lock",
+        "flock --version echo hi",
+        "flock --version git push origin main",
+        "flock --help /tmp/lock git push origin main",
+        "flock --version -c 'git push origin main' /tmp/lock",
+        "flock /tmp/lock --version",
+        "flock -- --version",
+        "flock --vers",
+        "flock -V",
+        "flock -h",
+        "xargs flock <<< '--version'",
+        "flock --version; git push origin main",
+    ] {
+        let git = git_guard_verdict(&f.root, cmd);
+        if !agent_push_refused(&git) {
+            wrong.push(format!(
+                "git-guard should refuse under {AGENT_PUSH}: {cmd}: {}",
+                shown(&git)
+            ));
+        }
+        let exec = evaluate_at(
+            cmd,
+            &SecuritySection::default(),
+            PolicyLevel::Off,
+            &f.root,
+            &f.root,
+        );
+        if !agent_push_refused(&exec) {
+            wrong.push(format!(
+                "exec-guard should refuse under {AGENT_PUSH}: {cmd}: {}",
+                shown(&exec)
+            ));
+        }
+    }
+    report(&wrong);
+}

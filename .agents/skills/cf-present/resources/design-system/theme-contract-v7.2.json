@@ -1,0 +1,426 @@
+{
+ "schema": "design-systems-theme-contract/1",
+ "item": 2274,
+ "version": "v7.2",
+ "title": "Custom theme contract for the CodeFlow and Agent Fleet design system",
+ "summary": "A theme may set colours, typefaces and corner radii. The contrast floors, the layout geometry, the type scale and the spacing rhythm stay fixed.",
+ "scope": {
+  "applies_to": [
+   {
+    "product": "CodeFlow",
+    "surfaces": [
+     "cf-present",
+     "cf-docs-portal",
+     "work boards"
+    ]
+   },
+   {
+    "product": "Agent Fleet",
+    "surfaces": [
+     "agent-fleet-design",
+     "Fleet Hub"
+    ]
+   }
+  ],
+  "does_not_apply_to": [
+   {
+    "skill": "cf-design",
+    "reason": "cf-design designs a consuming project's own product. This contract themes only the CodeFlow and Agent Fleet surfaces listed above."
+   }
+  ],
+  "theme_kinds": {
+   "project": "A consuming project's theme for the CodeFlow surfaces it uses.",
+   "fleet": "An Agent Fleet theme for agent-fleet-design output and Fleet Hub."
+  }
+ },
+ "base": {
+  "tokens": "tokens-v7.2.json",
+  "look": "default",
+  "rule": "A theme is laid over the default look. A role the theme does not set keeps its default value."
+ },
+ "may_override": {
+  "colour_roles": {
+   "tokens": [
+    "surface-subtle",
+    "canvas",
+    "surface",
+    "surface-raised",
+    "surface-overlay",
+    "text",
+    "text-muted",
+    "border",
+    "border-strong",
+    "border-control",
+    "accent",
+    "accent-strong",
+    "accent-ink",
+    "accent-soft",
+    "on-accent",
+    "focus",
+    "accent-vivid",
+    "on-vivid",
+    "signature",
+    "signature-vivid",
+    "positive",
+    "positive-soft",
+    "warning",
+    "warning-soft",
+    "danger",
+    "danger-soft",
+    "info",
+    "info-soft",
+    "plum",
+    "plum-soft",
+    "highlight",
+    "fig-line",
+    "fig-line-mid",
+    "fig-line-soft",
+    "fig-fill",
+    "fig-hatch",
+    "fig-accent",
+    "fig-accent-soft",
+    "fig-pass",
+    "fig-warn",
+    "fig-warn-soft",
+    "fig-stop",
+    "fig-cat1",
+    "fig-cat1-soft",
+    "fig-cat2",
+    "fig-cat2-soft"
+   ],
+   "modes": [
+    "light",
+    "dark"
+   ],
+   "format": "six-digit lowercase sRGB hex",
+   "rules": [
+    "Parity: a role set in light is also set in dark, and the reverse.",
+    "Every contrast pair meets its floor once the theme is laid over the default look.",
+    "A fleet theme keeps each colour it sets 0.105 OKLab or more from the product brand colours. A project theme is reported against them, not gated."
+   ]
+  },
+  "typefaces": {
+   "tokens": [
+    "font-display",
+    "font-sans",
+    "font-mono"
+   ],
+   "format": "a CSS font-family list that ends in a generic family",
+   "rules": [
+    "Only the family changes. Sizes, line heights, weights and tracking stay with the type scale."
+   ]
+  },
+  "radii": {
+   "tokens": [
+    "radius-chip",
+    "radius-ctl",
+    "radius-card",
+    "radius-panel"
+   ],
+   "format": "px",
+   "min_px": 0,
+   "max_px": 24
+  }
+ },
+ "fixed": {
+  "contrast_floors": {
+   "text": 4.5,
+   "mark": 3.0,
+   "large text": 3.0,
+   "measure": "WCAG 2.x contrast ratio",
+   "pairs_per_mode": 144,
+   "pairs_source": "tokens-v7.2.json: contract.pairs and contract.added_pairs"
+  },
+  "layout_geometry": {
+   "tokens": {
+    "--cf-column-max": "960px",
+    "--cf-measure": "68ch",
+    "--page-pad": "clamp(16px,calc(4 * var(--vw)),40px)",
+    "--bar-max": "1200px",
+    "--hdr-h": "57px"
+   },
+   "full_width": {
+    "default": true,
+    "from_px": 1000,
+    "page-pad": "clamp(24px, 2.2vw, 32px)"
+   },
+   "breakpoints_px": [
+    360,
+    720,
+    940,
+    1000,
+    1080,
+    1720
+   ],
+   "min_width_px": 320,
+   "width_options": [
+    "centered",
+    "full"
+   ],
+   "width_default": "full",
+   "zoom_steps": [
+    90,
+    100,
+    110,
+    125,
+    150
+   ],
+   "zoom_default": 100,
+   "hero": {
+    "padding-top": "clamp(28px,calc(2 * var(--vw)),36px)",
+    "align-items": "start",
+    "two-columns": "@container (min-width:1200px){html[data-sys=\"v4\"] .hero-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)}}\n@container (min-width:1320px){html[data-sys=\"v6\"] .hero-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.55fr)}}",
+    "figure-two-groups": "@container (min-width:690px){html[data-sys=\"v4\"] .shift-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}html[data-sys=\"v4\"] .shift-half{display:flex;flex-direction:column}html[data-sys=\"v4\"] .shift-half+.shift-half{border-left:1px solid var(--cf-border)}html[data-sys=\"v4\"] .shift-half .shift-row{flex:1 0 auto}}\n@container (min-width:760px){html[data-sys=\"v6\"] .shift-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}html[data-sys=\"v6\"] .shift-half{display:flex;flex-direction:column}html[data-sys=\"v6\"] .shift-half+.shift-half{border-left:1px solid var(--cf-border)}html[data-sys=\"v6\"] .shift-half .shift-row{flex:1 0 auto}}",
+    "padding-top-px": [
+     28,
+     2,
+     36
+    ],
+    "was-padding-top-px": [
+     28,
+     5,
+     64
+    ],
+    "sample_widths_px": [
+     1280,
+     1440,
+     1920,
+     2560
+    ]
+   }
+  },
+  "type_scale": {
+   "type_floor_px": 12.5,
+   "scale": {
+    "display": {
+     "size": "34px",
+     "line": "1.15",
+     "weight": "600",
+     "tracking": "-0.018em"
+    },
+    "h2": {
+     "size": "24px",
+     "line": "1.2",
+     "weight": "600",
+     "tracking": "-0.014em"
+    },
+    "stat": {
+     "size": "34px",
+     "line": "1.15",
+     "weight": "600",
+     "tracking": "-0.018em"
+    },
+    "h3": {
+     "size": "18px",
+     "line": "1.3",
+     "weight": "600",
+     "tracking": "-0.01em"
+    },
+    "lede": {
+     "size": "19px",
+     "line": "1.45",
+     "weight": "400",
+     "tracking": "-0.006em"
+    },
+    "body": {
+     "size": "15px",
+     "line": "1.6",
+     "weight": "400",
+     "tracking": "0em"
+    },
+    "ui": {
+     "size": "13.5px",
+     "line": "1.35",
+     "weight": "500",
+     "tracking": "0em"
+    },
+    "caption": {
+     "size": "13px",
+     "line": "1.45",
+     "weight": "400",
+     "tracking": "0em"
+    },
+    "micro": {
+     "size": "12.5px",
+     "line": "1.3",
+     "weight": "400",
+     "tracking": "0.06em"
+    },
+    "code": {
+     "size": "13px",
+     "line": "1.6",
+     "weight": "400",
+     "tracking": "0em"
+    },
+    "ask": {
+     "size": "20px",
+     "line": "1.3",
+     "weight": "600",
+     "tracking": "-0.01em"
+    },
+    "rank": {
+     "size": "18px",
+     "line": "1",
+     "weight": "600",
+     "tracking": "0em"
+    },
+    "brand": {
+     "size": "20px",
+     "line": "1",
+     "weight": "600",
+     "tracking": "-0.014em"
+    }
+   },
+   "label": {
+    "size": "12.5px",
+    "weight": "500"
+   },
+   "table_header": {
+    "size": "14px",
+    "weight": "600"
+   }
+  },
+  "spacing_rhythm": {
+   "tokens": {
+    "pad-card": "16px",
+    "gap-section": "40px",
+    "gap-block": "16px",
+    "rule-w": "1px",
+    "card-top-w": "1px",
+    "stage-edge-w": "1px",
+    "col-inset": "12px",
+    "col-gap": "20px"
+   }
+  }
+ },
+ "fixed_token_names": [
+  "floors",
+  "contrast_floors",
+  "pairs",
+  "added_pairs",
+  "text-floor",
+  "mark-floor",
+  "column-max",
+  "measure",
+  "page-pad",
+  "bar-max",
+  "hdr-h",
+  "header-height",
+  "breakpoints",
+  "zoom",
+  "zoom_steps",
+  "width",
+  "min-width",
+  "fs-display",
+  "fs-h2",
+  "fs-stat",
+  "fs-h3",
+  "fs-lede",
+  "fs-body",
+  "fs-ui",
+  "fs-caption",
+  "fs-micro",
+  "fs-code",
+  "fs-ask",
+  "fs-rank",
+  "fs-brand",
+  "lh-display",
+  "lh-h2",
+  "lh-stat",
+  "lh-h3",
+  "lh-lede",
+  "lh-body",
+  "lh-ui",
+  "lh-caption",
+  "lh-micro",
+  "lh-code",
+  "lh-ask",
+  "lh-rank",
+  "lh-brand",
+  "fw-display",
+  "fw-h2",
+  "fw-stat",
+  "fw-h3",
+  "fw-lede",
+  "fw-body",
+  "fw-ui",
+  "fw-caption",
+  "fw-micro",
+  "fw-code",
+  "fw-ask",
+  "fw-rank",
+  "fw-brand",
+  "ls-display",
+  "ls-h2",
+  "ls-stat",
+  "ls-h3",
+  "ls-lede",
+  "ls-body",
+  "ls-ui",
+  "ls-caption",
+  "ls-micro",
+  "ls-code",
+  "ls-ask",
+  "ls-rank",
+  "ls-brand",
+  "ws-display",
+  "ws-h2",
+  "ws-stat",
+  "ws-h3",
+  "ws-lede",
+  "ws-body",
+  "ws-ui",
+  "ws-caption",
+  "ws-micro",
+  "ws-code",
+  "ws-ask",
+  "ws-rank",
+  "ws-brand",
+  "type_scale",
+  "scale",
+  "label-size",
+  "label-weight",
+  "th-size",
+  "th-weight",
+  "th-note-size",
+  "pad-card",
+  "gap-section",
+  "gap-block",
+  "rule-w",
+  "card-top-w",
+  "stage-edge-w",
+  "col-inset",
+  "col-gap",
+  "spacing",
+  "spacing_rhythm"
+ ],
+ "theme_file": {
+  "schema": "design-systems-project-theme/1",
+  "required": [
+   "schema",
+   "name",
+   "kind",
+   "contract",
+   "light",
+   "dark"
+  ],
+  "optional": [
+   "typefaces",
+   "radii",
+   "notes"
+  ]
+ },
+ "validation": {
+  "script": "validate_theme_and_contrast.py",
+  "command": "python3 validate_theme_and_contrast.py --theme example-project-theme.json",
+  "checks": [
+   "theme file shape and kind",
+   "parity of light and dark",
+   "only overridable tokens are set",
+   "no fixed token is set",
+   "every contrast pair with the theme applied",
+   "brand distance: gated for a fleet theme, reported for a project theme"
+  ]
+ },
+ "house_themes": "Trellis Evolved, Mineral, Meridian and Foundry are house themes from version 6. They carry their own type and spacing and are not custom themes under this contract."
+}

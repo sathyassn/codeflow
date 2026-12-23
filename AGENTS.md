@@ -12,7 +12,7 @@ This file is the canonical instruction set for any agent or human working in thi
 repo. The block between the codeflow markers below is maintained by
 `codeflow update`; everything outside it is project-owned — extend freely.
 
-<!-- codeflow:managed:begin scaffold=4.1.1 -->
+<!-- codeflow:managed:begin scaffold=4.2.0 -->
 Open bare rule filenames under `.codeflow/rules/`; a `MUST OPEN` pointer is read before acting.
 Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors and [enforced] rules always hold.
 

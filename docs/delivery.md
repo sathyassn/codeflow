@@ -190,64 +190,91 @@ evidence, and the primary reads hosted results once at batch assembly. The
 full gate's run id and revision and the review verdict live on the pull
 request, so the evidence survives worktree and build cleanup.
 
+### Landing a task on its epic line without a pull request
+
+A reviewed task lands on its epic's integration line with no pull request:
+`codeflow integrate --merge` makes the landing merge locally, and one plain
+push moves the line. Only the epic's pull request into `main` is a pull
+request.
+
+1. **Create the epic and its line.** For a new epic, create the record and
+   its line in one step, on the planning branch:
+
+   ```text
+   codeflow epic new "<title>" --integration
+   ```
+
+   This allocates `EPC-NNN`, writes its record in the working tree, cuts
+   `integration/EPC-NNN-<slug>` from `main` (or `master`) and pushes it when
+   `origin` exists. Never run it for an existing epic: it would allocate a
+   second one. For an existing epic record, create the line from the
+   fetched `main` and push it:
+
+   ```text
+   git branch integration/EPC-NNN-<slug> origin/main
+   git push -u origin integration/EPC-NNN-<slug>
+   ```
+
+2. **Land the planning records before any task targets the line.** The
+   planning pull request files the epic record and its task records, each
+   with `epic_id: EPC-NNN` and
+   `integration_target: integration/EPC-NNN-<slug>`, and reaches `main`
+   before any task is claimed, started or landed on the line. Until then
+   `work claim`, `work start` and the line checks refuse the line.
+
+   The binding is read from trusted records, never from the task branch
+   alone. The records at the protected branch's tip, or at the pushed
+   line's tip `origin/integration/EPC-NNN-<slug>`, must show both:
+   - the epic record `EPC-NNN`, not `cancelled` or `archived`;
+   - at least one task that targets this exact line: a task of `EPC-NNN`,
+     or of another epic whose record declares this line as its
+     `parent_line`.
+
+   Both anchors are read when they exist, and a refusal at either one wins.
+   A line that exists only locally never counts. The task record on the
+   task's branch must name the line's epic or an epic that declares the
+   line, or be standalone with a reason and this exact target. A refusal
+   names what is missing, such as "names EPC-NNN, which has no epic record
+   on the protected branch" or "is not the target of any task of EPC-NNN".
+
+3. **Land each reviewed task by merge, then push the line once.** From a
+   linked worktree (a root checkout is refused), with the task's reviewed
+   and completed head on its branch:
+
+   ```text
+   codeflow integrate task/TSK-NNN-<slug> --into integration/EPC-NNN-<slug> --merge
+   git push origin integration/EPC-NNN-<slug>
+   ```
+
+   `--merge` makes a no-fast-forward merge commit, first parent the old
+   line tip and second parent the unchanged task head, gates that result
+   and advances the local line only when the gate passes. The push that
+   follows is an ordinary fast-forward, judged by the pre-push hook under
+   `work.epic_line`.
+
+   Never use the default mode. It rebases the task onto the line, so each
+   task commit lands as a single-parent commit on the line's first-parent
+   chain. The line check accepts only merges there, or a direct commit a
+   landed `line_adoptions` entry names, so it refuses those commits. The
+   rebase also changes the reviewed commits, which breaks the acceptance
+   binding.
+
+When every task has landed, the epic reaches `main` through its one pull
+request, as [epic close](#technical) describes. In CodeFlow 4.1.0 these
+checks live in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
+binding) and `crates/codeflow-core/src/workgraph/line_adoption.rs` (the
+direct-commit check).
+
 ### Completed work imported from another line
 
 An ordinary merge can bring completed work from `main` or a verified epic
 line. CI and pre-push bind an unchanged imported completion at its home,
 so later receiving-line commits need no reopening of that source task.
 A task branch can carry the same imports while delivering its own work.
-A receiver's first push still proves its own task landings.
-
-- The guarded history reader checks the source line, record identity, exact
-  contents, ancestry and home landing. Equal record text alone is not proof.
-  With a remote configured, the home must be published at
-  the selected fetch remote. The gate uses the configured upstream; a
-  retired line can use the default target's fetch remote (normally
-  `origin`). A local branch ahead of the remote-tracking ref supplies no
-  authority.
-  Local homes are usable only in a repository with no remotes. The local
-  gate trusts local remote-tracking refs and remoteless clones; git-guard
-  and hosted CI are the backstop.
-- After a home line lands on the default target and is deleted, the exact
-  record's first-parent landing on the published default target supplies
-  the proof. The landing and its source span must still pass the guarded
-  checks; a missing home without that landing remains unavailable.
-- A source task that merged its home after review retains its binding only
-  when that merge was clean and came from the home line. A task reopened
-  before its first landing keeps the criteria accepted at that landing.
-- Criteria amendments, reopenings and records brought unchanged from the
-  target stay attributed to its history; a task PR never claims them as its
-  own additions.
-- Receiving-line record edits and competing criteria introductions still
-  need their own judgment. A source landing with an unreviewed resolution,
-  an unavailable home without a proven default-target landing, or an
-  overlaid history supplies no import proof.
-  The receiver's own completion still binds all its product work. A line
-  merge that adds product changes outside verified source history and
-  reviewed task heads refuses even when no task completes in that range.
-  A task branch's pull request into an epic line judges its merges
-  against that line the same way, so a sync that hand-edits
-  a source task's file blocks there too. A merge that edits a completed
-  task's acceptance block, which neither of its parents holds, is refused
-  for that edit.
-  That task branch's push is the one exception: a merge whose other
-  parents are all already on the line's tip, as the destination
-  advertises it, is the branch's own sync of its line, and its
-  hand-resolved hunks do not stop the push. The pull request check at
-  ready and landing still refuses them until the head's review is
-  recorded. A sync of anything the line does not hold, a branch that
-  carries no task, a protected branch and the line's own push are judged
-  as before.
-  A line push after landing work whose completion is still pending waits
-  until the completion record lands, even if the work was reviewed earlier.
-
-When `work.import_authority` refuses, fetch the named home and its full
-history, or, for a retired home, the default target's history.
-Repair invalid source acceptance through that task's pull request on its
-home, then merge the reviewed result. A refusal naming target history never
-asks the receiver to reopen an unrelated task. Pass the intended
-`--branch` and `--base` when checking a detached or historical range; naming
-the same base by ref or commit id does not change the proof.
+A receiver's first push still proves its own task landings. What proves an
+import, what still needs its own judgment, and how to clear a
+`work.import_authority` refusal are in [completed work imported from
+another line](policy-reference.md#completed-work-imported-from-another-line).
 
 ### A sync of main into a line
 
@@ -279,9 +306,8 @@ an epic that lands on the line or a task that targets the line. A task with
 no declared target is judged by its epic, and stays frozen when the line
 does not hold that epic's record. Removing or moving such a record is a
 change too.
-Because each record changes only at its home, `main` never holds a newer
-change to a record whose home is the line, so the refusal applies only when
-that rule was broken. A records-only sync that already passes as a planning
+Since each record changes only at its home, this refusal means that rule
+was broken. A records-only sync that already passes as a planning
 amendment keeps that class.
 
 Exception (operator ruling, 2026-11-20, for the `main_landing` field only):
@@ -330,8 +356,8 @@ original SHA-256 digest, source commit and separate redaction review.
 
 A waiver is different: `AC-N: waived | <full amendment commit SHA>` under
 `acceptance.criteria` records a changed criterion result. The amendment
-changes only that criterion and planning records (such as the epic record,
-the epic plan or other task records), and the completion contains it. A
+changes only that criterion and planning records, and the completion
+contains it. A
 planning record is a file under `project-management/` or `docs/plan/` that
 is not hidden, not a harness instruction file and not an adopter-facing path
 under the target's policy. The waiver accepts the commit for this criterion

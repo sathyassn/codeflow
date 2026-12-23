@@ -46,7 +46,7 @@ export async function generate(): Promise<Map<string, string>> {
   const blocks = (await Promise.all(['type', 'space', 'radius', 'elevation', 'motion'].map(name => json<TokenBlock[]>(`${name}.json`)))).flat();
   let css = '/* Generated from source/*.json. Run node source/generate.ts; do not edit. */\n';
   const light = colours.palettes['graphite-light']!;
-  const defaults = { ...light, ...accentFamily(colours.accents[colours.defaultAccent]!.light!, 'light', light.surface!, floors.textContrast) };
+  const defaults = { ...light, ...accentFamily(colours.accents[colours.defaultAccent]!.light!, 'light', light.surface!, floors.textContrast, colours.accentStrong?.[colours.defaultAccent]?.light) };
   for (const [stage, role] of Object.entries(stages)) defaults[`stage-${stage}`] = defaults[role]!;
   const common = Object.assign({}, layout, ...blocks.filter(block => block.selector === ':root' && !block.media).map(block => block.values), defaults);
   css += `:root {\n${declarations(common)}\n}\n`;
@@ -60,14 +60,14 @@ export async function generate(): Promise<Map<string, string>> {
   const resolved: Record<string, Record<string, string>> = {};
   for (const [pair, roles] of Object.entries(colours.palettes)) {
     const [theme, mode] = pair.split('-') as [string, string];
-    const family = accentFamily(colours.accents[colours.defaultAccent]![mode]!, mode, roles.surface!, floors.textContrast);
+    const family = accentFamily(colours.accents[colours.defaultAccent]![mode]!, mode, roles.surface!, floors.textContrast, colours.accentStrong?.[colours.defaultAccent]?.[mode]);
     const values = { ...roles, ...family };
     for (const [stage, role] of Object.entries(stages)) values[`stage-${stage}`] = values[role]!;
     resolved[pair] = values;
     // Separate blocks preserve the kit's established selector contract.
     for (const selector of selectors(theme, mode)) css += `${selector} {\n${declarations(values)}\n}\n`;
     for (const option of colours.themes[theme]!) {
-      const accent = accentFamily(colours.accents[option]![mode]!, mode, roles.surface!, floors.textContrast);
+      const accent = accentFamily(colours.accents[option]![mode]!, mode, roles.surface!, floors.textContrast, colours.accentStrong?.[option]?.[mode]);
       for (const [stage, role] of Object.entries(stages)) if (role in accent) accent[`stage-${stage}`] = accent[role]!;
       for (const selector of selectors(theme, mode)) css += `${selector}[data-cf-accent="${option}"] {\n${declarations(accent)}\n}\n`;
     }
@@ -78,7 +78,7 @@ export async function generate(): Promise<Map<string, string>> {
       const selector = `:root[data-cf-mode="system"][data-cf-theme="${theme}"]`;
       let rule = `${selector} {\n${declarations(roles)}\n}\n`;
       for (const option of colours.themes[theme]!) {
-        const family = accentFamily(colours.accents[option]![mode]!, mode, roles.surface!, floors.textContrast);
+        const family = accentFamily(colours.accents[option]![mode]!, mode, roles.surface!, floors.textContrast, colours.accentStrong?.[option]?.[mode]);
         for (const [stage, role] of Object.entries(stages)) if (role in family) family[`stage-${stage}`] = family[role]!;
         rule += `${selector}[data-cf-accent="${option}"] {\n${declarations(family)}\n}\n`;
       }

@@ -25,6 +25,7 @@ use super::{expands, integrity_shell_path, parse_options, Arity, OptionSpec, Par
 use crate::hooks::policy::PolicyLevel;
 use crate::hooks::Violation;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
 
 /// One tree, index or commit entry: its object and file mode.
@@ -38,8 +39,18 @@ type Entries = BTreeMap<String, Entry>;
 const ENTRY_LIMIT: usize = 200_000;
 /// How many commits a picked range may hold before the guard refuses it.
 const COMMIT_LIMIT: usize = 10_000;
-/// The largest patch or mailbox file the guard reads.
-const PATCH_LIMIT: u64 = 64 * 1024 * 1024;
+/// The largest patch or mailbox file the guard scans.
+/// Streaming header inspection uses O(1) memory, so multi-hundred-file
+/// patches up to 512 MiB pass without buffering the full file while still
+/// bounding scan work on huge inputs.
+const PATCH_LIMIT: u64 = 512 * 1024 * 1024;
+/// Maximum bytes buffered for a single candidate patch header line.
+/// Non-header hunk lines of any length are skipped without buffering; an
+/// overlong candidate header line refuses fail-closed so no path or encoding
+/// header can hide past the cap.
+const PATCH_HEADER_LINE_LIMIT: usize = 64 * 1024;
+/// Read buffer size for streaming patch header inspection.
+const PATCH_READ_BUFFER: usize = 64 * 1024;
 
 /// Global options that change where Git reads the repository, its index,
 /// its objects, its configuration or its attributes. A path writer behind one
@@ -91,6 +102,7 @@ const MOVING_ENVIRONMENT: &[&str] = &[
 
 /// The verdict of one judgment: the enforcement path a write would change,
 /// or the reason the guard cannot tell.
+#[derive(Debug)]
 enum Verdict {
     Writes { path: String, source: String },
     Unknown(String),
@@ -400,13 +412,12 @@ struct Target {
     directory: bool,
 }
 
-fn targets() -> Vec<Target> {
+fn targets_from_denies(include_git: bool) -> Vec<Target> {
     crate::security::actions::table()
         .claude_edit_denies
         .iter()
         .filter_map(|rule| rule.strip_prefix("Edit(/")?.strip_suffix(')'))
-        // Git never writes work-tree files under `.git`.
-        .filter(|relative| !relative.starts_with(".git/"))
+        .filter(|relative| include_git || !relative.starts_with(".git/"))
         .map(|relative| {
             let (path, directory) = relative
                 .strip_suffix("/**")
@@ -417,6 +428,17 @@ fn targets() -> Vec<Target> {
             }
         })
         .collect()
+}
+
+fn targets() -> Vec<Target> {
+    // Git never writes work-tree files under `.git` from stored trees or index.
+    targets_from_denies(false)
+}
+
+fn patch_targets() -> Vec<Target> {
+    // Patches are raw text and `git apply --unsafe-paths` can name `.git/`
+    // paths such as `.git/hooks/**` and `.git/config`.
+    targets_from_denies(true)
 }
 
 /// A stored name component lands on the target component `want` when they
@@ -1469,6 +1491,250 @@ fn strip_count(value: Option<&str>) -> Result<usize, String> {
     })
 }
 
+/// Exact line prefixes that can carry a patch path header.
+const PATCH_HEADER_PREFIXES: &[&[u8]] = &[
+    b"diff --git ",
+    b"--- ",
+    b"+++ ",
+    b"rename from ",
+    b"rename to ",
+    b"copy from ",
+    b"copy to ",
+];
+/// ASCII case-insensitive MIME header prefix that can hide a patch body.
+const CTE_HEADER_PREFIX: &[u8] = b"content-transfer-encoding:";
+
+/// Whether `prefix` matches, or can still grow into, any patch header line
+/// the guard inspects.
+fn may_be_patch_header(prefix: &[u8]) -> bool {
+    let cte_len = prefix.len().min(CTE_HEADER_PREFIX.len());
+    if prefix[..cte_len].eq_ignore_ascii_case(&CTE_HEADER_PREFIX[..cte_len]) {
+        return true;
+    }
+    PATCH_HEADER_PREFIXES.iter().any(|needle| {
+        let len = prefix.len().min(needle.len());
+        prefix[..len] == needle[..len]
+    })
+}
+
+fn patch_too_large(shown: &str, actual: u64, limit: u64) -> String {
+    format!(
+        "the patch `{shown}` is larger than the guard reads ({actual} bytes exceeds the {limit}-byte limit)"
+    )
+}
+
+struct PatchContext<'a> {
+    place: &'a Place<'a>,
+    verb: &'a str,
+    strip: usize,
+    directory: Option<&'a str>,
+    targets: Vec<Target>,
+}
+
+impl<'a> PatchContext<'a> {
+    fn new(
+        place: &'a Place<'a>,
+        verb: &'a str,
+        strip: usize,
+        directory: Option<&'a str>,
+    ) -> Result<Self, String> {
+        // Patch paths are read from the work tree, which must be the one found.
+        place.repo()?;
+        Ok(Self {
+            place,
+            verb,
+            strip,
+            directory,
+            targets: patch_targets(),
+        })
+    }
+
+    fn judge_file(&self, path: &Path, name: &str, limit: u64) -> Result<Option<Verdict>, String> {
+        let shown = path.display().to_string();
+        let pre =
+            std::fs::metadata(path).map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
+        if !pre.is_file() {
+            return Err(format!("the patch `{shown}` is not a regular file"));
+        }
+        if pre.len() > limit {
+            return Err(patch_too_large(&shown, pre.len(), limit));
+        }
+        let file = std::fs::File::open(path)
+            .map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
+        let meta = file
+            .metadata()
+            .map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
+        if !meta.is_file() {
+            return Err(format!("the patch `{shown}` is not a regular file"));
+        }
+        if meta.len() > limit {
+            return Err(patch_too_large(&shown, meta.len(), limit));
+        }
+        let reader = BufReader::with_capacity(PATCH_READ_BUFFER, file);
+        self.scan_reader(reader, &shown, name, limit)
+    }
+
+    /// Stream-inspect patch headers with O(1) memory, skipping non-header hunk
+    /// lines directly inside the read buffer and enforcing `limit` on bytes read.
+    fn scan_reader<R: BufRead>(
+        &self,
+        mut reader: R,
+        shown: &str,
+        name: &str,
+        limit: u64,
+    ) -> Result<Option<Verdict>, String> {
+        let mut total_read: u64 = 0;
+        let mut line_buf: Vec<u8> = Vec::new();
+        let mut skipping_line = false;
+
+        loop {
+            let chunk = reader
+                .fill_buf()
+                .map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
+            if chunk.is_empty() {
+                if !skipping_line && !line_buf.is_empty() {
+                    if let Some(verdict) = self.inspect_line(&line_buf, name)? {
+                        return Ok(Some(verdict));
+                    }
+                }
+                return Ok(None);
+            }
+            let chunk_len = chunk.len();
+            let mut offset = 0;
+            while offset < chunk_len {
+                let rest = &chunk[offset..];
+                let nl_pos = rest.iter().position(|&b| b == b'\n');
+                let (segment, step) = match nl_pos {
+                    Some(pos) => (&rest[..pos], pos + 1),
+                    None => (rest, rest.len()),
+                };
+                total_read = total_read.saturating_add(u64::try_from(step).unwrap_or(u64::MAX));
+                if total_read > limit {
+                    return Err(patch_too_large(shown, total_read, limit));
+                }
+                if skipping_line {
+                    if nl_pos.is_some() {
+                        skipping_line = false;
+                    }
+                } else if let Some(verdict) = self.scan_segment(
+                    segment,
+                    nl_pos.is_some(),
+                    shown,
+                    name,
+                    &mut line_buf,
+                    &mut skipping_line,
+                )? {
+                    return Ok(Some(verdict));
+                }
+                offset += step;
+            }
+            reader.consume(chunk_len);
+        }
+    }
+
+    fn scan_segment(
+        &self,
+        segment: &[u8],
+        ended: bool,
+        shown: &str,
+        name: &str,
+        line_buf: &mut Vec<u8>,
+        skipping_line: &mut bool,
+    ) -> Result<Option<Verdict>, String> {
+        if line_buf.is_empty() {
+            if segment.is_empty() {
+                return Ok(None);
+            }
+            if !may_be_patch_header(segment) {
+                *skipping_line = !ended;
+                return Ok(None);
+            }
+            if ended {
+                if segment.len() > PATCH_HEADER_LINE_LIMIT {
+                    return Err(format!(
+                        "a header line in the patch `{shown}` is larger than the guard reads ({} bytes exceeds the {PATCH_HEADER_LINE_LIMIT}-byte limit)",
+                        segment.len()
+                    ));
+                }
+                return self.inspect_line(segment, name);
+            }
+        }
+        if line_buf.len().saturating_add(segment.len()) > PATCH_HEADER_LINE_LIMIT {
+            let need = CTE_HEADER_PREFIX.len().saturating_sub(line_buf.len());
+            if need > 0 {
+                line_buf.extend_from_slice(&segment[..need.min(segment.len())]);
+            }
+            if !may_be_patch_header(line_buf) {
+                line_buf.clear();
+                *skipping_line = !ended;
+                return Ok(None);
+            }
+            return Err(format!(
+                "a header line in the patch `{shown}` is larger than the guard reads (exceeds the {PATCH_HEADER_LINE_LIMIT}-byte limit)"
+            ));
+        }
+        line_buf.extend_from_slice(segment);
+        if !may_be_patch_header(line_buf) {
+            line_buf.clear();
+            *skipping_line = !ended;
+            return Ok(None);
+        }
+        if ended {
+            let verdict = self.inspect_line(line_buf, name)?;
+            line_buf.clear();
+            return Ok(verdict);
+        }
+        Ok(None)
+    }
+
+    fn inspect_line(&self, raw_line: &[u8], name: &str) -> Result<Option<Verdict>, String> {
+        let line = String::from_utf8_lossy(raw_line);
+        let line = line.strip_suffix('\r').unwrap_or(&line);
+        for path in patch_line_paths(line, self.strip)? {
+            if let Some(verdict) = self.judge_path(&path, name)? {
+                return Ok(Some(verdict));
+            }
+        }
+        Ok(None)
+    }
+
+    fn judge_path(&self, path: &str, name: &str) -> Result<Option<Verdict>, String> {
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(directory) = self.directory {
+            parts.extend(
+                directory
+                    .split('/')
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string),
+            );
+        }
+        parts.extend(
+            path.split('/')
+                .filter(|p| !p.is_empty() && *p != ".")
+                .map(str::to_string),
+        );
+        if path.starts_with('/') || parts.iter().any(|part| part == "..") {
+            return Err(format!(
+                "the patch `{name}` names the path `{path}` outside the work tree"
+            ));
+        }
+        // The patch path is read from the work-tree root and, to be sure,
+        // from the directory the command runs in.
+        let mut prefixed = self.place.prefix.clone();
+        prefixed.extend(parts.iter().cloned());
+        for candidate in [parts, prefixed] {
+            let refs: Vec<&str> = candidate.iter().map(String::as_str).collect();
+            if relevant(&refs, &self.targets) {
+                return Ok(Some(writes(
+                    candidate.join("/"),
+                    format!("the patch `{name}` of `git {}`", self.verb),
+                )));
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// Judge the paths every patch or mailbox file names. Stdin, a directory, a
 /// file too large or unreadable, or an encoded mail refuses.
 fn patch_files(
@@ -1483,88 +1749,30 @@ fn patch_files(
             "`git {verb}` reads its patch from stdin, which the guard cannot read"
         ));
     }
-    let mut texts = Vec::new();
+    let ctx = PatchContext::new(place, verb, strip, directory)?;
     for file in files {
         if expands(file) {
             return Err(format!("the patch file `{file}` is not a literal path"));
         }
         let path = integrity_shell_path(file, &place.directory);
-        texts.push((read_patch(&path)?, (*file).to_string()));
-    }
-    judge_patches(place, verb, &texts, strip, directory)
-}
-
-fn read_patch(path: &Path) -> Result<String, String> {
-    let shown = path.display();
-    let metadata =
-        std::fs::metadata(path).map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
-    if !metadata.is_file() {
-        return Err(format!("the patch `{shown}` is not a regular file"));
-    }
-    if metadata.len() > PATCH_LIMIT {
-        return Err(format!(
-            "the patch `{shown}` is larger than the guard reads"
-        ));
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read the patch `{shown}`: {e}"))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-fn judge_patches(
-    place: &Place<'_>,
-    verb: &str,
-    texts: &[(String, String)],
-    strip: usize,
-    directory: Option<&str>,
-) -> Result<Option<Verdict>, String> {
-    // Patch paths are read from the work tree, which must be the one found.
-    place.repo()?;
-    let targets = targets();
-    for (text, name) in texts {
-        for path in patch_paths(text, strip)? {
-            let mut parts: Vec<String> = Vec::new();
-            if let Some(directory) = directory {
-                parts.extend(
-                    directory
-                        .split('/')
-                        .filter(|p| !p.is_empty())
-                        .map(str::to_string),
-                );
-            }
-            parts.extend(
-                path.split('/')
-                    .filter(|p| !p.is_empty() && *p != ".")
-                    .map(str::to_string),
-            );
-            if path.starts_with('/') || parts.iter().any(|part| part == "..") {
-                return Err(format!(
-                    "the patch `{name}` names the path `{path}` outside the work tree"
-                ));
-            }
-            // The patch path is read from the work-tree root and, to be sure,
-            // from the directory the command runs in.
-            let mut prefixed = place.prefix.clone();
-            prefixed.extend(parts.iter().cloned());
-            for candidate in [parts.clone(), prefixed] {
-                let refs: Vec<&str> = candidate.iter().map(String::as_str).collect();
-                if relevant(&refs, &targets) {
-                    return Ok(Some(writes(
-                        candidate.join("/"),
-                        format!("the patch `{name}` of `git {verb}`"),
-                    )));
-                }
-            }
+        if let Some(verdict) = ctx.judge_file(&path, file, PATCH_LIMIT)? {
+            return Ok(Some(verdict));
         }
     }
     Ok(None)
 }
 
-/// The paths a unified or Git diff names: both sides of `diff --git`, the
-/// `---` and `+++` lines (after `strip` leading components), and renames
-/// and copies. A mail body in base64 or quoted-printable refuses, since its
-/// diff is not readable as text.
-fn patch_paths(text: &str, strip: usize) -> Result<Vec<String>, String> {
-    let mut paths = Vec::new();
+/// The paths one unified or Git diff header line names: both sides of
+/// `diff --git`, the `---` and `+++` lines (after `strip` leading components),
+/// and renames and copies. A mail header declaring base64 or quoted-printable
+/// encoding refuses, since its diff is not readable as text.
+fn patch_line_paths(line: &str, strip: usize) -> Result<Vec<String>, String> {
+    let lower = line.to_ascii_lowercase();
+    if lower.starts_with("content-transfer-encoding:")
+        && (lower.contains("base64") || lower.contains("quoted-printable"))
+    {
+        return Err("a mail in the patch is encoded, so its paths cannot be read".into());
+    }
     let stripped = |path: &str| -> Result<Option<String>, String> {
         // Git ends the name at a tab; trailing spaces are not part of it.
         let path = path
@@ -1583,33 +1791,35 @@ fn patch_paths(text: &str, strip: usize) -> Result<Vec<String>, String> {
                 .map_or_else(String::new, |rest| rest.join("/")),
         ))
     };
+    let mut paths = Vec::new();
+    if let Some(both) = line.strip_prefix("diff --git ") {
+        // Split at " b/" when unquoted; otherwise read quoted names.
+        for name in diff_git_names(both)? {
+            paths.extend(stripped(&name)?);
+        }
+    } else if let Some(path) = line
+        .strip_prefix("--- ")
+        .or_else(|| line.strip_prefix("+++ "))
+    {
+        paths.extend(stripped(path)?);
+    } else if let Some(path) = ["rename from ", "rename to ", "copy from ", "copy to "]
+        .iter()
+        .find_map(|head| line.strip_prefix(head))
+    {
+        paths.push(unquote(path).ok_or("cannot read a quoted rename path")?);
+    }
+    paths.retain(|path| !path.is_empty());
+    Ok(paths)
+}
+
+#[cfg(test)]
+fn patch_paths(text: &str, strip: usize) -> Result<Vec<String>, String> {
+    let mut paths = Vec::new();
     // Patch lines end at a newline; a mail may also carry a carriage return.
     for line in text.split('\n') {
         let line = line.strip_suffix('\r').unwrap_or(line);
-        let lower = line.to_ascii_lowercase();
-        if lower.starts_with("content-transfer-encoding:")
-            && (lower.contains("base64") || lower.contains("quoted-printable"))
-        {
-            return Err("a mail in the patch is encoded, so its paths cannot be read".into());
-        }
-        if let Some(both) = line.strip_prefix("diff --git ") {
-            // Split at " b/" when unquoted; otherwise read quoted names.
-            for name in diff_git_names(both)? {
-                paths.extend(stripped(&name)?);
-            }
-        } else if let Some(path) = line
-            .strip_prefix("--- ")
-            .or_else(|| line.strip_prefix("+++ "))
-        {
-            paths.extend(stripped(path)?);
-        } else if let Some(path) = ["rename from ", "rename to ", "copy from ", "copy to "]
-            .iter()
-            .find_map(|head| line.strip_prefix(head))
-        {
-            paths.push(unquote(path).ok_or("cannot read a quoted rename path")?);
-        }
+        paths.extend(patch_line_paths(line, strip)?);
     }
-    paths.retain(|path| !path.is_empty());
     Ok(paths)
 }
 
@@ -1786,7 +1996,7 @@ fn am(place: &Place<'_>, rest: &[String]) -> Result<Option<Verdict>, String> {
         {
             return Ok(None);
         }
-        let mut texts = Vec::new();
+        let ctx = PatchContext::new(place, "am", strip, directory)?;
         for entry in std::fs::read_dir(&session).map_err(unread)? {
             let entry = entry.map_err(unread)?;
             let file_name = entry.file_name();
@@ -1796,10 +2006,12 @@ fn am(place: &Place<'_>, rest: &[String]) -> Result<Option<Verdict>, String> {
                 continue;
             };
             if name.bytes().all(|b| b.is_ascii_digit()) || name == "patch" {
-                texts.push((read_patch(&entry.path())?, name.to_string()));
+                if let Some(verdict) = ctx.judge_file(&entry.path(), name, PATCH_LIMIT)? {
+                    return Ok(Some(verdict));
+                }
             }
         }
-        return judge_patches(place, "am", &texts, strip, directory);
+        return Ok(None);
     }
     patch_files(place, "am", &parsed.operands, strip, directory)
 }

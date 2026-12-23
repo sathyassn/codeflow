@@ -83,6 +83,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("ABSENT_WORKTREE", Runs),
     ("OUTWARD_ACTION", Excluded(HumanAuthority)),
     ("SECRET_SELECTION", Runs),
+    ("GREP_SEARCH", Runs),
     ("PUSH_WITHOUT_FOLLOW_TAGS", Runs),
     ("TASK_STATUS", Runs),
     ("EPIC_STATUS", Runs),
@@ -244,6 +245,8 @@ const ROWS: &[(&str, Proof)] = &[
     ("DOCTOR_ROOT_CHECKOUT", Runs),
     ("DOCTOR_TEST_CONFIG", Runs),
     ("DOCTOR_STARTUP_PRESETS", Runs),
+    // Capping concurrent Linux seats and configuring retry/backoff belong to the operator.
+    ("DOCTOR_STARTUP_BWRAP_RACE", Excluded(HumanAuthority)),
     ("DOCTOR_STARTUP_SOURCED", Runs),
     ("DOCTOR_STARTUP_RELOCATED", Excluded(HumanAuthority)),
     // The operator decides which configuration inputs to repair or remove.
@@ -396,6 +399,19 @@ fn write(dir: &Path, rel: &str, content: &str) {
 
 fn read(dir: &Path, rel: &str) -> String {
     std::fs::read_to_string(dir.join(rel)).unwrap()
+}
+
+/// `record` with `item` at the end of its `## Deliverables` section, before
+/// whichever section the template puts next.
+fn with_deliverable(record: &str, item: &str) -> String {
+    let start = record
+        .find("\n## Deliverables\n")
+        .unwrap_or_else(|| panic!("the record has a Deliverables section:\n{record}"))
+        + "\n## Deliverables\n".len();
+    let end = record[start..]
+        .find("\n## ")
+        .map_or(record.len(), |next| start + next);
+    format!("{}\n{item}\n{}", &record[..end], &record[end..])
 }
 
 fn catalogued(row: &str) -> &'static Clearing {
@@ -1572,11 +1588,7 @@ fn clears_task_deliverables() {
                 printed.contains(&format!("in {TASK}, list each output")),
                 "{printed}"
             );
-            let filled = read(&root, TASK).replacen(
-                "\n## Acceptance Criteria\n",
-                "\n- the guide: `docs/guide.md`\n\n## Acceptance Criteria\n",
-                1,
-            );
+            let filled = with_deliverable(&read(&root, TASK), "- the guide: `docs/guide.md`");
             write(&root, TASK, &filled);
         },
     );
@@ -1627,11 +1639,7 @@ fn clears_epic_deliverables() {
                 printed.contains(&format!("in {EPIC}, list each output")),
                 "{printed}"
             );
-            let filled = read(&root, EPIC).replacen(
-                "\n## Acceptance Criteria\n",
-                &format!("\n{EPIC_DELIVERABLE}\n\n## Acceptance Criteria\n"),
-                1,
-            );
+            let filled = with_deliverable(&read(&root, EPIC), EPIC_DELIVERABLE);
             write(&root, EPIC, &filled);
         },
     );

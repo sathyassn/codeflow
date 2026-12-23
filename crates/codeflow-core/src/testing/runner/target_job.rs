@@ -19,7 +19,8 @@
 //! outside the job holds it too, along with a copy of the job handle
 //! ([`super::job_watch`], TSK-1318). The watcher starts while the target is
 //! still suspended. When the gate ends, the watcher ends the job and frees
-//! its fences once the job is empty. If the watcher is killed as well, the
+//! its fences once the job is empty and each of its processes has finished
+//! exiting (TSK-1317). If the watcher is killed as well, the
 //! last handle closes and the tree still ends, and the fence frees with the
 //! gate.
 
@@ -61,8 +62,9 @@ pub const CREATE_SUSPENDED: u32 = windows_sys::Win32::System::Threading::CREATE_
 /// The job holding one target's process tree, with the target's fence
 /// watcher. Dropping it never waits. The watcher, signaled by
 /// [`Self::terminate`] or at the latest by the drop, ends any process still
-/// in the tree and exits once the job is empty; with no watcher, closing the
-/// handle ends them.
+/// in the tree and exits once the job is empty and every one of its
+/// processes has finished exiting; with no watcher, closing the handle ends
+/// them.
 pub struct TargetJob {
     job: OwnedHandle,
     watch: Option<super::job_watch::JobWatch>,
@@ -157,7 +159,8 @@ impl TargetJob {
     }
 
     /// End every process in the target's tree now and tell the watcher to
-    /// exit once the job is empty.
+    /// exit once the job is empty and every one of its processes has
+    /// finished exiting.
     pub fn terminate(&self) {
         // SAFETY: the handle is valid; failure only means the tree has
         // already ended, and the caller has its own backstops.

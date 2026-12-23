@@ -23,6 +23,7 @@ pub mod recall;
 pub mod remote;
 pub mod report;
 pub mod reserve;
+pub mod review;
 pub mod status;
 pub mod test;
 pub mod validate;
