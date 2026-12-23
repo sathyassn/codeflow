@@ -471,6 +471,7 @@ branch can hold the only copy of the conflicts you resolved.
    |---|---|
    | Neither | Nothing; go to step 4 |
    | Only the pin | The pin |
+   | Only the update, as in a project without pinned CI | The update |
    | The pin and the update | The update first, then the pin |
 
    How a pull request landed decides the command:
@@ -481,7 +482,18 @@ branch can hold the only copy of the conflicts you resolved.
    | One squashed commit | `git revert --no-commit <commit>` |
    | Several rebased commits | `git revert --no-commit <commit>` for each, newest first |
 
-   Then commit: `git commit -m "revert: return codeflow to <earlier-version>"`.
+   When a revert stops with a conflict, finish it before you run the next
+   one; Git refuses the next revert while a file is unmerged:
+
+   1. `git status` lists the files. In each one, keep every edit of later work
+      and take back only the update's lines, then remove the markers.
+   2. Mark each file as resolved: `git add <file>`, or `git rm <file>` when the
+      file must go.
+   3. When `git diff --name-only --diff-filter=U` prints nothing, run the next
+      revert. Do not commit in between.
+
+   After the last revert, commit once:
+   `git commit -m "revert: return codeflow to <earlier-version>"`.
 2. Check each file that the reverted commits changed. For a merge or squashed
    commit, `git diff --name-only <commit>^1 <commit>` lists them. A list of
    changed files alone cannot show a lost edit, so read these two for each
