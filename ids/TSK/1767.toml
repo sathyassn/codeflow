@@ -1,0 +1,11 @@
+id = "TSK-1767"
+uid = "2755bdde-db12-4fee-8d9d-22cc55821436"
+kind = "TSK"
+title = "One guide for judging a failed check or issue by what it breaks"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:09:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
