@@ -851,11 +851,12 @@ async function checkInteractiveSurface(browser, origin, capturedReviews) {
   await waitForTextChip(page, "Second text note selection");
   await clickTool("tool-add-text");
   await saveComposerNote("Second note body.");
-  // At the limit no chip comes: the pin of the selection names the limit, and
-  // the tool opens no composer either.
+  // At the limit the pin of a selection leaves the sheet open, so the tool is
+  // pressed at once. The pin names the limit too: waiting for that message
+  // before the press would hide a tool that does nothing.
   await selectFixtureText(page);
-  await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 10000 });
   await clickTool("tool-add-text");
+  await page.getByText("A review can contain at most 2 notes.").waitFor({ timeout: 10000 });
   assert.equal(await page.getByTestId("composer").count(), 0, "The tool opened a composer past the note limit");
   if ((await page.locator(".cf-note-row").count()) !== 2) {
     throw new Error("Review note limit was not enforced before creating an unsendable review");
