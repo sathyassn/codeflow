@@ -29,11 +29,13 @@ existing one or a new one.
 
 This page is for the operator who runs agents and wants to know what to
 approve and merge, and for a contributor landing a change. ADR-0076 retired
-three things without lowering any quality floor:
+two things without lowering any quality floor:
 
 - a plan for every task
-- a review capped at a number of rounds
 - a full gate for each pull request in a batch
+
+It also removed the cap on review rounds. Its note of 2026-12-23 sets one
+review, one repair and one check of the repair for this stage.
 
 A standalone pull request still runs its own gate as its own candidate. Where
 durable tracking is inactive (the standard and minimal tiers), the same flow
@@ -84,7 +86,10 @@ each batch.
   once. The guide "When a check fails or an issue turns up"
   (`.codeflow/rules/workflow-discipline.md`) decides each finding. What is
   fixed now is fixed in the same pull request and confirmed by its finder.
-  Review ends on evidence, never on a round count.
+  There is one review, one repair and one check of the repair. If the check
+  still finds a material fault, the work is cut smaller, or it goes out with
+  an owner and a date for the repair. Privacy, security and loss of data
+  still hold the merge.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
   - It runs the full gate once on that exact candidate.

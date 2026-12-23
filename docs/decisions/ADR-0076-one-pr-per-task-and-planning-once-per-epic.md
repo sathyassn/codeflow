@@ -140,3 +140,23 @@ section of `AGENTS.md`, with the managed block byte-identical to the
 target's. CI reports each change per named epic and refuses a change to an
 epic the line does not name. The amendment lands once on `main`, and an
 integration line takes it by merging `main`. This decision stays accepted.
+
+## Note (2026-12-23)
+
+The owner changed the clause "Holistic review, no round caps" for this stage.
+The clause above stays as it was written; this note is the current rule.
+
+- A unit gets one review, one repair and one check of the repair.
+- If the check still finds a material fault, the work is cut smaller, or it
+  goes out with an owner and a date for the repair.
+- A fault in privacy or security, or one that loses data, still holds the
+  merge. A gate or a required check that refuses still refuses.
+- The check of the repair closes the review. No second holistic pass follows.
+- The unattended pipeline builds at most twice by default: one build and one
+  repair. `maxRework` still sets another number.
+
+The same holds where ADR-0023 and ADR-0070 name this clause in their notes.
+What this gives up: a fault that only a second repair would remove can now go
+out, with its owner and date on record. The rule comes up again before the
+first new developers merge. The way back is to revert the commit that added
+this note. This decision stays accepted.

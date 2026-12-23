@@ -53,6 +53,13 @@ steps under Security to replace packages with known vulnerabilities.
   faults may ship with a task, an owner and a date, while security faults and
   data loss still block.
 
+<!-- codeflow:release-impact minor -->
+- **A unit of work gets one review, one repair and one check of the repair.** If
+  the check still finds a material fault, the work is cut smaller, or it goes
+  out with an owner and a date for the repair. Faults in privacy or security
+  and loss of data still hold the merge. The unattended pipeline now builds at
+  most twice by default; `maxRework` sets another number.
+
 <!-- codeflow:release-impact patch -->
 - **The guard refuses more commands whose program text names a protected file,
   and this can include a harmless one.** The message says how to write a path

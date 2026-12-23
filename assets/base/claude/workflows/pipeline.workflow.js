@@ -29,7 +29,9 @@
 //                         stage defaults to 'inherit' (the caller's model).
 //   maxRework  number?    total build-attempt budget shared by all gate back-edges
 //                         (review/security/qa changes_requested -> build). Counts
-//                         the initial build, so N permits N-1 reworks. Default 3.
+//                         the initial build, so N permits N-1 reworks. Default 2:
+//                         one build, one repair ("Review verdicts" in
+//                         .codeflow/rules/workflow-discipline.md).
 //   dir        string?    working-directory context added to stage prompts.
 //   base       string?    the commit the unit's diff is taken from
 //                         (default: the integration target, 'origin/main').
@@ -79,7 +81,7 @@ const CRITERIA = A.criteria.map((c) => `- ${c}`).join('\n');
 const WHERE = A.dir ? `Working directory: ${A.dir}.` : '';
 // What every review stage reads: the whole unit at one head, never a delta.
 const UNIT = `Review the whole unit: \`git diff ${A.base ?? 'origin/main'}...HEAD\`, every touched file and its blast radius, with the scope and manner .codeflow/rules/workflow-discipline.md "Review verdicts" defines; findings from earlier stages are checks within that pass, never its scope.`;
-const MAX_REWORK = A.maxRework ?? 3;
+const MAX_REWORK = A.maxRework ?? 2;
 // Named presets. This Claude workflow can run fresh-context Claude agents but
 // cannot reach either native interactive peer lane. The assurance preset is
 // therefore honestly single-vendor; the real duo runs interactively through
@@ -323,7 +325,7 @@ while (i < PRESET.length) {
       throw new Error(`pipeline: '${name}' requested changes but the preset has no build stage to rework into — ${out.findings.join('; ')}`);
     }
     if (attempts >= MAX_REWORK) {
-      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
+      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; cut the work smaller, or let it go out with an owner and a date for the repair; privacy, security and loss of data still hold the merge; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
     }
     log(`rework (attempt ${attempts}, ${name}): ${out.findings.join('; ')}`);
     i = back;

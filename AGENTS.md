@@ -197,5 +197,6 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   - No new task or epic is filed without Orca Chief's approval. This
     covers splits and follow-ups.
   - A unit gets one review and one confirm of its repairs. If the confirm
-    still finds a material problem, cut a smaller slice or stop and report;
-    there is no third round.
+    still finds a material problem, cut a smaller slice, or let it go out
+    with an owner and a date for the repair (changed 2026-12-23); there is
+    no third round. Privacy, security and loss of data hold the merge.

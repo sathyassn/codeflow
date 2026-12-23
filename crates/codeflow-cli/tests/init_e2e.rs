@@ -1565,7 +1565,7 @@ const DOCTRINE_PINS: [(&str, &str); 10] = [
     ),
     (
         ".claude/skills/cf-develop/SKILL.md",
-        "No cycle count decides: continue while repairs produce relevant evidence",
+        "That is one review, one repair and one check of the repair.",
     ),
     (
         ".claude/agents/cf-reviewer.md",
