@@ -702,15 +702,28 @@ A receipt holds one JSON object per review:
 | `reviewer_independence` | Nonblank: model-family independence or its limits |
 | `not_verified` | Nonblank: what the review left unchecked |
 
-The JSON report contains `mode`, `valid` and a `findings` array; each finding
-names a `field` (`$` is the whole file) and a `message`. Both modes report the
-same findings. A receipt for another revision, or one that repeats a field, is
-not valid. Without `--head` and `--base` the report says that the revision was
-not compared, and `valid` is false. Shadow mode exits 0 even for an unreadable
-or malformed receipt; `--strict` exits 1 unless `valid` is true. Only one of
-the two SHAs, or one that is not 40 hexadecimal digits, is a usage error (exit
-2) in both modes. A valid `CHANGES` receipt passes both modes. The check cannot
-authenticate a reviewer, confirm Git history or grant approval.
+The JSON report contains:
+
+| Field | Meaning |
+|---|---|
+| `mode` | `shadow` or `strict` |
+| `valid` | Whether the receipt is complete and names the expected revision. It says nothing about the verdict |
+| `verdict` | The recorded `APPROVE` or `CHANGES`; `null` when the receipt holds neither |
+| `scope` | The recorded `head_sha`, `base_sha` and `not_verified`; `null` for each one missing |
+| `findings` | An array; each finding names a `field` (`$` is the whole file) and a `message` |
+
+An approval of the expected revision needs both `"valid": true` and
+`"verdict": "APPROVE"`. The report prints the verdict and scope as recorded,
+also when the receipt is not valid.
+
+Both modes report the same findings. A receipt for another revision, or one
+that repeats a field, is not valid. Without `--head` and `--base` the report
+says that the revision was not compared, and `valid` is false. Shadow mode
+exits 0 even for an unreadable or malformed receipt; `--strict` exits 1 unless
+`valid` is true. Only one of the two SHAs, or one that is not 40 hexadecimal
+digits, is a usage error (exit 2) in both modes. A valid `CHANGES` receipt
+passes both modes, so read `verdict` as well as the exit code. The check
+cannot authenticate a reviewer, confirm Git history or grant approval.
 
 ### Remember notes
 

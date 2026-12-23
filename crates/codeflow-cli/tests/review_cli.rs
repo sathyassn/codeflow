@@ -88,6 +88,42 @@ fn documented_receipt_and_changes_are_valid() {
     check_modes(Some(&receipt.to_string()), &["head_sha", "not_verified"]);
 }
 
+/// The report of `input` in one mode, against the example's revision.
+fn report(input: &str, mode: &str) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("receipt.json"), input).unwrap();
+    serde_json::from_slice(&run(dir.path(), &EXPECTED, mode).stdout).unwrap()
+}
+
+#[test]
+fn the_report_tells_a_recorded_rejection_from_an_approval() {
+    let mut receipt: Value = serde_json::from_str(example()).unwrap();
+    for mode in ["shadow", "strict"] {
+        for verdict in ["APPROVE", "CHANGES"] {
+            receipt["verdict"] = verdict.into();
+            let report = report(&receipt.to_string(), mode);
+            assert_eq!(report["valid"], true, "{report}");
+            assert_eq!(report["verdict"], verdict, "{report}");
+            assert_eq!(report["scope"]["head_sha"], HEAD);
+            assert_eq!(report["scope"]["base_sha"], BASE);
+            assert_eq!(report["scope"]["not_verified"], receipt["not_verified"]);
+        }
+    }
+    // What the receipt says stays readable when it is not valid, and an
+    // unknown verdict is never printed as one.
+    receipt["head_sha"] = "1".repeat(40).into();
+    let stale = report(&receipt.to_string(), "strict");
+    assert_eq!(stale["valid"], false);
+    assert_eq!(stale["verdict"], "CHANGES");
+    assert_eq!(stale["scope"]["head_sha"], "1".repeat(40));
+    receipt["verdict"] = "approve".into();
+    receipt["not_verified"] = serde_json::json!([]);
+    let unknown = report(&receipt.to_string(), "strict");
+    assert!(unknown["verdict"].is_null(), "{unknown}");
+    assert!(unknown["scope"]["not_verified"].is_null(), "{unknown}");
+    assert!(report("{", "shadow")["verdict"].is_null());
+}
+
 #[test]
 fn file_and_json_errors_are_structured_in_both_modes() {
     let cut = &example()[..example().len() / 2];

@@ -33,6 +33,50 @@ fn finding(field: &str, message: &str) -> Finding {
     }
 }
 
+/// What a receipt says, whether or not it is valid. A field the receipt lacks
+/// or fills with another type is `null`.
+#[derive(Debug, Default, Serialize)]
+pub struct Recorded {
+    /// The verdict, when it is `APPROVE` or `CHANGES`.
+    pub verdict: Option<String>,
+    /// What the review covered.
+    pub scope: Scope,
+}
+
+/// The revision a review covered and what it left unchecked, as recorded.
+#[derive(Debug, Default, Serialize)]
+pub struct Scope {
+    /// The reviewed head.
+    pub head_sha: Option<String>,
+    /// The comparison base.
+    pub base_sha: Option<String>,
+    /// What the review left unchecked.
+    pub not_verified: Option<String>,
+}
+
+/// Read what the receipt in `bytes` says. A receipt that cannot be read, or
+/// that repeats a field, says nothing.
+#[must_use]
+pub fn recorded(bytes: &[u8]) -> Recorded {
+    let Ok(receipt) = parse_strict_json::<Value>(bytes) else {
+        return Recorded::default();
+    };
+    let text = |field: &str| {
+        receipt
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    Recorded {
+        verdict: text("verdict").filter(|v| matches!(v.as_str(), "APPROVE" | "CHANGES")),
+        scope: Scope {
+            head_sha: text("head_sha"),
+            base_sha: text("base_sha"),
+            not_verified: text("not_verified"),
+        },
+    }
+}
+
 /// Whether `value` is a full SHA in either letter case.
 #[must_use]
 pub fn is_full_sha(value: &str) -> bool {

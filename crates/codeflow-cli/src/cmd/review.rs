@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use codeflow_core::review_receipt::{self, Expected, Finding};
+use codeflow_core::review_receipt::{self, Expected, Finding, Recorded};
 use serde_json::json;
 
 #[derive(clap::Subcommand)]
@@ -41,17 +41,25 @@ pub fn run(command: &ReviewCommand) -> i32 {
         .as_deref()
         .zip(base.as_deref())
         .map(|(head, base)| Expected { head, base });
-    let findings = match std::fs::read(path) {
-        Ok(bytes) => review_receipt::check(&bytes, expected),
-        Err(error) => vec![Finding {
-            field: "$".into(),
-            message: format!("cannot read receipt ({})", error.kind()),
-        }],
+    let (recorded, findings) = match std::fs::read(path) {
+        Ok(bytes) => (
+            review_receipt::recorded(&bytes),
+            review_receipt::check(&bytes, expected),
+        ),
+        Err(error) => (
+            Recorded::default(),
+            vec![Finding {
+                field: "$".into(),
+                message: format!("cannot read receipt ({})", error.kind()),
+            }],
+        ),
     };
     let valid = findings.is_empty();
     let report = json!({
         "mode": if *strict { "strict" } else { "shadow" },
         "valid": valid,
+        "verdict": recorded.verdict,
+        "scope": recorded.scope,
         "findings": findings,
     });
     println!("{report}");
