@@ -1,0 +1,11 @@
+id = "TSK-1770"
+uid = "fbdfc4ed-ef8f-49fb-bee8-cfaa6ac488b6"
+kind = "TSK"
+title = "The browser check starts Firefox on macOS 27 with a data folder of its own"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:10:28Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
