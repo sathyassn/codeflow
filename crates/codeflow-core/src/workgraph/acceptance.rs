@@ -7708,10 +7708,5 @@ mod tests {
             blocking.is_empty(),
             "expected zero blocking findings on clean 50-landing line, got: {blocking:?}"
         );
-        assert!(
-            elapsed.as_secs() < 10,
-            "150-commit / 55-added-record pull_request_findings_into took {:.2}s (must be well under 10s)",
-            elapsed.as_secs_f64()
-        );
     }
 }

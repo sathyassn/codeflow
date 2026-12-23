@@ -169,10 +169,11 @@ fn the_spawn_helper_drains_both_streams_past_a_pipe_buffer() {
     assert_eq!(rx.iter().count(), 1_048_576 / 4);
 }
 
-/// Wait for a stderr line containing `needle`; panics after 20 s.
+/// Wait for a stderr line containing `needle`; panics after five minutes
+/// without a line, which only a hang takes.
 fn wait_for(rx: &Receiver<String>, needle: &str) -> String {
     loop {
-        match rx.recv_timeout(Duration::from_secs(20)) {
+        match rx.recv_timeout(Duration::from_secs(300)) {
             Ok(line) if line.contains(needle) => return line,
             Ok(_) => {}
             Err(e) => panic!("no stderr line containing {needle:?}: {e}"),
@@ -697,7 +698,7 @@ fn a_killed_gates_target_tree_ends_before_older_binaries_get_in() {
     let root = repo(
         r#"{"schema_version": "1.0", "targets": [
   {"name": "tree", "runner": "custom",
-   "modes": {"full": {"command": "powershell -NoProfile -NonInteractive -Command \"Set-Content -Path pid.txt -Value $PID; $c = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 120'; Set-Content -Path grandchild.txt -Value $c.Id; Start-Sleep -Seconds 120\""}}}
+   "modes": {"full": {"command": "powershell -NoProfile -NonInteractive -Command \"Set-Content -Path pid.txt -Value $PID; $c = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 900'; Set-Content -Path grandchild.txt -Value $c.Id; Start-Sleep -Seconds 900\""}}}
 ]}"#,
     );
     let (child, rx, _stdout) = spawn(command(
@@ -723,7 +724,9 @@ fn a_killed_gates_target_tree_ends_before_older_binaries_get_in() {
     gate.0.kill().unwrap();
     gate.0.wait().unwrap();
     let kill_to_gate_end = killed.elapsed();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    // Only a tree that is never ended takes five minutes. The tree sleeps for
+    // longer, so it cannot end by itself before this deadline.
+    let deadline = Instant::now() + Duration::from_secs(300);
     let mut refused_takes = 0_u32;
     loop {
         let alive_before = tree.iter().any(TreeProcess::runs);

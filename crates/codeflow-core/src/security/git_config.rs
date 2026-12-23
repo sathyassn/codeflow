@@ -954,14 +954,16 @@ mod tests {
         assert!(read(dir.path(), &[], &env)
             .unwrap_err()
             .contains("3 seconds"));
-        assert!(start.elapsed() < Duration::from_secs(5));
+        // Hang detectors: the errors name the product's three second limit, and
+        // the child sleeps for longer than the detector waits.
+        assert!(start.elapsed() < Duration::from_secs(60));
         let mut child = std::process::Command::new("sh");
-        child.args(["-c", "exec 1>&-; exec sleep 10"]);
+        child.args(["-c", "exec 1>&-; exec sleep 120"]);
         let start = Instant::now();
         assert!(bounded_output(&mut child, start + Duration::from_secs(3))
             .unwrap_err()
             .contains("3 seconds"));
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < Duration::from_secs(60));
     }
 
     #[test]

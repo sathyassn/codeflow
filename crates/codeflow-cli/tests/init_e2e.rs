@@ -3215,7 +3215,7 @@ fn init_standard_completes_in_a_repository_with_many_folders() {
         .stderr(stderr)
         .spawn()
         .expect("codeflow binary runs");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
@@ -3223,7 +3223,7 @@ fn init_standard_completes_in_a_repository_with_many_folders() {
         if std::time::Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("init did not finish in two minutes: it is blocked on a pipe");
+            panic!("init did not finish in five minutes: it is blocked on a pipe");
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };

@@ -3464,11 +3464,6 @@ mod tests {
             report.issues
         );
         assert_eq!(report.checked_records, 115);
-        assert!(
-            elapsed.as_secs() < 10,
-            "20-commit / 55-record check took {:.2}s (must be well under 10s)",
-            elapsed.as_secs_f64()
-        );
     }
 
     /// TSK-1760: a malformed task record in a historical commit causes

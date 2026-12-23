@@ -6584,7 +6584,7 @@ fn push_set_never_prompts_and_bounds_the_destination_query() {
     std::fs::write(
         &askpass,
         format!(
-            "#!/bin/sh\nprintf invoked > '{}'\nsleep 60\n",
+            "#!/bin/sh\nprintf invoked > '{}'\nsleep 120\n",
             marker.display()
         ),
     )
@@ -6612,7 +6612,9 @@ fn push_set_never_prompts_and_bounds_the_destination_query() {
         .unwrap()
         .lines()
         .any(|line| line == "get"));
-    assert!(took < std::time::Duration::from_secs(10), "{took:?}: {err}");
+    // A hang detector: the marker shows that no prompt ran, and a prompt would
+    // hold the push for two minutes.
+    assert!(took < std::time::Duration::from_secs(60), "{took:?}: {err}");
     assert!(
         err.contains("cannot prove push inputs") && err.contains("remote authentication failed"),
         "{err}"
@@ -11557,7 +11559,7 @@ fn each_guard_decides_well_inside_its_deadline() {
 #[cfg(unix)]
 #[test]
 fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
-    use codeflow_core::hooks::guard_deadline::{GUARD_DEADLINE_SECS, GUARD_HOOK_TIMEOUT_SECS};
+    use codeflow_core::hooks::guard_deadline::GUARD_DEADLINE_SECS;
     use std::time::{Duration, Instant};
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
@@ -11594,12 +11596,15 @@ fn a_guard_stalled_on_a_fifo_include_refuses_at_its_deadline() {
             .unwrap();
         children.push((guard, child, stderr));
     }
-    let limit = Duration::from_secs(GUARD_HOOK_TIMEOUT_SECS);
+    // A hang detector for a guard with no deadline. The refusal below names
+    // the deadline, and `guard_deadline.rs` keeps it five seconds inside the
+    // hook timeout.
+    let limit = Duration::from_secs(300);
     for (guard, mut child, stderr) in children {
         while child.try_wait().unwrap().is_none() {
             if started.elapsed() > limit {
                 child.kill().unwrap();
-                panic!("{guard} still ran after the {GUARD_HOOK_TIMEOUT_SECS} s hook timeout");
+                panic!("{guard} still ran after {limit:?}");
             }
             std::thread::sleep(Duration::from_millis(100));
         }

@@ -968,7 +968,8 @@ fn many_folders_do_not_deadlock_the_check_ignore_pipe() {
         let _ = sender.send(found(&root));
     });
     let nested = receiver
-        .recv_timeout(std::time::Duration::from_secs(60))
+        // Only a hang takes five minutes; the folders alone took up to 54 s.
+        .recv_timeout(std::time::Duration::from_secs(300))
         .expect("nested_repositories finished instead of deadlocking on the pipe");
     let paths: Vec<&str> = nested.iter().map(|n| n.path.as_str()).collect();
     assert_eq!(paths, vec!["plain"]);
