@@ -150,6 +150,77 @@ const RELEASE_JOBS: [&str; 5] = [
     "check-pr",
 ];
 
+/// The first of [`RELEASE_JOBS`] that `workflow` carries outside the comment
+/// header at the top of the file: its leading lines that start with `#` in the
+/// first column or are empty. Before the first content line no value can be
+/// open, so a line there can only be a comment. From that line on everything
+/// is searched, comments included, since a `#` can stand inside a value or a
+/// script. Lines end where YAML ends them, so a header line hides no content.
+fn carried_release_job(workflow: &str) -> Option<&'static str> {
+    RELEASE_JOBS.into_iter().find(|job| {
+        workflow
+            .split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+            .skip_while(|line| line.is_empty() || line.starts_with('#'))
+            .any(|line| line.contains(job))
+    })
+}
+
+#[test]
+fn a_release_job_is_found_everywhere_but_in_the_comment_header() {
+    for (line, job) in [
+        ("  release-impact:", "release-impact"),
+        ("  release-state: # the state of main", "release-state"),
+        ("    name: release impact", "release impact"),
+        ("    name: release impact # a comment", "release impact"),
+        ("      - run: python3 scripts/release.py sync", "scripts/release.py"),
+        ("        python3 scripts/release.py sync # a comment", "scripts/release.py"),
+        ("          python3 \"$tool\" check-pr", "check-pr"),
+        ("      - run: echo done # scripts/release.py", "scripts/release.py"),
+        // The `#` is part of the script, which runs the calculator.
+        (
+            "      - run: |\n          path=\"\\\n          #scripts/release.py\"\n          python3 \"${path:1}\" verify-checks",
+            "scripts/release.py",
+        ),
+        // A quoted value that goes on in the first column.
+        ("      - run: \"python3\n#scripts/release.py\"", "scripts/release.py"),
+    ] {
+        let workflow = format!("# a comment\n\njobs:\n{line}\n");
+        assert_eq!(carried_release_job(&workflow), Some(job), "{line}");
+    }
+    // The comment of this repository's own file, as it stands there.
+    let own = "#   hand (scripts/release.py, `verify-checks`).";
+    for comment in RELEASE_JOBS
+        .map(|job| format!("#{job}"))
+        .iter()
+        .map(String::as_str)
+        .chain([own])
+    {
+        for header in [
+            format!("{comment}\nname: ci\n"),
+            format!("# a comment\r\n\r\n{comment}\r\nname: ci\r\n"),
+        ] {
+            assert_eq!(carried_release_job(&header), None, "{header:?}");
+        }
+        // After the first content line it is found, in the first column too,
+        // and so it is in a file without a header.
+        for searched in [
+            format!("# a comment\nname: ci\n{comment}\n"),
+            format!("name: ci\n{comment}\n"),
+            format!("name: ci\njobs:\n    {comment}\n"),
+        ] {
+            assert!(carried_release_job(&searched).is_some(), "{searched:?}");
+        }
+    }
+    for job in RELEASE_JOBS {
+        assert_eq!(carried_release_job(&format!("{job}: 1\n")), Some(job));
+        // Each of these ends a comment for a YAML reader.
+        for end in ['\r', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let workflow = format!("# a comment{end}name: {job}\n");
+            assert_eq!(carried_release_job(&workflow), Some(job), "{workflow:?}");
+        }
+    }
+}
+
 /// TSK-106 AC-8 and AC-9: the managed CI file an adopter receives, on init
 /// and after an update by the built binary, carries no `CodeFlow` release job,
 /// and no `CodeFlow`-only release workflow is installed.
@@ -189,9 +260,8 @@ fn codeflow_release_jobs_live_outside_the_managed_ci_file() {
         "assets/base/ci/codeflow-ci.yml",
     ] {
         let text = std::fs::read_to_string(root.join(managed)).unwrap();
-        for job in RELEASE_JOBS {
-            assert!(!text.contains(job), "{managed} carries {job}");
-        }
+        let job = carried_release_job(&text);
+        assert!(job.is_none(), "{managed} carries {job:?}");
     }
     let own = std::fs::read_to_string(root.join(".github/workflows/codeflow-release.yml")).unwrap();
     for required in [
