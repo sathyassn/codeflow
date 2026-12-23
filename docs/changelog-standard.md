@@ -25,8 +25,9 @@ The first list is the owner's order. The second list is our addition to it.
 ## What we added
 
 - The date is the day the release was prepared, written as `YYYY-MM-DD`, and it
-  stays as written. Only a rewritten old version whose date cannot be found says
-  `date unknown` instead; never guess a date.
+  stays as written. A rewritten old version takes the date of its tag, in UTC.
+  Only when its date cannot be found anywhere does it say `date unknown`; never
+  guess a date.
 - The first version has nothing to compare with, so it links to its tag.
 - Changes that are not released yet may stand under `Unreleased` at the top.
 - A breaking entry starts with **Breaking:**. Its first sentence says what stops

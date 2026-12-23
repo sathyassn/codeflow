@@ -131,8 +131,9 @@ archive:
   archive are no duplicate.
 
 The check accepts `date unknown` only where the archive holds the original.
-`release.py` accepts real dates only; that is enough, because it writes new
-versions only and every released CodeFlow version from 2.0.0 on has a tag.
+In CodeFlow it does not occur: every released version from 2.0.0 on has a tag,
+and its rewritten heading takes the date of that tag, in UTC. `release.py`
+therefore reads and writes real dates only.
 
 | Refuses, because the file itself shows it | Only warns |
 |---|---|
