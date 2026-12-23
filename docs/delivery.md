@@ -162,6 +162,10 @@ each batch.
   `codeflow work claim` and `codeflow work start` still accept
   `--on TSK-NNN@<sha>`, which starts a task from a reviewed head that has not
   landed. Do not use it for new work.
+- A task of an epic goes straight to `main` in two cases only: later checks of
+  the epic's line need it on `main` first, or it repairs a failing `main`. It
+  starts from the latest `main`, and the epic's line merges `main` right after
+  the task lands there.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 Only the operator adds process. A rule that adds a pull request, an approval,

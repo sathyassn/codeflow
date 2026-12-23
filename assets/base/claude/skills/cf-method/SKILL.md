@@ -154,7 +154,9 @@ on `main`, and the human reviews **one** final PR. Every other gate (commit
 standards, secret scan, destructive-op rules, the test gate) still applies on
 every branch; only the merge into `main` is deferred. This is the default
 landing shape for a multi-task epic; an exception needs a recorded rationale
-in the approved plan before tasks are allocated. The branch holds one coherent
+in the approved plan before tasks are allocated. A single task of the epic goes
+straight to `main` only in the two cases `.codeflow/rules/worktrees.md` "Where a
+branch starts" names. The branch holds one coherent
 epic outcome, never unrelated standalone tasks. The orchestrating agent
 chooses this routine mechanism without an operator question once the outcome,
 acceptance boundaries, and dependency graph are clear. An explicit operator

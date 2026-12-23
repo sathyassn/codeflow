@@ -47,10 +47,17 @@ Its tasks start from the latest head of that line, go back to it, and
 conflicts are resolved there. Nothing starts from another task's branch, from
 an old line or from a local copy.
 
-- **Latest** means the head just fetched from the remote, `origin/main` or
-  `origin/<line>`. Only a repository with no remote uses its own branch.
-- **`main`** here is the repository's default branch. For an umbrella's own
-  files it is the umbrella's root branch ("Where work happens").
+- **Latest** means the head just fetched from the remote, such as
+  `origin/main` or `origin/<line>`. Only a repository with no remote uses its
+  own branch.
+- **`main`** here is the repository's default branch. Where `git.root_branch`
+  in `.codeflow/policy.json` names another branch, as in an umbrella, the
+  repository's own work starts from the latest head of that branch until the
+  repository moves its work to `main`.
+- **A task of an epic goes straight to `main`** in two cases only: later
+  checks of the epic's line need it on `main` first, or it repairs a failing
+  `main`. It starts from the latest `main`, and the epic's line merges `main`
+  right after the task lands there.
 - **A task whose predecessor has not landed** has three ways forward:
   - It waits until the predecessor is on `main`, then starts from there. An
     epic's line first merges `main`, and its task starts from the line's new
