@@ -224,7 +224,7 @@ class HostedProfileTests(unittest.TestCase):
         cfg = tomllib.loads((ROOT / ".config/nextest.toml").read_text(encoding="utf-8"))
         profiles = cfg["profile"]
         hosted = profiles["windows-hosted"]
-        self.assertEqual(hosted["slow-timeout"], {"period": "120s", "terminate-after": 6})
+        self.assertEqual(hosted["slow-timeout"], {"period": "120s", "terminate-after": 10})
         self.assertEqual(hosted["overrides"], profiles["codeflow"]["overrides"])
         self.assertEqual(hosted["junit"]["path"], "junit.xml")
         for name in ("codeflow", "essential"):

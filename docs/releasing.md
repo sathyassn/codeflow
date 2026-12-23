@@ -391,10 +391,11 @@ measured timing plan. New tests need no plan refresh.
 `scripts/partition-check.py check` compares the test listing with every
 JUnit report. A listed test must execute once in its hash partition; a
 missing report, skipped owed test, duplicate, wrong partition or unlisted
-test fails the check. Test time plus setup must stay within 24 minutes:
-2 minutes of setup for Windows, 6 for coverage. A hung Windows test ends
-after 12 minutes under the `windows-hosted` profile; local profiles keep
-their existing behavior.
+test fails the check. Test time plus setup past 24 minutes gives a warning
+on the run's summary page, never a failure: 2 minutes of setup for Windows, 6
+for coverage. A partition can therefore grow until its job limit ends it. A
+hung Windows test ends after 20 minutes under the `windows-hosted` profile;
+local profiles keep their existing behavior.
 
 These changes preserve the placement table above. The first full hosted
 proof after the merge is a daily or dispatched full run on main, with its

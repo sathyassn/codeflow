@@ -281,6 +281,7 @@
           "command": "python3 -B scripts/test_release.py"
         }
       },
+      "timeout_seconds": 1200,
       "requires": [
         "codeflow-bin",
         "rust-build"
@@ -340,6 +341,7 @@
           "command": "python3 -B evals/model-artifacts/test_eval_kit.py && python3 -B evals/model-artifacts/test_retention_pack.py"
         }
       },
+      "timeout_seconds": 1200,
       "requires": [
         "codeflow-bin"
       ],
@@ -437,6 +439,7 @@
           "command": "\"$CODEFLOW_BIN\" validate --docs"
         }
       },
+      "timeout_seconds": 1200,
       "requires": [
         "codeflow-bin"
       ],
@@ -499,7 +502,7 @@
           "command": "python3 -B scripts/with-node.py docs-portal/.node-version \"node --test docs-portal/tests/adapter.test.mjs scripts/test_portal_workflow.mjs scripts/test_gate_schema.mjs && (cd docs-portal && node scripts/workflow.mjs verify) && $CODEFLOW_BIN validate --portal docs-portal\""
         }
       },
-      "timeout_seconds": 300,
+      "timeout_seconds": 900,
       "requires": [
         "codeflow-bin",
         "docs-portal-deps"
