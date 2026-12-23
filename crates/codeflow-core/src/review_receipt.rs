@@ -3,6 +3,20 @@
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::strict_json::parse_strict_json;
+
+/// What a head or base SHA must be, in a receipt and as an expected value.
+pub const FULL_SHA: &str = "expected 40 hexadecimal digits";
+
+/// The revision the caller expects the review to cover.
+#[derive(Clone, Copy)]
+pub struct Expected<'a> {
+    /// Full SHA of the reviewed head.
+    pub head: &'a str,
+    /// Full SHA of the comparison base.
+    pub base: &'a str,
+}
+
 /// A field error in a review receipt. The root field is `$`.
 #[derive(Debug, Serialize)]
 pub struct Finding {
@@ -19,25 +33,45 @@ fn finding(field: &str, message: &str) -> Finding {
     }
 }
 
-/// Check required fields and consistency between the verdict and counts.
+/// Whether `value` is a full SHA in either letter case.
 #[must_use]
-pub fn check(bytes: &[u8]) -> Vec<Finding> {
-    let receipt = match serde_json::from_slice::<Value>(bytes) {
+pub fn is_full_sha(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Check required fields, consistency between the verdict and counts, and
+/// that the receipt names the `expected` revision. Without one the result
+/// always holds a finding that the revision was not compared.
+#[must_use]
+pub fn check(bytes: &[u8], expected: Option<Expected<'_>>) -> Vec<Finding> {
+    let receipt = match parse_strict_json::<Value>(bytes) {
         Ok(value) if value.is_object() => value,
         Ok(_) => return vec![finding("$", "expected a JSON object")],
         Err(error) => {
             let (line, column) = (error.line(), error.column());
-            let message = format!("invalid JSON at line {line}, column {column}");
+            // JSON that reads but is refused repeats a field, so it could
+            // name two heads or two verdicts.
+            let what = if error.is_data() {
+                "repeated field"
+            } else {
+                "invalid JSON"
+            };
+            let message = format!("{what} at line {line}, column {column}");
             return vec![finding("$", &message)];
         }
     };
     let mut findings = Vec::new();
-    for field in ["head_sha", "base_sha"] {
-        if !receipt[field]
-            .as_str()
-            .is_some_and(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            findings.push(finding(field, "expected 40 hexadecimal digits"));
+    for (field, expected) in [
+        ("head_sha", expected.map(|e| e.head)),
+        ("base_sha", expected.map(|e| e.base)),
+    ] {
+        match (receipt[field].as_str().filter(|s| is_full_sha(s)), expected) {
+            (None, _) => findings.push(finding(field, FULL_SHA)),
+            (Some(named), Some(expected)) if !named.eq_ignore_ascii_case(expected) => {
+                let message = format!("{named} is another revision; expected {expected}");
+                findings.push(finding(field, &message));
+            }
+            _ => {}
         }
     }
     let verdict = receipt["verdict"].as_str();
@@ -69,6 +103,12 @@ pub fn check(bytes: &[u8]) -> Vec<Finding> {
             findings.push(finding(field, "expected a nonblank string"));
         }
     }
+    if expected.is_none() {
+        findings.push(finding(
+            "$",
+            "revision not compared; pass the expected --head and --base",
+        ));
+    }
     findings
 }
 
@@ -88,13 +128,23 @@ mod tests {
         })
     }
 
+    /// Check `value` against the revision [`receipt`] names.
+    fn check_expected(value: &Value) -> Vec<Finding> {
+        let (head, base) = ("a".repeat(40), "f".repeat(40));
+        let expected = Expected {
+            head: &head,
+            base: &base,
+        };
+        check(value.to_string().as_bytes(), Some(expected))
+    }
+
     #[test]
     fn both_verdicts_are_valid() {
         let mut value = receipt();
-        assert!(check(value.to_string().as_bytes()).is_empty());
+        assert!(check_expected(&value).is_empty());
         value["verdict"] = json!("CHANGES");
         value["severity_counts"]["blocking"] = json!(1);
-        assert!(check(value.to_string().as_bytes()).is_empty());
+        assert!(check_expected(&value).is_empty());
     }
 
     #[test]
@@ -102,7 +152,7 @@ mod tests {
         for level in ["blocking", "high"] {
             let mut value = receipt();
             value["severity_counts"][level] = json!(1);
-            let findings = check(value.to_string().as_bytes());
+            let findings = check_expected(&value);
             assert_eq!(findings.len(), 1, "{level}");
             assert_eq!(findings[0].field, "verdict");
         }
@@ -123,10 +173,10 @@ mod tests {
         ] {
             let mut value = receipt();
             *value.pointer_mut(pointer).unwrap() = invalid;
-            let findings = check(value.to_string().as_bytes());
+            let findings = check_expected(&value);
             assert_eq!(findings.len(), 1, "{pointer}");
             assert_eq!(findings[0].field, pointer[1..].replace('/', "."));
         }
-        assert_eq!(check(b"{}").len(), 9);
+        assert_eq!(check_expected(&json!({})).len(), 9);
     }
 }
