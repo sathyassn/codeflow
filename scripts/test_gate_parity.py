@@ -952,8 +952,10 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
     """TSK-254: every job has its own timeout, and only the present part
     touches Playwright, through the pinned steps (PLAYWRIGHT_STEPS)."""
 
+    CI = ".github/workflows/codeflow-ci.yml"
+
     def problems(self, workflow: str) -> list[str]:
-        return parity.timeout_problems(workflow) + parity.playwright_problems(workflow)
+        return parity.timeout_problems(workflow, self.CI) + parity.playwright_problems(workflow)
 
     def assert_problem(self, workflow: str, *needles: str) -> None:
         self.assertNotEqual(workflow, WORKFLOW, "the control must change the workflow")
@@ -980,26 +982,54 @@ class TimeoutAndPlaywrightControls(unittest.TestCase):
                             "job 'windows-journeys'", "exactly one")
 
     def test_a_timeout_above_the_ac1_bound_is_refused(self):
-        """AC-1: a hung job frees its runner inside 60 minutes, so GitHub's
-        six-hour default of 360 must not pass as a "positive whole number"."""
+        """AC-1: a hung job frees its runner inside 45 minutes, so GitHub's
+        six-hour default of 360 must not pass as a "positive whole number",
+        and neither does the longer limit of another job."""
         journeys = "    runs-on: windows-latest\n    timeout-minutes: 10\n"
-        self.assertEqual(parity.MAX_TIMEOUT_MINUTES, 60)
-        for value in ("360", "61", "100"):
+        self.assertEqual(parity.MAX_TIMEOUT_MINUTES, 45)
+        for value in ("360", "46", "60"):
             with self.subTest(value=value):
                 workflow = WORKFLOW.replace(journeys, f"    runs-on: windows-latest\n    timeout-minutes: {value}\n")
-                self.assert_problem(workflow, "job 'windows-journeys'", "60 minutes")
-        at_bound = WORKFLOW.replace(journeys, "    runs-on: windows-latest\n    timeout-minutes: 60\n")
+                self.assert_problem(workflow, "job 'windows-journeys'", "its limit of 45 minutes")
+        at_bound = WORKFLOW.replace(journeys, "    runs-on: windows-latest\n    timeout-minutes: 45\n")
         self.assertNotEqual(at_bound, WORKFLOW)
-        self.assertEqual(self.problems(at_bound), [], "60 itself is allowed")
+        self.assertEqual(self.problems(at_bound), [], "45 itself is allowed")
 
-    def test_every_committed_workflow_and_template_is_within_the_bound(self):
+    DAILY = ".github/workflows/windows-daily-run.yml"
+
+    def test_only_the_named_job_may_run_longer_and_only_to_its_own_limit(self):
+        self.assertEqual(parity.LONGER_TIMEOUT_MINUTES, {"windows-tests": 60})
+        partition = "    runs-on: windows-latest\n    timeout-minutes: 60\n"
+        for path in (self.CI, self.DAILY):
+            text = (ROOT / path).read_text(encoding="utf-8")
+            self.assertEqual(text.count(partition), 1)
+            self.assertEqual(parity.timeout_problems(text, path), [], "60 itself is allowed")
+            for value in ("61", "360"):
+                with self.subTest(path=path, value=value):
+                    longer = text.replace(partition, partition.replace("60", value))
+                    self.assertTrue(any("job 'windows-tests'" in p and "its limit of 60 minutes" in p
+                                        for p in parity.timeout_problems(longer, path)))
+        job = "jobs:\n  windows-tests:\n    timeout-minutes: 60\n    runs-on: x\n"
+        for path in ("", "assets/base/ci/codeflow-ci.yml"):
+            with self.subTest(path=path):
+                self.assertTrue(any("its limit of 45 minutes" in p for p in parity.timeout_problems(job, path)),
+                                "a shipped template keeps the rule")
+
+    def test_the_committed_jobs_above_the_rule_are_exactly_these_two(self):
+        """A third job above 45 minutes needs its own line here, and an
+        exception that no job needs any more is removed."""
         self.assertEqual(parity.all_timeout_problems(), [])
-        values = []
+        checked, longer = 0, set()
         for relative in parity.workflow_files():
             text = (ROOT / relative).read_text(encoding="utf-8")
-            values += [int(v) for v in re.findall(r"^ {4}timeout-minutes: (\d+)$", text, re.M)]
-        self.assertTrue(values)
-        self.assertLessEqual(max(values), parity.MAX_TIMEOUT_MINUTES)
+            for name, job in parity.jobs_section(text).items():
+                found = re.search(r"^ {4}timeout-minutes: (\d+)$", job, re.M)
+                checked += found is not None
+                if found and int(found.group(1)) > parity.MAX_TIMEOUT_MINUTES:
+                    longer.add((relative.as_posix(), name))
+        self.assertGreaterEqual(checked, 25)
+        self.assertEqual(longer, {(self.CI, "windows-tests"), (self.DAILY, "windows-tests")})
+        self.assertEqual({name for _, name in longer}, set(parity.LONGER_TIMEOUT_MINUTES))
 
     INSTALL_HEAD = "      - name: Install Playwright browsers from the lockfile\n"
     BROWSERS = 'if timeout --kill-after=30s 10m "$node" "$cli" install chromium firefox webkit'

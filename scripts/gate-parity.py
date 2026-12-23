@@ -990,11 +990,17 @@ def gate_binary_problems(cfg: dict) -> list[str]:
 # checked; a remote or out-of-tree callee cannot, so its caller is refused.
 TIMEOUT_KEY = re.compile(r"^ {4}[\"']?timeout-minutes[\"']?:")
 TIMEOUT_LINE = re.compile(r"^ {4}timeout-minutes: ([1-9][0-9]*)(?:[ \t]+#.*)?$")
-# TSK-254 AC-1: a hung job frees its runner inside 60 minutes, at least twice
-# the longest measured Windows partition (23.8 minutes). GitHub's own
+# TSK-254 AC-1: a hung job frees its runner inside 45 minutes. GitHub's own
 # default is 360, the six-hour hold this task exists to stop, so a value
 # above this bound is refused even though it is a plain whole number.
-MAX_TIMEOUT_MINUTES = 60
+MAX_TIMEOUT_MINUTES = 45
+# The jobs of this repository's own workflows that may run longer, each by job
+# id with its own highest limit. A limit is at least twice the longest measured
+# time: the longest measured Windows partition took 23.8 minutes. Any other job
+# above the rule is refused until it is named here, and
+# scripts/test_gate_parity.py names every workflow that holds such a job.
+LONGER_TIMEOUT_MINUTES = {"windows-tests": 60}
+OWN_WORKFLOWS = ".github/workflows/"
 CALLER_LINE = re.compile(r"^ {4}[\"']?uses[\"']?:", re.M)
 CALLER_TARGET = re.compile(r"^ {4}[\"']?uses[\"']?:[ \t]*(?:\"([^\"]*)\"|'([^']*)'|([^\s#]*))[ \t]*(?:#.*)?$", re.M)
 WORKFLOW_DIRS = (Path(".github/workflows"), Path("assets/base/ci"))
@@ -1039,13 +1045,16 @@ def timeout_problems(workflow: str, label: str = "",
             continue
         own = [line.rstrip() for line in text.splitlines() if TIMEOUT_KEY.match(line)]
         value = TIMEOUT_LINE.match(own[0]) if len(own) == 1 else None
+        limit = (LONGER_TIMEOUT_MINUTES.get(name, MAX_TIMEOUT_MINUTES) if label.startswith(OWN_WORKFLOWS)
+                 else MAX_TIMEOUT_MINUTES)
         if value is None:
             problems.append(f"job '{name}'{where} must carry exactly one `timeout-minutes: <whole minutes>` "
                             f"of its own, so a stalled step cannot hold its runner for six hours; found {own}")
-        elif int(value.group(1)) > MAX_TIMEOUT_MINUTES:
-            problems.append(f"job '{name}'{where} has `timeout-minutes: {value.group(1)}`, above {MAX_TIMEOUT_MINUTES} "
+        elif int(value.group(1)) > limit:
+            problems.append(f"job '{name}'{where} has `timeout-minutes: {value.group(1)}`, above its limit of {limit} "
                             f"minutes (TSK-254 AC-1: a hung job must free its runner inside {MAX_TIMEOUT_MINUTES} "
-                            "minutes; GitHub's default is 360, six hours); size it from the observed runs")
+                            "minutes, and LONGER_TIMEOUT_MINUTES names each exception; GitHub's default is 360, six "
+                            "hours); size it from the observed runs")
     return problems
 
 

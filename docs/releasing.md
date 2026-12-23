@@ -381,11 +381,19 @@ What a short run can let through, and the run that finds it:
 - A red night run blocks no merge. No check that a pull request needs reads
   it, so somebody has to open the run the next morning, in the list of
   scheduled `codeflow-ci` runs, and get a failure repaired.
-- The run's summary page shows the minutes of each part: the targets of each
-  gate part, slowest first, the coverage shards and the Windows partitions. A
-  shard or partition past its margin has a warning there if it wrote its
-  report; a job that ran out of time may leave none. The job list shows
-  the time of every other job.
+- The run's summary page shows the minutes of each part that left its times:
+
+  | Part | When its times are there |
+  |---|---|
+  | Targets of a gate part, slowest first | When the part wrote its run record. A part that ran out of time may leave none |
+  | Coverage shards | For each shard that wrote its report, when at least one of the three passed. A shard past its margin then has a warning |
+  | Windows partitions | Only when all sixteen wrote their report. A partition past its margin then has a warning |
+
+- When one Windows partition ends without a report, by a timeout or a
+  cancellation, the page shows no partition time and no warning, for the other
+  fifteen either. The `windows journeys` job names the partition without a
+  report. When the Windows test build fails, no partition runs.
+- The job list shows how long every job ran, in each of these cases too.
 
 #### A release needs a full run on its commit
 
@@ -412,7 +420,8 @@ JUnit report. A listed test must execute once in its hash partition; a
 missing report, skipped owed test, duplicate, wrong partition or unlisted
 test fails the check. Test time plus setup past 24 minutes gives a warning
 on the run's summary page, never a failure: 2 minutes of setup for Windows, 6
-for coverage. A partition can therefore grow until its job limit ends it. A
+for coverage. "Reading the night run" says when the page has these times. A
+partition can therefore grow until its job limit ends it. A
 hung Windows test ends after 20 minutes under the `windows-hosted` profile;
 local profiles keep their existing behavior.
 
