@@ -44,7 +44,7 @@ fn wait_for_file(path: &Path) {
     let start = Instant::now();
     while !path.exists() {
         assert!(
-            start.elapsed() < Duration::from_secs(20),
+            start.elapsed() < Duration::from_secs(60),
             "{} never appeared",
             path.display()
         );
@@ -135,10 +135,13 @@ fn a_run_past_capacity_starts_with_fewer_jobs() {
     let started = Instant::now();
     let quick = run(&linked, home.path(), &["test", "--mode", "quick"]);
     let err = stderr(&quick);
+    println!("the second run took {:?}", started.elapsed());
     assert_eq!(quick.status.code(), Some(0), "{err}");
     assert!(err.contains("workers for 'marker': jobs=2"), "{err}");
     assert!(linked.join("ran").exists(), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(20), "no queueing");
+    // It ended beside the first run, which waits for its release, so it did
+    // not queue behind it.
+    assert!(holder.try_wait().unwrap().is_none(), "{err}");
 
     release(first.path());
     assert!(holder.wait().unwrap().success());

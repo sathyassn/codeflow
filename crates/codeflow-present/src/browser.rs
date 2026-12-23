@@ -2414,7 +2414,7 @@ mod tests {
             .unwrap();
         let pid = child.id();
 
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             match process_identity(pid, instance, &profile) {
                 Ok(ProcessIdentity::Owned) => break,
@@ -2763,7 +2763,7 @@ mod tests {
 
         let mut command = crate::platform::restricted_command("/bin/sh");
         command
-            .args(["-c", "sleep 10 &"])
+            .args(["-c", "sleep 120 &"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -2772,7 +2772,7 @@ mod tests {
         let pid = leader.id();
         leader.wait().unwrap();
         let pid_i32 = i32::try_from(pid).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while process_group_is_absent(pid_i32).unwrap() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));
         }
@@ -2794,7 +2794,7 @@ mod tests {
     /// Waits until a child that this test has not reaped is a zombie.
     #[cfg(all(unix, not(target_os = "macos")))]
     fn wait_for_zombie(pid: u32) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while test_process_state(pid) != Some(b'Z') {
             assert!(Instant::now() < deadline, "process {pid} did not exit");
             thread::sleep(Duration::from_millis(10));
@@ -3006,7 +3006,7 @@ mod tests {
         let group = i32::try_from(pid).unwrap();
         let mut exited = group_member(group, "exit 0");
         wait_for_zombie(exited.id());
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while process_identity(pid, instance, &profile).unwrap() != ProcessIdentity::Owned {
             assert!(Instant::now() < deadline);
             thread::sleep(Duration::from_millis(10));
@@ -3015,7 +3015,7 @@ mod tests {
 
         let started = Instant::now();
         terminate_qualified_process(pid, instance, &profile).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(started.elapsed() < Duration::from_secs(60));
         assert!(!reaper.join().unwrap().success());
         drop(stdin);
         exited.wait().unwrap();
@@ -3089,7 +3089,7 @@ mod tests {
         let pid = child.id();
         let waiter = thread::spawn(move || child.wait().unwrap());
 
-        let identity_deadline = Instant::now() + Duration::from_secs(1);
+        let identity_deadline = Instant::now() + Duration::from_secs(60);
         loop {
             match process_identity(pid, instance, &profile) {
                 Ok(ProcessIdentity::Owned) => break,

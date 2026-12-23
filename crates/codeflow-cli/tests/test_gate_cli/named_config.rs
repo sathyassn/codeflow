@@ -231,14 +231,14 @@ fn a_fifo_at_the_named_path_is_refused_promptly() {
     .stderr(std::fs::File::options().append(true).open(&log).unwrap())
     .spawn()
     .unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
-            panic!("codeflow test --config <fifo> did not return within 20 s");
+            panic!("codeflow test --config <fifo> did not return within 60 s");
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };

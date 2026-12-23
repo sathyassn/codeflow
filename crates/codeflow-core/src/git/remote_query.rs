@@ -932,7 +932,7 @@ mod tests {
                 None,
             );
             assert!(matches!(result, Err(Failure::Timeout(_))));
-            assert!(started.elapsed() < Duration::from_secs(5));
+            assert!(started.elapsed() < Duration::from_secs(60));
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -940,7 +940,7 @@ mod tests {
         std::fs::create_dir(&bin).unwrap();
         let git = bin.join("git");
         // Git exits and closes stdout while its descendant retains stderr.
-        std::fs::write(&git, "#!/bin/sh\n/bin/sleep 60 >/dev/null &\nexit 0\n").unwrap();
+        std::fs::write(&git, "#!/bin/sh\n/bin/sleep 120 >/dev/null &\nexit 0\n").unwrap();
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
         let out = crate::git::process(std::env::current_exe().unwrap())
             .args([

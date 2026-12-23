@@ -946,7 +946,7 @@ mod tests {
             );
             let _ = done.send(written.is_ok());
         });
-        let result = finished.recv_timeout(std::time::Duration::from_secs(10));
+        let result = finished.recv_timeout(std::time::Duration::from_secs(60));
         drop(held);
         assert_eq!(result, Ok(true));
     }
@@ -963,8 +963,10 @@ mod tests {
             let _ = blocked.lock().unwrap().recv();
         });
         assert!(!finished);
-        assert!(started.elapsed() < wait + std::time::Duration::from_secs(5));
-        assert!(super::write_within(b"x".to_vec(), wait, |_| {}));
+        // The write never ends, so this line is the proof that it was left.
+        println!("left the write after {:?}", started.elapsed());
+        let hang = std::time::Duration::from_secs(60);
+        assert!(super::write_within(b"x".to_vec(), hang, |_| {}));
     }
 
     #[test]

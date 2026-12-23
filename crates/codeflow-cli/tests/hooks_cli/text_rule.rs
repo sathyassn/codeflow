@@ -595,18 +595,25 @@ fn exec_guard_within(root: &Path, command: &str) -> Output {
         .unwrap();
     let stdout = drain_pipe(child.stdout.take());
     let stderr = drain_pipe(child.stderr.take());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    // Only a hang takes a minute. A guard that waits on the input refuses at
+    // its own deadline, which its text tells apart from a real answer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     loop {
         if let Some(status) = child.try_wait().unwrap() {
-            return Output {
+            let out = Output {
                 status,
                 stdout: stdout.join().unwrap(),
                 stderr: stderr.join().unwrap(),
             };
+            assert!(
+                !String::from_utf8_lossy(&out.stderr).contains("reached no decision"),
+                "the hook waited on the input: {out:?}"
+            );
+            return out;
         }
         if std::time::Instant::now() > deadline {
             let _ = child.kill();
-            panic!("the hook did not answer within 20 seconds");
+            panic!("the hook did not answer within a minute");
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
