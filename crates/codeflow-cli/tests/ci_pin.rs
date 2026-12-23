@@ -1133,7 +1133,9 @@ fn audit_repo(
 
 /// The fake osv-scanner: it reports an advisory unless an `osv-scanner.toml`
 /// sits beside the lockfile and, as osv-scanner does, skips a lockfile the
-/// `.gitignore` names unless it runs with `--no-ignore`. `OSV_FAKE` is
+/// `.gitignore` names unless it runs with `--no-ignore`. An `osv-scanner.toml`
+/// with an `id` covers only that advisory, and one that still carries a date
+/// of this century is read as expired. `OSV_FAKE` is
 /// `empty` or `broken` (both exit 128) and `OSV_FAKE_SOURCE` is the path the
 /// advisory names. With `--format json` it prints a report on stdout, one
 /// vulnerability per id in `OSV_FAKE_IDS` (default `GHSA-test`), and its
@@ -1144,7 +1146,15 @@ case ${OSV_FAKE:-} in
   empty) echo 'No package sources found, --help for usage information.'; exit 128 ;;
   broken) echo 'Error during extraction: Cargo.lock: could not extract'; echo 'No package sources found, --help for usage information.'; exit 128 ;;
 esac
-if [ -f osv-scanner.toml ]; then echo suppressed; exit 0; fi
+ids=${OSV_FAKE_IDS:-GHSA-test}
+left=
+if [ -f osv-scanner.toml ] && ! grep -Eq '^(ignoreUntil|effectiveUntil) = 20' osv-scanner.toml; then
+  if grep -q '^id = ' osv-scanner.toml; then
+    for id in $ids; do grep -q "^id = .$id.$" osv-scanner.toml || left="$left $id"; done
+  fi
+  if [ -z "$left" ]; then echo suppressed; exit 0; fi
+  ids=$left
+fi
 case " $* " in
   *' --format json '*)
     # as osv-scanner does with a JSON format: every log level goes to stderr
@@ -1153,14 +1163,14 @@ case " $* " in
     if [ -n "${OSV_FAKE_LOG:-}" ]; then echo "$OSV_FAKE_LOG" >&2; fi
     printf '{"results":[{"source":{"path":"%s/%s","type":"lockfile"},"packages":[{"package":{"name":"demo","version":"1.0.0","ecosystem":"crates.io"},"vulnerabilities":[' "$PWD" "${OSV_FAKE_SOURCE:-Cargo.lock}"
     sep=
-    for id in ${OSV_FAKE_IDS:-GHSA-test}; do
+    for id in $ids; do
       printf '%s{"id":"%s","aliases":["CVE-%s"]}' "$sep" "$id" "$id"
       sep=,
     done
     printf ']}]}]}\n'
     exit 1 ;;
 esac
-echo "GHSA-test advisory in ${OSV_FAKE_SOURCE:-Cargo.lock}"; exit 1
+echo "${left:-GHSA-test} advisory in ${OSV_FAKE_SOURCE:-Cargo.lock}"; exit 1
 "#;
 
 /// Run the security-review job's dependency audit step in `repo` with
@@ -1585,6 +1595,105 @@ fn the_audit_failure_advice_names_the_hook_only_when_it_exists() {
         text.contains("is not a regular file; failing closed"),
         "{text}"
     );
+}
+
+/// A passed `ignoreUntil` opens a task and no longer stops: the entry still
+/// covers its one advisory, and the step prints the line that opens the task.
+/// A new advisory, a failed scan, a passed `effectiveUntil` of a whole
+/// package and an entry the step cannot read surely still stop.
+#[test]
+fn a_passed_review_date_warns_and_a_new_advisory_still_stops() {
+    let run = run_exception_step;
+    let entry = |date: &str| format!("[[IgnoredVulns]]\nid = \"GHSA-a\"\n{date}\nreason = \"r\"\n");
+    let opens = "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed; the exception still applies. Open the task to review it by 2020-02-14: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for GHSA-a by 2020-02-14\"";
+
+    for date in [
+        "ignoreUntil = 2020-01-31",
+        "ignoreUntil = 2020-01-31 # triage again",
+        "ignoreUntil = 2020-01-31T00:00:00Z",
+    ] {
+        let toml = entry(date);
+        let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &ONE);
+        assert!(ok, "{date}: {text}");
+        assert!(text.contains(opens), "{date}: {text}");
+    }
+
+    // A date that has not passed prints nothing.
+    let toml = entry("ignoreUntil = 2999-01-31");
+    let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &ONE);
+    assert!(ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+
+    // The passed entry covers its own advisory only: a new one still stops.
+    let toml = entry("ignoreUntil = 2020-01-31");
+    let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &TWO);
+    assert!(!ok, "{text}");
+    assert!(text.contains("GHSA-c advisory in"), "{text}");
+    // ... and a scan that failed still stops.
+    let (ok, text) = run(
+        &[("osv-scanner.toml", &toml)],
+        &[],
+        &[("OSV_FAKE", "broken")],
+    );
+    assert!(!ok, "{text}");
+
+    // The head cannot bring its own passed entry: the trusted commit has none.
+    let (ok, text) = run(&[], &[("osv-scanner.toml", &toml)], &ONE);
+    assert!(!ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+
+    // Left to osv-scanner, which ends them: a whole package's date, and an
+    // entry whose id or date the step cannot read surely.
+    for toml in [
+        "[[PackageOverrides]]\nname = \"demo\"\nignore = true\neffectiveUntil = 2020-01-31\n",
+        "[[IgnoredVulns]]\nid = \"GHSA-a b\"\nignoreUntil = 2020-01-31\n",
+        "[[IgnoredVulns]]\nignoreUntil = 2020-01-31\n[[IgnoredVulns]]\nid = \"GHSA-a\"\n",
+        "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-13-31\n",
+    ] {
+        let (ok, text) = run(&[("osv-scanner.toml", toml)], &[], &ONE);
+        assert!(!ok, "{toml}: {text}");
+        assert!(!text.contains("still applies"), "{toml}: {text}");
+    }
+}
+
+/// The hook example in the shipped CI guide keeps a row whose review date
+/// has passed, prints the line that opens the task, and accepts neither a
+/// row without a date nor an advisory the register does not name.
+#[test]
+fn the_documented_hook_example_warns_on_a_passed_review_date() {
+    let guide = include_str!("../../../assets/base/ci/README.md");
+    let hook = guide
+        .split_once("Example: accept the advisories")
+        .and_then(|(_, rest)| rest.split_once("```sh\n"))
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(hook, _)| hook)
+        .expect("the hook example of the CI guide");
+    let register = |date: &str| format!("GHSA-a\tteam\t{date}\taccepted\n");
+    let step = |rows: &str, fake: &[(&str, &str)]| {
+        run_exception_step(
+            &[(HOOK, hook), ("docs/dependency-register.tsv", rows)],
+            &[],
+            fake,
+        )
+    };
+
+    let (ok, text) = step(&register("2020-01-31"), &ONE);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains("::warning::the review date 2020-01-31 of the exception for GHSA-a has passed")
+            && text.contains("codeflow task new --standalone-reason"),
+        "{text}"
+    );
+    let (ok, text) = step(&register("2999-01-31"), &ONE);
+    assert!(ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+    let (ok, text) = step(&register("2020-01-31"), &TWO);
+    assert!(!ok, "{text}");
+    assert!(text.contains("not accepted: GHSA-c\t"), "{text}");
+    for date in ["", "soon", "2020-1-1"] {
+        let (ok, text) = step(&register(date), &ONE);
+        assert!(!ok, "{date:?}: {text}");
+    }
 }
 
 /// At the warn level the hook still lists what it accepts, and findings it

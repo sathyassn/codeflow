@@ -60,6 +60,14 @@ steps under Security to replace packages with known vulnerabilities.
   and loss of data still hold the merge. The unattended pipeline now builds at
   most twice by default; `maxRework` sets another number.
 
+<!-- codeflow:release-impact minor -->
+- **A passed `ignoreUntil` date in `osv-scanner.toml` no longer fails the
+  managed GitHub dependency audit.** The entry still applies, and the job
+  prints a warning with the command that opens a task to review it. New
+  advisories and failed scans still fail. If `.codeflow/audit-exceptions.sh`
+  checks dates in a register of your own, change it as the example in the CI
+  guide (`assets/base/ci/README.md`) shows.
+
 <!-- codeflow:release-impact patch -->
 - **The guard refuses more commands whose program text names a protected file,
   and this can include a harmless one.** The message says how to write a path

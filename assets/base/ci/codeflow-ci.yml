@@ -1007,6 +1007,14 @@ jobs:
       # own pull request lands. osv-scanner runs with --no-ignore, so a
       # .gitignore the change edits cannot hide a lockfile from the audit.
       #
+      # When the ignoreUntil date of an [[IgnoredVulns]] entry has passed, the
+      # entry still applies and the step prints a warning with the line that
+      # opens the task to review it. Such an entry names one known advisory,
+      # so a new one still fails, and so does a scan that failed. The
+      # effectiveUntil date of a [[PackageOverrides]] entry still ends it: it
+      # covers a whole package, new advisories included. The job holds a
+      # read-only token, so it prints the line and opens nothing itself.
+      #
       # A project that records audit exceptions in its own reviewed register
       # commits .codeflow/audit-exceptions.sh. When the trusted commit holds
       # it, the scan reports JSON and, if it finds advisories, the step lists
@@ -1040,12 +1048,46 @@ jobs:
           done
           echo "Security policy from trusted commit ${TRUSTED_SHA}: security_review=${sr}, dep_audit=${da}."
           python3 -I -c '
-          import os, subprocess, sys
+          import datetime, os, re, subprocess, sys
           sha = sys.argv[1]
           name = b"osv-scanner.toml"
           def refuse(message):
               print(f"::error::{message}; failing closed")
               sys.exit(1)
+          # Drop a passed ignoreUntil from the copy the scanner reads, and list
+          # (id, date) of each entry this keeps alive. Only an [[IgnoredVulns]]
+          # entry with a quoted id and a bare date, each on its own line, is
+          # carried on; any other form is left to osv-scanner, which ends it.
+          def carry(data):
+              now = datetime.datetime.now(datetime.timezone.utc)
+              lines, entries, entry = data.split(b"\n"), [], None
+              for number, line in enumerate(lines):
+                  if re.match(rb"\s*\[", line):
+                      entry = {} if re.match(rb"\s*\[\[\s*IgnoredVulns\s*\]\]", line) else None
+                      if entry is not None:
+                          entries.append(entry)
+                  elif entry is not None:
+                      found = re.match(rb"\s*id\s*=\s*[\"\x27]([A-Za-z0-9._:-]+)[\"\x27]\s*(?:#.*)?$", line)
+                      if found:
+                          entry["id"] = found[1].decode()
+                      found = re.match(rb"\s*ignoreUntil\s*=\s*([0-9][0-9T:.+Zz -]*?)\s*(?:#.*)?$", line)
+                      if found:
+                          entry["until"] = (number, found[1].decode())
+              late = []
+              for entry in entries:
+                  if "id" not in entry or "until" not in entry:
+                      continue
+                  number, text = entry["until"]
+                  try:
+                      until = datetime.datetime.fromisoformat(re.sub("[Zz]$", "+00:00", text))
+                  except ValueError:
+                      continue
+                  if until.tzinfo is None:
+                      until = until.replace(tzinfo=datetime.timezone.utc)
+                  if until <= now:
+                      lines[number] = b"# the review date has passed; the entry still applies"
+                      late.append((entry["id"], until.date()))
+              return b"\n".join(lines), late
           # Remove every suppression file the checkout holds, links included.
           for top, dirs, files in os.walk(b".", followlinks=False):
               dirs[:] = [d for d in dirs if d != b".git"]
@@ -1070,10 +1112,14 @@ jobs:
                   os.makedirs(where, exist_ok=True)
               data = subprocess.run(["git", "cat-file", "blob", blob.decode()],
                                     check=True, capture_output=True).stdout
+              data, late = carry(data)
               fd = os.open(os.path.join(b".", path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
               with os.fdopen(fd, "wb") as out:
                   out.write(data)
               print(f"osv-scanner suppressions from trusted commit: {shown}")
+              for advisory, until in late:
+                  due = until + datetime.timedelta(days=14)
+                  print(f"::warning::the review date {until} of the exception for {advisory} has passed; the exception still applies. Open the task to review it by {due}: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for {advisory} by {due}\"")
           ' "$TRUSTED_SHA"
           # The project exception hook counts only when the trusted commit
           # holds it as a regular file.

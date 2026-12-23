@@ -409,10 +409,32 @@ from before 3.0.0 and does not restore a key a later policy deleted. A first Cod
 review fails until the policy lands; merge that pull request over the
 failing check, or land the policy alone first.
 
+### When the date of an exception has passed
+
+A passed review date opens a task and does not stop the job. A new advisory
+still stops it, and so does a scan that failed or is incomplete.
+
+| Where the date is | Who judges it | What happens when it has passed |
+|---|---|---|
+| `ignoreUntil` of an `[[IgnoredVulns]]` entry in `osv-scanner.toml` | the managed GitHub `security review` step | The entry still applies. The step prints a warning with the `codeflow task new` line, due 14 days after the date |
+| `effectiveUntil` of a `[[PackageOverrides]]` entry | osv-scanner | The entry ends and its advisories fail the job at `block`, as before: it covers a whole package, so it would also hide new advisories |
+| a date column in your own register | your `.codeflow/audit-exceptions.sh` | What your hook does; the example below keeps the row and prints the line |
+
+- The step prints the line and opens nothing itself: the job holds a
+  read-only token and runs on code from pull requests. Every pull request
+  and push shows the warning until the date is renewed or the entry removed,
+  and so does the scheduled run, weekly in the shipped workflow.
+- The step carries an entry on only when its `id` and its `ignoreUntil` each
+  stand on a line of their own, the date without quotes. Any other form ends
+  at its date.
+- The GitLab, Bitbucket and generic wrappers run osv-scanner only as an
+  add-on you run yourself, so a passed `ignoreUntil` still ends an entry
+  there.
+
 ## Project exception hook
 
 A project that records dependency-audit exceptions in its own reviewed
-register, with an owner, an expiry and a reason per row, commits
+register, with an owner, a review date and a reason per row, commits
 `.codeflow/audit-exceptions.sh` instead of editing the managed step. The
 hook is optional, project-owned, and never written by `codeflow update`. It
 runs in the GitHub `security review` job after the managed audit, only when
@@ -452,18 +474,35 @@ records.
   the `osv-scanner.toml` suppressions still come from the trusted commit.
 - **Match on the advisory, not the path.** The lockfile path is chosen by
   the change under test. Key a register row on the advisory id, package and
-  version, and check its expiry in the hook.
+  version, and compare its review date in the hook.
 
 Example: accept the advisories whose id is the first column of a register
-row that has not expired (`docs/dependency-register.tsv`, columns id, owner,
-expiry as `YYYY-MM-DD`, reason):
+row with a review date (`docs/dependency-register.tsv`, columns id, owner,
+review date as `YYYY-MM-DD`, reason). A row whose date has passed still
+accepts its advisory, and the hook prints the line that opens the task to
+review it. A row without a date accepts nothing:
 
 ```sh
 today=$(date -u +%Y-%m-%d)
-awk -F'\t' -v today="$today" \
-  'NR == FNR { if ($3 >= today) ok[$1] = 1; next } ($1 in ok)' \
-  docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
+awk -F'\t' -v today="$today" '
+  NR == FNR {
+    if ($3 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) due[$1] = $3
+    next
+  }
+  $1 in due {
+    print
+    if (due[$1] < today) late[$1] = 1
+  }
+  END {
+    for (id in late)
+      printf "::warning::the review date %s of the exception for %s has passed; the exception still applies. Open the task to review it: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for %s, due since %s\"\n", due[id], id, id, due[id] > "/dev/stderr"
+  }' docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
 ```
+
+The hook's standard output holds only accepted findings, so a note goes to
+standard error, which the job log shows. A hook you wrote yourself keeps its
+own rule: where it drops a row at its date, that date still fails the job
+until you change the hook on your default branch.
 
 Only the GitHub workflow runs the hook. The GitLab, Bitbucket and generic
 wrappers carry the audit only as an optional add-on you run yourself.
