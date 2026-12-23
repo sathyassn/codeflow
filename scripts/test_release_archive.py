@@ -21,6 +21,7 @@ from release_fixture import (
     STANDARD_PREAMBLE,
     Repository,
     check_pr_json,
+    check_state_json,
     command,
     fake_updater,
     publish,
@@ -195,6 +196,47 @@ class ArchiveStartTests(ArchiveCase):
         self.repo.commit("docs: compare with the withdrawn version")
         with self.assertRaisesRegex(release.ReleaseError, "3.0.0 in CHANGELOG.md needs exactly one link line"):
             self.state()
+
+    def test_an_old_tag_without_a_release_is_no_published_version(self) -> None:
+        # The tag of 2.1.0 stayed when its publication failed, and 3.0.0 followed.
+        command(self.repo.root, "git", "tag", "v2.1.0", self.base)
+        entry = "<!-- codeflow:release-impact major -->\n- **Remove a flag.**"
+        self.repo.archive(STANDARD_PREAMBLE + standard_section("3.0.0", f"### Removed\n\n{entry}") + REWRITTEN)
+        self.repo.write_stamps("3.0.0")
+        publish(self.repo, "3.0.0", self.repo.commit("feat!: remove a flag"))
+        host = json.loads(self.repo.host.read_text())
+        self.repo.write_host(tags={**host["tags"], "v2.1.0": self.base}, releases=host["releases"])
+        self.repo.commit("chore: host")
+        self.assertEqual((self.state()["version"], self.state()["pending"]), ("3.0.0", False))
+        # Without the host, every local stable tag counts as published.
+        with self.assertRaisesRegex(release.ReleaseError, r"\[3.0.0\]: .*/compare/v2.1.0...v3.0.0"):
+            check_state_json(self.repo)
+        good = (self.repo.root / "CHANGELOG.md").read_text()
+        self.edit("CHANGELOG.md", "compare/v2.0.0...v3.0.0", "compare/v2.1.0...v3.0.0")
+        self.repo.commit("docs: compare with the failed version")
+        with self.assertRaisesRegex(release.ReleaseError, "3.0.0 in CHANGELOG.md needs exactly one link line"):
+            self.state()
+        for version in ["2.0.0", "2.1.0"]:
+            with self.subTest(erratum=version):
+                note = f"## Errata\n\n- 2026-03-01, {version}: the note meant `run`.\n\n## [3.0.0]"
+                self.write_changelog(good.replace("## [3.0.0]", note, 1))
+                self.repo.commit("docs(changelog): add an erratum")
+                if version == "2.0.0":
+                    self.assertEqual(self.state()["version"], "3.0.0")
+                    continue
+                with self.assertRaisesRegex(release.ReleaseError, "erratum names 2.1.0, which is not a published"):
+                    self.state()
+
+    def test_assemble_moves_an_older_heading_to_the_version_of_the_fragments(self) -> None:
+        # Without an archive: a stopped run wrote the entries, under 2.0.1.
+        self.repo.fragment("TSK-001", [("minor", "Add a flag")], "Added")
+        self.write_changelog(PUBLISHED_CHANGELOG)
+        text = release.pending_text(self.repo.root, "2.0.0", cwd=self.repo.root).text
+        self.write_changelog(text.replace("## [2.1.0]", "## [2.0.1]"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.assemble(self.repo.args(cargo="missing-cargo"))
+        self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), text)
+        self.assertFalse((self.repo.root / "changelog.d").exists())
 
     def test_an_archive_and_the_setting_come_together(self) -> None:
         self.repo.archive(self.new)
@@ -735,6 +777,35 @@ class ArchivedAssembleTests(ArchiveCase):
             with self.assertRaisesRegex(release.ReleaseError, "2.1.0 changelog section would make the release plan"):
                 self.assemble()
         self.assertEqual(self.changed(), "")
+
+    def test_a_written_version_too_large_to_publish_changes_no_metadata(self) -> None:
+        self.assemble()
+        self.edit("CHANGELOG.md", "- **Fix the parser.**", "- **Fix the parser.** " + "More words. " * 100_000)
+        oversized = (self.repo.root / "CHANGELOG.md").read_text()
+        for stamps, impact, version in [("2.0.0", "minor", "2.1.0"), ("2.1.0", "major", "3.0.0")]:
+            with self.subTest(version=version):
+                self.write_changelog(oversized.replace("impact minor", f"impact {impact}", 1))
+                self.repo.write_stamps(stamps)
+                self.repo.commit("chore: an oversized version")
+                self.refused_in_the_worktree(f"{version} changelog section would make the release plan")
+
+    def test_fragments_too_large_to_publish_change_no_metadata(self) -> None:
+        self.repo.fragment("TSK-003", [("patch", "Fix the lexer", "More words. " * 100_000)], "Fixed")
+        self.repo.write_stamps("2.0.0")
+        self.repo.commit("fix: the lexer")
+        self.refused_in_the_worktree("2.1.0 changelog section would make the release plan")
+
+    def test_a_manifest_that_cannot_be_stamped_is_refused_before_the_first_write(self) -> None:
+        self.repo.write_stamps("2.0.0")
+        self.edit("Cargo.toml", 'version = "2.0.0"', "version = '2.0.0'")
+        self.repo.commit("chore: another way to write the version")
+        self.refused_in_the_worktree("workspace package must contain exactly one version")
+        self.repo.write_stamps("2.1.0")
+        self.assemble()
+        self.edit("CHANGELOG.md", "impact minor", "impact major")
+        self.edit("Cargo.toml", 'version = "2.1.0"', "version = '2.1.0'")
+        self.repo.commit("feat!: another version")
+        self.refused_in_the_worktree("workspace package must contain exactly one version")
 
     def test_a_run_stopped_before_the_changelog_is_replaced_changes_nothing(self) -> None:
         with mock.patch.object(release.os, "replace", side_effect=OSError("stopped")), self.assertRaises(OSError):

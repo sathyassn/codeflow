@@ -591,7 +591,7 @@ key to make the hook pass.
 | Composition | `release.py` composes the fragments into the pending section every check reads: the kinds in the order above, empty kinds left out; under each kind the breaking entries first, those with a `major` impact or a label that starts with `Breaking:`, then the others; both by file name in byte order, then in file order. Its version is the published baseline bumped once by the highest impact. Zero-pad numbered names, as `000-01` |
 | One carrier | A tree holds its pending entries in fragments or in one written pending section, never both; `check-pr` and `check-state` refuse both, naming the fragments and `assemble` |
 | A refusal | Names the fragment: a label two fragments share, a heading or kind it does not allow, an entry without a heading, marker or label, or a misnamed file |
-| `sync` | Stamps the version the fragments bump to and writes no section |
+| `sync` | Stamps the version the fragments bump to and writes no section. Like `assemble`, it refuses a version whose section is too large to publish, before its first write |
 | `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. In a repository with a changelog archive, described below, it also needs `--date YYYY-MM-DD --summary-file <file>`, and writes them with the comparison link; without an archive it refuses both options. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
 
@@ -619,11 +619,11 @@ that breaks one of these rules, and change nothing:
 | Rule | Detail |
 |---|---|
 | Plain files | Both are ordinary UTF-8 text files in the top folder. A missing or empty file, a link, a folder, a submodule and an executable file are refused, in a commit and in the working folder. Where git ignores the executable bit of the folder (`core.fileMode` is off), the one in its index counts |
-| The archive stays | Its bytes have the SHA-256 the setting names, also those of a version that is not released yet. `check-pr` also compares it with the target: it is byte for byte the same, and the pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
+| The archive stays | Its bytes have the SHA-256 the setting names, also those of a version that is not released yet. Only `check-pr` compares it with the target: it is byte for byte the same, and the pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
 | Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held |
 | Rewritten versions | A released version may stand in `CHANGELOG.md` as a rewrite when the archive holds its original. It needs no impact comments. Once it is on `main` it is frozen too |
 | Order | Newest first and no version twice, inside each file. A version may stand once in each |
-| Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line that compares it with the published version before it. A version that was withdrawn before its release has no tag and is skipped |
+| Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line that compares it with the published version before it. An older version without a verified public release was withdrawn and is skipped, also when its tag is still there. The local checks do not ask the host and count each local stable tag as published |
 | Links | A link into the archive leads to one of its headings. Every relative link in the archive leads to a file, so a page it links to stays or leaves a page behind |
 
 `check-pr` matches pending entries by label.
@@ -690,8 +690,8 @@ refused until the repair lands.
 **Errata.** Published sections stay byte-frozen. A correction is a dated
 note in the `## Errata` block of `CHANGELOG.md`, before the first version
 section, written as `- YYYY-MM-DD, X.Y.Z: note` and naming a published version.
-With an archive, the version may stand in either file, and an erratum from before
-the archive stays there.
+With an archive, the version may stand in either file but not be a withdrawn one,
+and an erratum from before the archive stays there.
 
 #### Why the old changelog is an archive
 
@@ -703,7 +703,7 @@ released version in new words when the archive holds its original.
 | Decision | Reason |
 |---|---|
 | Keep the old text in an archive and rewrite beside it | The old entries describe source code, checks and task numbers, and readers could not use them. Each new statement can still be checked against its original |
-| The configuration names the SHA-256 of the archive | A release from before the archive does not hold it, and the archive may hold a version that is not released yet. Without the digest only `check-pr`, which has a target to compare with, would see a change there |
+| The configuration names the SHA-256 of the archive | A release from before the archive does not hold it, and the archive may hold a version that is not released yet. With the digest, every check sees a change of the archive alone. When both are changed together, in text no release holds yet, only `check-pr` sees it, which has a target to compare with |
 | The tree that is judged says whether it has an archive | The job `trusted: release impact` judges a pull request with the `release.py` and the configuration of the default branch, and the pull request that adds the archive changes that configuration |
 | `assemble` takes the date and the summary | The standard asks for both and for a comparison link. The date is the day the release was prepared. Nothing compares it with the clock, so a stopped publication can be tried again from the same source |
 | The tool lands first, the archive in a second pull request | The job `release impact` runs the pull request's own `release.py`, and `trusted: release impact` that of the default branch. The one from before this decision refuses an archive |
@@ -714,9 +714,10 @@ the pending heading of ADR-0062 has a date once `assemble` has written it, and
 text stays frozen, and pending entries still live in fragments.
 
 Without an archive, these things change too. In each group breaking entries stand
-first. `assemble` checks the released text and the size of the new version before
-its first write. When there is no fragment and the version stamps are not those
-of the changelog, it runs `sync`, which it did not do before.
+first. `assemble` checks the released text before its first write. `assemble` and
+`sync` also check the size of the new version and the form of `Cargo.toml` before
+theirs. When there is no fragment and the version stamps are not those of the
+changelog, `assemble` runs `sync`, which it did not do before.
 
 It has a price. There are two files. A page the archive links to can only be
 removed when a page stays in its place. A mistake in a rewritten version on

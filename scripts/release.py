@@ -549,7 +549,7 @@ class Baseline:
     tag: str
     source: str
     comparison_commit: str
-    tagged: frozenset[str] = frozenset()  # Every version with a stable tag.
+    public: frozenset[str] = frozenset()  # The bootstrap and every verified release above it.
 
 
 def bootstrap_shape(config: dict[str, Any]) -> None:
@@ -654,7 +654,7 @@ def resolve_baseline(
         public.append(Baseline(version, tag, source, source))
     baseline = replace(
         max(public, key=lambda item: semver(item.version)),
-        tagged=frozenset(tag.removeprefix("v") for tag in tags if STABLE_TAG.fullmatch(tag)),
+        public=frozenset(item.version for item in public),
     )
     allowed_tag, allowed_source = allow_attempt or ("", "")
     for tag, target in tags.items():
@@ -1523,9 +1523,10 @@ def validate_changelogs(
     fixes both files: the archive byte for byte, and each released version
     CHANGELOG.md held. A released version CHANGELOG.md holds besides those is
     a rewrite, and needs its original in the archive. The digest in the
-    configuration fixes the whole archive from its first day, with what no
-    release holds yet."""
-    released =released_archive(baseline, config, cwd=cwd)
+    configuration shows a change of the archive alone, also in what no release
+    holds yet. When both are changed together there, only `check-pr` sees it,
+    in `archive_change`."""
+    released = released_archive(baseline, config, cwd=cwd)
     if logs.archive is None:
         if released is not None:
             fail(f"release {baseline.version} has {ARCHIVE_PATH}, and this tree has none")
@@ -1559,14 +1560,15 @@ def validate_changelogs(
     }
     for version in sorted((written & released_versions) - kept - originals, key=semver, reverse=True):
         fail(f"{CHANGELOG_PATH} rewrites {version}, but {ARCHIVE_PATH} does not hold its original")
-    validate_errata(logs.text, released_versions)
-    # A version that was withdrawn before its release has no tag, so no link
-    # can compare with it. The versions up to the bootstrap are all public.
+    # A version without a verified public release was withdrawn, also when its
+    # tag is still there: no erratum names it, and no link compares with it.
+    # The versions up to the bootstrap are all public.
     first = semver(str(config["bootstrap"]["published"]["version"]))
     unpublished = {
         version for version in written | originals
-        if semver(version) > first and version != baseline.version and version not in baseline.tagged
+        if semver(version) > first and version != baseline.version and version not in baseline.public
     }
+    validate_errata(logs.text, released_versions - unpublished)
     validate_standard(logs, originals, unpublished)
 
 
@@ -2187,7 +2189,8 @@ def stamp_neutral(path: str, data: bytes | None) -> Any:
     )
 
 
-def replace_workspace_version(path: Path, version: str) -> None:
+def workspace_manifest(path: Path, version: str) -> str:
+    """The text of the workspace's Cargo.toml with `version` as its version."""
     text = read_source(path)
     section = re.search(r"(?ms)^\[workspace\.package\]\s*$.*?(?=^\[|\Z)", text)
     if not section:
@@ -2197,7 +2200,7 @@ def replace_workspace_version(path: Path, version: str) -> None:
     )
     if count != 1:
         fail("workspace package must contain exactly one version")
-    write_source(path, text[: section.start()] + replacement + text[section.end() :])
+    return text[: section.start()] + replacement + text[section.end() :]
 
 
 def validate_metadata_paths(root: Path) -> None:
@@ -2228,6 +2231,35 @@ def sync(args: argparse.Namespace) -> None:
     print(json.dumps(synchronize(args), sort_keys=True))
 
 
+def synced_changelog(
+    logs: Changelogs, version: str, baseline: Baseline, config: dict[str, Any], *, cwd: Path
+) -> str:
+    """CHANGELOG.md as `sync` leaves it: the heading and the link of its
+    pending section name `version`. Refused when the result breaks a rule or
+    its release could not carry the section, so callers ask before they write."""
+    text = logs.text
+    pending = pending_section(text, baseline, repair=False)
+    if pending is None:
+        return text
+    if pending.version != version:
+        heading = text[pending.start : pending.body_start]
+        text = (
+            text[: pending.start]
+            + heading.replace(f"[{pending.version}]", f"[{version}]", 1)
+            + text[pending.body_start :]
+        )
+        if logs.repository is not None:
+            # The link names the version too, so it moves with the heading.
+            links = [
+                f"[{name}]: {comparison_link(logs.repository, name, baseline.version)}"
+                for name in [pending.version, version]
+            ]
+            text = text.replace(links[0], links[1], 1)
+            validate_changelogs(replace(logs, text=text), baseline, config, cwd=cwd)
+    refuse_unpublishable(text, version)
+    return text
+
+
 def synchronize(args: argparse.Namespace) -> dict[str, str]:
     # Resolve and validate every metadata input before the first write.
     config, state = load_config(args.config), get_host_state(args)
@@ -2248,30 +2280,21 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     version, _, _ = expected_pending(
         composed.text, baseline, config, strict=False, archive=logs.archive
     )
-    pending = pending_section(text, baseline, repair=False)
     files = {path: (args.root / path).read_bytes() for path in VERSION_STAMP_PATHS}
     values = version_stamp_values(files)
     current = version if set(values.values()) == {version} else None
-    synced_text = text
-    if pending is not None and pending.version != version:
-        heading = text[pending.start : pending.body_start]
-        synced_text = (
-            text[: pending.start]
-            + heading.replace(f"[{pending.version}]", f"[{version}]", 1)
-            + text[pending.body_start :]
-        )
-        if logs.repository is not None:
-            # The link names the version too, so it moves with the heading.
-            links = [
-                f"[{name}]: {comparison_link(logs.repository, name, baseline.version)}"
-                for name in [pending.version, version]
-            ]
-            synced_text = synced_text.replace(links[0], links[1], 1)
-            validate_changelogs(replace(logs, text=synced_text), baseline, config, cwd=args.root)
+    # Fragments are checked as the section they compose, which is not written.
+    synced_text = synced_changelog(
+        replace(logs, text=composed.text), version, baseline, config, cwd=args.root
+    )
+    if pending_section(text, baseline, repair=False) is None:
+        synced_text = text
+    manifest = args.root / "Cargo.toml"
+    stamped_manifest = None if current == version else workspace_manifest(manifest, version)
     if synced_text != text:
         replace_source(changelog, synced_text)
-    if current != version:
-        replace_workspace_version(args.root / "Cargo.toml", version)
+    if stamped_manifest is not None:
+        write_source(manifest, stamped_manifest)
         run([args.cargo, "check", "--workspace"], cwd=args.root)
         run([args.cargo, "build", "--locked", "-p", "codeflow-cli"], cwd=args.root)
         binary = args.root / "target/debug" / ("codeflow.exe" if os.name == "nt" else "codeflow")
@@ -2342,7 +2365,10 @@ def assemble(args: argparse.Namespace) -> None:
             # Stopped after the last fragment was removed: only `sync` is left.
             print(json.dumps({**synchronize(args), "status": "assembled", "fragments": []}, sort_keys=True))
         return
-    refuse_unpublishable(composed.text, str(composed.version))
+    # What `sync` would refuse is refused here, before the fragments go.
+    synced_changelog(replace(logs, text=composed.text), version, baseline, config, cwd=args.root)
+    if set(stamps.values()) != {version}:
+        workspace_manifest(args.root / "Cargo.toml", version)
     replace_source(args.root / CHANGELOG_PATH, composed.text)
     for path in composed.fragments:
         (args.root / path).unlink()
