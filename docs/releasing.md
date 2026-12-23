@@ -265,7 +265,10 @@ relaxed checks are restored (TSK-1452):
    epic's pull request into `main`: one local full gate on the line tip,
    with its result in the pull request body. No full gate runs per task
    landing.
-4. The bar is zero failing tests, not zero new failing tests. A
+4. Each failed test is decided by the guide, "When a check fails or an issue
+   turns up" in `.codeflow/rules/workflow-discipline.md` (operator,
+   2026-12-22). It replaces the bar of zero failing tests here and below. A
+   release tag still needs a passed full run on its exact commit. A
    records-only pull request runs the short checks only. There is no merge
    queue and no hosted trigger on a line.
 

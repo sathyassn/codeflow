@@ -1952,6 +1952,25 @@ mod tests {
         assert!(!list.uses_checkboxes());
     }
 
+    /// The planning mark after the id is criterion text: it changes no tag,
+    /// and a record without it reads as before.
+    #[test]
+    fn a_must_or_can_follow_mark_leaves_the_other_tags_readable() {
+        let list = parse_criteria(
+            "## Acceptance Criteria\n\n\
+             - AC-1 (must) When run, the tool shall act (journey)\n\
+             - AC-2 (can follow) When run, the tool shall report (serves EPC-001 AC-2)\n\
+             - AC-3 (can follow) Adopters shall see fewer failures (after release)\n\
+             - AC-4 When run, the tool shall stop (journey)\n",
+        );
+        assert!(list.errors.is_empty(), "{:?}", list.errors);
+        assert_eq!(list.items.len(), 4);
+        assert!(list.items[0].is_journey());
+        assert!(list.items[1].serves().is_some());
+        assert!(list.items[2].is_after_release());
+        assert!(list.items[3].is_journey());
+    }
+
     fn criterion(text: &str) -> Criterion {
         Criterion {
             id: "AC-1".into(),

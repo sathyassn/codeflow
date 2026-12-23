@@ -391,7 +391,7 @@ fn review_skill_keeps_the_five_layers_and_verdict_contract() {
         "| CI |",
         "| Both |",
         "Check every hosted run that exists or is required for the reviewed head.",
-        "A red hosted check blocks approval.",
+        "Decide a red one by the guide, \"When a check fails or an issue turns up\"",
         "integration-branch checks fast and local when no hosted checks exist or are required",
         "resulting tree and required inputs match",
         "## Layer 2. Goal, outcome, and contract",
@@ -595,7 +595,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "shortcut rule",
-                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, and that follow-up is tracked once with its revisit event",
+                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, with its owner and date",
             ),
             (
                 "shortcut never weakens a security control",
@@ -1203,16 +1203,8 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
                 "check its \"What belongs to the operator\" list at this point, not from memory",
             ),
             (
-                "readiness on local evidence",
-                "\"Ready for your merge on local evidence\" needs a completed green result of every owed required check at the pull request head;",
-            ),
-            (
-                "never-ran check is a named blocker",
-                "That is a missing gate: name it as the blocker, never a pass.",
-            ),
-            (
-                "target-aware merge",
-                "the primary merges only into an `integration/` branch no protected-branch policy covers, and a human merges every protected target.",
+                "never-ran check is a missing gate",
+                "A check with no completed result anywhere is a missing gate, never a pass.",
             ),
         ],
     ),
@@ -1233,8 +1225,8 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
                 "every finding from every review, material and minor, is recorded in the one findings record linked from the PR's review row (the reviewer's verdict) as finding, severity, disposition and evidence",
             ),
             (
-                "minor findings recorded",
-                "A minor finding never blocks, and it is never left unrecorded;",
+                "a deferral has a task, an owner and a date",
+                "tracked once, with its task, owner and date; or dropped, with the reason;",
             ),
         ],
     ),
@@ -1272,8 +1264,8 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
                 "An agent never merges into a protected target",
             ),
             (
-                "redness pointer",
-                "the quality contract classifies redness",
+                "red check pointer",
+                "a red check the host does not require ships only with its decision there",
             ),
             ("cleanup after every landing", "Clean up after every landing, with proof"),
         ],
@@ -1291,7 +1283,7 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "missing gate",
-                "is a missing gate: name it as the blocker, keep the PR draft where required evidence is missing, and continue other authorized work.",
+                "is a missing gate, never a pass: name it with its owner and date, and keep the PR draft only when the host requires that check.",
             ),
             (
                 "findings in the readiness report",
@@ -2394,7 +2386,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("intake record home", "go in the PR Summary or the design note"),
             ("cause and class", "Name the mechanism with file:line and the defect class"),
             ("sibling sweep", "Search for the class wherever the rule reaches (this tree, the shipped copies adopters receive, the docs and records that state the rule) and list every site"),
-            ("deferred sites tracked now", "each deferred site gets its own issue now, naming the class"),
+            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a date"),
             ("group by cause", "become one unit with one design before anyone branches"),
             (
                 "design first for rule mechanisms",

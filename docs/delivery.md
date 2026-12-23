@@ -81,9 +81,10 @@ each batch.
     the task record with its status and criteria, and the acceptance block.
   - It cites its targeted tests and the quick gate in the pull request.
 - **The reviewer**, a seat of the other model lineage, reads the whole change
-  once. A material finding is fixed in the same pull request and confirmed by
-  its finder; a nit gets one disposition and never blocks. Review ends on
-  evidence, never on a round count.
+  once. The guide "When a check fails or an issue turns up"
+  (`.codeflow/rules/workflow-discipline.md`) decides each finding. What is
+  fixed now is fixed in the same pull request and confirmed by its finder.
+  Review ends on evidence, never on a round count.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
   - It runs the full gate once on that exact candidate.
@@ -179,10 +180,10 @@ or CI runs.**
 | Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A pull request that names neither is refused, whatever it touches | `codeflow ci` |
 | Criteria | The task may change its own criteria, and CI prints the change for the reviewer. Other records' criteria stay frozen except for completed standalone wording corrections (ADR-0080) and record-only redactions (ADR-0084). Both preserve every criterion and tag; see [acceptance waivers and redactions](#acceptance-waivers-and-redactions) | `codeflow ci` |
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
-| Review | Every criterion not marked deferred has evidence on the reviewed revision, the needed checks are green, no material finding is open and every nit has a disposition | The other-lineage reviewer |
+| Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
 | Landing | Each completion is bound to its reviewed commit. A merge from the first-parent line of the target tip the run is judged against (CI's base, never a local branch), whose recorded result equals the conflict-free automatic merge of its parents, keeps the binding, so the builder can take a moved target without a new review; any other later change unbinds it. Predecessors are complete at the merge base | `codeflow ci`, `codeflow task status complete` |
 | Batch gate | One full gate on the exact candidate, cited by run id and revision from its durable home under `~/.codeflow/gate-runs/`. A red gate is diagnosed before any member is dropped | The primary |
-| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body; the bar is zero failing tests | `codeflow epic status`, `codeflow ci` |
+| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test | `codeflow epic status`, `codeflow ci` |
 | Release impact | Required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere optional and checked when present | `codeflow ci` |
 
 Nothing polls by default: the builder's pull request carries its cited
@@ -390,11 +391,9 @@ The installed `cf-method/references/project-organization.md` section
 | It affects a task already landed | That task is reopened and fixed in one pull request, unless it qualifies for a wording correction or record-only redaction |
 | It is a new or split outcome | One batched epic amendment with one other-lineage reviewer; nothing plans again per task |
 | A predecessor built on changes after review | Rebase on its new reviewed head and recheck what it touches |
-| The batch gate is red | Diagnose first. When evidence attributes the failure to a member, drop it and its dependents, fix in that task's pull request and regate the rest; a runner or environment defect is fixed at its owner and the same candidate regated |
+| The batch gate is red | Decide the failure by the guide. When evidence attributes it to a member, drop it and its dependents, fix in that task's pull request and regate the rest |
 | Repairs stop producing relevant evidence | Diagnose the stalled mechanism, the invalid assumption or the changed scope; split, redesign or take the intent question to the operator |
-| Blocked by something outside the task | Mark it blocked; escalate an external dependency or an operator-owned choice with evidence, options and a recommendation |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review; only when none is available, recorded as reduced assurance naming the missing review, never faked or silently waived |
-| A nit or preference in review | Recorded with the surface and the event that revisits it; it never blocks and never becomes a task |
 
 ### Related guides
 

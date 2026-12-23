@@ -134,7 +134,7 @@ see = [".codeflow/rules/workflow-discipline.md"]
 [[rule]]
 id = "materiality"
 title = "Find broadly; act by materiality."
-text = "Fix findings in the open PR that owns them. Track uncovered material issues once. Record nits."
+text = "Decide each issue by \"When a check fails or an issue turns up\"."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -415,7 +415,7 @@ key = "review"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "review"
-action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Dispose of nits. Include standing reviews."
+action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Dispose of every finding. Include standing reviews."
 see = [
   { target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts", note = "stages, sibling sweep and security" },
   { target = "cf-review", must_open = true, reason = "review and test quality" },
@@ -428,7 +428,7 @@ key = "review"
 group = "delivery"
 tiers = ["minimal"]
 when = "review"
-action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Only material findings block. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change."
+action = "Cite criteria, gates, findings and gaps. Effort never lowers severity. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
@@ -436,23 +436,23 @@ key = "findings"
 group = "delivery"
 tiers = ["full"]
 when = "receive findings"
-action = "Fix material findings together and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
-see = [{ target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
+action = "Decide each one first. Batch the fixes and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
+see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
 key = "findings"
 group = "delivery"
 tiers = ["standard"]
 when = "receive findings"
-action = "Fix material findings together and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
-see = [{ target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
+action = "Decide each one first. Batch the fixes and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
+see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
 key = "findings"
 group = "delivery"
 tiers = ["minimal"]
 when = "receive findings"
-action = "Batch material fixes and get finder confirmation."
+action = "Decide each one first. Batch the fixes and get finder confirmation."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
@@ -569,9 +569,12 @@ see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Only the 
 [[moment]]
 key = "failure"
 group = "situation"
-when = "hit a blocker or failure"
-action = "Classify, reproduce and run one bounded new probe, never the same retry. Pending CI lacks evidence. Escalate external blockers or operator choices."
-see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Navigate blockers" }]
+when = "see a check fail, miss a criterion or hit a blocker"
+action = "Understand it first, then decide by the guide, never the same retry."
+see = [
+  { target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up", must_open = true, reason = "the six points" },
+  { target = ".codeflow/rules/workflow-discipline.md", section = "Navigate blockers" },
+]
 
 [[moment]]
 key = "refusal"

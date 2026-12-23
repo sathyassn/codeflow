@@ -65,6 +65,10 @@ const DELIVERY_MOMENTS: usize = 15;
 /// the shipped source of the file that holds each. Other packages point at
 /// these names, so each must exist as a heading, exactly.
 const C1_HEADINGS: &[(&str, &str)] = &[
+    (
+        "rules/workflow-discipline.md",
+        "When a check fails or an issue turns up",
+    ),
     ("rules/workflow-discipline.md", "Navigate blockers"),
     ("rules/workflow-discipline.md", "Find broadly"),
     ("rules/workflow-discipline.md", "Challenge decisions"),
