@@ -17,6 +17,7 @@ function pageWith(bodies) {
     looks: 0,
     afterLook: () => {},
     store: (notes) => { storage.set(KEY, JSON.stringify({ notes: notes.map((body) => ({ body })) })); },
+    storeText: (text) => { storage.set(KEY, text); },
     drop: () => { storage.delete(KEY); },
     evaluate: async (work, argument) => run(work, argument),
     async waitForFunction(work, argument, { timeout }) {
@@ -45,6 +46,15 @@ test("the wait accepts a draft the page drops after the first look", async () =>
   page.afterLook = (looks) => { if (looks === 3) page.drop(); };
   await storedNotes(page, "one", null, "kept after submit", 50);
   assert.equal(page.looks, 4);
+});
+
+test("a stored null is not an absent draft", async () => {
+  for (const wanted of [null, ["Held note."]]) {
+    const page = pageWith(null);
+    page.storeText("null");
+    await assert.rejects(storedNotes(page, "one", wanted, "kept after submit", 20), /kept after submit: wanted .*, stored null$/);
+    assert.equal(page.looks, 20);
+  }
 });
 
 test("a draft that never becomes the wanted one fails and names what is stored", async () => {

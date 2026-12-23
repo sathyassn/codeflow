@@ -7,10 +7,12 @@
 export async function storedNotes(page, sessionId, bodies, message, timeout = 60_000) {
   const key = `cf-present-draft:${sessionId}`;
   try {
-    await page.waitForFunction(({ key, wanted }) => {
-      const stored = JSON.parse(sessionStorage.getItem(key) ?? "null");
-      return JSON.stringify(stored && stored.notes.map((note) => note.body)) === wanted;
-    }, { key, wanted: JSON.stringify(bodies) }, { timeout });
+    await page.waitForFunction(({ key, bodies }) => {
+      const text = sessionStorage.getItem(key);
+      // No draft is an absent key, never a stored "null".
+      if (text === null || bodies === null) return text === bodies;
+      return JSON.stringify(JSON.parse(text)?.notes.map((note) => note.body)) === JSON.stringify(bodies);
+    }, { key, bodies }, { timeout });
   } catch (error) {
     const stored = await page.evaluate((key) => sessionStorage.getItem(key), key).catch(() => "(unreadable)");
     throw new Error(`${message}: wanted ${JSON.stringify(bodies)}, stored ${String(stored).slice(0, 400)}`, { cause: error });
