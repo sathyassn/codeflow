@@ -1,0 +1,11 @@
+id = "TSK-1769"
+uid = "9da976cd-e51c-4ee5-a25f-b2902dce827b"
+kind = "TSK"
+title = "Commit standards accepts one pull request that names several tasks and checks each of them"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T06:10:17Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
