@@ -14,6 +14,7 @@ fn repository(branch: &str) -> (tempfile::TempDir, Repository) {
         dir.path(),
         RepositoryInitOptions::new()
             .initial_head("main")
+            .unwrap()
             .external_template(false),
     )
     .unwrap();

@@ -290,7 +290,7 @@ pub fn open(start: &Path) -> Result<Option<Repository>, String> {
                 .map_err(|error| {
                     format!("cannot open discovered git directory: {}", error.message())
                 })?;
-            let (discovered, repo) = check_discovery_boundaries(start, repo)?;
+            let (discovered, mut repo) = check_discovery_boundaries(start, repo)?;
             if repo.is_bare()
                 && repo
                     .commondir()
@@ -2601,7 +2601,10 @@ mod tests {
 
     /// TSK-1275 AC-6: an included file and a sibling's own `config.worktree`
     /// changed between two guard evaluations are judged by the second one.
-    /// An unsupported repository format version is a change libgit2 refuses.
+    /// An unsupported repository format version is a change libgit2 refuses
+    /// in the included file. libgit2 2.0, like git, reads the format only from
+    /// the common config, so the sibling's `config.worktree` is made
+    /// unparseable instead.
     #[cfg(unix)]
     #[test]
     fn included_and_worktree_config_changes_are_judged_by_the_next_evaluation() {
@@ -2635,7 +2638,7 @@ mod tests {
             return; // this host's global or system configuration already decides
         }
         assert_eq!(validate_in_one_scope(&[&one, &two]), 1);
-        std::fs::write(two.join("config.worktree"), refused).unwrap();
+        std::fs::write(two.join("config.worktree"), "[core\n").unwrap();
         let _scope = crate::hooks::edit_guard::RepoFactsScope::enter();
         super::read_registration(&one).unwrap();
         assert!(super::read_registration(&two).is_err());
