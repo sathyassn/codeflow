@@ -107,8 +107,11 @@ steps under Security to replace packages with known vulnerabilities.
 <!-- codeflow:release-impact patch -->
 - **On a slow or busy machine the guards refuse fewer harmless Git commands.**
   They now wait 8 seconds instead of 3 for an answer from Git, and still refuse
-  the command when none comes. A guard that gives up after 20 seconds now ends
-  the Git process it waited for.
+  the command when none comes. A guard that gives up after 20 seconds now
+  first ends the Git processes it waits for. While another one is being started
+  it can wait only about a tenth of a second, because the refusal must come in
+  time. If that start takes longer, such as on a disk that does not answer,
+  these Git processes can stay.
 
 <!-- codeflow:release-impact patch -->
 - **The `work-records` and `work-checks` steps of `codeflow ci` are much faster
