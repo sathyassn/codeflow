@@ -99,13 +99,24 @@ impl Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        let Some(mut entry) = children().running.remove(&self.key) else {
-            return;
-        };
+        release(&CHILDREN, self.key, Entry::kill);
+    }
+}
+
+/// End the child `key` and take it out of `register`. It is killed while it
+/// is still registered, so [`end_all`] finds it there or finds it killed, and
+/// it is waited for last, so its process id stays its own until then.
+fn release(register: &Mutex<Children>, key: u64, kill: impl FnOnce(&mut Entry)) {
+    let mut children = register.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(entry) = children.running.get_mut(&key) {
         if !entry.reaped {
-            entry.kill();
-            std::thread::spawn(move || entry.child.wait());
+            kill(entry);
         }
+    }
+    let entry = children.running.remove(&key);
+    drop(children);
+    if let Some(mut entry) = entry.filter(|entry| !entry.reaped) {
+        std::thread::spawn(move || entry.child.wait());
     }
 }
 
@@ -205,5 +216,29 @@ mod tests {
         // The pipe ends with the child. A child that lives on holds it for
         // ten minutes, which the test runner reports.
         assert_eq!(pipe.read_to_end(&mut Vec::new()).unwrap(), 0);
+    }
+
+    /// While a dropped child is killed, nobody can read the register without
+    /// it. Taken out first, it would be missed by an `end_all` in between, and
+    /// the process could exit before the kill.
+    #[test]
+    fn a_dropped_child_stays_in_the_register_until_it_is_killed() {
+        let child = Command::new("sleep").arg("600").spawn().unwrap();
+        let entry = Entry {
+            child,
+            reaped: false,
+        };
+        let register = Mutex::new(Children {
+            next: 1,
+            running: BTreeMap::from([(0, entry)]),
+        });
+        let mut missing = None;
+        release(&register, 0, |entry| {
+            entry.kill();
+            let open = register.try_lock();
+            missing = Some(open.is_ok_and(|children| !children.running.contains_key(&0)));
+        });
+        assert_eq!(missing, Some(false), "taken out before it was killed");
+        assert!(register.lock().unwrap().running.is_empty());
     }
 }

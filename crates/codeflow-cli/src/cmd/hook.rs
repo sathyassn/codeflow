@@ -995,6 +995,23 @@ mod tests {
         ));
     }
 
+    /// The waiter keeps to the wait it is given: 10 ms, for a writer that
+    /// never finishes. The limit only catches a hang. It is the time between
+    /// the guard's own refusal and the end of its hook, and far more than
+    /// twice the longest time measured.
+    #[test]
+    fn the_waiter_gives_up_after_the_wait_it_is_given() {
+        let (_never, blocked) = std::sync::mpsc::channel::<()>();
+        let (answer, answered) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let wait = std::time::Duration::from_millis(10);
+            let _ = answer.send(super::finished_within(&blocked, wait));
+        });
+        let hang = std::time::Duration::from_secs(5);
+        let finished = answered.recv_timeout(hang);
+        assert_eq!(finished, Ok(false), "the waiter ignored its wait");
+    }
+
     #[test]
     fn r16_guard_payload_parse_errors_refuse() {
         assert_eq!(super::git_guard("{"), 2);
