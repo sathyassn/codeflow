@@ -1,0 +1,11 @@
+id = "TSK-1774"
+uid = "ed9d8936-55d1-4303-b8de-b1c05369b8db"
+kind = "TSK"
+title = "Guards wait longer for Git, and no test fails because a machine is slow"
+issuer = "admit:26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T22:28:26Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
