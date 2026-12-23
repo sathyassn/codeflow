@@ -17,9 +17,9 @@ const WEBKIT = "/cache/ms-playwright/webkit-2210/pw_run.sh";
 const PLIST = "<plist><dict><key>ProductBuildVersion</key>\n\t<string>26B131</string>\n\t<key>ProductVersion</key>\n\t<string>27.2.1</string></dict></plist>";
 const WEBKIT_INFO = "<plist version=\"1.0\"><dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>com.apple.WebKit</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>626+</string>\n</dict></plist>";
 const TIMEOUT ="browserType.launch: Timeout 180000ms exceeded.\nCall log:\n  - <launching> firefox -no-remote -headless\n  - <launched> pid=4242";
-const FIREFOX_CLOSING = "This is a browser start failure before any page. The known cause is that macOS 27 protects the folder ~/Library/Application Support/Firefox, "
-  + "and Firefox waits without end when it is refused there. The check gives it a folder of its own through MOZ_APP_DATA and MOZ_LOCAL_APP_DATA: "
-  + "see whether both reached the browser. The target fails.";
+const FIREFOX_CLOSING = "This is a browser start failure before any page. One possible cause, on macOS 27 or later, is that the system protects the folder "
+  + "~/Library/Application Support/Firefox and Firefox waits without end when it is refused there. The check gives it a folder of its own through "
+  + "MOZ_APP_DATA and MOZ_LOCAL_APP_DATA: see whether both reached the browser. The launch log above names any other cause. The target fails.";
 
 function files(entries) {
   return async (path) => {
@@ -75,6 +75,19 @@ test("a Firefox start that times out names the browser, the build, the system an
   );
   assert.equal(error.cause, cause, "the original launch error is kept as the cause");
   assert.deepEqual(seen, [[]], "the launch took no option the check did not give");
+});
+
+test("a Firefox that fails on an older macOS is not blamed on the folder macOS 27 protects", async () => {
+  const { startFailureMessage } = await helper();
+  const log = "browserType.launch: Executable doesn't exist at /cache/firefox";
+  const text = await startFailureMessage("firefox", { executablePath: () => FIREFOX }, 3, new Error(log), {
+    platform: "darwin",
+    readText: files({ "/System/Library/CoreServices/SystemVersion.plist": PLIST.replace("27.2.1", "15.6").replace("26B131", "24G84") }),
+  });
+  assert.ok(text.includes(`did not start on macOS 15.6 (24G84) within 3 ms. Playwright's launch log: ${log}. `), text);
+  assert.ok(!/known cause|the cause is/iu.test(text), text);
+  assert.ok(text.includes("One possible cause, on macOS 27 or later, is "), text);
+  assert.ok(text.includes("The launch log above names any other cause."), text);
 });
 
 test("a WebKit start that fails uses the same text, with the version from WebKit.framework", async () => {
