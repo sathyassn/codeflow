@@ -1,0 +1,11 @@
+id = "TSK-1765"
+uid = "74845ac9-9548-43e4-b884-8540f868990b"
+kind = "TSK"
+title = "The full test on macOS judges the guard corpus and the slow remote correctly"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-23T00:12:04Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
