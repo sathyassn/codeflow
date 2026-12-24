@@ -1,0 +1,11 @@
+id = "TSK-1783"
+uid = "f6248815-7e67-4bde-8ccb-043dd57d8ae1"
+kind = "TSK"
+title = "The docs portal builds in a Windows folder given by its short name"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:42:34Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
