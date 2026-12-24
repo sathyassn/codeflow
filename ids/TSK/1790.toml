@@ -1,0 +1,11 @@
+id = "TSK-1790"
+uid = "b883b1e7-e20e-4189-9f57-ccc417d80838"
+kind = "TSK"
+title = "Reserving a small job takes little by default and hands its number over"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:51:50Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
