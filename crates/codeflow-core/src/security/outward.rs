@@ -708,6 +708,96 @@ pub(crate) fn unknown_directory_tails(text: &str) -> Vec<String> {
     tails
 }
 
+/// The words of the texts a program puts together from its literals, as far
+/// as `code` does not spell the same word itself, and each whole path among
+/// those texts that holds more than a word does (TSK-1766).
+pub(crate) fn joined_words(code: &str) -> Vec<String> {
+    let unknown = crate::hooks::git_target::SUBSTITUTED;
+    // The other rules judge what the code spells. A word after an escape
+    // such as `\n` is spelled too.
+    let mut chars = code.chars();
+    let mut unescaped = String::with_capacity(code.len());
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+            unescaped.push(' ');
+        } else {
+            unescaped.push(c);
+        }
+    }
+    let mut spelled: std::collections::HashSet<String> = literal_words(code).into_iter().collect();
+    spelled.extend(literal_words(&unescaped));
+    let mut words = Vec::new();
+    for text in crate::hooks::git_guard::joined_texts(code) {
+        let split = text.split(|c: char| c != unknown && !path_char(c));
+        words.extend(split.map(str::to_string));
+        if text.starts_with('/') && !text.contains(unknown) {
+            words.push(text);
+        }
+    }
+    words.sort();
+    words.dedup();
+    words.retain(|word| !word.is_empty() && !spelled.contains(word));
+    words
+}
+
+/// The one file a program opens and the texts it writes there, for a Python
+/// program that does nothing else.
+pub(crate) struct FileCall {
+    pub(crate) path: String,
+    pub(crate) texts: Vec<String>,
+}
+
+/// `line` read as one Python call that opens one file by literals, reads it
+/// or writes a literal, and may print the result. Nothing in such a program
+/// can change where the path ends, so the path is known whole, joined from
+/// several literals or not (TSK-1766). Any other line is `None`.
+pub(crate) fn single_file_call(line: &str) -> Option<FileCall> {
+    fn blank(text: &str) -> &str {
+        text.trim_start_matches([' ', '\t'])
+    }
+    // A backslash changes a literal in ways this reader does not follow.
+    fn literal(text: &str) -> Option<(String, &str)> {
+        let (value, rest) = parse_plain_string_literal(blank(text))?;
+        let spelled = &text[..text.len() - rest.len()];
+        (!spelled.contains(['\\', '\n', '\r'])).then(|| (value, blank(rest)))
+    }
+    let (program, rest) = line.split_once(" -c ")?;
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-');
+    if !program.chars().all(plain)
+        || interpreter_family(program.rsplit('/').next()?) != Some("python")
+    {
+        return None;
+    }
+    // The shell hands the code over exactly as it stands between the quotes.
+    let quote = rest.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let code = rest[1..].strip_suffix(quote)?;
+    if code.contains(quote) || quote == '"' && code.contains(|c| "$`\\!".contains(c)) {
+        return None;
+    }
+    let printed = code
+        .strip_prefix("print(")
+        .and_then(|code| code.strip_suffix(')'));
+    let (mut path, mut rest) = literal(printed.unwrap_or(code).strip_prefix("open(")?)?;
+    while let Some((more, after)) = literal(rest.strip_prefix('+').unwrap_or(rest)) {
+        path.push_str(&more);
+        rest = after;
+    }
+    let mut texts = Vec::new();
+    if let Some(mode) = rest.strip_prefix(',') {
+        rest = literal(mode)?.1;
+    }
+    rest = rest.strip_prefix(')')?;
+    if let Some(written) = rest.strip_prefix(".write(") {
+        let (text, after) = literal(written)?;
+        texts.push(text);
+        rest = after.strip_prefix(')')?;
+    } else {
+        rest = rest.strip_prefix(".read()").unwrap_or(rest);
+    }
+    rest.is_empty().then_some(FileCall { path, texts })
+}
+
 /// Whether the text in front of a slash ends in a directory the program
 /// fills in or matches when it runs: a closed expansion, substitution, index
 /// or template field, a wildcard, a `%s` field, or a value that the string
@@ -715,7 +805,7 @@ pub(crate) fn unknown_directory_tails(text: &str) -> Vec<String> {
 /// `.=`, or put next to. Quotes, spaces and opening brackets in between are
 /// looked past, since they do not separate the pieces. `paired` says every
 /// backquote so far has its partner, so a last one ends a substitution and
-/// opens no string. Other ways of joining are not recognized (TSK-1766).
+/// opens no string. [`joined_words`] reads the other ways of joining.
 ///
 /// A join of constants counts too: its result may lie in the checkout, and
 /// only the whole path, which no single piece shows, could tell.
