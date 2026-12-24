@@ -150,10 +150,15 @@ pub fn short_limit(
     } else {
         (1, String::new())
     };
-    let base = twice_ms.div_ceil(times * 1000).min(MAX_TIMEOUT_SECONDS);
+    let base = twice_ms.div_ceil(times * 1000);
+    let advice = if base > MAX_TIMEOUT_SECONDS {
+        "and no allowed timeout_seconds is high enough; split the target".to_string()
+    } else {
+        format!("so set timeout_seconds to {base} or more")
+    };
     Some(format!(
         "warning: target '{name}' ran for {}.{} s and its limit is {} s{basis}; a limit is at \
-         least twice the longest measured time, so set timeout_seconds to {base} or more",
+         least twice the longest measured time, {advice}",
         duration_ms / 1000,
         duration_ms % 1000 / 100,
         info.ceiling_seconds,
@@ -338,7 +343,13 @@ mod tests {
             assert_eq!(short_limit("t", status, 10_000, &info), None, "{status:?}");
         }
         assert!(short_limit("t", TargetStatus::Failed, 9_000, &info).is_some());
-        assert!(short_limit("t", TargetStatus::Passed, u64::MAX, &info).is_some());
+        // No allowed value is high enough for this time, so none is named.
+        for heavy in [false, true] {
+            let info = Deadline::new(Duration::from_secs(10), heavy, 300, None).info;
+            let text = short_limit("t", TargetStatus::Passed, u64::MAX, &info).unwrap();
+            assert!(text.ends_with("no allowed timeout_seconds is high enough; split the target"));
+            assert!(!text.contains("or more"), "{text}");
+        }
         let longest = Deadline::new(Duration::from_secs(MAX_TIMEOUT_SECONDS), true, 300, None).info;
         assert_eq!(short_limit("t", TargetStatus::Passed, 1, &longest), None);
     }

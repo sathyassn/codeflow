@@ -192,7 +192,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 600,
-          "description": "Base deadline in seconds (default 600). Set it so that the limit is at least twice the longest measured time.Heavy targets have a ceiling four times this base and a five-second bounded cleanup grace. Light targets retain a fixed deadline. A late-observed exit never passes.",
+          "description": "Base deadline in seconds (default 600). Set it so that the limit is at least twice the longest measured time. Heavy targets have a ceiling four times this base and a five-second bounded cleanup grace. Light targets retain a fixed deadline. A late-observed exit never passes.",
           "maximum": 4611686018427386
         },
         "shell": {
