@@ -1,6 +1,48 @@
 import assert from "node:assert/strict";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
 
+/**
+ * After Comment mode takes the embedded frame out of hit-testing, the browser
+ * can for a short time still send a press at that place into the frame. So the
+ * mouse moves to the point first, and the check presses only once the page
+ * itself has received that move on the figure.
+ */
+async function moveOntoFigure(page, { x, y }) {
+  let received = null;
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(
+      `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 5 seconds, so the check did not press. `
+      + `Received after the last move: ${received ? `(${received.x}, ${received.y}) on ${received.target}` : "nothing"}`,
+    )), 5000);
+  });
+  const arrive = async () => {
+    const seen = await page.evaluateHandle(() => {
+      const state = { move: null };
+      state.note = ({ clientX, clientY, target }) => {
+        const name = target.id ? `${target.tagName}#${target.id}` : target.tagName;
+        state.move = { x: clientX, y: clientY, target: name, inFigure: target.closest("#frame-figure") !== null };
+      };
+      addEventListener("pointermove", state.note, true);
+      return state;
+    });
+    for (;;) {
+      await page.mouse.move(x, y);
+      received = await seen.evaluate((state) => state.move);
+      // The browser may report whole pixels for a point between two of them.
+      if (received?.inFigure && Math.abs(received.x - x) < 1 && Math.abs(received.y - y) < 1) break;
+      await page.mouse.move(x + 1, y);
+      await seen.evaluate((state) => { state.move = null; });
+    }
+    await seen.evaluate((state) => removeEventListener("pointermove", state.note, true));
+  };
+  try {
+    await Promise.race([arrive(), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Exercise native hit-testing, rather than a programmatic annotation click. */
 export async function checkIframeComments(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -38,6 +80,7 @@ export async function checkIframeComments(browser, origin) {
         return { x: r.left + r.width / 2, y: r.top + 60 };
       });
       assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.id, point), "frame-figure");
+      await moveOntoFigure(page, point);
       await page.mouse.click(point.x, point.y);
       await page.getByTestId("float-chip").waitFor();
       assert.equal((await page.getByTestId("float-chip").locator(".lab").innerText()).trim(), "Element");
@@ -50,7 +93,7 @@ export async function checkIframeComments(browser, origin) {
       const r = el.getBoundingClientRect(); return { x: r.left + 20, y: r.top + 50 };
     });
     await page.keyboard.down("Shift");
-    await page.mouse.move(target.x, target.y);
+    await moveOntoFigure(page, target);
     await page.mouse.down();
     await page.mouse.move(target.x + 50, target.y + 50, { steps: 5 });
     await page.mouse.up();
@@ -60,6 +103,7 @@ export async function checkIframeComments(browser, origin) {
     await page.keyboard.press("Escape");
     await page.getByTestId("float-chip").waitFor({ state: "detached" });
     if (await page.getByTestId('notes-expand').isVisible() && await page.getByTestId('notes-dock').getAttribute('data-expanded') === 'true') await page.getByTestId('notes-expand').click();
+    await moveOntoFigure(page, target);
     await page.mouse.click(target.x, target.y);
     await page.getByTestId("float-comment").click();
     await page.getByTestId("composer-text").fill("Review the embedded figure.");
