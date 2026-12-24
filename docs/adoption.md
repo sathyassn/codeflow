@@ -54,7 +54,8 @@ Five classes cover every managed path.
 | Engine-generated | `.codeflow/manifest.json`, `.codeflow/.baseline/`, `status` / `orient` views | Rewritten by the binary; never hand-edit |
 
 `CHANGELOG.md` and `changelog.d/` belong to no class; they are yours. The first
-`init` creates them unless the top folder already holds release notes. `update`
+`init` creates them unless the top folder already holds release notes, and it
+never replaces a file or folder of yours with one of these names. `update`
 never touches them, and a project set up earlier does not get them.
 
 Where project facts live:

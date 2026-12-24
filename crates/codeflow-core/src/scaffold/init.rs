@@ -259,7 +259,7 @@ fn init_writes(
     // Before the installed manifest is stored: until then a stopped run counts
     // as not done, so the next one completes this step.
     if first_setup {
-        changelog::seed(root, &project_name, &mut report, &mut written)?;
+        changelog::seed(root, &project_name, &mut report)?;
     }
     // An existing repository commits the starter ADR in its adoption range,
     // where the id registry judges it as a new record: reserve its number
@@ -320,6 +320,8 @@ fn init_writes(
     // commit is a sanctioned path: it passes via the gate-context token, and
     // hooks are still unwired at this point.
     if fresh_repo {
+        // Asked on every run, so one stopped before this commit is finished.
+        written.extend(changelog::own_files(root, &project_name)?);
         gitutil::add_and_commit(
             root,
             &written,

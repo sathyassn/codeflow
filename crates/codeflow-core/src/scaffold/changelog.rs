@@ -9,7 +9,7 @@
 use std::path::Path;
 
 use super::report::{Action, Report};
-use super::state::{guard_beneath_root, write_file, ProjectState, INSTALLED_MANIFEST};
+use super::state::{create_file, guard_beneath_root, ProjectState, INSTALLED_MANIFEST};
 use super::{path_exists, ScaffoldError, Shown};
 
 const CHANGELOG: &str = "CHANGELOG.md";
@@ -28,9 +28,11 @@ It follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and
 ## [Unreleased]
 ";
 
-/// Whether this run sets the project up for the first time. A run that was
-/// stopped early leaves its state file behind, but neither the installed
-/// manifest nor an armed policy, so the next run still counts as the first.
+/// Whether this run sets the project up for the first time. An installed
+/// manifest says that an earlier setup got as far as this step, also when the
+/// state file is gone. A run that was stopped earlier leaves its state file
+/// behind, but neither the manifest nor an armed policy, so the next run
+/// still counts as the first.
 ///
 /// # Errors
 ///
@@ -39,15 +41,14 @@ pub(super) fn is_first_setup(
     root: &Path,
     previous: Option<&ProjectState>,
 ) -> Result<bool, ScaffoldError> {
-    match previous {
-        None => Ok(true),
-        Some(state) => Ok(!state.policy_armed && !path_exists(&root.join(INSTALLED_MANIFEST))?),
-    }
+    Ok(!previous.is_some_and(|state| state.policy_armed)
+        && !path_exists(&root.join(INSTALLED_MANIFEST))?)
 }
 
 /// Creates the changelog and the fragment folder, unless the project already
 /// keeps release notes in its top folder: then neither is created, because a
-/// second place for the same notes would compete with the first.
+/// second place for the same notes would compete with the first. A file that
+/// appears while this runs wins too: nothing is ever replaced.
 ///
 /// # Errors
 ///
@@ -56,9 +57,8 @@ pub(super) fn seed(
     root: &Path,
     project_name: &str,
     report: &mut Report,
-    written: &mut Vec<String>,
 ) -> Result<(), ScaffoldError> {
-    let text = TEMPLATE.replace("<project>", project_name);
+    let text = seeded_text(project_name);
     if let Some(found) = existing_notes(root, &text)? {
         report.file_with_notes(
             &found,
@@ -71,16 +71,66 @@ pub(super) fn seed(
     }
     for (dest, content) in [(CHANGELOG, text.as_str()), (KEEP, "")] {
         let path = guard_beneath_root(root, Path::new(dest))?;
-        // Already there only with the same content, from a run that stopped.
-        if path_exists(&path)? {
+        if create_file(&path, content.as_bytes())? {
+            report.file(dest, Action::Created);
+        } else if holds(&path, content)? {
+            // From a run that stopped, or from another one at the same time.
             report.file(dest, Action::Unchanged);
         } else {
-            write_file(&path, content.as_bytes())?;
-            report.file(dest, Action::Created);
+            report.file_with_notes(
+                dest,
+                Action::Skipped,
+                vec![Shown::fixed(
+                    "created by something else during this run: left untouched",
+                )],
+            );
+            return Ok(());
         }
-        written.push(dest.to_string());
     }
     Ok(())
+}
+
+/// The paths of [`seed`] that belong in the scaffold commit: each is an
+/// ordinary file with exactly the content `seed` writes. They are read from
+/// the disk right before the commit, so a run that was stopped after `seed`
+/// is finished by the next one, and nothing that someone else put under
+/// these names is ever staged. The folder's empty file counts only beside
+/// the untouched changelog, since on its own it does not say who made it.
+///
+/// # Errors
+///
+/// One of the paths cannot be read.
+pub(super) fn own_files(root: &Path, project_name: &str) -> Result<Vec<String>, ScaffoldError> {
+    let mut own = Vec::new();
+    if holds(&root.join(CHANGELOG), &seeded_text(project_name))? {
+        own.push(CHANGELOG.to_string());
+        let folder = root.join(FRAGMENTS);
+        if entry_of(&folder)?.is_some_and(|entry| entry.is_dir()) && holds(&root.join(KEEP), "")? {
+            own.push(KEEP.to_string());
+        }
+    }
+    Ok(own)
+}
+
+fn seeded_text(project_name: &str) -> String {
+    TEMPLATE.replace("<project>", project_name)
+}
+
+/// What lies at `path` itself: a link is not followed.
+fn entry_of(path: &Path) -> Result<Option<std::fs::Metadata>, ScaffoldError> {
+    crate::absence::symlink_metadata_optional(path).map_err(|e| ScaffoldError::io(path, e))
+}
+
+/// Whether `path` is an ordinary file, not a link or a folder, that holds
+/// exactly `content`. A file of another size is not read.
+fn holds(path: &Path, content: &str) -> Result<bool, ScaffoldError> {
+    match entry_of(path)? {
+        Some(entry) if entry.is_file() && entry.len() == content.len() as u64 => {
+            let bytes = std::fs::read(path).map_err(|e| ScaffoldError::io(path, e))?;
+            Ok(bytes == content.as_bytes())
+        }
+        _ => Ok(false),
+    }
 }
 
 /// The first entry in the top folder that holds release notes this module did
@@ -109,19 +159,18 @@ fn is_notes_name(name: &str) -> bool {
 }
 
 /// Whether an entry is what [`seed`] itself writes, whole or in part: the
-/// untouched template, or a real folder with nothing in it but hidden files.
+/// untouched template, or a real folder with nothing in it but the empty file.
 fn is_own(entry: &std::fs::DirEntry, seeded: &str) -> Result<bool, ScaffoldError> {
     let path = entry.path();
+    if entry.file_name() == CHANGELOG {
+        return holds(&path, seeded);
+    }
     // `file_type` does not follow a link, so a link is never our own.
     let kind = entry.file_type().map_err(|e| ScaffoldError::io(&path, e))?;
-    if entry.file_name() == CHANGELOG && kind.is_file() {
-        let bytes = std::fs::read(&path).map_err(|e| ScaffoldError::io(&path, e))?;
-        return Ok(bytes == seeded.as_bytes());
-    }
     if entry.file_name() == FRAGMENTS && kind.is_dir() {
         for inner in std::fs::read_dir(&path).map_err(|e| ScaffoldError::io(&path, e))? {
             let inner = inner.map_err(|e| ScaffoldError::io(&path, e))?;
-            if !inner.file_name().to_string_lossy().starts_with('.') {
+            if inner.file_name() != ".gitkeep" || !holds(&inner.path(), "")? {
                 return Ok(false);
             }
         }
@@ -142,9 +191,41 @@ mod tests {
 
     fn seed_in(root: &Path) -> Result<(Report, Vec<String>), ScaffoldError> {
         let mut report = Report::default();
-        let mut written = Vec::new();
-        seed(root, "sample", &mut report, &mut written)?;
-        Ok((report, written))
+        seed(root, "sample", &mut report)?;
+        Ok((report, own_files(root, "sample")?))
+    }
+
+    /// Assets with one managed file, so that a test can stop at every write.
+    fn small_assets() -> (tempfile::TempDir, DirSource, InitOptions) {
+        let assets = tempfile::tempdir().unwrap();
+        std::fs::create_dir(assets.path().join("base")).unwrap();
+        std::fs::write(
+            assets.path().join("base/scaffold-manifest.toml"),
+            "schema_version = 1\n\n[[entry]]\nsrc = \"a.md\"\ndest = \"a.md\"\nownership = \"managed\"\ntiers = [\"minimal\"]\n",
+        )
+        .unwrap();
+        std::fs::write(assets.path().join("base/a.md"), "a\n").unwrap();
+        let source = DirSource::new(assets.path());
+        let options = InitOptions {
+            tier: Some(Tier::Minimal),
+            force: false,
+            binary_version: "9.9.9".to_string(),
+            answers: InitAnswers::default(),
+        };
+        (assets, source, options)
+    }
+
+    fn project(dir: &Path, name: &str) -> std::path::PathBuf {
+        let root = dir.join(name).join("sample");
+        std::fs::create_dir_all(&root).unwrap();
+        crate::fixture_tests::own_repository(&root);
+        root
+    }
+
+    fn is_committed(root: &Path, dest: &str) -> bool {
+        let repo = git2::Repository::open(root).unwrap();
+        let tree = repo.head().unwrap().peel_to_tree().unwrap();
+        tree.get_path(Path::new(dest)).is_ok()
     }
 
     fn assert_seeded(root: &Path) {
@@ -244,21 +325,23 @@ mod tests {
         }
     }
 
-    /// A failed read is an error, never "there is no changelog".
+    /// A failed read is an error, never "there is no changelog". The file has
+    /// the size of the template, since another size needs no read.
     #[cfg(unix)]
     #[test]
     fn a_changelog_that_cannot_be_read_is_an_error() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(CHANGELOG);
-        std::fs::write(&path, "own notes\n").unwrap();
+        let notes = "x".repeat(seeded_text("sample").len());
+        std::fs::write(&path, &notes).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
         if std::fs::read(&path).is_ok() {
             return; // a privileged account reads everything
         }
         assert!(matches!(seed_in(dir.path()), Err(ScaffoldError::Io { .. })));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(read(dir.path(), CHANGELOG), "own notes\n");
+        assert_eq!(read(dir.path(), CHANGELOG), notes);
         assert!(!dir.path().join(FRAGMENTS).exists());
     }
 
@@ -287,52 +370,117 @@ mod tests {
     /// changelog and the folder in the scaffold commit.
     #[test]
     fn an_interrupted_init_is_completed_by_the_next() {
-        let assets = tempfile::tempdir().unwrap();
-        std::fs::create_dir(assets.path().join("base")).unwrap();
-        std::fs::write(
-            assets.path().join("base/scaffold-manifest.toml"),
-            "schema_version = 1\n\n[[entry]]\nsrc = \"a.md\"\ndest = \"a.md\"\nownership = \"managed\"\ntiers = [\"minimal\"]\n",
-        )
-        .unwrap();
-        std::fs::write(assets.path().join("base/a.md"), "a\n").unwrap();
-        let source = DirSource::new(assets.path());
-        let options = InitOptions {
-            tier: Some(Tier::Minimal),
-            force: false,
-            binary_version: "9.9.9".to_string(),
-            answers: InitAnswers::default(),
-        };
+        let (_assets, source, options) = small_assets();
         let dir = tempfile::tempdir().unwrap();
         interruption::arm(None);
-        let project = |name: &str| {
-            let root = dir.path().join(name).join("sample");
-            std::fs::create_dir_all(&root).unwrap();
-            crate::fixture_tests::own_repository(&root);
-            root
-        };
-        init(&source, &project("whole"), &options).unwrap();
+        init(&source, &project(dir.path(), "whole"), &options).unwrap();
         let writes = interruption::completed();
-        let last = writes
-            .iter()
-            .position(|(path, _)| path.ends_with(KEEP))
-            .expect("init writes the folder's file");
-        // Up to and including the write that follows the folder's file: the
-        // installed manifest, which marks the setup as recorded.
-        for stop in 0..=last + 1 {
-            let root = project(&format!("stop-{stop}"));
+        let position = |dest: &str| {
+            writes
+                .iter()
+                .position(|(path, _)| path.ends_with(dest))
+                .expect("init writes this file")
+        };
+        // The records come after the two files, and a stop between them too.
+        assert!(position(KEEP) < position(INSTALLED_MANIFEST));
+        assert!(position(INSTALLED_MANIFEST) + 1 < writes.len());
+        for stop in 0..writes.len() {
+            let root = project(dir.path(), &format!("stop-{stop}"));
             interruption::arm(Some(stop));
             assert!(init(&source, &root, &options).is_err(), "stop {stop}");
             interruption::arm(None);
             init(&source, &root, &options).unwrap();
             assert_seeded(&root);
-            let repo = git2::Repository::open(&root).unwrap();
-            let tree = repo.head().unwrap().peel_to_tree().unwrap();
             for dest in [CHANGELOG, KEEP] {
-                assert!(
-                    tree.get_path(Path::new(dest)).is_ok(),
-                    "stop {stop}: {dest} is committed"
-                );
+                assert!(is_committed(&root, dest), "stop {stop}: {dest}");
             }
+        }
+    }
+
+    /// Something that takes one of the two names after `init` has looked, and
+    /// before it writes, stays as it is and is not committed.
+    #[test]
+    fn a_name_taken_during_the_run_is_left_to_its_owner() {
+        let (_assets, source, options) = small_assets();
+        let dir = tempfile::tempdir().unwrap();
+        for (dest, folder) in [
+            (CHANGELOG, false),
+            (CHANGELOG, true),
+            (KEEP, false),
+            (KEEP, true),
+        ] {
+            let case = format!("{dest}, folder: {folder}");
+            let root = project(dir.path(), &case.replace('/', "-").replace(": ", "-"));
+            interruption::arm(None);
+            interruption::before_write_of(dest, move |path| {
+                let file = if folder {
+                    std::fs::create_dir(path).unwrap();
+                    path.join("note.txt")
+                } else {
+                    path.to_path_buf()
+                };
+                std::fs::write(file, "someone else's\n").unwrap();
+            });
+            let report = init(&source, &root, &options).unwrap();
+            let theirs = if folder {
+                format!("{dest}/note.txt")
+            } else {
+                dest.to_string()
+            };
+            assert_eq!(read(&root, &theirs), "someone else's\n", "{case}");
+            assert!(!is_committed(&root, dest), "{case}");
+            assert_eq!(is_committed(&root, CHANGELOG), dest == KEEP, "{case}");
+            assert_eq!(root.join(FRAGMENTS).exists(), dest == KEEP, "{case}");
+            let line = report
+                .files
+                .iter()
+                .find(|file| file.dest == dest)
+                .expect("the report names the path");
+            assert_eq!(line.action, Action::Skipped, "{case}");
+            assert!(line.notes[0].contains("left untouched"), "{case}");
+            let left: Vec<_> = std::fs::read_dir(&root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .filter(|name| name.to_string_lossy().ends_with(".tmp"))
+                .collect();
+            assert!(left.is_empty(), "{case}: {left:?}");
+        }
+    }
+
+    /// What is staged is decided right before the commit, by what lies there
+    /// then: only the two ordinary files, untouched.
+    #[test]
+    fn only_the_untouched_files_count_as_own() {
+        let seeded = || {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(seed_in(dir.path()).unwrap().1, [CHANGELOG, KEEP]);
+            dir
+        };
+        let own = |dir: &tempfile::TempDir| own_files(dir.path(), "sample").unwrap();
+
+        let dir = seeded();
+        std::fs::remove_file(dir.path().join(KEEP)).unwrap();
+        std::fs::create_dir(dir.path().join(KEEP)).unwrap();
+        assert_eq!(own(&dir), [CHANGELOG]);
+
+        let dir = seeded();
+        std::fs::write(dir.path().join(KEEP), "text").unwrap();
+        assert_eq!(own(&dir), [CHANGELOG]);
+
+        let dir = seeded();
+        let mut text = read(dir.path(), CHANGELOG);
+        text.push_str("\n- A note.\n");
+        std::fs::write(dir.path().join(CHANGELOG), text).unwrap();
+        assert!(own(&dir).is_empty());
+
+        #[cfg(unix)]
+        {
+            let dir = seeded();
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join(".gitkeep"), "").unwrap();
+            std::fs::remove_dir_all(dir.path().join(FRAGMENTS)).unwrap();
+            std::os::unix::fs::symlink(outside.path(), dir.path().join(FRAGMENTS)).unwrap();
+            assert_eq!(own(&dir), [CHANGELOG]);
         }
     }
 }

@@ -814,6 +814,86 @@ fn a_new_project_starts_with_a_changelog_and_a_fragment_folder() {
     }
 }
 
+/// Takes a project back to what an `init` without a changelog left. It asks
+/// for neither path, so it does the same to a project that never had them.
+fn without_changelog(root: &Path) {
+    if root.join("CHANGELOG.md").exists() {
+        std::fs::remove_file(root.join("CHANGELOG.md")).unwrap();
+    }
+    if root.join("changelog.d").exists() {
+        std::fs::remove_dir_all(root.join("changelog.d")).unwrap();
+    }
+}
+
+/// Anything but an ordinary empty file under the name `.gitkeep` belongs to
+/// the project: nothing of it is committed, and no changelog comes beside it.
+#[test]
+fn a_gitkeep_that_is_not_an_empty_file_is_never_staged() {
+    fn folder(keep: &Path, _: &Path) {
+        std::fs::create_dir(keep).unwrap();
+        std::fs::write(keep.join("private.txt"), "not for the commit\n").unwrap();
+    }
+    fn written_in(keep: &Path, _: &Path) {
+        std::fs::write(keep, "not for the commit\n").unwrap();
+    }
+    #[cfg(unix)]
+    fn link_to_a_file(keep: &Path, outside: &Path) {
+        std::fs::write(outside.join("empty"), "").unwrap();
+        std::os::unix::fs::symlink(outside.join("empty"), keep).unwrap();
+    }
+    #[cfg(unix)]
+    fn link_to_nothing(keep: &Path, outside: &Path) {
+        std::os::unix::fs::symlink(outside.join("missing"), keep).unwrap();
+    }
+    type Make = fn(&Path, &Path);
+    let cases: &[(&str, Make)] = &[
+        ("a folder", folder),
+        ("a file with text", written_in),
+        #[cfg(unix)]
+        ("a link to an empty file", link_to_a_file),
+        #[cfg(unix)]
+        ("a link to nothing", link_to_nothing),
+    ];
+    for (case, make) in cases {
+        isolate_git();
+        let (_a, assets) = fixture_assets(false);
+        let (_p, root) = project_dir();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.join("changelog.d")).unwrap();
+        make(&root.join("changelog.d/.gitkeep"), outside.path());
+
+        let report = scaffold::init(&assets, &root, &opts(None, "2.0.0")).unwrap();
+
+        assert_eq!(action_of(&report, "changelog.d"), Action::Skipped, "{case}");
+        let committed = git(&root, &["ls-tree", "-r", "--name-only", "HEAD"]);
+        assert!(!committed.contains("changelog"), "{case}: {committed}");
+        assert!(!root.join("CHANGELOG.md").exists(), "{case}");
+        assert!(!outside.path().join("missing").exists(), "{case}");
+    }
+}
+
+/// A run that stops after its records are written and before its commit is
+/// finished by the next one, with both files in the scaffold commit.
+#[test]
+fn an_init_stopped_before_its_commit_is_finished_by_the_next() {
+    isolate_git();
+    let (_a, assets) = fixture_assets(false);
+    let (_p, root) = project_dir();
+    git(&root, &["init", "-q"]);
+    // Git takes this file for a running command and refuses to stage.
+    std::fs::write(root.join(".git/index.lock"), "").unwrap();
+    scaffold::init(&assets, &root, &opts(None, "2.0.0")).unwrap_err();
+    assert!(root.join(".codeflow/manifest.json").exists());
+    std::fs::remove_file(root.join(".git/index.lock")).unwrap();
+
+    scaffold::init(&assets, &root, &opts(None, "2.0.0")).unwrap();
+
+    let committed = git(&root, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    for dest in ["CHANGELOG.md", "changelog.d/.gitkeep"] {
+        assert!(committed.lines().any(|line| line == dest), "{committed}");
+    }
+}
+
 /// A project set up before `init` made a changelog never gets one: not from
 /// `update`, and not from a second `init`, a tier upgrade or `--force`.
 #[test]
@@ -823,13 +903,16 @@ fn an_existing_project_never_gets_a_changelog() {
     let (_b, newer) = fixture_assets(true);
     let (_p, root) = project_dir();
     scaffold::init(&assets, &root, &opts(Some(Tier::Standard), "2.0.0")).unwrap();
-    std::fs::remove_file(root.join("CHANGELOG.md")).unwrap();
-    std::fs::remove_dir_all(root.join("changelog.d")).unwrap();
+    without_changelog(&root);
 
     let assert_none = |step: &str| {
         assert!(!root.join("CHANGELOG.md").exists(), "{step}");
         assert!(!root.join("changelog.d").exists(), "{step}");
     };
+    // The installed manifest alone still says that this is an old project.
+    std::fs::remove_file(root.join(".codeflow/project.toml")).unwrap();
+    scaffold::init(&assets, &root, &opts(Some(Tier::Standard), "2.0.0")).unwrap();
+    assert_none("init without project.toml");
     scaffold::update(&newer, &root, &update_opts("2.1.0")).unwrap();
     assert_none("update");
     let mut forced_update = update_opts("2.1.0");

@@ -692,6 +692,78 @@ fn write_file_with_mode(
     result
 }
 
+/// Creates `path` with `bytes` and never replaces anything: the answer is
+/// `false`, and nothing is changed, when the name is taken at the moment of
+/// the write, by a file, a folder or a link. The syncs are those of
+/// [`write_file`], and the content appears whole there too, except on a file
+/// system without hard links, where a crash can leave the new file cut short.
+pub(crate) fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, ScaffoldError> {
+    use std::io::{ErrorKind, Write};
+    let parent = path.parent().ok_or_else(|| {
+        ScaffoldError::io(
+            path,
+            std::io::Error::other("destination has no parent directory"),
+        )
+    })?;
+    std::fs::create_dir_all(parent).map_err(|e| ScaffoldError::io(parent, e))?;
+    let batched = sync::batch_active();
+    // Makes the file `at`, synced; `false` when that name is taken.
+    let create = |at: &Path| -> std::io::Result<bool> {
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(at);
+        let mut file = match opened {
+            Ok(file) => file,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        let written = file
+            .write_all(bytes)
+            .and_then(|()| sync::content(&file, !batched));
+        if let Err(error) = written {
+            drop(file);
+            let _ = std::fs::remove_file(at);
+            return Err(error);
+        }
+        Ok(true)
+    };
+
+    #[cfg(test)]
+    interruption::before_rename(path, bytes)?;
+    let created = if bytes.is_empty() {
+        // Whole as soon as it exists, so it needs no temporary file.
+        create(path).map_err(|e| ScaffoldError::io(path, e))?
+    } else {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file");
+        let temp_path = parent.join(format!(".{name}.{}.tmp", ulid::Ulid::new()));
+        create(&temp_path).map_err(|e| ScaffoldError::io(&temp_path, e))?;
+        // A link, unlike a rename, fails when the name is taken.
+        let linked = std::fs::hard_link(&temp_path, path);
+        let _ = std::fs::remove_file(&temp_path);
+        match linked {
+            Ok(()) => true,
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => false,
+            Err(_) => create(path).map_err(|e| ScaffoldError::io(path, e))?,
+        }
+    };
+    if !created {
+        return Ok(false);
+    }
+    sync::written();
+    #[cfg(test)]
+    interruption::renamed(path, bytes);
+    if batched {
+        sync::defer_directory(parent);
+    } else {
+        sync::directory_now(parent)?;
+    }
+    Ok(true)
+}
+
 /// Serializes a project state as `toml::to_string_pretty` does, in the form
 /// the managed CI installers read (TSK-225). They read the state line by
 /// line: three quotes in a row anywhere, or a backslash or the digest
@@ -1274,7 +1346,11 @@ pub(crate) mod interruption {
         static OPS: RefCell<Vec<Op>> = const { RefCell::new(Vec::new()) };
         static REFUSE: Cell<Option<i32>> = const { Cell::new(None) };
         static DEVICES: RefCell<Vec<(PathBuf, u64)>> = const { RefCell::new(Vec::new()) };
+        static MEANWHILE: RefCell<Option<Meanwhile>> = const { RefCell::new(None) };
     }
+
+    /// The end of a path, and what happens just before it is written.
+    type Meanwhile = (String, Box<dyn FnOnce(&Path)>);
 
     /// Stops the write after `completed` renames on this thread with an
     /// error; `None` lets every write through. Clears the logs.
@@ -1354,7 +1430,25 @@ pub(crate) mod interruption {
                 std::io::Error::other("test interruption before rename"),
             ));
         }
+        let act = MEANWHILE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let due = slot.as_ref().is_some_and(|(dest, _)| path.ends_with(dest));
+            if due {
+                slot.take()
+            } else {
+                None
+            }
+        });
+        if let Some((_, act)) = act {
+            act(path);
+        }
         Ok(())
+    }
+
+    /// Runs `act` once, in the last moment before the next write of a path
+    /// that ends in `dest` lands: what another process could do meanwhile.
+    pub(crate) fn before_write_of(dest: &str, act: impl FnOnce(&Path) + 'static) {
+        MEANWHILE.with(|slot| *slot.borrow_mut() = Some((dest.to_string(), Box::new(act))));
     }
 
     pub(super) fn renamed(path: &Path, bytes: &[u8]) {
@@ -1877,6 +1971,41 @@ mod tests {
         // The error names the file by its native path.
         assert!(error.contains("project.toml"), "{error}");
         assert!(ProjectState::path(dir.path()).is_dir());
+    }
+
+    #[test]
+    fn create_file_never_replaces_and_leaves_nothing_behind() {
+        for bytes in [b"new".as_slice(), b""] {
+            let dir = tempfile::tempdir().unwrap();
+            let names = || {
+                let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                    .collect();
+                names.sort();
+                names
+            };
+            assert!(create_file(&dir.path().join("new"), bytes).unwrap());
+            assert_eq!(std::fs::read(dir.path().join("new")).unwrap(), bytes);
+
+            std::fs::write(dir.path().join("file"), "old").unwrap();
+            assert!(!create_file(&dir.path().join("file"), bytes).unwrap());
+            assert_eq!(std::fs::read(dir.path().join("file")).unwrap(), b"old");
+
+            std::fs::create_dir(dir.path().join("folder")).unwrap();
+            assert!(!create_file(&dir.path().join("folder"), bytes).unwrap());
+            assert_eq!(names(), ["file", "folder", "new"]);
+
+            #[cfg(unix)]
+            {
+                let outside = tempfile::tempdir().unwrap();
+                let target = outside.path().join("target");
+                std::os::unix::fs::symlink(&target, dir.path().join("link")).unwrap();
+                assert!(!create_file(&dir.path().join("link"), bytes).unwrap());
+                assert!(!target.exists());
+                assert_eq!(names(), ["file", "folder", "link", "new"]);
+            }
+        }
     }
 
     #[test]
