@@ -657,7 +657,8 @@ is in
 |---|---|
 | Predecessor complete on another line | `codeflow work claim TSK-NNN` selects that line's live tip without changing the target. Create a linked worktree on the reported branch, then run `codeflow work start TSK-NNN`. |
 | Two unmerged sources, or missing shared planning | Claim refuses and names the line-sync route. |
-| Push of a claim failed | Run the same command again once the cause is gone; it refuses when a remote has a branch for the task, when the local branch has no recorded claim or holds more than the claim itself, or when the remote does not answer. |
+| Push of a claim failed | The claim keeps its local branch and names the command to repeat once the cause is gone. The repeat pushes exactly the claimed commit. It refuses when a remote has a branch for the task, when the local branch has no recorded claim or is not as that claim left it, when the claim was released, or when the remote does not answer. |
+| Title of a task changed | Two clones can claim the task at the same moment under two branch names, because the names differ. |
 | Fixed claim evidence | Local annotated Git object at `refs/codeflow/claims/<task branch>`, shared by linked worktrees; records the base, source and reviewed pins independently of the ledger and shared Git configuration. |
 | Source advances after claim | Start retains the recorded base and reports the new tip. |
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |

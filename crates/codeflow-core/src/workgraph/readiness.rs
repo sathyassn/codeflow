@@ -1962,12 +1962,24 @@ fn standalone_claim_base(
     {
         return Err("a protected branch cannot be renamed into a task claim".into());
     }
-    if head.id() != target
-        && !history::descendant_of(repo, head.id(), target).map_err(|error| error.to_string())?
-    {
-        return Err("the standalone branch must contain its current target".into());
+    // The branch of an earlier claim is judged against the base recorded for
+    // it, so a target that moved on does not block the repeat of its push.
+    let claimed = super::claim_base::claimed_branch(repo, task_id)?
+        .is_some_and(|branch| GitName::from_text(&branch) == current);
+    if !claimed {
+        require_target(repo, head.id(), target)?;
     }
     Ok(Some((head.id(), task.clone(), current)))
+}
+
+/// Refuse a standalone branch at `head` that lacks its current `target`.
+fn require_target(repo: &Repository, head: git2::Oid, target: git2::Oid) -> Result<(), String> {
+    if head == target
+        || history::descendant_of(repo, head, target).map_err(|error| error.to_string())?
+    {
+        return Ok(());
+    }
+    Err("the standalone branch must contain its current target".into())
 }
 
 /// What this clone already holds of the branch a claim would create.
@@ -1975,16 +1987,17 @@ enum EarlierClaim {
     /// No local branch of that name with a recorded claim on the same
     /// reviewed pins.
     None,
-    /// The branch as its recorded claim left it: its tip and its base.
+    /// The unpushed branch as its recorded claim left it: its tip and base.
     Untouched(git2::Oid, super::claim_base::Base),
-    /// The branch holds something else than its recorded claim.
+    /// The branch is not what an unpushed claim left: it has changed, or the
+    /// claim was published or released since.
     Changed,
 }
 
 /// Read what an earlier claim of `task_id` left on `branch` here. A claim
-/// from the target leaves the branch at its recorded base. A standalone
-/// claim leaves it at the recorded commit that adds the task's record, and
-/// nothing else, on that base.
+/// whose push failed keeps its mark at the commit to push. That is the
+/// recorded base, or for a standalone claim the commit that adds the task's
+/// record, and nothing else, on that base.
 fn earlier_claim(
     repo: &Repository,
     repo_root: &Path,
@@ -2007,15 +2020,11 @@ fn earlier_claim(
         return Ok(EarlierClaim::None);
     }
     let start = git2::Oid::from_str(&base.revision).map_err(|error| error.to_string())?;
-    let untouched = if tip.id() == start {
-        true
-    } else {
-        let parents = history::parents(repo, &tip).map_err(|error| error.to_string())?;
-        super::claim_base::recorded_head(repo, branch)? == Some(tip.id())
-            && parents == [start]
-            && changes_only_record(repo, &tip, task_id).map_err(|error| error.to_string())?
-    };
-    Ok(if untouched {
+    let marked = super::claim_base::unpushed(repo, branch)? == Some(tip.id());
+    let only_claim = tip.id() == start
+        || (history::parents(repo, &tip).map_err(|error| error.to_string())? == [start]
+            && changes_only_record(repo, &tip, task_id).map_err(|error| error.to_string())?);
+    Ok(if marked && only_claim {
         EarlierClaim::Untouched(tip.id(), base)
     } else {
         EarlierClaim::Changed
@@ -2067,14 +2076,15 @@ fn refuse_claimed_or_landed(
     let (open, done) = split_landed(repo, repo_root, &carried, target_tip);
     if !open.is_empty() {
         let shown: Vec<String> = open.iter().map(|name| name.display().to_string()).collect();
-        // Only the person can decide to publish what was added since.
+        // Only the person can decide about such a branch. The text names no
+        // push: a plain one could move a branch somebody else made meanwhile.
         let next = if matches!(own.earlier, EarlierClaim::Changed)
             && unpublished
             && open.iter().all(|name| *name == branch)
             && remotes.contains("origin")
         {
             format!(
-                "; it is not on origin and holds more than the claim itself: look at it, then publish it as it is with `git push origin {}`",
+                "; this command pushes a branch only as a failed claim left it, and this one is different; look first whether {} is on origin; if it is, stop and choose with the other person who keeps the task",
                 own.branch
             )
         } else {
@@ -2103,16 +2113,36 @@ fn refuse_claimed_or_landed(
     Ok(information)
 }
 
-/// Publish `branch` to `origin`, through the hooks and create-only: an
-/// existing remote branch of that name is never moved. Git also reports
-/// success when the remote already has this commit under that name. That is
-/// somebody else's push, unless `published` says that the person may have
-/// pushed the branch by hand.
-fn push_claim(repo_root: &Path, branch: &str, published: bool) -> Result<(), String> {
+/// The exact command that repeats a claim of `task_id` on `pins`.
+fn claim_command(task_id: &str, pins: &[super::work_start::ReviewedPin]) -> String {
+    let pins = pins
+        .iter()
+        .map(|pin| format!(" --on {}@{}", pin.task_id(), pin.revision()));
+    std::iter::once(format!("codeflow work claim {task_id}"))
+        .chain(pins)
+        .collect()
+}
+
+/// Publish the commit `tip` as `branch` to `origin`, through the hooks and
+/// create-only: an existing remote branch of that name is never moved. The
+/// commit is named, not the local branch, which another worktree can move
+/// after `tip` was judged. Git also reports success when the remote already
+/// has this commit under that name. That is somebody else's push, unless
+/// `published` says that the person may have pushed the branch by hand.
+/// `repeat` is the command a failure names. A published claim loses its
+/// unpushed mark.
+fn push_claim(
+    repo_root: &Path,
+    branch: &str,
+    tip: git2::Oid,
+    published: bool,
+    repeat: &str,
+) -> Result<(), String> {
     let destination = format!("refs/heads/{branch}");
+    let refspec = format!("{tip}:{destination}");
     let failed = |reason: &str| {
         format!(
-            "created {branch} locally; push to origin failed; once the cause is gone, run the same command again to push it: {}",
+            "created {branch} locally; push to origin failed; once the cause is gone, run `{repeat}` to push it again: {}",
             crate::git::remote_query::display_urls(reason.trim())
         )
     };
@@ -2122,23 +2152,21 @@ fn push_claim(repo_root: &Path, branch: &str, published: bool) -> Result<(), Str
         .args(["push", "--porcelain"])
         .arg(format!("--force-with-lease={destination}:"))
         .arg("origin")
-        .arg(format!("{destination}:{destination}"))
+        .arg(&refspec)
         .output()
         .map_err(|error| failed(&error.to_string()))?;
     // One line a ref: a flag, a tab, `<from>:<to>`, a tab and the summary.
     let text = String::from_utf8_lossy(&out.stdout);
-    let status = text.lines().find(|line| {
-        line.split('\t')
-            .nth(1)
-            .is_some_and(|refs| refs == format!("{destination}:{destination}"))
-    });
+    let status = text
+        .lines()
+        .find(|line| line.split('\t').nth(1).is_some_and(|refs| refs == refspec));
     if out.status.success() {
         return match status.map(|line| line.as_bytes()[0]) {
-            Some(b'*') => Ok(()),
-            Some(b'=') if published => Ok(()),
-            Some(b'=') => Err(format!(
+            Some(b'=') if !published => Err(format!(
                 "{branch} was pushed to origin by somebody else first; this claim did not take the task"
             )),
+            Some(b'*' | b'=') => super::claim_base::set_unpushed(repo_root, branch, None)
+                .map_err(|error| format!("{branch} is pushed to origin and claimed, but {error}")),
             _ => Err(failed("git did not report the new branch")),
         };
     }
@@ -2237,21 +2265,27 @@ pub fn claim_on(
         selected = base;
     } else {
         if let Some(current) = &renamed {
+            require_target(&repo, tip, target_tip)?;
             rename_standalone_branch(repo_root, current, &branch, tip)?;
         } else {
             git(repo_root, &["branch", &branch, &tip.to_string()])?;
         }
         super::claim_base::record(repo_root, task_id, &branch, &declared, &selected)
-            .and_then(|()| match renamed {
-                Some(_) => super::claim_base::record_head(repo_root, &branch, tip),
-                None => Ok(()),
+            .and_then(|()| {
+                super::claim_base::set_unpushed(repo_root, &branch, has_origin.then_some(tip))
             })
             .map_err(|error| {
                 format!("created {branch} locally; recording its base failed: {error}")
             })?;
     }
     if has_origin {
-        push_claim(repo_root, &branch, same_name && renamed.is_some())?;
+        push_claim(
+            repo_root,
+            &branch,
+            tip,
+            same_name && renamed.is_some(),
+            &claim_command(task_id, pins),
+        )?;
     }
     Ok(Claim {
         branch,

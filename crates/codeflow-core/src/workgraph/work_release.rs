@@ -531,7 +531,17 @@ pub fn release(
         ));
     }
 
-    // 3. Atomic no-deref CAS delete of the local direct branch ref.
+    // 3. A released claim may not repeat its push, also when its claim ref
+    //    stays (step 4) and a branch gets this name again. Then the atomic
+    //    no-deref CAS delete of the local direct branch ref.
+    claim_base::set_unpushed(repo_root, branch, None).map_err(|error| {
+        ReleaseError::with_state(
+            error,
+            recovery_bundles.clone(),
+            completed_steps.clone(),
+            format!("remove the unpushed mark of {branch}"),
+        )
+    })?;
     let mut local_deleted = false;
     if let Some(oid) = located.local_oid {
         git(

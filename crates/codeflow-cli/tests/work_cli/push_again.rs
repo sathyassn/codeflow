@@ -1,7 +1,11 @@
 //! A claim whose push failed is completed by the same command, and by
 //! nothing else: only the clone that recorded the claim, only while its
 //! branch is untouched and no remote carries the task.
-use super::{cli, fixture, git, standalone_branch, succeeds, text, with_bare_origin, write};
+use super::{
+    cli, fixture, git, pinned_review_fixture, standalone_branch, succeeds, text, with_bare_origin,
+    write,
+};
+use std::io::{Read as _, Write as _};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Output;
@@ -79,7 +83,7 @@ fn a_failed_push_names_the_repeat_and_the_repeat_publishes_the_same_branch() {
     let hooks = push_hook(root);
     let failed = failed_claim(root, hooks.path());
     assert!(
-        text(&failed).contains("once the cause is gone, run the same command again"),
+        text(&failed).contains("once the cause is gone, run `codeflow work claim TSK-001`"),
         "{}",
         text(&failed)
     );
@@ -280,9 +284,11 @@ fn a_standalone_claim_with_a_later_change_is_refused_with_the_next_step() {
         assert!(!again.status.success(), "{file}, {new}: {said}");
         assert!(said.contains(CLAIMED), "{file}, {new}: {said}");
         assert!(
-            said.contains(&format!("git push origin {STANDALONE}")),
+            said.contains(&format!("look first whether {STANDALONE} is on origin")),
             "{file}, {new}: {said}"
         );
+        // A plain push could move a branch somebody else made meanwhile.
+        assert!(!said.contains("git push"), "{file}, {new}: {said}");
         assert_eq!(on_origin(origin.path()), "", "{file}, {new}");
         assert_eq!(git(root, &["branch", "--show-current"]), STANDALONE);
         assert_eq!(git(root, &["rev-parse", "HEAD"]), tip);
@@ -309,6 +315,185 @@ fn a_standalone_claim_whose_commit_holds_other_work_is_refused() {
     assert!(!again.status.success(), "{}", text(&again));
     assert!(text(&again).contains(CLAIMED), "{}", text(&again));
     assert_eq!(on_origin(origin.path()), "");
+}
+
+/// The target got other work after the claim failed. The claim's own base
+/// still holds, so the repeat publishes the same commit.
+#[test]
+fn a_standalone_claim_repeats_after_the_target_moved_on() {
+    let dir = fixture();
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let hooks = push_hook(root);
+    failed_standalone_claim(root, hooks.path());
+    let tip = git(root, &["rev-parse", "HEAD"]);
+    let other = colleague(origin.path());
+    let theirs = other.path().join("work");
+    commit(&theirs, "unrelated.txt");
+    git(&theirs, &["push", "-q", "origin", "main"]);
+    succeeds(&cli(root, &["work", "claim", "TSK-003"], None));
+    assert_eq!(on_origin(origin.path()), tip);
+}
+
+/// A folder with a program named `git` that runs the shell command `first`
+/// before each push and is the real git otherwise.
+fn git_that_runs_before_a_push(first: &str) -> tempfile::TempDir {
+    let found = std::process::Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(found.stdout).unwrap();
+    let real = real.trim();
+    let bin = tempfile::tempdir().unwrap();
+    executable(
+        bin.path(),
+        "git",
+        &format!("#!/bin/sh\nfor arg do\n if [ \"$arg\" = push ]; then {first}; fi\ndone\nexec '{real}' \"$@\"\n"),
+    );
+    bin
+}
+
+/// Another worktree moves the branch after the claim judged it: the commit
+/// that was judged goes out, and the answer names that commit.
+#[test]
+fn a_branch_that_moves_before_the_push_publishes_the_judged_commit() {
+    for repeat in [false, true] {
+        let dir = fixture();
+        let root = dir.path();
+        let origin = with_bare_origin(root);
+        let hooks = push_hook(root);
+        if repeat {
+            failed_claim(root, hooks.path());
+        }
+        let judged = git(root, &["rev-parse", "main"]);
+        git(root, &["switch", "-qc", "other"]);
+        commit(root, "unseen.txt");
+        let unseen = git(root, &["rev-parse", "HEAD"]);
+        git(root, &["switch", "-q", "main"]);
+        let bin = git_that_runs_before_a_push(&format!(
+            "git -C '{}' update-ref refs/heads/{BRANCH} {unseen}",
+            root.display()
+        ));
+        let out = cli(root, &["work", "claim", "TSK-001"], Some(bin.path()));
+        succeeds(&out);
+        assert_eq!(git(root, &["rev-parse", BRANCH]), unseen);
+        assert_eq!(on_origin(origin.path()), judged, "repeat: {repeat}");
+        assert!(text(&out).contains(&judged[..9]), "{}", text(&out));
+    }
+}
+
+/// A released claim is over, although a release that did not ask `origin`
+/// keeps its claim ref: a branch made again by hand is not that claim.
+#[test]
+fn a_released_claim_is_not_repeated() {
+    // Released here after its push failed.
+    let dir = fixture();
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let hooks = push_hook(root);
+    failed_claim(root, hooks.path());
+    let tip = git(root, &["rev-parse", BRANCH]);
+    succeeds(&cli(root, &["work", "release", "TSK-001"], None));
+    git(root, &["rev-parse", "--verify", CLAIM_REF]);
+    git(root, &["branch", BRANCH, &tip]);
+    let again = claim(root);
+    assert!(!again.status.success(), "{}", text(&again));
+    assert!(text(&again).contains(CLAIMED), "{}", text(&again));
+    assert_eq!(on_origin(origin.path()), "");
+    // Without that branch the task can be claimed anew.
+    git(root, &["branch", "-D", BRANCH]);
+    succeeds(&claim(root));
+
+    // Published, then its branch at the remote was deleted by somebody else.
+    git(origin.path(), &["branch", "-D", BRANCH]);
+    let again = claim(root);
+    assert!(!again.status.success(), "{}", text(&again));
+    assert!(text(&again).contains(CLAIMED), "{}", text(&again));
+    assert_eq!(on_origin(origin.path()), "");
+}
+
+/// The command a failed claim names between backticks, without `codeflow`.
+fn named_command(failed: &Output) -> Vec<String> {
+    let said = text(failed);
+    let (_, rest) = said.split_once("run `codeflow ").expect(&said);
+    let (command, _) = rest.split_once('`').unwrap();
+    command.split(' ').map(str::to_string).collect()
+}
+
+#[test]
+fn a_failed_push_names_the_repeat_with_its_pins() {
+    let (dir, bin, pin) = pinned_review_fixture("block");
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let hooks = push_hook(root);
+    write(hooks.path(), "refuse", "");
+    let on = format!("TSK-001@{pin}");
+    let args = ["work", "claim", "TSK-002", "--on", &on];
+    let failed = cli(root, &args, Some(bin.path()));
+    assert!(!failed.status.success(), "{}", text(&failed));
+    assert!(
+        text(&failed).contains("address refused"),
+        "{}",
+        text(&failed)
+    );
+    std::fs::remove_file(hooks.path().join("refuse")).unwrap();
+    let named = named_command(&failed);
+    assert_eq!(named, args);
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    succeeds(&cli(root, &named, Some(bin.path())));
+    assert_eq!(on_origin(origin.path()), pin);
+}
+
+/// A web server on this machine that asks everybody to sign in.
+fn server_that_wants_a_sign_in() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                request.push(byte[0]);
+            }
+            let _ = stream.write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    format!("http://{address}/work.git")
+}
+
+/// The journey of a push that cannot sign in: the claim fails, keeps its
+/// branch and names the command that finishes it once there is access.
+#[test]
+fn a_push_that_cannot_sign_in_keeps_the_branch_and_the_named_command_finishes() {
+    let dir = fixture();
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let server = server_that_wants_a_sign_in();
+    git(root, &["config", "remote.origin.pushurl", &server]);
+    // Nothing on this machine may answer for the person: no proxy, no saved
+    // sign-in, and a question for one gets an empty answer.
+    git(root, &["config", "http.proxy", ""]);
+    git(root, &["config", "credential.helper", ""]);
+    git(root, &["config", "core.askPass", "true"]);
+    let failed = claim(root);
+    assert_eq!(failed.status.code(), Some(1), "{}", text(&failed));
+    assert!(
+        text(&failed).contains("Authentication failed"),
+        "{}",
+        text(&failed)
+    );
+    assert_eq!(on_origin(origin.path()), "");
+    let kept = git(root, &["rev-parse", BRANCH]);
+
+    git(root, &["config", "--unset", "remote.origin.pushurl"]);
+    let named = named_command(&failed);
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
+    let again = cli(root, &named, None);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again));
+    assert_eq!(on_origin(origin.path()), kept);
 }
 
 /// Two people repeat a failed claim at the same moment: one gets the task.
@@ -343,36 +528,22 @@ fn two_people_who_repeat_at_once_get_one_claim() {
 /// success, or while it runs. Neither counts as this claim's push.
 #[test]
 fn a_push_that_somebody_else_made_first_is_not_this_claim() {
-    let real = String::from_utf8(
-        std::process::Command::new("sh")
-            .args(["-c", "command -v git"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap();
-    let real = real.trim();
     for before_connecting in [true, false] {
         let dir = fixture();
         let root = dir.path();
         let origin = with_bare_origin(root);
         let main = git(root, &["rev-parse", "main"]);
         let theirs = format!(
-            "'{real}' --git-dir='{}' update-ref refs/heads/{BRANCH} {main}",
+            "git --git-dir='{}' update-ref refs/heads/{BRANCH} {main}",
             origin.path().display()
         );
-        let bin = tempfile::tempdir().unwrap();
         let hooks = push_hook(root);
-        if before_connecting {
-            executable(
-                bin.path(),
-                "git",
-                &format!("#!/bin/sh\nfor arg do\n if [ \"$arg\" = push ]; then {theirs}; fi\ndone\nexec '{real}' \"$@\"\n"),
-            );
-        } else {
+        let bin = before_connecting.then(|| git_that_runs_before_a_push(&theirs));
+        if !before_connecting {
             executable(hooks.path(), "pre-push", &format!("#!/bin/sh\n{theirs}\n"));
         }
-        let out = cli(root, &["work", "claim", "TSK-001"], Some(bin.path()));
+        let bin = bin.as_ref().map(tempfile::TempDir::path);
+        let out = cli(root, &["work", "claim", "TSK-001"], bin);
         assert!(!out.status.success(), "{before_connecting}: {}", text(&out));
         assert_eq!(on_origin(origin.path()), main);
         let again = claim(root);

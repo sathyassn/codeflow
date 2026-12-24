@@ -263,35 +263,45 @@ pub(crate) fn claimed_branch(repo: &Repository, task: &str) -> Result<Option<Str
     Ok(if found.len() == 1 { found.pop() } else { None })
 }
 
-/// The local ref naming the commit a standalone claim published. It stands
-/// beside the claim ref, whose format older versions read, not inside it.
-fn head_ref(branch: &str) -> String {
-    format!("refs/codeflow/claim-heads/{branch}")
+/// The local mark of a claim that is not yet published: it names the commit
+/// to push. Only a claim with this mark may repeat its push. It goes when the
+/// push succeeds and when the claim is released, while the claim ref, whose
+/// format older versions read, can stay for `work release --remote`.
+fn unpushed_ref(branch: &str) -> String {
+    format!("refs/codeflow/claims-unpushed/{branch}")
 }
 
-/// Note `head`, the commit that holds a standalone claim's new record.
+/// Mark the claim of `branch` as not yet published at `head`, or remove its
+/// mark.
 ///
 /// # Errors
-/// Returns the reason Git refused the write.
-pub(crate) fn record_head(root: &Path, branch: &str, head: Oid) -> Result<(), String> {
+/// Returns the reason the mark cannot be read, written or removed.
+pub(crate) fn set_unpushed(root: &Path, branch: &str, head: Option<Oid>) -> Result<(), String> {
     let repo = Repository::discover(root).map_err(|e| e.to_string())?;
-    repo.reference(&head_ref(branch), head, true, "record work claim head")
-        .map_err(|e| e.to_string())?;
+    let name = unpushed_ref(branch);
+    if let Some(head) = head {
+        repo.reference(&name, head, true, "mark unpushed claim")
+            .map_err(|e| format!("cannot write the unpushed mark: {e}"))?;
+    } else if unpushed(&repo, branch)?.is_some() {
+        repo.find_reference(&name)
+            .and_then(|mut mark| mark.delete())
+            .map_err(|e| format!("cannot remove the unpushed mark: {e}"))?;
+    }
     Ok(())
 }
 
-/// The commit [`record_head`] noted for `branch`, or none.
+/// The commit [`set_unpushed`] noted for `branch`, or none.
 ///
 /// # Errors
 /// Refuses a non-direct ref and a Git error other than an absent ref.
-pub(crate) fn recorded_head(repo: &Repository, branch: &str) -> Result<Option<Oid>, String> {
-    match repo.find_reference(&head_ref(branch)) {
+pub(crate) fn unpushed(repo: &Repository, branch: &str) -> Result<Option<Oid>, String> {
+    match repo.find_reference(&unpushed_ref(branch)) {
         Ok(reference) => reference
             .target()
             .map(Some)
-            .ok_or_else(|| "cannot read claim head: not a direct reference".into()),
+            .ok_or_else(|| "cannot read the unpushed mark: not a direct reference".into()),
         Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
-        Err(e) => Err(format!("cannot read claim head: {e}")),
+        Err(e) => Err(format!("cannot read the unpushed mark: {e}")),
     }
 }
 
@@ -312,11 +322,6 @@ pub(crate) fn delete(root: &Path, branch: &str) -> Result<bool, String> {
         return Err(format!(
             "refusing to delete non-direct claim base ref '{ref_name}'"
         ));
-    }
-    if recorded_head(&repo, branch)?.is_some() {
-        repo.find_reference(&head_ref(branch))
-            .and_then(|mut head| head.delete())
-            .map_err(|e| format!("cannot remove claim head: {e}"))?;
     }
     reference
         .delete()
@@ -602,12 +607,15 @@ mod tests {
             .unwrap();
         assert_eq!(read.revision, oid.to_string());
         let repo = Repository::open(root).unwrap();
-        let head = || recorded_head(&repo, "task/TSK-001-direct").unwrap();
-        assert_eq!(head(), None);
-        record_head(root, "task/TSK-001-direct", oid).unwrap();
-        assert_eq!(head(), Some(oid));
+        let mark = || unpushed(&repo, "task/TSK-001-direct").unwrap();
+        assert_eq!(mark(), None);
+        set_unpushed(root, "task/TSK-001-direct", Some(oid)).unwrap();
+        assert_eq!(mark(), Some(oid));
+        for _ in 0..2 {
+            set_unpushed(root, "task/TSK-001-direct", None).unwrap();
+            assert_eq!(mark(), None);
+        }
         assert!(delete(root, "task/TSK-001-direct").unwrap());
-        assert_eq!(head(), None, "a released claim keeps no head");
         assert!(!delete(root, "task/TSK-001-direct").unwrap());
         assert!(recorded(root, "TSK-001", "task/TSK-001-direct", "main")
             .unwrap()
