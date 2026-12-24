@@ -1,0 +1,11 @@
+id = "TSK-1789"
+uid = "dec35aec-773b-4e56-98f7-54c840823d59"
+kind = "TSK"
+title = "Remove the parser unsafe-libyaml, or decide again about its exception RUSTSEC-2024-0449"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:43:42Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
