@@ -1,0 +1,11 @@
+id = "TSK-1785"
+uid = "0bfbcb98-e2b3-4bce-8558-bc3112f8608a"
+kind = "TSK"
+title = "An expired review date of a dependency exception opens a task and stops nothing"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:42:58Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
