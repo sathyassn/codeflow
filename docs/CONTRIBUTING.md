@@ -16,6 +16,10 @@ CodeFlow is a Rust CLI. Changes land through pull requests.
   enforce this.
 - Branch names use a `type/kebab-name` prefix (`feat/`, `fix/`, `docs/`,
   `refactor/`, `test/`, `chore/`, …).
+- This repository is public. Before anyone reviews a text meant for it, such as
+  a plan, a document, a commit message or a pull request, its author checks it
+  for names of private repositories, machines, people and customers and for
+  internal item numbers, and takes them out.
 
 ## Getting started
 
