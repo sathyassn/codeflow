@@ -1334,7 +1334,9 @@ fn loop_bound_problems(label: &str, text: &str) -> Vec<String> {
         .map(|clause| format!("{label}: loop bound lost `{clause}`"))
         .collect();
     if content.contains("two rounds") || content.contains("two evidence-moving rounds") {
-        problems.push(format!("{label}: states a two-round bound ADR-0076 removed"));
+        problems.push(format!(
+            "{label}: states a two-round bound ADR-0076 removed"
+        ));
     }
     if content.contains("no round cap") {
         problems.push(format!("{label}: says there is no round cap"));
@@ -1364,9 +1366,7 @@ fn loop_bound_means_the_same_in_the_orchestrator_and_the_reference() {
 
     let mut problems = loop_bound_problems("orchestrator", invariant);
     problems.extend(loop_bound_problems("autonomy.md", section));
-    if !normalized(section)
-        .contains("privacy, security and loss of data still hold the merge")
-    {
+    if !normalized(section).contains("privacy, security and loss of data still hold the merge") {
         problems.push("autonomy.md: the section lost what still holds a merge".to_string());
     }
     if !normalized(section).contains("it stays open until it is fixed") {

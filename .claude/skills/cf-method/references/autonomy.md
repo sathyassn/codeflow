@@ -295,11 +295,13 @@ with the action that current state needs.
 
 ## Settled dissent
 
-Plan settlement and review end on evidence, with no round cap (CodeFlow
-ADR-0076). A repeated attempt without a new hypothesis or changed evidence is
-not progress; when repairs stop producing evidence, the owner changes
-strategy with fresh evidence or surfaces a real block. That never closes a
-material finding: it stays open until it is fixed. If two seats then still
+Plan settlement and review each take one review, one repair and one check of
+the repair (CodeFlow ADR-0076, note of 2026-12-23). A repeated attempt
+without a new hypothesis or changed evidence is not progress. When the check
+of a repair still finds a material fault, the work is cut smaller, or it goes
+out with an owner and a date for the repair; privacy, security and loss of
+data still hold the merge. Neither closes the finding: it stays open until it
+is fixed. If two seats then still
 disagree on a reversible choice inside the accepted outcome, the Claude
 judgment primary settles it. The plan records `SETTLED_DISSENT`
 with the item, both verdicts, the evidence, and why the item is reversible.

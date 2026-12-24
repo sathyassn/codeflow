@@ -78,13 +78,13 @@ assurance.
    c. On `changes_requested`, act on the findings as
       `cf-model-orchestrator/resources/quality/findings.md` sets out: one
       batch, fixed in this PR, each material fix confirmed by its finder on
-      the delta. No
-      cycle count decides: continue while repairs produce relevant evidence;
-      diagnose a stalled mechanism, an invalid assumption or a materially
-      changed scope (split, redesign, or surface the operator-owned
-      decision). If the workspace has the `hill-climbing` skill installed,
-      follow its producer contract to fix defects across rounds and keep
-      earlier fixes covered by regression tests.
+      the delta. That is one review, one repair and one check of the repair.
+      If the check still finds a material fault, cut the work smaller or let
+      it go out with an owner and a date for the repair; privacy, security
+      and loss of data still hold the merge. Surface an operator-owned
+      decision. If the workspace has the `hill-climbing` skill installed,
+      follow its producer contract inside that one repair and keep earlier
+      fixes covered by regression tests.
    d. **Verify**: targeted tests, the checks that read what changed as
       "Prove it at every surface" says (for example `cargo test -p <crate>`,
       `codeflow test --mode essential --only <target>`),

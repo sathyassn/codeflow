@@ -18,7 +18,7 @@ Four rules hold everywhere:
 - Planning happens only when a brief or spec is broken into an epic and its
   tasks.
 - Review runs at the four stages "Review verdicts" in the discipline rules
-  states, and no round count or other hard number decides anything. "When a
+  states: one review, one repair and one check of the repair. "When a
   check fails or an issue turns up" there decides every failure and finding.
 - Only the operator adds process (section 8).
 
@@ -193,18 +193,19 @@ reviewer; another task's criteria are never changed from this PR.
                                  <material findings?> --no--> reviewed head;
                                           | yes                nits recorded
                                           v
-                                 fix in the same PR; the finder confirms
-                                 (a small fix with a failing probe: rerun
-                                 that probe and the affected tests)
+                                 one repair in the same PR; the finder
+                                 checks it once (a small fix with a failing
+                                 probe: rerun that probe and the affected
+                                 tests)
                                           |
                                           v
-                                 <repairs producing relevant evidence?>
-                                   | yes              | no
+                                 <material fault left?>
+                                   | no               | yes
                                    v                  v
-                                 back to review    diagnose the stalled mechanism,
-                                                   the invalid assumption or the
-                                                   changed scope; split, redesign
-                                                   or ask the operator
+                                 reviewed head     cut the work smaller, or let it
+                                                   go out with an owner and a date
+                                                   for the repair; privacy, security
+                                                   and data loss hold the merge
 
  PER BATCH
  reviewed heads (small, in dependency order)
@@ -258,9 +259,8 @@ reviewer; another task's criteria are never changed from this PR.
   primary reads hosted results once at batch assembly. A bounded wait applies
   only where an adopted policy requires hosted checks green before landing.
 - The PR stays a draft until its required evidence exists.
-- The review stages, the finder's delta confirmation, the final holistic
-  pass and when review ends are stated once in the discipline rules,
-  "Review verdicts".
+- The review stages, the one check of the repair and when review ends are
+  stated once in the discipline rules, "Review verdicts".
 - A later task may build on a predecessor's exact reviewed head before that
   predecessor lands, named with `--on TSK-A@<sha>`. The predecessor still
   lands first; a change to it after review means rebase and recheck.
