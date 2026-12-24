@@ -604,14 +604,9 @@ again:
 |---|---|---|
 | Before `CHANGELOG.md` was replaced | The old file, and after a kill perhaps `.CHANGELOG.md.<random>.partial` | Starts again. It leaves the partial file and names it under `left_in_place` in its answer, because a person may have made it. Look at it, then delete it |
 | Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged, also when only `none` entries are left; refuses another date or summary |
+| Between two fragments, in a repository without an archive | The new section and the fragments not yet removed | Can need a repair by hand: it accepts the section only when the fragments left compose all of it. If it refuses, check that the section holds their entries, remove them and run the command again |
 | By a kill, just as a fragment was moved | `changelog.d/.<name>.md.<random>.removing` with the fragment's text | Refuses the misnamed file. Delete it if it is empty; otherwise rename it to `<name>.md`, or compare the two if that file is there again. Then run the command again |
 | Before `sync` ended | The new section and old version stamps, `Cargo.toml` old or new as a whole | Runs `sync` |
-
-Without an archive there is one limit: a run that stopped between two fragments
-can need a repair by hand, because the next run accepts the written section only
-when the fragments still there compose all of it. If it refuses, check that the
-section holds the entries of the fragments left, remove those fragments and run
-`assemble` again.
 
 **A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
 changelog and never changes, and `CHANGELOG.md` follows the
