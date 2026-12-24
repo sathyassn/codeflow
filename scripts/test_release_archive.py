@@ -1161,7 +1161,38 @@ class ArchivedAssembleTests(ArchiveCase):
                 self.assertEqual(left, ["TSK-001.md", "TSK-002.md"])
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
-    def change_before_removal(self, change: Callable[[Path], None], *, after_move: bool = False) -> None:
+    def test_a_fragment_added_during_the_run_is_left_and_named(self) -> None:
+        late = self.repo.root / "changelog.d/TSK-003.md"
+
+        def add_after(real: Callable[..., object]) -> Callable[..., object]:
+            def adding(*args: object, **values: object) -> object:
+                result = real(*args, **values)
+                if not late.exists():
+                    self.repo.fragment("TSK-003", [("patch", "Fix the lexer")], "Fixed")
+                return result
+            return adding
+
+        for name, owner, step in [
+            ("after the fragments were read", release, "read_fragments"),
+            ("after they were composed", release, "pending_text"),
+            ("after the changelog was written", release, "replace_source"),
+            ("after the others were removed", release, "remove_fragments"),
+        ]:
+            with self.subTest(name):
+                with mock.patch.object(owner, step, add_after(getattr(owner, step))):
+                    answer = self.assemble()
+                self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), self.EXPECTED)
+                self.assertEqual([path.name for path in late.parent.iterdir()], ["TSK-003.md"])
+                self.assertIn("Fix the lexer", late.read_text())
+                self.assertEqual((answer["status"], answer["version"]), ("assembled", "2.1.0"))
+                self.assertEqual(answer["fragments"], ["changelog.d/TSK-001.md", "changelog.d/TSK-002.md"])
+                self.assertEqual(answer["added_later"], ["changelog.d/TSK-003.md"])
+                late.unlink()
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+        self.assertNotIn("added_later", self.assemble())
+        self.finished()
+
+    def change_before_removal(self, change: Callable[[Path], None], *, after_move: bool = False) -> dict[str, object]:
         """Run `assemble` while `change` is made to TSK-002.md in the last
         moment: before the tool moves it away, or right after."""
         fragment, done = self.repo.root / "changelog.d/TSK-002.md", []
@@ -1186,7 +1217,7 @@ class ArchivedAssembleTests(ArchiveCase):
             unlink(path, *args, **values)
 
         with mock.patch.object(release.os, "replace", moving), mock.patch.object(Path, "unlink", removing):
-            self.assemble()
+            return self.assemble()
 
     def test_a_fragment_changed_in_the_last_moment_is_kept(self) -> None:
         old = (self.repo.root / "changelog.d/TSK-002.md").read_text()
@@ -1218,8 +1249,8 @@ class ArchivedAssembleTests(ArchiveCase):
         # An editor writes a new file under the name that has just become free.
         new = "### Fixed\n\n<!-- codeflow:release-impact patch -->\n- **Fix both parsers.**\n"
         fragment = self.repo.root / "changelog.d/TSK-002.md"
-        with self.assertRaisesRegex(release.ReleaseError, "differs from the section the fragments compose"):
-            self.change_before_removal(lambda path: path.write_text(new), after_move=True)
+        answer = self.change_before_removal(lambda path: path.write_text(new), after_move=True)
+        self.assertEqual(answer["added_later"], ["changelog.d/TSK-002.md"])
         self.assertEqual([(path.name, path.read_text()) for path in fragment.parent.iterdir()], [("TSK-002.md", new)])
 
     def test_a_changed_fragment_never_replaces_a_newer_one(self) -> None:

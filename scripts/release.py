@@ -1157,13 +1157,15 @@ def pending_text(
     assembling: bool = False,
     archived: bool = False,
     head: VersionHead | None = None,
+    fragments: list[tuple[str, str]] | None = None,
 ) -> Pending:
     """The one reader of pending entries (ADR-0082). `source` is a commit or
     tree, or a worktree path for `sync` and `assemble`. Without fragments it
     returns CHANGELOG.md unchanged. With them it composes the pending section
     under the baseline bumped once by the highest impact and inserts it
     where `assemble` writes it, above the newest published section. `head`,
-    which `assemble` gives, adds the date, the summary and the link.
+    which `assemble` gives, adds the date, the summary and the link. It also
+    gives the `fragments` it has read, so they are not read a second time.
 
     A tree holds pending entries in one carrier. Fragments beside a written
     pending section are refused, except while `assembling`, where the
@@ -1175,7 +1177,8 @@ def pending_text(
     else:
         written = file_at_ref(source, "CHANGELOG.md", cwd=cwd).decode()
     try:
-        fragments = read_fragments(source, cwd=cwd)
+        if fragments is None:
+            fragments = read_fragments(source, cwd=cwd)
     except ReleaseError:
         if not lenient:
             raise
@@ -2403,9 +2406,9 @@ def synced_changelog(
     return text
 
 
-def synchronize(args: argparse.Namespace) -> dict[str, str]:
-    """What `sync` does, and `assemble` as its last step. The caller holds the
-    lock of `one_run`."""
+def synchronize(args: argparse.Namespace, fragments: list[tuple[str, str]] | None = None) -> dict[str, str]:
+    """What `sync` does, and `assemble` as its last step, when none of the
+    `fragments` it read is left. The caller holds the lock of `one_run`."""
     # Resolve and validate every metadata input before the first write.
     config, state = load_config(args.config), get_host_state(args)
     baseline = resolve_baseline(config, state, cwd=args.root)
@@ -2420,7 +2423,7 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     # The target comes from the worktree's fragments and any written section
     # through the one reader; a section is never written here (ADR-0082).
     composed = pending_text(
-        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived
+        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, fragments=fragments
     )
     version, _, _ = expected_pending(
         composed.text, baseline, config, strict=False, archive=logs.archive
@@ -2486,9 +2489,14 @@ def assemble(args: argparse.Namespace) -> None:
     only when the version stamps or the heading are not those of its entries.
 
     Everything is checked before the first write. A run stopped between two
-    writes is finished by running the same command again."""
+    writes is finished by running the same command again. It reads the fragments
+    once; what lies there at the end came later, and the answer names it."""
     with one_run(args.root):
-        print(json.dumps({**assemble_version(args), **partial_files(args.root)}, sort_keys=True))
+        result = {**assemble_version(args), **partial_files(args.root)}
+        files = [path for path in (args.root / FRAGMENT_DIR).rglob("*") if not path.is_dir()]
+        if files:
+            result["added_later"] = sorted(path.relative_to(args.root).as_posix() for path in files)
+        print(json.dumps(result, sort_keys=True))
 
 
 def remove_fragment(path: Path, text: str) -> None:
@@ -2542,10 +2550,11 @@ def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
     logs = read_changelogs(args.root, cwd=args.root, config=config)
     archived = logs.archive is not None
     head = version_head(args, logs.repository)
-    # Read before they are composed: a later change is seen when they go.
-    read = dict(read_fragments(args.root, cwd=args.root))
+    # Read once, for the text and for the removal. A later change is seen when
+    # they go, and a fragment added later is left alone.
+    read = read_fragments(args.root, cwd=args.root)
     composed = pending_text(
-        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head
+        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head, fragments=read
     )
     validate_changelogs(replace(logs, text=composed.text), baseline, config, cwd=args.root)
     if logs.archive is not None:
@@ -2563,15 +2572,14 @@ def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
         if set(stamps.values()) == {version} and synced_text == composed.text:
             return {"status": "nothing to assemble", "fragments": []}
         # Stopped after the last fragment was removed: only `sync` is left.
-        return {**synchronize(args), "status": "assembled", "fragments": []}
+        return {**synchronize(args, []), "status": "assembled", "fragments": []}
     if set(stamps.values()) != {version}:
         workspace_manifest(args.root / "Cargo.toml", version)
     replace_source(args.root / CHANGELOG_PATH, composed.text)
-    remove_fragments(args.root, read, baseline)
-    directory = args.root / FRAGMENT_DIR
-    if directory.is_dir() and not any(directory.iterdir()):
-        directory.rmdir()
-    return {**synchronize(args), "status": "assembled", "fragments": sorted(composed.fragments)}
+    remove_fragments(args.root, dict(read), baseline)
+    with contextlib.suppress(OSError):
+        (args.root / FRAGMENT_DIR).rmdir()  # Refused by the system unless it is empty.
+    return {**synchronize(args, []), "status": "assembled", "fragments": sorted(composed.fragments)}
 
 
 def check_state(args: argparse.Namespace) -> None:
