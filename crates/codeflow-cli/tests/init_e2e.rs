@@ -1625,8 +1625,11 @@ fn fresh_scaffolds_install_the_holistic_fix_doctrine_and_update_brings_it() {
             );
             let develop = format!("{tree}/skills/cf-develop/SKILL.md");
             let current = read(&root, &develop);
-            let older = current.replace("cycle count decides", "Maximum 3 evidence-moving cycles");
-            assert_ne!(older, current, "{tier}: cf-develop lost the progress rule");
+            let older = current.replace(
+                "one review, one repair and one check of the repair",
+                "Maximum 3 evidence-moving cycles",
+            );
+            assert_ne!(older, current, "{tier}: cf-develop lost the review rule");
             record_as_installed(&root, &develop, Some(&older));
         }
         let writing = read(&root, ".codeflow/rules/writing.md");
