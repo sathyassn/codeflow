@@ -163,14 +163,17 @@ impl Run {
 
     /// Doubles, order and text that hides what follows it, over a whole
     /// file. A fault `old` already has is only a warning: the change did not
-    /// make it, and an archive cannot be edited to repair it.
+    /// make it, and an archive cannot be edited to repair it. Each old fault
+    /// excuses one new one.
     fn structure(&mut self, new: &Document<'_>, old: &Document<'_>) {
-        let known: BTreeSet<String> = old.structure().into_iter().map(|f| f.key).collect();
+        let mut known: Vec<String> = old.structure().into_iter().map(|f| f.key).collect();
         for fault in new.structure() {
-            let weight = if known.contains(&fault.key) {
-                Weight::Advice
-            } else {
-                Weight::Refused
+            let weight = match known.iter().position(|key| *key == fault.key) {
+                Some(at) => {
+                    known.swap_remove(at);
+                    Weight::Advice
+                }
+                None => Weight::Refused,
             };
             self.add(Some(fault.line), weight, fault.what, fault.form);
         }
@@ -300,6 +303,7 @@ impl Run {
 
     /// The groups of a version or a note and the entries in them. `ordered`
     /// is for a version; a release tool puts the groups of a note in order.
+    /// Only an entry with text fills a group.
     fn groups(&mut self, blocks: &[Block<'_>], known: &BTreeSet<String>, ordered: bool) {
         let mut seen: Vec<usize> = Vec::new();
         let mut open: Option<(usize, &str)> = None;
@@ -315,18 +319,15 @@ impl Run {
                     self.group(*line, name, &mut seen, ordered);
                 }
                 Block::Text(text) if open.is_some() => {
-                    filled = true;
                     self.advise(
                         text.line,
                         "this text is no entry".into(),
                         "start it with `- `, or move it into the summary".into(),
                     );
                 }
-                Block::Code => filled = true,
                 // The summary, or what `note` already named.
-                Block::Text(_) => {}
+                Block::Text(_) | Block::Code => {}
                 Block::List(entries) => {
-                    filled = true;
                     if open.is_none() && ordered {
                         self.advise(
                             entries.first().map_or(1, |entry| entry.text.line),
@@ -334,7 +335,8 @@ impl Run {
                             format!("put it under one of {}", group_names()),
                         );
                     }
-                    for entry in entries {
+                    for entry in entries.iter().filter(|entry| entry.text.has_text()) {
+                        filled = true;
                         let breaking = entry.breaking();
                         if !known.contains(&entry.key()) {
                             self.out.new_entry = true;

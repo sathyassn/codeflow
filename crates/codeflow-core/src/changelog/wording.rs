@@ -77,6 +77,16 @@ impl Prose {
         self.pieces.iter().all(|piece| piece.kind == Kind::Gap)
     }
 
+    /// Whether it says anything: a letter or a digit, inline code or an
+    /// address.
+    pub fn has_text(&self) -> bool {
+        self.pieces.iter().any(|piece| match piece.kind {
+            Kind::Words => piece.text.chars().any(char::is_alphanumeric),
+            Kind::Code => true,
+            Kind::Gap => false,
+        })
+    }
+
     pub fn address(&mut self) {
         self.skip = true;
     }

@@ -247,6 +247,27 @@ fn groups_are_known_single_filled_and_in_order() {
         let fault = only(&base.replacen(from, to, 1));
         assert!(fault.starts_with(expected), "{expected}\n{fault}");
     }
+    // Only an entry with text fills a group.
+    let entry = "- The search finds names with an accent again.\n";
+    for hollow in [
+        "```text\n- An example.\n```\n",
+        "-\n",
+        "- <!-- later -->\n",
+        "- ...\n",
+    ] {
+        let fault = only(&base.replacen(entry, hollow, 1));
+        assert!(
+            fault.starts_with("CHANGELOG.md:13 Refused the group `### Fixed` has no entry"),
+            "{hollow}{fault}"
+        );
+        let alone = judged("", &format!("## [Unreleased]\n\n### Fixed\n\n{hollow}"));
+        assert!(!alone.new_entry, "{hollow}");
+    }
+    let faults = told(&judged(OLD, &base.replacen(entry, "It finds them.\n", 1)));
+    assert!(
+        faults.iter().any(|f| f.contains("13 Refused the group")),
+        "{faults:?}"
+    );
     // The closing marks of a heading are no part of its name.
     let closed = base.replacen("### Fixed", "### Fixed ###", 1);
     assert_eq!(told(&judged(OLD, &closed)), Vec::<String>::new());
@@ -292,6 +313,20 @@ fn a_new_double_or_misplaced_version_is_refused_and_an_old_one_only_warned_about
     let faults = told(&judged(&doubled, &after));
     assert_eq!(faults.len(), 1, "{faults:#?}");
     assert!(faults[0].contains("Advice version 1.2.0 stands here a second time"));
+    // An old double excuses no fault of another kind.
+    let faults = told(&judged(&doubled, &late));
+    assert!(
+        faults[0].contains("Refused version 1.1.0 stands below"),
+        "{faults:?}"
+    );
+    // One old double excuses one double, not a third copy.
+    let tripled = with(&NEW_VERSION.repeat(3));
+    let faults = told(&judged(&doubled, &tripled));
+    assert_eq!(faults.len(), 2, "{faults:#?}");
+    for weight in ["Advice", "Refused"] {
+        let copy = format!("{weight} version 1.2.0 stands here a second time");
+        assert!(faults.iter().any(|f| f.contains(&copy)), "{faults:#?}");
+    }
 }
 
 #[test]
