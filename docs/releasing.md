@@ -593,6 +593,8 @@ key to make the hook pass.
 | A refusal | Names the fragment: a label two fragments share, a heading or kind it does not allow, an entry without a heading, marker or label, or a misnamed file |
 | `sync` | Stamps the version the fragments bump to and writes no section. Like `assemble`, it refuses a version whose section is too large to publish, and a `Cargo.toml` in which it cannot replace the version and nothing else, before its first write |
 | `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. In a repository with a changelog archive, described below, it also needs `--date YYYY-MM-DD --summary-file <file>`, and writes them with the comparison link; without an archive it refuses both options. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
+| One run at a time | `sync` and `assemble` share one lock for each work folder. While one runs, a second is refused and changes nothing. The lock ends with its process, also when that is killed. It is the file `codeflow-release.lock` in the folder's Git directory, and the file may stay there |
+| Whole files | Both commands write `CHANGELOG.md` and `Cargo.toml` to a temporary file and rename it, so each is the old file or the new one, never a part. `assemble` removes the fragments only when `CHANGELOG.md`, read again, holds their exact entries |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
 
 With an archive, a stopped `assemble` is finished by running the same command
@@ -600,9 +602,9 @@ again:
 
 | The run stopped | What is there | The next run |
 |---|---|---|
-| Before `CHANGELOG.md` was replaced | The old file, and perhaps `.CHANGELOG.md.partial` | Starts again |
+| Before `CHANGELOG.md` was replaced | The old file, and after a kill perhaps `.CHANGELOG.md.<random>.partial` | Removes the partial file and starts again |
 | Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged, also when only `none` entries are left; refuses another date or summary |
-| Before `sync` ended | The new section and old version stamps | Runs `sync` |
+| Before `sync` ended | The new section and old version stamps, `Cargo.toml` old or new as a whole | Runs `sync` |
 
 **A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
 changelog and never changes, and `CHANGELOG.md` follows the
@@ -619,12 +621,13 @@ that breaks one of these rules, and change nothing:
 | Rule | Detail |
 |---|---|
 | Plain files | Both are ordinary UTF-8 text files in the top folder. A missing or empty file, a link, a folder, a submodule and an executable file are refused, in a commit and in the working folder. Where git ignores the executable bit of the folder (`core.fileMode` is off), the one in its index counts |
-| The archive stays | Its bytes have the SHA-256 the setting names, also those of a version that is not released yet. Only `check-pr` compares it with the target: it is byte for byte the same, and the pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed, and neither is its setting |
-| Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held |
+| The archive stays | Its bytes have the SHA-256 the setting names, also those of a version that is not released yet. Only `check-pr` compares it with the target: it is byte for byte the same, and the pull request that adds it copies the target's `CHANGELOG.md` unchanged. It is never replaced or removed |
+| The setting stays | Once the target has an archive, `check-pr` refuses any change of `changelog` in `.release/config.json`: the name, the digest and the address. So the comparison links keep their address too, also when the project moves |
+| Released text | A release from before the archive has its text in the archive. A later release fixes both files: the archive, and every released version `CHANGELOG.md` held. The link lines of a version, such as `[guide]: docs/guide.md`, are part of its text; only its own comparison link is not |
 | Rewritten versions | A released version may stand in `CHANGELOG.md` as a rewrite when the archive holds its original. It needs no impact comments. Once it is on `main` it is frozen too |
 | Order | Newest first and no version twice, inside each file. A version may stand once in each |
 | Form of `CHANGELOG.md` | A link to the archive before the first version; for each version a real date, a summary before the first group, and exactly one link line that compares it with the published version before it. An older version without a verified public release was withdrawn and is skipped, also when its tag is still there. The local checks do not ask the host and count each local stable tag as published |
-| Links | A link into the archive leads to one of its headings. Every relative link in the archive leads to a file, so a page it links to stays or leaves a page behind |
+| Links | A link into the archive leads to one of its headings. `CHANGELOG.md` defines each link name once, because a reader follows only the first definition. Every relative link in the archive leads to a file, so a page it links to stays or leaves a page behind. A symbolic link does not count as a file, whatever it leads to |
 
 `check-pr` matches pending entries by label.
 
@@ -678,7 +681,7 @@ refused until the repair lands.
 | Configuration | Comes from the base, so a repair that changes `.release/config.json` is refused. The output names the invariant repaired |
 | Pending entries | A repair keeps every existing pending entry byte for byte. It may remove a whole fragment, a withdrawal of its labels, and never edits one. An edit waits for its own PR |
 | Changelog archive | A repair may put back only the archive whose SHA-256 the configuration names |
-| Rewritten versions | A repair never changes the words of a rewritten version, only its heading and its link. A changelog too broken to parse is read heading by heading. When the check cannot show that each released text stays the same, as after a lost heading or with two different texts for one version, it refuses the repair, and a person has to decide |
+| Rewritten versions | A repair never changes the words of a rewritten version or where its links lead, only its heading and its own comparison link. A changelog too broken to parse is read heading by heading. When the check cannot show that each released text stays the same, as after a lost heading or with two different texts for one version, it refuses the repair, and a person has to decide |
 | Baselines and manifest | When a repair touches a managed baseline or the manifest, each baseline carries the one managed stamp of the release version and the manifest records its exact hash |
 | Still enforced | Published sections are held to their exact public source. Version non-reuse and the impact floors still apply |
 | Authority for history | The base is always judged by the configuration it carries. A PR never supplies the authority for the history it is judged against |
@@ -717,6 +720,8 @@ What this changes:
 | Order of entries, also without an archive | In each group breaking entries stand first |
 | Checks before the first write, also without an archive | `assemble` checks the released text. `assemble` and `sync` check the size of the new version and the new text of `Cargo.toml` |
 | Size of a version, also without an archive | The pre-push preflight and `verify-publication` check it too, as `check-pr` and `check-state` already did |
+| Runs of `sync` and `assemble`, also without an archive | One at a time in a work folder. `Cargo.toml` is replaced as a whole. Fragments go only after `CHANGELOG.md` was read again |
+| Links in released text, also without an archive | Where a named link leads is part of the released text. Without an archive the links named after a version or `Unreleased` stay outside it, because the old changelog keeps them together at its end |
 | `assemble` without a fragment, also without an archive | It runs `sync` when the version stamps or the heading are not those of the entries, which it did not do before |
 
 What it costs:
@@ -725,6 +730,7 @@ What it costs:
 |---|---|
 | Two files | A reader finds the original of an old version in the archive |
 | Linked pages | A page the archive links to can only be removed when a page stays in its place |
+| The address | When the project moves to another address, the comparison links keep the old one. To change it, a person has to decide and change the tool first |
 | Mistakes | A mistake in a rewritten version on `main` is corrected by an erratum |
 | One check | When someone changes the archive and its digest together, in text no release holds yet, only `check-pr` sees it: it compares both trees, while `check-state` reads one |
 
