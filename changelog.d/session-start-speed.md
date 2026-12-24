@@ -8,6 +8,6 @@
   dependency on another line. Each commit and each record is now read once per
   run, and one Git process names the changed paths. The answers are the same:
   what the shared read cannot settle, such as a shallow clone or a missing
-  object, goes to the earlier check for that branch alone. Nothing is kept
+  object, goes to the earlier check for that branch or line. Nothing is kept
   between runs. A branch that landed as a squash or a rebase still takes one
   `git cherry` process each.
