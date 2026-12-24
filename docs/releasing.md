@@ -594,7 +594,7 @@ key to make the hook pass.
 | `sync` | Stamps the version the fragments bump to and writes no section. Like `assemble`, it refuses a version whose section is too large to publish, and a `Cargo.toml` in which it cannot replace the version and nothing else, before its first write |
 | `assemble` | `python3 scripts/release.py assemble --repository sathyassn/codeflow` writes the composed section into `CHANGELOG.md` above the newest published section, removes the fragments and runs `sync`. In a repository with a changelog archive, described below, it also needs `--date YYYY-MM-DD --summary-file <file>`, and writes them with the comparison link; without an archive it refuses both options. Its PR declares `Impact: none`: every entry keeps its label, impact and bytes. Run it last, just before publication: a PR that adds an entry after it lands writes into the section again, or runs `assemble` itself |
 | One run at a time | `sync` and `assemble` share one lock for each work folder. While one runs, a second is refused and changes nothing. The lock ends with its process, also when that is killed. It is the file `codeflow-release.lock` in the folder's Git directory, and the file may stay there |
-| Whole files | Both commands write `CHANGELOG.md` and `Cargo.toml` to a temporary file and rename it, so each is the old file or the new one, never a part. `assemble` removes the fragments only when `CHANGELOG.md`, read again, holds their exact entries |
+| Whole files | Both commands write `CHANGELOG.md` and `Cargo.toml` to a temporary file and rename it, so each is the old file or the new one, never a part. `assemble` removes the fragments only when `CHANGELOG.md`, read again, holds their exact entries. It moves each one to a private name first and compares it once more. A fragment that changed in the meantime goes back under its name, and the run stops and says what to do |
 | Publication | `release-notes`, which the dispatch runs, refuses a source that still holds a fragment |
 
 With an archive, a stopped `assemble` is finished by running the same command
@@ -604,7 +604,14 @@ again:
 |---|---|---|
 | Before `CHANGELOG.md` was replaced | The old file, and after a kill perhaps `.CHANGELOG.md.<random>.partial` | Removes the partial file and starts again |
 | Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged, also when only `none` entries are left; refuses another date or summary |
+| By a kill, just as a fragment was moved | `changelog.d/.<name>.md.<random>.removing` with the fragment's text | Refuses the misnamed file. Delete it if it is empty; otherwise rename it to `<name>.md`, or compare the two if that file is there again. Then run the command again |
 | Before `sync` ended | The new section and old version stamps, `Cargo.toml` old or new as a whole | Runs `sync` |
+
+Without an archive there is one limit: a run that stopped between two fragments
+can need a repair by hand, because the next run accepts the written section only
+when the fragments still there compose all of it. If it refuses, check that the
+section holds the entries of the fragments left, remove those fragments and run
+`assemble` again.
 
 **A changelog with an archive.** The archive, `CHANGELOG-ARCHIVE.md`, is the old
 changelog and never changes, and `CHANGELOG.md` follows the

@@ -2448,18 +2448,47 @@ def assemble(args: argparse.Namespace) -> None:
         print(json.dumps(assemble_version(args), sort_keys=True))
 
 
-def remove_fragments(root: Path, paths: list[str], baseline: Baseline) -> None:
-    """Remove the fragments `paths`, once CHANGELOG.md and each of them, read
-    again from the disk, show that the file holds their exact entries."""
+def remove_fragment(path: Path, text: str) -> None:
+    """Remove the fragment `path` if it still holds `text`, the one that went
+    into CHANGELOG.md. It first moves to a name only this run knows, so nothing
+    saved under its own name is removed. What cannot be removed goes back."""
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".removing", dir=path.parent)
+    os.close(handle)
+    private = Path(name)
+    try:
+        os.replace(path, private)
+    except BaseException:
+        private.unlink()  # Still the empty file made above.
+        raise
+    try:
+        if private.read_bytes() != text.encode("utf-8"):
+            fail(
+                f"{FRAGMENT_DIR}/{path.name} changed while `assemble` ran, so it stays; {CHANGELOG_PATH} holds "
+                "its earlier text. Write the new text there too, remove the fragment and run `assemble` again"
+            )
+        private.unlink()
+    except BaseException as error:
+        try:
+            os.link(private, path)  # Unlike a rename, it never replaces a newer file.
+        except OSError as blocked:
+            fail(f"{error}. The fragment is now {FRAGMENT_DIR}/{private.name}, since its own name is not free: {blocked}")
+        os.unlink(private)
+        raise
+
+
+def remove_fragments(root: Path, read: dict[str, str], baseline: Baseline) -> None:
+    """Remove the fragments in `read`, each with the text the run read, once
+    CHANGELOG.md and each of them, read again from the disk, show that the
+    file holds their exact entries."""
     section = pending_section(read_source(root / CHANGELOG_PATH), baseline, repair=False)
-    for path in paths:
+    for path in read:
         if section is None or not holds_entries(section, [(path, read_source(root / path))]):
             fail(
                 f"{CHANGELOG_PATH} as written does not hold the entries of {path}, so no fragment was "
                 "removed; one of the two changed while `assemble` ran"
             )
-    for path in paths:
-        (root / path).unlink()
+    for path, text in read.items():
+        remove_fragment(root / path, text)
 
 
 def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
@@ -2470,6 +2499,8 @@ def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
     logs = read_changelogs(args.root, cwd=args.root, config=config)
     archived = logs.archive is not None
     head = version_head(args, logs.repository)
+    # Read before they are composed: a later change is seen when they go.
+    read = dict(read_fragments(args.root, cwd=args.root))
     composed = pending_text(
         args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head
     )
@@ -2493,7 +2524,7 @@ def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
     if set(stamps.values()) != {version}:
         workspace_manifest(args.root / "Cargo.toml", version)
     replace_source(args.root / CHANGELOG_PATH, composed.text)
-    remove_fragments(args.root, list(composed.fragments), baseline)
+    remove_fragments(args.root, read, baseline)
     directory = args.root / FRAGMENT_DIR
     if directory.is_dir() and not any(directory.iterdir()):
         directory.rmdir()

@@ -4,6 +4,7 @@
 `Archived*` classes of test_release.py."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 import errno
 import io
@@ -1085,6 +1086,84 @@ class ArchivedAssembleTests(ArchiveCase):
                 left = sorted(path.name for path in (self.repo.root / "changelog.d").iterdir())
                 self.assertEqual(left, ["TSK-001.md", "TSK-002.md"])
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def change_before_removal(self, change: Callable[[Path], None], *, after_move: bool = False) -> None:
+        """Run `assemble` while `change` is made to TSK-002.md in the last
+        moment: before the tool moves it away, or right after."""
+        fragment, done = self.repo.root / "changelog.d/TSK-002.md", []
+        replace, unlink = release.os.replace, Path.unlink
+
+        def once() -> None:
+            if not done:
+                done.append(True)
+                change(fragment)
+
+        def moving(source: Path, target: Path) -> None:
+            ours = Path(source).name == fragment.name
+            if ours and not after_move:
+                once()
+            replace(source, target)
+            if ours and after_move:
+                once()
+
+        def removing(path: Path, *args: object, **values: object) -> None:
+            if path == fragment:  # A tool that removes it without a move.
+                once()
+            unlink(path, *args, **values)
+
+        with mock.patch.object(release.os, "replace", moving), mock.patch.object(Path, "unlink", removing):
+            self.assemble()
+
+    def test_a_fragment_changed_in_the_last_moment_is_kept(self) -> None:
+        old = (self.repo.root / "changelog.d/TSK-002.md").read_text()
+        second = "\n<!-- codeflow:release-impact patch -->\n- **Fix the lexer.**\n"
+        for name, before, new in [
+            ("other words", old, old.replace("Fix the parser", "Fix both parsers")),
+            ("one more entry", old, old + second),
+            ("one entry less", old + second, old),
+            ("no fragment any more", old, "Notes for later\n"),
+        ]:
+            with self.subTest(name):
+                fragment = self.repo.root / "changelog.d/TSK-002.md"
+                fragment.write_text(before)
+                with self.assertRaisesRegex(release.ReleaseError, "changelog.d/TSK-002.md changed while `assemble` ran"):
+                    self.change_before_removal(lambda path, new=new: path.write_text(new))
+                self.assertEqual([path.name for path in fragment.parent.iterdir()], ["TSK-002.md"])
+                self.assertEqual(fragment.read_text(), new)
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_the_text_of_a_changed_fragment_can_be_brought_over_by_hand(self) -> None:
+        with self.assertRaisesRegex(release.ReleaseError, "Write the new text there too, remove the fragment"):
+            self.change_before_removal(lambda path: path.write_text(path.read_text().replace("Fix the", "Fix each")))
+        self.edit("CHANGELOG.md", "Fix the parser", "Fix each parser")
+        (self.repo.root / "changelog.d/TSK-002.md").unlink()
+        self.assertEqual(self.assemble()["status"], "nothing to assemble")
+        self.verdict(impact="patch", withdrawal="clearer words")
+
+    def test_a_fragment_saved_again_after_the_move_is_kept(self) -> None:
+        # An editor writes a new file under the name that has just become free.
+        new = "### Fixed\n\n<!-- codeflow:release-impact patch -->\n- **Fix both parsers.**\n"
+        fragment = self.repo.root / "changelog.d/TSK-002.md"
+        with self.assertRaisesRegex(release.ReleaseError, "differs from the section the fragments compose"):
+            self.change_before_removal(lambda path: path.write_text(new), after_move=True)
+        self.assertEqual([(path.name, path.read_text()) for path in fragment.parent.iterdir()], [("TSK-002.md", new)])
+
+    def test_a_changed_fragment_never_replaces_a_newer_one(self) -> None:
+        # Changed before the move and saved again after it: both texts stay.
+        fragment, real = self.repo.root / "changelog.d/TSK-002.md", Path.read_bytes
+        read = []
+
+        def saved_again(path: Path) -> bytes:
+            data = real(path)
+            if path.name.endswith(".removing") and path.name.startswith(".TSK-002.md.") and not read:
+                read.append(path)
+                fragment.write_text("newer\n")
+            return data
+
+        with mock.patch.object(Path, "read_bytes", saved_again):
+            with self.assertRaisesRegex(release.ReleaseError, r"now changelog.d/\.TSK-002\.md\..*\.removing"):
+                self.change_before_removal(lambda path: path.write_text("changed\n"))
+        self.assertEqual(sorted(path.read_text() for path in fragment.parent.iterdir()), ["changed\n", "newer\n"])
 
     def test_a_run_stopped_while_it_writes_the_manifest_is_finished_by_the_next(self) -> None:
         self.repo.write_stamps("2.0.0")
