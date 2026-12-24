@@ -1409,7 +1409,7 @@
     ".agents/skills/cf-ship/references/pr-evidence.md": {
       "src": "agents/skills/cf-ship/references/pr-evidence.md",
       "ownership": "managed",
-      "sha256": "f965e9463a415379331223357eef15671956f124eaab1fbf71d8cf0cec09ef00",
+      "sha256": "d7e2afd2fd744581e1bb9d8ed44104dd091b85cbe188297a4502821fbece5d8d",
       "exec": false
     },
     ".agents/skills/cf-ship/references/release-integration.md": {
@@ -2855,7 +2855,7 @@
     ".claude/skills/cf-ship/references/pr-evidence.md": {
       "src": "agents/skills/cf-ship/references/pr-evidence.md",
       "ownership": "managed",
-      "sha256": "f965e9463a415379331223357eef15671956f124eaab1fbf71d8cf0cec09ef00",
+      "sha256": "d7e2afd2fd744581e1bb9d8ed44104dd091b85cbe188297a4502821fbece5d8d",
       "exec": false
     },
     ".claude/skills/cf-ship/references/release-integration.md": {
@@ -2933,7 +2933,7 @@
     ".codeflow/rules/git-rules.md": {
       "src": "rules/git-rules.md",
       "ownership": "managed",
-      "sha256": "12ef4a0c6294b67016197a8e8ee9f4deef981c526036e9c8e99c757e6bf23216",
+      "sha256": "efabb7db7534e56f3a5abba58fafef0051f0e1ba1a4a62a8092bd03750861643",
       "exec": false
     },
     ".codeflow/rules/workflow-discipline.md": {
