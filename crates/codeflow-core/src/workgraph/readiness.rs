@@ -1005,10 +1005,9 @@ fn tasks_of_tip<'a>(
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
-    let _judgment = history::judgment();
     // The targets and the dependencies on other lines hold mostly the same
     // records: each blob is opened once for this one view.
-    let _records = super::work_start::records_once();
+    let _view = (history::judgment(), super::work_start::records_once());
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
