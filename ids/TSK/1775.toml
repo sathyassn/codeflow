@@ -1,0 +1,11 @@
+id = "TSK-1775"
+uid = "620c2fd2-62c0-42f7-9db6-66ec930492e7"
+kind = "TSK"
+title = "Look for secrets in merges that Git makes by itself"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:40:52Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
