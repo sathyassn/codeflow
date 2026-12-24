@@ -22,13 +22,16 @@ from release_fixture import (
     BOOTSTRAP_ARCHIVE,
     CODEFLOW,
     PUBLISHED_CHANGELOG,
+    REWRITTEN,
     SCRIPT,
+    STANDARD_PREAMBLE,
     Repository,
     check_pr_json,
     check_state_json,
     command,
     fake_updater,
     release,
+    standard_section,
 )
 
 
@@ -2093,26 +2096,36 @@ class TypedRepairTests(unittest.TestCase):
         config["legacy_pending_group"]["sha256"] = digest
         self.repo.write(".release/config.json", json.dumps(config, indent=2) + "\n")
         entry = "<!-- codeflow:release-impact patch -->\n- **New fix.** landed in the group\n\n"
-        broken = (
-            "# Changelog\n\n## [3.0.0]\n\n"
-            f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
-            f"### Fixed\n\n{entry}- **Old fix.** kept\n<!-- codeflow:legacy-group-end -->\n\n"
-            "## [2.0.0] - 2026-01-01\n\n- public\n"
-        )
-        self.repo.write("CHANGELOG.md", broken)
+
+        def changelog(body: str) -> str:
+            if self.archived:
+                return STANDARD_PREAMBLE + standard_section("3.0.0", body) + REWRITTEN
+            return f"# Changelog\n\n## [3.0.0]\n\n{body}\n\n## [2.0.0] - 2026-01-01\n\n- public\n"
+
+        begin = f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
+        end = "\n<!-- codeflow:legacy-group-end -->"
+        self.repo.write("CHANGELOG.md", changelog(f"{begin}### Fixed\n\n{entry}- **Old fix.** kept{end}"))
         self.repo.write_stamps("3.0.0")
         self.base = self.repo.commit("fix: the new fix")
-        repaired = (
-            "# Changelog\n\n## [3.0.0]\n\n### Fixed\n\n" + entry +
-            f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
-            f"{backlog}\n<!-- codeflow:legacy-group-end -->\n\n"
-            "## [2.0.0] - 2026-01-01\n\n- public\n"
-        )
+        repaired = changelog(f"### Fixed\n\n{entry}{begin}{backlog}{end}")
         self.repo.write("CHANGELOG.md", repaired)
         head = self.repo.commit("docs(changelog): move the entry out of the group")
         result = self.check(head)
         self.assertEqual(result["repair"], "legacy marker is not the bounded bootstrap group")
         self.assertEqual((result["added"], result["edited"]), ([], []))
+        # The repair keeps the group, its bytes and the words of the entry.
+        without = repaired.replace(f"{begin}{backlog}{end}", "").replace("3.0.0", "2.0.1")
+        for why, changed, version, message in [
+            ("the group's bytes", repaired.replace("kept", "changed"), "3.0.0", "is not the bounded bootstrap group"),
+            ("the entry's words", repaired.replace("landed in", "stood in"), "3.0.0", "keeps every existing pending"),
+            ("no group", without, "2.0.1", "requires withdrawal rationale"),
+        ]:
+            with self.subTest(why):
+                self.repo.write("CHANGELOG.md", changed)
+                self.repo.write_stamps(version)
+                head = self.repo.commit("docs(changelog): change more than the repair needs")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.check(head)
 
     def test_manifest_hashes_must_be_the_managed_baselines(self) -> None:
         for version, commit in [("2.0.0", True), ("2.0.1", False)]:
@@ -3866,7 +3879,6 @@ class ArchivedEntryEditTests(EntryEditTests):
 
 class ArchivedTypedRepairTests(TypedRepairTests):
     archived = True
-    test_an_entry_moved_out_of_the_legacy_group_is_a_repair = None  # type: ignore[assignment]
 
 
 class ArchivedPreflightTests(PreflightTests):
@@ -3879,6 +3891,8 @@ class ArchivedFragmentPullRequestTests(ArchivedPullRequestTests):
 
 class ArchivedFragmentTypedRepairTests(ArchivedTypedRepairTests):
     carrier = "fragments"
+    # The bounded legacy group lives only in the written section.
+    test_an_entry_moved_out_of_the_legacy_group_is_a_repair = None  # type: ignore[assignment]
 
 
 if __name__ == "__main__":
