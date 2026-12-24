@@ -1680,8 +1680,9 @@ fn the_documented_hook_example_warns_on_a_passed_review_date() {
     let (ok, text) = step(&register("2020-01-31"), &ONE);
     assert!(ok, "{text}");
     assert!(
-        text.contains("::warning::the review date 2020-01-31 of the exception for GHSA-a has passed")
-            && text.contains("codeflow task new --standalone-reason"),
+        text.contains(
+            "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed"
+        ) && text.contains("codeflow task new --standalone-reason"),
         "{text}"
     );
     let (ok, text) = step(&register("2999-01-31"), &ONE);
