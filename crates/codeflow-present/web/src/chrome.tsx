@@ -22,7 +22,7 @@ import type {
 } from "./contracts";
 import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
-import { ThreadRail, THREAD_EVENT } from "./threads";
+import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
@@ -234,8 +234,16 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const composerTextRef = useRef<HTMLTextAreaElement>(null);
   const regionDraftRef = useRef<RegionDraft | null>(null);
   // Held from the first step of a submit to its end (C071-1): crop fitting
-  // awaits, and nothing that goes into the review may change meanwhile.
+  // awaits, and nothing that goes into the review may change meanwhile. A
+  // withdrawal and the end of the session hold it too, so only one of the
+  // three is under way. Taking it returns false while another has it.
   const submittingRef = useRef(false);
+  const hold = (on: boolean): boolean => {
+    if (on && submittingRef.current) return false;
+    submittingRef.current = on;
+    setBusy(on);
+    return true;
+  };
   // The notes being saved, by the pin each was written on. A note joins the
   // list only once its picture is made, so a review waits for these first.
   const savesRef = useRef(new Map<PendingPin, Promise<void>>());
@@ -1013,7 +1021,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   /* ─── Pin → float → composer (qualified Comment flow) ─── */
   function pinCapture(captured: CapturedTarget, clientX: number, clientY: number, opts?: PinOptions): void {
     if (submittingRef.current) {
-      setStatus("The review is being sent. Add the note when it is done.");
+      setStatus("Still sending. Add the note when it is done.");
       return;
     }
     if (heldByEditor()) return;
@@ -1309,14 +1317,12 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // Waits until every note being saved is in the list, with its picture or
   // without one. The review is held meanwhile, so a second press does nothing.
   const waitForSaves = async (): Promise<void> => {
-    submittingRef.current = true;
-    setBusy(true);
+    hold(true);
     setStatus("Waiting for your note to be saved…");
     try {
       await Promise.all(savesRef.current.values());
     } finally {
-      submittingRef.current = false;
-      setBusy(false);
+      hold(false);
     }
   };
 
@@ -1337,8 +1343,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     const normalizedNotes = sentNotes.map(({ target_summary: _s, ...note }) => ({ ...note, body: note.body.trim() }));
     // The guard and the disabled controls come before the first await, so
     // nothing is edited or sent twice while the crops are fitted (C071-1).
-    submittingRef.current = true;
-    setBusy(true);
+    hold(true);
     try {
       const payloadOf = (list: readonly (typeof normalizedNotes)[number][]) => ({
         session_id: config.session_id,
@@ -1354,12 +1359,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       setStatus("Preparing the review…");
       const fitted = await fitCrops(normalizedNotes, config.review_limits.max_payload_bytes, requestBytes);
       const payload = payloadOf(fitted.notes);
-      const cropNotice = fitted.reduced || fitted.dropped
-        ? ` To fit the review limit, ${[
-          fitted.reduced ? `${fitted.reduced} ${fitted.reduced === 1 ? "picture was" : "pictures were"} made smaller` : "",
-          fitted.dropped ? `${fitted.dropped} ${fitted.dropped === 1 ? "picture was" : "pictures were"} left out` : "",
-        ].filter(Boolean).join(" and ")}; every note was kept.`
-        : "";
+      const pictures = (count: number, change: string): string => (count ? `${count} ${count === 1 ? "picture was" : "pictures were"} ${change}` : "");
+      const fitting = [pictures(fitted.reduced, "made smaller"), pictures(fitted.dropped, "left out")].filter(Boolean).join(" and ");
+      const cropNotice = fitting && ` To fit the review limit, ${fitting}; every note was kept.`;
       // The revision and the words make it the same review: a reload drops the
       // pictures, and a second try after it must carry the number of the first.
       // The stored draft belongs to one session, so its number does too.
@@ -1377,9 +1379,19 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       try {
         duplicate = (await postJson<ReviewResponse>("/app/api/reviews", request)).state === "duplicate";
       } catch (error) {
-        // The service already has these words under this number, with the
-        // pictures they had before a reload: the review was received.
-        if (!(error instanceof Error && error.message.includes(`${eventId} was reused with different content`))) throw error;
+        const refused = error instanceof PresentRequestError && error.status >= 400;
+        // The service has these words under this number, with other pictures.
+        const known = refused && error.message.includes(`${eventId} was reused with different content`);
+        if (refused && !known) throw error;
+        // After a reload the draft has no picture, so the service has all of
+        // it: the review was received. It does not say which pictures it has,
+        // so a draft with one stays, and goes as a new review. Without a
+        // refusal the answer was lost, and the review may be stored or not.
+        if (!known || sentNotes.some((note) => note.excerpt?.image)) {
+          if (known) setAttempt(null);
+          announceNotice(`${known ? "An earlier version of this review was received" : "Receipt could not be confirmed"}. Your draft is kept; submit it again.`);
+          return false;
+        }
       }
       // Only what was sent is cleared.
       const sent = new Set(sentNotes);
@@ -1394,11 +1406,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       documentRoot.dispatchEvent(new CustomEvent(THREAD_EVENT));
       const confirmation = `${duplicate ? "Review already received" : "Review received"}.${cropNotice}`;
       setStatus(confirmation);
-      const verdictLabel = verdict === "request_changes" ? "Request changes" : verdict === "approve" ? "Approve" : "Approve with notes";
       setSentCount((count) => count + 1);
       // The card and the newest sent review sit at the top of the panel.
       requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: 0 }));
-      setSentReview(`Review sent: ${sentNotes.length} ${sentNotes.length === 1 ? "note" : "notes"} · ${verdictLabel}.`);
+      setSentReview(`Review sent: ${sentNotes.length} ${sentNotes.length === 1 ? "note" : "notes"} · ${verdictWords(chosen)}.`);
       setToast(null);
       return true;
     } catch (error) {
@@ -1409,8 +1420,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       announceNotice(`Review was not submitted: ${reason} Your draft notes are unchanged.`);
       return false;
     } finally {
-      submittingRef.current = false;
-      setBusy(false);
+      hold(false);
     }
   };
 
@@ -1441,8 +1451,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       : "End this review? This window closes and the session ends.";
     if (!window.confirm(question)) return;
     if ((queued || instruction.trim()) && !await submitReview()) return;
-    submittingRef.current = true;
-    setBusy(true);
+    hold(true);
     try {
       setStatus("Ending the review…");
       await postJson<{ state: string }>("/app/api/session/end", {});
@@ -1453,8 +1462,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       if (closed) closeSession(true);
       else announceNotice(`The review was not ended: ${reason}`);
     } finally {
-      submittingRef.current = false;
-      setBusy(false);
+      hold(false);
     }
   };
 
@@ -2005,7 +2013,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           )}
         </div>
 
-        <ThreadRail config={config} documentRoot={documentRoot} expanded={historyOpen} onToggle={setHistoryOpen}
+        <ThreadRail config={config} documentRoot={documentRoot} expanded={historyOpen} onToggle={setHistoryOpen} busy={busy} hold={hold}
           onWithdrawn={(target) => {
             // The agent no longer sees that note: a draft that still holds it is a new review.
             setAttempt((current) => (current?.eventId === target ? null : current));
@@ -2137,7 +2145,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
             disabled={busy || (notes.length === 0 && verdict === "approve_with_notes")}
             onClick={() => void submitReview()}
           >
-            {busy ? "Submitting…" : notes.length === 0 ? "Submit review" : `Submit review (${notes.length})`}
+            {notes.length === 0 ? "Submit review" : `Submit review (${notes.length})`}
           </button>
           <p class="cf-status" role="status" aria-live="polite">
             {status}

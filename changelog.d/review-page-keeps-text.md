@@ -36,7 +36,18 @@
 - **Sending a review again after a lost answer and a reload no longer records it
   twice.** The page keeps the number of the review with your draft. On a newer
   revision, or after you withdrew a note of that review, the draft is sent as a
-  new review.
+  new review. If the service may lack a picture of the draft, the page keeps the
+  draft and says so.
+
+<!-- codeflow:release-impact patch -->
+- **A withdrawal, Submit review and End review no longer overlap.** Each waits
+  until the one before it is answered, so a note you withdraw no longer takes
+  your unsent draft with it.
+
+<!-- codeflow:release-impact patch -->
+- **A lost answer is no longer called "Review was not submitted".** The page now
+  says that receipt could not be confirmed and keeps your draft. A refusal still
+  names its reason.
 
 <!-- codeflow:release-impact patch -->
 - **A reload no longer loses a note whose picture is still being made.** The note
