@@ -437,12 +437,14 @@ fn a_bot_body_missing_a_section_fails_for_every_actor() {
     assert!(all.contains("1 blocking"), "{all}");
 }
 
-/// A profile that names no unit supplies no `Task:` line, so the bot's pull
-/// request is refused like any other body without one (TSK-184).
+/// A profile that names no unit supplies no `Task:` line, so where the
+/// project blocks on `git.pr_one_task` the bot's pull request is refused like
+/// any other body without one (TSK-184).
 #[test]
 fn a_profile_without_a_unit_name_leaves_the_bot_pr_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy: serde_json::Value = serde_json::from_str(&policy_with_profiles(false)).unwrap();
+    policy["git"]["pr_one_task"] = "block".into();
     policy["git"]["automation_profiles"][0]
         .as_object_mut()
         .unwrap()

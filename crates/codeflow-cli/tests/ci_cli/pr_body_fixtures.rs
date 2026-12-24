@@ -445,7 +445,8 @@ fn presentation_keeps_defect_warnings_without_size_budgets() {
     );
     assert_eq!(epic.status.code(), Some(0));
     assert!(!String::from_utf8_lossy(&epic.stderr).contains("rendered rows"));
-    land_block(dir.path(), "pr_sections");
+    // The third body keeps its list, so its fault is the Summary's shape.
+    land_blocks(dir.path(), &["pr_sections", "pr_summary"]);
     for replacement in [
         "```\n## Summary\nexample\n```",
         "<!--\n## Summary\nexample\n-->",

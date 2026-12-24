@@ -185,11 +185,20 @@ fn land_policy(dir: &Path) {
 /// Land a policy on `main` that sets `rule` to `block`, for the rules of
 /// form that only warn as shipped.
 fn land_block(dir: &Path, rule: &str) {
+    land_blocks(dir, &[rule]);
+}
+
+/// [`land_block`] for several rules in one policy.
+fn land_blocks(dir: &Path, rules: &[&str]) {
     let cf = dir.join(".codeflow");
     std::fs::create_dir_all(&cf).unwrap();
+    let levels: Vec<String> = rules
+        .iter()
+        .map(|rule| format!(r#""{rule}":"block""#))
+        .collect();
     std::fs::write(
         cf.join("policy.json"),
-        format!(r#"{{"schema_version":1,"git":{{"{rule}":"block"}}}}"#),
+        format!(r#"{{"schema_version":1,"git":{{{}}}}}"#, levels.join(",")),
     )
     .unwrap();
     land_policy(dir);
@@ -270,11 +279,13 @@ fn ci_blocks_task_whose_planning_record_is_not_on_target() {
             ],
         )
     };
-    // As shipped the planning order is reported and the run passes.
+    // As shipped the planning order is only reported. This range still fails,
+    // on the one rule that holds a new record without the id registry.
     let output = run();
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("work.stable_planning_anchor (warn)"), "{err}");
-    assert_eq!(output.status.code(), Some(0), "{err}");
+    assert!(err.contains("work.id_registry (block)"), "{err}");
+    assert!(err.contains("FAILED — 1 blocking"), "{err}");
 
     land_block(dir.path(), "work_planning");
     let output = run();

@@ -286,7 +286,7 @@ fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
             let (exit, out) = ci(root, "fix/TSK-001-repair", &body(task_line));
             assert_eq!(exit, code, "{task_line}{level}: {out}");
             assert!(out.contains(finding), "{task_line}{level}: {out}");
-            let note = out.contains("policy rule work.one_task (warn)")
+            let note = out.contains("lifecycle invariant work.one_task (warn)")
                 && out.contains("judge this pull request by the task its branch carries");
             assert_eq!(note, code == 0, "{task_line}{level}: {out}");
         }
@@ -978,6 +978,22 @@ fn tracking_inactive_requires_a_named_unit_and_rejects_placeholders() {
     git(root, &["config", "user.email", "t@example.com"]);
     git(root, &["config", "user.name", "t"]);
     git(root, &["commit", "--allow-empty", "-m", "chore: start"]);
+    // Without task records nothing is bound to the name, so as shipped a
+    // missing one is a note.
+    branch_with(root, "docs/shipped", &[("docs/guide.md", "guide\n")]);
+    let shipped = ci(root, "docs/shipped", &body("Task: none"));
+    assert_passes(&shipped, "a placeholder as shipped");
+    assert!(shipped.1.contains("work.one_task (warn)"), "{}", shipped.1);
+
+    git(root, &["switch", "main"]);
+    std::fs::create_dir_all(root.join(".codeflow")).unwrap();
+    std::fs::write(
+        root.join(".codeflow/policy.json"),
+        r#"{"schema_version":1,"git":{"pr_one_task":"block"}}"#,
+    )
+    .unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-m", "chore: refuse unnamed work"]);
     branch_with(root, "docs/unit", &[("docs/guide.md", "guide\n")]);
     assert_passes(
         &ci(root, "docs/unit", &body("Task: clarify installation")),

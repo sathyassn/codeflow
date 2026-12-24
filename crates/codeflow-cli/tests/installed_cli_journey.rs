@@ -117,6 +117,32 @@ fn project(tier: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
+/// `work start` refuses by the planning level, which only warns as shipped:
+/// commit a policy on the current branch that sets it to `block`.
+fn block_work_out_of_order(root: &Path) {
+    let policy = root.join(".codeflow/policy.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
+    value["git"]["work_planning"] = "block".into();
+    std::fs::write(
+        &policy,
+        serde_json::to_string_pretty(&value).unwrap() + "\n",
+    )
+    .unwrap();
+    git(
+        root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse work out of order",
+            ".codeflow/policy.json",
+        ],
+    );
+}
+
 /// The scaffold's pull request template filled in for `task`.
 fn body(root: &Path, task: &str) -> String {
     std::fs::read_to_string(root.join(".github/pull_request_template.md"))
@@ -232,6 +258,7 @@ fn repeated_update_changes_nothing_and_restores_a_managed_file_changed_out_of_ba
 fn a_project_without_a_remote_runs_from_plan_to_a_green_ci_offline() {
     let (dir, root) = project("--full");
     assert_eq!(git(&root, &["remote"]), "", "the project has no remote");
+    block_work_out_of_order(&root);
     let default = git(&root, &["branch", "--show-current"]);
     git(&root, &["branch", LINE, &default]);
     ok(&codeflow(&root, &["ids", "seed"]), "ids seed");
@@ -416,29 +443,7 @@ fn history_overlay_is_refused_by_installed_hook_work_start_and_ci() {
     use std::io::Write;
     use std::process::Stdio;
     let (dir, root) = project("--standard");
-    // `work start` refuses by the planning level, which only warns as
-    // shipped, so this project sets it to block.
-    let policy = root.join(".codeflow/policy.json");
-    let mut value: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
-    value["git"]["work_planning"] = "block".into();
-    std::fs::write(
-        &policy,
-        serde_json::to_string_pretty(&value).unwrap() + "\n",
-    )
-    .unwrap();
-    git(
-        &root,
-        &[
-            "-c",
-            "core.hooksPath=/dev/null",
-            "commit",
-            "-q",
-            "-m",
-            "chore: refuse work out of order",
-            ".codeflow/policy.json",
-        ],
-    );
+    block_work_out_of_order(&root);
     let default = git(&root, &["branch", "--show-current"]);
     let default_tip = git(&root, &["rev-parse", "HEAD"]);
     git(&root, &["switch", "-qc", "feat/history"]);

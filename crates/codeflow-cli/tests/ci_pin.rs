@@ -2257,8 +2257,8 @@ fn judge_a_forged_head(head_pin: &str) {
 
 /// A repository whose default branch `main` pins 1.2.3 and allows a
 /// 50-character description, an `integration/check` target pinning 1.2.4
-/// with a 10-character limit, and `feat/longer` on it with a 24-character
-/// description. Returns the target's commit and the head's; `main` is left
+/// that refuses more than 10 characters, and `feat/longer` on it with a
+/// 24-character description. Returns the target's commit and the head's; `main` is left
 /// checked out.
 fn default_and_integration_targets(origin: &Path) -> (String, String) {
     std::fs::create_dir_all(origin).unwrap();
@@ -2274,7 +2274,7 @@ fn default_and_integration_targets(origin: &Path) -> (String, String) {
         origin.join(".codeflow/policy.json"),
         policy.replace(
             "\"commit_desc_max_len\": 50,",
-            "\"commit_desc_max_len\": 10,",
+            "\"commit_desc_max_len\": 10,\n    \"commit_length\": \"block\",",
         ),
     )
     .unwrap();

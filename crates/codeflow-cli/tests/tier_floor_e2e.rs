@@ -771,14 +771,16 @@ fn minimal_floor_warns_on_a_story_body_commit_and_blocks_it_at_block() {
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
-    let story = root.join("story-msg.txt");
-    std::fs::write(
-        &story,
-        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n",
-    )
-    .unwrap();
-    // As shipped, the hook names the body rule and the commit goes on.
-    let out = codeflow(&root, &["git-hook", "commit-msg", story.to_str().unwrap()]);
+    const STORY: &str =
+        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n";
+    // As shipped, the hook names the body rule and the commit goes on. The
+    // message is in git's own file, so no other rule of the hook applies.
+    let pending = root.join(".git/COMMIT_EDITMSG");
+    std::fs::write(&pending, STORY).unwrap();
+    let out = codeflow(
+        &root,
+        &["git-hook", "commit-msg", pending.to_str().unwrap()],
+    );
     let msg = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -789,6 +791,8 @@ fn minimal_floor_warns_on_a_story_body_commit_and_blocks_it_at_block() {
 
     // At block, a prose body is rejected and names the body rule.
     set_level(&root, "commit_body", "block");
+    let story = root.join("story-msg.txt");
+    std::fs::write(&story, STORY).unwrap();
     let out = codeflow(&root, &["git-hook", "commit-msg", story.to_str().unwrap()]);
     let msg = format!(
         "{}{}",
