@@ -305,6 +305,16 @@ fn one_task_refuses(input: &Input<'_>) -> bool {
     input.one_task == PolicyLevel::Block || is_secret_scan_exemption(input.files)
 }
 
+/// Whether `git.pr_one_task` at `block` is what refuses the class, so that
+/// `warn` would let the pull request go on to the other checks. Not so for a
+/// secret-scan exemption, nor for a body that names no work on a branch that
+/// carries none.
+fn one_task_level_refuses(input: &Input<'_>) -> bool {
+    input.one_task == PolicyLevel::Block
+        && !is_secret_scan_exemption(input.files)
+        && one_task(input).1.is_some()
+}
+
 /// The fault of form [`one_task`] found, as `codeflow ci` prints it when
 /// `git.pr_one_task` lets the pull request go on.
 fn one_task_note(input: &Input<'_>) -> Option<String> {
@@ -778,12 +788,12 @@ pub(super) fn dispatch(
     {
         Ok(class) => class,
         Err(reason) => {
-            push(
-                tagged,
-                RULE,
-                format!("unclassified pull request: {reason}"),
-                HINT,
-            );
+            let message = format!("unclassified pull request: {reason}");
+            if one_task_level_refuses(&input) {
+                push_one_task(tagged, input.one_task, message);
+            } else {
+                push(tagged, RULE, message, HINT);
+            }
             return None;
         }
     };
@@ -1102,11 +1112,15 @@ fn push(tagged: &mut Vec<super::TaggedViolation>, rule: &str, message: String, h
 }
 
 /// One fault of the rule that a pull request names one task. At `block` it is
-/// the classification refusal it always was; at `warn` it is a note under its
-/// own rule id, so that the other classification refusals keep their level.
+/// the classification refusal it always was, and it names the command for the
+/// lighter rules; at `warn` it is a note under its own rule id, so that the
+/// other classification refusals keep their level.
 fn push_one_task(tagged: &mut Vec<super::TaggedViolation>, level: PolicyLevel, message: String) {
     if level == PolicyLevel::Block {
-        push(tagged, RULE, message, HINT);
+        tagged.push(super::TaggedViolation {
+            sha: None,
+            violation: Violation::always_blocking(RULE, message, HINT).by_a_rule_of_form(),
+        });
         return;
     }
     tagged.push(super::TaggedViolation {

@@ -95,6 +95,9 @@ pub struct Violation {
     pub remedy: Remedy,
     /// An always-blocking rule: it has no level to lower (R-80).
     pub level_fixed: bool,
+    /// A refusal that a rule of form at `block` causes under another rule's
+    /// id, so it names [`LIGHTER_RULES_COMMAND`] too.
+    pub of_form: bool,
 }
 
 impl Violation {
@@ -107,7 +110,16 @@ impl Violation {
             message,
             remedy,
             level_fixed: false,
+            of_form: false,
         }
+    }
+
+    /// Mark a refusal that a rule of form at `block` causes under another
+    /// rule's id. Its level stays as it is.
+    #[must_use]
+    pub fn by_a_rule_of_form(mut self) -> Self {
+        self.of_form = true;
+        self
     }
 
     /// Build a violation of an always-blocking rule (R-80). It never prints
@@ -158,11 +170,10 @@ impl Violation {
     /// For a refusal by a rule of form, the line that names the command which
     /// lets these rules warn; empty for every other finding.
     fn lighter(&self) -> String {
-        let of_form = !self.level_fixed
-            && self.level == PolicyLevel::Block
+        let own_level = !self.level_fixed
             && adjustable_key(&self.rule)
                 .is_some_and(|key| RULES_OF_FORM.iter().any(|(form, _)| *form == key));
-        if of_form {
+        if self.level == PolicyLevel::Block && (self.of_form || own_level) {
             format!(
                 "\n  lighter: this is a rule of form, and the project's policy sets it to block; a person can let all of them warn with `{LIGHTER_RULES_COMMAND}`, which counts once the policy file is on the default branch"
             )
