@@ -102,6 +102,11 @@ changes nothing. Released versions in the new file are protected as before.
 - **`codeflow update`** brings the standard as the rule file
   `.codeflow/rules/changelog.md`. It never creates or edits a `CHANGELOG.md`. The
   page `docs/changelog-standard.md` then becomes a link to the rule file.
+- **`codeflow init`** writes the empty template and an empty `changelog.d/` when
+  it sets a project up for the first time. It leaves both out when the top folder
+  already holds release notes, and a later `init` never adds them. The folder
+  holds an empty `.gitkeep`, because Git keeps no empty folder; a check of the
+  folder passes over that file.
 
 ## How the check is turned on (TSK-1773)
 

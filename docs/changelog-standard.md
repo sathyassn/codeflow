@@ -106,7 +106,8 @@ another host uses that host's addresses.
 
 ## Template for an empty changelog
 
-This works before the first release, because it links to no version.
+This works before the first release, because it links to no version. The first
+`codeflow init` in a project writes it, together with an empty `changelog.d/`.
 
 ```markdown
 # Changelog
