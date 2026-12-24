@@ -137,6 +137,15 @@ class ArchiveStartTests(ArchiveCase):
         with self.assertRaisesRegex(release.ReleaseError, r"exact public source \(CHANGELOG-ARCHIVE\.md\)"):
             self.state()
 
+    def test_the_oldest_release_keeps_its_published_text_in_the_archive(self) -> None:
+        # Its text is known by the digest in the configuration.
+        self.edit("CHANGELOG.md", "- public", "- open to everyone")
+        self.base = self.repo.commit("docs: change published text")
+        self.repo.archive(self.new)
+        self.repo.commit("docs(changelog): start the archive")
+        with self.assertRaisesRegex(release.ReleaseError, r"historical bootstrap \(CHANGELOG-ARCHIVE\.md\)"):
+            self.state()
+
     def test_the_archive_holds_the_last_release(self) -> None:
         publish(self.repo, "2.1.0", self.base)
         self.repo.write("CHANGELOG.md", PUBLISHED_CHANGELOG)
@@ -437,6 +446,14 @@ class ArchiveProtectionTests(ArchiveCase):
                 change()
                 self.refused("stays byte for byte as it is on the target", state=False)
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_the_archive_and_its_digest_cannot_change_together(self) -> None:
+        # No release holds this text, so the tree alone is accepted: only the
+        # comparison with the target sees the change.
+        self.edit(ARCHIVE, "# Changelog", "# Archive")
+        self.repo.name_archive()
+        self.refused("stays byte for byte as it is on the target", state=False)
+        self.assertEqual(self.state()["version"], "2.0.0")
 
     def test_an_existing_archive_is_never_removed(self) -> None:
         (self.repo.root / ARCHIVE).unlink()
