@@ -708,24 +708,25 @@ released version in new words when the archive holds its original.
 | `assemble` takes the date and the summary | The standard asks for both and for a comparison link. The date is the day the release was prepared. Nothing compares it with the clock, so a stopped publication can be tried again from the same source |
 | The tool lands first, the archive in a second pull request | The job `release impact` runs the pull request's own `release.py`, and `trusted: release impact` that of the default branch. The one from before this decision refuses an archive |
 
-This changes two points of earlier decisions for a repository with an archive:
-the pending heading of ADR-0062 has a date once `assemble` has written it, and
-`assemble` in ADR-0082 also writes the date, the summary and the link. Released
-text stays frozen, and pending entries still live in fragments.
+What this changes:
 
-Without an archive, these things change too. In each group breaking entries stand
-first. `assemble` checks the released text before its first write. `assemble` and
-`sync` also check the size of the new version and the new text of `Cargo.toml`
-before theirs. The pre-push preflight and `verify-publication` check the size too,
-as `check-pr` and `check-state` already did. When there is no fragment and the
-version stamps or the heading are not those of the entries, `assemble` runs
-`sync`, which it did not do before.
+| Where | Change |
+|---|---|
+| ADR-0062, only with an archive | The pending heading has a date once `assemble` has written it. Released text stays frozen |
+| ADR-0082, only with an archive | `assemble` also writes the date, the summary and the link. Pending entries still live in fragments |
+| Order of entries, also without an archive | In each group breaking entries stand first |
+| Checks before the first write, also without an archive | `assemble` checks the released text. `assemble` and `sync` check the size of the new version and the new text of `Cargo.toml` |
+| Size of a version, also without an archive | The pre-push preflight and `verify-publication` check it too, as `check-pr` and `check-state` already did |
+| `assemble` without a fragment, also without an archive | It runs `sync` when the version stamps or the heading are not those of the entries, which it did not do before |
 
-It has a price. There are two files. A page the archive links to can only be
-removed when a page stays in its place. A mistake in a rewritten version on
-`main` is corrected by an erratum. And when someone changes the archive and its
-digest together, in text no release holds yet, only `check-pr` sees it: it
-compares both trees, while `check-state` reads one.
+What it costs:
+
+| Cost | Detail |
+|---|---|
+| Two files | A reader finds the original of an old version in the archive |
+| Linked pages | A page the archive links to can only be removed when a page stays in its place |
+| Mistakes | A mistake in a rewritten version on `main` is corrected by an erratum |
+| One check | When someone changes the archive and its digest together, in text no release holds yet, only `check-pr` sees it: it compares both trees, while `check-state` reads one |
 
 ### Releases ship from `main`
 
