@@ -160,3 +160,17 @@ What this gives up: a fault that only a second repair would remove can now go
 out, with its owner and date on record. The rule comes up again before the
 first new developers merge. The way back is to revert the commit that added
 this note. This decision stays accepted.
+
+## Note (2026-12-23): no start on a predecessor that has not landed
+
+This note replaces one sentence of the "One full gate per batch candidate"
+clause: "A later task may build on a predecessor's reviewed head, named with
+`--on TSK-NNN@<sha>`, and the predecessor still lands first." Since
+2026-12-23, by the operator's rule, all work starts from the latest `main`.
+Only an epic has an integration line, and its tasks start from the latest
+head of that line. The worktree rules, "Where a branch starts", state the
+rule in full with its exceptions. A start on a predecessor that has not
+landed is no longer the way. The tool still allows it with `--on`, and still
+starts from another line's head when a completed predecessor is only there.
+The release planned for 2027-01-08 warns about both, and the release after it
+refuses both. The rest of this decision stays accepted.

@@ -151,9 +151,11 @@ gated tree. Reviewed work that becomes ready later joins the next candidate.
 reviewed task head ready when the line lands goes on one candidate, gated
 once, one candidate per line at a time (see `worktrees.md`, "Parallel work
 and integration"). When a candidate is red, a member and its dependents leave
-it only when evidence attributes the failure to it. Only the finished body
-reaches `main`, via one human-reviewed PR that the operator merges. See
-cf-method, "Managing a body of work" (standard and full tiers).
+it only when evidence attributes the failure to it. The finished body
+reaches `main` via one human-reviewed PR that the operator merges. A single
+task goes to `main` before it only in the two cases `worktrees.md` "Where a
+branch starts" names. See cf-method, "Managing a body of work" (standard and
+full tiers).
 
 Direct commits on an epic line are refused at push. `codeflow ci` refuses
 them on a landing candidate before its gate when run with `--line-tip
