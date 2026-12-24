@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { cleanUpAfter } from "./browser-start.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
 
 /** Ends like `work`, or fails with the text of `message` after two seconds. */
@@ -21,50 +20,44 @@ async function withinTwoSeconds(work, message) {
  */
 async function moveOntoFigure(page, { x, y }) {
   let stopped = false;
-  let received = null;
+  let last = "nothing";
   let seen;
   const arrive = async () => {
-    seen = await page.evaluateHandle(() => {
-      const state = { move: null };
+    seen = await page.evaluateHandle((point) => {
+      const state = { arrived: false, last: "nothing" };
       state.note = ({ clientX, clientY, target }) => {
-        const name = target.id ? `${target.tagName}#${target.id}` : target.tagName;
-        state.move = { x: clientX, y: clientY, target: name, inFigure: target.closest("#frame-figure") !== null };
+        state.last = `(${clientX}, ${clientY}) on ${target.id || target.tagName}`;
+        // The browser may report whole pixels for a point between two of them.
+        state.arrived = target.closest("#frame-figure") !== null && Math.abs(clientX - point.x) < 1 && Math.abs(clientY - point.y) < 1;
+        if (state.arrived) removeEventListener("pointermove", state.note, true);
       };
       addEventListener("pointermove", state.note, true);
       return state;
-    });
+    }, { x, y });
     while (!stopped) {
       await page.mouse.move(x, y);
       if (stopped) return;
-      received = await seen.evaluate((state) => state.move);
-      // The browser may report whole pixels for a point between two of them.
-      if (stopped || (received?.inFigure && Math.abs(received.x - x) < 1 && Math.abs(received.y - y) < 1)) return;
-      await page.mouse.move(x + 1, y);
-      if (stopped) return;
-      await seen.evaluate((state) => { state.move = null; });
+      const state = await seen.evaluate(({ arrived, last }) => ({ arrived, last }));
+      if (stopped || state.arrived) return;
+      last = state.last;
+      await page.mouse.move(x - 1, y);
     }
   };
   const moves = arrive();
-  const outcome = { failed: false, error: undefined };
   try {
-    await withinTwoSeconds(moves, () => `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. `
-      + `Received after the last move: ${received ? `(${received.x}, ${received.y}) on ${received.target}` : "nothing"}`);
+    await withinTwoSeconds(moves, () => `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. The last one it received: ${last}`);
   } catch (error) {
-    outcome.failed = true;
-    outcome.error = error;
+    stopped = true;
+    const cleanUp = async () => {
+      await moves.catch(() => {}); // the step under way ends first
+      await seen?.evaluate((state) => removeEventListener("pointermove", state.note, true)).catch(() => {});
+      await seen?.dispose();
+    };
+    await withinTwoSeconds(cleanUp(), () => "the cleanup took too long").catch(() => {}); // the first error is the one to report
+    throw error;
   }
-  stopped = true;
-  const cleanUp = async () => {
-    await moves.catch(() => {}); // the step under way ends first; its error is the outcome or came after it
-    if (!seen) return;
-    try {
-      await seen.evaluate((state) => removeEventListener("pointermove", state.note, true));
-    } finally {
-      await seen.dispose();
-    }
-  };
-  // When the cleanup fails as well, the error still names the first failure first.
-  await cleanUpAfter(outcome, () => withinTwoSeconds(cleanUp(), () => "The pointermove listener was not removed within 2 seconds"));
+  // The listener is already gone, so the press waits for nothing here.
+  seen.dispose().catch(() => {});
 }
 
 /** Exercise native hit-testing, rather than a programmatic annotation click. */
