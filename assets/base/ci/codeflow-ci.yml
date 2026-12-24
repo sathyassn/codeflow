@@ -16,8 +16,9 @@
 #
 # A project that needs its own toolchain for the gate commits
 # .codeflow/ci-setup.sh; the gates job sources it just before `codeflow test`.
+# A pull request and a push run the short tests; the full test runs at night.
 # The secret scan reads only the commits a pull request or push brings; the
-# weekly and manual runs read the full history.
+# nightly and manual runs read the full history.
 #
 # The commit, branch and PR-body standards run in codeflow-policy.yml on
 # `pull_request_target`, so a pull request cannot edit the job that judges it.
@@ -27,11 +28,12 @@ on:
   pull_request:
   push:
     branches: [main, master]
-  # The weekly and manual runs scan the full history of the default branch
-  # for secrets and run the full gate; a pull request or push scans only its
-  # own commits.
+  # The nightly and manual runs scan the full history of the default branch
+  # for secrets and run the full test; a pull request or push scans only its
+  # own commits and runs the short tests. The time is in UTC, and GitHub runs
+  # the schedule only from the default branch.
   schedule:
-    - cron: "37 5 * * 1"
+    - cron: "37 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -42,9 +44,13 @@ jobs:
   # ubuntu-latest label to a new Ubuntu release cannot change the toolchain
   # under these jobs without a commit here. Move the label deliberately, after
   # a green run on the new image. Actions are on the node24 runtime.
-  # The gate runs essential on pull requests and full on pushes to the
-  # protected branch, the weekly schedule and manual runs (TSK-449). A test
-  # config with no essential target runs full on pull requests too.
+  # The gate runs the short tests, the `essential` mode, on pull requests and
+  # on pushes to the protected branch, and the full test on the nightly
+  # schedule and manual runs. A test config with no essential target, or one
+  # that cannot be read, runs full every time, so no run is left without
+  # tests. The job's time limit has to be at least twice the longest time the
+  # nightly run takes: raise it in your copy when your full test needs more
+  # than about 20 minutes (`codeflow update` keeps your edit).
   gates:
     name: codeflow gates
     runs-on: ubuntu-24.04
@@ -175,7 +181,7 @@ jobs:
         run: |
           set -eu
           codeflow_mode=full
-          if [ "${EVENT:-}" = pull_request ] && python3 -I -c 'import json, sys; c = json.load(open(".codeflow/test-config.json")); sys.exit(0 if any("essential" in (t.get("modes") or {}) for t in c.get("targets", [])) else 1)' 2>/dev/null; then
+          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && python3 -I -c 'import json, sys; c = json.load(open(".codeflow/test-config.json")); sys.exit(0 if any("essential" in (t.get("modes") or {}) for t in c.get("targets", [])) else 1)' 2>/dev/null; then
             codeflow_mode=essential
           fi
           # The hook runs with the gate's authority, like this file, so it is
@@ -440,11 +446,11 @@ jobs:
       # and the base does not; on a push, what the pushed commit holds and
       # the previous tip did not. A finding already in the base, or on a
       # branch the pull request does not bring, is not this change's to fix
-      # and does not fail it. The weekly and manual runs, a push that
+      # and does not fail it. The nightly and manual runs, a push that
       # creates the branch and a push whose previous tip is not in the
       # checkout (a force push) read the whole history of HEAD instead, so
       # every commit on the default branch is scanned once as it arrives
-      # and again each week. No run reads a branch or tag that HEAD does
+      # and again each night. No run reads a branch or tag that HEAD does
       # not reach, so an unrelated ref can neither fail this scan nor hide a
       # leak from it. The step prints which history it read. A range that
       # changes no file has nothing to scan and passes. Before gitleaks

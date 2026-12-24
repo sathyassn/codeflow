@@ -1721,11 +1721,12 @@ fn the_project_exception_hook_reports_at_the_warn_level() {
     assert!(text.contains("::warning::dependency advisories"), "{text}");
 }
 
-/// TSK-449 AC-7: the shipped gate runs essential on pull requests and full
-/// on pushes, the schedule and manual runs, and an adopter config with no
-/// essential target (or none at all) keeps running full on pull requests.
+/// The shipped gate runs the short tests (`essential`) on pull requests and
+/// on pushes to the protected branch, and the full test on the nightly
+/// schedule and manual runs. A config with no essential target, or none that
+/// can be read, runs full on every event, so no run is left without tests.
 #[test]
-fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
+fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("repo");
     std::fs::create_dir_all(work.join(".codeflow")).unwrap();
@@ -1743,10 +1744,15 @@ fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
         (None, Some("pull_request"), "full"),
         (Some(full_only), Some("pull_request"), "full"),
         (Some(both), Some("pull_request"), "essential"),
-        (Some(both), Some("push"), "full"),
+        (None, Some("push"), "full"),
+        (Some(full_only), Some("push"), "full"),
+        (Some(both), Some("push"), "essential"),
         (Some(both), Some("schedule"), "full"),
         (Some(both), Some("workflow_dispatch"), "full"),
+        (Some(both), Some("an_event_added_later"), "full"),
+        (Some(both), None, "full"),
         (Some("{ not json"), Some("pull_request"), "full"),
+        (Some("{ not json"), Some("push"), "full"),
     ] {
         match body {
             Some(body) => std::fs::write(&config, body).unwrap(),
@@ -1765,7 +1771,8 @@ fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
 }
 
 /// sathyassn/codeflow#48: the full-history secret scan runs on a schedule
-/// and on demand; TSK-449 puts the full gate on the schedule too.
+/// and on demand; TSK-449 puts the full gate on the schedule too. The
+/// schedule is one run every night: fixed minute and hour, every day.
 #[test]
 fn the_ci_workflow_schedules_the_full_scan_and_the_full_gate() {
     let on = CI
@@ -1776,6 +1783,18 @@ fn the_ci_workflow_schedules_the_full_scan_and_the_full_gate() {
     for event in ["pull_request:", "push:", "schedule:", "workflow_dispatch:"] {
         assert!(on.contains(event), "{event}: {on}");
     }
+    let crons: Vec<Vec<&str>> = on
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- cron: "))
+        .map(|cron| cron.trim_matches('"').split(' ').collect())
+        .collect();
+    assert_eq!(crons.len(), 1, "one schedule: {on}");
+    let [minute, hour, day, month, weekday] = crons[0][..] else {
+        panic!("a cron line has five fields: {on}");
+    };
+    assert!(minute.parse::<u8>().is_ok_and(|m| m < 60), "{on}");
+    assert!(hour.parse::<u8>().is_ok_and(|h| h < 24), "{on}");
+    assert_eq!([day, month, weekday], ["*"; 3], "every night: {on}");
     assert!(!job(CI, "gates").contains("\n    if:"));
     assert!(!job(CI, "secret-scan").contains("\n    if:"));
 }
