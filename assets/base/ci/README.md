@@ -432,7 +432,8 @@ lets the job pass.
   and push shows the warning until the date is renewed or the entry removed,
   and so does the scheduled run, weekly in the shipped workflow.
 - The step reads the file as TOML. It carries an entry on only when the
-  entry's `ignoreUntil` is a TOML date on a line of its own, and its `id`
+  entry's `ignoreUntil` is a TOML date on a line of its own, with or without
+  quotes around the key, and its `id`
   starts with a letter or digit and holds only letters, digits, `.`, `_`, `:`
   and `-`. It changes nothing in
   any other entry, or in a file that is not valid TOML: osv-scanner judges

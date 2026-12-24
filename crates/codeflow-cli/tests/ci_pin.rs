@@ -1675,6 +1675,28 @@ fn suppressions_after_the_step(toml: &str) -> (String, String) {
     (left, text)
 }
 
+/// TOML allows the key in quotes, so the step reads it there too: the date
+/// leaves the scanner's copy, the entry stays, and the warning is printed.
+#[test]
+fn the_step_reads_a_review_date_whose_key_is_in_quotes() {
+    for date in [
+        "\"ignoreUntil\" = 2020-01-31",
+        "'ignoreUntil' = 2020-01-31",
+        "  \"ignoreUntil\"=2020-01-31",
+    ] {
+        let toml = format!("[[IgnoredVulns]]\nid = \"GHSA-a\"\n{date}\nreason = \"r\"\n");
+        let (left, text) = suppressions_after_the_step(&toml);
+        assert!(
+            text.contains("the review date 2020-01-31 of the exception for GHSA-a has passed"),
+            "{date}: {text}"
+        );
+        let left: toml::Table = toml::from_str(&left).unwrap();
+        let kept: toml::Table =
+            toml::from_str("[[IgnoredVulns]]\nid = \"GHSA-a\"\nreason = \"r\"\n").unwrap();
+        assert_eq!(left, kept, "{date}");
+    }
+}
+
 /// The step reads the entries as TOML. A file no TOML reader accepts, and an
 /// entry whose date is not a date there, reach the scanner byte for byte,
 /// and no warning says that they still apply.

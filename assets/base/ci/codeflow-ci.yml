@@ -1091,7 +1091,7 @@ jobs:
                   return data, []
               kept, late = list(lines), []
               for number, line in enumerate(lines):
-                  if not re.match(rb"\s*ignoreUntil\s*=", line):
+                  if not re.match(rb"\s*([\"\x27]?)ignoreUntil\1\s*=", line):
                       continue
                   trial = list(kept)
                   trial[number] = b"# the review date has passed; the entry still applies"
