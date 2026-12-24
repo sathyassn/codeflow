@@ -1,0 +1,11 @@
+id = "TSK-1777"
+uid = "6f771dde-9201-49ff-a42d-34717cf9f3bb"
+kind = "TSK"
+title = "Send a review note only once after a lost answer or a reload"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:41:18Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
