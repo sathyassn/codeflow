@@ -53,14 +53,6 @@ steps under Security to replace packages with known vulnerabilities.
   faults may ship with a task, an owner and a date, while security faults and
   data loss still block.
 
-<!-- codeflow:release-impact minor -->
-- **`codeflow status`, `work next`, `orient` and `estimate outcomes` show each
-  state with the same words.** A claimed task is "In progress", a merged one
-  with an open record is "Merged, not closed", a finished one is "Done", and a
-  faulty record is "Record error". `work next` now writes `Ready: TSK-001`. The
-  keys in `--json`, in record files and in arguments stay as they were; a
-  script that reads the text output needs the new words.
-
 <!-- codeflow:release-impact patch -->
 - **The guard refuses more commands whose program text names a protected file,
   and this can include a harmless one.** The message says how to write a path
