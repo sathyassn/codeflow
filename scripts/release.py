@@ -1395,6 +1395,36 @@ def published_texts(
 
 
 ANY_VERSION = r"\d+\.\d+\.\d+|Unreleased"
+LABEL = r"\[((?:\\.|[^\[\]\\])+)\]"
+# A definition may stand in a quote or a list, and its target on the next line.
+DEFINITION = re.compile(rf"(?m)^(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*{LABEL}:[\s>]*(<(?:\\.|[^>\n\\])*>|\S+)")
+
+
+def link_key(label: str) -> str:
+    """How Markdown compares the names of links: without case and line form."""
+    return " ".join(re.split(r"[\s>]+", label.strip())).casefold()
+
+
+def redirected(before: str, after: str, frozen: set[str]) -> str | None:
+    """Why a reference in a `frozen` version of the changelog `after` leads
+    elsewhere than in `before`, or None. The definition may stand anywhere in
+    the file. The comparison links are left out: the standard fixes them."""
+    targets: list[dict[str, set[str]]] = [{}, {}]
+    for text, found in zip([before, after], targets, strict=True):
+        for label, target in DEFINITION.findall(text):
+            found.setdefault(link_key(label), set()).add(target)
+    old, new = targets
+    sections = changelog_sections(after)
+    changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+    changed -= {section.version for section in sections}
+    for section in sections:
+        used = {link_key(label) for label in re.findall(LABEL, after[section.start : section.end])}
+        if section.version in frozen and used & changed:
+            return (
+                f"{section.version} in {CHANGELOG_PATH} is frozen and uses the link [{min(used & changed)}], "
+                "which would lead elsewhere; keep its definition, and give a new link another name"
+            )
+    return None
 
 
 def without_links(section: str, names: str) -> str:
@@ -1623,6 +1653,8 @@ def validate_changelogs(
                     f"release {baseline.version}, or is missing"
                 )
         kept = set(published)
+        if why := redirected(source, logs.text, kept):
+            fail(why)
     if hashlib.sha256(logs.archive.encode("utf-8")).hexdigest() != logs.archive_sha256:
         fail(f"{ARCHIVE_PATH} does not have the `archive_sha256` {CONFIG_PATH} names; the archive never changes")
     released_versions = {
@@ -1901,6 +1933,9 @@ def pr_verdict(
                 != section_bytes(after_text, section.version)
             ):
                 fail("published changelog sections are frozen; label a true erratum outside them")
+        if archive_setting_at(base, cwd=args.root) is not None:
+            if why := redirected(pending_before, pending_after, set(published_texts(pending_before, baseline.version))):
+                fail(why)
     # A repair's published sections are held to their exact public source by
     # the proposed tree's own validation above, which lets a repair restore
     # frozen bytes and never change them.
@@ -2172,6 +2207,8 @@ def rewrites_unchanged(
     linked = [{version for version, _ in LINK_LINE.findall(text)} for text in [broken, repaired]]
     for version in sorted((linked[0] - linked[1]) & rewritten - set(before), key=semver):
         refuse(f"the base links to {version} under no heading of its own, and the repair drops it")
+    if why := redirected(broken, repaired, rewritten):
+        refuse(why)
 
 
 def heading_sections(text: str) -> list[tuple[str, str]]:

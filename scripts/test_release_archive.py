@@ -598,6 +598,64 @@ class ArchiveProtectionTests(ArchiveCase):
                     command(self.repo.root, "git", "checkout", "-q", self.base, "--", "CHANGELOG.md")
                 self.assertIn("disagree", str(self.verdict()["repair"]))
 
+    def test_a_link_defined_outside_the_frozen_version_keeps_its_target(self) -> None:
+        # The definition stands before the first version or under the pending
+        # one. 2.0.0 is a rewrite no release holds yet, then released text.
+        for place in ["## [2.1.0]", "[2.1.0]: "]:
+            for published in [False, True]:
+                with self.subTest(place=place, published=published):
+                    self.repo.cleanup()
+                    self.repo = Repository(archived=True)
+                    flag = "### Added\n\n<!-- codeflow:release-impact minor -->\n- **Add a flag.**"
+                    self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+                    self.edit("CHANGELOG.md", "You can use it.", "You can use it, as the [guide] says.")
+                    text = (self.repo.root / "CHANGELOG.md").read_text()
+                    if published:
+                        self.write_changelog(text.replace("## [2.0.1]", self.GUIDE + "\n## [2.0.1]"))
+                        publish(self.repo, "2.0.1", self.repo.commit("fix: a crash"))
+                        newer = standard_section("2.1.0", flag, previous="2.0.1")
+                        self.write_changelog(text.replace("## [2.0.1]", newer + "## [2.0.1]"))
+                    else:
+                        end = text.index("## [2.0.0]")
+                        self.write_changelog(STANDARD_PREAMBLE + standard_section("2.1.0", flag) + text[end:])
+                    self.repo.write_stamps("2.1.0")
+                    self.edit("CHANGELOG.md", place, f"{self.GUIDE}\n{place}")
+                    self.base = self.repo.commit("feat: a flag")
+                    self.assertEqual(self.state()["version"], "2.1.0")
+                    message = r"2\.0\.0 in CHANGELOG.md is frozen and uses the link \[guide\]"
+                    changes = [self.GUIDE.replace("releasing", "other"), "", "[Guide]:\n  <docs/other.md>\n",
+                               f"> {self.GUIDE.replace('releasing', 'other')}"]
+                    for change in changes:
+                        self.edit("CHANGELOG.md", self.GUIDE, change)
+                        self.refused(message, state=published)
+                        command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+                    # The same in a repair of a base whose stamps are wrong.
+                    self.repo.write_stamps("2.0.0")
+                    self.base = self.repo.commit("chore: break the stamps")
+                    self.repo.write_stamps("2.1.0")
+                    good = self.repo.commit("chore: repair the stamps")
+                    for change in changes:
+                        self.edit("CHANGELOG.md", self.GUIDE, change)
+                        self.refused(message, state=published)
+                        command(self.repo.root, "git", "reset", "-q", "--hard", good)
+                    repaired = check_pr_json(self.repo, self.base, good, self.repo.body("none"))
+                    self.assertIn("disagree", str(repaired["repair"]))
+
+    def test_a_pending_entry_cannot_redirect_a_frozen_version(self) -> None:
+        self.edit("CHANGELOG.md", "You can use it.", "You can use it, [as said][Guide], in [brackets].")
+        self.edit("CHANGELOG.md", "[2.0.0]: ", self.GUIDE + "[2.0.0]: ")
+        self.base = self.repo.commit("docs: a reference link")
+        for link, name in [("[brackets]: docs/other.md", "brackets"), ("- [guide]: docs/other.md", "guide")]:
+            with self.subTest(link=link):
+                self.repo.write_stamps("2.0.1")
+                self.repo.fragment("TSK-001", [("patch", "Fix a crash", f"in it\n\n  {link}")], "Fixed")
+                self.refused(rf"uses the link \[{name}\]", state=False, impact="patch")
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+        # Another name, or a link the frozen version does not use, is free.
+        self.repo.write_stamps("2.0.1")
+        self.repo.fragment("TSK-001", [("patch", "Fix a crash", "see the [page]\n\n  [page]: docs/other.md")], "Fixed")
+        self.assertEqual(self.verdict("patch")["version"], "2.0.1")
+
     def test_a_repair_may_correct_the_comparison_link_beside_a_reference_link(self) -> None:
         good = STANDARD_CHANGELOG.replace("[2.0.0]: ", self.GUIDE + "[2.0.0]: ")
         broken = good.replace("releases/tag/v2.0.0", "releases/tag/v1.0.0")
