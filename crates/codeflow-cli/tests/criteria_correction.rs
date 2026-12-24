@@ -141,7 +141,7 @@ fn repo() -> tempfile::TempDir {
     write(
         root,
         ".codeflow/policy.json",
-        "{\n  \"schema_version\": 1,\n  \"git\": {\"product_paths\": [\"src/**\"]}\n}\n",
+        "{\n  \"schema_version\": 1,\n  \"git\": {\"product_paths\": [\"src/**\"], \"work_planning\": \"block\", \"pr_one_task\": \"block\"}\n}\n",
     );
     write(root, "src/lib.rs", "pub fn base() {}\n");
     commit(root, "chore: plan the work");

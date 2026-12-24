@@ -617,8 +617,23 @@ fn project(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 /// A work branch in a scaffolded project, with its protected branch seeded
-/// into a bare destination by fetching (no client hook runs on it).
+/// into a bare destination by fetching (no client hook runs on it). The
+/// default branch sets `git.commit_body` to `block`, which only warns as
+/// shipped: the push tests tell whose policy judged a push by that refusal.
 fn with_destination(root: &Path) -> PathBuf {
+    push::set_policy(root, &[("commit_body", "block".into())]);
+    git(
+        root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse a free-form commit body",
+            ".codeflow/policy.json",
+        ],
+    );
     let target = String::from_utf8(run("git", root, &["branch", "--show-current"]).stdout)
         .unwrap()
         .trim()

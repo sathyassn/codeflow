@@ -9,7 +9,9 @@ const TASK: &str = "project-management/tasks/TSK-001.md";
 const BODY: &str = "Task: TSK-001\n\n## Summary\nPreserve the cancellation.\n\n- Record the reason and scope.\n\n## Changes\n- Add the cancelled record.\n\n## Reviews\nNone: review follows.\n";
 const EPIC_BRANCH: &str = "plan/EPC-001-amend";
 const EPIC_BODY: &str = "Task: EPC-001\n\n## Summary\nAmend the plan.\n\n- Change the planned records.\n\n## Changes\n- Amend the records.\n\n## Reviews\nNone: review follows.\n";
-const POLICY: &str = r#"{"git":{"product_paths":["src/**"],"test_gate_on_push":"warn"}}"#;
+/// The planning order and the one-task rule only warn as shipped; these
+/// ranges are judged by a project that lets both refuse.
+const POLICY: &str = r#"{"git":{"product_paths":["src/**"],"test_gate_on_push":"warn","work_planning":"block","pr_one_task":"block"}}"#;
 const CLOSEOUT: &str =
     "\n## Closeout\n\n- cancelled: The approach was withdrawn.\n- scope: Dropped without replacement.\n";
 

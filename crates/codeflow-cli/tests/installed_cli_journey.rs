@@ -416,6 +416,29 @@ fn history_overlay_is_refused_by_installed_hook_work_start_and_ci() {
     use std::io::Write;
     use std::process::Stdio;
     let (dir, root) = project("--standard");
+    // `work start` refuses by the planning level, which only warns as
+    // shipped, so this project sets it to block.
+    let policy = root.join(".codeflow/policy.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
+    value["git"]["work_planning"] = "block".into();
+    std::fs::write(
+        &policy,
+        serde_json::to_string_pretty(&value).unwrap() + "\n",
+    )
+    .unwrap();
+    git(
+        &root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse work out of order",
+            ".codeflow/policy.json",
+        ],
+    );
     let default = git(&root, &["branch", "--show-current"]);
     let default_tip = git(&root, &["rev-parse", "HEAD"]);
     git(&root, &["switch", "-qc", "feat/history"]);

@@ -5258,10 +5258,12 @@ fn bootstrap_grace_applies_before_first_commit() {
 #[test]
 /// The planning anchor is checked once, at `work start` and in CI, never
 /// per commit (the 2026-09-26 audit decision): pre-commit lets the commit
-/// through, and `work start` names the missing anchor.
+/// through, and `work start` names the missing anchor and refuses it at
+/// `block`.
 fn pre_commit_leaves_the_planning_anchor_to_work_start_and_ci() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "main");
+    write_policy(dir.path(), r#"{"git":{"work_planning":"block"}}"#);
     git(dir.path(), &["switch", "-c", "task/TSK-001-unanchored"]);
     let task_dir = dir.path().join("project-management/tasks");
     std::fs::create_dir_all(&task_dir).unwrap();
@@ -5301,10 +5303,11 @@ fn pre_commit_leaves_the_planning_anchor_to_work_start_and_ci() {
 /// TSK-133 AC-1: pre-commit does not re-validate the workgraph on each
 /// commit. A task branch whose tree holds an unrelated graph defect (an
 /// epic file whose id does not match its name) commits; CI reports the
-/// defect once, as `work.valid_graph`.
+/// defect once, as `work.valid_graph`, and refuses it at `block`.
 fn pre_commit_ignores_an_unrelated_graph_defect_on_a_task_branch() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "main");
+    write_agent_policy(dir.path(), r#"{"git":{"work_planning":"block"}}"#);
     let tasks = dir.path().join("project-management/tasks");
     std::fs::create_dir_all(&tasks).unwrap();
     std::fs::write(

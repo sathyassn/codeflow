@@ -119,9 +119,13 @@ const RELEASE_IMPACT: &str =
 /// The shipped policy plus a Dependabot and a Changesets profile, each
 /// naming the unit its pull requests are. The Dependabot profile supplies
 /// every section except Reviews when `omit_reviews` is set, so its body
-/// misses that required section.
+/// misses that required section. Branch names and sections refuse here (both
+/// only warn as shipped), so a verdict shows what a profile exempts.
 fn policy_with_profiles(omit_reviews: bool) -> String {
     let mut policy = shipped_policy();
+    for rule in ["branch_naming", "pr_sections"] {
+        policy["git"][rule] = "block".into();
+    }
     let mut dependabot = serde_json::json!({
         "Summary": "Automated dependency update opened by Dependabot.",
         "Changes": "- the dependency bump named in the title",
@@ -847,10 +851,14 @@ fn r23_update_refuses_a_dangling_policy_beside_a_kept_template() {
     );
 }
 
+/// A project that set `block` keeps it, although `block` was once the shipped
+/// default and the shipped level is `warn` now.
 #[test]
 fn upgrade_keeps_an_explicit_block_equal_to_the_default() {
     let dir = tempfile::tempdir().unwrap();
-    let prior = serde_json::to_string_pretty(&shipped_policy()).unwrap();
+    let mut prior = shipped_policy();
+    prior["git"]["pr_sections"] = "block".into();
+    let prior = serde_json::to_string_pretty(&prior).unwrap();
     brownfield(dir.path(), Some(&prior));
     let out = codeflow(dir.path(), &["init", "--minimal", "--yes"]);
     let all = text(&out);
@@ -952,7 +960,7 @@ fn a_sparse_prior_policy_gains_a_git_object_for_the_mapping() {
         for (key, value) in before.as_object().unwrap() {
             assert_eq!(&after[key], value, "{prior}: {all}");
         }
-        assert_eq!(after["git"]["pr_sections"], "block", "{prior}: {all}");
+        assert_eq!(after["git"]["pr_sections"], "warn", "{prior}: {all}");
         assert_eq!(
             after["git"]["pr_section_mapping"]["state"], "diagnosed",
             "{prior}: {all}"
@@ -1035,6 +1043,16 @@ fn decided(answer: &str) -> tempfile::TempDir {
     assert!(all.contains("PR template decision recorded"), "{all}");
     let policy = policy_value(dir.path());
     assert_ne!(policy["git"]["pr_section_mapping"]["decided"], "none");
+    // The project also chooses to refuse a body without its sections, which
+    // only warns as shipped.
+    let path = dir.path().join(".codeflow/policy.json");
+    let edited = std::fs::read_to_string(&path).unwrap().replacen(
+        "\"pr_section_mapping\"",
+        "\"pr_sections\": \"block\", \"pr_section_mapping\"",
+        1,
+    );
+    std::fs::write(&path, edited).unwrap();
+    assert_eq!(policy_value(dir.path())["git"]["pr_sections"], "block");
     first_pr(dir.path());
     land_policy(dir.path());
     dir
@@ -1051,7 +1069,7 @@ fn accepted_mapping_checks_the_template_headings_at_block() {
     let all = text(&out);
     assert_eq!(out.status.code(), Some(0), "{all}");
     assert!(
-        all.contains("level pr_sections = block (shipped default)"),
+        all.contains("level pr_sections = block (configured)"),
         "{all}"
     );
     let out = ci_pr(dir.path(), "## Description\n\nOnly this.\n");

@@ -93,8 +93,11 @@ fn tracked_repo(policy_git: &str) -> tempfile::TempDir {
     dir
 }
 
+/// The planning order and one task for each pull request only warn as
+/// shipped. This project refuses both, so a refusal shows in the exit code.
 const DEFAULT_POLICY: &str =
-    "\"product_paths\": [\"src/**\"], \"breaking_watch_paths\": [\"api/**\"]";
+    "\"product_paths\": [\"src/**\"], \"breaking_watch_paths\": [\"api/**\"], \
+     \"work_planning\": \"block\", \"pr_one_task\": \"block\"";
 
 /// Commit `files` (path, content) on a new `branch` from `main`.
 fn branch_with(root: &Path, branch: &str, files: &[(&str, &str)]) {
@@ -256,6 +259,41 @@ fn task_line_values_the_body_selects_never_reach_the_log() {
     let result = ci(root, "feat/work", &body("Task: TSK-001"));
     assert_passes(&result, "a vouched task");
     assert!(result.1.contains("tracked TSK-001"), "{}", result.1);
+}
+
+/// One task for each pull request is a rule of form: as shipped it prints a
+/// note that says which task the checks use, and the pull request goes on.
+/// At `block` the same body is refused. A body that names no work at all is
+/// refused at both levels, since no check could be bound to anything.
+#[test]
+fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
+    const SHIPPED: &str = "\"product_paths\": [\"src/**\"]";
+    let work = [("src/lib.rs", "pub fn r() {}\n")];
+    let bodies = [
+        ("Task: TSK-002", "names another task than branch"),
+        (
+            "Task: TSK-001\nTask: TSK-002",
+            "the body has 2 `Task:` lines",
+        ),
+        ("Task: TSK-001, TSK-002", "not a list of distinct epics"),
+        ("No line.", "no `Task:` line"),
+    ];
+    for (level, code) in [("", 0), (", \"pr_one_task\": \"block\"", 1)] {
+        let dir = tracked_repo(&format!("{SHIPPED}{level}"));
+        let root = dir.path();
+        branch_with(root, "fix/TSK-001-repair", &work);
+        for (task_line, finding) in bodies {
+            let (exit, out) = ci(root, "fix/TSK-001-repair", &body(task_line));
+            assert_eq!(exit, code, "{task_line}{level}: {out}");
+            assert!(out.contains(finding), "{task_line}{level}: {out}");
+            let note = out.contains("policy rule work.one_task (warn)")
+                && out.contains("judge this pull request by the task its branch carries");
+            assert_eq!(note, code == 0, "{task_line}{level}: {out}");
+        }
+        branch_with(root, "fix/repair", &work);
+        let unnamed = ci(root, "fix/repair", &body("No line."));
+        assert_blocks(&unnamed, "work without a name", "no `Task:` line");
+    }
 }
 
 /// TSK-1040 (Codex round 05): a task-named change confined to

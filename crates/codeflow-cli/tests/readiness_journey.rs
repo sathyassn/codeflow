@@ -181,6 +181,30 @@ fn planned_project() -> (tempfile::TempDir, PathBuf) {
         &codeflow(&root, &["init", "--yes", "--full"]),
         "init --full",
     );
+    // The planning order and one task for each pull request only warn as
+    // shipped. This project refuses both from its first commit on.
+    let policy = root.join(".codeflow/policy.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
+    value["git"]["work_planning"] = "block".into();
+    value["git"]["pr_one_task"] = "block".into();
+    std::fs::write(
+        &policy,
+        serde_json::to_string_pretty(&value).unwrap() + "\n",
+    )
+    .unwrap();
+    git(
+        &root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse work out of order",
+            ".codeflow/policy.json",
+        ],
+    );
     // The origin starts as a bare copy: the hooks refuse a push to the
     // protected default branch, as they should.
     let default = git(&root, &["branch", "--show-current"]);

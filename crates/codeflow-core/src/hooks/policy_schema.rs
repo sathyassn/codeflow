@@ -2336,8 +2336,10 @@ mod tests {
             assert_eq!(errs[0].key, "git.work_planning");
         }
         let mut git = super::super::policy::GitPolicy::default();
-        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
+        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Warn);
         git.work_planning = super::super::PolicyLevel::Off;
+        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
+        git.work_planning = super::super::PolicyLevel::Block;
         assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
         git.work_planning = super::super::PolicyLevel::Warn;
         assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Warn);

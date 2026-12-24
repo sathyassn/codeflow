@@ -88,7 +88,9 @@ fn record_path(id: &str) -> String {
 }
 
 /// `main` holds the epic and `tasks` (id, criteria), a policy naming
-/// `src/**` as product code, and `extra_policy` inside `git`.
+/// `src/**` as product code, and `extra_policy` inside `git`. The planning
+/// order and one task for each pull request, which only warn as shipped, are
+/// at `block`, so a refusal shows in the exit code.
 fn repo(tasks: &[(&str, &str)], extra_policy: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -114,7 +116,7 @@ fn repo(tasks: &[(&str, &str)], extra_policy: &str) -> tempfile::TempDir {
     std::fs::write(
         root.join(".codeflow/policy.json"),
         format!(
-            "{{\n  \"schema_version\": 1,\n  \"git\": {{\"product_paths\": [\"src/**\"]{extra_policy}}}\n}}\n"
+            "{{\n  \"schema_version\": 1,\n  \"git\": {{\"product_paths\": [\"src/**\"], \"work_planning\": \"block\", \"pr_one_task\": \"block\"{extra_policy}}}\n}}\n"
         ),
     )
     .unwrap();

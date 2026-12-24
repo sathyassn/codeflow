@@ -41,6 +41,25 @@ fn commit(root: &Path, message: &str) {
     .unwrap();
 }
 
+/// Planning order and pull request sections only warn as shipped. Set both to
+/// `block`, so these tests still tell what the exemption waives from what it
+/// keeps by the verdict of the run.
+fn block_the_order_and_the_sections(root: &Path) {
+    const POLICY: &str = ".codeflow/policy.json";
+    let mut policy: serde_json::Value = std::fs::read(root.join(POLICY)).map_or_else(
+        |_| serde_json::json!({"schema_version": 1, "git": {}}),
+        |bytes| serde_json::from_slice(&bytes).unwrap(),
+    );
+    for rule in ["work_planning", "pr_sections"] {
+        policy["git"][rule] = "block".into();
+    }
+    write(
+        root,
+        POLICY,
+        &serde_json::to_string_pretty(&policy).unwrap(),
+    );
+}
+
 fn fixture(full: bool) -> tempfile::TempDir {
     fixture_with_record(full, &task("TSK-002", "TSK-001", "todo"))
 }
@@ -61,6 +80,7 @@ fn fixture_with_record(full: bool, record: &str) -> tempfile::TempDir {
             .unwrap();
         assert!(out.status.success(), "{}", said(&out));
     }
+    block_the_order_and_the_sections(root);
     write(root, "project-management/epics/EPC-001.md", "---\nid: EPC-001\ntitle: example\nstatus: in_progress\nwork_type: feat\nspecs: []\ncreated: 2026-10-16\n---\n\n## Summary\nA bounded outcome.\n\n## Acceptance Criteria\n- AC-1 The command shall work.\n");
     write(
         root,

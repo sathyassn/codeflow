@@ -2280,13 +2280,13 @@ fn update_preserves_every_work_records_value_including_the_default() {
 }
 
 /// TSK-133 AC-4: `codeflow update` adds `git.work_planning` at the shipped
-/// default when the project has none, and keeps a value the project set,
-/// the default included.
+/// default, `warn`, when the project has none, and keeps a value the
+/// project set, the default included.
 #[test]
 fn update_adds_work_planning_and_keeps_an_explicit_level() {
     isolate_git();
     for (value, expected) in [
-        (None, "block"),
+        (None, "warn"),
         (Some("warn"), "warn"),
         (Some("block"), "block"),
     ] {
@@ -2299,7 +2299,7 @@ fn update_adds_work_planning_and_keeps_an_explicit_level() {
         let path = dir.path().join("base/policy.json");
         let mut shipped: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        shipped["git"]["work_planning"] = "block".into();
+        shipped["git"]["work_planning"] = "warn".into();
         std::fs::write(&path, serde_json::to_string_pretty(&shipped).unwrap()).unwrap();
         let assets = DirSource::new(dir.path());
         scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();

@@ -14,8 +14,8 @@ use super::{codeflow, git};
 const LIGHT: &str =
     "Task: TSK-001\n## Summary\n\nUpdate the contract.\n\n- one file\n\n## Changes\n\n- Update one file.\n";
 
-/// A repository on `main` with the shipped required sections, Release
-/// impact at block, the `extra` policy keys and `files`, then a
+/// A repository on `main` with the shipped required sections, the sections
+/// and Release impact at block, the `extra` policy keys and `files`, then a
 /// `feat/probe` branch.
 fn repo(dir: &Path, extra: &str, files: &[(&str, &str)]) {
     git(dir, &["init", "-q", "-b", "main"]);
@@ -25,7 +25,7 @@ fn repo(dir: &Path, extra: &str, files: &[(&str, &str)]) {
         dir,
         ".codeflow/policy.json",
         &format!(
-            r#"{{"schema_version":1,"git":{{"pr_required_sections":["Summary","Changes","Reviews","Release impact"],"pr_code_sections":["Testing"],"pr_release_impact":"block","commit_format":"warn"{extra}}}}}"#
+            r#"{{"schema_version":1,"git":{{"pr_required_sections":["Summary","Changes","Reviews","Release impact"],"pr_code_sections":["Testing"],"pr_sections":"block","pr_release_impact":"block","commit_format":"warn"{extra}}}}}"#
         ),
     );
     write(dir, "base.txt", "base\n");

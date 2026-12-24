@@ -32,6 +32,8 @@ fn write(root: &Path, path: &str, content: &str) {
 fn record(id: &str, deps: &str) -> String {
     format!("---\nid: {id}\nepic_id: null\nstandalone_reason: bounded outcome\nintegration_target: main\ntitle: work {id}\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-29\n---\n\n## Description\nWork.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n")
 }
+/// `main` holds two planned tasks and a policy that refuses work out of its
+/// planned order, which only warns as shipped.
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -39,6 +41,11 @@ fn fixture() -> tempfile::TempDir {
     git(root, &["config", "user.name", "t"]);
     git(root, &["config", "user.email", "t@example.test"]);
     git(root, &["config", "core.autocrlf", "false"]);
+    write(
+        root,
+        ".codeflow/policy.json",
+        "{\n  \"schema_version\": 1,\n  \"git\": {\"work_planning\": \"block\"}\n}\n",
+    );
     write(
         root,
         "project-management/tasks/TSK-001.md",
