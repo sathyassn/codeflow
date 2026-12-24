@@ -1006,6 +1006,9 @@ fn tasks_of_tip<'a>(
 /// Returns the reason when the repository or a target tip cannot be read.
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let _judgment = history::judgment();
+    // The targets and the dependencies on other lines hold mostly the same
+    // records: each blob is opened once for this one view.
+    let _records = super::work_start::records_once();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
@@ -4337,6 +4340,39 @@ mod tests {
                 "{name}: in-process read"
             );
         }
+    }
+
+    /// A claim decides, so it reads for itself: what a backlog has read a
+    /// moment ago does not count, and each of its own reads opens the blobs.
+    #[test]
+    fn a_claim_opens_the_records_itself() {
+        use super::super::work_start::OPENED_BLOBS;
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        commit(root, "plan");
+        let spec = "HEAD:project-management/tasks/TSK-002.md";
+        let blob = run(root, &["rev-parse", spec]).trim().to_string();
+        let object = root.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+        let aside = root.join(".git/aside");
+
+        let _judgment = history::judgment();
+        assert_eq!(
+            entry(&backlog(root).unwrap(), "TSK-001").state,
+            State::Ready
+        );
+        std::fs::rename(&object, &aside).unwrap();
+        let refused = claim(root, "TSK-001").unwrap_err();
+        assert!(refused.contains("tasks/TSK-002.md"), "{refused}");
+        std::fs::rename(&aside, &object).unwrap();
+
+        OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
+        claim(root, "TSK-001").unwrap();
+        let opened = OPENED_BLOBS.with(|opened| opened.borrow().clone());
+        let blob = git2::Oid::from_str(&blob).unwrap();
+        let times = opened.iter().filter(|oid| **oid == blob).count();
+        assert!(times >= 2, "base selection and validation: {times}");
     }
 
     /// Lines cut at one tree, as one commit or as commits that differ only

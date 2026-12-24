@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::super::readiness::{backlog, landed, State, SPAWNS};
-use super::super::work_start::{records_from_tree, RECORD_PARSES};
+use super::super::work_start::{records_from_tree, OPENED_BLOBS, RECORD_PARSES};
 use super::{history, parse_raw, Landings};
 
 thread_local! {
@@ -570,6 +570,111 @@ fn a_parsed_record_is_given_only_while_its_blob_reads() {
     assert!(error.contains("TSK-005"), "{error}");
 }
 
+/// The record blobs that `read` opened, in order.
+fn opened(read: impl FnOnce()) -> Vec<Oid> {
+    OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
+    read();
+    OPENED_BLOBS.with(|opened| opened.borrow().clone())
+}
+
+/// A second line with its own version of one record: every other record is
+/// the same blob as on `main` and on the first line.
+fn with_a_second_line() -> (Fixture, String) {
+    let f = every_case();
+    f.git(&["switch", "-q", "-c", "integration/EPC-001-second", LINE]);
+    f.task("TSK-006", LINE, "[]");
+    f.commit("second.txt", "second\n");
+    let own = f.git(&["rev-parse", "HEAD:project-management/tasks/TSK-006.md"]);
+    f.git(&["switch", "-q", "main"]);
+    (f, own)
+}
+
+#[test]
+fn a_record_blob_on_several_lines_is_opened_once() {
+    let (f, own) = with_a_second_line();
+    f.assert_same("a line with its own version of a record");
+    let orient = || drop(crate::hooks::orient::generate(f.root()));
+    let distinct = |blobs: &[Oid]| blobs.iter().copied().collect::<BTreeSet<_>>();
+
+    let now = opened(orient);
+    let blobs = distinct(&now);
+    assert_eq!(now.len(), blobs.len(), "each blob once");
+    assert!(blobs.contains(&Oid::from_str(&own).unwrap()));
+
+    let before = opened(|| as_before(orient));
+    assert_eq!(distinct(&before), blobs, "the same blobs");
+    assert!(before.len() > 2 * now.len(), "{}", before.len());
+}
+
+/// The first read of a blob is the check: a missing or damaged one is
+/// reported as before, whether `main` or one line alone holds it.
+#[test]
+fn a_record_blob_that_cannot_be_read_is_named_as_before() {
+    let (f, own) = with_a_second_line();
+    let object = |id: &str| f.root().join(".git/objects").join(&id[..2]).join(&id[2..]);
+    let blob = |id: &str| {
+        f.git(&[
+            "rev-parse",
+            &format!("main:project-management/tasks/{id}.md"),
+        ])
+    };
+    let (shared, other) = (blob("TSK-005"), blob("TSK-007"));
+    let text = || crate::hooks::orient::generate(f.root()).into_string();
+    let lost = "cannot read record size";
+    let damaged = "cannot read blob";
+
+    let on_main = |why: &str| {
+        f.assert_same(why);
+        let error = backlog(f.root()).unwrap_err();
+        let named = format!("project-management/tasks/TSK-005.md: {why}");
+        assert!(error.contains(&named), "{error}");
+    };
+    f.without_object(&shared, || {
+        on_main(lost);
+        // An object file is there, but holds another content.
+        fs::write(object(&shared), fs::read(object(&other)).unwrap()).unwrap();
+        on_main(damaged);
+        fs::remove_file(object(&shared)).unwrap();
+    });
+
+    let on_the_line = |why: &str| {
+        f.assert_same(why);
+        assert!(backlog(f.root()).is_ok(), "the backlog does not read it");
+        let text = text();
+        let rows = text.split("integration lines unavailable: ").nth(1);
+        let named = format!("project-management/tasks/TSK-006.md: {why}");
+        assert!(rows.is_some_and(|rows| rows.contains(&named)), "{text}");
+    };
+    f.without_object(&own, || {
+        on_the_line(lost);
+        fs::write(object(&own), fs::read(object(&other)).unwrap()).unwrap();
+        on_the_line(damaged);
+        fs::remove_file(object(&own)).unwrap();
+    });
+    f.assert_same("everything back in place");
+}
+
+/// A backlog inside a longer judgment, as in `codeflow status`, neither
+/// trusts what was read before it nor passes on what it read itself.
+#[test]
+fn the_records_of_one_backlog_stay_inside_it() {
+    let f = every_case();
+    let record = f.git(&["rev-parse", "main:project-management/tasks/TSK-005.md"]);
+    let repo = Repository::open(f.root()).unwrap();
+    let tree = repo.revparse_single("main^{tree}").unwrap();
+    let read = || records_from_tree(&repo, tree.as_tree().unwrap()).is_ok();
+
+    let _judgment = history::judgment();
+    assert!(read());
+    f.without_object(&record, || {
+        assert!(backlog(f.root()).is_err(), "read again at its start");
+    });
+    assert!(backlog(f.root()).is_ok());
+    f.without_object(&record, || {
+        assert!(!read(), "read again after its end");
+    });
+}
+
 /// Orient reads the history facts again for the line rows, so an overlay or
 /// a shallow cut that appears after the tasks line is seen there.
 #[test]
@@ -628,9 +733,11 @@ struct Work {
     commits: usize,
     processes: usize,
     records: usize,
+    opened: usize,
 }
 
 fn count(root: &Path) -> (Work, String) {
+    OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
     history::HISTORY_STEPS.with(|count| count.set(0));
     SPAWNS.with(|count| count.set(0));
     RECORD_PARSES.with(|count| count.set(0));
@@ -639,6 +746,7 @@ fn count(root: &Path) -> (Work, String) {
         commits: history::HISTORY_STEPS.with(Cell::get),
         processes: SPAWNS.with(Cell::get),
         records: RECORD_PARSES.with(Cell::get),
+        opened: OPENED_BLOBS.with(|opened| opened.borrow().len()),
     };
     (work, text)
 }
@@ -728,8 +836,10 @@ fn a_session_start_reads_each_commit_and_record_once() {
     assert_eq!(now.processes, 1 + SQUASHED, "{now:?}");
     // Every task and the epic once, whatever number of lines holds them.
     assert_eq!(now.records, BRANCHES + 2, "{now:?}");
+    assert_eq!(now.opened, BRANCHES + 2, "{now:?}");
 
     // The same bounds refuse the reads as they were.
+    assert!(before.opened > 5 * now.opened, "{before:?}");
     assert!(before.commits > 5 * enough, "{before:?}");
     assert!(before.records > 5 * now.records, "{before:?}");
 }

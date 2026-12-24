@@ -3883,31 +3883,40 @@ thread_local! {
     pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many record contents `records_from_tree` has parsed on this thread.
     pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The record blobs `records_from_tree` has opened on this thread.
+    pub(super) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Records by the blob that holds them and the kind they were read as.
 type ParsedRecords = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
 
 thread_local! {
-    /// What the current [`history::judgment`] or [`parsed_records`] scope has
+    /// What the current [`history::judgment`] or [`records_once`] scope has
     /// parsed, by repository. A blob id names its content, so lines and
     /// dependencies that share a record parse it once.
     static PARSED_RECORDS: std::cell::RefCell<std::collections::HashMap<PathBuf, ParsedRecords>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
-    /// How many [`parsed_records`] scopes are open on this thread.
+    /// How many [`records_once`] scopes are open on this thread.
     static RECORD_SCOPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Keeps parsed records over several judgments, and nothing else: each
+/// Keeps the records read over several judgments, and nothing else: each
 /// judgment inside still reads the history facts for itself.
 #[must_use]
 pub(crate) struct RecordScope {
     _thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-/// Begin a scope that parses each record content once. Every read still
-/// takes the content from the repository it was asked of.
-pub(crate) fn parsed_records() -> RecordScope {
+/// Begin a scope that opens, checks and parses each record blob once, for
+/// one read-only call that shows a picture of one moment. The outermost scope
+/// starts empty, so its first read of a blob is always a real one. Whatever
+/// claims, starts, lands or writes work never opens this scope: outside it
+/// every read opens the blob again.
+pub(crate) fn records_once() -> RecordScope {
+    if RECORD_SCOPES.with(std::cell::Cell::get) == 0 {
+        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+    }
     RECORD_SCOPES.with(|open| open.set(open.get() + 1));
     RecordScope {
         _thread: std::marker::PhantomData,
@@ -3929,7 +3938,19 @@ pub(super) fn clear_parsed_records() {
 }
 
 fn keeps_parsed_records() -> bool {
-    history::in_judgment() || RECORD_SCOPES.with(std::cell::Cell::get) > 0
+    history::in_judgment() || in_records_once()
+}
+
+fn in_records_once() -> bool {
+    RECORD_SCOPES.with(std::cell::Cell::get) > 0
+}
+
+/// What `blob` of `repo` was parsed to before, if that is still kept.
+fn parsed_before(repo: &Repository, blob: Oid, kind: RecordKind) -> Option<Result<Record, String>> {
+    PARSED_RECORDS.with(|parsed| {
+        let parsed = parsed.borrow();
+        parsed.get(repo.commondir())?.get(&(blob, kind)).cloned()
+    })
 }
 
 /// The record that `text` holds, the content of `blob` as `repo` just gave
@@ -3941,11 +3962,7 @@ fn record_in_blob(
     kind: RecordKind,
     text: &str,
 ) -> Result<Record, String> {
-    let known = PARSED_RECORDS.with(|parsed| {
-        let parsed = parsed.borrow();
-        parsed.get(repo.commondir())?.get(&(blob, kind)).cloned()
-    });
-    if let Some(record) = known {
+    if let Some(record) = parsed_before(repo, blob, kind) {
         return record;
     }
     let record = parse_record(text, kind);
@@ -4014,6 +4031,13 @@ pub(crate) fn records_from_tree_matching(
             return crate::git::Walk::Continue;
         }
         let record = (|| {
+            if in_records_once() {
+                if let Some(record) = parsed_before(repo, entry.id(), kind) {
+                    return Ok(record);
+                }
+            }
+            #[cfg(test)]
+            OPENED_BLOBS.with(|opened| opened.borrow_mut().push(entry.id()));
             // A record's size is read from its object header before its bytes,
             // so a hostile tip cannot make every reader load it.
             let (size, _) = odb

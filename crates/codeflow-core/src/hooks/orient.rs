@@ -35,10 +35,10 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         return crate::git::TextBlock::new();
     }
 
-    // The tasks line and the line rows parse each work record once. Each
+    // The tasks line and the line rows open each work record once. Each
     // still takes its own snapshot of the history facts, so an overlay that
     // appears in between is seen.
-    let _records = crate::workgraph::work_start::parsed_records();
+    let _records = crate::workgraph::work_start::records_once();
     // Orient is a read command (SPC-013 R-103): it never fetches, so line
     // rows show the remote-tracking refs as last fetched.
     let remote = line_remote(root);

@@ -7,9 +7,10 @@
   and read every work record again for each integration line and each
   dependency on another line. The branches now share one read of the history,
   the integration lines share another, and one Git process names the changed
-  paths for each target. A record is still read from the repository each time,
-  but its content is parsed once. The answers are the same: a shallow clone, a
-  missing commit and anything else the shared read cannot settle go to the
-  earlier check for that branch or line. Nothing is kept between runs. A
+  paths for each target. Within one such view, a record that many lines hold
+  unchanged is opened, checked and parsed once; claiming and starting work
+  still read every record themselves. The answers are the same: a shallow
+  clone, a missing commit and anything else the shared read cannot settle go
+  to the earlier check for that branch or line. Nothing is kept between runs. A
   branch that landed as a squash or a rebase still takes one `git cherry`
   process each, and a shallow clone is as slow as before.
