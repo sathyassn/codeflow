@@ -1,6 +1,9 @@
 //! Real CLI coverage of reviewed stacks and standalone claims.
 #[path = "work_cli/live_base.rs"]
 mod live_base;
+#[cfg(unix)]
+#[path = "work_cli/push_again.rs"]
+mod push_again;
 #[path = "work_cli/release.rs"]
 mod release;
 use std::path::Path;
