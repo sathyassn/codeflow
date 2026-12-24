@@ -621,7 +621,7 @@ impl Baseline {
 /// sync waits until a record write ([`write_record`]) or
 /// [`SyncBatch::finish`] needs it (see the `sync` module).
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError> {
-    write_file_with_mode(path, bytes, None, &|| Ok(()))
+    write_file_with_mode(path, bytes, None, &|_| Ok(()))
 }
 
 /// [`write_file`], and when `mode_from` names an existing regular file, the
@@ -629,13 +629,15 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError>
 /// unix) until they are applied, so a private file never reads wider. They
 /// are read again directly before the rename, so a change somebody makes
 /// meanwhile is kept.
-/// `still_valid` runs directly before the rename; its error stops the write
-/// and leaves `path` as it is.
+/// `still_valid` runs directly before the rename and is told whether
+/// `mode_from` still has the permissions the new file got; its error stops
+/// the write and leaves `path` as it is. Content and permissions are all
+/// that is taken from the old file, not its owner or group.
 fn write_file_with_mode(
     path: &Path,
     bytes: &[u8],
     mode_from: Option<&Path>,
-    still_valid: &dyn Fn() -> Result<(), ScaffoldError>,
+    still_valid: &dyn Fn(bool) -> Result<(), ScaffoldError>,
 ) -> Result<(), ScaffoldError> {
     // Only a proven-absent `mode_from` takes the default; a read failure
     // is never read as no permissions to keep.
@@ -683,16 +685,17 @@ fn write_file_with_mode(
         sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
         #[cfg(test)]
         interruption::before_rename(path, bytes)?;
-        if let Some(now) = to_keep()?.filter(|now| permissions.as_ref() != Some(now)) {
-            temp.set_permissions(now)
+        let applied = to_keep()?.or_else(|| permissions.clone());
+        if let Some(changed) = applied.clone().filter(|_| applied != permissions) {
+            temp.set_permissions(changed)
                 .map_err(|e| ScaffoldError::io(&temp_path, e))?;
             sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
             #[cfg(test)]
             interruption::meanwhile();
         }
         // The last step before the rename: the write above can wait for the
-        // disk, and an edit saved in that time must be seen.
-        still_valid()?;
+        // disk, and a change made in that time must be seen.
+        still_valid(to_keep()? == applied)?;
         std::fs::rename(&temp_path, path).map_err(|e| ScaffoldError::io(path, e))?;
         sync::written();
         #[cfg(test)]
@@ -852,13 +855,13 @@ pub(super) fn write_record_keeping_mode(
 ) -> Result<(), ScaffoldError> {
     let path = guard_beneath_root(root, Path::new(rel))?;
     sync::settle_before(&path)?;
-    write_file_with_mode(&path, bytes, Some(&path), &|| Ok(()))
+    write_file_with_mode(&path, bytes, Some(&path), &|_| Ok(()))
 }
 
 /// [`write_record_keeping_mode`] for a file a person edits too (the policy
 /// file): it is read again directly before the rename, and when it no longer
-/// holds `read`, nothing is written and the error names `again`, the command
-/// to repeat.
+/// holds `read`, or its permissions are not those the new file got, nothing
+/// is written and the error names `again`, the command to repeat.
 ///
 /// Two limits are accepted. An edit or a change of the permissions in the
 /// tiny time between that second look and the rename is still lost, because no file system call
@@ -874,8 +877,8 @@ pub(super) fn write_record_if_unchanged(
 ) -> Result<(), ScaffoldError> {
     let path = guard_beneath_root(root, Path::new(rel))?;
     sync::settle_before(&path)?;
-    write_file_with_mode(&path, bytes, Some(&path), &|| {
-        if read_beneath_root(root, rel)?.as_deref() == Some(read) {
+    write_file_with_mode(&path, bytes, Some(&path), &|same_permissions| {
+        if same_permissions && read_beneath_root(root, rel)?.as_deref() == Some(read) {
             Ok(())
         } else {
             Err(ScaffoldError::ChangedMeanwhile {
@@ -2245,6 +2248,39 @@ mod tests {
         assert!(error.contains("nothing was changed"), "{error}");
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// Permissions narrowed while earlier changed ones are written stop the
+    /// command, so the wider ones never come back.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_stops_when_permissions_change_while_they_are_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        let before = "{\"git\": {\"commit_body\": \"block\"}}\n";
+        std::fs::write(&policy, before).unwrap();
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(&policy, 0o600);
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || {
+            set(&target, 0o644);
+            interruption::before_next_rename(move || set(&target, 0o600));
+        });
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("nothing was changed"), "{error}");
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
     }
 
     fn force_update() -> crate::scaffold::UpdateOptions {
