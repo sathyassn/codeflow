@@ -683,12 +683,16 @@ fn write_file_with_mode(
         sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
         #[cfg(test)]
         interruption::before_rename(path, bytes)?;
-        still_valid()?;
         if let Some(now) = to_keep()?.filter(|now| permissions.as_ref() != Some(now)) {
             temp.set_permissions(now)
                 .map_err(|e| ScaffoldError::io(&temp_path, e))?;
             sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
+            #[cfg(test)]
+            interruption::meanwhile();
         }
+        // The last step before the rename: the write above can wait for the
+        // disk, and an edit saved in that time must be seen.
+        still_valid()?;
         std::fs::rename(&temp_path, path).map_err(|e| ScaffoldError::io(path, e))?;
         sync::written();
         #[cfg(test)]
@@ -1326,10 +1330,19 @@ pub(crate) mod interruption {
         static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     }
 
-    /// Runs `action` once, directly before the next rename on this thread:
-    /// what another process does while a command runs.
+    /// Runs `action` once, before the next rename on this thread: what
+    /// another process does while a command runs. An action that arms the
+    /// next one has it run after the permissions are written again.
     pub(crate) fn before_next_rename(action: impl FnOnce() + 'static) {
         MEANWHILE.with(|slot| *slot.borrow_mut() = Some(Box::new(action)));
+    }
+
+    /// Runs the armed action, if any.
+    pub(super) fn meanwhile() {
+        let armed = MEANWHILE.with(|slot| slot.borrow_mut().take());
+        if let Some(action) = armed {
+            action();
+        }
     }
 
     /// Stops the write after `completed` renames on this thread with an
@@ -1384,10 +1397,7 @@ pub(crate) mod interruption {
     }
 
     pub(super) fn before_rename(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError> {
-        let meanwhile = MEANWHILE.with(|slot| slot.borrow_mut().take());
-        if let Some(action) = meanwhile {
-            action();
-        }
+        meanwhile();
         if let Some(intents) = INTENTS.with(|log| log.borrow().clone()) {
             use std::io::Write;
             let line = format!(
@@ -2206,6 +2216,35 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
         let moved = std::fs::read_to_string(&policy).unwrap();
         assert!(moved.contains("\"commit_body\": \"warn\""), "{moved}");
+    }
+
+    /// An edit saved while the changed permissions are written is kept too.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_keeps_an_edit_saved_while_permissions_are_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        std::fs::write(&policy, "{\"git\": {\"commit_body\": \"block\"}}\n").unwrap();
+        std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let saved = "{\"git\": {\"commit_body\": \"block\", \"commit_desc_max_len\": 60}}\n";
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+            interruption::before_next_rename(move || std::fs::write(target, saved).unwrap());
+        });
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
+        assert!(error.contains("nothing was changed"), "{error}");
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     fn force_update() -> crate::scaffold::UpdateOptions {

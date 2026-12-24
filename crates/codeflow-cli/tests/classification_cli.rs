@@ -780,12 +780,8 @@ fn complete_line_task(root: &Path) {
     );
 }
 
-/// An epic line holding one planned and landed task: the whole line lands
-/// as one pull request, and only a verified line does.
-#[test]
-fn only_a_verified_epic_line_lands_as_one_pull_request() {
-    let dir = tracked_repo(DEFAULT_POLICY);
-    let root = dir.path();
+/// The line of EPC-001, checked out, holding one planned and landed task.
+fn landed_epic_line(root: &Path) -> &'static str {
     let line = "integration/EPC-001-outcome";
     git(root, &["branch", line, "main"]);
     let record = task("TSK-003", "feat", "todo").replace(
@@ -818,6 +814,34 @@ fn only_a_verified_epic_line_lands_as_one_pull_request() {
     complete_line_task(root);
     git(root, &["switch", "-q", line]);
     merge(root, "task/TSK-003-work");
+    line
+}
+
+/// On an epic's own line the first epic named counts at `warn`. The refusal
+/// names the lighter rules only where that epic is the line's own, since a
+/// wrong one is refused at `warn` too.
+#[test]
+fn a_line_that_names_a_wrong_epic_first_gets_no_hint() {
+    let dir = tracked_repo(DEFAULT_POLICY);
+    let root = dir.path();
+    let line = landed_epic_line(root);
+    for (lines, helps) in [
+        ("Task: EPC-002\nTask: EPC-001", false),
+        ("Task: EPC-001\nTask: EPC-002", true),
+    ] {
+        let refused = ci(root, line, &body(lines));
+        assert_blocks(&refused, lines, "the body has 2 `Task:` lines");
+        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
+    }
+}
+
+/// An epic line holding one planned and landed task: the whole line lands
+/// as one pull request, and only a verified line does.
+#[test]
+fn only_a_verified_epic_line_lands_as_one_pull_request() {
+    let dir = tracked_repo(DEFAULT_POLICY);
+    let root = dir.path();
+    let line = landed_epic_line(root);
 
     let landed = ci(root, line, &body("Task: EPC-001"));
     assert_passes(&landed, "verified epic line");

@@ -305,20 +305,16 @@ fn one_task_refuses(input: &Input<'_>) -> bool {
     input.one_task == PolicyLevel::Block || is_secret_scan_exemption(input.files)
 }
 
-/// Whether `git.pr_one_task` at `block` is what refuses the class, so that
-/// `warn` would let the pull request go on to the other checks. Not so for a
-/// secret-scan exemption, nor when the line that counts names no work: the
-/// class rules refuse that at every level.
-fn one_task_level_refuses(input: &Input<'_>) -> bool {
-    let (line, fault) = one_task(input);
-    let names_work = !matches!(
-        line,
-        None | Some(TaskLine::Malformed(_) | TaskLine::Unit(_))
-    );
-    input.one_task == PolicyLevel::Block
-        && !is_secret_scan_exemption(input.files)
-        && fault.is_some()
-        && names_work
+impl<'a> Input<'a> {
+    /// The same pull request with `git.pr_one_task` at `warn`.
+    fn at_warn(&self) -> Input<'a> {
+        Input {
+            branch_task: self.branch_task.clone(),
+            epic_line: self.epic_line.clone(),
+            one_task: PolicyLevel::Warn,
+            ..*self
+        }
+    }
 }
 
 /// The fault of form [`one_task`] found, as `codeflow ci` prints it when
@@ -784,18 +780,13 @@ pub(super) fn dispatch(
     if let Some(note) = one_task_note(&input) {
         push_one_task(tagged, input.one_task, note);
     }
-    let class = match classify(&input)
-        .and_then(|class| cancellation_entry(root, branch, range, &files, class))
-        .and_then(|class| exemption_entry(root, range, &changes, class))
-        .map(|class| release_class(release, class))
-        // Last, so every class a later step produces (a demoted exemption, a
-        // release integration) is judged as the task it finally names.
-        .and_then(|class| named_task_entry(&input, (root, range), class))
-    {
+    let judge = |input: &Input<'_>| judged_class(input, (root, range), &changes, release);
+    let class = match judge(&input) {
         Ok(class) => class,
         Err(reason) => {
             let message = format!("unclassified pull request: {reason}");
-            if one_task_level_refuses(&input) {
+            // The command helps only where `warn` really gives a class.
+            if input.one_task == PolicyLevel::Block && judge(&input.at_warn()).is_ok() {
                 push_one_task(tagged, input.one_task, message);
             } else {
                 push(tagged, RULE, message, HINT);
@@ -824,6 +815,22 @@ pub(super) fn dispatch(
         _ => {}
     }
     Some(class)
+}
+
+/// The class of `input` after every step that can change or refuse it.
+fn judged_class(
+    input: &Input<'_>,
+    (root, range): (&Path, &Range<'_>),
+    changes: &[(String, GitName)],
+    release: Option<&ReleaseHead>,
+) -> Result<Class, String> {
+    classify(input)
+        .and_then(|class| cancellation_entry(root, input.branch, range, input.files, class))
+        .and_then(|class| exemption_entry(root, range, changes, class))
+        .map(|class| release_class(release, class))
+        // Last, so every class a later step produces (a demoted exemption, a
+        // release integration) is judged as the task it finally names.
+        .and_then(|class| named_task_entry(input, (root, range), class))
 }
 
 /// Whether the range is a sync of the default branch into `epic`'s line
