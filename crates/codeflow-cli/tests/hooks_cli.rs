@@ -138,12 +138,21 @@ fn run_with_stdin_bytes(cmd: &mut Command, stdin: &[u8]) -> Output {
 
 /// Runs `cmd` once, whatever it answers.
 fn run_once(cmd: &mut Command, stdin: &[u8]) -> Output {
+    // One start at a time: on macOS a process started by another thread can
+    // inherit a pipe that is just being made. The input of this hook would
+    // then stay open until that process ends, and a guard would reach its
+    // deadline before it reads the command (TSK-1621).
+    static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let start = START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary spawns");
+    drop(start);
     child
         .stdin
         .as_mut()
