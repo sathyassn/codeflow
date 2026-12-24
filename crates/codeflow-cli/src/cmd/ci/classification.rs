@@ -307,12 +307,18 @@ fn one_task_refuses(input: &Input<'_>) -> bool {
 
 /// Whether `git.pr_one_task` at `block` is what refuses the class, so that
 /// `warn` would let the pull request go on to the other checks. Not so for a
-/// secret-scan exemption, nor for a body that names no work on a branch that
-/// carries none.
+/// secret-scan exemption, nor when the line that counts names no work: the
+/// class rules refuse that at every level.
 fn one_task_level_refuses(input: &Input<'_>) -> bool {
+    let (line, fault) = one_task(input);
+    let names_work = !matches!(
+        line,
+        None | Some(TaskLine::Malformed(_) | TaskLine::Unit(_))
+    );
     input.one_task == PolicyLevel::Block
         && !is_secret_scan_exemption(input.files)
-        && one_task(input).1.is_some()
+        && fault.is_some()
+        && names_work
 }
 
 /// The fault of form [`one_task`] found, as `codeflow ci` prints it when

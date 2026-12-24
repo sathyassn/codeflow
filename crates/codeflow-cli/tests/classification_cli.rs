@@ -327,6 +327,16 @@ fn only_a_refusal_by_the_one_task_level_names_the_lighter_rules() {
     let exemption = ci(root, "fix/exemption", &two);
     assert_blocks(&exemption, "an exemption", "the body has 2 `Task:` lines");
     assert!(!exemption.1.contains(LIGHTER_RULES), "{}", exemption.1);
+
+    // The first line counts where the branch carries no task. When it is no
+    // id, `warn` refuses the pull request too, so the command would not help.
+    branch_with(root, "fix/unnamed", &[("src/lib.rs", "pub fn u() {}\n")]);
+    for (first, helps) in [("a small fix", false), ("TSK-002", true)] {
+        let lines = body(&format!("Task: {first}\nTask: TSK-001"));
+        let refused = ci(root, "fix/unnamed", &lines);
+        assert_blocks(&refused, first, "the body has 2 `Task:` lines");
+        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
+    }
 }
 
 /// TSK-1040 (Codex round 05): a task-named change confined to
