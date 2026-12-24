@@ -253,7 +253,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow work next` | | List ready tasks first, then landed (work merged), waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
 | | `--epic <EPC-NNN>` | Only tasks of this epic. |
 | | `--json` | Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`. |
-| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see |
+| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |
 | `codeflow work start <TASK_ID>` | | Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base |
@@ -657,6 +657,7 @@ is in
 |---|---|
 | Predecessor complete on another line | `codeflow work claim TSK-NNN` selects that line's live tip without changing the target. Create a linked worktree on the reported branch, then run `codeflow work start TSK-NNN`. |
 | Two unmerged sources, or missing shared planning | Claim refuses and names the line-sync route. |
+| Push of a claim failed | Run the same command again once the cause is gone; it refuses when a remote has a branch for the task, when the local branch has no recorded claim or holds more than the claim itself, or when the remote does not answer. |
 | Fixed claim evidence | Local annotated Git object at `refs/codeflow/claims/<task branch>`, shared by linked worktrees; records the base, source and reviewed pins independently of the ledger and shared Git configuration. |
 | Source advances after claim | Start retains the recorded base and reports the new tip. |
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |

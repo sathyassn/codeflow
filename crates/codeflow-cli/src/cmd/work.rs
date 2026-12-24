@@ -38,7 +38,8 @@ pub enum WorkCommand {
     /// Fetch, choose the live target tip or the single line holding a completed
     /// predecessor the target has not received, then create and push
     /// `task/<id>-<slug>` from that base. The pushed branch is an advisory mark
-    /// others can see.
+    /// others can see. When the push fails, the same command pushes the same
+    /// branch again once the cause is gone.
     Claim {
         /// Stable task id.
         task_id: String,

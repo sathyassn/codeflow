@@ -1,7 +1,7 @@
 //! A claim whose push failed is completed by the same command, and by
 //! nothing else: only the clone that recorded the claim, only while its
 //! branch is untouched and no remote carries the task.
-use super::{cli, fixture, git, succeeds, text, with_bare_origin, write};
+use super::{cli, fixture, git, standalone_branch, succeeds, text, with_bare_origin, write};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Output;
@@ -86,7 +86,13 @@ fn a_failed_push_names_the_repeat_and_the_repeat_publishes_the_same_branch() {
     assert_eq!(on_origin(origin.path()), "");
     let tip = git(root, &["rev-parse", BRANCH]);
     let recorded = git(root, &["rev-parse", CLAIM_REF]);
-    // The target moves on meanwhile; the claim keeps its recorded base.
+    // The target moves on meanwhile and gives the task another title; the
+    // claim keeps its recorded base and its branch name.
+    let path = "project-management/tasks/TSK-001.md";
+    let planned = std::fs::read_to_string(root.join(path)).unwrap();
+    let retitled = planned.replace("title: work TSK-001", "title: another title");
+    assert_ne!(planned, retitled);
+    write(root, path, &retitled);
     commit(root, "later.txt");
     git(root, &["push", "-q", "origin", "main"]);
     std::fs::remove_file(hooks.path().join("seen")).unwrap();
@@ -204,6 +210,105 @@ fn a_remote_that_does_not_answer_refuses_the_repeat() {
             );
         },
     );
+}
+
+const STANDALONE: &str = "task/TSK-003-work-tsk-003";
+
+/// A standalone claim whose push failed: its branch holds the commit that
+/// adds the record.
+fn failed_standalone_claim(root: &Path, hooks: &Path) {
+    standalone_branch(root);
+    write(hooks, "refuse", "");
+    let out = cli(root, &["work", "claim", "TSK-003"], None);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("address refused"), "{}", text(&out));
+    std::fs::remove_file(hooks.join("refuse")).unwrap();
+    assert_eq!(git(root, &["branch", "--show-current"]), STANDALONE);
+}
+
+#[test]
+fn a_standalone_claim_repeats_its_push_with_the_record_commit() {
+    let dir = fixture();
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let hooks = push_hook(root);
+    failed_standalone_claim(root, hooks.path());
+    let tip = git(root, &["rev-parse", "HEAD"]);
+    let again = cli(root, &["work", "claim", "TSK-003"], None);
+    succeeds(&again);
+    assert_eq!(on_origin(origin.path()), tip);
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), tip);
+    let third = cli(root, &["work", "claim", "TSK-003"], None);
+    assert!(!third.status.success(), "{}", text(&third));
+    assert!(text(&third).contains(CLAIMED), "{}", text(&third));
+}
+
+/// A record edited after the claim, in the claim's own commit or in one more
+/// and with or without a new title, is not published unseen. Nor is other
+/// work in that commit.
+#[test]
+fn a_standalone_claim_with_a_later_change_is_refused_with_the_next_step() {
+    let path = "project-management/tasks/TSK-003.md";
+    for (file, old, new, amend) in [
+        (path, "Work.", "Other work.", true),
+        (path, "Work.", "Other work.", false),
+        (path, "title: work TSK-003", "title: another title", true),
+        ("code.txt", "", "work\n", true),
+    ] {
+        let dir = fixture();
+        let root = dir.path();
+        let origin = with_bare_origin(root);
+        let hooks = push_hook(root);
+        failed_standalone_claim(root, hooks.path());
+        let before = std::fs::read_to_string(root.join(file)).unwrap_or_default();
+        let after = if old.is_empty() {
+            new.to_string()
+        } else {
+            before.replace(old, new)
+        };
+        assert_ne!(before, after);
+        write(root, file, &after);
+        git(root, &["add", "."]);
+        if amend {
+            git(root, &["commit", "-q", "--amend", "--no-edit"]);
+        } else {
+            git(root, &["commit", "-qm", "docs: edit the record"]);
+        }
+        let tip = git(root, &["rev-parse", "HEAD"]);
+        let again = cli(root, &["work", "claim", "TSK-003"], None);
+        let said = text(&again);
+        assert!(!again.status.success(), "{file}, {new}: {said}");
+        assert!(said.contains(CLAIMED), "{file}, {new}: {said}");
+        assert!(
+            said.contains(&format!("git push origin {STANDALONE}")),
+            "{file}, {new}: {said}"
+        );
+        assert_eq!(on_origin(origin.path()), "", "{file}, {new}");
+        assert_eq!(git(root, &["branch", "--show-current"]), STANDALONE);
+        assert_eq!(git(root, &["rev-parse", "HEAD"]), tip);
+    }
+}
+
+/// Work that was already in the claimed commit is not published by a repeat:
+/// the commit has to add the record and nothing else.
+#[test]
+fn a_standalone_claim_whose_commit_holds_other_work_is_refused() {
+    let dir = fixture();
+    let root = dir.path();
+    let origin = with_bare_origin(root);
+    let hooks = push_hook(root);
+    standalone_branch(root);
+    write(root, "code.txt", "work\n");
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "--amend", "--no-edit"]);
+    write(hooks.path(), "refuse", "");
+    let first = cli(root, &["work", "claim", "TSK-003"], None);
+    assert!(!first.status.success(), "{}", text(&first));
+    std::fs::remove_file(hooks.path().join("refuse")).unwrap();
+    let again = cli(root, &["work", "claim", "TSK-003"], None);
+    assert!(!again.status.success(), "{}", text(&again));
+    assert!(text(&again).contains(CLAIMED), "{}", text(&again));
+    assert_eq!(on_origin(origin.path()), "");
 }
 
 /// Two people repeat a failed claim at the same moment: one gets the task.

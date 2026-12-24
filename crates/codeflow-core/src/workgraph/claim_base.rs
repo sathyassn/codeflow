@@ -234,6 +234,67 @@ pub(crate) fn record(
     Ok(())
 }
 
+/// The one local branch with a recorded claim of `task`, or none when there
+/// is no such branch or more than one.
+///
+/// # Errors
+/// Returns the reason the claim refs or branches cannot be read.
+pub(crate) fn claimed_branch(repo: &Repository, task: &str) -> Result<Option<String>, String> {
+    let prefix = claim_ref("");
+    let mut found = Vec::new();
+    let claims = repo
+        .references_glob(&claim_ref(&format!("task/{task}-*")))
+        .map_err(|e| e.to_string())?;
+    for reference in claims {
+        let reference = reference.map_err(|e| e.to_string())?;
+        // A name that is not UTF-8 is no name a claim writes.
+        let Some(branch) = std::str::from_utf8(reference.name_bytes())
+            .ok()
+            .and_then(|name| name.strip_prefix(&prefix))
+        else {
+            continue;
+        };
+        match repo.find_reference(&format!("refs/heads/{branch}")) {
+            Ok(_) => found.push(branch.to_string()),
+            Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(if found.len() == 1 { found.pop() } else { None })
+}
+
+/// The local ref naming the commit a standalone claim published. It stands
+/// beside the claim ref, whose format older versions read, not inside it.
+fn head_ref(branch: &str) -> String {
+    format!("refs/codeflow/claim-heads/{branch}")
+}
+
+/// Note `head`, the commit that holds a standalone claim's new record.
+///
+/// # Errors
+/// Returns the reason Git refused the write.
+pub(crate) fn record_head(root: &Path, branch: &str, head: Oid) -> Result<(), String> {
+    let repo = Repository::discover(root).map_err(|e| e.to_string())?;
+    repo.reference(&head_ref(branch), head, true, "record work claim head")
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// The commit [`record_head`] noted for `branch`, or none.
+///
+/// # Errors
+/// Refuses a non-direct ref and a Git error other than an absent ref.
+pub(crate) fn recorded_head(repo: &Repository, branch: &str) -> Result<Option<Oid>, String> {
+    match repo.find_reference(&head_ref(branch)) {
+        Ok(reference) => reference
+            .target()
+            .map(Some)
+            .ok_or_else(|| "cannot read claim head: not a direct reference".into()),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read claim head: {e}")),
+    }
+}
+
 /// Remove local claim evidence for `branch` when releasing a claim.
 ///
 /// # Errors
@@ -251,6 +312,11 @@ pub(crate) fn delete(root: &Path, branch: &str) -> Result<bool, String> {
         return Err(format!(
             "refusing to delete non-direct claim base ref '{ref_name}'"
         ));
+    }
+    if recorded_head(&repo, branch)?.is_some() {
+        repo.find_reference(&head_ref(branch))
+            .and_then(|mut head| head.delete())
+            .map_err(|e| format!("cannot remove claim head: {e}"))?;
     }
     reference
         .delete()
@@ -535,7 +601,13 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(read.revision, oid.to_string());
+        let repo = Repository::open(root).unwrap();
+        let head = || recorded_head(&repo, "task/TSK-001-direct").unwrap();
+        assert_eq!(head(), None);
+        record_head(root, "task/TSK-001-direct", oid).unwrap();
+        assert_eq!(head(), Some(oid));
         assert!(delete(root, "task/TSK-001-direct").unwrap());
+        assert_eq!(head(), None, "a released claim keeps no head");
         assert!(!delete(root, "task/TSK-001-direct").unwrap());
         assert!(recorded(root, "TSK-001", "task/TSK-001-direct", "main")
             .unwrap()
