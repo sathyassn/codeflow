@@ -123,6 +123,7 @@ Its harness starters are executable policy (ADR-0025, ADR-0026).
 | `AGENTS.md`, every tier | a moment-keyed rule map rendered from one kernel, `assets/base/rule-map.toml`: always rules of one line each with a pointer, a "when you are about to" table, and pointers one hop away to the references in `.codeflow/rules/`; it leaves at least 16 KiB for the project section under Codex's 32 KiB limit |
 | Claude starter | no ask rules: the actions the operator performs are denied by rules generated from one action table, which also generates the Codex command rules (ADR-0075) |
 | Grok starter | a sandbox profile (ADR-0075) |
+| `CHANGELOG.md` and `changelog.d/`, every tier | the empty changelog of the [standard](changelog-standard.md) and an empty folder for notes that wait for the next version. Only the first `init` writes them, and only when the top folder holds no release notes yet, such as a changelog or `HISTORY.md` |
 
 Detail: [adoption](adoption.md) and [harness posture](harness-posture.md).
 

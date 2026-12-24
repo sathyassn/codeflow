@@ -39,6 +39,7 @@ pub mod state;
 pub mod template;
 pub mod update;
 
+mod changelog;
 mod gitutil;
 mod hash;
 pub(crate) mod version;

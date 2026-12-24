@@ -783,6 +783,118 @@ fn init_is_idempotent() {
     assert!(report.count(Action::Unchanged) > 0);
 }
 
+/// A clone of a new project holds the changelog and the fragment folder:
+/// both are in the scaffold commit, at every tier.
+#[test]
+fn a_new_project_starts_with_a_changelog_and_a_fragment_folder() {
+    for tier in [Tier::Minimal, Tier::Standard, Tier::Full] {
+        isolate_git();
+        let (_a, assets) = fixture_assets(false);
+        let (_p, root) = project_dir();
+
+        let report = scaffold::init(&assets, &root, &opts(Some(tier), "2.0.0")).unwrap();
+
+        for dest in ["CHANGELOG.md", "changelog.d/.gitkeep"] {
+            assert_eq!(action_of(&report, dest), Action::Created);
+        }
+        let committed = git(&root, &["show", "HEAD:CHANGELOG.md"]);
+        assert!(committed.starts_with("# Changelog\n"), "{committed}");
+        assert!(committed.contains("the users of proj,"), "{committed}");
+        assert!(committed.ends_with("## [Unreleased]"), "{committed}");
+        assert_eq!(
+            git(
+                &root,
+                &["ls-tree", "-r", "--name-only", "HEAD", "changelog.d"]
+            ),
+            "changelog.d/.gitkeep"
+        );
+        assert_eq!(git(&root, &["status", "--porcelain"]), "");
+        // The project owns both, so nothing records them as managed.
+        assert!(!read(&root, ".codeflow/manifest.json").contains("hangelog"));
+    }
+}
+
+/// A project set up before `init` made a changelog never gets one: not from
+/// `update`, and not from a second `init`, a tier upgrade or `--force`.
+#[test]
+fn an_existing_project_never_gets_a_changelog() {
+    isolate_git();
+    let (_a, assets) = fixture_assets(false);
+    let (_b, newer) = fixture_assets(true);
+    let (_p, root) = project_dir();
+    scaffold::init(&assets, &root, &opts(Some(Tier::Standard), "2.0.0")).unwrap();
+    std::fs::remove_file(root.join("CHANGELOG.md")).unwrap();
+    std::fs::remove_dir_all(root.join("changelog.d")).unwrap();
+
+    let assert_none = |step: &str| {
+        assert!(!root.join("CHANGELOG.md").exists(), "{step}");
+        assert!(!root.join("changelog.d").exists(), "{step}");
+    };
+    scaffold::update(&newer, &root, &update_opts("2.1.0")).unwrap();
+    assert_none("update");
+    let mut forced_update = update_opts("2.1.0");
+    forced_update.force = true;
+    scaffold::update(&newer, &root, &forced_update).unwrap();
+    assert_none("update --force");
+    scaffold::init(&newer, &root, &opts(None, "2.1.0")).unwrap();
+    assert_none("init");
+    let mut upgrade = opts(Some(Tier::Full), "2.1.0");
+    upgrade.force = true;
+    scaffold::init(&newer, &root, &upgrade).unwrap();
+    assert_none("init --full --force");
+}
+
+/// What people wrote since the first run stays, in the changelog and in the
+/// folder, through a second `init`, `--force` and `update`.
+#[test]
+fn a_second_init_and_an_update_leave_written_notes_alone() {
+    isolate_git();
+    let (_a, assets) = fixture_assets(false);
+    let (_b, newer) = fixture_assets(true);
+    let (_p, root) = project_dir();
+    scaffold::init(&assets, &root, &opts(None, "2.0.0")).unwrap();
+    let mut notes = read(&root, "CHANGELOG.md");
+    notes.push_str("\n### Added\n\n- A first note.\n");
+    std::fs::write(root.join("CHANGELOG.md"), &notes).unwrap();
+    std::fs::write(root.join("changelog.d/one.md"), "### Fixed\n").unwrap();
+    std::fs::remove_file(root.join("changelog.d/.gitkeep")).unwrap();
+
+    let mut forced = opts(None, "2.0.0");
+    scaffold::init(&assets, &root, &forced).unwrap();
+    forced.force = true;
+    scaffold::init(&assets, &root, &forced).unwrap();
+    scaffold::update(&newer, &root, &update_opts("2.1.0")).unwrap();
+
+    assert_eq!(read(&root, "CHANGELOG.md"), notes);
+    assert_eq!(read(&root, "changelog.d/one.md"), "### Fixed\n");
+    assert!(!root.join("changelog.d/.gitkeep").exists());
+}
+
+/// A file that is there before the first `init` stays byte for byte, also
+/// with `--force`, is not committed, and gets no fragment folder beside it.
+#[test]
+fn a_changelog_that_is_there_before_init_is_never_touched() {
+    for force in [false, true] {
+        isolate_git();
+        let (_a, assets) = fixture_assets(false);
+        let (_p, root) = project_dir();
+        std::fs::write(root.join("CHANGELOG.md"), "# My notes\r\n").unwrap();
+
+        let mut options = opts(None, "2.0.0");
+        options.force = force;
+        let report = scaffold::init(&assets, &root, &options).unwrap();
+
+        assert_eq!(action_of(&report, "CHANGELOG.md"), Action::Skipped);
+        assert_eq!(read(&root, "CHANGELOG.md"), "# My notes\r\n");
+        assert!(!root.join("changelog.d").exists());
+        assert_eq!(
+            git(&root, &["status", "--porcelain"]),
+            "?? CHANGELOG.md",
+            "the project's own file is left for the project to commit"
+        );
+    }
+}
+
 #[test]
 fn init_notes_codex_posture_when_codex_layer_present() {
     isolate_git();
