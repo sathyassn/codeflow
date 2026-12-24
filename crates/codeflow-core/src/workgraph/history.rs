@@ -88,6 +88,8 @@ thread_local! { static SNAPSHOT_READS: std::cell::Cell<usize> = const { std::cel
 thread_local! {
     /// Commits this thread has read in walks and for landing verdicts.
     pub(super) static HISTORY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Searches for one commit in the history of another on this thread.
+    pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Test only: restart this thread's count of snapshot reads.
@@ -330,6 +332,8 @@ pub fn merge_bases(repo: &Repository, left: Oid, right: Oid) -> Result<Vec<Oid>,
 /// Refuses overlays, incomplete ancestry or a reachable shallow boundary
 /// before the named ancestor.
 pub fn descendant_of(repo: &Repository, descendant: Oid, ancestor: Oid) -> Result<bool, Error> {
+    #[cfg(test)]
+    SEARCHES.with(|searches| searches.set(searches.get() + 1));
     check(repo)?;
     let result = repo.graph_descendant_of(descendant, ancestor)?;
     verify_range(repo, &[descendant], result.then_some(ancestor))?;

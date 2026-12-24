@@ -343,6 +343,95 @@ fn the_backlog_and_the_session_start_text_stay_the_same() {
     assert_eq!(f.state("TSK-001"), State::Active);
 }
 
+/// The rows of the integration lines ask of every merge whether `main` holds
+/// what it brought. One read of `main` answers for all lines.
+#[test]
+fn the_rows_of_the_lines_read_main_once() {
+    const MERGES: usize = 6;
+    let f = every_case();
+    let merge = |name: &str| {
+        f.git(&["merge", "-q", "--no-ff", "-m", "merge", name]);
+    };
+    for line in ["integration/EPC-001-line", "integration/EPC-001-second"] {
+        if line == LINE {
+            f.git(&["switch", "-q", line]);
+        } else {
+            f.git(&["switch", "-q", "-c", line, "task/TSK-012-at-base"]);
+        }
+        for n in 0..MERGES {
+            // Work of the line alone, then what main holds.
+            let work = format!("{line}-work-{n}");
+            f.branch(&work, line, &[&format!("{work}.txt")]);
+            f.git(&["switch", "-q", line]);
+            merge(&work);
+            f.git(&["branch", "-D", &work]);
+            if n % 2 == 0 {
+                f.git(&["switch", "-q", "main"]);
+                let moved = f.commit(&format!("{line}-main-{n}.txt"), "main\n");
+                f.git(&["switch", "-q", line]);
+                merge(&moved);
+            }
+        }
+    }
+    // Commits dated long before and long after their parents.
+    for time in [START - 9_000_000, START + 9_000_000] {
+        git_at(
+            f.root(),
+            time,
+            &["commit", "-q", "--allow-empty", "-m", "dated"],
+        );
+    }
+    f.git(&["switch", "-q", "main"]);
+    f.commit("ahead.txt", "main is ahead\n");
+
+    let rows = || {
+        history::SEARCHES.with(|count| count.set(0));
+        history::HISTORY_STEPS.with(|count| count.set(0));
+        let rows = super::super::line_drift::read(f.root(), None);
+        (format!("{rows:#?}"), history::SEARCHES.with(Cell::get))
+    };
+    let (before, searches) = as_before(rows);
+    assert!(searches >= 2 * MERGES, "{searches}");
+    assert!(before.contains("last_sync: Some"), "{before}");
+    assert_eq!(rows(), (before, 0));
+    let commits = f.git(&["rev-list", "--count", "--branches=integration/*", "main"]);
+    let steps = history::HISTORY_STEPS.with(Cell::get);
+    assert_eq!(steps.to_string(), commits, "each commit once");
+
+    // Two merge bases: the line took main in while main took the line in.
+    let (main_was, line_was) = (
+        f.git(&["rev-parse", "main"]),
+        f.git(&["rev-parse", "integration/EPC-001-second"]),
+    );
+    merge(&line_was);
+    f.git(&["switch", "-q", "integration/EPC-001-second"]);
+    merge(&main_was);
+    f.commit("after-the-cross.txt", "line\n");
+    f.git(&["switch", "-q", "main"]);
+    assert_eq!(rows(), (as_before(rows).0, 0), "two merge bases");
+
+    // A history that cannot be read whole goes to the searches.
+    let base = f.git(&["rev-parse", "task/TSK-012-at-base"]);
+    let root = f.git(&["rev-list", "--max-parents=0", "main"]);
+    f.with_git_file("shallow", &format!("{base}\n"), || {
+        assert_eq!(rows().0, as_before(rows).0, "a shallow clone");
+    });
+    for (object, case) in [(root, "the first commit"), (base, "the base")] {
+        f.without_object(&object, || {
+            assert_eq!(rows().0, as_before(rows).0, "without {case}");
+        });
+    }
+    f.assert_same("lines with many merges");
+
+    // A line without any commit in common with main.
+    let tree = f.git(&["rev-parse", "main^{tree}"]);
+    let orphan = f.git(&["commit-tree", &tree, "-m", "orphan"]);
+    f.git(&["branch", "integration/EPC-001-unrelated", &orphan]);
+    let refused = rows().0;
+    assert!(refused.starts_with("Err"), "{refused}");
+    assert_eq!(refused, as_before(rows).0, "an unrelated line");
+}
+
 #[test]
 fn what_cannot_be_read_gives_the_same_answer() {
     let f = every_case();
@@ -498,9 +587,10 @@ fn a_session_start_reads_each_commit_and_record_once() {
     assert_eq!(text, text_before);
     assert!(text.contains("active 147"), "{text}");
 
-    // Every commit once, and the few own commits of each line for its row.
-    let commits = main.len() + BRANCHES + LINES;
-    let enough = commits + 4 * LINES;
+    // Every commit once for the verdicts, and once more for the line rows,
+    // which hold no task branches.
+    let verdicts = main.len() + BRANCHES + LINES;
+    let enough = verdicts + main.len() + LINES;
     assert!(now.commits <= enough, "{now:?}, {enough} are enough");
     // One process names all changed paths; Git proves each landed branch.
     assert_eq!(now.processes, 1 + SQUASHED, "{now:?}");
