@@ -1,7 +1,7 @@
 //! The plain-text outcomes report: durations in hours, or days past 48
 //! hours, never in seconds or an undefined session unit.
 
-use super::{OutcomeReport, Point, Started};
+use super::{OutcomeReport, Point, Started, TaskOutcome};
 use crate::state_words::record_label;
 
 pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
@@ -65,24 +65,7 @@ pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
                 }
             }
         }
-        let mut summary = Vec::new();
-        if let Some(active) = task.elapsed_active_seconds {
-            summary.push(format!("active {}", duration(active)));
-        }
-        if let Some(lead) = task.lead_seconds {
-            summary.push(format!("lead {}", duration(lead)));
-        }
-        if let Some(prediction) = &task.forecast {
-            summary.push(format!(
-                "planning {} ({} package {})",
-                duration(i64::try_from(prediction.predicted_active_seconds).unwrap_or(i64::MAX)),
-                prediction.path,
-                prediction.package_id
-            ));
-        }
-        if let Some(ratio) = task.ratio {
-            summary.push(format!("ratio {ratio:.2}"));
-        }
+        let summary = summary(task);
         if !summary.is_empty() {
             let _ = writeln!(out, "  {}", summary.join("; "));
         }
@@ -115,6 +98,29 @@ pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
     }
     let _ = writeln!(out, "{}", report.limitation);
     out
+}
+
+/// The measured and planned times of one task, each part only when known.
+fn summary(task: &TaskOutcome) -> Vec<String> {
+    let mut parts = Vec::new();
+    if let Some(active) = task.elapsed_active_seconds {
+        parts.push(format!("active {}", duration(active)));
+    }
+    if let Some(lead) = task.lead_seconds {
+        parts.push(format!("lead {}", duration(lead)));
+    }
+    if let Some(prediction) = &task.forecast {
+        parts.push(format!(
+            "planning {} ({} package {})",
+            duration(i64::try_from(prediction.predicted_active_seconds).unwrap_or(i64::MAX)),
+            prediction.path,
+            prediction.package_id
+        ));
+    }
+    if let Some(ratio) = task.ratio {
+        parts.push(format!("ratio {ratio:.2}"));
+    }
+    parts
 }
 
 fn line(out: &mut crate::git::TextBlock, label: &str, point: Option<&Point>) {
