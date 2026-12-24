@@ -168,8 +168,9 @@ fn read_line(
             last_sync,
             oldest_divergent_commit,
         } = match shared.ancestry(tip) {
-            Some(ancestry) => ancestry,
-            None => walked(repo, tip, shared.target)?,
+            Ok(Some(ancestry)) => ancestry,
+            // The walk gives the answer, or its own error.
+            Ok(None) | Err(_) => walked(repo, tip, shared.target)?,
         };
         let created = if local {
             creation(repo, reference)?

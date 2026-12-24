@@ -4,9 +4,9 @@
 //! The one-line walks search the target's history several times for each
 //! line, which took seconds in a repository with many lines. [`Shared`] keeps
 //! the commits it has read in memory and answers from sets. It answers only
-//! where the sets settle the row beyond doubt; for anything else (a shallow
-//! clone, an overlay, a missing commit or no merge base) it gives `None`, and
-//! the caller walks as before.
+//! where the sets settle the row beyond doubt. Without a merge base it gives
+//! `None`; a shallow clone, an overlay or a missing commit is an error. In
+//! both cases the caller walks as before, and the walk gives the answer.
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -46,12 +46,15 @@ impl<'r> Shared<'r> {
     }
 
     /// The ancestry of the line at `tip`, or `None` when the walks decide.
-    pub(super) fn ancestry(&mut self, tip: Oid) -> Option<Ancestry> {
+    ///
+    /// # Errors
+    /// Refuses overlays, incomplete ancestry or unreadable commits.
+    pub(super) fn ancestry(&mut self, tip: Oid) -> Result<Option<Ancestry>, git2::Error> {
         #[cfg(test)]
         if super::super::landings::one_by_one() {
-            return None;
+            return Ok(None);
         }
-        history::check(self.repo).ok()?;
+        history::check(self.repo)?;
         let held = if let Some(held) = &self.held {
             Rc::clone(held)
         } else {
@@ -68,9 +71,9 @@ impl<'r> Shared<'r> {
             .flat_map(|oid| self.commits[oid].parents.iter().copied())
             .collect();
         let own = match shared.iter().filter(|oid| !inner.contains(oid)).count() {
-            0 => return None,
+            0 => return Ok(None),
             1 => self.first_parents_outside(tip, &held),
-            _ => self.first_parents_to_chosen_base(tip).ok()?,
+            _ => self.first_parents_to_chosen_base(tip)?,
         };
         let mut row = Ancestry {
             behind: held.len() - shared.len(),
@@ -88,8 +91,8 @@ impl<'r> Shared<'r> {
             }
         }
         // An overlay or a graph that changed meanwhile: the walks refuse it.
-        history::check(self.repo).ok()?;
-        Some(row)
+        history::check(self.repo)?;
+        Ok(Some(row))
     }
 
     /// The line's own first-parent commits, down to its only merge base.
@@ -109,9 +112,8 @@ impl<'r> Shared<'r> {
         walk.collect()
     }
 
-    /// Every commit `tip` reaches, itself included. `None` for a shallow
-    /// clone, an overlay or a missing commit.
-    fn reached(&mut self, tip: Oid) -> Option<HashSet<Oid>> {
+    /// Every commit `tip` reaches, itself included.
+    fn reached(&mut self, tip: Oid) -> Result<HashSet<Oid>, git2::Error> {
         let mut reached = HashSet::from([tip]);
         let mut open = vec![tip];
         while let Some(oid) = open.pop() {
@@ -122,20 +124,20 @@ impl<'r> Shared<'r> {
                 }
             }
         }
-        Some(reached)
+        Ok(reached)
     }
 
-    fn node(&mut self, oid: Oid) -> Option<&Node> {
+    fn node(&mut self, oid: Oid) -> Result<&Node, git2::Error> {
         use std::collections::hash_map::Entry;
         match self.commits.entry(oid) {
-            Entry::Occupied(known) => Some(known.into_mut()),
+            Entry::Occupied(known) => Ok(known.into_mut()),
             Entry::Vacant(slot) => {
                 #[cfg(test)]
                 history::HISTORY_STEPS.with(|steps| steps.set(steps.get() + 1));
-                let commit = self.repo.find_commit(oid).ok()?;
-                Some(slot.insert(Node {
+                let commit = self.repo.find_commit(oid)?;
+                Ok(slot.insert(Node {
                     time: commit.time().seconds(),
-                    parents: history::parents(self.repo, &commit).ok()?.into(),
+                    parents: history::parents(self.repo, &commit)?.into(),
                 }))
             }
         }
