@@ -112,8 +112,8 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   - Before every push: `cargo fmt --all -- --check`, `cargo clippy
     --workspace --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings"
     cargo doc --workspace --no-deps`, targeted tests (`cargo test -p <crate>
-    --test <name>`) and `codeflow test --mode quick`. The pre-push hook's
-    quick run is that evidence when it covers the same tree.
+    --test <name>`) and `codeflow test --mode quick`. A push runs no
+    test, so run these yourself.
   - Builders do not run routine whole essential or full gates. A check that
     exists only in a heavier mode runs as a targeted check, such as `codeflow
     test --mode essential --only <target>` (`rust-workspace` is defined only

@@ -251,6 +251,23 @@ allows. Adopted push and CI
 gates still run, and completed evidence is reused only for the same tree.
 The project's policy sets a gate's level.
 
+## Tests and time
+
+A test must give the same answer on a fast and on a slow machine, and nobody
+should wait for a long test after every merge. Three rules follow:
+
+- **Long tests run at night.** At the hosting service, a pull request and a
+  merge run the short tests, and the full test runs once a night. Look at the
+  nightly result, and treat a failure like any other failed test. A project
+  that wants the full test before a merge or a release still runs it there.
+- **A time limit is at least twice the longest measured time.** This holds for
+  one test and for a whole hosted job. The limit is there to stop a test that
+  hangs, and a slow machine must not reach it. `codeflow test` warns when a
+  target used more than half its limit.
+- **No test judges by the stopwatch.** A test does not pass or fail because of
+  how long something took. It waits for the event it needs, under a generous
+  limit. Measure speed apart from the tests, and report the number.
+
 ## Claims need evidence
 
 **Unverifiable or fabricated claims are defects (zero tolerance).** Every

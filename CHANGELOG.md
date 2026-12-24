@@ -98,6 +98,27 @@ steps under Security to replace packages with known vulnerabilities.
   session.** The limit was 64 MiB, and a refusal now states the file's size and
   the limit.
 
+<!-- codeflow:release-impact minor -->
+- **The managed GitHub check runs the full test every night, and no longer
+  after every merge.** A pull request and a push to `main` run the short tests,
+  the `essential` mode of your test targets; a project without that mode still
+  runs the full test each time. The names of the checks stay the same. Look at
+  the nightly run in the Actions tab, because a fault that only the long tests
+  find now shows up there.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow test` warns when a target used more than half its time limit.**
+  The line names the target, the measured time and the `timeout_seconds` to
+  set. The result of the run and the exit code do not change.
+
+<!-- codeflow:release-impact patch -->
+- **Three common rules for tests stand in the shipped rules.** Long tests run
+  at night, a time limit is at least twice the longest measured time, and no
+  test judges by the stopwatch. The shipped skills and the test settings schema
+  now say that a push runs no test. Three documents and four CI templates still
+  carry the old wording about pushes or the weekly run; they follow in a later
+  version.
+
 <!-- codeflow:release-impact patch -->
 - **Presentations and the docs portal have slightly different default colors.**
   This affects borders, figure lines, status colors and the dark green accent.

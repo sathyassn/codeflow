@@ -88,8 +88,8 @@ assurance.
    d. **Verify**: targeted tests, the checks that read what changed as
       "Prove it at every surface" says (for example `cargo test -p <crate>`,
       `codeflow test --mode essential --only <target>`),
-      `codeflow test --mode quick` once before ready (the pre-push run
-      counts for the same tree) and `codeflow validate --docs`, each cited with revision and
+      `codeflow test --mode quick` once before ready (a push runs
+      no test) and `codeflow validate --docs`, each cited with revision and
       command. The full gate runs once on the landing candidate. Run a
       property, mutation or fitness check only where verification-selection
       earns it.

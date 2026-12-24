@@ -1388,6 +1388,70 @@ fn loop_bound_means_the_same_in_the_orchestrator_and_the_reference() {
     );
 }
 
+/// Sentences that say a push runs a test target. A push runs `codeflow ci`
+/// and, where a project uses it, the release check, and no test target.
+fn push_test_claims(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    [
+        "pre-push hook runs exactly",
+        "pre-push run counts",
+        "pre-push hook's quick run",
+    ]
+    .into_iter()
+    .filter(|claim| lower.contains(claim))
+    .map(str::to_string)
+    .collect()
+}
+
+#[test]
+fn no_shipped_text_says_that_a_push_runs_the_quick_tests() {
+    let root = repo_root();
+    let base = root.join("assets/base");
+    let mut texts = BTreeMap::new();
+    shipped_texts(&base, &base, &mut texts);
+    for page in ["AGENTS.md", "docs/test-gate.md"] {
+        texts.insert(page.to_string(), read_text(&root.join(page)));
+    }
+    let problems: Vec<String> = texts
+        .iter()
+        .flat_map(|(path, text)| {
+            push_test_claims(text)
+                .into_iter()
+                .map(move |claim| format!("{path}: `{claim}`"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(!push_test_claims("The pre-push hook's\nquick run counts.").is_empty());
+}
+
+/// The three common rules for tests stand in the rules every tier gets, and
+/// the test and review skills point to them.
+#[test]
+fn the_common_rules_for_tests_are_shipped() {
+    let base = repo_root().join("assets/base");
+    assert_contains_all(
+        &base.join("rules/workflow-discipline.md"),
+        &[
+            ("section", "## Tests and time"),
+            ("long tests at night", "**Long tests run at night.**"),
+            (
+                "generous limits",
+                "**A time limit is at least twice the longest measured time.**",
+            ),
+            ("no stopwatch", "**No test judges by the stopwatch.**"),
+        ],
+    );
+    for skill in ["cf-test", "cf-review"] {
+        assert_contains_all(
+            &base.join(format!("agents/skills/{skill}/SKILL.md")),
+            &[(
+                "pointer",
+                "`.codeflow/rules/workflow-discipline.md` \"Tests and time\"",
+            )],
+        );
+    }
+}
+
 /// Unconditional no-merge wording that TSK-076 made target-aware. Any of these
 /// in the managed tree means a text still forbids the integration merge the
 /// primary now takes.
