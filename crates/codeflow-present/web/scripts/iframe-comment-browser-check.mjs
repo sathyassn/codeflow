@@ -1,23 +1,30 @@
 import assert from "node:assert/strict";
+import { cleanUpAfter } from "./browser-start.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
+
+/** Ends like `work`, or fails with the text of `message` after two seconds. */
+async function withinTwoSeconds(work, message) {
+  let timer;
+  try {
+    return await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message())), 2000); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * After Comment mode takes the embedded frame out of hit-testing, the browser
  * can for a short time still send a press at that place into the frame. So the
  * mouse moves to the point first, and the check presses only once the page
- * itself has received that move on the figure.
+ * itself has received that move on the figure. The limit is short, so that a
+ * longer fault still fails the check.
  */
 async function moveOntoFigure(page, { x, y }) {
+  let stopped = false;
   let received = null;
-  let timer;
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(
-      `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 5 seconds, so the check did not press. `
-      + `Received after the last move: ${received ? `(${received.x}, ${received.y}) on ${received.target}` : "nothing"}`,
-    )), 5000);
-  });
+  let seen;
   const arrive = async () => {
-    const seen = await page.evaluateHandle(() => {
+    seen = await page.evaluateHandle(() => {
       const state = { move: null };
       state.note = ({ clientX, clientY, target }) => {
         const name = target.id ? `${target.tagName}#${target.id}` : target.tagName;
@@ -26,21 +33,38 @@ async function moveOntoFigure(page, { x, y }) {
       addEventListener("pointermove", state.note, true);
       return state;
     });
-    for (;;) {
+    while (!stopped) {
       await page.mouse.move(x, y);
+      if (stopped) return;
       received = await seen.evaluate((state) => state.move);
       // The browser may report whole pixels for a point between two of them.
-      if (received?.inFigure && Math.abs(received.x - x) < 1 && Math.abs(received.y - y) < 1) break;
+      if (stopped || (received?.inFigure && Math.abs(received.x - x) < 1 && Math.abs(received.y - y) < 1)) return;
       await page.mouse.move(x + 1, y);
+      if (stopped) return;
       await seen.evaluate((state) => { state.move = null; });
     }
-    await seen.evaluate((state) => removeEventListener("pointermove", state.note, true));
   };
+  const moves = arrive();
+  const outcome = { failed: false, error: undefined };
   try {
-    await Promise.race([arrive(), late]);
-  } finally {
-    clearTimeout(timer);
+    await withinTwoSeconds(moves, () => `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. `
+      + `Received after the last move: ${received ? `(${received.x}, ${received.y}) on ${received.target}` : "nothing"}`);
+  } catch (error) {
+    outcome.failed = true;
+    outcome.error = error;
   }
+  stopped = true;
+  const cleanUp = async () => {
+    await moves.catch(() => {}); // the step under way ends first; its error is the outcome or came after it
+    if (!seen) return;
+    try {
+      await seen.evaluate((state) => removeEventListener("pointermove", state.note, true));
+    } finally {
+      await seen.dispose();
+    }
+  };
+  // When the cleanup fails as well, the error still names the first failure first.
+  await cleanUpAfter(outcome, () => withinTwoSeconds(cleanUp(), () => "The pointermove listener was not removed within 2 seconds"));
 }
 
 /** Exercise native hit-testing, rather than a programmatic annotation click. */
