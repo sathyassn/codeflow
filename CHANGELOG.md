@@ -102,7 +102,8 @@ steps under Security to replace packages with known vulnerabilities.
 - **The managed GitHub check runs the full test every night, and no longer
   after every merge.** A pull request and a push to `main` or `master` run the
   short tests, the `essential` mode of your test targets. When none of them
-  would run in CI, the full test still runs each time. The names of the checks
+  would run in CI, the full test still runs each time. When `codeflow` cannot
+  tell which would run, the check fails with the reason. The names of the checks
   stay the same. Look at the nightly run in the Actions tab, because a fault
   that only the long tests find now shows up there.
 

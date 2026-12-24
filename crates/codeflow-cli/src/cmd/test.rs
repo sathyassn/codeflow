@@ -44,7 +44,7 @@ pub struct TestArgs {
 
     /// Name the targets a run in this mode would execute here, without running any.
     /// Exits 0 when there is at least one, 2 when there is none, and 1 when the
-    /// test config cannot be used.
+    /// repository or its test config cannot be used.
     #[arg(long, conflicts_with_all = ["lock_status", "strict", "since", "all", "only", "config", "wait_seconds"])]
     pub would_run: bool,
 
@@ -183,7 +183,8 @@ pub fn run(args: &TestArgs) -> i32 {
         Ok(root) => root,
         Err(error) => {
             eprintln!("codeflow: {error}", error = crate::cmd::shown(&error));
-            return 2;
+            // For `--would-run`, 2 says that no target would run.
+            return if args.would_run { 1 } else { 2 };
         }
     };
     if let Some(TestCommand::Surface { strict }) = args.command {

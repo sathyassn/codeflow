@@ -53,7 +53,7 @@ jobs:
   # on pushes to the branches above, and the full test on the nightly
   # schedule and manual runs. When no short test would run here, because no
   # target has that mode or each one is switched off or skipped in CI, the
-  # full test runs every time. A test config that cannot be read fails the
+  # full test runs every time. A test config that cannot be used fails the
   # job, and so does a run that finds no test at all.
   # The job's time limit has to be at least twice the longest time the
   # nightly run takes: raise it in your copy when your full test needs more
@@ -187,22 +187,22 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -eu
-          # The short tests run only when the gate answers that at least one of
-          # them would run here; any other answer runs the full test.
-          codeflow_mode=full
-          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && [ -f .codeflow/test-config.json ] && codeflow test --mode essential --would-run >/dev/null 2>&1; then
-            codeflow_mode=essential
-          fi
           # The hook runs with the gate's authority, like this file, so it is
           # reviewed as this file is. The shell variables naming the binary,
-          # folder and mark are read-only (the binary itself is not), and
-          # set -eu holds again once the hook returns. Hook and gate run in a
-          # subshell, and the step passes only when the mark says that the
-          # gate ran to its end and passed.
+          # folder, mark and event are read-only (the binary itself is not),
+          # and set -eu holds again once the hook returns. Hook and gate run
+          # in a subshell, and the step passes only when the mark says that
+          # the gate ran to its end and passed.
+          # As with every check that runs the code of a pull request, somebody
+          # who changes the setup hook or the tests there can make this check
+          # say anything, so a person looks at changes to that hook. A
+          # cancelled run can leave the small mark file behind in the runner's
+          # temporary folder.
           codeflow_bin=$(command -v codeflow)
           codeflow_root=$(pwd)
           codeflow_mark=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codeflow-gate.XXXXXX")
-          readonly codeflow_bin codeflow_root codeflow_mode codeflow_mark
+          codeflow_event=${EVENT:-}
+          readonly codeflow_bin codeflow_root codeflow_mark codeflow_event
           set +e
           (
             set -eu
@@ -211,6 +211,25 @@ jobs:
               . ./.codeflow/ci-setup.sh
               set -eu
               cd "$codeflow_root"
+            fi
+            # Asked after the hook, in the environment that the gate gets:
+            # would a short test run here? Exit 0 is yes. Exit 2 is no, or a
+            # codeflow that does not know the question; only then does the
+            # full test run instead. Any other exit fails the step with the
+            # text of the error.
+            codeflow_mode=full
+            if { [ "$codeflow_event" = pull_request ] || [ "$codeflow_event" = push ]; } && [ -f .codeflow/test-config.json ]; then
+              codeflow_answer=0
+              codeflow_text=$("$codeflow_bin" test --mode essential --would-run 2>&1) || codeflow_answer=$?
+              case "$codeflow_answer" in
+                0) codeflow_mode=essential ;;
+                2) echo "codeflow: no short test would run here, or this codeflow does not know the question; running the full test" ;;
+                *)
+                  printf '%s\n' "$codeflow_text"
+                  echo "::error::codeflow could not tell which short tests would run (exit ${codeflow_answer}); its message is above"
+                  exit 1
+                  ;;
+              esac
             fi
             "$codeflow_bin" test --strict --mode "$codeflow_mode"
             echo passed >>"$codeflow_mark"

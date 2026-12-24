@@ -951,9 +951,9 @@ fn run_test_step(repo: &Path) -> (Output, String) {
 
 /// The logging `codeflow` ends a gate run with `GATE_EXIT` and answers the
 /// question whether a mode would run a target with `WOULD_RUN`, both 0 when
-/// unset. It logs gate runs only.
+/// unset, and with the text `WOULD_SAY` on stderr. It logs gate runs only.
 fn run_test_step_on(repo: &Path, event: Option<&str>, env: &[(&str, &str)]) -> (Output, String) {
-    let program = "case \"$*\" in *--would-run*) exit \"${WOULD_RUN:-0}\" ;; esac\n\
+    let program = "case \"$*\" in *--would-run*) echo \"${WOULD_SAY:-}\" >&2; exit \"${WOULD_RUN:-0}\" ;; esac\n\
                    echo \"codeflow $* HOOK_VALUE=${HOOK_VALUE:-unset} PWD=$(pwd)\" >> \"$LOG\"\n\
                    exit \"${GATE_EXIT:-0}\"\n";
     run_test_step_with(repo, event, env, program)
@@ -1761,8 +1761,8 @@ fn the_project_exception_hook_reports_at_the_warn_level() {
 
 /// The shipped gate runs the short tests (`essential`) on pull requests and
 /// on pushes to the protected branch, and the full test on the nightly
-/// schedule and manual runs. Without a config, and whenever the gate does not
-/// say that a short target would run, it runs full on every event.
+/// schedule and manual runs. Without a config, and when no short target would
+/// run or the gate does not know the question, it runs full on every event.
 #[test]
 fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     let dir = tempfile::tempdir().unwrap();
@@ -1777,8 +1777,8 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     };
     let config = work.join(".codeflow/test-config.json");
     let both = r#"{"targets":[{"name":"t","modes":{"essential":{"command":"true"},"full":{"command":"true"}}}]}"#;
-    // The gate's answer: 0 a target would run, 2 none would, 1 refused; an
-    // older codeflow does not know the question and also ends with 2.
+    // The gate's answer: 0 a target would run, 2 none would; an older
+    // codeflow does not know the question and also ends with 2.
     for (body, answer, event, mode) in [
         (None, "0", Some("pull_request"), "full"),
         (None, "0", Some("push"), "full"),
@@ -1786,7 +1786,6 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
         (Some(both), "0", Some("push"), "essential"),
         (Some(both), "2", Some("pull_request"), "full"),
         (Some(both), "2", Some("push"), "full"),
-        (Some(both), "1", Some("push"), "full"),
         (Some(both), "0", Some("schedule"), "full"),
         (Some(both), "0", Some("workflow_dispatch"), "full"),
         (Some(both), "0", Some("an_event_added_later"), "full"),
@@ -1808,10 +1807,61 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     );
 }
 
+/// The question which tests would run can end with an error. The step then
+/// fails with the text of that error and runs no test; the full test is not a
+/// way around it.
+#[test]
+fn an_error_in_the_question_fails_the_step_with_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
+    for event in ["pull_request", "push"] {
+        for answer in ["1", "3", "101"] {
+            let env = [("WOULD_RUN", answer), ("WOULD_SAY", "helper is skipped")];
+            let (out, log) = run_test_step_on(&work, Some(event), &env);
+            assert!(!out.status.success(), "{event}, {answer}: {out:?}");
+            assert_eq!(log, "", "{event}, {answer}");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains("helper is skipped"), "{text}");
+            assert!(
+                text.contains("::error::codeflow could not tell which short tests would run"),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// The question is asked after the project setup hook, in the environment
+/// that the gate gets, so what the hook exports changes the answer.
+#[test]
+fn the_question_is_asked_after_the_setup_in_the_gate_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
+    for (before, after, mode) in [("2", "0", "essential"), ("0", "2", "full")] {
+        std::fs::write(
+            work.join(".codeflow/ci-setup.sh"),
+            format!("export WOULD_RUN={after} HOOK_VALUE=set\n"),
+        )
+        .unwrap();
+        let (out, log) = run_test_step_on(&work, Some("push"), &[("WOULD_RUN", before)]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            log.starts_with(&format!(
+                "codeflow test --strict --mode {mode} HOOK_VALUE=set "
+            )),
+            "{before} before the hook, {after} after it: {log}"
+        );
+    }
+}
+
 /// The step with the real `codeflow`: a short target that is switched off, or
 /// that does not run in CI, is no reason to choose the short tests, so the
-/// full ones run. A config that leaves nothing to run, or that cannot be
-/// read, fails; no choice ends green without a test.
+/// full ones run. A config that leaves nothing to run, that cannot be read,
+/// or whose short target needs one that CI skips, fails; no choice ends green
+/// without a test.
 #[test]
 fn the_shipped_gate_chooses_the_short_tests_only_when_one_would_run() {
     let dir = tempfile::tempdir().unwrap();
@@ -1876,6 +1926,15 @@ fn the_shipped_gate_chooses_the_short_tests_only_when_one_would_run() {
             config(&[not_in_ci.clone(), nightly.clone()]),
             "push",
             Some("long full"),
+        ),
+        (
+            config(&[
+                target("short", r#","requires":["helper"]"#, &["essential"]),
+                target("helper", r#","ci_skip":true"#, &["essential"]),
+                nightly.clone(),
+            ]),
+            "push",
+            None,
         ),
         (config(&[nightly]), "push", Some("long full")),
         (config(&[off]), "push", None),

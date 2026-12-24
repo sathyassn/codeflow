@@ -193,6 +193,16 @@ fn would_run_names_the_targets_of_a_mode_without_running_them() {
             assert!(!dir.path().join(left).exists(), "{targets} left {left}");
         }
     }
+
+    // Exit 2 says that no target would run, so a repository that cannot be
+    // read ends with 1.
+    let dir = repo(&config(&on));
+    std::fs::write(dir.path().join(".git/config"), "[broken\n").unwrap();
+    let home = dir.path().join("home");
+    let args = ["test", "--mode", "essential", "--would-run"];
+    let output = command(dir.path(), &home, &args).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("codeflow: "), "{output:?}");
 }
 
 /// What a spawned gate has written to stdout, read to the end on its own
