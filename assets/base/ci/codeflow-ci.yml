@@ -1009,11 +1009,14 @@ jobs:
       #
       # When the ignoreUntil date of an [[IgnoredVulns]] entry has passed, the
       # entry still applies and the step prints a warning with the line that
-      # opens the task to review it. Such an entry names one known advisory,
-      # so a new one still fails, and so does a scan that failed. The
-      # effectiveUntil date of a [[PackageOverrides]] entry still ends it: it
-      # covers a whole package, new advisories included. The job holds a
-      # read-only token, so it prints the line and opens nothing itself.
+      # opens the task to review it. A person runs that line: the job holds a
+      # read-only token and opens nothing itself. The entry names one known
+      # advisory, so a new one is judged at the level above, as is a scan that
+      # failed: at `block` it fails the job, at the shipped `warn` it is
+      # reported. The step reads the file as TOML and changes nothing in a
+      # file, or an entry, it cannot read that way. The effectiveUntil date of
+      # a [[PackageOverrides]] entry still ends it: it covers a whole package,
+      # new advisories included.
       #
       # A project that records audit exceptions in its own reviewed register
       # commits .codeflow/audit-exceptions.sh. When the trusted commit holds
@@ -1048,46 +1051,65 @@ jobs:
           done
           echo "Security policy from trusted commit ${TRUSTED_SHA}: security_review=${sr}, dep_audit=${da}."
           python3 -I -c '
-          import datetime, os, re, subprocess, sys
+          import datetime, os, re, subprocess, sys, tomllib
           sha = sys.argv[1]
           name = b"osv-scanner.toml"
           def refuse(message):
               print(f"::error::{message}; failing closed")
               sys.exit(1)
+          # The file as TOML, or None when a TOML reader does not accept it.
+          def read(lines):
+              try:
+                  return tomllib.loads(b"\n".join(lines).decode())
+              except (ValueError, RecursionError):
+                  return None
+          # The day an [[IgnoredVulns]] entry should have been reviewed, when
+          # it names a plain id and its ignoreUntil is a date that has passed.
+          def passed(entry):
+              until, advisory = entry.get("ignoreUntil"), entry.get("id")
+              if not isinstance(until, datetime.date) or not isinstance(advisory, str):
+                  return None
+              if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._:-]*", advisory):
+                  return None
+              if not isinstance(until, datetime.datetime):
+                  until = datetime.datetime.combine(until, datetime.time())
+              if until.tzinfo is None:
+                  until = until.replace(tzinfo=datetime.timezone.utc)
+              return until.date() if until <= datetime.datetime.now(datetime.timezone.utc) else None
           # Drop a passed ignoreUntil from the copy the scanner reads, and list
-          # (id, date) of each entry this keeps alive. Only an [[IgnoredVulns]]
-          # entry with a quoted id and a bare date, each on its own line, is
-          # carried on; any other form is left to osv-scanner, which ends it.
+          # (id, date) of each entry this carries on. The file is read as TOML
+          # before and after a line is taken out: a line counts only when it
+          # is the date of one passed entry and nothing else changes with it.
+          # Everything else reaches osv-scanner as the trusted commit holds it.
           def carry(data):
-              now = datetime.datetime.now(datetime.timezone.utc)
-              lines, entries, entry = data.split(b"\n"), [], None
+              lines = data.split(b"\n")
+              known = read(lines)
+              entries = known.get("IgnoredVulns") if known else None
+              if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+                  return data, []
+              if not any(passed(entry) for entry in entries):
+                  return data, []
+              kept, late = list(lines), []
               for number, line in enumerate(lines):
-                  if re.match(rb"\s*\[", line):
-                      entry = {} if re.match(rb"\s*\[\[\s*IgnoredVulns\s*\]\]", line) else None
-                      if entry is not None:
-                          entries.append(entry)
-                  elif entry is not None:
-                      found = re.match(rb"\s*id\s*=\s*[\"\x27]([A-Za-z0-9._:-]+)[\"\x27]\s*(?:#.*)?$", line)
-                      if found:
-                          entry["id"] = found[1].decode()
-                      found = re.match(rb"\s*ignoreUntil\s*=\s*([0-9][0-9T:.+Zz -]*?)\s*(?:#.*)?$", line)
-                      if found:
-                          entry["until"] = (number, found[1].decode())
-              late = []
-              for entry in entries:
-                  if "id" not in entry or "until" not in entry:
+                  if not re.match(rb"\s*ignoreUntil\s*=", line):
                       continue
-                  number, text = entry["until"]
-                  try:
-                      until = datetime.datetime.fromisoformat(re.sub("[Zz]$", "+00:00", text))
-                  except ValueError:
+                  trial = list(kept)
+                  trial[number] = b"# the review date has passed; the entry still applies"
+                  after = read(trial)
+                  if not after or not isinstance(after.get("IgnoredVulns"), list):
                       continue
-                  if until.tzinfo is None:
-                      until = until.replace(tzinfo=datetime.timezone.utc)
-                  if until <= now:
-                      lines[number] = b"# the review date has passed; the entry still applies"
-                      late.append((entry["id"], until.date()))
-              return b"\n".join(lines), late
+                  found = [index for index, entry in enumerate(entries)
+                           if passed(entry) and after["IgnoredVulns"][index:index + 1]
+                           == [{key: entry[key] for key in entry if key != "ignoreUntil"}]]
+                  if len(found) != 1:
+                      continue
+                  expected = list(entries)
+                  expected[found[0]] = after["IgnoredVulns"][found[0]]
+                  if after != {**known, "IgnoredVulns": expected}:
+                      continue
+                  late.append((entries[found[0]]["id"], passed(entries[found[0]])))
+                  known, entries, kept = after, expected, trial
+              return b"\n".join(kept), late
           # Remove every suppression file the checkout holds, links included.
           for top, dirs, files in os.walk(b".", followlinks=False):
               dirs[:] = [d for d in dirs if d != b".git"]
@@ -1119,7 +1141,7 @@ jobs:
               print(f"osv-scanner suppressions from trusted commit: {shown}")
               for advisory, until in late:
                   due = until + datetime.timedelta(days=14)
-                  print(f"::warning::the review date {until} of the exception for {advisory} has passed; the exception still applies. Open the task to review it by {due}: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for {advisory} by {due}\"")
+                  print(f"::warning::the review date {until} of the exception for {advisory} has passed; the exception still applies. This job opens no task; a person runs this line to open the one to review it by {due}: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for {advisory} by {due}\"")
           ' "$TRUSTED_SHA"
           # The project exception hook counts only when the trusted commit
           # holds it as a regular file.

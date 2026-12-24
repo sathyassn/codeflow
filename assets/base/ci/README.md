@@ -413,8 +413,13 @@ failing check, or land the policy alone first.
 
 ### When the date of an exception has passed
 
-A passed review date opens a task and does not stop the job. A new advisory
-still stops it, and so does a scan that failed or is incomplete.
+A passed review date does not stop the job. The job prints a warning with the
+line that opens a task to review the exception, and a person runs that line.
+
+What stops the job depends on your own levels. A new advisory, and a scan that
+failed or is incomplete, fail it only where `git.dep_audit` or
+`git.security_review` is `block`. Both ship as `warn`, which reports them and
+lets the job pass.
 
 | Where the date is | Who judges it | What happens when it has passed |
 |---|---|---|
@@ -426,9 +431,12 @@ still stops it, and so does a scan that failed or is incomplete.
   read-only token and runs on code from pull requests. Every pull request
   and push shows the warning until the date is renewed or the entry removed,
   and so does the scheduled run, weekly in the shipped workflow.
-- The step carries an entry on only when its `id` and its `ignoreUntil` each
-  stand on a line of their own, the date without quotes. Any other form ends
-  at its date.
+- The step reads the file as TOML. It carries an entry on only when the
+  entry's `ignoreUntil` is a TOML date on a line of its own, and its `id`
+  starts with a letter or digit and holds only letters, digits, `.`, `_`, `:`
+  and `-`. It changes nothing in
+  any other entry, or in a file that is not valid TOML: osv-scanner judges
+  those.
 - The GitLab, Bitbucket and generic wrappers run osv-scanner only as an
   add-on you run yourself, so a passed `ignoreUntil` still ends an entry
   there.
@@ -478,33 +486,62 @@ records.
   the change under test. Key a register row on the advisory id, package and
   version, and compare its review date in the hook.
 
-Example: accept the advisories whose id is the first column of a register
-row with a review date (`docs/dependency-register.tsv`, columns id, owner,
-review date as `YYYY-MM-DD`, reason). A row whose date has passed still
-accepts its advisory, and the hook prints the line that opens the task to
-review it. A row without a date accepts nothing:
+Example: accept the advisories that a register row names by id, package and
+version together (`docs/dependency-register.tsv`, tab separated, columns id,
+package, version, owner, review date as `YYYY-MM-DD`, reason).
+
+- A row whose review date has passed still accepts its advisory, and the
+  hook prints the line that opens the task to review it. A person runs that
+  line.
+- A row accepts nothing when its review date is missing or is no day of the
+  calendar. The same holds when its id does not start with a letter or digit,
+  or holds anything but letters, digits, `.`, `_`, `:` and `-`. Two rows for
+  the same finding accept nothing. The hook names the rows when a finding
+  meets them.
 
 ```sh
 today=$(date -u +%Y-%m-%d)
-awk -F'\t' -v today="$today" '
+LC_ALL=C awk -F'\t' -v today="$today" '
+  function on_calendar(text,  part, days) {
+    if (text !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0
+    split(text, part, "-")
+    if (part[2] < 1 || part[2] > 12) return 0
+    days = substr("312831303130313130313031", part[2] * 2 - 1, 2) + 0
+    if (part[2] == 2 && (part[1] % 4 == 0 && part[1] % 100 != 0 || part[1] % 400 == 0)) days = 29
+    return part[3] >= 1 && part[3] <= days
+  }
+  { key = $1 FS $2 FS $3 }
   NR == FNR {
-    if ($3 ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) due[$1] = $3
+    row[key] = count[key]++ ? row[key] " and " FNR : FNR
+    due[key] = $5
     next
   }
-  $1 in due {
-    print
-    if (due[$1] < today) late[$1] = 1
+  !(key in count) { next }
+  count[key] > 1 {
+    note[key] = "rows " row[key] " of " ARGV[1] " name the same finding; none of them counts"
+    next
   }
-  END {
-    for (id in late)
-      printf "::warning::the review date %s of the exception for %s has passed; the exception still applies. Open the task to review it: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for %s, due since %s\"\n", due[id], id, id, due[id] > "/dev/stderr"
-  }' docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
+  $1 !~ /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ {
+    note[key] = "row " row[key] " of " ARGV[1] " holds an id with other characters; it accepts nothing"
+    next
+  }
+  !on_calendar(due[key]) {
+    note[key] = "row " row[key] " of " ARGV[1] " has no review date of the calendar (YYYY-MM-DD); it accepts nothing"
+    next
+  }
+  {
+    print
+    if (due[key] < today)
+      note[key] = "the review date " due[key] " of the exception for " $1 " has passed; the exception still applies. A person runs this line to open the task that reviews it: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for " $1 ", due since " due[key] "\""
+  }
+  END { for (key in note) print "::warning::" note[key] > "/dev/stderr" }
+' docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
 ```
 
 The hook's standard output holds only accepted findings, so a note goes to
 standard error, which the job log shows. A hook you wrote yourself keeps its
-own rule: where it drops a row at its date, that date still fails the job
-until you change the hook on your default branch.
+own rule: where it drops a row at its date, the advisory is judged at your
+level again from that day, until you change the hook on your default branch.
 
 Only the GitHub workflow runs the hook. The GitLab, Bitbucket and generic
 wrappers carry the audit only as an optional add-on you run yourself.

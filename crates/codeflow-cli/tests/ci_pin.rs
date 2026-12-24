@@ -1597,15 +1597,16 @@ fn the_audit_failure_advice_names_the_hook_only_when_it_exists() {
     );
 }
 
-/// A passed `ignoreUntil` opens a task and no longer stops: the entry still
-/// covers its one advisory, and the step prints the line that opens the task.
-/// A new advisory, a failed scan, a passed `effectiveUntil` of a whole
-/// package and an entry the step cannot read surely still stop.
+/// A passed `ignoreUntil` does not stop the job: the entry still covers its
+/// one advisory, and the step prints the line a person runs to open the task.
+/// In a project that has the audit at `block`, as here, a new advisory, a
+/// failed scan, a passed `effectiveUntil` of a whole package and an entry the
+/// step cannot read surely still stop.
 #[test]
-fn a_passed_review_date_warns_and_a_new_advisory_still_stops() {
+fn a_passed_review_date_warns_and_a_new_advisory_still_stops_at_block() {
     let run = run_exception_step;
     let entry = |date: &str| format!("[[IgnoredVulns]]\nid = \"GHSA-a\"\n{date}\nreason = \"r\"\n");
-    let opens = "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed; the exception still applies. Open the task to review it by 2020-02-14: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for GHSA-a by 2020-02-14\"";
+    let opens = "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed; the exception still applies. This job opens no task; a person runs this line to open the one to review it by 2020-02-14: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for GHSA-a by 2020-02-14\"";
 
     for date in [
         "ignoreUntil = 2020-01-31",
@@ -1656,9 +1657,93 @@ fn a_passed_review_date_warns_and_a_new_advisory_still_stops() {
     }
 }
 
-/// The hook example in the shipped CI guide keeps a row whose review date
-/// has passed, prints the line that opens the task, and accepts neither a
-/// row without a date nor an advisory the register does not name.
+/// The `osv-scanner.toml` the audit step leaves for the scanner when the
+/// trusted commit holds `toml`, and the step's output.
+fn suppressions_after_the_step(toml: &str) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(&work).unwrap();
+    let base = [("osv-scanner.toml", toml)];
+    let trusted = exception_repo(&work, &levels("warn", "block"), &base, &[]);
+    let out = run_audit_step(&work, &trusted, &ONE);
+    let left = std::fs::read_to_string(work.join("osv-scanner.toml")).unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (left, text)
+}
+
+/// The step reads the entries as TOML. A file no TOML reader accepts, and an
+/// entry whose date is not a date there, reach the scanner byte for byte,
+/// and no warning says that they still apply.
+#[test]
+fn the_step_leaves_an_unreadable_suppression_file_to_the_scanner() {
+    for (what, toml, readable) in [
+        (
+            "two dates in one entry",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2999-01-31\nignoreUntil = 2020-01-31\n",
+            false,
+        ),
+        (
+            "an error elsewhere in the file",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\n[[IgnoredVulns]]\nid = GHSA-b\n",
+            false,
+        ),
+        (
+            "a date in quotes",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = \"2020-01-31\"\n",
+            true,
+        ),
+        (
+            "a time of day only",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 10:00:00\n",
+            true,
+        ),
+        (
+            "an entry inside a text",
+            "note = \"\"\"\n[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\"\"\"\n",
+            true,
+        ),
+        (
+            "an id and a date inside a reason",
+            "[[IgnoredVulns]]\nid = \"GHSA-b\"\nreason = \"\"\"\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\"\"\"\n",
+            true,
+        ),
+    ] {
+        assert_eq!(toml::from_str::<toml::Table>(toml).is_ok(), readable, "{what}");
+        let (left, text) = suppressions_after_the_step(toml);
+        assert_eq!(left, toml, "{what}: {text}");
+        assert!(!text.contains("still applies"), "{what}: {text}");
+    }
+}
+
+/// Only the passed date of an entry leaves the scanner's copy. Read as TOML,
+/// the rest is what the trusted commit holds: every other entry, a text of
+/// several lines that looks like an entry, and a date that lies ahead.
+#[test]
+fn the_step_takes_out_only_the_passed_date_it_read() {
+    let toml = "[[IgnoredVulns]]\nid = \"GHSA-b\"\nignoreUntil = 2999-01-31\nreason = \"\"\"\nid = \"GHSA-c\"\nignoreUntil = 2020-01-31\n\"\"\"\n\n[[IgnoredVulns]]\nreason = '''\n[[IgnoredVulns]]\nid = \"GHSA-d\"\n'''\nignoreUntil = 2020-01-31T10:00:00+02:00 # look again\nid = \"GHSA-a\"\n\n[[PackageOverrides]]\nname = \"demo\"\neffectiveUntil = 2020-01-31\n";
+    let mut expected: toml::Table = toml::from_str(toml).unwrap();
+    let entry = expected["IgnoredVulns"][1].as_table_mut().unwrap();
+    assert!(entry.remove("ignoreUntil").unwrap().is_datetime());
+
+    let (left, text) = suppressions_after_the_step(toml);
+    let left: toml::Table = toml::from_str(&left).unwrap();
+    assert_eq!(left, expected, "{text}");
+    assert_eq!(text.matches("still applies").count(), 1, "{text}");
+    assert!(
+        text.contains("the review date 2020-01-31 of the exception for GHSA-a has passed"),
+        "{text}"
+    );
+}
+
+/// The hook example in the shipped CI guide accepts a finding by its id,
+/// package and version together. A row whose review date has passed still
+/// counts and draws the line that opens the task; a row without a date of
+/// the calendar, two rows for one finding and an id with other characters
+/// accept nothing.
 #[test]
 fn the_documented_hook_example_warns_on_a_passed_review_date() {
     let guide = include_str!("../../../assets/base/ci/README.md");
@@ -1668,7 +1753,7 @@ fn the_documented_hook_example_warns_on_a_passed_review_date() {
         .and_then(|(_, rest)| rest.split_once("```"))
         .map(|(hook, _)| hook)
         .expect("the hook example of the CI guide");
-    let register = |date: &str| format!("GHSA-a\tteam\t{date}\taccepted\n");
+    let register = |date: &str| format!("GHSA-a\tdemo\t1.0.0\tteam\t{date}\taccepted\n");
     let step = |rows: &str, fake: &[(&str, &str)]| {
         run_exception_step(
             &[(HOOK, hook), ("docs/dependency-register.tsv", rows)],
@@ -1691,9 +1776,64 @@ fn the_documented_hook_example_warns_on_a_passed_review_date() {
     let (ok, text) = step(&register("2020-01-31"), &TWO);
     assert!(!ok, "{text}");
     assert!(text.contains("not accepted: GHSA-c\t"), "{text}");
-    for date in ["", "soon", "2020-1-1"] {
+    // The form of a date is not enough: it stands in the calendar.
+    for date in [
+        "",
+        "soon",
+        "2020-1-1",
+        "2999-02-30",
+        "2999-02-29",
+        "2100-02-29",
+        "2999-04-31",
+        "2999-13-01",
+        "2999-00-10",
+        "2999-01-00",
+    ] {
         let (ok, text) = step(&register(date), &ONE);
         assert!(!ok, "{date:?}: {text}");
+        assert!(
+            text.contains("row 1 of docs/dependency-register.tsv"),
+            "{text}"
+        );
+    }
+    let (ok, text) = step(&register("2996-02-29"), &ONE);
+    assert!(ok, "a leap day: {text}");
+
+    // The package and the version count, not the id alone.
+    for row in [
+        "GHSA-a\tother\t1.0.0\tteam\t2999-01-31\taccepted\n",
+        "GHSA-a\tdemo\t2.0.0\tteam\t2999-01-31\taccepted\n",
+        "GHSA-a\t\t\tteam\t2999-01-31\taccepted\n",
+    ] {
+        let (ok, text) = step(row, &ONE);
+        assert!(!ok, "{row}: {text}");
+        assert!(text.contains("not accepted: GHSA-a\tdemo\t1.0.0"), "{text}");
+    }
+
+    // Two rows for the same finding: neither counts, and both are named.
+    let twice = format!(
+        "GHSA-b\tdemo\t1.0.0\tteam\t2999-01-31\taccepted\n{}{}",
+        register("2020-01-31"),
+        register("2999-01-31")
+    );
+    let (ok, text) = step(&twice, &ONE);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("rows 2 and 3 of docs/dependency-register.tsv"),
+        "{text}"
+    );
+    assert!(!text.contains("still applies"), "{text}");
+
+    // An id with other characters never reaches a command line.
+    for id in ["GHSA-a$(touch$IFS'x')", "GHSA-a\"", "GHSA-a`x`", "-a"] {
+        let row = format!("{id}\tdemo\t1.0.0\tteam\t2020-01-31\taccepted\n");
+        let (ok, text) = step(&row, &[("OSV_FAKE_IDS", &id.replace('"', "\\\""))]);
+        assert!(!ok, "{id}: {text}");
+        assert!(!text.contains("codeflow task new"), "{id}: {text}");
+        assert!(
+            text.contains("row 1 of docs/dependency-register.tsv"),
+            "{id}: {text}"
+        );
     }
 }
 

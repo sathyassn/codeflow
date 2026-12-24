@@ -54,14 +54,6 @@ steps under Security to replace packages with known vulnerabilities.
   data loss still block.
 
 <!-- codeflow:release-impact minor -->
-- **A passed `ignoreUntil` date in `osv-scanner.toml` no longer fails the
-  managed GitHub dependency audit.** The entry still applies, and the job
-  prints a warning with the command that opens a task to review it. New
-  advisories and failed scans still fail. If `.codeflow/audit-exceptions.sh`
-  checks dates in a register of your own, change it as the example in the CI
-  guide (`assets/base/ci/README.md`) shows.
-
-<!-- codeflow:release-impact minor -->
 - **Rules of form now warn, and the work goes on.** This covers the length of
   a commit title and body, the branch name, the sections and Summary of a pull
   request, the planning order, and one task for each pull request. The commit
