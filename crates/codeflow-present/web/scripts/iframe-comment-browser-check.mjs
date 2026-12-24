@@ -40,6 +40,7 @@ async function moveOntoFigure(page, { x, y }) {
       if (stopped) return;
       const { arrived, last, waited } = await seen.evaluate((state) => ({ arrived: state.arrived, last: state.last, waited: performance.now() - state.since }));
       if (stopped || arrived) return;
+      // A move already under way at two seconds still counts when the page receives it.
       if (waited > 2000) throw new Error(`The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. The last one it received: ${last}`);
       await page.mouse.move(x - 1, y);
     }
