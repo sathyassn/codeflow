@@ -1464,8 +1464,14 @@ fn run_under(
     for t in tagged {
         let level = t.violation.level_under(running, raw);
         if level != t.violation.level {
+            // Only the footer's own rule lowers a finding below both levels.
+            let why = if level == running {
+                format!("the running plane's rule is {running}")
+            } else {
+                "before a push this rule keeps its earlier level".to_string()
+            };
             t.violation.message = format!(
-                "{} (printed at {level}: the running plane's rule is {running}; CI applies {})",
+                "{} (printed at {level}: {why}; CI applies {})",
                 t.violation.message, t.violation.level
             );
             t.violation.level = level;

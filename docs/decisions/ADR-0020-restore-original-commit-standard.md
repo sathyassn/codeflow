@@ -262,7 +262,10 @@ This ships with 4.3.0.
   `git.commit_format`. The level before was `git.commit_body`, and `block` in
   a file without that key. So no project loses this refusal unless it changes
   its own policy. Where the body is at `warn` and the format at `block`, a
-  warning becomes a refusal. The finding names `git.commit_required_footers`.
+  warning becomes a refusal at the commit and in `codeflow ci`. The check
+  before a push keeps the level it had there, because a push also carries
+  commits made before the footer was required. The finding names
+  `git.commit_required_footers`.
 
 What this costs: a project that wants the relief has to ask for it, so some
 projects keep refusals they do not need until somebody reads the note.

@@ -152,6 +152,9 @@ impl Violation {
         if self.level_fixed {
             return self.level;
         }
+        if self.rule == REQUIRED_FOOTERS_RULE {
+            return self.footer_level_under(running, raw);
+        }
         let Some(key) = adjustable_key(&self.rule) else {
             return self.level;
         };
@@ -164,6 +167,29 @@ impl Violation {
             self.level
         } else {
             self.level.lower(running)
+        }
+    }
+
+    /// [`level_under`](Self::level_under) for a missing required footer: the
+    /// level it had there before 4.3.0, when it was a finding of
+    /// `commit_body`. A push also carries commits made before the footer was
+    /// required, so `commit_format` makes it no stricter there.
+    fn footer_level_under(
+        &self,
+        running: PolicyLevel,
+        raw: &Result<Option<serde_json::Value>, String>,
+    ) -> PolicyLevel {
+        let Ok(raw) = raw else {
+            return self.level;
+        };
+        let set = raw
+            .as_ref()
+            .and_then(|value| value.get("git")?.get("commit_body"))
+            .and_then(|level| serde_json::from_value(level.clone()).ok());
+        match set {
+            Some(PolicyLevel::Block) => self.level,
+            Some(level) => self.level.lower(level).lower(running),
+            None => self.level.lower(running),
         }
     }
 
@@ -323,6 +349,11 @@ const RULE_KEYS: &[(&str, &str)] = &[
     ("work.task_record", "work_planning"),
     ("work.one_task", "pr_one_task"),
 ];
+
+/// The rule id of a commit that lacks a footer from
+/// `git.commit_required_footers`. Its level comes from two keys
+/// ([`GitPolicy::commit_footer_level`]).
+pub const REQUIRED_FOOTERS_RULE: &str = "git.commit_required_footers";
 
 /// The `git` policy key that sets `rule`'s level, when an adopter may adjust
 /// it (the Adjustable column of R-80); `None` for a rule with a fixed level,
