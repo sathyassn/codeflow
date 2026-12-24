@@ -1087,6 +1087,9 @@ pub const PROJECT_REFERENCES: &[&str] = &[
     // The rule file that defines a review pass, which the review brief
     // contract names so a seat of any family opens it (issue 121).
     ".codeflow/rules/workflow-discipline.md",
+    // The rule file that says where a branch starts, which the method, plan
+    // and develop skills name instead of restating it.
+    ".codeflow/rules/worktrees.md",
     ".codeflow/schemas/present/document-v1.schema.json",
     ".codeflow/schemas/present/utility-tokens-v1.schema.json",
     "DIR/settings.json",
