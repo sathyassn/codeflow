@@ -274,7 +274,10 @@ fn changed_paths(
     history::check_command(repo_root)?;
     #[cfg(test)]
     readiness::SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
-    let input: String = commits.iter().map(|oid| format!("{oid}\n")).collect();
+    let input: String = commits
+        .iter()
+        .flat_map(|oid| [oid.to_string(), "\n".to_string()])
+        .collect();
     let mut command = history::command();
     command
         .arg("-C")

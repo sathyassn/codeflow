@@ -275,18 +275,23 @@ fn shared_reads_give_the_one_tip_verdict_on_every_kind_of_branch() {
     }
     let mut done = Vec::new();
     for (name, tip, target) in &claims {
-        let verdict = shared.shared_verdict(*tip, *target);
-        assert_eq!(
-            verdict,
-            Some(landed(&repo, f.root(), *tip, *target)),
-            "{name}"
-        );
-        if verdict == Some(true) {
+        // A tip at its target has nothing to share: the one-tip check answers
+        // it from one commit.
+        let settled = shared.shared_verdict(*tip, *target).is_some();
+        assert_eq!(settled, tip != target, "{name}");
+        let verdict = shared.landed(*tip, *target);
+        assert_eq!(verdict, landed(&repo, f.root(), *tip, *target), "{name}");
+        if verdict {
             done.push(&name["task/TSK-".len()..][..3]);
         }
     }
     done.sort_unstable();
-    assert_eq!(done, ["001", "002", "004", "009", "010", "013", "020"]);
+    // 007 is one empty commit. Git finds its like on main: the empty commit
+    // that came with 013.
+    assert_eq!(
+        done,
+        ["001", "002", "004", "007", "009", "010", "013", "020"]
+    );
 }
 
 /// Two targets at one commit, each with its own branches, are both read.
@@ -473,10 +478,10 @@ fn a_session_start_reads_each_commit_and_record_once() {
         }
     }
     set("main", main[main.len() - 1]);
-    for n in 0..LINES {
+    for (n, from) in main.iter().take(LINES).enumerate() {
         set(
             &format!("integration/EPC-001-{n}"),
-            child(main[n], &format!("src/line-{n}.txt"), "line\n"),
+            child(*from, &format!("src/line-{n}.txt"), "line\n"),
         );
     }
     f.git(&["reset", "-q", "--hard", "main"]);

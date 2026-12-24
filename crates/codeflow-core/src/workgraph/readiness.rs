@@ -975,6 +975,30 @@ fn derive_state(
     }
 }
 
+/// The task records that belong to one tip, each with its declared target,
+/// without those an earlier tip has `judged`. A record belongs to the tip its
+/// own declared target resolves to, whatever spelling it uses.
+fn tasks_of_tip<'a>(
+    records: &'a BTreeMap<String, Record>,
+    default: Option<&String>,
+    judged: &mut BTreeSet<String>,
+    mut resolves_here: impl FnMut(&str) -> bool,
+) -> Vec<(&'a Record, String)> {
+    let mut here = Vec::new();
+    for record in records
+        .values()
+        .filter(|record| record.kind == RecordKind::Task)
+    {
+        let Some(declared) = record.integration_target.as_ref().or(default) else {
+            continue;
+        };
+        if resolves_here(declared) && judged.insert(record.id.clone()) {
+            here.push((record, declared.clone()));
+        }
+    }
+    here
+}
+
 /// Compute the backlog from the last-fetched refs. Makes no network call.
 ///
 /// # Errors
@@ -1010,25 +1034,12 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
         let remotes = claim_remotes(&repo, repo_root, Some(target))?;
         let carried = scope_scan(&mut scans, &repo, &prefixes, &ids, remotes)?;
         let land_line = LandLine::new();
-        let mut here = Vec::new();
-        for record in records
-            .values()
-            .filter(|record| record.kind == RecordKind::Task)
-        {
-            // A record belongs to this tip when its own declared target
-            // resolves to this ref, whatever spelling it uses.
-            let Some(declared) = record
-                .integration_target
-                .clone()
-                .or_else(|| default.clone())
-            else {
-                continue;
-            };
-            let belongs = matches!(resolve(&declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip);
-            if belongs && judged.insert(record.id.clone()) {
-                here.push((record, declared));
-            }
-        }
+        let here = tasks_of_tip(
+            records,
+            default.as_ref(),
+            &mut judged,
+            |declared| matches!(resolve(declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip),
+        );
         // The branches of this tip are read together, then judged one by one.
         landings.prepare(
             *tip,
