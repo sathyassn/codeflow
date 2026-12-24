@@ -1,0 +1,11 @@
+id = "TSK-1779"
+uid = "d418288c-cc07-40ca-923a-86f3e0f7c957"
+kind = "TSK"
+title = "The session start hook stays quick in a repository with very many branches"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:41:43Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
