@@ -958,25 +958,29 @@ fn run_checks(args: &CiArgs) -> i32 {
     }
 
     // Like the workflow check below, this judges base..head: a version the
-    // target already carries is not this change's.
-    let step = StepGuard::start(
-        "changelog",
-        step_timeout,
-        arm_watchdog,
-        Duration::ZERO,
-        args.blocking_rules_out.as_deref(),
-    );
-    changelog::dispatch(
-        &root,
-        git,
-        base_sha.as_deref(),
-        &head,
-        changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
-        &mut tagged,
-        &mut ran,
-    );
-    if let Err(violation) = step.finish(None) {
-        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    // target already carries is not this change's. The step exists only where
+    // the project turned the check on and the range resolved; the commit row
+    // has already reported a range that did not.
+    if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
+        let step = StepGuard::start(
+            "changelog",
+            step_timeout,
+            arm_watchdog,
+            Duration::ZERO,
+            args.blocking_rules_out.as_deref(),
+        );
+        changelog::dispatch(
+            &root,
+            git.changelog_standard,
+            base,
+            &head,
+            changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
+            &mut tagged,
+            &mut ran,
+        );
+        if let Err(violation) = step.finish(None) {
+            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+        }
     }
 
     // What this change does to the workflows is base..head; the wider

@@ -9,12 +9,20 @@
 //! written. So a file edited meanwhile, a second run or a stopped run cannot
 //! change a verdict.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use codeflow_core::changelog::{self, ChangelogPaths, Fault, Note, Texts, Weight, REPOSITORY};
-use codeflow_core::hooks::{GitPolicy, PolicyLevel, Violation};
+use codeflow_core::git::GitName;
+use codeflow_core::hooks::{PolicyLevel, Violation};
 use codeflow_core::remedy::{CHANGELOG_NOTE, CI_RANGE_UNREADABLE};
+
+/// The most a change may add or edit in the notes folder for the check to
+/// read it.
+const MAX_NOTES: usize = 200;
+/// 8 MiB: the most the check reads of one changelog file, and of all notes
+/// together, both sides counted.
+const MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The policy rule, set by `git.changelog_standard`.
 const RULE: &str = "git.changelog_standard";
@@ -41,25 +49,17 @@ impl Declared {
     }
 }
 
-/// Run the check for `codeflow ci` over `base..head` and record its findings
-/// and whether it ran. `base` is `None` when the range did not resolve; the
-/// commit row has already reported that skip.
+/// Run the check for `codeflow ci` over `base..head` at `level` and record
+/// its findings. The caller skips it where the check is off.
 pub(super) fn dispatch(
     root: &Path,
-    git: &GitPolicy,
-    base: Option<&str>,
+    level: PolicyLevel,
+    base: &str,
     head: &str,
     declared: Declared,
     tagged: &mut Vec<super::TaggedViolation>,
     ran: &mut Vec<&str>,
 ) {
-    let level = git.changelog_standard;
-    if !level.is_active() {
-        return;
-    }
-    let Some(base) = base else {
-        return;
-    };
     ran.push("changelog");
     // One set of paths today. A repository whose parts have versions of
     // their own would name one set for each part.
@@ -91,33 +91,88 @@ fn judge(
     declared: Declared,
 ) -> Result<Vec<Violation>, String> {
     let merge_base = super::git_stdout(root, &["merge-base", base, head])?;
-    let before = Files::read(root, paths, merge_base.trim_end())?;
-    let after = Files::read(root, paths, head)?;
+    let before = Tree::read(root, paths, merge_base.trim_end())?;
+    let after = Tree::read(root, paths, head)?;
+
+    // The entries of the two trees say what the change touches, before any
+    // content is read. What stood there before was judged when it came in.
+    let files = [paths.changelog, paths.archive];
+    let touched = files.map(|path| before.at(path) != after.at(path));
+    let mut changed: Vec<Changed<'_>> = after
+        .0
+        .iter()
+        .filter(|(name, entry)| is_note(name, paths) && before.0.get(name) != Some(entry))
+        .map(|(name, entry)| Changed {
+            path: name.display().to_string(),
+            before: before.0.get(name),
+            after: entry,
+        })
+        .collect();
+    let mut wanted: Vec<&Entry> = changed
+        .iter()
+        .flat_map(|note| note.before.into_iter().chain([note.after]))
+        .collect();
+    let sizes = sizes(root, &wanted)?;
+    let total: u64 = wanted.iter().filter_map(|entry| sizes.get(&entry.id)).sum();
 
     let mut faults = Vec::new();
-    // What stood there before was judged when it came in. If it is no text,
-    // the new side is compared with nothing and judged in full.
-    let old = before.texts(paths, &mut Vec::new());
-    let new = after.texts(paths, &mut faults);
-    let mut notes = Vec::new();
-    for (path, file) in after.notes(paths) {
-        let was = before.0.get(path);
-        if was.is_some_and(|was| was == file) {
-            continue;
-        }
-        match file.text() {
-            Ok(after) => notes.push(Note {
-                path,
-                before: was.and_then(|was| was.text().ok()),
-                after,
-            }),
-            Err(why) => faults.push(unreadable(path, why, Weight::Advice)),
+    let unread = changed.len() > MAX_NOTES || total > MAX_BYTES;
+    if unread {
+        faults.push(Fault {
+            path: paths.notes.to_string(),
+            line: None,
+            weight: Weight::Advice,
+            what: format!(
+                "the change adds or edits {} note(s), and the check reads at most {MAX_NOTES} \
+                 notes and 8 MiB together, so it read none",
+                changed.len()
+            ),
+            form: "add the notes in smaller changes, or have a person read them".to_string(),
+        });
+        changed.clear();
+        wanted.clear();
+    }
+    // The two files are read together: a new version may need the archive,
+    // and a new archive the old changelog.
+    if touched.contains(&true) {
+        wanted.extend(files.iter().filter_map(|path| before.at(path)));
+        wanted.extend(files.iter().filter_map(|path| after.at(path)));
+    }
+    let contents = Contents::read(root, &wanted)?;
+
+    let side = |tree: &Tree| -> [Option<&str>; 2] {
+        files.map(|path| tree.at(path).and_then(|entry| contents.text(entry).ok()))
+    };
+    let (old, new) = if touched.contains(&true) {
+        (side(&before), side(&after))
+    } else {
+        Default::default()
+    };
+    let texts = |[changelog, archive]: [Option<_>; 2]| Texts { changelog, archive };
+    for (path, _) in files.iter().zip(touched).filter(|(_, touched)| *touched) {
+        if let Some(why) = after.at(path).and_then(|e| contents.text(e).err()) {
+            faults.push(unreadable(path, why, Weight::Refused));
         }
     }
-    let outcome = changelog::check(paths, &old, &new, &notes);
-    faults.extend(outcome.faults);
+    let mut notes = Vec::new();
+    for note in &changed {
+        match contents.text(note.after) {
+            Ok(after) => notes.push(Note {
+                path: &note.path,
+                before: note.before.and_then(|was| contents.text(was).ok()),
+                after,
+            }),
+            Err(why) => faults.push(unreadable(&note.path, why, Weight::Advice)),
+        }
+    }
+    let outcome = changelog::check(paths, &texts(old), &texts(new), &notes);
+    // A fault without a line says that a file is gone. One that is there and
+    // holds no text is already named.
+    let there = |fault: &Fault| fault.line.is_some() || after.at(&fault.path).is_none();
+    faults.extend(outcome.faults.into_iter().filter(there));
 
-    if declared.pull_request {
+    // Whether an unread note is the missing entry, nobody knows.
+    if declared.pull_request && !unread {
         let missing = |what: &str, form: &str| Fault {
             path: paths.changelog.to_string(),
             line: None,
@@ -178,36 +233,95 @@ fn unreadable(path: &str, why: &str, weight: Weight) -> Fault {
     }
 }
 
-/// One entry of a commit's tree, with its content when it is a file.
-#[derive(Debug, PartialEq, Eq)]
-struct File {
-    mode: String,
-    content: Vec<u8>,
+/// A note the change adds or edits, with its path in display form.
+struct Changed<'a> {
+    path: String,
+    before: Option<&'a Entry>,
+    after: &'a Entry,
 }
 
-impl File {
-    fn text(&self) -> Result<&str, &'static str> {
-        match self.mode.as_str() {
-            "100644" | "100755" => {
-                std::str::from_utf8(&self.content).map_err(|_| "is not UTF-8 text")
+/// Whether the path is a Markdown file in the notes folder, by its bytes.
+fn is_note(name: &GitName, paths: &ChangelogPaths) -> bool {
+    let rest = name.bytes().strip_prefix(paths.notes.as_bytes());
+    rest.is_some_and(|rest| {
+        let ending = rest.len().saturating_sub(3);
+        rest.starts_with(b"/") && rest[ending..].eq_ignore_ascii_case(b".md")
+    })
+}
+
+/// One entry of a commit's tree: what Git compares, without the content.
+#[derive(Debug, PartialEq, Eq)]
+struct Entry {
+    mode: String,
+    id: String,
+}
+
+impl Entry {
+    fn is_file(&self) -> bool {
+        matches!(self.mode.as_str(), "100644" | "100755")
+    }
+}
+
+/// The size of each file among `entries`, by object id.
+fn sizes(root: &Path, entries: &[&Entry]) -> Result<BTreeMap<String, u64>, String> {
+    let files = entries.iter().filter(|entry| entry.is_file());
+    let ids: BTreeSet<String> = files.map(|entry| format!("{}\n", entry.id)).collect();
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let input: String = ids.into_iter().collect();
+    let out = super::git_with_stdin(root, &["cat-file", "--batch-check"], &input)?;
+    let out = std::str::from_utf8(&out).map_err(|error| error.to_string())?;
+    out.split('\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let mut fields = line.split(' ');
+            match (fields.next(), fields.next(), fields.next()) {
+                (Some(id), Some("blob"), Some(size)) => size
+                    .parse()
+                    .map(|size| (id.to_string(), size))
+                    .map_err(|error| format!("git cat-file: {line}: {error}")),
+                _ => Err(format!("git cat-file: {line}")),
             }
-            "120000" => Err("is a symbolic link"),
-            "160000" => Err("is a submodule"),
-            _ => Err("is no regular file"),
+        })
+        .collect()
+}
+
+/// The content of the files the check needs, by object id. A file over
+/// [`MAX_BYTES`] is not read.
+struct Contents(BTreeMap<String, Vec<u8>>);
+
+impl Contents {
+    fn read(root: &Path, entries: &[&Entry]) -> Result<Self, String> {
+        let sizes = sizes(root, entries)?;
+        let small = sizes.iter().filter(|(_, size)| **size <= MAX_BYTES);
+        let ids: Vec<&str> = small.map(|(id, _)| id.as_str()).collect();
+        super::read_blobs(root, &ids).map(Self)
+    }
+
+    fn text(&self, entry: &Entry) -> Result<&str, &'static str> {
+        match (entry.mode.as_str(), self.0.get(&entry.id)) {
+            ("040000", _) => Err("is a folder"),
+            ("120000", _) => Err("is a symbolic link"),
+            ("160000", _) => Err("is a submodule"),
+            (_, Some(content)) => std::str::from_utf8(content).map_err(|_| "is not UTF-8 text"),
+            (_, None) => Err("is larger than 8 MiB"),
         }
     }
 }
 
-/// The changelog files of one commit, by path.
-struct Files(BTreeMap<String, File>);
+/// The tree entries of the changelog files of one commit, by exact path. A
+/// folder has an entry of its own.
+struct Tree(BTreeMap<GitName, Entry>);
 
-impl Files {
+impl Tree {
     fn read(root: &Path, paths: &ChangelogPaths, commit: &str) -> Result<Self, String> {
         let listed = super::git_bytes(
             root,
             &[
                 "ls-tree",
                 "-r",
+                "-t",
                 "-z",
                 "--full-tree",
                 commit,
@@ -217,7 +331,7 @@ impl Files {
                 paths.notes,
             ],
         )?;
-        let mut found = Vec::new();
+        let mut found = BTreeMap::new();
         for record in listed.split(|byte| *byte == 0).filter(|r| !r.is_empty()) {
             let split = record.iter().position(|byte| *byte == b'\t');
             let (meta, path) = split
@@ -229,52 +343,13 @@ impl Files {
             else {
                 return Err("git ls-tree gave a line without an object id".into());
             };
-            let path = codeflow_core::git::GitName::from_bytes(path).storage_key();
-            found.push((path, mode.to_string(), id.to_string()));
+            let (mode, id) = (mode.to_string(), id.to_string());
+            found.insert(GitName::from_bytes(path), Entry { mode, id });
         }
-        // A submodule's id is a commit of another repository.
-        let ids: Vec<&str> = found
-            .iter()
-            .filter(|(_, mode, _)| mode != "160000")
-            .map(|(_, _, id)| id.as_str())
-            .collect();
-        let contents = super::read_blobs(root, &ids)?;
-        Ok(Self(
-            found
-                .into_iter()
-                .map(|(path, mode, id)| {
-                    let content = contents.get(&id).cloned().unwrap_or_default();
-                    (path, File { mode, content })
-                })
-                .collect(),
-        ))
+        Ok(Self(found))
     }
 
-    /// The changelog and the archive; a file that holds no text is a fault.
-    fn texts(&self, paths: &ChangelogPaths, faults: &mut Vec<Fault>) -> Texts<'_> {
-        let mut text = |path: &str| match self.0.get(path)?.text() {
-            Ok(text) => Some(text),
-            Err(why) => {
-                faults.push(unreadable(path, why, Weight::Refused));
-                None
-            }
-        };
-        Texts {
-            changelog: text(paths.changelog),
-            archive: text(paths.archive),
-        }
-    }
-
-    fn notes<'a>(&'a self, paths: &'a ChangelogPaths) -> impl Iterator<Item = (&'a str, &'a File)> {
-        self.0
-            .iter()
-            .map(|(path, file)| (path.as_str(), file))
-            .filter(|(path, _)| {
-                path.strip_prefix(paths.notes)
-                    .is_some_and(|rest| rest.starts_with('/'))
-                    && Path::new(path)
-                        .extension()
-                        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-            })
+    fn at(&self, path: &str) -> Option<&Entry> {
+        self.0.get(&GitName::from_text(path))
     }
 }

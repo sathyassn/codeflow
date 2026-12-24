@@ -1,6 +1,7 @@
 //! TSK-1773: `codeflow ci` judges the notes a change adds to the changelog
 //! at the level of `git.changelog_standard`, and leaves old text alone.
 
+use std::io::Write as _;
 use std::path::Path;
 use std::process::{Output, Stdio};
 
@@ -104,6 +105,7 @@ fn a_mistake_is_named_with_file_line_and_form_at_the_configured_level() {
         let Some(verdict) = verdict else {
             assert!(!text.contains(RULE), "{level}: {text}");
             assert!(!text.contains("changelog,"), "{level}: {text}");
+            assert!(!text.contains("step changelog"), "{level}: {text}");
             continue;
         };
         assert_eq!(text.matches(RULE).count(), 1, "{level}: {text}");
@@ -250,17 +252,16 @@ fn a_changelog_that_is_no_plain_text_is_refused() {
     }
 }
 
-/// The archive is the same on both sides, so only this check reads it. When
-/// Git lost its content, the check says so and does not pass.
-#[test]
-fn a_failed_read_is_refused_and_not_passed() {
-    let dir = fixture("block");
-    let root = dir.path();
-    write(root, "guide.md", "# Guide\n");
-    commit(root, "docs: add a guide");
-    assert_eq!(ci(root).status.code(), Some(0));
+/// Commit on the target too, so the change starts from here.
+fn commit_on_target(root: &Path, message: &str) {
+    commit(root, message);
+    git(root, &["branch", "-f", "main"]);
+}
+
+/// Remove the content of a committed file from Git's store.
+fn lose(root: &Path, path: &str) {
     let id = git_command(root)
-        .args(["rev-parse", "HEAD:CHANGELOG-ARCHIVE.md"])
+        .args(["rev-parse", &format!("HEAD:{path}")])
         .output()
         .unwrap();
     let id = String::from_utf8(id.stdout).unwrap();
@@ -269,6 +270,137 @@ fn a_failed_read_is_refused_and_not_passed() {
         .join(&id[..2])
         .join(id[2..].trim());
     std::fs::remove_file(object).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_changelog_the_change_does_not_touch_is_not_judged() {
+    let dir = fixture("block");
+    let root = dir.path();
+    std::fs::remove_file(root.join("CHANGELOG.md")).unwrap();
+    std::os::unix::fs::symlink("other.md", root.join("CHANGELOG.md")).unwrap();
+    commit_on_target(root, "docs: link the file");
+    write(root, "guide.md", "# Guide\n");
+    commit(root, "docs: add a guide");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(!text.contains(RULE), "{text}");
+}
+
+#[test]
+fn a_folder_where_a_file_belongs_is_refused() {
+    for path in ["CHANGELOG.md", "CHANGELOG-ARCHIVE.md"] {
+        let dir = fixture("block");
+        let root = dir.path();
+        std::fs::remove_file(root.join(path)).unwrap();
+        write(root, &format!("{path}/part.md"), "# Changelog\n");
+        commit(root, "docs: split the file");
+        let out = ci(root);
+        let text = output_text(&out);
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        let expected = format!("{path}: the file is a folder, so it cannot be checked");
+        assert!(text.contains(&expected), "{text}");
+        assert_eq!(text.matches(RULE).count(), 1, "{text}");
+    }
+}
+
+/// The name is written to Git's index, because not every file system can
+/// hold it.
+#[test]
+fn a_note_whose_name_is_not_utf_8_is_judged_and_named() {
+    let dir = fixture("block");
+    let root = dir.path();
+    let fed = |args: &[&str], input: &[u8]| {
+        let mut child = git_command(root)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let note = b"### Improved\n\n- It is faster.\n";
+    let id = fed(&["hash-object", "-w", "--stdin"], note);
+    let mut entry = format!("100644 {}\tchangelog.d/", id.trim()).into_bytes();
+    entry.extend_from_slice(b"a\xff.MD\0");
+    fed(&["update-index", "-z", "--index-info"], &entry);
+    git(root, &["commit", "-qm", "docs: add a note"]);
+    let text = output_text(&ci(root));
+    assert!(
+        text.contains("changelog.d/a\\xff.MD:1: `### Improved` is no group"),
+        "{text}"
+    );
+}
+
+#[test]
+fn only_new_notes_are_read_and_only_up_to_a_limit() {
+    let dir = fixture("block");
+    let root = dir.path();
+    write(root, "changelog.d/old.md", "### Improved\n\n- Old.\n");
+    commit_on_target(root, "docs: add a note");
+    lose(root, "changelog.d/old.md");
+    let note = |at: usize| {
+        let text = format!("### Improved\n\n- Part {at} is faster.\n");
+        write(root, &format!("changelog.d/{at}.md"), text);
+    };
+    (1..=200).for_each(note);
+    commit(root, "docs: add many notes");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert_eq!(text.matches("is no group").count(), 200, "{text}");
+    note(201);
+    commit(root, "docs: add one more note");
+    // The reminder of a missing entry would be wrong: nobody looked.
+    write(root, "src/lib.rs", "pub fn run() {}\n");
+    commit(root, "feat: add a function");
+    let text = output_text(&ci_with_body(root, FULL_BODY));
+    assert!(
+        text.contains(
+            "changelog.d: the change adds or edits 201 note(s), and the check reads at most 200"
+        ),
+        "{text}"
+    );
+    assert_eq!(text.matches(&format!("{RULE} (warn)")).count(), 1, "{text}");
+}
+
+#[test]
+fn a_file_over_the_size_limit_is_named_and_not_read() {
+    let dir = fixture("block");
+    let root = dir.path();
+    // The NUL makes it binary for Git, so no other step scans its lines.
+    let long = format!("\0{}", "a".repeat(8 * 1024 * 1024));
+    write(root, "CHANGELOG.md", &long);
+    write(root, "changelog.d/a.md", &long);
+    commit(root, "docs: add too much");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("CHANGELOG.md: the file is larger than 8 MiB, so it cannot be checked"),
+        "{text}"
+    );
+    assert!(
+        text.contains("changelog.d: the change adds or edits 1 note(s)"),
+        "{text}"
+    );
+}
+
+/// The archive is the same on both sides, and a new version may need it, so
+/// only this check reads it. When Git lost its content, the check says so
+/// and does not pass.
+#[test]
+fn a_failed_read_is_refused_and_not_passed() {
+    let dir = fixture("block");
+    let root = dir.path();
+    write(root, "CHANGELOG.md", with(GOOD));
+    commit(root, "docs: add the next version");
+    assert_eq!(ci(root).status.code(), Some(0));
+    lose(root, "CHANGELOG-ARCHIVE.md");
     let out = ci(root);
     let text = output_text(&out);
     assert_eq!(out.status.code(), Some(1), "{text}");
