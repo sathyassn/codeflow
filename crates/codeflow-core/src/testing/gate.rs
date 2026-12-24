@@ -448,6 +448,20 @@ fn run_configured(
             },
         })
         .collect();
+    // Only a warning: it changes neither the verdict nor the exit code.
+    for result in &results {
+        let warning = result.supervision.as_ref().and_then(|info| {
+            super::runner::deadline::short_limit(
+                &crate::git::display_text(&result.name),
+                result.status,
+                result.duration_ms,
+                info,
+            )
+        });
+        if let Some(warning) = warning {
+            progress!("[codeflow test] {warning}");
+        }
+    }
 
     let mut failure_reasons = Vec::new();
     if !generation_unchanged {

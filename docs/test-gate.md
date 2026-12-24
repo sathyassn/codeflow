@@ -156,6 +156,12 @@ the absolute ceiling. Every five minutes an unfinished heavy target prints
 tests done (or unknown) and CPU state; these gate-generated lines do not
 refresh its activity deadline.
 
+A limit has to be at least twice the longest measured time. When a target ends
+by itself and used more than half its limit, the run prints
+`warning: target '<name>' ran for N s and its limit is M s` with the
+`timeout_seconds` that clears it. The run judges the time it has just measured
+and reads no earlier record. The verdict and the exit code do not change.
+
 Windows uses its target job's cumulative CPU accounting. Linux creates a
 fresh per-target cgroup only within existing writable cgroup v2 delegation,
 placing the launch child there before workload execution. Its CPU counter

@@ -120,6 +120,35 @@ fn every_selection_control_names_why_every_target_runs() {
     }
 }
 
+/// A target that used more than half its limit is named with its measured
+/// time, its limit and the value to set, and the run still passes. A target
+/// far below its limit is not named. The slow target leaves seven seconds
+/// before its limit, so a busy machine does not turn the sample into a
+/// timeout.
+#[cfg(unix)]
+#[test]
+fn a_limit_below_twice_the_measured_time_is_named_and_the_run_still_passes() {
+    let dir = repo(
+        r#"{"schema_version":"1.0","targets":[
+          {"name":"slow","runner":"custom","timeout_seconds":16,"modes":{"quick":{"command":"sleep 9"}}},
+          {"name":"brisk","runner":"custom","modes":{"quick":{"command":"true"}}}
+        ]}"#,
+    );
+    let home = tempfile::tempdir().unwrap();
+    let output = run(
+        dir.path(),
+        home.path(),
+        &["test", "--mode", "quick", "--strict"],
+    );
+    let text = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    let warnings: Vec<_> = text.lines().filter(|l| l.contains("warning:")).collect();
+    assert_eq!(warnings.len(), 1, "{text}");
+    for part in ["'slow'", "ran for 9.", "limit is 16 s", "timeout_seconds"] {
+        assert!(warnings[0].contains(part), "{part}: {}", warnings[0]);
+    }
+}
+
 /// What a spawned gate has written to stdout, read to the end on its own
 /// thread (`join` returns the bytes once the gate has exited).
 type Stdout = std::thread::JoinHandle<Vec<u8>>;
