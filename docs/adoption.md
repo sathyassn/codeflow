@@ -455,9 +455,11 @@ one or the new one; a hard stop can leave a temporary copy beside it, named
 `.codeflow/.policy.json.<id>.tmp`, which you can delete. If somebody saves the
 policy file while the command runs, the command changes nothing and asks you to
 run it again. It looks a last time directly before it replaces the file, so
-only an edit saved in the instant after that look is lost. The change is a
-policy change, so it lands as your project
-lands those.
+only an edit saved in the instant after that look is lost.
+
+The change is a policy change, so it lands as your project lands those.
+`codeflow ci` judges a pull request by the policy of its target branch, and the
+hooks judge by the policy of the default branch.
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
 test gate still refuse. A footer your project requires

@@ -140,7 +140,7 @@ pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldErro
         .collect();
     report.file_with_notes(POLICY, super::report::Action::Changed, moved);
     report.notes.push(shown!(
-        "commit {} and bring it to the default branch: until then the hooks and `codeflow ci` judge by the policy there",
+        "commit {} and land it: `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch",
         Shown::path(POLICY)
     ));
     Ok(report)

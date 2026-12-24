@@ -981,6 +981,11 @@ fn the_lighter_rules_command_moves_only_the_named_keys_once() {
         );
     }
     assert!(expected.contains("\"commit_format\": \"block\""));
+    // Which policy judges: a pull request may target another branch.
+    assert!(
+        all.contains("judges a pull request by the policy of its target branch"),
+        "{all}"
+    );
 
     let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
     let all = text(&out);

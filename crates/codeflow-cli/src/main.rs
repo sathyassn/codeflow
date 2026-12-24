@@ -152,8 +152,9 @@ enum Command {
         /// the commit title length, the commit body, the branch name, the
         /// sections and Summary of a pull request, one task for each pull
         /// request and the planning order. Nothing else changes, and a second
-        /// run finds nothing to move. It counts once the policy file is on
-        /// the default branch.
+        /// run finds nothing to move. It counts for a pull request once the
+        /// policy file is on its target branch, and for the hooks once it is
+        /// on the default branch.
         #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only"])]
         lighter_rules: bool,
     },

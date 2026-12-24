@@ -175,7 +175,7 @@ impl Violation {
                 .is_some_and(|key| RULES_OF_FORM.iter().any(|(form, _)| *form == key));
         if self.level == PolicyLevel::Block && (self.of_form || own_level) {
             format!(
-                "\n  lighter: this is a rule of form, and the project's policy sets it to block; a person can let all of them warn with `{LIGHTER_RULES_COMMAND}`, which counts once the policy file is on the default branch"
+                "\n  lighter: this is a rule of form, and the project's policy sets it to block; a person can let all of them warn with `{LIGHTER_RULES_COMMAND}`, which counts for a pull request once the policy file is on its target branch, and for the hooks once it is on the default branch"
             )
         } else {
             String::new()
