@@ -602,7 +602,7 @@ again:
 
 | The run stopped | What is there | The next run |
 |---|---|---|
-| Before `CHANGELOG.md` was replaced | The old file, and after a kill perhaps `.CHANGELOG.md.<random>.partial` | Removes the partial file and starts again |
+| Before `CHANGELOG.md` was replaced | The old file, and after a kill perhaps `.CHANGELOG.md.<random>.partial` | Starts again. It leaves the partial file and names it under `left_in_place` in its answer, because a person may have made it. Look at it, then delete it |
 | Between two fragments | The new section and the fragments not yet removed; `check-state` refuses this tree | Removes a fragment only when the section holds all its entries unchanged, also when only `none` entries are left; refuses another date or summary |
 | By a kill, just as a fragment was moved | `changelog.d/.<name>.md.<random>.removing` with the fragment's text | Refuses the misnamed file. Delete it if it is empty; otherwise rename it to `<name>.md`, or compare the two if that file is there again. Then run the command again |
 | Before `sync` ended | The new section and old version stamps, `Cargo.toml` old or new as a whole | Runs `sync` |

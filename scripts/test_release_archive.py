@@ -1014,10 +1014,26 @@ class ArchivedAssembleTests(ArchiveCase):
             self.assemble()
         self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), STANDARD_CHANGELOG)
         self.assertEqual(self.changed(), "")
-        # A run that was killed could not remove its temporary file.
-        self.repo.write(".CHANGELOG.md.killed.partial", "# Chan")
-        self.assemble()
+        self.assertNotIn("left_in_place", self.assemble())
         self.finished()
+
+    def test_a_file_named_like_a_temporary_one_is_named_and_kept(self) -> None:
+        # A killed run may have left it, or a person made it.
+        cargo = fake_updater(self.repo, "2.0.0", "2.1.0")
+        self.base = self.repo.commit("chore: an updater")
+        names = [".CHANGELOG.md.draft.partial", ".Cargo.toml.mine.partial"]
+        for run in [release.assemble, release.sync]:
+            with self.subTest(run=run.__name__):
+                self.repo.write_stamps("2.0.0")  # So both files are written.
+                for name in names:
+                    self.repo.write(name, "my notes\n")
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    run(self.repo.args(cargo=cargo, date="2026-02-02", summary_file=self.summary))
+                self.assertEqual([path.name for path in sorted(self.repo.root.glob(".*.partial"))], names)
+                self.assertEqual({(self.repo.root / name).read_text() for name in names}, {"my notes\n"})
+                self.assertEqual(json.loads(output.getvalue())["left_in_place"], names)
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
     def test_a_second_run_in_the_same_work_folder_is_refused(self) -> None:
         real = release.shutil.copymode

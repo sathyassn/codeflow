@@ -114,11 +114,8 @@ def write_source(path: Path, text: str) -> None:
 def replace_source(path: Path, text: str) -> None:
     """Replace `path` in one step, so a run stopped at any moment leaves the
     old file or the new one, never a part of it. Each call writes a temporary
-    file of its own. The caller holds the lock of `one_run`, so what lies there
-    under such a name was left by a killed run, and is removed."""
+    file of its own and removes no other: see `partial_files`."""
     path = path.resolve(strict=True)
-    for left in path.parent.glob(f".{path.name}.*.partial"):
-        left.unlink(missing_ok=True)
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".partial", dir=path.parent)
     partial = Path(name)
     try:
@@ -131,6 +128,15 @@ def replace_source(path: Path, text: str) -> None:
     except BaseException:
         partial.unlink(missing_ok=True)
         raise
+
+
+def partial_files(root: Path) -> dict[str, list[str]]:
+    """What `sync` and `assemble` add to their answer when files with the name
+    of a temporary file lie in `root`. A killed run may have left them, or a
+    person made them, so they are named and never removed."""
+    names = [CHANGELOG_PATH, "Cargo.toml"]
+    found = sorted(path.name for name in names for path in root.glob(f".{name}.*.partial"))
+    return {"left_in_place": found} if found else {}
 
 
 @contextlib.contextmanager
@@ -2328,7 +2334,7 @@ def updater_reports_version(output: str, version: str) -> bool:
 
 def sync(args: argparse.Namespace) -> None:
     with one_run(args.root):
-        print(json.dumps(synchronize(args), sort_keys=True))
+        print(json.dumps({**synchronize(args), **partial_files(args.root)}, sort_keys=True))
 
 
 def synced_changelog(
@@ -2445,7 +2451,7 @@ def assemble(args: argparse.Namespace) -> None:
     Everything is checked before the first write. A run stopped between two
     writes is finished by running the same command again."""
     with one_run(args.root):
-        print(json.dumps(assemble_version(args), sort_keys=True))
+        print(json.dumps({**assemble_version(args), **partial_files(args.root)}, sort_keys=True))
 
 
 def remove_fragment(path: Path, text: str) -> None:
