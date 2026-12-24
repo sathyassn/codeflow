@@ -2473,9 +2473,12 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("durable class check", "Add one durable check for the class where one can be written"),
             (
                 "re-diagnosis trigger",
-                "A round that finds a new instance of the same class, rather than a regression of the fix",
+                "When the one check of the repair finds a new instance of the same class, rather than a regression of the fix, the mechanism is wrong",
             ),
-            ("not a round count", "it is not a round count"),
+            (
+                "restart after re-diagnosis",
+                "the repair that follows starts at step 3 with a new sweep and step 4 with a design",
+            ),
             ("release target", "names the release that carries the fix"),
             ("closure note", "the sites deferred with their issues"),
             ("critical: adopters", "blocks adopters"),
