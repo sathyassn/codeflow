@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from collections.abc import Iterator
+import contextlib
 from dataclasses import dataclass, replace
 import datetime
+import errno
 import fnmatch
 import hashlib
 import json
@@ -18,6 +21,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 from typing import Any, NoReturn
 from urllib.parse import unquote
@@ -109,14 +113,49 @@ def write_source(path: Path, text: str) -> None:
 
 def replace_source(path: Path, text: str) -> None:
     """Replace `path` in one step, so a run stopped at any moment leaves the
-    old file or the new one, never a part of it. The next run removes what a
-    stopped one left beside it."""
-    partial = path.with_name(f".{path.name}.partial")
-    partial.unlink(missing_ok=True)
-    with partial.open("xb") as output:
-        output.write(text.encode("utf-8"))
-    shutil.copymode(path, partial)
-    os.replace(partial, path)
+    old file or the new one, never a part of it. Each call writes a temporary
+    file of its own. The caller holds the lock of `one_run`, so what lies there
+    under such a name was left by a killed run, and is removed."""
+    path = path.resolve(strict=True)
+    for left in path.parent.glob(f".{path.name}.*.partial"):
+        left.unlink(missing_ok=True)
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".partial", dir=path.parent)
+    partial = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as output:
+            output.write(text.encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+        shutil.copymode(path, partial)
+        os.replace(partial, path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+@contextlib.contextmanager
+def one_run(root: Path) -> Iterator[None]:
+    """Hold the one lock `sync` and `assemble` share in the work folder `root`,
+    or refuse. It is a lock of the operating system on a file in the folder's
+    own Git directory, so it ends with the process, also when that is killed,
+    and another worktree has another one. The file stays and holds nothing."""
+    path = Path(git("rev-parse", "--absolute-git-dir", cwd=root)) / "codeflow-release.lock"
+    with path.open("ab") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}:
+                fail(f"another `sync` or `assemble` is running in {root}; run this one again when it has ended")
+            fail(f"cannot lock {path}, so nothing keeps a second `sync` or `assemble` out: {error}")
+        yield
 
 
 def load_json(path: Path) -> Any:
@@ -2238,7 +2277,8 @@ def updater_reports_version(output: str, version: str) -> bool:
 
 
 def sync(args: argparse.Namespace) -> None:
-    print(json.dumps(synchronize(args), sort_keys=True))
+    with one_run(args.root):
+        print(json.dumps(synchronize(args), sort_keys=True))
 
 
 def synced_changelog(
@@ -2271,6 +2311,8 @@ def synced_changelog(
 
 
 def synchronize(args: argparse.Namespace) -> dict[str, str]:
+    """What `sync` does, and `assemble` as its last step. The caller holds the
+    lock of `one_run`."""
     # Resolve and validate every metadata input before the first write.
     config, state = load_config(args.config), get_host_state(args)
     baseline = resolve_baseline(config, state, cwd=args.root)
@@ -2304,7 +2346,7 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     if synced_text != text:
         replace_source(changelog, synced_text)
     if stamped_manifest is not None:
-        write_source(manifest, stamped_manifest)
+        replace_source(manifest, stamped_manifest)
         run([args.cargo, "check", "--workspace"], cwd=args.root)
         run([args.cargo, "build", "--locked", "-p", "codeflow-cli"], cwd=args.root)
         binary = args.root / "target/debug" / ("codeflow.exe" if os.name == "nt" else "codeflow")
@@ -2352,6 +2394,26 @@ def assemble(args: argparse.Namespace) -> None:
 
     Everything is checked before the first write. A run stopped between two
     writes is finished by running the same command again."""
+    with one_run(args.root):
+        print(json.dumps(assemble_version(args), sort_keys=True))
+
+
+def remove_fragments(root: Path, paths: list[str], baseline: Baseline) -> None:
+    """Remove the fragments `paths`, once CHANGELOG.md and each of them, read
+    again from the disk, show that the file holds their exact entries."""
+    section = pending_section(read_source(root / CHANGELOG_PATH), baseline, repair=False)
+    for path in paths:
+        if section is None or not holds_entries(section, [(path, read_source(root / path))]):
+            fail(
+                f"{CHANGELOG_PATH} as written does not hold the entries of {path}, so no fragment was "
+                "removed; one of the two changed while `assemble` ran"
+            )
+    for path in paths:
+        (root / path).unlink()
+
+
+def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
+    """What `assemble` does while it holds the lock of `one_run`."""
     config, state = load_config(args.config), get_host_state(args)
     baseline = resolve_baseline(config, state, cwd=args.root)
     validate_metadata_paths(args.root)
@@ -2375,21 +2437,17 @@ def assemble(args: argparse.Namespace) -> None:
     )
     if not composed.fragments:
         if set(stamps.values()) == {version} and synced_text == composed.text:
-            print(json.dumps({"status": "nothing to assemble", "fragments": []}, sort_keys=True))
-        else:
-            # Stopped after the last fragment was removed: only `sync` is left.
-            print(json.dumps({**synchronize(args), "status": "assembled", "fragments": []}, sort_keys=True))
-        return
+            return {"status": "nothing to assemble", "fragments": []}
+        # Stopped after the last fragment was removed: only `sync` is left.
+        return {**synchronize(args), "status": "assembled", "fragments": []}
     if set(stamps.values()) != {version}:
         workspace_manifest(args.root / "Cargo.toml", version)
     replace_source(args.root / CHANGELOG_PATH, composed.text)
-    for path in composed.fragments:
-        (args.root / path).unlink()
+    remove_fragments(args.root, list(composed.fragments), baseline)
     directory = args.root / FRAGMENT_DIR
     if directory.is_dir() and not any(directory.iterdir()):
         directory.rmdir()
-    result = synchronize(args)
-    print(json.dumps({**result, "status": "assembled", "fragments": sorted(composed.fragments)}, sort_keys=True))
+    return {**synchronize(args), "status": "assembled", "fragments": sorted(composed.fragments)}
 
 
 def check_state(args: argparse.Namespace) -> None:

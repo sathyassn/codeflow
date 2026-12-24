@@ -9,6 +9,9 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -17,6 +20,7 @@ from release_fixture import (
     PROJECT,
     PUBLISHED_CHANGELOG,
     REWRITTEN,
+    SCRIPT,
     STANDARD_CHANGELOG,
     STANDARD_PREAMBLE,
     Repository,
@@ -752,7 +756,7 @@ class ArchivedAssembleTests(ArchiveCase):
     def finished(self) -> None:
         self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), self.EXPECTED)
         self.assertFalse((self.repo.root / "changelog.d").exists())
-        self.assertFalse((self.repo.root / ".CHANGELOG.md.partial").exists())
+        self.assertEqual(list(self.repo.root.glob(".*.partial")), [])
         self.verdict()
         self.assertEqual((self.state()["version"], self.state()["pending"]), ("2.1.0", True))
 
@@ -914,8 +918,103 @@ class ArchivedAssembleTests(ArchiveCase):
         with mock.patch.object(release.os, "replace", side_effect=OSError("stopped")), self.assertRaises(OSError):
             self.assemble()
         self.assertEqual((self.repo.root / "CHANGELOG.md").read_text(), STANDARD_CHANGELOG)
-        self.assertEqual(self.changed(), "?? .CHANGELOG.md.partial")
+        self.assertEqual(self.changed(), "")
+        # A run that was killed could not remove its temporary file.
+        self.repo.write(".CHANGELOG.md.killed.partial", "# Chan")
         self.assemble()
+        self.finished()
+
+    def test_a_second_run_in_the_same_work_folder_is_refused(self) -> None:
+        real = release.shutil.copymode
+        second_runs = {
+            "assemble": self.assemble,
+            "sync": lambda: release.sync(self.repo.args(cargo="missing-cargo")),
+        }
+        for name, second_run in second_runs.items():
+            with self.subTest(name):
+
+                def start_another(source: Path, partial: Path) -> None:
+                    # The first run has written its temporary file and not yet
+                    # put it in the place of CHANGELOG.md.
+                    with mock.patch.object(release.shutil, "copymode", real):
+                        with self.assertRaisesRegex(release.ReleaseError, "another `sync` or `assemble` is running"):
+                            second_run()
+                    real(source, partial)
+
+                with mock.patch.object(release.shutil, "copymode", start_another):
+                    self.assemble()
+                self.finished()
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_the_lock_holds_between_processes_and_for_one_work_folder(self) -> None:
+        def sync(root: Path) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [sys.executable, "-B", str(SCRIPT), "--root", str(root), "--config", str(self.repo.config),
+                 "sync", "--cargo", "missing-cargo", "--host-state", str(self.repo.host)],
+                capture_output=True, text=True,
+            )
+
+        with tempfile.TemporaryDirectory(prefix="codeflow-release-") as folder:
+            other = Path(folder) / "other"
+            command(self.repo.root, "git", "worktree", "add", "-q", "--detach", str(other))
+            with release.one_run(self.repo.root):
+                refused = sync(self.repo.root)
+                self.assertEqual(refused.returncode, 2, refused.stdout)
+                self.assertIn("another `sync` or `assemble` is running", refused.stderr)
+                self.assertEqual(sync(other).returncode, 0)
+            done = sync(self.repo.root)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_no_fragment_is_removed_unless_the_written_changelog_holds_it(self) -> None:
+        real = release.os.replace
+        fragment = self.repo.root / "changelog.d/TSK-002.md"
+
+        def incomplete(source: Path, target: Path) -> None:
+            data = Path(source).read_bytes()
+            Path(source).write_bytes(data[: data.index(b"### Fixed")])
+            real(source, target)
+
+        def edited(source: Path, target: Path) -> None:
+            real(source, target)
+            fragment.write_text(fragment.read_text().replace("Fix the parser", "Fix both parsers"))
+
+        for name, replace in [("incomplete changelog", incomplete), ("fragment edited meanwhile", edited)]:
+            with self.subTest(name):
+                with mock.patch.object(release.os, "replace", replace):
+                    with self.assertRaisesRegex(release.ReleaseError, "does not hold the entries of changelog.d/TSK-002.md"):
+                        self.assemble()
+                left = sorted(path.name for path in (self.repo.root / "changelog.d").iterdir())
+                self.assertEqual(left, ["TSK-001.md", "TSK-002.md"])
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+
+    def test_a_run_stopped_while_it_writes_the_manifest_is_finished_by_the_next(self) -> None:
+        self.repo.write_stamps("2.0.0")
+        cargo = fake_updater(self.repo, "2.0.0", "2.1.0")
+        self.base = self.repo.commit("chore: old stamps")
+        write, replace = Path.write_bytes, release.os.replace
+
+        def stopped_write(path: Path, data: bytes) -> int:
+            if path.name != "Cargo.toml":
+                return write(path, data)
+            write(path, data[: len(data) // 2])
+            raise OSError("stopped")
+
+        def stopped_replace(source: Path, target: Path) -> None:
+            if Path(target).name == "Cargo.toml":
+                raise OSError("stopped")
+            replace(source, target)
+
+        with mock.patch.object(Path, "write_bytes", stopped_write), \
+                mock.patch.object(release.os, "replace", stopped_replace), \
+                self.assertRaisesRegex(OSError, "stopped"):
+            self.assemble(cargo=cargo)
+        self.assertFalse((self.repo.root / "changelog.d").exists())
+        manifest = release.tomllib.loads((self.repo.root / "Cargo.toml").read_text())
+        self.assertEqual(manifest["workspace"]["package"]["version"], "2.0.0")
+        result = self.assemble(cargo=cargo)
+        self.assertEqual((result["status"], result["version"]), ("assembled", "2.1.0"))
+        stamps = {path: (self.repo.root / path).read_bytes() for path in release.VERSION_STAMP_PATHS}
+        self.assertEqual(release.validate_version_stamps(stamps), "2.1.0")
         self.finished()
 
     def stop_after_removing(self, count: int) -> None:
