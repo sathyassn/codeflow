@@ -627,13 +627,13 @@ pub fn commit_msg_from(
         }
         if let Some(reason) =
             standards::check_required_footers(subject, &cleaned, &policy.commit_required_footers)
-                .filter(|_| policy.commit_format.is_active())
         {
             // A footer the project itself requires (a DCO sign-off) is not a
-            // rule of length: it keeps the format level when the body warns.
+            // rule of form: no update takes its refusal away. The run before
+            // a push keeps the level it had there (`Violation::level_under`).
             report.violations.push(Violation::new(
-                "git.commit_format",
-                policy.commit_format,
+                super::REQUIRED_FOOTERS_RULE,
+                policy.commit_footer_level(),
                 reason,
                 crate::remedy::COMMIT_REQUIRED_FOOTERS
                     .with(&[("footers", &policy.commit_required_footers.join(", "))]),
@@ -2801,7 +2801,7 @@ mod tests {
         let v = missing
             .violations
             .iter()
-            .find(|v| v.rule == "git.commit_format" && v.message.contains("Signed-off-by"))
+            .find(|v| v.rule == "git.commit_required_footers")
             .expect("a missing-required-footer violation");
         // The body warns by default; the sign-off a project requires does not.
         assert_eq!(v.level, PolicyLevel::Block);
@@ -2812,6 +2812,65 @@ mod tests {
             false,
         );
         assert!(ok.violations.is_empty(), "{:?}", ok.violations);
+    }
+
+    /// The footer has the stricter of its level before 4.3.0 (`commit_body`,
+    /// `block` without that key) and `commit_format`. A run before a push
+    /// treats it as before 4.3.0, whatever `commit_format` says.
+    #[test]
+    fn a_required_footer_keeps_the_strength_it_had() {
+        for (levels, expected) in [
+            (
+                r#""commit_body": "block", "commit_format": "block","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "block", "commit_format": "warn","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "block", "commit_format": "off","#,
+                Some(PolicyLevel::Block),
+            ),
+            (r#""commit_format": "warn","#, Some(PolicyLevel::Block)),
+            (r#""commit_format": "off","#, Some(PolicyLevel::Block)),
+            (
+                r#""commit_body": "warn", "commit_format": "block","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "warn", "commit_format": "warn","#,
+                Some(PolicyLevel::Warn),
+            ),
+            (
+                r#""commit_body": "warn", "commit_format": "off","#,
+                Some(PolicyLevel::Warn),
+            ),
+            (r#""commit_body": "off", "commit_format": "block","#, None),
+        ] {
+            let text =
+                format!(r#"{{"git": {{{levels} "commit_required_footers": ["Signed-off-by"]}}}}"#);
+            let policy = crate::hooks::Policy::parse(&text).unwrap().git;
+            let report = commit_msg(&policy, "feat: x\n\n- do it\n", false);
+            let found = report
+                .violations
+                .iter()
+                .find(|v| v.message.contains("Signed-off-by"));
+            assert_eq!(found.map(|v| v.level), expected, "{levels}");
+            let Some(found) = found else { continue };
+            let raw = Ok(Some(serde_json::from_str(&text).unwrap()));
+            // Before a push, by the level of the push gate.
+            let (at_warn, at_block) = if levels.contains(r#""commit_body": "block""#) {
+                (PolicyLevel::Block, PolicyLevel::Block)
+            } else if levels.contains("commit_body") {
+                (PolicyLevel::Warn, PolicyLevel::Warn)
+            } else {
+                (PolicyLevel::Warn, PolicyLevel::Block)
+            };
+            for (gate, before) in [(PolicyLevel::Warn, at_warn), (PolicyLevel::Block, at_block)] {
+                assert_eq!(found.level_under(gate, &raw), before, "{levels} at {gate}");
+            }
+        }
     }
 
     #[test]

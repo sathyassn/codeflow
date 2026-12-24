@@ -556,6 +556,91 @@ fn ordinary_planning_findings_keep_their_policy_level() {
     }
 }
 
+/// The case of 2026-10-30: an epic lists a draft spec as finished input, so
+/// each of its tasks inherits it. The note at `warn` and the refusal at
+/// `block` name the spec, its state, the record that lists it, and the step
+/// that clears it, from `work start` and from `codeflow ci`.
+#[test]
+fn a_draft_spec_listed_as_input_is_named_with_its_state_and_next_step() {
+    for (level, lister) in [
+        ("warn", "EPC-001"),
+        ("block", "EPC-001"),
+        ("warn", "TSK-001"),
+    ] {
+        let dir = fixture();
+        let root = dir.path();
+        write(
+            root,
+            ".codeflow/policy.json",
+            &format!(r#"{{"git": {{"work_planning": "{level}"}}}}"#),
+        );
+        let specs = |id: &str| if id == lister { "[SPC-001]" } else { "[]" };
+        write(
+            root,
+            "project-management/specs/SPC-001.md",
+            "---\nid: SPC-001\ntitle: the contract\nstatus: draft\nopen_questions: []\ncreated: 2026-09-27\n---\n\n## Summary\nS.\n\n## Behavior\nB.\n\n## Open questions\nNone.\n",
+        );
+        write(
+            root,
+            "project-management/epics/EPC-001.md",
+            &format!(
+                "---\nid: EPC-001\ntitle: the epic\nstatus: in_progress\nwork_type: feat\nspecs: {}\ncreated: 2026-09-27\n---\n\n## Summary\nAn outcome.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n",
+                specs("EPC-001")
+            ),
+        );
+        write(
+            root,
+            "project-management/tasks/TSK-001.md",
+            &record("TSK-001", "[]")
+                .replace("epic_id: null", "epic_id: EPC-001")
+                .replace(
+                    "standalone_reason: bounded outcome",
+                    "standalone_reason: null",
+                )
+                .replace("specs: []", &format!("specs: {}", specs("TSK-001"))),
+        );
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "docs: plan on a draft"]);
+        git(root, &["switch", "-qc", "feat/TSK-001-early"]);
+        write(root, "thing.rs", "fn work() {}\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "feat: start on the draft"]);
+
+        let started = cli(root, &["work", "start", "TSK-001"], None);
+        let checked = cli(
+            root,
+            &[
+                "ci",
+                "--base",
+                "main",
+                "--head",
+                "HEAD",
+                "--branch",
+                "feat/TSK-001-early",
+            ],
+            None,
+        );
+        for (what, out) in [("work start", started), ("ci", checked)] {
+            let all = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let at = format!("{what} at {level}, listed in {lister}: {all}");
+            assert_eq!(out.status.code(), Some(i32::from(level == "block")), "{at}");
+            for named in [
+                "SPC-001".to_string(),
+                "'draft'".to_string(),
+                format!("`specs` of {lister}"),
+                "codeflow spec status SPC-001 approved".to_string(),
+                "codeflow work start TSK-001".to_string(),
+            ] {
+                assert!(all.contains(&named), "{named} missing from {at}");
+            }
+        }
+    }
+}
+
 #[test]
 #[cfg(unix)]
 fn next_suggests_only_an_exact_reviewed_predecessor() {

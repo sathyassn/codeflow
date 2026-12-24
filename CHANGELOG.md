@@ -53,41 +53,6 @@ steps under Security to replace packages with known vulnerabilities.
   faults may ship with a task, an owner and a date, while security faults and
   data loss still block.
 
-<!-- codeflow:release-impact minor -->
-- **A unit of work gets one review, one repair and one check of the repair.** If
-  the check still finds a material fault, the work is cut smaller, or it goes
-  out with an owner and a date for the repair. Faults in privacy or security
-  and loss of data still hold the merge. The unattended pipeline now builds at
-  most twice by default; `maxRework` sets another number.
-
-<!-- codeflow:release-impact minor -->
-- **A passed `ignoreUntil` date in `osv-scanner.toml` no longer fails the
-  managed GitHub dependency audit.** The entry still applies, and the job
-  prints a warning with the command that opens a task to review it. New
-  advisories and failed scans still fail. If `.codeflow/audit-exceptions.sh`
-  checks dates in a register of your own, change it as the example in the CI
-  guide (`assets/base/ci/README.md`) shows.
-
-<!-- codeflow:release-impact minor -->
-- **Rules of form now warn, and the work goes on.** This covers the length of
-  a commit title and body, the branch name, the sections and Summary of a pull
-  request, the planning order, and one task for each pull request. The commit
-  type, AI attribution, emoji, secrets, protected branches and the test gate
-  still refuse. `codeflow update` moves a level that still holds the earlier
-  shipped `block` and names it; set the key to `block` again to keep refusing.
-  Two keys are new: `git.commit_length` and `git.pr_one_task`. Add them to
-  your policy file only when every binary you run and pin is 4.2.0 or later.
-  A footer from `git.commit_required_footers` now follows
-  `git.commit_format`, so it still refuses.
-
-<!-- codeflow:release-impact minor -->
-- **`codeflow status`, `work next`, `orient` and `estimate outcomes` show each
-  state with the same words.** A claimed task is "In progress", a merged one
-  with an open record is "Merged, not closed", a finished one is "Done", and a
-  faulty record is "Record error". `work next` now writes `Ready: TSK-001`. The
-  keys in `--json`, in record files and in arguments stay as they were; a
-  script that reads the text output needs the new words.
-
 <!-- codeflow:release-impact patch -->
 - **The guard refuses more commands whose program text names a protected file,
   and this can include a harmless one.** The message says how to write a path

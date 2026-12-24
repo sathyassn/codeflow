@@ -1069,7 +1069,7 @@ fn target_policy(root: &Path, tip: &str) -> TargetPolicy {
     if codeflow_core::hooks::policy_schema::validate_policy_str(&text).is_err() {
         return invalid();
     }
-    serde_json::from_str::<codeflow_core::hooks::policy::Policy>(&text).map_or_else(
+    codeflow_core::hooks::policy::Policy::parse(&text).map_or_else(
         |_| invalid(),
         |policy| TargetPolicy::Valid(Box::new(policy.git)),
     )

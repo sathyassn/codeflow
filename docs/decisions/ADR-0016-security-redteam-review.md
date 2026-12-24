@@ -167,17 +167,20 @@ note; the paragraph above is unchanged.)
 ## Note (2026-12-23)
 
 The owner decided for this stage that a passed review date of a dependency
-exception opens a task with a date and no longer stops a merge.
+exception leads to a task with a date and no longer stops a merge.
 
 - In the managed GitHub workflow an `[[IgnoredVulns]]` entry whose
   `ignoreUntil` has passed still applies. The step prints a warning with the
-  `codeflow task new` line, due 14 days after the date. The job holds a
-  read-only token and runs on code from pull requests, so it opens nothing
-  itself.
-- Unchanged: a new advisory fails at `block`, and so does a scan that failed
-  or is incomplete. A `[[PackageOverrides]]` entry still ends at its
-  `effectiveUntil`, because it covers a whole package and would hide new
-  advisories. Entries are read from the trusted commit only.
+  `codeflow task new` line, due 14 days after the date. A person runs that
+  line: the job holds a read-only token and runs on code from pull requests,
+  so it opens nothing itself.
+- The step reads the file as TOML. It changes nothing in a file, or in an
+  entry, that it cannot read that way, and leaves it to osv-scanner.
+- Unchanged: a new advisory, and a scan that failed or is incomplete, fail the
+  job only where `git.dep_audit` or `git.security_review` is `block`. Both
+  ship as `warn`, which reports them. A `[[PackageOverrides]]` entry still
+  ends at its `effectiveUntil`, because it covers a whole package and would
+  hide new advisories. Entries are read from the trusted commit only.
 - A project that keeps its own register judges its dates in its own
   `.codeflow/audit-exceptions.sh`; the example in the CI guide shows the new
   form.

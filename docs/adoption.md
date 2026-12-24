@@ -398,7 +398,7 @@ a checkout of that commit, so the target's policy judges the change.
 | No table | The install checks `sha256.sum` alone and warns, so a fresh `codeflow init` and the pull request adding the table pass |
 | Project setup hook | A project that needs its own toolchain commits `.codeflow/ci-setup.sh`. The gates job and the shared script source it under `set -eu` just before `codeflow test --strict`, so its exports reach the gate and a failing command fails the job. `codeflow update` never writes it. It is project code with the gate's authority |
 | Secret scan range | A pull request scans only its own commits and a push only its pushed range, so a finding already in the base no longer fails every pull request. A weekly schedule and manual dispatch scan the full history, as do a branch-creating push and a push whose previous tip is gone; each run prints what it read. Exemptions come only from the trusted commit. To adopt: run `codeflow update`, review the merged workflow, land it on the default branch (the only place the schedule runs) and check the scheduled run appears |
-| Security review levels | The `security review` job reads `git.security_review`, `git.dep_audit` and the `osv-scanner.toml` suppressions from the trusted commit (the pull request's base, or the pushed commit), so a pull request cannot lower them; osv-scanner runs with `--no-ignore`. A missing file, key or unknown value fails the job, so add a missing key by hand and land it before the 3.1.0 workflow; `codeflow update` does not restore a deleted key. `codeflow ci` names a change that lowers either key or edits the setup hook. When the `ignoreUntil` date of an `[[IgnoredVulns]]` entry has passed, the entry still applies and the job prints a warning with the `codeflow task new` line for its review; a new advisory, a failed or incomplete scan and a passed `effectiveUntil` of a `[[PackageOverrides]]` entry still fail at `block` |
+| Security review levels | The `security review` job reads `git.security_review`, `git.dep_audit` and the `osv-scanner.toml` suppressions from the trusted commit (the pull request's base, or the pushed commit), so a pull request cannot lower them; osv-scanner runs with `--no-ignore`. A missing file, key or unknown value fails the job, so add a missing key by hand and land it before the 3.1.0 workflow; `codeflow update` does not restore a deleted key. `codeflow ci` names a change that lowers either key or edits the setup hook. When the `ignoreUntil` date of an `[[IgnoredVulns]]` entry has passed, the entry still applies and the job prints a warning with the `codeflow task new` line for its review, which a person runs. A new advisory, a failed or incomplete scan and an advisory whose `[[PackageOverrides]]` entry ended at its `effectiveUntil` fail the job only where one of the two keys is `block`; both ship as `warn`, which reports them |
 | Project exception hook | A project that records dependency-audit exceptions in its own reviewed register commits `.codeflow/audit-exceptions.sh`, so the managed step needs no local edit. When the audit finds advisories and the trusted commit holds the hook, the step exports the trusted commit's files to a folder outside the checkout, runs the hook there with `bash` and passes only when the hook accepts every finding. Inputs: `CODEFLOW_AUDIT_FINDINGS`, a file with one finding per line (advisory id, package, version, ecosystem, lockfile, aliases, tab separated), plus `CODEFLOW_TRUSTED_SHA` and `CODEFLOW_TRUSTED_ROOT`. Exit contract: print the accepted findings unchanged, one per line; a failing exit or a line that is no finding accepts nothing, and a scan that logged any error, such as a lockfile it could not read, never reaches the hook. The hook and the register it reads come from the trusted commit, so a pull request cannot accept its own findings; the failure advice names the hook when it exists, and without it the `osv-scanner.toml` route is as before. The hook alone judges the dates in the register: a hook that drops a row at its date still fails the job that day, so change it as the example in the CI guide shows if a passed date shall only open a task. Details: `assets/base/ci/README.md` |
 | `codeflow doctor --check ci-perimeter` | Names the check CI applies on the target (pinned digests or `sha256.sum` alone), a table it would refuse, a table the checkout changes, and the setup hook with its first command |
 
@@ -426,24 +426,52 @@ set is kept.
 | `git.work_planning` | `block` or `warn`, default `warn` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
 | `git.conflict_markers` | default `block` | Reported as added. The pre-commit hook and `codeflow ci` refuse an unresolved conflict marker on a line a change adds to a text file; existing lines are not judged. A file that must hold markers, such as a test fixture or a page about git, sets `conflict-marker-size` for its path in `.gitattributes` to a length its markers do not have. A team that wants a softer start sets the key to `warn` or `off` in a reviewed policy change |
 
-**Rules of form that only warn.** From 4.2.0 these print a note and the work
-goes on. To refuse one, set its key to `block` under `git` in
+**Rules of form that only warn.** From 4.3.0 these print a note in a new
+project and the work goes on. The keys stand under `git` in
 `.codeflow/policy.json`.
 
-| Rule | Key | What an update does |
+| Rule | Key | A new policy file |
 |---|---|---|
-| Length of the commit title | `git.commit_length` | Nothing: the file does not list the key, so the new binary warns. Set `block` to refuse, once every binary you run and pin is 4.2.0 or later, since an older one rejects a key it does not know |
-| Shape and length of the commit body | `git.commit_body` | Moves a value that still equals the earlier shipped `block` to `warn` and names it. To keep refusing, set `block` again; a later update keeps it |
-| Branch name | `git.branch_naming` | The same |
-| Sections of a pull request | `git.pr_sections` | The same |
-| Shape of the Summary | `git.pr_summary` | Nothing, unless your file lists the key, whose value is kept |
-| Planning order | `git.work_planning` | Moves the earlier shipped `block` to `warn` and names it |
-| One task for each pull request | `git.pr_one_task` | Nothing, as for the title length |
+| Length of the commit title | `git.commit_length`, new in 4.3.0 | does not list the key, which means `warn` |
+| Shape and length of the commit body | `git.commit_body` | `warn` |
+| Branch name | `git.branch_naming` | `warn` |
+| Sections of a pull request | `git.pr_sections` | `warn` |
+| Shape of the Summary | `git.pr_summary` | does not list the key, which means `warn` |
+| Planning order | `git.work_planning` | `warn` |
+| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | does not list the key, which means `warn` |
+
+In an existing project:
+
+| The key in your file | What `codeflow update` does | What you can do |
+|---|---|---|
+| `block` | Keeps it, lists the rule and prints one command | Run `codeflow update --lighter-rules` to move all of them to `warn` |
+| any other value | Keeps it | Nothing is needed |
+| missing | The rule follows the new default, `warn`. The update names it with the line that sets it to `block` | Add that line to refuse. For the two new keys, first bring every binary you run and pin to 4.3.0 or later, since an older one rejects a key it does not know |
+
+`codeflow update --lighter-rules` changes these keys and nothing else. It
+prints each line as it is afterwards, and on a second run it says that there is
+nothing to move. If the run is interrupted, the policy file is either the old
+one or the new one; a hard stop can leave a temporary copy beside it, named
+`.codeflow/.policy.json.<id>.tmp`, which you can delete. If somebody saves the
+policy file while the command runs, the command changes nothing and asks you to
+run it again. It looks a last time directly before it replaces the file, so
+only an edit saved in the instant after that look is lost.
+
+The change is a policy change, so it lands as your project lands those.
+`codeflow ci` judges a pull request by the policy of its target branch, and the
+hooks judge by the policy of the default branch.
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
 test gate still refuse. A footer your project requires
-(`git.commit_required_footers`) is a finding at the `git.commit_format` level
-from 4.2.0, so it still refuses where the body only warns.
+(`git.commit_required_footers`) has the stricter level of `git.commit_body`
+and `git.commit_format` from 4.3.0, and it refuses when your file has no
+`git.commit_body` key. So an update takes no such refusal away. With
+`git.commit_body` at `warn` and `git.commit_format` at `block`, a missing
+footer is now refused at the commit and in `codeflow ci`, where it printed a
+warning before. The check before a push treats a missing footer as it did
+before 4.3.0, also in commits made before you required it. If your file has
+`git.commit_format` at `warn` or `off`, moving `git.commit_body` to `warn`
+makes a missing footer warn too.
 
 #### Read token for `codeflow ci`
 

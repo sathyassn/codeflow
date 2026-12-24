@@ -621,26 +621,41 @@ impl Baseline {
 /// sync waits until a record write ([`write_record`]) or
 /// [`SyncBatch::finish`] needs it (see the `sync` module).
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError> {
-    write_file_with_mode(path, bytes, None)
+    write_file_with_mode(path, bytes, None, &|_| Ok(()))
 }
+
+/// Asks, at the moment of the call, whether the old file still has the
+/// permissions the new one got.
+type SamePermissions<'a> = &'a dyn Fn() -> Result<bool, ScaffoldError>;
 
 /// [`write_file`], and when `mode_from` names an existing regular file, the
 /// result takes its permissions: the temporary file is private (0600 on
-/// unix) until they are applied, so a private file never reads wider.
+/// unix) until they are applied, so a private file never reads wider. They
+/// are read again after the content is synced, so a change somebody makes
+/// meanwhile is kept.
+/// `still_valid` runs directly before the rename; its error stops the write
+/// and leaves `path` as it is. It gets the question whether `mode_from`
+/// still has the permissions the new file got, and must ask it last, after
+/// anything that can wait. Content and permissions are all that is taken
+/// from the old file, not its owner or group.
 fn write_file_with_mode(
     path: &Path,
     bytes: &[u8],
     mode_from: Option<&Path>,
+    still_valid: &dyn Fn(SamePermissions<'_>) -> Result<(), ScaffoldError>,
 ) -> Result<(), ScaffoldError> {
     // Only a proven-absent `mode_from` takes the default; a read failure
     // is never read as no permissions to keep.
-    let permissions = match mode_from {
-        Some(from) => crate::absence::symlink_metadata_optional(from)
+    let to_keep = || -> Result<Option<std::fs::Permissions>, ScaffoldError> {
+        let Some(from) = mode_from else {
+            return Ok(None);
+        };
+        Ok(crate::absence::symlink_metadata_optional(from)
             .map_err(|e| ScaffoldError::io(from, e))?
             .filter(std::fs::Metadata::is_file)
-            .map(|meta| meta.permissions()),
-        None => None,
+            .map(|meta| meta.permissions()))
     };
+    let permissions = to_keep()?;
     let parent = path.parent().ok_or_else(|| {
         ScaffoldError::io(
             path,
@@ -675,6 +690,17 @@ fn write_file_with_mode(
         sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
         #[cfg(test)]
         interruption::before_rename(path, bytes)?;
+        let applied = to_keep()?.or_else(|| permissions.clone());
+        if let Some(changed) = applied.clone().filter(|_| applied != permissions) {
+            temp.set_permissions(changed)
+                .map_err(|e| ScaffoldError::io(&temp_path, e))?;
+            sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
+            #[cfg(test)]
+            interruption::meanwhile();
+        }
+        // The last step before the rename: the write above can wait for the
+        // disk, and a change made in that time must be seen.
+        still_valid(&|| Ok(to_keep()? == applied))?;
         std::fs::rename(&temp_path, path).map_err(|e| ScaffoldError::io(path, e))?;
         sync::written();
         #[cfg(test)]
@@ -827,10 +853,51 @@ pub(crate) fn write_record(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), S
 
 /// [`write_record`] that keeps the record's permissions, for a write that
 /// must not widen a file the project made private (the feedback topics).
-fn write_record_keeping_mode(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), ScaffoldError> {
+pub(super) fn write_record_keeping_mode(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+) -> Result<(), ScaffoldError> {
     let path = guard_beneath_root(root, Path::new(rel))?;
     sync::settle_before(&path)?;
-    write_file_with_mode(&path, bytes, Some(&path))
+    write_file_with_mode(&path, bytes, Some(&path), &|_| Ok(()))
+}
+
+/// [`write_record_keeping_mode`] for a file a person edits too (the policy
+/// file): directly before the rename it is read again, and after that read
+/// its permissions are checked. When it no longer holds `read`, or its
+/// permissions are not those the new file got, nothing is written and the
+/// error names `again`, the command to repeat.
+///
+/// Two limits are accepted. An edit after that second read, or a change of
+/// the permissions after their check, is still lost in the tiny time before
+/// the rename, because no file system call renames only over known content.
+/// A hard stop before the rename (a killed process, a power cut) can leave
+/// the temporary copy `.<name>.<id>.tmp` beside the file; it is safe to
+/// delete.
+pub(super) fn write_record_if_unchanged(
+    root: &Path,
+    rel: &str,
+    read: &str,
+    bytes: &[u8],
+    again: &'static str,
+) -> Result<(), ScaffoldError> {
+    let path = guard_beneath_root(root, Path::new(rel))?;
+    sync::settle_before(&path)?;
+    write_file_with_mode(&path, bytes, Some(&path), &|same_permissions| {
+        let same_content = read_beneath_root(root, rel)?.as_deref() == Some(read);
+        #[cfg(test)]
+        interruption::meanwhile();
+        // The read can wait for the disk, so the permissions come after it.
+        if same_content && same_permissions()? {
+            Ok(())
+        } else {
+            Err(ScaffoldError::ChangedMeanwhile {
+                file: super::Shown::path(rel),
+                again: super::Shown::fixed(again),
+            })
+        }
+    })
 }
 
 /// One scaffold run's deferred directory syncs and device flushes (TSK-153).
@@ -1274,6 +1341,23 @@ pub(crate) mod interruption {
         static OPS: RefCell<Vec<Op>> = const { RefCell::new(Vec::new()) };
         static REFUSE: Cell<Option<i32>> = const { Cell::new(None) };
         static DEVICES: RefCell<Vec<(PathBuf, u64)>> = const { RefCell::new(Vec::new()) };
+        static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `action` once, before the next rename on this thread: what
+    /// another process does while a command runs. An action that arms the
+    /// next one has it run at the next stop: after changed permissions are
+    /// written, or else during the second read of a file checked for edits.
+    pub(crate) fn before_next_rename(action: impl FnOnce() + 'static) {
+        MEANWHILE.with(|slot| *slot.borrow_mut() = Some(Box::new(action)));
+    }
+
+    /// Runs the armed action, if any.
+    pub(super) fn meanwhile() {
+        let armed = MEANWHILE.with(|slot| slot.borrow_mut().take());
+        if let Some(action) = armed {
+            action();
+        }
     }
 
     /// Stops the write after `completed` renames on this thread with an
@@ -1328,6 +1412,7 @@ pub(crate) mod interruption {
     }
 
     pub(super) fn before_rename(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError> {
+        meanwhile();
         if let Some(intents) = INTENTS.with(|log| log.borrow().clone()) {
             use std::io::Write;
             let line = format!(
@@ -2082,6 +2167,165 @@ mod tests {
             binary_version: "9.9.9".to_string(),
             answers: crate::scaffold::InitAnswers::default(),
         }
+    }
+
+    /// A person's save after the command read the policy file wins: nothing
+    /// is written, and the message names the command to repeat.
+    #[test]
+    fn the_lighter_rules_command_keeps_an_edit_saved_while_it_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        std::fs::write(&policy, "{\"git\": {\"commit_body\": \"block\"}}\n").unwrap();
+        let saved = "{\"git\": {\"commit_body\": \"block\", \"commit_desc_max_len\": 60}}\n";
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || std::fs::write(target, saved).unwrap());
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("`codeflow update --lighter-rules` again"),
+            "{error}"
+        );
+        let left: Vec<String> = std::fs::read_dir(root.join(".codeflow"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+
+        // Without an edit in between, the same command moves the rule.
+        crate::scaffold::lighter_rules::lighten(root, "9.9.9").unwrap();
+        let moved = std::fs::read_to_string(&policy).unwrap();
+        assert!(moved.contains("\"commit_body\": \"warn\""), "{moved}");
+        assert!(moved.contains("\"commit_desc_max_len\": 60"), "{moved}");
+    }
+
+    /// Permissions a person narrows while the command runs stay narrow.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_keeps_permissions_narrowed_while_it_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        std::fs::write(&policy, "{\"git\": {\"commit_body\": \"block\"}}\n").unwrap();
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(&policy, 0o644);
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || set(&target, 0o600));
+
+        crate::scaffold::lighter_rules::lighten(root, "9.9.9").unwrap();
+
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let moved = std::fs::read_to_string(&policy).unwrap();
+        assert!(moved.contains("\"commit_body\": \"warn\""), "{moved}");
+    }
+
+    /// An edit saved while the changed permissions are written is kept too.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_keeps_an_edit_saved_while_permissions_are_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        std::fs::write(&policy, "{\"git\": {\"commit_body\": \"block\"}}\n").unwrap();
+        std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let saved = "{\"git\": {\"commit_body\": \"block\", \"commit_desc_max_len\": 60}}\n";
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || {
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+            interruption::before_next_rename(move || std::fs::write(target, saved).unwrap());
+        });
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
+        assert!(error.contains("nothing was changed"), "{error}");
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// Permissions narrowed while earlier changed ones are written stop the
+    /// command, so the wider ones never come back.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_stops_when_permissions_change_while_they_are_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        let before = "{\"git\": {\"commit_body\": \"block\"}}\n";
+        std::fs::write(&policy, before).unwrap();
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(&policy, 0o600);
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || {
+            set(&target, 0o644);
+            interruption::before_next_rename(move || set(&target, 0o600));
+        });
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("nothing was changed"), "{error}");
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
+    }
+
+    /// Permissions narrowed during the second read of the policy stop the
+    /// command, though the content is the same.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_stops_when_permissions_change_during_the_second_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        let before = "{\"git\": {\"commit_body\": \"block\"}}\n";
+        std::fs::write(&policy, before).unwrap();
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(&policy, 0o644);
+        let target = policy.clone();
+        interruption::arm(None);
+        // The first stop changes nothing, so the next one is the read.
+        interruption::before_next_rename(move || {
+            interruption::before_next_rename(move || set(&target, 0o600));
+        });
+
+        let error = crate::scaffold::lighter_rules::lighten(root, "9.9.9")
+            .unwrap_err()
+            .to_string();
+
+        assert!(error.contains("nothing was changed"), "{error}");
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
     }
 
     fn force_update() -> crate::scaffold::UpdateOptions {

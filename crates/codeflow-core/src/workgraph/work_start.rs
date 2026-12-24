@@ -89,10 +89,13 @@ pub enum WorkStartError {
     },
     #[error("task {task_id} requires missing spec {spec_id} at the merge-base")]
     MissingSpec { task_id: String, spec_id: String },
-    #[error("task {task_id} requires spec {spec_id}, whose anchored status is '{status}', not approved or implemented")]
+    /// `lister` is the record whose `specs` names the spec: the task, or the
+    /// epic every one of whose tasks inherits it.
+    #[error("task {task_id} requires spec {spec_id}, listed under `specs` of {lister}, whose anchored status is '{status}', not approved or implemented")]
     SpecNotReady {
         task_id: String,
         spec_id: String,
+        lister: String,
         status: String,
     },
     #[error("task {task_id} is blocked: {reason}")]
@@ -183,11 +186,44 @@ impl WorkStartError {
     /// The catalogued step that clears this refusal of a task's admission:
     /// a task blocked on the target is unblocked in its own pull request
     /// (TSK-1036); an unmet dependency is met, stacked on or narrowed, and
-    /// never sent to commit a record the merge-base already holds; any
-    /// other refusal reconciles the planning anchor.
+    /// never sent to commit a record the merge-base already holds; a spec
+    /// not in force is approved, replaced or no longer listed; any other
+    /// refusal reconciles the planning anchor.
     #[must_use]
     pub fn admission_remedy(&self, target: &str, task_id: &str) -> crate::remedy::Remedy {
-        match self {
+        self.record_remedy(target, task_id).unwrap_or_else(|| {
+            crate::remedy::WORK_START_MERGE_PLANNING.with(&[("target", target), ("id", task_id)])
+        })
+    }
+
+    /// The step that clears a refusal a planning record causes; `None` when
+    /// the cause lies elsewhere, such as the branch, the target or the
+    /// repository, whose message says what to repair.
+    #[must_use]
+    pub fn record_remedy(&self, target: &str, task_id: &str) -> Option<crate::remedy::Remedy> {
+        Some(match self {
+            Self::SpecNotReady {
+                spec_id,
+                lister,
+                status,
+                ..
+            } => {
+                let remedy = if status == "draft" {
+                    &crate::remedy::WORK_START_DRAFT_SPEC
+                } else {
+                    &crate::remedy::WORK_START_RETIRED_SPEC
+                };
+                remedy.with(&[
+                    ("spec", spec_id),
+                    ("lister", lister),
+                    ("target", target),
+                    ("id", task_id),
+                ])
+            }
+            Self::EpicClosed { .. } => {
+                crate::remedy::WORK_START_CLOSED_EPIC.with(&[("target", target), ("id", task_id)])
+            }
+            Self::TaskNotStartable { .. } => crate::remedy::TASK_STATUS.with(&[("id", task_id)]),
             Self::Blocked { .. } => crate::remedy::WORK_START_UNBLOCK.with(&[("id", task_id)]),
             Self::DependencyIncomplete { .. }
             | Self::DependencyOnOtherLine { .. }
@@ -196,9 +232,14 @@ impl WorkStartError {
             | Self::DependencyPin { .. } => {
                 crate::remedy::WORK_START_DEPENDENCY.with(&[("target", target), ("id", task_id)])
             }
-            _ => crate::remedy::WORK_START_MERGE_PLANNING
+            Self::TaskNotAnchored(_)
+            | Self::MissingEpic { .. }
+            | Self::MissingSpec { .. }
+            | Self::MissingDependency { .. }
+            | Self::AwaitingSelection { .. } => crate::remedy::WORK_START_MERGE_PLANNING
                 .with(&[("target", target), ("id", task_id)]),
-        }
+            _ => return None,
+        })
     }
 
     /// The derived state this refusal puts a task in.
@@ -3431,7 +3472,7 @@ fn validate_task_structure(
             specs.push(spec.clone());
         }
     }
-    validate_specs(records, task_id, &specs)?;
+    validate_specs(records, task, epic, &specs)?;
     if pins.iter().any(|pin| {
         !task
             .depends_on
@@ -3463,21 +3504,27 @@ fn validate_task_structure(
 
 fn validate_specs(
     records: &BTreeMap<String, Record>,
-    task_id: &str,
+    task: &Record,
+    epic: Option<&Record>,
     specs: &[String],
 ) -> Result<(), WorkStartError> {
+    let task_id = &task.id;
     for spec_id in specs {
         let spec = records
             .get(spec_id)
             .filter(|record| record.kind == RecordKind::Spec)
             .ok_or_else(|| WorkStartError::MissingSpec {
-                task_id: task_id.to_string(),
+                task_id: task_id.clone(),
                 spec_id: spec_id.clone(),
             })?;
         if !matches!(spec.status.as_str(), "approved" | "implemented") {
+            let lister = epic
+                .filter(|epic| epic.specs.contains(spec_id))
+                .unwrap_or(task);
             return Err(WorkStartError::SpecNotReady {
-                task_id: task_id.to_string(),
+                task_id: task_id.clone(),
                 spec_id: spec_id.clone(),
+                lister: lister.id.clone(),
                 status: spec.status.clone(),
             });
         }

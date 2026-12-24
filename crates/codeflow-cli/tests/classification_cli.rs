@@ -99,6 +99,9 @@ const DEFAULT_POLICY: &str =
     "\"product_paths\": [\"src/**\"], \"breaking_watch_paths\": [\"api/**\"], \
      \"work_planning\": \"block\", \"pr_one_task\": \"block\"";
 
+/// The command a refusal by a rule of form names.
+const LIGHTER_RULES: &str = "codeflow update --lighter-rules";
+
 /// Commit `files` (path, content) on a new `branch` from `main`.
 fn branch_with(root: &Path, branch: &str, files: &[(&str, &str)]) {
     git(root, &["switch", "-C", branch, "main"]);
@@ -289,10 +292,50 @@ fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
             let note = out.contains("lifecycle invariant work.one_task (warn)")
                 && out.contains("judge this pull request by the task its branch carries");
             assert_eq!(note, code == 0, "{task_line}{level}: {out}");
+            // The refusal comes from the level, so it names the command.
+            let named = out.contains(LIGHTER_RULES);
+            assert_eq!(named, code == 1, "{task_line}{level}: {out}");
         }
         branch_with(root, "fix/repair", &work);
         let unnamed = ci(root, "fix/repair", &body("No line."));
         assert_blocks(&unnamed, "work without a name", "no `Task:` line");
+        assert!(!unnamed.1.contains(LIGHTER_RULES), "{}", unnamed.1);
+    }
+}
+
+/// The command stands only where it helps: a second new record is refused by
+/// the level, a secret-scan exemption is refused at every level.
+#[test]
+fn only_a_refusal_by_the_one_task_level_names_the_lighter_rules() {
+    let dir = tracked_repo("\"product_paths\": [\"src/**\"], \"pr_one_task\": \"block\"");
+    let root = dir.path();
+    let other = task("TSK-009", "fix", "todo");
+    branch_with(
+        root,
+        "fix/TSK-001-repair",
+        &[
+            ("src/lib.rs", "pub fn r() {}\n"),
+            ("project-management/tasks/TSK-009.md", &other),
+        ],
+    );
+    let second = ci(root, "fix/TSK-001-repair", &body("Task: TSK-001"));
+    assert_blocks(&second, "a second record", "only its own standalone task");
+    assert!(second.1.contains(LIGHTER_RULES), "{}", second.1);
+
+    branch_with(root, "fix/exemption", &[(".gitleaksignore", "# notes\n")]);
+    let two = body("Task: TSK-001\nTask: TSK-002");
+    let exemption = ci(root, "fix/exemption", &two);
+    assert_blocks(&exemption, "an exemption", "the body has 2 `Task:` lines");
+    assert!(!exemption.1.contains(LIGHTER_RULES), "{}", exemption.1);
+
+    // The first line counts where the branch carries no task. When it is no
+    // id, `warn` refuses the pull request too, so the command would not help.
+    branch_with(root, "fix/unnamed", &[("src/lib.rs", "pub fn u() {}\n")]);
+    for (first, helps) in [("a small fix", false), ("TSK-002", true)] {
+        let lines = body(&format!("Task: {first}\nTask: TSK-001"));
+        let refused = ci(root, "fix/unnamed", &lines);
+        assert_blocks(&refused, first, "the body has 2 `Task:` lines");
+        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
     }
 }
 
@@ -737,12 +780,8 @@ fn complete_line_task(root: &Path) {
     );
 }
 
-/// An epic line holding one planned and landed task: the whole line lands
-/// as one pull request, and only a verified line does.
-#[test]
-fn only_a_verified_epic_line_lands_as_one_pull_request() {
-    let dir = tracked_repo(DEFAULT_POLICY);
-    let root = dir.path();
+/// The line of EPC-001, checked out, holding one planned and landed task.
+fn landed_epic_line(root: &Path) -> &'static str {
     let line = "integration/EPC-001-outcome";
     git(root, &["branch", line, "main"]);
     let record = task("TSK-003", "feat", "todo").replace(
@@ -775,6 +814,34 @@ fn only_a_verified_epic_line_lands_as_one_pull_request() {
     complete_line_task(root);
     git(root, &["switch", "-q", line]);
     merge(root, "task/TSK-003-work");
+    line
+}
+
+/// On an epic's own line the first epic named counts at `warn`. The refusal
+/// names the lighter rules only where that epic is the line's own, since a
+/// wrong one is refused at `warn` too.
+#[test]
+fn a_line_that_names_a_wrong_epic_first_gets_no_hint() {
+    let dir = tracked_repo(DEFAULT_POLICY);
+    let root = dir.path();
+    let line = landed_epic_line(root);
+    for (lines, helps) in [
+        ("Task: EPC-002\nTask: EPC-001", false),
+        ("Task: EPC-001\nTask: EPC-002", true),
+    ] {
+        let refused = ci(root, line, &body(lines));
+        assert_blocks(&refused, lines, "the body has 2 `Task:` lines");
+        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
+    }
+}
+
+/// An epic line holding one planned and landed task: the whole line lands
+/// as one pull request, and only a verified line does.
+#[test]
+fn only_a_verified_epic_line_lands_as_one_pull_request() {
+    let dir = tracked_repo(DEFAULT_POLICY);
+    let root = dir.path();
+    let line = landed_epic_line(root);
 
     let landed = ci(root, line, &body("Task: EPC-001"));
     assert_passes(&landed, "verified epic line");
@@ -1010,11 +1077,9 @@ fn tracking_inactive_requires_a_named_unit_and_rejects_placeholders() {
         "Task: `unclosed unit",
         "Task: unclosed unit`",
     ] {
-        assert_blocks(
-            &ci(root, "docs/unit", &body(line)),
-            line,
-            "work.classification",
-        );
+        let refused = ci(root, "docs/unit", &body(line));
+        assert_blocks(&refused, line, "work.classification");
+        assert!(refused.1.contains(LIGHTER_RULES), "{line}: {}", refused.1);
     }
 }
 

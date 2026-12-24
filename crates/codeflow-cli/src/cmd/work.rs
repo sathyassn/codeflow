@@ -563,7 +563,14 @@ fn plan_check(
     };
     let report =
         codeflow_core::workgraph::work_start::check_work_start_on(root, task_id, &target, pins)
-            .map_err(|error| vec![error.to_string()])?;
+            .map_err(|error| {
+                // The message names the record and its state; the step under
+                // it is the one `codeflow ci` prints for the same cause.
+                let step = error
+                    .record_remedy(&target, task_id)
+                    .map(|remedy| format!("\nclear it: {remedy}"));
+                vec![format!("{error}{}", step.unwrap_or_default())]
+            })?;
     println!(
         "work start: {} anchored at {} for {} -> {}",
         report.task_id, report.merge_base, report.branch, report.target
