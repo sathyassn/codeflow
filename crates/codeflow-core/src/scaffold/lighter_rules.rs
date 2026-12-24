@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::state::{read_beneath_root, write_record_keeping_mode, ProjectState};
+use super::state::{read_beneath_root, write_record_if_unchanged, ProjectState};
 use super::version::check_write_version;
 use super::{json_edit, Report, ScaffoldError, Shown};
 use crate::hooks::{LIGHTER_RULES_COMMAND, RULES_OF_FORM};
@@ -84,14 +84,16 @@ pub(super) fn notes(root: &Path) -> Vec<Shown> {
 /// `codeflow update --lighter-rules`: move every rule of form the policy file
 /// sets to `block` to `warn`, and nothing else. The file is replaced as a
 /// whole in one step, so a run that is cut off leaves the old file or the
-/// new one.
+/// new one. An edit somebody saves while the command runs is kept, within
+/// the limits that `write_record_if_unchanged` names.
 ///
 /// # Errors
 ///
 /// [`ScaffoldError::NotInitialized`] outside a project, a refusal for a
 /// binary older than the project's pin, and an error that changes nothing
-/// when the policy file does not read, is behind a symlink, or cannot be
-/// edited without touching another byte.
+/// when the policy file does not read, is behind a symlink, cannot be
+/// edited without touching another byte, or was saved by somebody else
+/// while the command ran.
 pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldError> {
     let state = ProjectState::load(root)?;
     check_write_version(&state.scaffold_version, binary_version, "update")?;
@@ -112,14 +114,20 @@ pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldErro
         ));
         return Ok(report);
     }
-    let mut edited = text;
+    let mut edited = text.clone();
     for (key, _) in &rules {
         policy["git"][key] = Value::from("warn");
         edited = json_edit::replace_value(&edited, &["git", key], "\"warn\"")
             .ok_or_else(|| edit_error(&rules))?;
     }
     let edited = json_edit::verified(edited, &policy).ok_or_else(|| edit_error(&rules))?;
-    write_record_keeping_mode(root, POLICY, edited.as_bytes())?;
+    write_record_if_unchanged(
+        root,
+        POLICY,
+        &text,
+        edited.as_bytes(),
+        LIGHTER_RULES_COMMAND,
+    )?;
     let moved = rules
         .iter()
         .map(|(key, name)| {

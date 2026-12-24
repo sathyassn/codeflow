@@ -251,7 +251,11 @@ This ships with 4.3.0.
   person or a project's own change starts it. It changes the named keys and
   nothing else, prints a line for each, and says so when there is nothing to
   move. It replaces the policy file as a whole, so an interrupted run leaves
-  the old file or the new one.
+  the old file or the new one. It reads the file again directly before the
+  replacement; if somebody has saved it meanwhile, it changes nothing and
+  names the command to repeat. Two limits are accepted: an edit saved in the
+  instant between that look and the replacement is lost, and a hard stop
+  before the replacement can leave a temporary copy of the policy beside it.
 - A key that is missing was never set in that project, so it follows the new
   default, `warn`. The update names it with the line that sets it to `block`.
 - A required footer has the stricter of the level it had before and

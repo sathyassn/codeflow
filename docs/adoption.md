@@ -451,7 +451,12 @@ In an existing project:
 `codeflow update --lighter-rules` changes these keys and nothing else. It
 prints each line as it is afterwards, and on a second run it says that there is
 nothing to move. If the run is interrupted, the policy file is either the old
-one or the new one. The change is a policy change, so it lands as your project
+one or the new one; a hard stop can leave a temporary copy beside it, named
+`.codeflow/.policy.json.<id>.tmp`, which you can delete. If somebody saves the
+policy file while the command runs, the command changes nothing and asks you to
+run it again. It looks a last time directly before it replaces the file, so
+only an edit saved in the instant after that look is lost. The change is a
+policy change, so it lands as your project
 lands those.
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
