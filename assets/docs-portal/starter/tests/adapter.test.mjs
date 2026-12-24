@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { existsSync } from "node:fs";
-import { chmod, cp, link, lstat, mkdtemp, mkdir, readFile, readdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, link, lstat, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -297,7 +297,9 @@ test("the build refuses a search index that would find nothing", async () => {
 });
 
 test("npm run build ends with the search index check, by the site's setting", async () => {
-  const root = await portalFixture();
+  // The long name: Windows can give the temporary folder by its short one, and
+  // the adapter takes a runtime under another name for a foreign one.
+  const root = await realpath(await portalFixture());
   try {
     // The real workflow, adapter and last step. Only Astro is a stand-in: it
     // copies the site this test prepared, as a build with a faulty Pagefind.
@@ -317,7 +319,11 @@ await cp("prepared", "dist", { recursive: true });
     assert.equal(command.shift(), "node");
     const build = async (searchFiles) => {
       await writeSite(path.join(root, "prepared"), searchFiles);
-      return spawnSync(process.execPath, command, { cwd: root, encoding: "utf8" });
+      const result = spawnSync(process.execPath, command, { cwd: root, encoding: "utf8" });
+      // On Windows a build keeps its lease, as it cannot see what its writers
+      // left behind. This one has ended, so the next may start.
+      if (process.platform === "win32") await rm(path.join(root, ".portal/workflow.lock"), treeRemoval);
+      return result;
     };
     const refused = async (searchFiles, reason) => {
       const result = await build(searchFiles);
