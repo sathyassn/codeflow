@@ -1,0 +1,11 @@
+id = "TSK-1782"
+uid = "1611c468-977a-4249-94d0-71cb3bf32d25"
+kind = "TSK"
+title = "A task that began before its records were on main can be pushed again"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:42:19Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
