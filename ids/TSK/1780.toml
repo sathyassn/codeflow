@@ -1,0 +1,11 @@
+id = "TSK-1780"
+uid = "d3a8bff4-458d-4d07-9d41-e3ea788b4612"
+kind = "TSK"
+title = "Setup says when a public repository does not let the policy workflow start"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:41:55Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
