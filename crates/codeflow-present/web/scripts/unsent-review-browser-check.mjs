@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 
 const DRAFT_KEY = "cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001";
 const EMPTY = { verdict: "", summary: "", notes: [] };
+// The service's words for a known number with other content; the page reads them.
+const REFUSAL = "was reused with different content";
 
 /**
  * What a reviewer typed is never lost: an unsent review comes back after a
@@ -320,7 +322,27 @@ export async function checkUnsentReview(browser, origin) {
     });
     return posts;
   };
-  const received = ({ event_id }) => ({ status: 200, contentType: "application/json", body: JSON.stringify({ event_id, state: "received" }) });
+  const received = ({ event_id }, state = "received") => ({ status: 200, contentType: "application/json", body: JSON.stringify({ event_id, state }) });
+  const refused = ({ event_id }) => ({ status: 400, contentType: "text/plain", body: `presentation state is corrupt: feedback event id ${event_id} ${REFUSAL}` });
+  // Keeps reviews as the service does (append_feedback in state.rs): a known
+  // number is a duplicate with the same request and refused with any other.
+  // The answer to the first review is lost after it is stored.
+  const storeReviews = async (page) => {
+    const stored = new Map();
+    await page.route("**/app/api/reviews", async (route) => {
+      const text = route.request().postData();
+      const body = JSON.parse(text);
+      const known = stored.get(body.event_id);
+      if (known !== undefined) {
+        await route.fulfill(known === text ? received(body, "duplicate") : refused(body));
+        return;
+      }
+      stored.set(body.event_id, text);
+      if (stored.size === 1) await route.abort("connectionreset");
+      else await route.fulfill(received(body));
+    });
+    return () => [...stored.values()].map((text) => JSON.parse(text));
+  };
   const submitUnanswered = async (page) => {
     await page.getByTestId("submit-all").click();
     await page.getByTestId("toast").getByText("Review was not submitted").waitFor();
@@ -345,11 +367,8 @@ export async function checkUnsentReview(browser, origin) {
   await run("a second try without the picture ends when the service has the review", async (page) => {
     // The service refuses a known number whose content differs, and after a
     // reload the note has no picture any more. The page reads these words.
-    const refusal = "was reused with different content";
-    assert.ok((await readFile(new URL("../../src/state.rs", import.meta.url), "utf8")).includes(`"feedback event id {} ${refusal}"`), "the service words this refusal differently now");
-    const posts = await answerReviews(page, [null, (body) => body.event_id === posts[0].event_id
-      ? { status: 400, contentType: "text/plain", body: `presentation state is corrupt: feedback event id ${body.event_id} ${refusal}` }
-      : received(body)]);
+    assert.ok((await readFile(new URL("../../src/state.rs", import.meta.url), "utf8")).includes(`"feedback event id {} ${REFUSAL}"`), "the service words this refusal differently now");
+    const posts = await answerReviews(page, [null, (body) => body.event_id === posts[0].event_id ? refused(body) : received(body)]);
     await page.locator("#cf-review-verdict").selectOption("approve");
     await startAreaNote(page, "A note with a picture.");
     await page.evaluate(() => window.__gates.blob.release());
@@ -363,6 +382,60 @@ export async function checkUnsentReview(browser, origin) {
     assert.deepEqual(await shownReview(page), EMPTY);
     assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY), null, "the draft outlived the review");
   });
+
+  await run("a review sent again on a newer revision is stored for that revision", async (page) => {
+    const stored = await storeReviews(page);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.locator("#cf-review-instruction").fill("The summary.");
+    await submitUnanswered(page);
+    await page.route((url) => url.pathname === "/app", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('"revision":1,', '"revision":2,') });
+    });
+    await reload(page);
+    assert.match(await page.locator(".cf-revision").innerText(), /2$/, "the page did not load the newer revision");
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    assert.deepEqual(stored().map(({ revision, instruction }) => [revision, instruction]), [[1, "The summary."], [2, "The summary."]],
+      "the page cleared a review the service has for the older revision only");
+  });
+
+  // The agent no longer sees the words of a withdrawn note, so the draft that
+  // still holds them is a new review. A note of another review changes nothing.
+  for (const { of, own, reviews } of [
+    { of: "that review", own: true, reviews: [["The note."], ["The note."]] },
+    { of: "another review", own: false, reviews: [["The note."]] },
+  ]) {
+    await run(`after a lost answer, withdrawing a note of ${of} ${own ? "sends the draft as a new one" : "keeps the number"}`, async (page) => {
+      const stored = await storeReviews(page);
+      const withdrawn = [];
+      // Earlier feedback lists the stored review in the place of a fixture's.
+      await page.route("**/app/api/threads/list", async (route) => {
+        const response = await route.fetch();
+        const [review] = stored();
+        const text = await response.text();
+        await route.fulfill({ response, body: review ? text.replace("019f9b53-a341-7fa7-84c2-5f198ceea016", review.event_id) : text });
+      });
+      await page.route("**/app/api/notes/tombstone", async (route) => {
+        withdrawn.push(route.request().postDataJSON().target);
+        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+      });
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await saveDocumentNote(page, "The note.");
+      await submitUnanswered(page);
+      await reload(page);
+      const target = own ? stored()[0].event_id : "019f9b53-a341-7fa7-84c2-5f198ceea015";
+      const thread = page.locator(`[data-thread="${target}"]`);
+      await page.locator("#cf-feedback-history-title").click();
+      await thread.getByRole("button", { name: "Withdraw note", exact: true }).first().click();
+      await thread.getByTestId("withdraw-confirm").getByRole("button", { name: "Withdraw", exact: true }).click();
+      await page.locator(".cf-dock .cf-status", { hasText: "Note withdrawn" }).waitFor();
+      assert.deepEqual(withdrawn, [target]);
+      await page.getByTestId("submit-all").click();
+      await page.getByTestId("review-sent").waitFor();
+      assert.deepEqual(stored().map(({ notes }) => notes.map((note) => note.body)), reviews);
+    });
+  }
 
   await run("a reload while a note is being saved keeps it beside a second editor", async (page) => {
     await startAreaNote(page, "The first note.");
