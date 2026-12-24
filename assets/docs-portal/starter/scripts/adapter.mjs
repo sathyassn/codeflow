@@ -59,7 +59,7 @@ const repoRelative = config.repository_root;
 if (typeof repoRelative !== "string" || !repoRelative || repoRelative.includes("\\") || path.isAbsolute(repoRelative)) throw new Error("repository_root: expected a relative POSIX path");
 const configuredRepositoryRoot = await realpath(path.resolve(portalRoot, repoRelative));
 if (!filesystemPathsEqual(repositoryRoot, configuredRepositoryRoot)) throw new Error("repository_root must resolve to the owning CodeFlow repository");
-const adapterRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const adapterRoot = await realpath(path.dirname(path.dirname(fileURLToPath(import.meta.url))));
 const selfContainedRuntime = filesystemPathsEqual(path.resolve(adapterRoot), path.resolve(portalRoot));
 const runtimeInputs = selfContainedRuntime
   ? [".node-version", "astro.config.mjs", "package.json", "package-lock.json", "scripts", "src/components", "src/content.config.ts", "src/styles", "tsconfig.json"].map((item) => safeRelative(path.relative(repositoryRoot, path.join(portalRoot, item)).split(path.sep).join("/"), "portal runtime input"))

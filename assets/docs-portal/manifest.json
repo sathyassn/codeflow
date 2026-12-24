@@ -403,6 +403,10 @@
       "ownership": "managed"
     },
     {
+      "path": "tests/folder-name.test.mjs",
+      "ownership": "managed"
+    },
+    {
       "path": "tests/page-shapes.mjs",
       "ownership": "managed"
     },
