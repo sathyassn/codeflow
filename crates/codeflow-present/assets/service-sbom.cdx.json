@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-ROIVJF7I.js.br",
-      "name": "service/app-ROIVJF7I.js.br",
+      "bom-ref": "service/app-FEMZSEXJ.js.br",
+      "name": "service/app-FEMZSEXJ.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "7a75ced93dbd03709c5cb079c5bfc8f59eb5fb2fab5e771d325989238e426a45"
+          "content": "539e75d9ba253fead58eb620f4c52b28c9cb3ea4e49cc6c7ac92c5fcc144ec25"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-ROIVJF7I.js.gz",
-      "name": "service/app-ROIVJF7I.js.gz",
+      "bom-ref": "service/app-FEMZSEXJ.js.gz",
+      "name": "service/app-FEMZSEXJ.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "d881eba9761cec9a445dc4e3a61e6ed3c759c68c35167a27f5e9203f0cd40e45"
+          "content": "4be96d686b6d7db3ff5867942ceaea5538d0bc8a11ad3bfe3ec2fa8ff09bb35d"
         }
       ]
     },

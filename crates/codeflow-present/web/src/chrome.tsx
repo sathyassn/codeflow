@@ -1360,9 +1360,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           fitted.dropped ? `${fitted.dropped} ${fitted.dropped === 1 ? "picture was" : "pictures were"} left out` : "",
         ].filter(Boolean).join(" and ")}; every note was kept.`
         : "";
-      // The words alone make it the same review: a reload drops the pictures,
-      // and a second try after it must carry the number of the first.
-      const fingerprint = JSON.stringify([chosen, sentInstruction.trim(), normalizedNotes.map(withoutPicture)]);
+      // The revision and the words make it the same review: a reload drops the
+      // pictures, and a second try after it must carry the number of the first.
+      // The stored draft belongs to one session, so its number does too.
+      const fingerprint = JSON.stringify([config.revision, chosen, sentInstruction.trim(), normalizedNotes.map(withoutPicture)]);
       const eventId = attempt?.fingerprint === fingerprint ? attempt.eventId : crypto.randomUUID();
       setAttempt({ fingerprint, eventId });
       const request: ReviewRequest = { event_id: eventId, ...payload };
@@ -2005,7 +2006,11 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         </div>
 
         <ThreadRail config={config} documentRoot={documentRoot} expanded={historyOpen} onToggle={setHistoryOpen}
-          onWithdrawn={() => setStatus("Note withdrawn. The agent is told it was withdrawn.")} />
+          onWithdrawn={(target) => {
+            // The agent no longer sees that note: a draft that still holds it is a new review.
+            setAttempt((current) => (current?.eventId === target ? null : current));
+            setStatus("Note withdrawn. The agent is told it was withdrawn.");
+          }} />
       </div>
       {/* Undo sits outside the scroll area, so it is in view wherever the
           removed note was in the list. */}
@@ -2396,7 +2401,7 @@ interface Draft {
   readonly instruction: string;
   /** The open editor, while it holds words no note has. */
   readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
-  /** The number of a review that was sent and not confirmed, and the words it stands for. */
+  /** The number of a review that was sent and not confirmed, and the revision and words it stands for. */
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
 }
 

@@ -34,7 +34,9 @@
 
 <!-- codeflow:release-impact patch -->
 - **Sending a review again after a lost answer and a reload no longer records it
-  twice.** The page keeps the number of the review with your draft.
+  twice.** The page keeps the number of the review with your draft. On a newer
+  revision, or after you withdrew a note of that review, the draft is sent as a
+  new review.
 
 <!-- codeflow:release-impact patch -->
 - **A reload no longer loses a note whose picture is still being made.** The note

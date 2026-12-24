@@ -29,7 +29,7 @@ function snapshot(value: unknown, config: ChromeConfig): value is Snapshot {
 }
 
 /** Stored conversation lives separately from the unsent comment draft. */
-export function ThreadRail({config, documentRoot, expanded = false, onToggle, onWithdrawn}: {config: ChromeConfig; documentRoot: HTMLElement; expanded?: boolean; onToggle?: (open: boolean) => void; onWithdrawn?: () => void}) {
+export function ThreadRail({config, documentRoot, expanded = false, onToggle, onWithdrawn}: {config: ChromeConfig; documentRoot: HTMLElement; expanded?: boolean; onToggle?: (open: boolean) => void; onWithdrawn?: (target: string) => void}) {
   const [data, setData] = useState<Snapshot>({feedback:config.feedback ?? {items:[],omitted_older:0},answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0});
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -63,8 +63,8 @@ export function ThreadRail({config, documentRoot, expanded = false, onToggle, on
       await postJson(`/app/api/${remove ? "notes/tombstone" : "threads/reopen"}`, {
         session_id:config.session_id,revision:config.revision,target,...(note ? {note_id:note} : {}),
       });
+      if (remove) onWithdrawn?.(target);
       await refresh();
-      if (remove) onWithdrawn?.();
     } catch(e) { setError(e instanceof Error ? e.message : "The thread was not changed"); }
     finally { setBusy(false); }
   }
