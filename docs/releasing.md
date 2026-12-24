@@ -222,8 +222,8 @@ Release impact rules for each PR:
 The event that starts a hosted run decides which suites it runs. A push to
 an integration line starts no hosted run (permanent placement, operator
 ruling 2026-11-11). Until the line gate ships, a pull request into a line
-runs only the short checks below (Director ruling, 2026-11-11). While pull requests into `main` are relaxed (operator decision, 2026-11-11),
-a pull request into `main` runs the same short checks. A push to `main` runs
+runs only the short checks below (Director ruling, 2026-11-11). A pull
+request into `main` runs the same short checks. A push to `main` runs
 the security checks among them and no suite (operator ruling, 2026-12-22).
 The full Linux, Windows and release suites run every night on `main`'s tip
 and on a manual run.
@@ -233,19 +233,19 @@ placement by event and its dated history, and
 records the rulings that replace parts of it. Changing where a suite runs
 is an operator decision; agents and Coordinators never rule on it.
 
-Sathya ruled on the target placement on 2026-11-26. It replaces the
-earlier target of every Linux gate and every Windows job on every pull
-request into `main` (ADR-0102, 2026-11-11), and applies once `main`'s
-relaxed checks are restored (TSK-1452):
+Long tests run at night and never hold a merge (operator ruling,
+2026-12-24). This placement is in force and stays. Rulings 1 and 2 below
+replace rulings 1 and 2 of 2026-11-26 in ADR-0102, which ran the full suites
+on a pull request that touches gate, build or workflow files and let a push
+to `main` reuse its pull request's run. Rulings 3 and 4 are unchanged:
 
-1. The heavy suites (the full Linux gate and the Windows jobs) run nightly
-   on `main`, skipped when `main`'s tip already has a green full run. An
-   epic's pull request into `main` runs them only when it touches gate,
-   build or workflow files. Every pull request into `main` runs the short
-   checks.
-2. A push to `main` reuses every check of its pull request's run, the
-   security, policy and admission jobs included, only when the tree is
-   strictly equal; anything else runs in full.
+1. No pull request runs the full Linux gate, a Windows job or a release
+   gate, not even one that touches gate, build or workflow files. Every pull
+   request into `main` runs the short checks. The full suites run every
+   night on `main`'s tip, even when that tip already has a green full run,
+   and on a manual run.
+2. Every push to `main` runs the security checks and `release state`. It
+   runs no full suite and reuses no earlier run.
 3. Before a task lands on its line: its targeted tests, the quick gate
    (`codeflow test --mode quick`) and a cross-family review. Before the
    epic's pull request into `main`: one local full gate on the line tip,
@@ -260,46 +260,15 @@ relaxed checks are restored (TSK-1452):
 
 How the rulings apply:
 
-- **Gate, build or workflow files** (ruling 1) are exactly these paths. A
-  pull request into `main` that touches any of them runs the heavy suites;
-  one that touches none runs the short checks only. TSK-1445 builds this
-  list into the workflow's path filter and its parity check, and changing
-  the list is an operator decision.
-  - Workflow files: every file under `.github/workflows/`.
-  - Gate files: `.codeflow/test-config.json`,
-    `.codeflow/test-config.schema.json`, `scripts/gate-binary.py`,
-    `scripts/gate-parity.py`, `scripts/journey-gate.py`,
-    `scripts/contract-scans.py`, `scripts/coverage-merge.py`,
-    `scripts/partition-check.py`,
-    `scripts/windows-daily.py`, `scripts/ci-reuse.py`,
-    `scripts/policy-admission.py` and `scripts/with-node.py`.
-  - Build files: `Cargo.toml`, `Cargo.lock`, each crate's `Cargo.toml`
-    under `crates/`, `rust-toolchain.toml`, `.cargo/config.toml` and
-    `dist-workspace.toml`.
-- **Reuse** (ruling 2) means the same tree and the same workflow files,
-  with trust inputs read from the trusted base, never from the pushed
-  tree. On a reuse miss the job runs in full. A pull request run that ran
-  only the short checks has no heavy result to reuse; the nightly run
-  covers it.
 - **A skipped heavy job is never proof**, on a pull request, on a push or
-  on the nightly run. A skipped nightly run names the green full run it
-  relies on.
+  on the nightly run.
 - **The daily records sync pull request** into `main`, which brings the
   lines' landed records to `main`, runs the short checks only. It never
-  counts as a proof pull request, and it is never the "first pull request
-  after switch-on" that a proof of the restored checks needs.
+  counts as a proof pull request.
 
-| Event, after the restore | Short checks | Linux gates and Windows jobs |
-|---|---|---|
-| Push to an integration line | no run | no run |
-| Pull request into `main`, records only, the daily records sync included | yes | no; never a proof |
-| Pull request into `main` that touches a gate, build or workflow file above | yes | yes |
-| Any other pull request into `main` | yes | no |
-| Push to `main` | reused from the pull request's run under strict equality, else run | when the pull request's run had them, reused under strict equality, else run; when it did not, the nightly run covers them |
-| Nightly run, `main`'s tip | as the daily run below | yes, skipped when the tip already has a green full run |
-| Manual dispatch | as the daily run below | yes |
-
-The table below is what the workflows run today, while `main` is relaxed.
+The table below is what the workflows run. One row still says "while `main`
+is relaxed", as the table in ADR-0097 does; ruling 1 makes that row
+permanent.
 
 | Event | Short checks | Linux build, lint, tests and coverage | Windows checks, journeys and partitions | Release gates |
 |---|---|---|---|---|
@@ -322,20 +291,18 @@ The table below is what the workflows run today, while `main` is relaxed.
   required check, since GitHub treats a skipped required check as a
   success. So a required list names only checks that run on every ready
   pull request into that branch: `commit standards`, `release impact`,
-  `secret scan` and `security review`. Under ruling 1, `codeflow gates`
-  and `windows` run only on some pull requests into `main`, so they do not
-  return to `main`'s required list while that holds.
+  `secret scan` and `security review`. `codeflow gates` and
+  `windows` run on no pull request (ruling 1), so they stay off `main`'s
+  required list.
 - A line has no hosted run of its own. A task lands on its line on its
   targeted tests, the quick gate and a cross-family review (ruling 3). One
   local full gate runs on the line tip before the epic's pull request into
   `main`, and its result goes in that pull request's body. Each failed test
   is decided by the guide in ruling 4. Windows proof comes from the night run
-  or a manual run on `main`. After the restore it also comes from any pull
-  request into `main` that touches gate, build or workflow files.
-- No run takes over another run's result today. `codeflow gates` and
+  or a manual run on `main`.
+- No run takes over another run's result (ruling 2). `codeflow gates` and
   `windows` pass only when every job they judge passed in the same run, so a
-  short run is never evidence of the full suites. Reuse on a push to `main`
-  (ruling 2) comes with the restore, only under strict equality.
+  short run is never evidence of the full suites.
 - A push to an integration line starts no run (permanent placement,
   operator ruling 2026-11-11), so no line push run is cancelled. A newer
   pull request run on a ref cancels the older one (the `concurrency` block
@@ -351,18 +318,16 @@ The workflows apply the table as follows:
 - `codeflow-ci.yml`, `codeflow-registry.yml` and `codeflow-release.yml`
   name no `integration/**` branch under `push`, so a line push starts none
   of them.
-- While pull requests into `main` remain relaxed, every Linux gate job
-  (including `gates-release`), every full-suite Windows job (the test build,
-  the partitions, the checks and the journeys) and both verdict jobs in
-  `codeflow-ci.yml` run only on `schedule` and on `workflow_dispatch`, never
-  on a pull request or a `push`. The reduced Windows tier is removed. The
-  provenance job runs on pull requests, on one Linux runner. Restoring
-  `main`'s checks adds no clause for a line push or a line pull request.
+- Every Linux gate job (including `gates-release`), every full-suite
+  Windows job (the test build, the partitions, the checks and the journeys)
+  and both verdict jobs in `codeflow-ci.yml` run only on `schedule` and on
+  `workflow_dispatch`, never on a pull request or a `push`. The reduced
+  Windows tier is removed. The provenance job runs on pull requests, on one
+  Linux runner.
 - The scheduled run of `codeflow-ci.yml` is daily (05:37 UTC), tests
   `main`'s tip and does not block a merge. The separate daily Windows
   workflows (`windows-daily.yml`, `windows-daily-verdict.yml`) are switched
-  off by the operator while `main` is relaxed, so no line has a scheduled
-  run.
+  off by the operator, so no line has a scheduled run.
 
 #### Reading the night run
 
@@ -428,12 +393,9 @@ local profiles keep their existing behavior.
 These changes preserve the placement table above. The first full hosted
 proof after the merge is a daily or dispatched full run on main, with its
 exact SHA and every partition's result recorded in the pull request's
-after-merge checklist and on EPC-028; whoever merges owes it. Main's relaxation returns only under the
-conditions in the workspace's
-`coordination/coordinators/parallel/notes/ci-relaxations-2026-11-11.md`:
-the backlog, epic C templates and guard fixes must meet the recorded
-condition and the operator decides. Jobs return before required checks.
-Line pushes never return. The separate daily workflows stay disabled.
+after-merge checklist and on EPC-028; whoever merges owes it. The full
+suites do not return to pull requests or pushes ("Where CI suites run"). The
+separate daily workflows stay disabled.
 
 ## Technical
 

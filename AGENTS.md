@@ -145,8 +145,8 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
     candidate. The repair still takes its own review.
   - Hosted verdicts on a pull request into `main` follow `docs/releasing.md`
     "Where CI suites run": pending, cancelled, missing and stale verdicts
-    are not green; a skipped heavy job is never proof; a skip counts only
-    when it is a reuse that names a green run (TSK-359).
+    are not green; a skipped heavy job is never proof, and no run reuses the
+    result of an earlier one.
 - **Direct heavy Cargo work uses `codeflow reserve -- <command>` while another worktree may be gating; keep its target directory inside this worktree.**
 - **Hook and policy tasks run the worktree's own binary.** For a task that
   changes the policy schema or a hook check, point `CODEFLOW_HOOK_BINARY`
