@@ -177,7 +177,7 @@ pub(super) fn planned_project(root: &Path, second: bool) -> String {
     main
 }
 
-fn set_policy(root: &Path, change: impl FnOnce(&mut serde_json::Value)) {
+pub(super) fn set_policy(root: &Path, change: impl FnOnce(&mut serde_json::Value)) {
     let path = root.join(".codeflow/policy.json");
     let mut policy: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();

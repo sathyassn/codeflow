@@ -744,20 +744,12 @@ pub(super) fn dispatch(
     // The branch's task from the judged head under the run's policy
     // (TSK-350 AC-1), so the class does not depend on the checkout.
     let judged = codeflow_core::workgraph::judged_task_id;
-    let branch_task = match judged(root, &git.branch_prefixes, branch, range.head) {
-        Ok(task) => task,
-        Err(error) => {
-            push(tagged, RULE, error.to_string(), HINT);
-            return None;
-        }
-    };
-    let root_branch = match root_branch_at(root, range.base) {
-        Ok(name) => name,
-        Err(error) => {
-            push(tagged, RULE, error, HINT);
-            return None;
-        }
-    };
+    let branch_task = judged(root, &git.branch_prefixes, branch, range.head)
+        .map_err(|error| push(tagged, RULE, error.to_string(), HINT))
+        .ok()?;
+    let root_branch = root_branch_at(root, range.base)
+        .map_err(|error| push(tagged, RULE, error, HINT))
+        .ok()?;
     let epic_line = branch.starts_with("integration/").then(|| {
         check_epic_line_with_adoptions(root, branch, range.target, range.base, range.head)
     });

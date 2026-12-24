@@ -768,11 +768,11 @@ fn set_level(root: &Path, rule: &str, level: &str) {
 /// while a bullet-body commit of the same change passes.
 #[test]
 fn minimal_floor_warns_on_a_story_body_commit_and_blocks_it_at_block() {
+    const STORY: &str =
+        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n";
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
-    const STORY: &str =
-        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n";
     // As shipped, the hook names the body rule and the commit goes on. The
     // message is in git's own file, so no other rule of the hook applies.
     let pending = root.join(".git/COMMIT_EDITMSG");

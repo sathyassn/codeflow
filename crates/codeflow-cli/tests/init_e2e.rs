@@ -1362,7 +1362,6 @@ fn update_migrates_the_spec_template_and_keeps_the_pr_mapping() {
     assert_eq!(pr_templates(&root), 1);
 
     // The adopter accepted the proposed mapping.
-    let policy_path = root.join(".codeflow/policy.json");
     let mut policy: serde_json::Value =
         serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
     let mapping = &mut policy["git"]["pr_section_mapping"];
@@ -1373,7 +1372,7 @@ fn update_migrates_the_spec_template_and_keeps_the_pr_mapping() {
     // They also chose to refuse a body without its sections.
     policy["git"]["pr_sections"] = "block".into();
     std::fs::write(
-        &policy_path,
+        root.join(".codeflow/policy.json"),
         format!("{}\n", serde_json::to_string_pretty(&policy).unwrap()),
     )
     .unwrap();
