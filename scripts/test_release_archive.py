@@ -762,7 +762,8 @@ class StandardFormTests(ArchiveCase):
                 with self.assertRaisesRegex(release.ReleaseError, "no heading there has that anchor"):
                     self.state()
 
-    def test_a_relative_link_in_the_archive_leads_to_a_file(self) -> None:
+    def linked_archive(self) -> None:
+        """A fixture whose archive links to two pages of the repository."""
         self.repo.cleanup()
         self.repo = Repository()
         self.repo.write("docs/guide one.md", "guide\n")
@@ -776,6 +777,31 @@ class StandardFormTests(ArchiveCase):
         self.repo.archive()
         self.base = self.repo.commit("docs(changelog): start the archive")
         self.assertEqual(self.state()["version"], "2.0.0")
+
+    def test_a_linked_page_is_no_symbolic_link(self) -> None:
+        self.linked_archive()
+        root = self.repo.root
+        page = root / "docs/releasing.md"
+        fault = "CHANGELOG-ARCHIVE.md links to docs/.*leads to no file"
+        for target in ["nowhere.md", "guide one.md", "../CHANGELOG.md"]:
+            with self.subTest(target=target):
+                page.unlink()
+                page.symlink_to(target)
+                self.refused_in_the_worktree(fault)
+                self.refused(fault)
+                command(root, "git", "reset", "-q", "--hard", self.base)
+        with self.subTest("the folder is a link"):
+            (root / "docs").rename(root / "pages")
+            (root / "docs").symlink_to("pages")
+            self.refused_in_the_worktree(fault)
+            self.refused(fault)
+            command(root, "git", "reset", "-q", "--hard", self.base)
+        page.chmod(0o755)
+        self.repo.commit("docs: an executable page is still a file")
+        self.assertEqual(self.state()["version"], "2.0.0")
+
+    def test_a_relative_link_in_the_archive_leads_to_a_file(self) -> None:
+        self.linked_archive()
         for path in ["docs/guide one.md", "docs/releasing.md"]:
             with self.subTest(path=path):
                 (self.repo.root / path).unlink()

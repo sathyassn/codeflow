@@ -1500,8 +1500,15 @@ def top_level(source: str | Path, *, cwd: Path) -> dict[str, str]:
             else:
                 kinds[name] = "a folder" if stat.S_ISDIR(mode) else "a special file"
         return kinds
+    return tree_kinds(source, cwd=cwd)
+
+
+def tree_kinds(source: str, *options: str, cwd: Path) -> dict[str, str]:
+    """What git holds under each path of a commit or tree: of its top folder,
+    or with `-r` of every folder."""
     result = subprocess.run(
-        ["git", "ls-tree", "-z", "--full-tree", source], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        ["git", "ls-tree", *options, "-z", "--full-tree", source],
+        cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     if result.returncode != 0:
         fail(f"cannot list {source}: {result.stderr.decode(errors='replace').strip() or 'no output'}")
@@ -1720,7 +1727,9 @@ ARCHIVE_LINK = re.compile(r"\]\(<?([^)>\s]+)|(?m:^ {0,3}\[[^\]]+\]:[ \t]*<?([^>\
 
 def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> None:
     """Every relative link in the archive leads to a file, since the archive
-    itself can no longer be corrected."""
+    itself can no longer be corrected. A symbolic link is no file here, nor is
+    a page behind one, because it can lead to nothing."""
+    committed = {} if isinstance(source, Path) else tree_kinds(source, "-r", cwd=cwd)
     for inline, defined in ARCHIVE_LINK.findall(archive):
         target = inline or defined
         path = unquote(target.split("#", 1)[0])
@@ -1730,14 +1739,15 @@ def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> No
         if path.startswith(("/", "../")) or path == "..":
             found = False
         elif isinstance(source, Path):
-            found = (source / path).is_file()
+            parts = path.split("/")
+            steps = [source.joinpath(*parts[:count]) for count in range(1, len(parts) + 1)]
+            found = steps[-1].is_file() and not any(step.is_symlink() for step in steps)
         else:
-            kind = run(["git", "cat-file", "-t", f"{source}:{path}"], cwd=cwd, check=False)
-            found = kind.returncode == 0 and kind.stdout.strip() == "blob"
+            found = committed.get(path) in {GIT_KINDS["100644"], GIT_KINDS["100755"]}
         if not found:
             fail(
-                f"{ARCHIVE_PATH} links to {target}, which leads to no file; the archive stays as it "
-                "is, so keep that file or leave a page there that says where it went"
+                f"{ARCHIVE_PATH} links to {target}, which leads to no file or to a symbolic link; the "
+                "archive stays as it is, so keep that file or leave a page there that says where it went"
             )
 
 
