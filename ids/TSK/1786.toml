@@ -1,0 +1,11 @@
+id = "TSK-1786"
+uid = "841c0519-ec8e-4007-ad43-6a9c24634c87"
+kind = "TSK"
+title = "Warn about a formal fault in a commit or pull request, such as a title that is too long, do not refuse it"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:43:09Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
