@@ -72,6 +72,12 @@ steps under Security to replace packages with known vulnerabilities.
   it has since 4.0.0.** If you wrote or edited the workflow yourself, add it as
   "Read token for `codeflow ci`" in `docs/adoption.md` shows.
 
+<!-- codeflow:release-impact minor -->
+- **`codeflow reserve` leaves room for other work.** A command uses a quarter
+  of the processors, at least one, and says the number before it starts. Ask for
+  another number with `--jobs`. The limit now also reaches Go, and a smaller
+  number in your environment stays.
+
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
