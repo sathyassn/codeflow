@@ -957,6 +957,8 @@ def expected_pending(
 # reviewed `assemble` writes them into CHANGELOG.md before publication.
 FRAGMENT_DIR = "changelog.d"
 FRAGMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+# Git keeps no empty folder, so `codeflow init` holds this one with an empty file.
+FRAGMENT_KEEP = f"{FRAGMENT_DIR}/.gitkeep"
 CHANGE_KINDS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
 KIND_HEADING = re.compile(r"### (\S.*?)[ \t]*")
 LEGACY_MARKER = re.compile(r"<!--\s*codeflow:release-impact\b[^>]*legacy-group=")
@@ -971,7 +973,8 @@ def read_fragments(source: str | Path, *, cwd: Path) -> list[tuple[str, str]]:
     """Every file under `changelog.d/` as (path, text), in byte order of the
     path. `source` is a commit or tree for committed readers, or a worktree
     path for `sync` and `assemble`. A path that is not a regular
-    `changelog.d/<name>.md` file is refused by name."""
+    `changelog.d/<name>.md` file is refused by name; only `FRAGMENT_KEEP` is
+    passed over, and only as a regular file with nothing in it."""
     found: list[tuple[str, bytes]] = []
     if isinstance(source, Path):
         directory = source / FRAGMENT_DIR
@@ -1013,6 +1016,8 @@ def read_fragments(source: str | Path, *, cwd: Path) -> list[tuple[str, str]]:
             found.append((relative, file_at_ref(source, relative, cwd=cwd)))
     fragments = []
     for relative, data in sorted(found, key=lambda item: os.fsencode(item[0])):
+        if relative == FRAGMENT_KEEP and not data:
+            continue
         if not is_fragment_path(relative):
             fail(
                 f"changelog fragment {relative} is misnamed; a fragment is "
@@ -2493,7 +2498,13 @@ def assemble(args: argparse.Namespace) -> None:
     once; what lies there at the end came later, and the answer names it."""
     with one_run(args.root):
         result = {**assemble_version(args), **partial_files(args.root)}
-        files = [path for path in (args.root / FRAGMENT_DIR).rglob("*") if not path.is_dir()]
+        keep = args.root / FRAGMENT_KEEP
+        files = [
+            path
+            for path in (args.root / FRAGMENT_DIR).rglob("*")
+            if not path.is_dir()
+            and not (path == keep and not path.is_symlink() and path.is_file() and path.stat().st_size == 0)
+        ]
         if files:
             result["added_later"] = sorted(path.relative_to(args.root).as_posix() for path in files)
         print(json.dumps(result, sort_keys=True))

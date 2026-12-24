@@ -10,6 +10,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -3574,6 +3575,26 @@ class FragmentValidationTests(unittest.TestCase):
             {"changelog.d/a.txt": f"### Fixed\n\n{ENTRY}"},
             r"changelog fragment changelog\.d/a\.txt is misnamed",
         ),
+        "a .gitkeep that holds text": (
+            {"changelog.d/.gitkeep": f"### Fixed\n\n{ENTRY}"},
+            r"changelog fragment changelog\.d/\.gitkeep is misnamed",
+        ),
+        "a .gitkeep with only a line end": (
+            {"changelog.d/.gitkeep": "\n"},
+            r"changelog fragment changelog\.d/\.gitkeep is misnamed",
+        ),
+        "a .gitkeep in a folder below": (
+            {"changelog.d/sub/.gitkeep": ""},
+            r"changelog fragment changelog\.d/sub/\.gitkeep is misnamed",
+        ),
+        "a folder named .gitkeep": (
+            {"changelog.d/.gitkeep/a.md": ""},
+            r"changelog fragment changelog\.d/\.gitkeep/a\.md is misnamed",
+        ),
+        "an empty file with another name": (
+            {"changelog.d/.keep": ""},
+            r"changelog fragment changelog\.d/\.keep is misnamed",
+        ),
         "a legacy-group marker": (
             {"changelog.d/a.md": "### Fixed\n\n<!-- codeflow:release-impact major legacy-group=x sha256="
              + "0" * 64 + " -->\n- **Old.** x\n<!-- codeflow:legacy-group-end -->\n"},
@@ -3786,6 +3807,43 @@ class FragmentPublicationTests(unittest.TestCase):
         verdict = check_pr_json(self.repo, self.base, head, self.repo.body("none"))
         self.assertEqual((verdict["added"], verdict["edited"], verdict["withdrawn"]), ([], [], []))
         self.assertEqual(verdict["version"], "2.1.0")
+
+    def test_the_fragment_folder_of_a_new_project_goes_through_every_step(self) -> None:
+        """The folder is the one `codeflow init` makes, not a copy of its shape."""
+        with tempfile.TemporaryDirectory(prefix="codeflow-new-project-") as temp:
+            project = Path(temp) / "sample"
+            project.mkdir()
+            command(project, "git", "init", "-q", "-b", "main")
+            command(project, str(CODEFLOW.resolve()), "init", "--minimal", "--yes")
+            self.assertEqual([path.name for path in (project / "changelog.d").iterdir()], [".gitkeep"])
+            for source in (project, "HEAD"):
+                self.assertEqual(release.read_fragments(source, cwd=project), [])
+            shutil.copy(project / "changelog.d/.gitkeep", self.repo.root / "changelog.d/.gitkeep")
+        head = self.repo.commit("chore: the folder of a new project")
+        for source in (self.repo.root, head):
+            read = [path for path, _ in release.read_fragments(source, cwd=self.repo.root)]
+            self.assertEqual(read, ["changelog.d/TSK-001.md", "changelog.d/TSK-002.md"])
+        result = self.assemble()
+        self.assertEqual((result["status"], result["version"]), ("assembled", "2.1.0"))
+        self.assertNotIn("added_later", result)
+        self.assertEqual([path.name for path in (self.repo.root / "changelog.d").iterdir()], [".gitkeep"])
+        done = self.repo.commit("chore(release): assemble the pending section")
+        self.assertEqual(check_pr_json(self.repo, head, done, self.repo.body("none"))["version"], "2.1.0")
+        self.assertEqual(self.assemble()["status"], "nothing to assemble")
+        release.release_notes(self.repo.root, done, "v2.1.0", done, "o/r")
+
+    @unittest.skipIf(os.name == "nt", "links need a privilege on Windows")
+    def test_a_link_named_gitkeep_is_refused(self) -> None:
+        keep = self.repo.root / "changelog.d/.gitkeep"
+        self.repo.write("docs/empty", "")
+        for target in ("../docs/empty", "../docs/missing"):
+            with self.subTest(target=target):
+                keep.symlink_to(target)
+                head = self.repo.commit("chore: a link")
+                for source in (self.repo.root, head):
+                    with self.assertRaisesRegex(release.ReleaseError, r"changelog\.d/\.gitkeep is not a regular file"):
+                        release.read_fragments(source, cwd=self.repo.root)
+                keep.unlink()
 
     def test_assemble_without_fragments_changes_nothing(self) -> None:
         self.assemble()
