@@ -54,13 +54,6 @@ steps under Security to replace packages with known vulnerabilities.
   data loss still block.
 
 <!-- codeflow:release-impact minor -->
-- **A unit of work gets one review, one repair and one check of the repair.** If
-  the check still finds a material fault, the work is cut smaller, or it goes
-  out with an owner and a date for the repair. Faults in privacy or security
-  and loss of data still hold the merge. The unattended pipeline now builds at
-  most twice by default; `maxRework` sets another number.
-
-<!-- codeflow:release-impact minor -->
 - **A passed `ignoreUntil` date in `osv-scanner.toml` no longer fails the
   managed GitHub dependency audit.** The entry still applies, and the job
   prints a warning with the command that opens a task to review it. New
