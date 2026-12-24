@@ -140,17 +140,19 @@ fn judge(
     }
     let contents = Contents::read(root, &wanted)?;
 
-    let side = |tree: &Tree| -> [Option<&str>; 2] {
-        files.map(|path| tree.at(path).and_then(|entry| contents.text(entry).ok()))
+    let failed = |tree: &Tree| -> Vec<(&str, &str)> {
+        let why = |path| Some((path, contents.text(tree.at(path)?).err()?));
+        files.into_iter().filter_map(why).collect()
     };
-    let (old, new) = if touched.contains(&true) {
-        (side(&before), side(&after))
-    } else {
-        Default::default()
-    };
-    let texts = |[changelog, archive]: [Option<_>; 2]| Texts { changelog, archive };
-    for (path, _) in files.iter().zip(touched).filter(|(_, touched)| *touched) {
-        if let Some(why) = after.at(path).and_then(|e| contents.text(e).err()) {
+    let (mut old, mut new) = (Texts::default(), Texts::default());
+    let (was_unread, is_unread) = (failed(&before), failed(&after));
+    if touched.contains(&true) {
+        old = contents.texts(&before, paths, &was_unread);
+        new = contents.texts(&after, paths, &is_unread);
+    }
+    for (path, touched) in files.into_iter().zip(touched) {
+        let why = is_unread.iter().find(|(file, _)| *file == path);
+        if let (true, Some((_, why))) = (touched, why) {
             faults.push(unreadable(path, why, Weight::Refused));
         }
     }
@@ -165,11 +167,8 @@ fn judge(
             Err(why) => faults.push(unreadable(&note.path, why, Weight::Advice)),
         }
     }
-    let outcome = changelog::check(paths, &texts(old), &texts(new), &notes);
-    // A fault without a line says that a file is gone. One that is there and
-    // holds no text is already named.
-    let there = |fault: &Fault| fault.line.is_some() || after.at(&fault.path).is_none();
-    faults.extend(outcome.faults.into_iter().filter(there));
+    let outcome = changelog::check(paths, &old, &new, &notes);
+    faults.extend(outcome.faults);
 
     // Whether an unread note is the missing entry, nobody knows.
     if declared.pull_request && !unread {
@@ -306,6 +305,21 @@ impl Contents {
             ("160000", _) => Err("is a submodule"),
             (_, Some(content)) => std::str::from_utf8(content).map_err(|_| "is not UTF-8 text"),
             (_, None) => Err("is larger than 8 MiB"),
+        }
+    }
+
+    /// The changelog and the archive on one side of the change.
+    fn texts<'a>(
+        &'a self,
+        tree: &Tree,
+        paths: &ChangelogPaths,
+        unread: &'a [(&'a str, &'a str)],
+    ) -> Texts<'a> {
+        let text = |path| self.text(tree.at(path)?).ok();
+        Texts {
+            changelog: text(paths.changelog),
+            archive: text(paths.archive),
+            unread,
         }
     }
 }

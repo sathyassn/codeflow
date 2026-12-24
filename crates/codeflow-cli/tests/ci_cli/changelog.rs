@@ -390,6 +390,59 @@ fn a_file_over_the_size_limit_is_named_and_not_read() {
     );
 }
 
+/// `block`, with files on the target that are too large to read.
+fn oversize(paths: &[&str]) -> tempfile::TempDir {
+    let dir = fixture("block");
+    let long = format!("\0{}", "a".repeat(8 * 1024 * 1024));
+    for path in paths {
+        write(dir.path(), path, &long);
+    }
+    commit_on_target(dir.path(), "docs: keep a long history");
+    dir
+}
+
+#[test]
+fn a_file_too_large_to_read_does_not_go_in_silence() {
+    let dir = oversize(&["CHANGELOG.md", "CHANGELOG-ARCHIVE.md"]);
+    let root = dir.path();
+    std::fs::rename(
+        root.join("CHANGELOG-ARCHIVE.md"),
+        root.join("HISTORY-OLD.md"),
+    )
+    .unwrap();
+    std::fs::remove_file(root.join("CHANGELOG.md")).unwrap();
+    commit(root, "docs: move the history");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    for (level, gone) in [
+        ("block", "CHANGELOG-ARCHIVE.md: the archive is gone"),
+        ("warn", "CHANGELOG.md: the changelog is gone"),
+    ] {
+        assert!(text.contains(&format!("{RULE} ({level})")), "{text}");
+        assert!(text.contains(gone), "{gone}: {text}");
+    }
+}
+
+#[test]
+fn an_unknown_date_is_a_warning_when_the_archive_is_too_large_to_compare() {
+    let dir = oversize(&["CHANGELOG-ARCHIVE.md"]);
+    let root = dir.path();
+    let version = GOOD.replace("2026-12-23", "date unknown");
+    write(root, "CHANGELOG.md", with(&version));
+    commit(root, "docs: rewrite an old version");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains(
+            "CHANGELOG.md:3: version 1.1.0 says `date unknown`, and CHANGELOG-ARCHIVE.md \
+             is larger than 8 MiB, so its original cannot be compared"
+        ),
+        "{text}"
+    );
+}
+
 /// The archive is the same on both sides, and a new version may need it, so
 /// only this check reads it. When Git lost its content, the check says so
 /// and does not pass.

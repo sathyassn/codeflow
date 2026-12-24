@@ -56,6 +56,16 @@ pub const REPOSITORY: ChangelogPaths = ChangelogPaths {
 pub struct Texts<'a> {
     pub changelog: Option<&'a str>,
     pub archive: Option<&'a str>,
+    /// The path of each file that is there and whose text could not be
+    /// read, with the reason, such as `is larger than 8 MiB`.
+    pub unread: &'a [(&'a str, &'a str)],
+}
+
+impl Texts<'_> {
+    fn unread(&self, path: &str) -> Option<&str> {
+        let file = self.unread.iter().find(|(file, _)| *file == path);
+        file.map(|(_, why)| *why)
+    }
 }
 
 /// A file in the notes folder that a change adds or edits.
@@ -112,20 +122,26 @@ pub fn check(
         out: Outcome::default(),
     };
     let old = Document::read(before.changelog.unwrap_or_default());
-    if let Some(text) = after.changelog {
-        if before.changelog != Some(text) {
-            let new = Document::read(text);
+    let blank = |text: &str| text.bytes().all(|byte| byte.is_ascii_whitespace());
+    let held =
+        before.changelog.is_some_and(|was| !blank(was)) || before.unread(paths.changelog).is_some();
+    let keep = "keep the file; an empty one holds the title and `## [Unreleased]`";
+    match after.changelog {
+        Some(now) if held && blank(now) => {
+            run.advise(1, "the changelog is empty".into(), keep.into());
+        }
+        Some(now) if before.changelog != Some(now) => {
+            let new = Document::read(now);
             let archive = after.archive.map(Document::read);
             run.structure(&new, &old);
-            run.versions(paths, &new, &old, archive.as_ref());
+            let unread = after.unread(paths.archive);
+            run.versions(paths, &new, &old, archive.as_ref(), unread);
         }
-    } else if before.changelog.is_some() {
-        run.add(
-            None,
-            Weight::Advice,
-            "the changelog is gone".into(),
-            "keep the file; an empty one holds the title and `## [Unreleased]`".into(),
-        );
+        None if held && after.unread(paths.changelog).is_none() => {
+            let what = "the changelog is gone".into();
+            run.add(None, Weight::Advice, what, keep.into());
+        }
+        _ => {}
     }
     run.path = paths.archive.to_string();
     run.archive(paths, before, after, &old);
@@ -185,6 +201,7 @@ impl Run {
         new: &Document<'_>,
         old: &Document<'_>,
         archive: Option<&Document<'_>>,
+        unread: Option<&str>,
     ) {
         let same: BTreeSet<Signature> = old.sections.iter().map(|s| old.signature(s)).collect();
         let entries: BTreeSet<String> = old
@@ -210,7 +227,7 @@ impl Run {
                     continue;
                 }
                 Heading::Version { name, date } => {
-                    self.date(paths, section.line, name, date, archive);
+                    self.date(paths, section.line, name, date, archive, unread);
                     let earlier = new.sections[at + 1..].iter().find_map(Section::version);
                     self.link(new, section.line, name, earlier);
                     self.summary(section, name);
@@ -228,6 +245,7 @@ impl Run {
         name: &str,
         date: &Date,
         archive: Option<&Document<'_>>,
+        unread: Option<&str>,
     ) {
         let form = format!(
             "write `## [{name}] - YYYY-MM-DD` with the day the release was prepared, such as \
@@ -242,7 +260,17 @@ impl Run {
                 form,
             ),
             Date::Unknown => {
-                if !archive.is_some_and(|archive| archive.holds(name)) {
+                if let Some(why) = unread {
+                    self.advise(
+                        line,
+                        format!(
+                            "version {name} says `date unknown`, and {} {why}, so its original \
+                             cannot be compared",
+                            paths.archive
+                        ),
+                        format!("have a person look for the original in {}", paths.archive),
+                    );
+                } else if !archive.is_some_and(|archive| archive.holds(name)) {
                     self.refuse(
                         line,
                         format!(
@@ -453,10 +481,13 @@ impl Run {
         old: &Document<'_>,
     ) {
         let restore = format!("restore {} as it was; it never changes", paths.archive);
+        let there =
+            |side: &Texts<'_>| side.archive.is_some() || side.unread(paths.archive).is_some();
+        if there(before) && !there(after) {
+            self.add(None, Weight::Refused, "the archive is gone".into(), restore);
+            return;
+        }
         match (before.archive, after.archive) {
-            (Some(_), None) => {
-                self.add(None, Weight::Refused, "the archive is gone".into(), restore);
-            }
             (Some(was), Some(now)) if was != now => self.refuse(
                 first_difference(was, now),
                 "the archive differs from here on".into(),

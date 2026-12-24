@@ -49,6 +49,7 @@ fn judged(before: &str, after: &str) -> Outcome {
     let side = |text| Texts {
         changelog: Some(text),
         archive: None,
+        unread: &[],
     };
     check(&REPOSITORY, &side(before), &side(after), &[])
 }
@@ -90,6 +91,7 @@ fn a_version_by_the_standard_passes_and_old_text_is_not_judged() {
         &Texts {
             changelog: Some(empty),
             archive: None,
+            unread: &[],
         },
         &[],
     );
@@ -496,6 +498,7 @@ fn an_archive_never_changes_and_never_goes() {
     let side = |archive| Texts {
         changelog: None,
         archive,
+        unread: &[],
     };
     let faults = archived(side(Some("a\nb\nc\n")), side(Some("a\nB\nc\n")));
     assert!(
@@ -521,11 +524,13 @@ fn the_step_to_an_archive_keeps_old_faults_and_judges_the_rewrite() {
     let before = Texts {
         changelog: Some(&old),
         archive: None,
+        unread: &[],
     };
     let rewritten = "# Changelog\n\n## [1.0.0] - date unknown\n\nOne.\nTwo.\n\n[1.0.0]: https://example.com/v1.0.0\n";
     let after = Texts {
         changelog: Some(rewritten),
         archive: Some(&old),
+        unread: &[],
     };
     // The archive holds `## 1.0.0`, so its date may be unknown.
     let faults = archived(before, after);
@@ -538,6 +543,7 @@ fn the_step_to_an_archive_keeps_old_faults_and_judges_the_rewrite() {
         Texts {
             changelog: Some(rewritten),
             archive: Some(&edited),
+            unread: &[],
         },
     );
     assert!(faults
@@ -551,10 +557,17 @@ fn a_changelog_that_goes_is_a_warning() {
         Texts {
             changelog: Some(OLD),
             archive: None,
+            unread: &[],
         },
         Texts::default(),
     );
     assert!(faults[0].starts_with("CHANGELOG.md:- Advice the changelog is gone"));
+    for empty in ["", "\n \r\n"] {
+        let faults = told(&judged(OLD, empty));
+        assert_eq!(faults.len(), 1, "{faults:?}");
+        assert!(faults[0].starts_with("CHANGELOG.md:1 Advice the changelog is empty"));
+        assert_eq!(told(&judged("", empty)), Vec::<String>::new());
+    }
 }
 
 #[test]
