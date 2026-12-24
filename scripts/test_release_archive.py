@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 from pathlib import Path
@@ -1057,6 +1058,11 @@ class ArchivedAssembleTests(ArchiveCase):
                 self.assertEqual(sync(other).returncode, 0)
             done = sync(self.repo.root)
             self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_folder_that_cannot_be_locked_is_refused(self) -> None:
+        # Some network drives have no locks. Nothing may run unprotected there.
+        with mock.patch("fcntl.flock", side_effect=OSError(errno.ENOTSUP, "no locks here")):
+            self.refused_in_the_worktree("cannot lock .*codeflow-release.lock.*no locks here")
 
     def test_no_fragment_is_removed_unless_the_written_changelog_holds_it(self) -> None:
         real = release.os.replace
