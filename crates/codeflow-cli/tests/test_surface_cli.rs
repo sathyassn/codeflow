@@ -58,6 +58,7 @@ fn surface_accepts_leading_strict_and_rejects_gate_options() {
     );
     for args in [
         &["--lock-status", "surface"][..],
+        &["--would-run", "surface"],
         &["--config", "missing.json", "surface"],
         &["--wait-seconds", "1", "surface"],
         &["--mode", "quick", "surface"],

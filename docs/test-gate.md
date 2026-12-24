@@ -19,6 +19,7 @@ in CodeFlow reads one to decide what runs.
 | `--only <targets>` | Executes named targets and their prerequisites; never creates complete gate evidence |
 | `--config <path>` | Reads the targets from that file instead of `.codeflow/test-config.json`, with no fallback to it or to stack detection; evidence binds to that file's bytes. A missing path, a symbolic link, or a file that is not regular or readable is refused before any target starts. CI can use it to run a trusted copy of the config against a candidate checkout (TSK-1020) |
 | No selection flags | Executes every eligible target of the mode |
+| `--would-run` | Names the targets a run in this mode would execute here and runs none, with exit code 2 when there is none. A disabled target never counts, and one with `ci_skip` counts only outside CI. The managed GitHub workflow asks this before it chooses the short tests |
 
 The pre-push hook runs no quick target (TSK-449), so cite
 `codeflow test --mode quick` when the pull request is made ready. A run

@@ -220,10 +220,15 @@ fn touches_registry(command: &Command) -> bool {
             | Command::GitHook(_)
             | Command::Ci(_)
             | Command::Pr(_)
-            | Command::Test(cmd::test::TestArgs {
-                command: Some(cmd::test::TestCommand::Surface { .. }),
-                ..
-            })
+            | Command::Test(
+                cmd::test::TestArgs {
+                    command: Some(cmd::test::TestCommand::Surface { .. }),
+                    ..
+                } | cmd::test::TestArgs {
+                    would_run: true,
+                    ..
+                }
+            )
             | Command::Validate(_)
             | Command::Review(_)
             | Command::Work(_)

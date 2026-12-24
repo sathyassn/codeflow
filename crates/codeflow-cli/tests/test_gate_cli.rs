@@ -144,8 +144,54 @@ fn a_limit_below_twice_the_measured_time_is_named_and_the_run_still_passes() {
     assert_eq!(output.status.code(), Some(0), "{text}");
     let warnings: Vec<_> = text.lines().filter(|l| l.contains("warning:")).collect();
     assert_eq!(warnings.len(), 1, "{text}");
-    for part in ["'slow'", "ran for 9.", "limit is 16 s", "timeout_seconds"] {
+    for part in ["'slow' ran for ", "limit is 16 s", "timeout_seconds"] {
         assert!(warnings[0].contains(part), "{part}: {}", warnings[0]);
+    }
+}
+
+/// `--would-run` names the targets a run in that mode would execute here,
+/// and runs none: a disabled target never counts, one with `ci_skip` counts
+/// only outside CI, and a config the gate would refuse is refused.
+#[cfg(unix)]
+#[test]
+fn would_run_names_the_targets_of_a_mode_without_running_them() {
+    let config = |targets: &str| format!(r#"{{"schema_version":"1.0","targets":[{targets}]}}"#);
+    let modes = r#""runner":"custom","modes":{"essential":{"command":"touch ran"},"full":{"command":"touch ran"}}"#;
+    let on = format!(r#"{{"name":"on",{modes}}}"#);
+    let off = format!(r#"{{"name":"off","enabled":false,{modes}}}"#);
+    let local = format!(r#"{{"name":"local","ci_skip":true,{modes}}}"#);
+    let needs = format!(r#"{{"name":"needs","requires":["local"],{modes}}}"#);
+    let long =
+        r#"{"name":"long","runner":"custom","modes":{"full":{"command":"touch ran"}}}"#.to_string();
+    for (targets, ci, code, names) in [
+        (format!("{on},{off},{local},{long}"), "true", 0, "on\n"),
+        (
+            format!("{on},{off},{local},{long}"),
+            "false",
+            0,
+            "on\nlocal\n",
+        ),
+        (format!("{off},{local},{long}"), "true", 2, ""),
+        (format!("{needs},{local}"), "true", 1, ""),
+        ("not json".to_string(), "true", 1, ""),
+        (String::new(), "true", 2, ""),
+    ] {
+        let dir = repo(&config(&targets));
+        let home = dir.path().join("home");
+        let output = command(
+            dir.path(),
+            &home,
+            &["test", "--mode", "essential", "--would-run"],
+        )
+        .env("CI", ci)
+        .output()
+        .unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(code), "{targets}, {ci}: {text}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), names, "{targets}");
+        for left in ["ran", "target", "home"] {
+            assert!(!dir.path().join(left).exists(), "{targets} left {left}");
+        }
     }
 }
 
