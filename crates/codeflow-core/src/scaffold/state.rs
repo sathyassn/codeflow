@@ -626,7 +626,9 @@ pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), ScaffoldError>
 
 /// [`write_file`], and when `mode_from` names an existing regular file, the
 /// result takes its permissions: the temporary file is private (0600 on
-/// unix) until they are applied, so a private file never reads wider.
+/// unix) until they are applied, so a private file never reads wider. They
+/// are read again directly before the rename, so a change somebody makes
+/// meanwhile is kept.
 /// `still_valid` runs directly before the rename; its error stops the write
 /// and leaves `path` as it is.
 fn write_file_with_mode(
@@ -637,13 +639,16 @@ fn write_file_with_mode(
 ) -> Result<(), ScaffoldError> {
     // Only a proven-absent `mode_from` takes the default; a read failure
     // is never read as no permissions to keep.
-    let permissions = match mode_from {
-        Some(from) => crate::absence::symlink_metadata_optional(from)
+    let to_keep = || -> Result<Option<std::fs::Permissions>, ScaffoldError> {
+        let Some(from) = mode_from else {
+            return Ok(None);
+        };
+        Ok(crate::absence::symlink_metadata_optional(from)
             .map_err(|e| ScaffoldError::io(from, e))?
             .filter(std::fs::Metadata::is_file)
-            .map(|meta| meta.permissions()),
-        None => None,
+            .map(|meta| meta.permissions()))
     };
+    let permissions = to_keep()?;
     let parent = path.parent().ok_or_else(|| {
         ScaffoldError::io(
             path,
@@ -679,6 +684,11 @@ fn write_file_with_mode(
         #[cfg(test)]
         interruption::before_rename(path, bytes)?;
         still_valid()?;
+        if let Some(now) = to_keep()?.filter(|now| permissions.as_ref() != Some(now)) {
+            temp.set_permissions(now)
+                .map_err(|e| ScaffoldError::io(&temp_path, e))?;
+            sync::content(&temp, !batched).map_err(|e| ScaffoldError::io(&temp_path, e))?;
+        }
         std::fs::rename(&temp_path, path).map_err(|e| ScaffoldError::io(path, e))?;
         sync::written();
         #[cfg(test)]
@@ -846,8 +856,8 @@ pub(super) fn write_record_keeping_mode(
 /// holds `read`, nothing is written and the error names `again`, the command
 /// to repeat.
 ///
-/// Two limits are accepted. An edit saved in the tiny time between that
-/// second look and the rename is still lost, because no file system call
+/// Two limits are accepted. An edit or a change of the permissions in the
+/// tiny time between that second look and the rename is still lost, because no file system call
 /// renames only over known content. A hard stop before the rename (a killed
 /// process, a power cut) can leave the temporary copy
 /// `.<name>.<id>.tmp` beside the file; it is safe to delete.
@@ -2170,6 +2180,32 @@ mod tests {
         let moved = std::fs::read_to_string(&policy).unwrap();
         assert!(moved.contains("\"commit_body\": \"warn\""), "{moved}");
         assert!(moved.contains("\"commit_desc_max_len\": 60"), "{moved}");
+    }
+
+    /// Permissions a person narrows while the command runs stay narrow.
+    #[cfg(unix)]
+    #[test]
+    fn the_lighter_rules_command_keeps_permissions_narrowed_while_it_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        crate::scaffold::init(&shipped_assets(), root, &init_opts(Tier::Minimal)).unwrap();
+        let policy = root.join(".codeflow").join("policy.json");
+        std::fs::write(&policy, "{\"git\": {\"commit_body\": \"block\"}}\n").unwrap();
+        let set = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(&policy, 0o644);
+        let target = policy.clone();
+        interruption::arm(None);
+        interruption::before_next_rename(move || set(&target, 0o600));
+
+        crate::scaffold::lighter_rules::lighten(root, "9.9.9").unwrap();
+
+        let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let moved = std::fs::read_to_string(&policy).unwrap();
+        assert!(moved.contains("\"commit_body\": \"warn\""), "{moved}");
     }
 
     fn force_update() -> crate::scaffold::UpdateOptions {
