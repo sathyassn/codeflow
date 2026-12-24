@@ -627,13 +627,13 @@ pub fn commit_msg_from(
         }
         if let Some(reason) =
             standards::check_required_footers(subject, &cleaned, &policy.commit_required_footers)
-                .filter(|_| policy.commit_format.is_active())
         {
             // A footer the project itself requires (a DCO sign-off) is not a
-            // rule of length: it keeps the format level when the body warns.
+            // rule of form: no update takes its refusal away. Its rule has
+            // no level key of its own, so no enclosing plane lowers it.
             report.violations.push(Violation::new(
-                "git.commit_format",
-                policy.commit_format,
+                "git.commit_required_footers",
+                policy.commit_footer_level(),
                 reason,
                 crate::remedy::COMMIT_REQUIRED_FOOTERS
                     .with(&[("footers", &policy.commit_required_footers.join(", "))]),
@@ -2801,7 +2801,7 @@ mod tests {
         let v = missing
             .violations
             .iter()
-            .find(|v| v.rule == "git.commit_format" && v.message.contains("Signed-off-by"))
+            .find(|v| v.rule == "git.commit_required_footers")
             .expect("a missing-required-footer violation");
         // The body warns by default; the sign-off a project requires does not.
         assert_eq!(v.level, PolicyLevel::Block);
@@ -2812,6 +2812,60 @@ mod tests {
             false,
         );
         assert!(ok.violations.is_empty(), "{:?}", ok.violations);
+    }
+
+    /// The footer has the stricter of its level before 4.3.0 (`commit_body`,
+    /// `block` without that key) and `commit_format`, and no enclosing plane
+    /// lowers its refusal.
+    #[test]
+    fn a_required_footer_keeps_the_strength_it_had() {
+        for (levels, expected) in [
+            (
+                r#""commit_body": "block", "commit_format": "block","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "block", "commit_format": "warn","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "block", "commit_format": "off","#,
+                Some(PolicyLevel::Block),
+            ),
+            (r#""commit_format": "warn","#, Some(PolicyLevel::Block)),
+            (r#""commit_format": "off","#, Some(PolicyLevel::Block)),
+            (
+                r#""commit_body": "warn", "commit_format": "block","#,
+                Some(PolicyLevel::Block),
+            ),
+            (
+                r#""commit_body": "warn", "commit_format": "warn","#,
+                Some(PolicyLevel::Warn),
+            ),
+            (
+                r#""commit_body": "warn", "commit_format": "off","#,
+                Some(PolicyLevel::Warn),
+            ),
+            (r#""commit_body": "off", "commit_format": "block","#, None),
+        ] {
+            let text =
+                format!(r#"{{"git": {{{levels} "commit_required_footers": ["Signed-off-by"]}}}}"#);
+            let policy = crate::hooks::Policy::parse(&text).unwrap().git;
+            let report = commit_msg(&policy, "feat: x\n\n- do it\n", false);
+            let found = report
+                .violations
+                .iter()
+                .find(|v| v.message.contains("Signed-off-by"));
+            assert_eq!(found.map(|v| v.level), expected, "{levels}");
+            if expected == Some(PolicyLevel::Block) {
+                let raw = Ok(Some(serde_json::from_str(&text).unwrap()));
+                assert_eq!(
+                    found.unwrap().level_under(PolicyLevel::Warn, &raw),
+                    PolicyLevel::Block,
+                    "{levels}"
+                );
+            }
+        }
     }
 
     #[test]

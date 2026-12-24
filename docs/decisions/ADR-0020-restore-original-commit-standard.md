@@ -231,7 +231,7 @@ merge. The text above stays as the record of what was first decided.
   a key it does not know.
 - **A required footer keeps its refusal.** `commit_required_footers` shared
   the body's level. A sign-off that a project asks for is not a rule of
-  length, so it now runs at the `git.commit_format` level.
+  length. Its level is in the next note.
 - **Two cases stay refusals.** With work tracking on, a pull request that
   names no task or epic on a branch that carries none has nothing the checks
   could judge. A secret-scan exemption must name exactly its own work.
@@ -254,6 +254,11 @@ This ships with 4.3.0.
   the old file or the new one.
 - A key that is missing was never set in that project, so it follows the new
   default, `warn`. The update names it with the line that sets it to `block`.
+- A required footer has the stricter of the level it had before and
+  `git.commit_format`. The level before was `git.commit_body`, and `block` in
+  a file without that key. So no project loses this refusal unless it changes
+  its own policy. Where the body is at `warn` and the format at `block`, a
+  warning becomes a refusal. The finding names `git.commit_required_footers`.
 
 What this costs: a project that wants the relief has to ask for it, so some
 projects keep refusals they do not need until somebody reads the note.

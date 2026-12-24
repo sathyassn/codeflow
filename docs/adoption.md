@@ -456,8 +456,13 @@ lands those.
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
 test gate still refuse. A footer your project requires
-(`git.commit_required_footers`) is a finding at the `git.commit_format` level
-from 4.3.0, so it still refuses where the body only warns.
+(`git.commit_required_footers`) has the stricter level of `git.commit_body`
+and `git.commit_format` from 4.3.0, and it refuses when your file has no
+`git.commit_body` key. So an update takes no such refusal away. With
+`git.commit_body` at `warn` and `git.commit_format` at `block`, a missing
+footer is now refused, where it printed a warning before. If your file has
+`git.commit_format` at `warn` or `off`, moving `git.commit_body` to `warn`
+makes a missing footer warn too.
 
 #### Read token for `codeflow ci`
 

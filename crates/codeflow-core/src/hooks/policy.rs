@@ -366,6 +366,12 @@ pub struct GitPolicy {
     /// written to the file. The agent push floor includes it.
     #[serde(skip)]
     pub landed_default_branch: Option<String>,
+    /// Whether the policy file holds a `commit_body` key. Not a policy key:
+    /// [`Policy::parse`] sets it, and nothing writes it to the file. Read by
+    /// [`commit_footer_level`](GitPolicy::commit_footer_level); `false`
+    /// keeps the stricter level there.
+    #[serde(skip)]
+    pub commit_body_set: bool,
     /// Any local update of a protected branch ref that did not come from the
     /// remote — the harness-agnostic backstop enforced by git's
     /// `reference-transaction` hook (ADR-0007). Catches what classic client
@@ -489,10 +495,9 @@ pub struct GitPolicy {
     /// Footer-trailer tokens that MUST appear in every non-exempt commit (e.g.
     /// `["Signed-off-by"]` for DCO). Default empty. A required token is implicitly
     /// allowed (no need to also list it in
-    /// [`commit_footer_tokens`](GitPolicy::commit_footer_tokens)); while
-    /// `commit_body` is active, a commit missing one is a finding at the
-    /// `commit_format` level, since a footer the project itself requires is
-    /// not a rule of length.
+    /// [`commit_footer_tokens`](GitPolicy::commit_footer_tokens)); a commit
+    /// missing one is a finding at
+    /// [`commit_footer_level`](GitPolicy::commit_footer_level).
     pub commit_required_footers: Vec<String>,
     /// Ticket-reference footer tokens the project recognizes (e.g.
     /// `["Refs", "Closes"]`). Default empty = the ticket feature is off and a
@@ -763,6 +768,7 @@ impl Default for GitPolicy {
             agent_push_refused_branches: default_agent_push_refused_branches(),
             agent_remote_urls: Vec::new(),
             landed_default_branch: None,
+            commit_body_set: false,
             local_ref_protection: PolicyLevel::Block,
             hook_integrity: PolicyLevel::Block,
             root_branch: String::new(),
@@ -1025,6 +1031,26 @@ impl GitPolicy {
         tokens
     }
 
+    /// The level of a missing required footer: the stricter of the level it
+    /// had before 4.3.0 and `commit_format`. The level before was
+    /// `commit_body`, and `block` in a file without that key. So no project
+    /// loses the refusal through an update. Where `commit_body` is `off` or
+    /// `allow` the footers are not checked, as before.
+    #[must_use]
+    pub fn commit_footer_level(&self) -> PolicyLevel {
+        if !self.commit_body.is_active() {
+            return self.commit_body;
+        }
+        if !self.commit_body_set
+            || self.commit_body == PolicyLevel::Block
+            || self.commit_format == PolicyLevel::Block
+        {
+            PolicyLevel::Block
+        } else {
+            PolicyLevel::Warn
+        }
+    }
+
     /// `true` when `sha` is an exact 40-lowercase-hex commit SHA listed in
     /// `git.commit_body_exempt_commits`.
     #[must_use]
@@ -1189,6 +1215,18 @@ pub enum PolicySource {
 }
 
 impl Policy {
+    /// Decode the text of a policy file, and note whether it holds
+    /// `git.commit_body`, which
+    /// [`GitPolicy::commit_footer_level`] depends on.
+    /// # Errors
+    /// The text is not a policy.
+    pub fn parse(text: &str) -> Result<Self, serde_json::Error> {
+        let mut policy: Self = serde_json::from_str(text)?;
+        let raw: serde_json::Value = serde_json::from_str(text)?;
+        policy.git.commit_body_set = super::adoption::git_key_present(&raw, "commit_body");
+        Ok(policy)
+    }
+
     /// Read optional project policy, refusing unreadable or malformed input.
     /// # Errors
     /// An existing policy cannot be read or decoded.
@@ -1211,7 +1249,7 @@ impl Policy {
             return Ok(Self::default());
         }
         let text = std::fs::read_to_string(&path).map_err(unreadable)?;
-        serde_json::from_str(&text).map_err(|error| {
+        Self::parse(&text).map_err(|error| {
             crate::shown!(
                 "cannot parse policy {}: {}",
                 Shown::path(&path),
@@ -1241,7 +1279,7 @@ impl Policy {
             // The parser quotes the offending value, which the project wrote
             // and which can be a secret, so only its place is shown
             // (TSK-1029).
-            Some(data) => serde_json::from_str(&data).map_err(|error| {
+            Some(data) => Self::parse(&data).map_err(|error| {
                 format!(
                     "cannot parse policy {}: {}",
                     path.display(),

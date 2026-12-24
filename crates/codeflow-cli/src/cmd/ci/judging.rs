@@ -160,7 +160,7 @@ pub(super) fn judging_policy(
         return None;
     }
     // The validator's strict deserialize already accepted the text.
-    let parsed = serde_json::from_str::<Policy>(&text)
+    let parsed = Policy::parse(&text)
         .and_then(|policy| serde_json::from_str(&text).map(|raw| (policy, raw)));
     let (policy, raw) = match parsed {
         Ok(parsed) => parsed,

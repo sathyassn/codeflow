@@ -569,7 +569,7 @@ pub const SCHEMA: [KeySpec; 88] = [
         purpose: "Shape of the commit body: only `- ` bullets, blank lines, and sanctioned footers.",
         notes: "Defaults to warn; set block to refuse. Governs the bullet \
                 caps, footer tokens and ticket trailers; off/allow disables \
-                them and the required footers, whose level is commit_format. \
+                them and the required footers. \
                 Merge/revert/fixup/squash commits are exempt.",
     },
     KeySpec {
@@ -610,8 +610,9 @@ pub const SCHEMA: [KeySpec; 88] = [
         valid: "an array of exact, case-sensitive trailer tokens (e.g. Signed-off-by)",
         purpose: "Footer trailers that MUST appear on every non-exempt commit (e.g. DCO).",
         notes: "A required token is implicitly allowed; while commit_body is \
-                active, a commit missing one is a finding at the \
-                commit_format level, a refusal by default.",
+                active, a commit missing one is a finding at the stricter \
+                level of commit_body and commit_format, and a refusal when \
+                the file has no commit_body key.",
     },
     KeySpec {
         path: "git.commit_ticket_keys",

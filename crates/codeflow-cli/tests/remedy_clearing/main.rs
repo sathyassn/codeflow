@@ -763,7 +763,23 @@ fn clears_commit_required_footers() {
         r#"{"git": {"commit_required_footers": ["Signed-off-by"], "commit_footer_tokens": ["Signed-off-by"]}}"#,
         "feat: add x",
         "feat: add x\n\nSigned-off-by: Proof <proof@example.test>",
-        "git.commit_format",
+        "git.commit_required_footers",
+    );
+}
+
+/// A project that refuses a body and only warns about the title keeps the
+/// refusal of a missing sign-off through the real program.
+#[test]
+fn a_required_footer_refuses_where_only_the_body_is_at_block() {
+    let dir = ci_repo(
+        r#"{"git": {"commit_body": "block", "commit_format": "warn", "commit_required_footers": ["Signed-off-by"]}}"#,
+    );
+    let root = dir.path();
+    commit(root, "x.txt", "feat: add x");
+    let printed = ci(root, &[]);
+    assert!(
+        printed.contains("git.commit_required_footers (block)"),
+        "{printed}"
     );
 }
 
