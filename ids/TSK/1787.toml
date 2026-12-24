@@ -1,0 +1,11 @@
+id = "TSK-1787"
+uid = "db263102-418b-46c1-a684-1428a7492668"
+kind = "TSK"
+title = "One set of words for the state of a task on every screen"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:43:20Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
