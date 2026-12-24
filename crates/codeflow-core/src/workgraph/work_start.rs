@@ -3910,9 +3910,12 @@ pub(crate) struct RecordScope {
 
 /// Begin a scope that opens, checks and parses each record blob once, for
 /// one read-only call that shows a picture of one moment. The outermost scope
-/// starts empty, so its first read of a blob is always a real one. Whatever
-/// claims, starts, lands or writes work never opens this scope: outside it
-/// every read opens the blob again.
+/// starts empty, so its first read of a blob is always a real one, and leaves
+/// nothing behind. Whatever claims, starts, lands or writes work never opens
+/// this scope: outside it every read opens the blob again.
+///
+/// Known limit: when another repository takes this one's path during the
+/// call, a blob it lacks is noticed by the next call, not by this one.
 pub(crate) fn records_once() -> RecordScope {
     if RECORD_SCOPES.with(std::cell::Cell::get) == 0 {
         PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
@@ -3924,10 +3927,20 @@ pub(crate) fn records_once() -> RecordScope {
 }
 
 impl Drop for RecordScope {
+    /// The outermost scope takes its records with it, on an error and a panic
+    /// too, also when a longer judgment around it goes on.
     fn drop(&mut self) {
         RECORD_SCOPES.with(|open| open.set(open.get() - 1));
-        clear_parsed_records();
+        if !in_records_once() {
+            PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+        }
     }
+}
+
+/// Test only: how many parsed records this thread keeps.
+#[cfg(test)]
+pub(super) fn kept_records() -> usize {
+    PARSED_RECORDS.with(|parsed| parsed.borrow().values().map(ParsedRecords::len).sum())
 }
 
 /// Forget the parsed records once no judgment and no scope is open.

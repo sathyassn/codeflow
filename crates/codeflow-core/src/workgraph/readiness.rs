@@ -4342,10 +4342,11 @@ mod tests {
     }
 
     /// A claim decides, so it reads for itself: what a backlog has read a
-    /// moment ago does not count, and each of its own reads opens the blobs.
+    /// moment ago in the same judgment does not count. The claim parses every
+    /// record again, and each of its own reads opens the blobs.
     #[test]
-    fn a_claim_opens_the_records_itself() {
-        use super::super::work_start::OPENED_BLOBS;
+    fn a_claim_reads_and_parses_the_records_itself() {
+        use super::super::work_start::{OPENED_BLOBS, RECORD_PARSES};
         let dir = repo();
         let root = dir.path();
         task(root, "TSK-001", "todo", "[]", "");
@@ -4366,9 +4367,16 @@ mod tests {
         assert!(refused.contains("tasks/TSK-002.md"), "{refused}");
         std::fs::rename(&aside, &object).unwrap();
 
+        // The claim comes straight after a view that has read every record.
+        assert!(backlog(root).is_ok());
         OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
+        RECORD_PARSES.with(|parses| parses.set(0));
         claim(root, "TSK-001").unwrap();
         let opened = OPENED_BLOBS.with(|opened| opened.borrow().clone());
+        let parses = RECORD_PARSES.with(std::cell::Cell::get);
+        let distinct: BTreeSet<_> = opened.iter().collect();
+        assert!(distinct.len() >= 3, "two tasks and their epic");
+        assert!(parses >= distinct.len(), "{parses} of {}", distinct.len());
         let blob = git2::Oid::from_str(&blob).unwrap();
         let times = opened.iter().filter(|oid| **oid == blob).count();
         assert!(times >= 2, "base selection and validation: {times}");

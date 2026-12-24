@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::super::readiness::{backlog, landed, State, SPAWNS};
-use super::super::work_start::{records_from_tree, OPENED_BLOBS, RECORD_PARSES};
+use super::super::work_start::{kept_records, records_from_tree, OPENED_BLOBS, RECORD_PARSES};
 use super::{history, parse_raw, Landings};
 
 thread_local! {
@@ -669,10 +669,36 @@ fn the_records_of_one_backlog_stay_inside_it() {
     f.without_object(&record, || {
         assert!(backlog(f.root()).is_err(), "read again at its start");
     });
+    assert_eq!(kept_records(), 0, "after an error");
     assert!(backlog(f.root()).is_ok());
+    assert_eq!(kept_records(), 0, "after an answer");
     f.without_object(&record, || {
         assert!(!read(), "read again after its end");
     });
+}
+
+/// A session start that ends in a panic keeps nothing either, though the
+/// judgment around it goes on.
+#[test]
+fn a_view_left_by_a_panic_keeps_no_records() {
+    let f = every_case();
+    let _judgment = history::judgment();
+    let seen = std::rc::Rc::new(Cell::new(0));
+    let kept = std::rc::Rc::clone(&seen);
+    crate::hooks::orient::BEFORE_LINES.with(|step| {
+        *step.borrow_mut() = Some(Box::new(move || {
+            kept.set(kept_records());
+            panic!("in the middle of the view");
+        }));
+    });
+    let view = std::panic::AssertUnwindSafe(|| crate::hooks::orient::generate(f.root()));
+    assert!(std::panic::catch_unwind(view).is_err());
+    assert!(seen.get() > 0, "the view had records when it ended");
+    assert_eq!(kept_records(), 0);
+
+    // The next view opens and parses every record again.
+    let (work, _) = count(f.root());
+    assert_eq!((work.opened, work.records), (seen.get(), seen.get()));
 }
 
 /// Orient reads the history facts again for the line rows, so an overlay or
