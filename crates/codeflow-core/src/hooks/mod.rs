@@ -258,6 +258,7 @@ pub const LEVEL_KEYS: &[&str] = &[
     "secret_scan",
     "path_policy",
     "conflict_markers",
+    "changelog_standard",
     "test_gate_on_push",
     "security_review",
     "dep_audit",

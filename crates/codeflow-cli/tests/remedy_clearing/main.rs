@@ -159,6 +159,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("COMMIT_POLICY_CHARACTER", Runs),
     ("FILE_POLICY_CHARACTER", Runs),
     ("CONFLICT_MARKER", Runs),
+    ("CHANGELOG_NOTE", Runs),
     ("GIT_ATTR_SOURCE_UNSUPPORTED", Excluded(Network)),
     ("BREAKING_WATCH_PATH", Runs),
     ("PR_POLICY_CHARACTER", Runs),
@@ -860,6 +861,36 @@ fn clears_conflict_marker() {
         |printed| {
             assert!(printed.contains("edit notes.md"), "{printed}");
             write(&root, "notes.md", "ours\n");
+        },
+    );
+}
+
+#[test]
+fn clears_changelog_note() {
+    let dir = ci_repo(r#"{"schema_version":1,"git":{"changelog_standard":"block"}}"#);
+    let root = dir.path();
+    let version =
+        "# Changelog\n\n## [1.0.0]\n\nOne.\nTwo.\n\n[1.0.0]: https://example.com/v1.0.0\n";
+    write(root, "CHANGELOG.md", version);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "docs: add the changelog"]);
+    prove(
+        "CHANGELOG_NOTE",
+        "CHANGELOG.md:3: version 1.0.0 has no date",
+        || ci(root, &[]),
+        |printed| {
+            // The step gives the heading as an example, ready to copy.
+            let heading = "## [1.0.0] - 2026-12-23";
+            assert!(
+                printed.contains(&format!("such as `{heading}`")),
+                "{printed}"
+            );
+            write(
+                root,
+                "CHANGELOG.md",
+                &version.replace("## [1.0.0]", heading),
+            );
+            git(root, &["commit", "-q", "-am", "docs: date the version"]);
         },
     );
 }

@@ -163,7 +163,7 @@ const LEVEL_VALID: &str = "off | warn | allow | block";
 /// The complete key schema: every leaf key the [`Policy`] structs deserialize,
 /// in file order (top-level, then `git`, `security` and `guidance`). A drift-guard test
 /// pins this table to the serde fields in both directions.
-pub const SCHEMA: [KeySpec; 86] = [
+pub const SCHEMA: [KeySpec; 87] = [
     // ---- top-level -------------------------------------------------------
     KeySpec {
         path: "schema_version",
@@ -940,6 +940,23 @@ pub const SCHEMA: [KeySpec; 86] = [
                 markers sets `conflict-marker-size` for its path in \
                 .gitattributes to a length its markers do not have. \
                 Suspended by bootstrap grace.",
+    },
+    KeySpec {
+        path: "git.changelog_standard",
+        kind: KeyKind::Enum(&["off", "warn", "block"]),
+        valid: "off | warn | block",
+        purpose: "Whether `codeflow ci` checks what a change adds to CHANGELOG.md by the changelog standard (TSK-1773).",
+        notes: "Defaults to off. Judged are a version the change adds or \
+                alters and an entry the old changelog did not hold; released \
+                text keeps its form. At block, a new version without a date, \
+                a link or a summary, a wrong group, a double or misplaced \
+                version and a changed CHANGELOG-ARCHIVE.md are refused. \
+                Wording, a heading in another form and notes in changelog.d/ \
+                only warn. Set it to warn until the first version by the \
+                standard is released. Every codeflow that reads this policy, \
+                the one CI installs included, must know the key first. \
+                The shipped policy file does not list it, so an older binary \
+                never meets the key.",
     },
     KeySpec {
         path: "git.test_gate_on_push",

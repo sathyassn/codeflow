@@ -52,6 +52,7 @@ mod absence;
 mod bounded_file;
 pub mod capability;
 pub mod ceremony;
+pub mod changelog;
 mod contained;
 pub mod coord;
 pub mod delegate;

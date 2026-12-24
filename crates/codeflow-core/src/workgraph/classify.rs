@@ -77,6 +77,12 @@ pub struct ProjectPaths {
 }
 
 impl ProjectPaths {
+    /// Whether `path` is one the project ships, by its product globs.
+    #[must_use]
+    pub fn ships(&self, path: &str) -> bool {
+        self.product.iter().any(|glob| glob_matches(glob, path))
+    }
+
     /// Read the project's paths from its effective policy, falling back to the
     /// default for the stack recorded in `.codeflow/project.toml` (or the
     /// generic default when no stack is recorded).

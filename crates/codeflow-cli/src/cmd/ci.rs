@@ -24,6 +24,7 @@ mod acceptance;
 mod adopter;
 mod authority_line;
 mod change_class;
+mod changelog;
 mod classification;
 mod conflict_markers;
 mod context;
@@ -949,6 +950,28 @@ fn run_checks(args: &CiArgs) -> i32 {
         git,
         range.base_sha.as_deref(),
         &head,
+        &mut tagged,
+        &mut ran,
+    );
+    if let Err(violation) = step.finish(None) {
+        return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+    }
+
+    // Like the workflow check below, this judges base..head: a version the
+    // target already carries is not this change's.
+    let step = StepGuard::start(
+        "changelog",
+        step_timeout,
+        arm_watchdog,
+        Duration::ZERO,
+        args.blocking_rules_out.as_deref(),
+    );
+    changelog::dispatch(
+        &root,
+        git,
+        base_sha.as_deref(),
+        &head,
+        changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
         &mut tagged,
         &mut ran,
     );

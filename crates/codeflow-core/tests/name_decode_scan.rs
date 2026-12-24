@@ -6704,6 +6704,171 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // TSK-1773: git prints the merge base as an ASCII commit id and a newline.
+    (
+        "crates/codeflow-cli/src/cmd/ci/changelog.rs",
+        "judge",
+        "trim_end",
+        1,
+        "format-contract",
+    ),
+    // TSK-1773: counts the lines of a changelog to name the place where an archive differs.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "first_difference",
+        "lines",
+        1,
+        "display",
+    ),
+    // TSK-1773: the words of a changelog heading. A version is compared only after it parses as one, and a date only by its digits.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Heading::read",
+        "trim",
+        3,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Heading::read",
+        "trim_end",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the words of a changelog entry; other line breaks do not make an old entry a new one.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::key",
+        "split_whitespace",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::body",
+        "trim",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::breaking",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the first line of a heading and the start of a comment, in blocks the Markdown parser found.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "trim",
+        2,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: counts the lines with text, for the advice on a long summary.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::prose",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::prose",
+        "trim",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the text of a version without spaces at line ends, compared with the same text before the change.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::signature",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::signature",
+        "trim_end",
+        2,
+        "prose",
+    ),
+    // TSK-1773: the first and the last line of a code block the Markdown parser found.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "fence_closed",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "fence_closed",
+        "trim",
+        1,
+        "prose",
+    ),
+    // TSK-1773: a version in a heading of another form; what is cut out counts only when it parses as a version.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "loose_version",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "loose_version",
+        "is_whitespace",
+        1,
+        "prose",
+    ),
+    // TSK-1773: a link line named after a version; the name must parse as one.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "is_version_link",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: counts the sentences of a summary, for advice only.
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "split_whitespace",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "trim_end_matches",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "trim_start_matches",
+        1,
+        "prose",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
