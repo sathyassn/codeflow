@@ -18,12 +18,13 @@ Version 4.2.0 comes before them. Its content stands in the
 1. A reader who did not write the change has read it. Material faults are
    repaired, and the repair is checked.
 2. The full test has passed on exactly the version that is merged.
-3. On that merged commit the full run on Linux and Windows and a dry run of the
-   publication have passed.
-4. A person sets the release tag on that commit. An agent never does.
-5. After the publication, the download is installed in an empty repository.
+3. On exactly the merged commit, the required hosted checks, with the full run on
+   Linux and Windows, and a dry run of the publication have passed.
+4. A person sets the release tag on that commit and starts the publication. An
+   agent does neither.
 
-The rules behind this list are in [Releasing](../releasing.md). A part that is
+After the publication, the download is installed in an empty repository as a last
+check. The rules are in [Releasing](../releasing.md). A part that is
 not finished in time does not hold up a release. It moves to the next one.
 
 ## 4.3.0, planned for 29 December 2026
@@ -34,17 +35,17 @@ not finished in time does not hold up a release. It moves to the next one.
 |---|---|
 | **A board and a list of your tasks,** made from the task records in your repository, with filters for feature, milestone, state and person ([TSK-1741](../../project-management/tasks/TSK-1741.md), [TSK-1742](../../project-management/tasks/TSK-1742.md)) | You see what is ready, in progress or blocked without reading files. The page works offline |
 | **What changed between two days** ([TSK-1743](../../project-management/tasks/TSK-1743.md)) | You see which tasks moved, appeared or went away |
-| **Move a card or write a note on the board** ([TSK-1744](../../project-management/tasks/TSK-1744.md)) | The page saves a file. You give it to your agent, which makes the change in the task records in one commit |
+| **Move a card or write a note on the board** ([TSK-1744](../../project-management/tasks/TSK-1744.md)) | The page saves a file. You give it to your agent, which puts the change on a branch, in one commit, for review |
 | **Release notes in plain words,** with the old changelog kept unchanged in an archive | You read in a few lines what a version changes for you |
-| **Lighter rules about form.** The length of a commit message, the branch name, the sections of a pull request and the planning order give a warning | Your work goes on. Wrong commit types, secrets and pushes to protected branches are still refused |
+| **Lighter rules about form.** The length of a commit message, the branch name, the sections of a pull request and the planning order give a warning, unless your settings refuse them. This holds for the present stage and may be tightened again | Your work goes on. Wrong commit types, secrets and pushes to protected branches are still refused |
 | **One review, one repair, one check of the repair** | A review has a clear end. Faults in privacy or security, and lost data, still hold a merge |
 | **An expired review date of a dependency exception gives a warning** and names the command that opens a task | A date on its own no longer stops all merges. A new weakness still does |
 | **One set of words for the state of a task,** such as "In progress" and "Merged, not closed" | Every screen says the same thing for the same state |
 | **A faster session start** in repositories with many task records | You wait seconds less each time a session starts |
 | **A review page that keeps your notes** when the connection breaks or the page is loaded again | No typed text is lost, and no note is stored twice |
-| **The branching rule in words:** work starts from the latest `main`, and only a feature has a shared branch | There is one answer to the question where a branch starts |
+| **The branching rule in words:** work starts from the latest `main`. Only a feature has a shared branch, and its tasks start from there, with the exceptions that the rule names | There is one answer to the question where a branch starts |
 | **A shared design package** for pages that CodeFlow makes | Colors, sizes and parts come from one place, in light and dark |
-| **`codeflow test` repeats failed targets** in every progress line | You see a failure at once, and can stop a long run early |
+| **`codeflow test` repeats the names of failed targets** in every progress line | You see a failure at once, and can stop a long run early |
 
 These five are planned for 4.3.0 as well, but most of them are not built yet.
 One that is not on `main` on 28 December comes with 4.4.0:
@@ -89,7 +90,7 @@ One that is not on `main` on 28 December comes with 4.4.0:
 
 | What comes | Why it helps you |
 |---|---|
-| **A warning when a change is merged while its task is still open** | The task list stays true. The warning names the task and the command that closes it |
+| **A warning in the checks of a pull request,** before the merge, when its task is still open | The warning names the task and the command that closes it. The open task alone does not stop the merge; every other required check still can |
 | **A list of merged tasks whose record is still open,** from `codeflow doctor` | You find forgotten records with one command |
 | **A new state, "Replaced",** for a task that another one took over | Nobody starts work that is no longer wanted |
 | The parts from the second table above that missed 4.3.0 | As described there |
@@ -105,7 +106,7 @@ the warning, which stays until the task is closed.
 
 ### What has to be proven
 
-- A ready pull request whose task is open passes and shows the warning.
+- A ready pull request whose only gap is the open task passes with the warning.
 - The other checks of task records refuse what they refused before.
 - Closing a task still needs its proof.
 - A program that reads the board shows a replaced task correctly.
@@ -113,8 +114,10 @@ the warning, which stays until the task is closed.
 ### What would make the day wrong
 
 - 4.3.0 is late.
-- No reader for the second board format is ready. The new state then waits for
-  4.5.0, and the rest goes out on its day.
+- The first program that reads the second board format is not ready on 2 January.
+  The new state then waits for 4.5.0, and the rest of 4.4.0 keeps its day.
+- That program is ready but fails on 3 January, when it goes into use just before
+  the release. Then all of 4.4.0 moves by a day.
 
 ## 4.5.0, planned for 7 January 2027
 
@@ -122,12 +125,13 @@ the warning, which stays until the task is closed.
 
 | What comes | Why it helps you |
 |---|---|
-| **A warning when work starts from another task's branch.** One release later this start is refused | You learn of the problem before it causes a conflict |
+| **A warning when you start work with `--on`** from another task's branch, or from another feature's shared branch. One release later this start is refused | You learn of the problem before it causes a conflict |
 | **Checks that read the newest shared branch** ([TSK-416](../../project-management/tasks/TSK-416.md)) | An outdated local copy no longer decides whether your push passes |
 | **A clean merge of `main` keeps its review** ([TSK-1434](../../project-management/tasks/TSK-1434.md)), and a merge repaired by hand reopens only its difference ([TSK-1435](../../project-management/tasks/TSK-1435.md)) | You do not review the same work twice |
-| **A feature reaches `main` once, complete** ([TSK-1437](../../project-management/tasks/TSK-1437.md)). An open task in it gives a warning | `main` holds no half features by accident |
+| **A check for features that you mark to reach `main` once and complete** ([TSK-1437](../../project-management/tasks/TSK-1437.md)). Milestones and unmarked features keep today's way | You see an open task before the feature goes to `main`. It is a warning, so an incomplete feature can still be merged |
 | **Clearer planning changes:** a criterion that is added, removed, reworded or moved to another feature is named ([TSK-1061](../../project-management/tasks/TSK-1061.md), [TSK-1158](../../project-management/tasks/TSK-1158.md)) | A goal cannot disappear unnoticed |
-| **A test setting for each target branch** in `codeflow integrate` | Landing on a shared branch runs the matching tests. The full test runs once, before `main` |
+| **Fewer refusals about records:** one pull request can name several tasks, a late clean-up only warns, and so does a harmless change to a finished task | Your work stops less often over a record. A finished task that loses or changes a criterion is still refused |
+| **A test setting for each target branch** in `codeflow integrate`. Without it nothing changes | A landing on a shared branch that you name there runs the matching tests. A long test that does not name the files it covers is not run there and is listed as still owed. `main` always gets the full test |
 | **Documentation and presentations in one new look,** with the same menu and top bar ([TSK-1160](../../project-management/tasks/TSK-1160.md)) | Pages are easier to read on a phone, with the keyboard, in light and in dark |
 | **Fewer false refusals of the guard,** the rest of [TSK-1621](../../project-management/tasks/TSK-1621.md) that is ready by then | Harmless commands stop less often |
 
@@ -140,7 +144,7 @@ the warning, which stays until the task is closed.
 
 ### What has to be proven
 
-- Starting from another task's branch still works and prints the warning.
+- A start with `--on` still works and prints the warning.
 - A clean merge passes, and a changed one asks for a review.
 - With the new test setting, `main` still gets the full test, even when the
   setting names `main`. Without the setting nothing changes.
@@ -154,8 +158,8 @@ the warning, which stays until the task is closed.
 
 ## After 4.5.0
 
-- **5.0.0** refuses a start from another task's branch. That is a breaking
-  change. It has no day yet.
+- **5.0.0** refuses the start with `--on`. That is a breaking change. It has no
+  day yet, and it does not notice a branch that you make by hand.
 - **No day is planned** for stricter code checks and for work that is passed
   between agents. A new strict check first has to name a real fault that it
   would have caught.
@@ -167,52 +171,18 @@ the warning, which stays until the task is closed.
 | What you notice | What to do, and when it changes |
 |---|---|
 | **A push runs no tests.** Since 4.1.0 it runs only `codeflow ci` and, where you use it, the check before a release. Some pages, among them [Troubleshooting](../troubleshooting.md), still say that quick targets run | Run `codeflow test` yourself. The pages are corrected with the common rules for tests |
-| **The guard sometimes refuses a harmless command,** mostly one that holds program text or a value the shell fills in | Follow the way the message names. Fewer cases with 4.3.0 and 4.5.0 |
+| **The guard sometimes refuses a harmless command,** mostly one that holds program text or a value the shell fills in | Follow the way the message names. Clearer messages come with 4.3.0 or 4.4.0, fewer cases with 4.5.0 |
 | **A long test run names a failed target only once,** when it ends | Read the earlier lines of the output. Better with 4.3.0 |
 | **A session starts slowly** in a repository with hundreds of task records. In this one it took about 20 seconds | Faster with 4.3.0 |
 | **An upgrade needs two pull requests:** first the version, then the new files and settings | Follow the order in the [adoption guide](../adoption.md). Until the second is in, the new version works with your old rules |
 | **An update keeps the values you set.** If your settings refuse a rule of form today, they still refuse after 4.3.0 | Change the value in `.codeflow/policy.json` yourself |
 | **Your own script for dependency exceptions is yours.** An update does not change how it treats an expired date | Change the script if you want a warning there too |
 | **`codeflow integrate` runs the full test for every landing** | A setting for each branch comes with 4.5.0 |
-| **On a public GitHub repository the policy check may not run.** Since 2 December 2026 GitHub blocks its trigger, `pull_request_target`, [by default](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2). A pull request that needs the check then cannot merge | An administrator allows this event in the Actions policies of the repository, for `codeflow-policy.yml` alone |
-| **At the minimal tier `codeflow task new` can give a number that is already used,** because it does not ask the shared list of numbers there | Look at your existing records first. The repair has no day yet |
+| **On a public GitHub repository the policy check may not run.** [GitHub announced](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2) that it blocks the trigger, `pull_request_target`, by default from 2 December 2026. In an affected repository a pull request that needs the check cannot merge | First make sure that your `codeflow-policy.yml` never runs code of a pull request with secrets or a strong token. The shipped file only reads that code as data. Then an administrator allows the event for this one workflow |
+| **At the minimal tier two separate checkouts can give the same task number,** because `codeflow task new` there sees only what its own checkout holds or has fetched | Run `git fetch` first. Two people can still get the same number at the same time. The repair has no day yet |
 | **The board cannot set a card to "Done" by hand** | Close the task with its proof. This is on purpose |
 | **On native Windows there is less protection** than on macOS and Linux | See [the comparison](../harness-posture.md) |
 
-## Not planned yet: local copies of a repository
-
-An agent may not make a local copy (`git clone`) of the repository it works in.
-A second work folder (`git worktree`) does the same job today, so this has no
-day. The work starts when a recorded case shows that a second work folder was
-not enough. These cases are kept for that day.
-
-- **Aim:** a copy of the repository in which the agent works, and of nothing else.
-- **Off by default.** Only a setting on the merged `main` turns it on.
-- **What the guard cannot decide, it refuses.**
-- **The one allowed form,** alone on its line:
-  `git clone --no-local --template= <source> <target>`
-
-| # | Case | Result |
-|---|---|---|
-| 1 | Setting on, source written out in full, new folder in the session's scratch space | Allowed |
-| 2 | Setting missing, empty, unreadable, or only on a branch | Refused |
-| 3 | The source is another repository on the computer | Refused |
-| 4 | The source is relative, holds `~`, `..`, a variable or a substitution, or is an address, `file://` or a bundle | Refused |
-| 5 | A link on the way to the source leads to another repository. The resolved place counts, not the text | Refused |
-| 6 | A parent folder of the target is a link that leads out of the scratch space | Refused |
-| 7 | The target exists already, even as an empty folder or a link | Refused |
-| 8 | The target lies in a repository, a `.git` folder, a work folder, or a folder with rules or hooks | Refused |
-| 9 | Shared files: without `--no-local`, or with `--local`, `--shared`, `--reference` or `--dissociate` | Refused |
-| 10 | After an allowed copy no file is the same file on disk as one of the source, and the copy borrows no objects | Proven on disk |
-| 11 | After an allowed copy: commit, clean up and change settings in the copy | The source stays the same, byte for byte |
-| 12 | Any other option, such as `--config`, `--upload-pack`, `--separate-git-dir`, `--recurse-submodules`, `--bare` or `--mirror` | Refused |
-| 13 | The environment holds a `GIT_` variable that changes the copy, such as `GIT_DIR` or `GIT_CONFIG_*` | Refused |
-| 14 | The user's or the system's settings change the source address, the hook folder or a filter program, or add submodules | Refused |
-| 15 | Only a sign-in helper is configured. A copy on the same computer starts none | Allowed; a test proves that the helper did not run |
-| 16 | A second command, a pipe, a redirection or `&` on the same line | Refused |
-| 17 | A push from the copy back to the source or to a server | Refused, or judged by the rules of the target; never freer |
-| 18 | The source borrows objects from another folder | Refused before Git starts |
-
-The setting would work only where the sandbox refuses writes outside the scratch
-space and the session's own work folder. The guards protect against mistakes and
-are no hard boundary; [the security policy](../SECURITY.md) says so.
+**Local copies.** An agent cannot make a local copy (`git clone`) of the
+repository it works in. A second work folder (`git worktree`) does the job, and
+there is no day for a change.
