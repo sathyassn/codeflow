@@ -144,6 +144,15 @@ fn boundary(repo: &Repository) -> Result<Rc<HashSet<Oid>>, Error> {
     Ok(Rc::clone(&metadata.boundary))
 }
 
+/// Whether this clone is shallow anywhere. A read that may stop before a
+/// boundary cannot vouch for the range beyond it.
+///
+/// # Errors
+/// Refuses overlays or an unreadable shallow boundary.
+pub(super) fn is_shallow(repo: &Repository) -> Result<bool, Error> {
+    Ok(!boundary(repo)?.is_empty())
+}
+
 fn complete(boundary: &HashSet<Oid>, oid: Oid) -> Result<(), Error> {
     if boundary.contains(&oid) {
         return Err(unverified(format!(

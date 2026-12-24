@@ -1,5 +1,5 @@
-//! Whether each of many branch tips has landed on one target, with every
-//! commit and every commit's changed paths read once per run.
+//! Whether each of many branch tips has landed on one target, with one read
+//! of the commits and of their changed paths for all tips.
 //!
 //! [`readiness::landed`](super::readiness) judges one tip alone: it walks the
 //! target's history and diffs its commits again for each branch, which took
@@ -79,6 +79,9 @@ impl<'r> Landings<'r> {
         if one_by_one() {
             return;
         }
+        if history::is_shallow(self.repo) != Ok(false) {
+            return;
+        }
         let (mut own, mut theirs) = (HashSet::new(), HashSet::new());
         let mut ranges = Vec::new();
         for tip in tips {
@@ -128,8 +131,9 @@ impl<'r> Landings<'r> {
     /// `None` when the shared reads do not settle it.
     fn shared_verdict(&mut self, tip: Oid, target: Oid) -> Option<bool> {
         // The one-tip check refuses a history whose metadata changed during
-        // the run; so does this one, by handing the tip to it.
-        if history::check(self.repo).is_err() {
+        // the run, and a shallow cut anywhere in the range; so does this one,
+        // by handing the tip to it.
+        if history::check(self.repo).is_err() || history::is_shallow(self.repo) != Ok(false) {
             return None;
         }
         let added = match self.ranges.get(&(target, tip))? {
@@ -214,6 +218,8 @@ impl<'r> Landings<'r> {
     /// `None` when `target` reaches `tip`. Newest first, each side marks what
     /// it reaches until only shared commits are left. That finds a contained
     /// tip whatever the commit dates are: no commit between the two is shared.
+    /// A commit that only one side reaches and that cannot be read is an
+    /// error, also when the target is known to reach `tip`.
     fn sides(&mut self, tip: Oid, target: Oid) -> Result<Option<Sides>, git2::Error> {
         let mut marks = HashMap::from([(tip, TIP), (target, TARGET)]);
         // Queued commits that only one side is known to reach.
@@ -244,15 +250,17 @@ impl<'r> Landings<'r> {
                 }
                 *known |= mark;
                 if *known == BOTH {
-                    if *parent == tip {
-                        return Ok(None);
-                    }
                     open.remove(parent);
                 } else {
                     open.insert(*parent);
                 }
                 queue.push((self.node(*parent)?.time, *parent));
             }
+        }
+        // Said only now: the other sides of the target had to be read too, as
+        // the search for one tip reads them before it answers.
+        if marks[&tip] == BOTH {
+            return Ok(None);
         }
         let side = |wanted: u8| {
             marks

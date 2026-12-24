@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use git2::{Oid, Repository};
 
 use super::super::readiness::{backlog, landed, State, SPAWNS};
-use super::super::work_start::RECORD_PARSES;
+use super::super::work_start::{records_from_tree, RECORD_PARSES};
 use super::{history, parse_raw, Landings};
 
 thread_local! {
@@ -465,6 +465,138 @@ fn what_cannot_be_read_gives_the_same_answer() {
         f.without_object(&object, || f.assert_same(case));
     }
     f.assert_same("everything back in place");
+}
+
+/// `main` takes in a branch and an old side line with one merge of three
+/// parents. The search for the branch ends at once, and must still not call
+/// it landed when the third side cannot be read to its end.
+#[test]
+fn a_side_that_cannot_be_read_beside_a_landed_branch_proves_nothing() {
+    let f = Fixture::new();
+    f.task("TSK-001", "main", "[]");
+    f.commit("base.txt", "base\n");
+    let side = f.branch("side", "main", &["s1.txt", "s2.txt", "s3.txt"]);
+    let work = f.branch("task/TSK-001-work", "main", &["work.txt"]);
+    f.git(&["switch", "-q", "main"]);
+    let first = f.commit("main.txt", "main\n");
+    let tree = f.git(&["rev-parse", "main^{tree}"]);
+    let parents = ["-p", &first, "-p", &work[0], "-p", &side[2]];
+    let merge = [&["commit-tree", &tree, "-m", "land"][..], &parents[..]].concat();
+    let merge = f.git(&merge);
+    f.git(&["reset", "-q", "--hard", &merge]);
+    f.git(&["branch", "-D", "side"]);
+
+    let verdicts = |case: &str| {
+        let repo = Repository::open(f.root()).unwrap();
+        let _judgment = history::judgment();
+        let (tip, target) = (
+            Oid::from_str(&work[0]).unwrap(),
+            Oid::from_str(&merge).unwrap(),
+        );
+        let mut shared = Landings::new(&repo, f.root());
+        shared.prepare(target, [tip]);
+        let verdict = shared.landed(tip, target);
+        assert_eq!(verdict, landed(&repo, f.root(), tip, target), "{case}");
+        verdict
+    };
+    assert!(verdicts("the whole history"));
+    f.assert_same("the whole history");
+    assert_eq!(f.state("TSK-001"), State::Landed);
+
+    for cut in [&side[2], &side[0]] {
+        f.with_git_file("shallow", &format!("{cut}\n"), || {
+            assert!(!verdicts("a shallow side"));
+            f.assert_same("a shallow side");
+            assert_eq!(f.state("TSK-001"), State::Active);
+        });
+        f.without_object(cut, || {
+            assert!(!verdicts("a side without a commit"));
+            f.assert_same("a side without a commit");
+            assert_eq!(f.state("TSK-001"), State::Active);
+        });
+    }
+}
+
+/// A record parsed before does not stand in for one that the repository read
+/// now cannot give.
+#[test]
+fn a_parsed_record_is_given_only_while_its_blob_reads() {
+    let f = every_case();
+    let records = |root: &Path| {
+        let repo = Repository::open(root).unwrap();
+        let tree = repo.revparse_single("main^{tree}").unwrap();
+        records_from_tree(&repo, tree.as_tree().unwrap())
+            .map(|records| records.len())
+            .map_err(|error| error.to_string())
+    };
+    let blob = |id: &str| f.git(&["rev-parse", &format!("main:project-management/{id}.md")]);
+    let (record, other) = (blob("tasks/TSK-005"), blob("tasks/TSK-006"));
+    let object = |id: &str| f.root().join(".git/objects").join(&id[..2]).join(&id[2..]);
+
+    let _judgment = history::judgment();
+    let all = records(f.root()).unwrap();
+    RECORD_PARSES.with(|count| count.set(0));
+    assert_eq!(records(f.root()), Ok(all));
+    assert_eq!(RECORD_PARSES.with(Cell::get), 0, "parsed once");
+    f.without_object(&record, || {
+        let error = records(f.root()).unwrap_err();
+        assert!(error.contains("TSK-005"), "{error}");
+        // An object file is there, but holds another content.
+        fs::write(object(&record), fs::read(object(&other)).unwrap()).unwrap();
+        let error = records(f.root()).unwrap_err();
+        assert!(error.contains("TSK-005"), "{error}");
+        fs::remove_file(object(&record)).unwrap();
+    });
+    assert_eq!(records(f.root()), Ok(all));
+
+    // Another repository with the same tree, but without this record.
+    let second = tempfile::tempdir().unwrap();
+    let copy = Repository::init_bare(second.path()).unwrap();
+    for folder in fs::read_dir(f.root().join(".git/objects")).unwrap() {
+        let folder = folder.unwrap();
+        let to = copy.path().join("objects").join(folder.file_name());
+        fs::create_dir_all(&to).unwrap();
+        for file in fs::read_dir(folder.path()).unwrap() {
+            let file = file.unwrap();
+            if file.path() != object(&record) {
+                fs::copy(file.path(), to.join(file.file_name())).unwrap();
+            }
+        }
+    }
+    let main = Oid::from_str(&f.git(&["rev-parse", "main"])).unwrap();
+    copy.reference("refs/heads/main", main, true, "copy")
+        .unwrap();
+    let error = records(second.path()).unwrap_err();
+    assert!(error.contains("TSK-005"), "{error}");
+}
+
+/// Orient reads the history facts again for the line rows, so an overlay or
+/// a shallow cut that appears after the tasks line is seen there.
+#[test]
+fn the_line_rows_see_history_metadata_that_changed_after_the_tasks_line() {
+    let f = every_case();
+    let base = f.git(&["rev-parse", "task/TSK-012-at-base"]);
+    for (path, refusal) in [
+        ("info/grafts", "overlays its recorded history"),
+        ("shallow", "this clone is shallow"),
+    ] {
+        let file = f.root().join(".git").join(path);
+        let (put, text) = (file.clone(), format!("{base}\n"));
+        crate::hooks::orient::BEFORE_LINES.with(|step| {
+            *step.borrow_mut() = Some(Box::new(move || {
+                fs::create_dir_all(put.parent().unwrap()).unwrap();
+                fs::write(&put, text).unwrap();
+            }));
+        });
+        let text = crate::hooks::orient::generate(f.root()).into_string();
+        fs::remove_file(&file).unwrap();
+        assert!(text.contains("landed 7"), "{path}: {text}");
+        let rows = text.split("integration lines unavailable: ").nth(1);
+        assert!(
+            rows.is_some_and(|rows| rows.contains(refusal)),
+            "{path}: {text}"
+        );
+    }
 }
 
 #[test]

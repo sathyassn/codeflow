@@ -3889,39 +3889,81 @@ thread_local! {
 type ParsedRecords = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
 
 thread_local! {
-    /// What the current [`history::judgment`] has parsed. A blob id names its
-    /// content, so lines and dependencies that share a record parse it once.
-    static PARSED_RECORDS: std::cell::RefCell<ParsedRecords> =
-        std::cell::RefCell::new(ParsedRecords::new());
+    /// What the current [`history::judgment`] or [`parsed_records`] scope has
+    /// parsed, by repository. A blob id names its content, so lines and
+    /// dependencies that share a record parse it once.
+    static PARSED_RECORDS: std::cell::RefCell<std::collections::HashMap<PathBuf, ParsedRecords>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// How many [`parsed_records`] scopes are open on this thread.
+    static RECORD_SCOPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Keeps parsed records over several judgments, and nothing else: each
+/// judgment inside still reads the history facts for itself.
+#[must_use]
+pub(crate) struct RecordScope {
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+/// Begin a scope that parses each record content once. Every read still
+/// takes the content from the repository it was asked of.
+pub(crate) fn parsed_records() -> RecordScope {
+    RECORD_SCOPES.with(|open| open.set(open.get() + 1));
+    RecordScope {
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for RecordScope {
+    fn drop(&mut self) {
+        RECORD_SCOPES.with(|open| open.set(open.get() - 1));
+        clear_parsed_records();
+    }
+}
+
+/// Forget the parsed records once no judgment and no scope is open.
 pub(super) fn clear_parsed_records() {
-    PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+    if !keeps_parsed_records() {
+        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+    }
 }
 
-/// The record in `blob`. `read` gives its checked text, and runs once per
-/// judgment; a content that could not be read is an error and is not kept.
+fn keeps_parsed_records() -> bool {
+    history::in_judgment() || RECORD_SCOPES.with(std::cell::Cell::get) > 0
+}
+
+/// The record that `text` holds, the content of `blob` as `repo` just gave
+/// it. Only the parse is saved: a content that `repo` cannot read now never
+/// gets here, whatever was parsed before.
 fn record_in_blob(
+    repo: &Repository,
     blob: Oid,
     kind: RecordKind,
-    read: impl FnOnce() -> Result<String, String>,
-) -> Result<Result<Record, String>, String> {
-    let known = PARSED_RECORDS.with(|parsed| parsed.borrow().get(&(blob, kind)).cloned());
+    text: &str,
+) -> Result<Record, String> {
+    let known = PARSED_RECORDS.with(|parsed| {
+        let parsed = parsed.borrow();
+        parsed.get(repo.commondir())?.get(&(blob, kind)).cloned()
+    });
     if let Some(record) = known {
-        return Ok(record);
+        return record;
     }
-    let record = parse_record(&read()?, kind);
+    let record = parse_record(text, kind);
     #[cfg(test)]
     {
         RECORD_PARSES.with(|parses| parses.set(parses.get() + 1));
         if super::landings::one_by_one() {
-            return Ok(record);
+            return record;
         }
     }
-    if history::in_judgment() {
-        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().insert((blob, kind), record.clone()));
+    if keeps_parsed_records() {
+        PARSED_RECORDS.with(|parsed| {
+            let mut parsed = parsed.borrow_mut();
+            let of_repo = parsed.entry(repo.commondir().to_path_buf()).or_default();
+            of_repo.insert((blob, kind), record.clone());
+        });
     }
-    Ok(record)
+    record
 }
 
 pub(crate) fn records_from_tree(
@@ -3971,7 +4013,7 @@ pub(crate) fn records_from_tree_matching(
         if !include(path, kind) {
             return crate::git::Walk::Continue;
         }
-        let record = record_in_blob(entry.id(), kind, || {
+        let record = (|| {
             // A record's size is read from its object header before its bytes,
             // so a hostile tip cannot make every reader load it.
             let (size, _) = odb
@@ -3985,10 +4027,10 @@ pub(crate) fn records_from_tree_matching(
             let blob = repo
                 .find_blob(entry.id())
                 .map_err(|_| format!("{path}: cannot read blob"))?;
-            std::str::from_utf8(blob.content())
-                .map(str::to_owned)
-                .map_err(|_| format!("{path}: record is not UTF-8"))
-        });
+            let text = std::str::from_utf8(blob.content())
+                .map_err(|_| format!("{path}: record is not UTF-8"))?;
+            Ok(record_in_blob(repo, entry.id(), kind, text))
+        })();
         let record = match record {
             Ok(record) => record,
             Err(error) => {

@@ -5,9 +5,11 @@
   session start text, `codeflow orient`, `codeflow work next` and
   `codeflow status` walked the history of `main` again for every task branch,
   and read every work record again for each integration line and each
-  dependency on another line. Each commit and each record is now read once per
-  run, and one Git process names the changed paths. The answers are the same:
-  what the shared read cannot settle, such as a shallow clone or a missing
-  object, goes to the earlier check for that branch or line. Nothing is kept
-  between runs. A branch that landed as a squash or a rebase still takes one
-  `git cherry` process each.
+  dependency on another line. The branches now share one read of the history,
+  the integration lines share another, and one Git process names the changed
+  paths for each target. A record is still read from the repository each time,
+  but its content is parsed once. The answers are the same: a shallow clone, a
+  missing commit and anything else the shared read cannot settle go to the
+  earlier check for that branch or line. Nothing is kept between runs. A
+  branch that landed as a squash or a rebase still takes one `git cherry`
+  process each, and a shallow clone is as slow as before.

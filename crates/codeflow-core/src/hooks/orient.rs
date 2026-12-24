@@ -17,6 +17,13 @@ use super::repo::RepoInfo;
 /// Base digest guideline from the charter; line and epic inventories are complete.
 pub const MAX_LINES: usize = 30;
 
+#[cfg(test)]
+thread_local! {
+    /// Test only: runs once between the tasks line and the line rows.
+    pub(crate) static BEFORE_LINES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Generate the orient digest for the project at `root`.
 ///
 /// Returns an empty string when orient is disabled in `project.toml`.
@@ -28,9 +35,10 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         return crate::git::TextBlock::new();
     }
 
-    // One read-only judgment for the whole digest: the tasks line and the
-    // line rows share the history facts and the work records they read.
-    let _judgment = crate::workgraph::history::judgment();
+    // The tasks line and the line rows parse each work record once. Each
+    // still takes its own snapshot of the history facts, so an overlay that
+    // appears in between is seen.
+    let _records = crate::workgraph::work_start::parsed_records();
     // Orient is a read command (SPC-013 R-103): it never fetches, so line
     // rows show the remote-tracking refs as last fetched.
     let remote = line_remote(root);
@@ -106,6 +114,10 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         let _ = writeln!(out, "read: {}", pointers.join(" · "));
     }
 
+    #[cfg(test)]
+    if let Some(step) = BEFORE_LINES.with(std::cell::RefCell::take) {
+        step();
+    }
     append_line_drift(
         root,
         remote,
