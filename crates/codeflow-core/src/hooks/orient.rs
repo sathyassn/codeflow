@@ -44,7 +44,7 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
     let remote = line_remote(root);
     // One backlog read serves the tasks line and the open-epic counts.
     let backlog = match crate::workgraph::durable_work_tracking_enabled(root) {
-        Ok(true) => crate::workgraph::readiness::backlog(root).map(Some),
+        Ok(true) => crate::workgraph::readiness::backlog_to_show(root).map(Some),
         Ok(false) => Ok(None),
         Err(error) => Err(error.to_string()),
     };

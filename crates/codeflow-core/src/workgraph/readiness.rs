@@ -999,15 +999,28 @@ fn tasks_of_tip<'a>(
     here
 }
 
+/// The [`backlog`] for a caller that only shows it (`orient`, `work next` and
+/// `status`): the targets and the dependencies on other lines hold mostly the
+/// same records, so each blob is opened once for this one view. A caller that
+/// writes anything from the answer uses [`backlog`].
+///
+/// # Errors
+///
+/// Returns the reason when the repository or a target tip cannot be read.
+pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
+    let _view = super::work_start::records_once();
+    backlog(repo_root)
+}
+
 /// Compute the backlog from the last-fetched refs. Makes no network call.
+/// Every read of a record opens and checks its blob, unless the caller has
+/// opened a view of its own ([`backlog_to_show`]).
 ///
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
-    // The targets and the dependencies on other lines hold mostly the same
-    // records: each blob is opened once for this one view.
-    let _view = (history::judgment(), super::work_start::records_once());
+    let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
@@ -1485,13 +1498,15 @@ fn completion_bound(
 /// than judged by the first name. The remote is chosen by this reader's own
 /// rule (see `tracking` below), which differs from `work start`'s. Makes no
 /// network call and writes nothing. The coordination ledger calls this only
-/// within its bounded record observer.
+/// within its bounded record observer, and saves what it observes: so this
+/// reads every record itself, also inside a view that is open around it.
 ///
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 #[allow(clippy::too_many_lines)]
 pub fn target_tasks(repo_root: &Path) -> Result<BTreeMap<String, TargetTask>, String> {
+    let _own_reads = super::work_start::records_anew();
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
@@ -2067,6 +2082,7 @@ pub fn claim_on(
     task_id: &str,
     pins: &[super::work_start::ReviewedPin],
 ) -> Result<Claim, String> {
+    let _own_reads = super::work_start::records_anew();
     refresh_claim(repo_root, task_id)?;
     let declared = claim_target(repo_root, task_id)?
         .ok_or_else(|| format!("{task_id} has no visible record with an integration_target"))?;
@@ -4359,7 +4375,7 @@ mod tests {
 
         let _judgment = history::judgment();
         assert_eq!(
-            entry(&backlog(root).unwrap(), "TSK-001").state,
+            entry(&backlog_to_show(root).unwrap(), "TSK-001").state,
             State::Ready
         );
         std::fs::rename(&object, &aside).unwrap();
@@ -4367,7 +4383,7 @@ mod tests {
         assert!(refused.contains("tasks/TSK-002.md"), "{refused}");
         std::fs::rename(&aside, &object).unwrap();
 
-        // The claim comes straight after a view that has read every record.
+        // The claim comes straight after a backlog that has read every record.
         assert!(backlog(root).is_ok());
         OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
         RECORD_PARSES.with(|parses| parses.set(0));

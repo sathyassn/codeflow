@@ -3884,7 +3884,7 @@ thread_local! {
     /// How many record contents `records_from_tree` has parsed on this thread.
     pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The record blobs `records_from_tree` has opened on this thread.
-    pub(super) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
+    pub(crate) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -3911,11 +3911,13 @@ pub(crate) struct RecordScope {
 /// Begin a scope that opens, checks and parses each record blob once, for
 /// one read-only call that shows a picture of one moment. The outermost scope
 /// starts empty, so its first read of a blob is always a real one, and leaves
-/// nothing behind. Whatever claims, starts, lands or writes work never opens
-/// this scope: outside it every read opens the blob again.
+/// nothing behind. Only a caller that shows its answer opens this scope:
+/// `orient`, `work next` and `status`. Whatever claims, starts, lands or
+/// writes anything never does: outside it every read opens the blob again.
 ///
-/// Known limit: when another repository takes this one's path during the
-/// call, a blob it lacks is noticed by the next call, not by this one.
+/// Known limit of these showing callers: when another repository takes this
+/// one's path during the call, a blob it lacks is noticed by the next call,
+/// not by this one.
 pub(crate) fn records_once() -> RecordScope {
     if RECORD_SCOPES.with(std::cell::Cell::get) == 0 {
         PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
@@ -3934,6 +3936,32 @@ impl Drop for RecordScope {
         if !in_records_once() {
             PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
         }
+    }
+}
+
+/// Sets aside every open [`records_once`] scope and what this thread has
+/// parsed, and puts both back at its end.
+#[must_use]
+pub(super) struct OwnReads {
+    scopes: usize,
+    parsed: std::collections::HashMap<PathBuf, ParsedRecords>,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+/// Read every record anew until the guard ends, whatever is open around it:
+/// for a claim, and for an answer that a caller may write down.
+pub(super) fn records_anew() -> OwnReads {
+    OwnReads {
+        scopes: RECORD_SCOPES.with(|open| open.replace(0)),
+        parsed: PARSED_RECORDS.with(std::cell::RefCell::take),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for OwnReads {
+    fn drop(&mut self) {
+        RECORD_SCOPES.with(|open| open.set(self.scopes));
+        PARSED_RECORDS.with(|parsed| parsed.replace(std::mem::take(&mut self.parsed)));
     }
 }
 

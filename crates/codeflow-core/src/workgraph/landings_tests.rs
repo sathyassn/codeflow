@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 
 use git2::{Oid, Repository};
 
-use super::super::readiness::{backlog, landed, State, SPAWNS};
-use super::super::work_start::{kept_records, records_from_tree, OPENED_BLOBS, RECORD_PARSES};
+use super::super::readiness::{backlog, backlog_to_show, landed, target_tasks, State, SPAWNS};
+use super::super::work_start::{
+    kept_records, records_from_tree, records_once, OPENED_BLOBS, RECORD_PARSES,
+};
 use super::{history, parse_raw, Landings};
 
 thread_local! {
@@ -113,16 +115,18 @@ impl Fixture {
             .collect()
     }
 
-    /// The backlog's whole answer, or its error.
+    /// The shown backlog's whole answer, or its error.
     fn answer(&self) -> String {
-        format!("{:#?}", backlog(self.root()))
+        format!("{:#?}", backlog_to_show(self.root()))
     }
 
     /// The shared reads answer as the reads before did, for the backlog and
     /// for the session start text.
     fn assert_same(&self, case: &str) {
         let before = as_before(|| self.answer());
-        assert_eq!(self.answer(), before, "{case}: backlog");
+        assert_eq!(self.answer(), before, "{case}: shown backlog");
+        let own = format!("{:#?}", backlog(self.root()));
+        assert_eq!(own, before, "{case}: backlog");
         let text = || crate::hooks::orient::generate(self.root()).into_string();
         let before = as_before(text);
         assert_eq!(text(), before, "{case}: session start text");
@@ -654,7 +658,59 @@ fn a_record_blob_that_cannot_be_read_is_named_as_before() {
     f.assert_same("everything back in place");
 }
 
-/// A backlog inside a longer judgment, as in `codeflow status`, neither
+/// What a follow-up command saves is read for itself: `target_tasks`, alone
+/// or for an observed link, opens every record blob as often as without the
+/// shared reads, also after a shown backlog and inside a view still open.
+#[test]
+fn what_a_follow_up_saves_is_read_for_itself() {
+    use crate::coord::{due, reference, transition};
+    let (f, _) = with_a_second_line();
+    let root = f.root();
+    f.git(&["remote", "add", "origin", &root.display().to_string()]);
+    f.git(&["fetch", "-q", "origin"]);
+    let tasks = || target_tasks(root).unwrap();
+    let alone = opened(|| assert!(as_before(tasks)["TSK-005"].claimed));
+    let distinct: BTreeSet<_> = alone.iter().collect();
+    assert!(alone.len() > 2 * distinct.len(), "{}", alone.len());
+
+    // As `follow add` and `follow check` observe the link they save.
+    let link = reference::Link {
+        kind: reference::LinkKind::Prerequisite,
+        target: reference::Target::Record {
+            id: "TSK-005".into(),
+            uid: None,
+            repository: String::new(),
+        },
+    };
+    let ledger = transition::Ledger::default();
+    let observe = || {
+        let mut observer = due::RepoObserver::new(root, false);
+        due::observe(&link, &ledger, &[], &mut observer).state
+    };
+    let each_reads = |when: &str| {
+        assert_eq!(opened(|| drop(tasks())), alone, "{when}");
+        let observed = opened(|| assert_eq!(observe(), "claimed", "{when}"));
+        assert_eq!(observed, alone, "observed {when}");
+    };
+    each_reads("alone");
+    assert!(backlog_to_show(root).is_ok());
+    each_reads("after a shown backlog");
+
+    let _view = records_once();
+    assert!(backlog_to_show(root).is_ok());
+    let kept = kept_records();
+    assert!(kept > 0);
+    each_reads("inside an open view");
+    let record = f.git(&["rev-parse", "main:project-management/tasks/TSK-005.md"]);
+    f.without_object(&record, || {
+        assert!(backlog_to_show(root).is_ok(), "the view has the record");
+        assert!(target_tasks(root).is_err());
+        assert_eq!(observe(), "unknown");
+    });
+    assert_eq!(kept_records(), kept, "the view goes on");
+}
+
+/// A shown backlog inside a longer judgment, as in `codeflow status`, neither
 /// trusts what was read before it nor passes on what it read itself.
 #[test]
 fn the_records_of_one_backlog_stay_inside_it() {
@@ -667,10 +723,10 @@ fn the_records_of_one_backlog_stay_inside_it() {
     let _judgment = history::judgment();
     assert!(read());
     f.without_object(&record, || {
-        assert!(backlog(f.root()).is_err(), "read again at its start");
+        assert!(backlog_to_show(f.root()).is_err(), "read again at start");
     });
     assert_eq!(kept_records(), 0, "after an error");
-    assert!(backlog(f.root()).is_ok());
+    assert!(backlog_to_show(f.root()).is_ok());
     assert_eq!(kept_records(), 0, "after an answer");
     f.without_object(&record, || {
         assert!(!read(), "read again after its end");

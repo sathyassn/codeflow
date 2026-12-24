@@ -186,7 +186,7 @@ pub fn collect_status(repo_root: &Path) -> StatusView {
 
     let work = collect_work(repo_root, &mut notes);
     let derived = match durable_work_tracking_enabled(repo_root) {
-        Ok(true) => match readiness::backlog(repo_root) {
+        Ok(true) => match readiness::backlog_to_show(repo_root) {
             Ok(backlog) => Some(backlog),
             Err(error) => {
                 notes.push(format!("derived task states unavailable: {error}"));

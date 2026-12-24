@@ -33,6 +33,9 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use crate::workgraph::work_start::OPENED_BLOBS;
+
 /// The limit of each observer and the freshness of a cached observation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -82,13 +85,24 @@ where
     F: FnOnce() -> T + Send + 'static,
 {
     let (send, receive) = std::sync::mpsc::channel();
+    // Test only: the record blobs the worker opened count for its caller.
+    #[cfg(test)]
+    let (tell, told) = std::sync::mpsc::channel::<Vec<git2::Oid>>();
     std::thread::Builder::new()
         .name("codeflow-observe".into())
         .spawn(move || {
-            let _ = send.send(work());
+            let answer = work();
+            #[cfg(test)]
+            let _ = tell.send(OPENED_BLOBS.with(std::cell::RefCell::take));
+            let _ = send.send(answer);
         })
         .ok()?;
-    receive.recv_timeout(limit).ok()
+    let answer = receive.recv_timeout(limit).ok();
+    #[cfg(test)]
+    if let Ok(opened) = told.try_recv() {
+        OPENED_BLOBS.with(|all| all.borrow_mut().extend(opened));
+    }
+    answer
 }
 
 /// The most output one observation keeps from each stream.

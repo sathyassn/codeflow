@@ -211,7 +211,7 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
             return 2;
         }
     };
-    let mut backlog = match readiness::backlog(&root) {
+    let mut backlog = match readiness::backlog_to_show(&root) {
         Ok(backlog) => backlog,
         Err(error) => {
             eprintln!(
