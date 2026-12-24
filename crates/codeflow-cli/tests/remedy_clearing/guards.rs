@@ -23,17 +23,41 @@ fn guard(root: &Path, which: &str, shell: &str) -> String {
     hook_with_stdin(root, &["hook", which], payload.as_bytes())
 }
 
-/// Run `codeflow <args>` in `root` with `input` on stdin.
+/// Run `codeflow <args>` in `root` with `input` on stdin; what it prints.
 fn hook_with_stdin(root: &Path, args: &[&str], input: &[u8]) -> String {
-    let mut child = command(exe().to_str().unwrap(), root)
-        .args(args)
+    let mut hook = command(exe().to_str().unwrap(), root);
+    hook.args(args);
+    text(&fed(hook, input))
+}
+
+/// `codeflow hook edit-guard` on a native edit of `root` by `tool`, with a
+/// home of its own: the guard inspects the harness settings in the home, and
+/// the developer's may be out of reach (TSK-1621).
+fn edit_guard(root: &Path, tool: &str, tool_input: &serde_json::Value) -> Output {
+    let payload = serde_json::json!({
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "cwd": root,
+    })
+    .to_string();
+    let mut hook = command(exe().to_str().unwrap(), root);
+    hook.args(["hook", "edit-guard"])
+        .env("HOME", home())
+        .env("USERPROFILE", home());
+    fed(hook, payload.as_bytes())
+}
+
+/// Run `hook` with `input` on stdin; its whole output, the exit status
+/// included.
+fn fed(mut hook: Command, input: &[u8]) -> Output {
+    let mut child = hook
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     child.stdin.take().unwrap().write_all(input).unwrap();
-    text(&child.wait_with_output().unwrap())
+    child.wait_with_output().unwrap()
 }
 
 /// The guard passes `shell` without a finding.
@@ -462,9 +486,344 @@ fn clears_interpreter_argument() {
         "exec-guard",
         "python3 tool.py < .codeflow/policy.json",
     );
+    // The edit tool is named for ordinary files and ruled out for this one.
+    assert!(
+        printed.contains("to change an ordinary source file, use your file-edit tool")
+            && printed.contains("enforcement files never change through the edit tool"),
+        "{printed}"
+    );
     let step = printed_command(&printed, "INTERPRETER_ARGUMENT", None);
     assert_passes(&root, "exec-guard", &step);
     run_printed(&root, &step, &[], &[]);
+}
+
+/// TSK-1621: a script that changes seven ordinary files, one of them named
+/// like a Git file, is refused with the edit tool named before the fetch
+/// route. With a protected file among the seven, or a target that comes in
+/// at run time, it stays refused, and `edit-guard` refuses the protected
+/// file too.
+#[test]
+fn a_script_over_ordinary_files_names_the_edit_tool_before_the_fetch() {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    let six = "docs/a.md docs/b.md docs/c.md docs/d.md docs/e.md docs/f.md";
+    let script = |seventh: &str| {
+        let list = six.replace(' ', "', '");
+        format!(
+            "python3 - <<'PY'\nfrom pathlib import Path\nfor name in ['{list}', '{seventh}']:\n    \
+             p = Path(name)\n    p.write_text(p.read_text().replace('old', 'new'))\nPY"
+        )
+    };
+    let edit = catalogued("SOURCE_FILE_EDIT").step.named();
+    let fetch = "use the configured remote's ordinary fetch";
+    for line in [
+        format!("{}\ngit diff --stat", script("config")),
+        format!("python3 tool.py {six} \"$X/config\""),
+    ] {
+        let out = guard(&root, "exec-guard", &line);
+        let printed = block(&out, "git.hook_integrity");
+        let (edit, fetch) = (printed.find(edit), printed.find(fetch));
+        assert!(
+            edit.is_some() && fetch.is_some() && edit < fetch,
+            "{line}: {out}"
+        );
+        assert!(
+            printed.contains("enforcement files never change through the edit tool"),
+            "{line}: {out}"
+        );
+    }
+    for protected in [
+        ".git/config",
+        ".codeflow/policy.json",
+        ".codeflow/git-hooks/pre-commit",
+        ".github/workflows/codeflow-ci.yml",
+    ] {
+        let line = script(protected);
+        let out = guard(&root, "exec-guard", &line);
+        assert!(out.contains("BLOCKED"), "{line}: {out}");
+        let input = serde_json::json!({"file_path": root.join(protected), "content": "x"});
+        let native = edit_guard(&root, "Write", &input);
+        assert_eq!(native.status.code(), Some(2), "{}", text(&native));
+        assert!(text(&native).contains("BLOCKED"), "{}", text(&native));
+    }
+    let at_run_time = format!("python3 tool.py {six} \"$X\"");
+    let out = guard(&root, "exec-guard", &at_run_time);
+    assert!(out.contains("BLOCKED"), "{at_run_time}: {out}");
+}
+
+/// TSK-1621: a line that copies a folder and then runs a build of the copy
+/// is refused by several rules, and every refusal of both guards names the
+/// same one way: separate calls. The guards pass each call, which the test
+/// then runs. A line with a pipe, one that writes an enforcement file and
+/// one that takes its target at run time stay refused without that way.
+#[cfg(unix)]
+#[test]
+fn clears_copy_then_run() {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "web/build.sh", "echo built\n");
+    let row = catalogued("COPY_THEN_RUN");
+    for line in [
+        "cp -R web copy && git -C copy status && sh copy/build.sh",
+        "cp -R web copy && sh copy/build.sh",
+        "cp -R web copy && cd copy && sh build.sh",
+    ] {
+        for which in ["git-guard", "exec-guard"] {
+            let out = guard(&root, which, line);
+            assert!(out.contains("BLOCKED"), "{which}: {line}: {out}");
+            for sanctioned in out.lines().filter(|text| text.contains("sanctioned: ")) {
+                assert!(sanctioned.ends_with(row.text), "{which}: {line}: {out}");
+            }
+        }
+    }
+    for line in [
+        "cp -R web copy && sh copy/build.sh | tail -5",
+        "cp web/build.sh .codeflow/git-hooks/pre-commit && sh .codeflow/git-hooks/pre-commit",
+        "cp -R web \"$D\" && sh \"$D/build.sh\"",
+    ] {
+        let both = ["git-guard", "exec-guard"].map(|which| guard(&root, which, line));
+        assert!(both.concat().contains("BLOCKED"), "{line}: {both:?}");
+        assert!(!both.concat().contains(row.text), "{line}: {both:?}");
+    }
+    for call in [
+        "cp -R web copy",
+        "git -C copy status && sh copy/build.sh",
+        "sh copy/build.sh",
+        "cd copy && sh build.sh",
+    ] {
+        assert_passes(&root, "git-guard", call);
+        assert_passes(&root, "exec-guard", call);
+        assert!(run("sh", &root, &["-c", call]).status.success(), "{call}");
+    }
+    assert_eq!(read(&root, "copy/build.sh"), "echo built\n");
+}
+
+/// TSK-1621: a folder below the copy need not exist after the copy, so the
+/// refusal names the second call only if the copy ended without an error and
+/// the folder is there.
+#[cfg(unix)]
+#[test]
+fn a_folder_the_copy_does_not_make_is_named_as_a_condition() {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "web/build.sh", "echo built\n");
+    let line = "cp -R web copy && git -C copy/missing status";
+    let out = guard(&root, "git-guard", line);
+    assert!(out.contains("BLOCKED"), "{out}");
+    assert!(
+        out.contains(
+            "only if it ended without an error and the file or folder the rest names is there, run \
+             the rest in a second call with literal paths; otherwise repair that first"
+        ),
+        "{out}"
+    );
+    assert_passes(&root, "git-guard", "cp -R web copy");
+    assert!(run("cp", &root, &["-R", "web", "copy"]).status.success());
+    assert!(!root.join("copy/missing").exists());
+    let out = guard(&root, "git-guard", "git -C copy/missing status");
+    assert!(out.contains("BLOCKED"), "{out}");
+}
+
+/// Both guards refuse `new` and name separate calls. They refuse `old` too,
+/// without that way.
+#[cfg(unix)]
+fn only_the_first_names_separate_calls(new: &str, old: &str) {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "web/build.sh", "echo built\n");
+    write(&root, "docs/build.sh", "echo built\n");
+    let row = catalogued("COPY_THEN_RUN");
+    for (line, named) in [(new, true), (old, false)] {
+        let both = ["git-guard", "exec-guard"].map(|which| guard(&root, which, line));
+        assert!(both.concat().contains("BLOCKED"), "{line}: {both:?}");
+        assert_eq!(both.concat().contains(row.text), named, "{line}: {both:?}");
+    }
+}
+
+/// TSK-1621: with a second copy on the line, the copy alone and the rest in
+/// one call would be refused again, so the old words stay.
+#[cfg(unix)]
+#[test]
+fn a_second_copy_keeps_the_old_words() {
+    only_the_first_names_separate_calls(
+        "cp -R web copy && sh copy/build.sh",
+        "cp -R web copy && cp -R docs second && sh second/build.sh",
+    );
+}
+
+/// TSK-1621: a missing folder that only ends like the copy's folder is
+/// another folder, so the old words stay.
+#[cfg(unix)]
+#[test]
+fn a_missing_folder_elsewhere_keeps_the_old_words() {
+    only_the_first_names_separate_calls(
+        "cp -R web copy && git -C copy status",
+        "cp -R web copy && git -C nested/copy status",
+    );
+}
+
+/// TSK-1621: a program the guard cannot read is refused with the edit tool
+/// as the way to change an ordinary file. `edit-guard` allows that edit,
+/// which the test then makes, and refuses the same edit of an enforcement
+/// file.
+#[test]
+fn clears_source_file_edit() {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "src/app.py", "print(1)\n");
+    let edit = |file: &str| {
+        let input = serde_json::json!({
+            "file_path": root.join(file),
+            "old_string": "1",
+            "new_string": "2",
+        });
+        edit_guard(&root, "Edit", &input)
+    };
+    for line in [
+        "cat > \"$TMPDIR/edit.py\" <<'PY'\nprint(1)\nPY\npython3 \"$TMPDIR/edit.py\"",
+        "cat > src/edit.py <<'PY'\nprint(1)\nPY\npython3 src/edit.py",
+    ] {
+        refused(
+            &root,
+            "exec-guard",
+            line,
+            "git.hook_integrity",
+            "INTERPRETER_ARGUMENT",
+        );
+        let printed = refused(
+            &root,
+            "exec-guard",
+            line,
+            "security.secret_reads",
+            "SOURCE_FILE_EDIT",
+        );
+        let step = catalogued("SOURCE_FILE_EDIT").step.named();
+        assert!(printed.contains(step), "{printed}");
+    }
+    // The printed step: the guard allows the edit and says nothing, and the
+    // edit then changes the file.
+    let ordinary = edit("src/app.py");
+    assert_eq!(ordinary.status.code(), Some(0), "{}", text(&ordinary));
+    assert_eq!(text(&ordinary), "");
+    let changed = read(&root, "src/app.py").replace('1', "2");
+    write(&root, "src/app.py", &changed);
+    assert_eq!(read(&root, "src/app.py"), "print(2)\n");
+    // A hook that could not judge also exits 2, so the finding is read too.
+    let protected = edit(".codeflow/policy.json");
+    let printed = text(&protected);
+    assert_eq!(protected.status.code(), Some(2), "{printed}");
+    assert_prints_row(block(&printed, "git.hook_integrity"), "HOOK_INTEGRITY");
+    assert!(
+        printed.contains("file edit targets the enforcement path"),
+        "{printed}"
+    );
+}
+
+/// TSK-1621: a heredoc that only writes program text is refused with the
+/// Write or Edit tool named. `edit-guard` allows that write, which the test
+/// then makes. A line that also runs the file, or writes an enforcement
+/// file, is refused without that step, and `edit-guard` refuses the
+/// enforcement file too.
+#[test]
+fn clears_text_file_write() {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "src/app.py", "print(1)\n");
+    let step = catalogued("TEXT_FILE_WRITE").step.named();
+    let body = "true; sudo id\n";
+    let native = |file: &str| {
+        let input = serde_json::json!({"file_path": root.join(file), "content": body});
+        edit_guard(&root, "Write", &input)
+    };
+    let only_writes = format!("cat > src/run.sh <<'EOF'\n{body}EOF");
+    let printed = refused(
+        &root,
+        "exec-guard",
+        &only_writes,
+        "security.privilege_escalation",
+        "TEXT_FILE_WRITE",
+    );
+    assert!(printed.contains(step), "{printed}");
+    // The rule's own way out is still printed.
+    assert!(
+        printed.contains("privilege escalation needs applicable operator authority"),
+        "{printed}"
+    );
+    for line in [
+        format!("{only_writes}\nsh src/run.sh"),
+        format!("cat > .codeflow/policy.json <<'EOF'\n{body}EOF"),
+    ] {
+        let out = guard(&root, "exec-guard", &line);
+        assert!(out.contains("BLOCKED"), "{line}: {out}");
+        assert!(!out.contains(step), "{line}: {out}");
+    }
+    // The printed step: the guard allows the write and says nothing, and the
+    // write then makes the file.
+    let ordinary = native("src/run.sh");
+    assert_eq!(ordinary.status.code(), Some(0), "{}", text(&ordinary));
+    assert_eq!(text(&ordinary), "");
+    write(&root, "src/run.sh", body);
+    assert_eq!(read(&root, "src/run.sh"), body);
+    // A hook that could not judge also exits 2, so the finding is read too.
+    let protected = native(".codeflow/policy.json");
+    let printed = text(&protected);
+    assert_eq!(protected.status.code(), Some(2), "{printed}");
+    assert_prints_row(block(&printed, "git.hook_integrity"), "HOOK_INTEGRITY");
+}
+
+/// Each of `lines` is refused by `exec-guard`, and none of the refusals
+/// names the Write or Edit tool.
+fn assert_no_write_tool_named(lines: &[String]) {
+    let dir = scaffolded("--standard");
+    let root = project(&dir);
+    write(&root, "src/app.py", "print(1)\n");
+    let step = catalogued("TEXT_FILE_WRITE").step.named();
+    let mut named = Vec::new();
+    for line in lines {
+        let out = guard(&root, "exec-guard", line);
+        assert!(out.contains("BLOCKED"), "{line}: {out}");
+        if out.contains(step) {
+            named.push(line);
+        }
+    }
+    assert!(named.is_empty(), "the write tool is named for {named:#?}");
+}
+
+/// TSK-1621: a call that carries a write for another program to run does
+/// more than write, so its refusal never says it only writes text. The write
+/// is carried in an option, launched by Git from a variable, or run by a Git
+/// call.
+#[test]
+fn a_carried_write_names_no_write_tool() {
+    let carried = |text: &str| {
+        [
+            "flock src/lock -c \"@WRITE@\"",
+            "rsync -e \"@WRITE@\" src/app.py host:app.py",
+            "tar -cf src/a.tar --checkpoint-action=exec=\"@WRITE@\" src/app.py",
+            "GIT_PAGER=\"@WRITE@\" git log",
+            "GIT_EXTERNAL_DIFF=\"@WRITE@\" git diff",
+            "git -c core.pager=\"@WRITE@\" log",
+            "git -c alias.x=\"!@WRITE@\" x",
+            "git rebase --exec \"@WRITE@\" HEAD",
+        ]
+        .map(|line| line.replace("@WRITE@", &format!("cat > src/run.sh <<'EOF'\n{text}\nEOF")))
+    };
+    let lines: Vec<String> = ["true; sudo id", "rm -rf /"]
+        .into_iter()
+        .flat_map(carried)
+        .collect();
+    assert_no_write_tool_named(&lines);
+}
+
+/// TSK-1621: an append adds to a file, and the Write tool would replace what
+/// the file holds, so the refusal of an append keeps its own words.
+#[test]
+fn an_append_names_no_write_tool() {
+    assert_no_write_tool_named(&[
+        "cat >> src/app.py <<'EOF'\ntrue; sudo id\nEOF".to_string(),
+        "cat <<'EOF' >> src/app.py\ntrue; sudo id\nEOF".to_string(),
+        "cat >> src/new.py <<'EOF'\ntrue; sudo id\nEOF".to_string(),
+    ]);
 }
 
 #[test]

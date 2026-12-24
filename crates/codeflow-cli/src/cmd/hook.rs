@@ -497,7 +497,8 @@ fn git_guard(stdin: &str) -> i32 {
         discard_lookup: Some(&discard),
         root_checkout: root_checkout.as_ref(),
     };
-    let report = git_guard::evaluate_report_at(command, &ctx, &cwd);
+    let mut report = git_guard::evaluate_report_at(command, &ctx, &cwd);
+    codeflow_core::hooks::copied_run::name_separate_calls(command, &cwd, &mut report.violations);
     if !report.violations.is_empty() {
         eprintln!("policy source: {}", authority.source);
     }
@@ -743,7 +744,7 @@ fn exec_guard_to(stdin: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         payload.tool_input.sandbox_retry(),
         &policy_reasons,
     );
-    let violations = exec_guard::evaluate_ruled(
+    let violations = exec_guard::evaluate_call(
         command,
         exec_guard::shell_is_posix(&payload.tool_name, shell.as_deref(), cfg!(unix)),
         &policy.security,

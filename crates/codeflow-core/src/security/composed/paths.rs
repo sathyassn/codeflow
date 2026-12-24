@@ -1913,7 +1913,7 @@ fn simple(
                         || unverified_selection
                         || !raw_body)
             {
-                let mut unread = unread_code("a file written earlier on this line is executed without a verified code reading");
+                let mut unread = unread_code(crate::hooks::copied_run::WRITTEN_EARLIER);
                 unread.input_code = Some("__unresolved_shell_code".into());
                 output.push(unread);
             }
