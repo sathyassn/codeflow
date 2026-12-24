@@ -156,8 +156,9 @@ Three points were settled when the check was built:
 
 - A double or misplaced version that the file had before the change is only a
   warning. An archive must not be edited, so a refusal could never be cleared.
-- A changelog that is a link, is not UTF-8 text or cannot be read is refused. So
-  is a comment or code block that never ends, because it hides what follows it.
+- A changed changelog that is a folder, a link, over 8 MiB, not UTF-8 text or cannot
+  be read is refused. So is a comment or code block that never ends, because it
+  hides what follows it. A file the change does not touch is not judged.
 - An entry whose words the old changelog already held is not judged again when it
   moves to another version.
 
