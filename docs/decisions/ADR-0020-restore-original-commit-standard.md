@@ -235,6 +235,25 @@ merge. The text above stays as the record of what was first decided.
 - **Two cases stay refusals.** With work tracking on, a pull request that
   names no task or epic on a branch that carries none has nothing the checks
   could judge. A secret-scan exemption must name exactly its own work.
-- **Existing projects.** A level a project changed is kept. `codeflow update`
-  moves a level that still equals the earlier shipped default and says which.
-  The way back is one line for each key: set it to `block`.
+- **Existing projects.** The next note says what an update does there. The way
+  back is one line for each key: set it to `block`.
+
+## Note (2026-12-24): a project keeps the `block` it has
+
+The owner decided that a project keeps each `block` it has, also when the
+value equals the one an earlier release shipped. The file does not show who
+chose a value, so an update that lowered it could undo a project's own choice.
+This ships with 4.3.0.
+
+- `codeflow update` changes no rule of form from `block`. It lists each one
+  that could warn and prints one command.
+- `codeflow update --lighter-rules` moves the listed rules to `warn`. Only a
+  person or a project's own change starts it. It changes the named keys and
+  nothing else, prints a line for each, and says so when there is nothing to
+  move. It replaces the policy file as a whole, so an interrupted run leaves
+  the old file or the new one.
+- A key that is missing was never set in that project, so it follows the new
+  default, `warn`. The update names it with the line that sets it to `block`.
+
+What this costs: a project that wants the relief has to ask for it, so some
+projects keep refusals they do not need until somebody reads the note.

@@ -54,8 +54,8 @@ over same-name depth-three subsections; setext underlines do not end a section.
 Fresh installs require Summary, Changes, Reviews and Release impact, plus
 Testing for ranges that touch code. Without an explicit list, the built-in
 default stays Summary and Changes. An update keeps your section lists and
-every level you changed; a level that still held the earlier shipped default
-moves to the new one, and the update names it. The PR template
+every level you set to `block`. It names each rule of form that could be
+lighter now, and `codeflow update --lighter-rules` moves them. The PR template
 ships at minimal, standard and full tiers through the usual managed-file merge.
 
 Presentation warnings cover an HTML block that never closes, a Testing

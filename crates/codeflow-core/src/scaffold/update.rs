@@ -16,7 +16,8 @@
 //!   NEW default keys (absent from both the user file and the old shipped
 //!   default), added with defaults and reported, and a scalar that still
 //!   equals the old shipped default moves to a changed new default, reported
-//!   (ADR-0075); a value that differs from the old default is kept.
+//!   (ADR-0075); a value that differs from the old default is kept, and so
+//!   is every `block` (ADR-0020, note of 2026-12-24).
 //!
 //! Manifest invariant: a managed file's recorded `sha256` is the hash of the
 //! pristine shipped version (== the `.baseline/` copy), NEVER the hash of a
@@ -439,6 +440,7 @@ fn update_writes(
     if let Some(note) = size_rule_note(root, &state) {
         report.notes.push(note);
     }
+    report.notes.extend(super::lighter_rules::notes(root));
     // The brownfield hook choice stays visible until the adopter makes it.
     if super::detect::configured_hooks_path(root)?.as_deref()
         == Some(super::detect::CODEFLOW_HOOKS_PATH)
@@ -1393,7 +1395,9 @@ impl MovedDefault {
 /// Move every scalar leaf whose value equals the prior shipped default to
 /// the new default, when the default changed. A value that differs from the
 /// prior default is the project's choice and is kept; arrays and objects are
-/// never replaced here.
+/// never replaced here. A `block` is kept too: an update cannot tell the one
+/// a project chose from the one an earlier release wrote, so it lowers none
+/// (`super::lighter_rules` names those that could warn).
 fn move_unchanged_defaults(
     user: &mut serde_json::Value,
     old_default: &serde_json::Value,
@@ -1426,6 +1430,7 @@ fn move_unchanged_defaults(
             && scalar(old_val)
             && old_val != new_val
             && *user_val == *old_val
+            && user_val.as_str() != Some("block")
         {
             *user_val = new_val.clone();
             moved.push(MovedDefault {
@@ -1491,23 +1496,31 @@ fn unsupported_policy_notes(value: &serde_json::Value) -> impl Iterator<Item = S
 }
 
 fn key_change_note(key: &str, raw: Option<Shipped<'_>>) -> Shown {
-    match key.strip_prefix('-') {
-        Some(gone) => {
-            let kind = if crate::hooks::policy_schema::spec_for(gone)
-                .is_some_and(|spec| spec.is_unsupported())
-            {
-                "unsupported"
-            } else {
-                "deprecated"
-            };
-            shown!(
-                "removed {} key {}",
-                Shown::fixed(kind),
-                policy_key(gone, raw)
-            )
-        }
-        None => shown!("added key {}", policy_key(key, raw)),
+    if let Some(gone) = key.strip_prefix('-') {
+        let kind = if crate::hooks::policy_schema::spec_for(gone)
+            .is_some_and(|spec| spec.is_unsupported())
+        {
+            "unsupported"
+        } else {
+            "deprecated"
+        };
+        return shown!(
+            "removed {} key {}",
+            Shown::fixed(kind),
+            policy_key(gone, raw)
+        );
     }
+    let of_form = key.strip_prefix("git.").is_some_and(|key| {
+        crate::hooks::RULES_OF_FORM
+            .iter()
+            .any(|(form, _)| *form == key)
+    });
+    let how = if of_form {
+        "; this rule of form only warns, and \"block\" refuses again"
+    } else {
+        ""
+    };
+    shown!("added key {}{}", policy_key(key, raw), Shown::fixed(how))
 }
 
 /// Remove an unsupported policy key only when its value matches the

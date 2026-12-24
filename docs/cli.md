@@ -90,6 +90,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--force` | Replace user-modified managed files instead of merging. |
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
 | | `--portal-only` | Refresh only the adopted documentation portal. |
+| | `--lighter-rules` | Only let the rules of form warn: every one .codeflow/policy.json sets to `block` moves to `warn`, with one line for each. These are the commit title length, the commit body, the branch name, the sections and Summary of a pull request, one task for each pull request and the planning order. Nothing else changes, and a second run finds nothing to move. It counts once the policy file is on the default branch. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
 | | `<TITLE>` | Epic title. |
@@ -441,6 +442,8 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
+| `update --lighter-rules` on an initialized project | Checks `scaffold_version` and moves each rule of form that `.codeflow/policy.json` sets to `block` to `warn`, with one line for each; says so when there is nothing to move; conflicts with `--pin`, `--force`, `--diff` and `--portal-only`. [Adoption](adoption.md) lists the rules |
+| `update --lighter-rules` when the policy file is behind a symbolic link or a key stands twice | Refuses and changes nothing |
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 

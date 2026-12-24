@@ -426,24 +426,38 @@ set is kept.
 | `git.work_planning` | `block` or `warn`, default `warn` | The level at which `work start` and `codeflow ci` report the planning checks: a valid workgraph, a record for the task the branch carries, and that record anchored on its target. Pre-commit does not run them |
 | `git.conflict_markers` | default `block` | Reported as added. The pre-commit hook and `codeflow ci` refuse an unresolved conflict marker on a line a change adds to a text file; existing lines are not judged. A file that must hold markers, such as a test fixture or a page about git, sets `conflict-marker-size` for its path in `.gitattributes` to a length its markers do not have. A team that wants a softer start sets the key to `warn` or `off` in a reviewed policy change |
 
-**Rules of form that only warn.** From 4.2.0 these print a note and the work
-goes on. To refuse one, set its key to `block` under `git` in
+**Rules of form that only warn.** From 4.3.0 these print a note in a new
+project and the work goes on. The keys stand under `git` in
 `.codeflow/policy.json`.
 
-| Rule | Key | What an update does |
+| Rule | Key | A new policy file |
 |---|---|---|
-| Length of the commit title | `git.commit_length` | Nothing: the file does not list the key, so the new binary warns. Set `block` to refuse, once every binary you run and pin is 4.2.0 or later, since an older one rejects a key it does not know |
-| Shape and length of the commit body | `git.commit_body` | Moves a value that still equals the earlier shipped `block` to `warn` and names it. To keep refusing, set `block` again; a later update keeps it |
-| Branch name | `git.branch_naming` | The same |
-| Sections of a pull request | `git.pr_sections` | The same |
-| Shape of the Summary | `git.pr_summary` | Nothing, unless your file lists the key, whose value is kept |
-| Planning order | `git.work_planning` | Moves the earlier shipped `block` to `warn` and names it |
-| One task for each pull request | `git.pr_one_task` | Nothing, as for the title length |
+| Length of the commit title | `git.commit_length`, new in 4.3.0 | does not list the key, which means `warn` |
+| Shape and length of the commit body | `git.commit_body` | `warn` |
+| Branch name | `git.branch_naming` | `warn` |
+| Sections of a pull request | `git.pr_sections` | `warn` |
+| Shape of the Summary | `git.pr_summary` | does not list the key, which means `warn` |
+| Planning order | `git.work_planning` | `warn` |
+| One task for each pull request | `git.pr_one_task`, new in 4.3.0 | does not list the key, which means `warn` |
+
+In an existing project:
+
+| The key in your file | What `codeflow update` does | What you can do |
+|---|---|---|
+| `block` | Keeps it, lists the rule and prints one command | Run `codeflow update --lighter-rules` to move all of them to `warn` |
+| any other value | Keeps it | Nothing is needed |
+| missing | The rule follows the new default, `warn`. The update names it with the line that sets it to `block` | Add that line to refuse. For the two new keys, first bring every binary you run and pin to 4.3.0 or later, since an older one rejects a key it does not know |
+
+`codeflow update --lighter-rules` changes these keys and nothing else. It
+prints each line as it is afterwards, and on a second run it says that there is
+nothing to move. If the run is interrupted, the policy file is either the old
+one or the new one. The change is a policy change, so it lands as your project
+lands those.
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
 test gate still refuse. A footer your project requires
 (`git.commit_required_footers`) is a finding at the `git.commit_format` level
-from 4.2.0, so it still refuses where the body only warns.
+from 4.3.0, so it still refuses where the body only warns.
 
 #### Read token for `codeflow ci`
 

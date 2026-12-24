@@ -826,8 +826,13 @@ pub(crate) fn write_record(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), S
 }
 
 /// [`write_record`] that keeps the record's permissions, for a write that
-/// must not widen a file the project made private (the feedback topics).
-fn write_record_keeping_mode(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), ScaffoldError> {
+/// must not widen a file the project made private (the feedback topics, the
+/// policy file).
+pub(super) fn write_record_keeping_mode(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+) -> Result<(), ScaffoldError> {
     let path = guard_beneath_root(root, Path::new(rel))?;
     sync::settle_before(&path)?;
     write_file_with_mode(&path, bytes, Some(&path))

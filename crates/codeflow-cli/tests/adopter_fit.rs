@@ -889,6 +889,204 @@ fn upgrade_keeps_an_explicit_block_equal_to_the_default() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// The rules of form in an existing project
+// ---------------------------------------------------------------------------
+
+/// The rules of form the policy file ships, which refused until 4.3.0.
+const SHIPPED_RULES_OF_FORM: [&str; 4] = [
+    "commit_body",
+    "branch_naming",
+    "pr_sections",
+    "work_planning",
+];
+
+/// A project from before 4.3.0: its policy and the recorded baseline hold
+/// `block` for the shipped rules of form. Returns the policy's exact text,
+/// which carries the project's own spacing.
+fn project_that_refuses(dir: &Path) -> String {
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.email", "t@example.com"]);
+    git(dir, &["config", "user.name", "t"]);
+    let out = codeflow(dir, &["init", "--minimal", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let mut old = policy_value(dir);
+    for key in SHIPPED_RULES_OF_FORM {
+        old["git"][key] = "block".into();
+    }
+    let old = serde_json::to_string_pretty(&old).unwrap();
+    std::fs::write(dir.join(".codeflow/.baseline/.codeflow/policy.json"), &old).unwrap();
+    let own = format!("{}\n\n", old.replace("\"git\": {", "\"git\":   {"));
+    std::fs::write(dir.join(".codeflow/policy.json"), &own).unwrap();
+    own
+}
+
+fn policy_text(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(".codeflow/policy.json")).unwrap()
+}
+
+/// The owner's decision of 2026-12-24: an update moves no `block` by itself.
+/// It names each rule that could warn and the one command that moves them,
+/// and each rule the file has no key for with the line that refuses again.
+#[test]
+fn update_leaves_every_block_and_names_the_command_that_moves_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = project_that_refuses(dir.path());
+    for run in ["first", "second"] {
+        let out = codeflow(dir.path(), &["update"]);
+        let all = text(&out);
+        assert!(out.status.success(), "{run}: {all}");
+        assert_eq!(policy_text(dir.path()), before, "{run}: {all}");
+        assert!(all.contains("`codeflow update --lighter-rules`"), "{all}");
+        for key in SHIPPED_RULES_OF_FORM {
+            assert!(all.contains(&format!("git.{key}")), "{run}, {key}: {all}");
+        }
+        for key in ["commit_length", "pr_summary", "pr_one_task"] {
+            let line = format!("\"{key}\": \"block\"");
+            assert!(all.contains(&line), "{run}, {key}: {all}");
+        }
+        assert!(!all.contains("moved git."), "{run}: {all}");
+    }
+}
+
+/// The command changes the named keys and no other byte, says what it moved,
+/// and finds nothing to do on a second run. A later update keeps the result,
+/// and keeps a `block` the project sets again.
+#[test]
+fn the_lighter_rules_command_moves_only_the_named_keys_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = project_that_refuses(dir.path());
+    // A level that is no rule of form, and one the project lists itself.
+    before = before.replacen(
+        "\"commit_body\": \"block\"",
+        "\"pr_summary\": \"block\",\n    \"commit_body\": \"block\"",
+        1,
+    );
+    std::fs::write(dir.path().join(".codeflow/policy.json"), &before).unwrap();
+    let mut expected = before.clone();
+    for key in SHIPPED_RULES_OF_FORM.into_iter().chain(["pr_summary"]) {
+        let line = format!("\"{key}\": \"block\"");
+        assert!(expected.contains(&line), "{key}: {expected}");
+        expected = expected.replace(&line, &format!("\"{key}\": \"warn\""));
+    }
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert_eq!(policy_text(dir.path()), expected, "{all}");
+    for key in SHIPPED_RULES_OF_FORM.into_iter().chain(["pr_summary"]) {
+        assert!(
+            all.contains(&format!("moved git.{key} to \"warn\"")),
+            "{key}: {all}"
+        );
+    }
+    assert!(expected.contains("\"commit_format\": \"block\""));
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(all.contains("nothing to move"), "{all}");
+    assert!(!all.contains("moved git."), "{all}");
+    assert_eq!(policy_text(dir.path()), expected, "{all}");
+
+    let own = expected.replace("\"commit_body\": \"warn\"", "\"commit_body\": \"block\"");
+    std::fs::write(dir.path().join(".codeflow/policy.json"), &own).unwrap();
+    let out = codeflow(dir.path(), &["update"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert_eq!(policy_text(dir.path()), own, "{all}");
+}
+
+/// The policy file is replaced as a whole, never written in place: a second
+/// name for the old file still reads the complete old text, so a run that is
+/// cut off leaves the one or the other. No temporary file stays behind, and
+/// the file keeps its permissions.
+#[cfg(unix)]
+#[test]
+fn the_lighter_rules_command_replaces_the_policy_file_as_a_whole() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let before = project_that_refuses(dir.path());
+    let policy = dir.path().join(".codeflow/policy.json");
+    std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let old = dir.path().join("old-policy.json");
+    std::fs::hard_link(&policy, &old).unwrap();
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir.join(".codeflow"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let listed = names(dir.path());
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
+    assert_ne!(policy_text(dir.path()), before);
+    assert_eq!(names(dir.path()), listed);
+    let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// A file the command cannot edit with certainty stays as it is, and so does
+/// one behind a link; both refuse instead of guessing.
+#[cfg(unix)]
+#[test]
+fn the_lighter_rules_command_refuses_a_file_it_cannot_edit_safely() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    let policy = dir.path().join(".codeflow/policy.json");
+    // The key stands twice: JSON readers take the last, a splice the first.
+    let twice = "{\"git\": {\"commit_body\": \"warn\", \"commit_body\": \"block\"}}\n";
+    std::fs::write(&policy, twice).unwrap();
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("git.commit_body"), "{all}");
+    assert_eq!(policy_text(dir.path()), twice);
+
+    let outside = dir.path().join("elsewhere.json");
+    let block = "{\"git\": {\"commit_body\": \"block\"}}\n";
+    std::fs::write(&outside, block).unwrap();
+    std::fs::remove_file(&policy).unwrap();
+    std::os::unix::fs::symlink("../elsewhere.json", &policy).unwrap();
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("symlink"), "{all}");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), block);
+}
+
+/// A refusal of a rule of form names the command; the note at `warn` and a
+/// refusal of another rule do not.
+#[test]
+fn a_refusal_of_a_rule_of_form_names_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    git(dir.path(), &["checkout", "-b", "feat/widget"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-m", "chore: adopt codeflow"]);
+    land_policy(dir.path());
+    let command = "codeflow update --lighter-rules";
+    let body = "## Summary\n\nOnly a summary.\n";
+    let out = ci_pr(dir.path(), body);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("git.pr_sections (block)"), "{all}");
+    assert!(all.contains(command), "{all}");
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    assert!(out.status.success(), "{}", text(&out));
+    land_policy(dir.path());
+    let out = ci_pr(dir.path(), body);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(all.contains("git.pr_sections (warn)"), "{all}");
+    assert!(!all.contains(command), "{all}");
+}
+
 /// Decide interactively at `init` and return the repository.
 /// Codex review F1: a `.github` linked outside the repository is never the
 /// project's template, and a refusal never appends through the link.

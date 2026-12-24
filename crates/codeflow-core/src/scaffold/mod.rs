@@ -25,6 +25,7 @@ pub mod detect;
 pub mod diff_redact;
 pub mod init;
 pub mod json_edit;
+pub mod lighter_rules;
 pub mod manifest;
 pub mod portal;
 pub mod pr_template;
