@@ -228,7 +228,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow test surface` | | Report missing test classes for changed paths as JSON without running the gate |
 | | `--strict` | Exit 1 for missing classes. Shadow mode reports gaps and exits 0. |
 | `codeflow reserve <COMMAND>...` | | Run a direct heavy command in a heavy-run slot, beside other heavy runs |
-| | `--jobs <JOBS>` | Most jobs the command's programs may run at once. Without it, a quarter of the processors, at least one. More than a heavy run may use here is lowered to that number. |
+| | `--jobs <JOBS>` | Number of jobs handed to the command's programs through their environment. Without it, a quarter of the processors, at least one. A number above what a heavy run gets here is lowered to that. A program's own option and the settings of `codeflow test` go before it. |
 | | `--wait-seconds <WAIT_SECONDS>` | Maximum seconds to wait while a host-exclusive target holds the host. Zero refuses immediately. Other heavy runs never make a reserve wait. Default `0`. |
 | | `--timeout-seconds <TIMEOUT_SECONDS>` | Stop the command and its descendants after this many seconds. Default `3600`. |
 | | `<COMMAND>...` | Executable and exact arguments, following --. |

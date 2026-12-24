@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Args)]
 pub struct ReserveArgs {
-    /// Most jobs the command's programs may run at once. Without it, a quarter
-    /// of the processors, at least one. More than a heavy run may use here is
-    /// lowered to that number.
+    /// Number of jobs handed to the command's programs through their
+    /// environment. Without it, a quarter of the processors, at least one. A
+    /// number above what a heavy run gets here is lowered to that. A program's
+    /// own option and the settings of `codeflow test` go before it.
     #[arg(long, value_parser = at_least_one)]
     pub jobs: Option<usize>,
     /// Maximum seconds to wait while a host-exclusive target holds the host.
@@ -96,13 +97,13 @@ pub fn run(args: &ReserveArgs) -> i32 {
             "codeflow reserve: default jobs={width} on {processors} processors; `--jobs` asks for another number, up to {most}"
         ),
         Some(asked) if asked > most => eprintln!(
-            "codeflow reserve: --jobs {asked} is above the {most} jobs a command may use here; jobs={width}"
+            "codeflow reserve: --jobs {asked} is above the {most} jobs a command can be given here; jobs={width}"
         ),
         Some(_) => eprintln!("codeflow reserve: asked for jobs={width}"),
     }
     if jobs < width {
         eprintln!(
-            "codeflow reserve: {} heavy runs share this host's {host} jobs; this command uses {jobs}",
+            "codeflow reserve: {} heavy runs share this host's {host} jobs; this command is given {jobs}",
             lock.runs
         );
     }

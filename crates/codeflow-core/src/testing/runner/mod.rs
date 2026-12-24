@@ -1208,7 +1208,7 @@ fn spawn_command(
 }
 
 /// Run exact command arguments under the caller's gate reservation, with
-/// `workers` as the most jobs its programs are told to use.
+/// `workers` as the number of jobs its environment hands to its programs.
 /// # Errors
 /// Returns an error if the command or its process-tree supervisor cannot start.
 pub fn run_reserved_command(
@@ -1242,12 +1242,8 @@ pub fn run_reserved_command(
     );
     command.envs(limits.vars());
     progress!(
-        "[codeflow reserve] workers: jobs={}, nextest={}, rust-tests={}, oracle={}, go={}",
-        limits.cargo,
-        limits.nextest,
-        limits.rust_tests,
-        limits.oracle,
-        limits.go
+        "[codeflow reserve] handed to the command: {}; a program's own settings go first",
+        limits.handed_over()
     );
     let start = Instant::now();
     let result = spawn_prepared(

@@ -3,7 +3,11 @@
 //!
 //! A smaller number that is set already stays. Everything else, a larger
 //! number, a word such as `num-cpus` or a value the program would not
-//! understand, is replaced, so that no variable raises the count.
+//! understand, is replaced, so that none of these variables raises the count.
+//!
+//! The number is handed over, not enforced: a program's own option, such as
+//! `cargo --jobs` or Go's `-p`, goes before its variable. `GOFLAGS` can hold
+//! such an option and is never changed.
 
 use std::ffi::OsString;
 
@@ -15,23 +19,23 @@ pub struct WorkerEnv {
     pub rust_tests: usize,
     pub oracle: usize,
     pub go: usize,
-    /// `GOFLAGS` with its job counts lowered, when it holds a larger one.
-    goflags: Option<String>,
+    /// `GOFLAGS` holds a `-p`, which goes before `go`.
+    go_has_its_own: bool,
 }
 
 impl WorkerEnv {
-    /// The limits for `jobs` jobs on `processors` processors. `nextest` says
+    /// The numbers for `jobs` jobs on `processors` processors. `nextest` says
     /// that the command runs nextest, whose tests already run side by side,
-    /// so the oracle inside each gets one worker. `read` reads a variable of
+    /// so the oracle inside each gets one worker. `raw` reads a variable of
     /// the environment the command starts from.
     #[must_use]
     pub fn new(
         jobs: usize,
         processors: usize,
         nextest: bool,
-        read: impl Fn(&str) -> Option<OsString>,
+        raw: impl Fn(&str) -> Option<OsString>,
     ) -> Self {
-        let read = |name: &str| read(name).and_then(|value| value.into_string().ok());
+        let read = |name: &str| raw(name).and_then(|value| value.into_string().ok());
         // Cargo and nextest read a negative number as "all but so many".
         let counted = |name: &str, limit: usize| {
             let set = read(name).and_then(|value| value.trim().parse::<i64>().ok());
@@ -57,50 +61,50 @@ impl WorkerEnv {
             // Several test programs can run at once, so each gets one thread.
             rust_tests: 1,
             oracle: plain("CODEFLOW_ORACLE_WORKERS", if nextest { 1 } else { jobs }),
-            go: plain("GOMAXPROCS", jobs),
-            goflags: read("GOFLAGS").and_then(|flags| lowered_goflags(&flags, jobs)),
+            go: plain(GO_JOBS, jobs),
+            go_has_its_own: raw("GOFLAGS")
+                .is_some_and(|flags| sets_go_jobs(&flags.to_string_lossy())),
         }
     }
 
     /// Each variable with its value, for the command's environment.
     #[must_use]
     pub fn vars(&self) -> Vec<(&'static str, String)> {
-        let mut vars = vec![
+        vec![
             ("CARGO_BUILD_JOBS", self.cargo.to_string()),
             ("NEXTEST_TEST_THREADS", self.nextest.to_string()),
             ("RUST_TEST_THREADS", self.rust_tests.to_string()),
             ("CODEFLOW_ORACLE_WORKERS", self.oracle.to_string()),
-            // Go also takes this number for `-p` and `-parallel` when neither
-            // is given.
-            ("GOMAXPROCS", self.go.to_string()),
-        ];
-        if let Some(flags) = &self.goflags {
-            vars.push(("GOFLAGS", flags.clone()));
-        }
-        vars
+            // The default of Go's own `-p` and `-parallel`.
+            (GO_JOBS, self.go.to_string()),
+        ]
+    }
+
+    /// The variables in words, for the line before the start. Go's is left
+    /// out when `GOFLAGS` holds a `-p`, which Go takes before it.
+    #[must_use]
+    pub fn handed_over(&self) -> String {
+        let named: Vec<String> = self
+            .vars()
+            .into_iter()
+            .filter(|(name, _)| *name != GO_JOBS || !self.go_has_its_own)
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        named.join(", ")
     }
 }
 
-/// `flags` with each `-p=N` and `-parallel=N` above `jobs` lowered to it, or
-/// `None` when nothing is above. Every other character stays as it is.
-fn lowered_goflags(flags: &str, jobs: usize) -> Option<String> {
-    let mut changed = false;
-    let lowered: Vec<String> = flags
-        .split(' ')
-        .map(|flag| {
-            let Some((name, count)) = flag.split_once('=') else {
-                return flag.to_string();
-            };
-            let counts_jobs = matches!(name, "-p" | "--p" | "-parallel" | "--parallel");
-            if counts_jobs && count.parse::<usize>().is_ok_and(|count| count > jobs) {
-                changed = true;
-                format!("{name}={jobs}")
-            } else {
-                flag.to_string()
-            }
-        })
-        .collect();
-    changed.then(|| lowered.join(" "))
+const GO_JOBS: &str = "GOMAXPROCS";
+
+/// Whether `flags`, the text of `GOFLAGS`, may hold a `-p`. A word inside a
+/// quoted value can look like one too; then no number is named, which is
+/// never wrong.
+fn sets_go_jobs(flags: &str) -> bool {
+    flags.split_whitespace().any(|word| {
+        let word = word.trim_start_matches(['\'', '"']);
+        let name = word.split('=').next().unwrap_or_default();
+        matches!(name, "-p" | "--p")
+    })
 }
 
 #[cfg(test)]
@@ -167,21 +171,22 @@ mod tests {
     }
 
     #[test]
-    fn go_flags_keep_everything_but_a_larger_count() {
-        let flags = |value| env(2, &[("GOFLAGS", value)]).get("GOFLAGS").cloned();
-        assert_eq!(
-            flags("-mod=vendor -p=8  -parallel=16 '-ldflags=-s -w'").as_deref(),
-            Some("-mod=vendor -p=2  -parallel=2 '-ldflags=-s -w'")
-        );
-        // Nothing to lower: the variable is not set again.
-        for value in [
-            "",
-            "-p=1",
-            "-mod=vendor -parallel=2",
-            "-p=many",
-            "-tags=p=9",
+    fn go_flags_are_never_set_and_their_p_leaves_the_number_unsaid() {
+        for (flags, own) in [
+            ("-p=8", true),
+            ("-mod=vendor\t--p=0x20", true),
+            ("\"-p=8\"", true),
+            ("'-ldflags=-s -w' '-p=1'", true),
+            ("", false),
+            ("-parallel=16", false),
+            ("-pgo=off -tags=p", false),
         ] {
-            assert_eq!(flags(value), None, "{value}");
+            let limits = WorkerEnv::new(2, 10, false, |name| {
+                (name == "GOFLAGS").then(|| OsString::from(flags))
+            });
+            assert!(limits.vars().iter().all(|(name, _)| *name != "GOFLAGS"));
+            assert!(limits.vars().contains(&("GOMAXPROCS", "2".to_string())));
+            assert_eq!(limits.handed_over().contains("GOMAXPROCS"), !own, "{flags}");
         }
     }
 

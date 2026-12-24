@@ -73,10 +73,12 @@ steps under Security to replace packages with known vulnerabilities.
   "Read token for `codeflow ci`" in `docs/adoption.md` shows.
 
 <!-- codeflow:release-impact minor -->
-- **`codeflow reserve` leaves room for other work.** A command uses a quarter
-  of the processors, at least one, and says the number before it starts. Ask for
-  another number with `--jobs`. The limit now also reaches Go, and a smaller
-  number in your environment stays.
+- **`codeflow reserve` leaves room for other work.** It hands the programs it
+  starts a quarter of the processors as their number of jobs, at least one, and
+  says so before the start. Give another number with `--jobs`. Go now gets the
+  number too, and a smaller one in your environment stays. A program's own
+  option, such as `cargo --jobs`, and the settings of `codeflow test` go before
+  it.
 
 ### Fixed
 
