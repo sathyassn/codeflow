@@ -326,14 +326,16 @@ export async function checkUnsentReview(browser, origin) {
   const refused = ({ event_id }) => ({ status: 400, contentType: "text/plain", body: `presentation state is corrupt: feedback event id ${event_id} ${REFUSAL}` });
   // Keeps reviews as the service does (append_feedback in state.rs): a known
   // number is a duplicate with the same request and refused with any other.
-  // The answer to the first review is lost after it is stored.
-  const storeReviews = async (page) => {
+  // The answer to the first review is lost after it is stored. The answer to a
+  // known number waits for `answered`.
+  const storeReviews = async (page, answered) => {
     const stored = new Map();
     await page.route("**/app/api/reviews", async (route) => {
       const text = route.request().postData();
       const body = JSON.parse(text);
       const known = stored.get(body.event_id);
       if (known !== undefined) {
+        await answered;
         await route.fulfill(known === text ? received(body, "duplicate") : refused(body));
         return;
       }
@@ -345,7 +347,40 @@ export async function checkUnsentReview(browser, origin) {
   };
   const submitUnanswered = async (page) => {
     await page.getByTestId("submit-all").click();
-    await page.getByTestId("toast").getByText("Review was not submitted").waitFor();
+    await page.getByTestId("toast").getByText("Your draft").waitFor();
+  };
+  // Takes withdrawals as the service does, each answered after `answered`.
+  // Earlier feedback lists the stored review in the place of a fixture's.
+  const takeWithdrawals = async (page, stored, answered) => {
+    const withdrawn = [];
+    await page.route("**/app/api/threads/list", async (route) => {
+      const response = await route.fetch();
+      const [review] = stored();
+      const text = await response.text();
+      await route.fulfill({ response, body: review ? text.replace("019f9b53-a341-7fa7-84c2-5f198ceea016", review.event_id) : text });
+    });
+    await page.route("**/app/api/notes/tombstone", async (route) => {
+      withdrawn.push(route.request().postDataJSON().target);
+      await answered;
+      await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
+    });
+    return withdrawn;
+  };
+  // Asks to withdraw the first note of a review, and returns the button that confirms it.
+  const askToWithdraw = async (page, target) => {
+    const thread = page.locator(`[data-thread="${target}"]`);
+    await page.locator("#cf-feedback-history-title").click();
+    await thread.getByRole("button", { name: "Withdraw note", exact: true }).first().click();
+    return thread.getByTestId("withdraw-confirm").getByRole("button", { name: "Withdraw", exact: true });
+  };
+  // The page takes input again: nothing is on its way.
+  const settled = (page) => page.locator("[data-testid=submit-all]:not([disabled])").waitFor();
+  // Presses a button in one step, whether or not the page has disabled it.
+  const press = (button) => button.evaluate((element) => element.click());
+  const gate = () => {
+    let open;
+    const opened = new Promise((done) => { open = done; });
+    return { open, opened };
   };
 
   await run("a review whose answer was lost keeps its number over a reload", async (page) => {
@@ -408,32 +443,118 @@ export async function checkUnsentReview(browser, origin) {
   ]) {
     await run(`after a lost answer, withdrawing a note of ${of} ${own ? "sends the draft as a new one" : "keeps the number"}`, async (page) => {
       const stored = await storeReviews(page);
-      const withdrawn = [];
-      // Earlier feedback lists the stored review in the place of a fixture's.
-      await page.route("**/app/api/threads/list", async (route) => {
-        const response = await route.fetch();
-        const [review] = stored();
-        const text = await response.text();
-        await route.fulfill({ response, body: review ? text.replace("019f9b53-a341-7fa7-84c2-5f198ceea016", review.event_id) : text });
-      });
-      await page.route("**/app/api/notes/tombstone", async (route) => {
-        withdrawn.push(route.request().postDataJSON().target);
-        await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
-      });
+      const withdrawn = await takeWithdrawals(page, stored);
       await page.locator("#cf-review-verdict").selectOption("approve");
       await saveDocumentNote(page, "The note.");
       await submitUnanswered(page);
       await reload(page);
       const target = own ? stored()[0].event_id : "019f9b53-a341-7fa7-84c2-5f198ceea015";
-      const thread = page.locator(`[data-thread="${target}"]`);
-      await page.locator("#cf-feedback-history-title").click();
-      await thread.getByRole("button", { name: "Withdraw note", exact: true }).first().click();
-      await thread.getByTestId("withdraw-confirm").getByRole("button", { name: "Withdraw", exact: true }).click();
+      await (await askToWithdraw(page, target)).click();
       await page.locator(".cf-dock .cf-status", { hasText: "Note withdrawn" }).waitFor();
       assert.deepEqual(withdrawn, [target]);
       await page.getByTestId("submit-all").click();
       await page.getByTestId("review-sent").waitFor();
       assert.deepEqual(stored().map(({ notes }) => notes.map((note) => note.body)), reviews);
+    });
+  }
+
+  // A withdrawal can make a second try a new review, so the two never pass
+  // each other on the way: the one begun first ends before the other starts.
+  for (const button of ["submit-all", "end-review"]) {
+    await run(`${button} sends nothing while a withdrawal is on its way, and the draft stays`, async (page, sent) => {
+      page.on("dialog", (dialog) => void dialog.accept());
+      const answer = gate();
+      const stored = await storeReviews(page);
+      await takeWithdrawals(page, stored, answer.opened);
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await saveDocumentNote(page, "The note.");
+      await submitUnanswered(page);
+      await reload(page);
+      const withdraw = await askToWithdraw(page, stored()[0].event_id);
+      await Promise.all([page.waitForRequest("**/app/api/notes/tombstone"), withdraw.click()]);
+      await press(page.getByTestId(button));
+      await Promise.all([page.waitForResponse("**/app/api/notes/tombstone"), answer.open()]);
+      await settled(page);
+      assert.deepEqual((await shownReview(page)).notes, ["The note."], "the draft went with a review whose note was withdrawn");
+      assert.deepEqual(sent, [], "the session was ended");
+      await page.getByTestId("submit-all").click();
+      await page.getByTestId("review-sent").waitFor();
+      assert.deepEqual(stored().map(({ notes }) => notes.map((note) => note.body)), [["The note."], ["The note."]]);
+    });
+  }
+
+  await run("a withdrawal does not start while a second try is on its way", async (page) => {
+    const answer = gate();
+    const stored = await storeReviews(page, answer.opened);
+    const withdrawn = await takeWithdrawals(page, stored);
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await saveDocumentNote(page, "The note.");
+    await submitUnanswered(page);
+    await reload(page);
+    const withdraw = await askToWithdraw(page, stored()[0].event_id);
+    await Promise.all([page.waitForRequest("**/app/api/reviews"), page.getByTestId("submit-all").click()]);
+    await press(withdraw);
+    answer.open();
+    await page.getByTestId("review-sent").waitFor();
+    assert.deepEqual(withdrawn, [], "a note was withdrawn while the page confirmed its review");
+  });
+
+  await run("a refused second try keeps a picture the service may not have", async (page) => {
+    // A limit the picture passes until it is made smaller. The first try cannot
+    // read the picture and leaves it out; the second can.
+    await page.route((url) => url.pathname === "/app", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('"max_payload_bytes":262144', '"max_payload_bytes":20000') });
+    });
+    await reload(page);
+    await page.evaluate(() => {
+      const draw = HTMLCanvasElement.prototype.toDataURL;
+      // 0.82 is the quality a note's picture is first made at; bytes after the end of a JPEG are ignored.
+      HTMLCanvasElement.prototype.toDataURL = function padded(type, quality) {
+        const url = draw.call(this, type, quality);
+        return quality === 0.82 ? url.replace(/=+$/u, "").padEnd("data:image/jpeg;base64,".length + 28_000, "A") : url;
+      };
+      const decode = HTMLImageElement.prototype.decode;
+      HTMLImageElement.prototype.decode = function unreadable() {
+        HTMLImageElement.prototype.decode = decode;
+        return Promise.reject(new Error("the picture cannot be read"));
+      };
+    });
+    const stored = await storeReviews(page);
+    const pictures = () => stored().map(({ notes }) => Boolean(notes[0].excerpt?.image));
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await startAreaNote(page, "A note with a picture.");
+    await page.evaluate(() => window.__gates.blob.release());
+    await page.getByTestId("note-row").waitFor();
+    await submitUnanswered(page);
+    assert.deepEqual(pictures(), [false], "the first try carried the picture, so this case shows nothing");
+    await Promise.all([page.waitForResponse("**/app/api/reviews"), page.getByTestId("submit-all").click()]);
+    await settled(page);
+    assert.deepEqual((await shownReview(page)).notes, ["A note with a picture."], "the page cleared a note whose picture the service does not have");
+    assert.match(await page.getByTestId("toast").innerText(), /earlier version of this review was received.*Your draft is kept/);
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    assert.deepEqual(pictures(), [false, true]);
+  });
+
+  // Only a refusal says that the review was not submitted. Without a readable
+  // answer the service may have stored it.
+  const unconfirmed = /^Receipt could not be confirmed\. Your draft is kept/;
+  for (const { name, answer, says } of [
+    { name: "a lost answer says that receipt is not confirmed", answer: null, says: unconfirmed },
+    { name: "an unreadable answer says that receipt is not confirmed", answer: () => ({ status: 200, contentType: "text/plain", body: "stored" }), says: unconfirmed },
+    { name: "a refusal keeps its own words", answer: () => ({ status: 503, contentType: "application/json", body: '{"error":"store_unavailable","message":"The store is full."}' }), says: /^Review was not submitted: The store is full\./ },
+  ]) {
+    await run(`${name}, and the draft stays`, async (page) => {
+      await answerReviews(page, [answer]);
+      await page.locator("#cf-review-verdict").selectOption("approve");
+      await page.locator("#cf-review-instruction").fill("The summary.");
+      await submitUnanswered(page);
+      assert.match(await page.getByTestId("toast").innerText(), says);
+      const kept = { verdict: "approve", summary: "The summary.", notes: [] };
+      assert.deepEqual(await shownReview(page), kept);
+      await reload(page);
+      assert.deepEqual(await shownReview(page), kept, "the reload lost the draft");
     });
   }
 
