@@ -1,0 +1,11 @@
+id = "TSK-1784"
+uid = "ce0f1ff4-7bd6-4fbf-8f53-cfda9a60c588"
+kind = "TSK"
+title = "Limit the instructions CodeFlow gives a project to one review, one repair and one check of the repair"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:42:45Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
