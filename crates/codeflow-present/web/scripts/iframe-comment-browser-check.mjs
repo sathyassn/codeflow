@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
 
-/** Ends like `work`, or fails with the text of `message` after two seconds. */
-async function withinTwoSeconds(work, message) {
+/** Ends like `work`, or fails with `message` after `ms`. */
+async function within(ms, work, message) {
   let timer;
   try {
-    return await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message())), 2000); })]);
+    return await Promise.race([work, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); })]);
   } finally {
     clearTimeout(timer);
   }
@@ -16,11 +16,11 @@ async function withinTwoSeconds(work, message) {
  * can for a short time still send a press at that place into the frame. So the
  * mouse moves to the point first, and the check presses only once the page
  * itself has received that move on the figure. The limit is short, so that a
- * longer fault still fails the check.
+ * longer fault still fails the check; the page's own clock counts it, so that
+ * a slow answer to the check does not.
  */
 async function moveOntoFigure(page, { x, y }) {
   let stopped = false;
-  let last = "nothing";
   let seen;
   const arrive = async () => {
     seen = await page.evaluateHandle((point) => {
@@ -32,20 +32,21 @@ async function moveOntoFigure(page, { x, y }) {
         if (state.arrived) removeEventListener("pointermove", state.note, true);
       };
       addEventListener("pointermove", state.note, true);
+      state.since = performance.now();
       return state;
     }, { x, y });
     while (!stopped) {
       await page.mouse.move(x, y);
       if (stopped) return;
-      const state = await seen.evaluate(({ arrived, last }) => ({ arrived, last }));
-      if (stopped || state.arrived) return;
-      last = state.last;
+      const { arrived, last, waited } = await seen.evaluate((state) => ({ arrived: state.arrived, last: state.last, waited: performance.now() - state.since }));
+      if (stopped || arrived) return;
+      if (waited > 2000) throw new Error(`The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. The last one it received: ${last}`);
       await page.mouse.move(x - 1, y);
     }
   };
   const moves = arrive();
   try {
-    await withinTwoSeconds(moves, () => `The page received no pointermove at (${x}, ${y}) with a target in #frame-figure within 2 seconds, so the check did not press. The last one it received: ${last}`);
+    await within(15_000, moves, "The page stopped answering: moving the mouse onto the figure did not end within 15 seconds, so the check did not press");
   } catch (error) {
     stopped = true;
     const cleanUp = async () => {
@@ -53,7 +54,7 @@ async function moveOntoFigure(page, { x, y }) {
       await seen?.evaluate((state) => removeEventListener("pointermove", state.note, true)).catch(() => {});
       await seen?.dispose();
     };
-    await withinTwoSeconds(cleanUp(), () => "the cleanup took too long").catch(() => {}); // the first error is the one to report
+    await within(2000, cleanUp(), "the cleanup took too long").catch(() => {}); // the first error is the one to report
     throw error;
   }
   // The listener is already gone, so the press waits for nothing here.
