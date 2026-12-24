@@ -115,6 +115,8 @@ fn the_qualification_record_rows_pass_on_a_fresh_full_tier_sample() {
             ("task new", "passed"),
             ("spec new", "passed"),
             ("validate --docs", "passed"),
+            // The note as shipped, the refusal at block, the anchored start.
+            ("work start", "passed"),
             ("work start", "passed"),
             ("work start", "passed"),
         ],
