@@ -437,7 +437,8 @@ lets the job pass.
   starts with a letter or digit and holds only letters, digits, `.`, `_`, `:`
   and `-`. It changes nothing in
   any other entry, or in a file that is not valid TOML: osv-scanner judges
-  those.
+  those. It finds the key `ignoreUntil` only when it is written in plain
+  letters, with or without quotes, not with a Unicode escape.
 - The GitLab, Bitbucket and generic wrappers run osv-scanner only as an
   add-on you run yourself, so a passed `ignoreUntil` still ends an entry
   there.
