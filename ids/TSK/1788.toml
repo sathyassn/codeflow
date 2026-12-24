@@ -1,0 +1,11 @@
+id = "TSK-1788"
+uid = "62db7324-1a6d-4a1e-89e5-1ee056da5a67"
+kind = "TSK"
+title = "The changelog for new projects, a version for each part of a repository, and common rules for tests"
+issuer = "26560960+sathyassn@users.noreply.github.com"
+created = "2026-12-24T16:43:31Z"
+target = "main"
+introduced = "none"
+landed = "none"
+mapped = []
+mapped_by = "none"
