@@ -54,18 +54,6 @@ steps under Security to replace packages with known vulnerabilities.
   data loss still block.
 
 <!-- codeflow:release-impact minor -->
-- **Rules of form now warn, and the work goes on.** This covers the length of
-  a commit title and body, the branch name, the sections and Summary of a pull
-  request, the planning order, and one task for each pull request. The commit
-  type, AI attribution, emoji, secrets, protected branches and the test gate
-  still refuse. `codeflow update` moves a level that still holds the earlier
-  shipped `block` and names it; set the key to `block` again to keep refusing.
-  Two keys are new: `git.commit_length` and `git.pr_one_task`. Add them to
-  your policy file only when every binary you run and pin is 4.2.0 or later.
-  A footer from `git.commit_required_footers` now follows
-  `git.commit_format`, so it still refuses.
-
-<!-- codeflow:release-impact minor -->
 - **`codeflow status`, `work next`, `orient` and `estimate outcomes` show each
   state with the same words.** A claimed task is "In progress", a merged one
   with an open record is "Merged, not closed", a finished one is "Done", and a

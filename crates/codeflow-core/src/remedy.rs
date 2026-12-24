@@ -355,6 +355,15 @@ catalog! {
     /// record alone, which lands before the work.
     WORK_START_DEPENDENCY = Step::Codeflow("codeflow work start"),
         "once the dependency is complete on '{target}', merge '{target}' into this branch, or stack on its reviewed head with `--on TSK-NNN@SHA`; to remove or narrow the edge instead, land a pull request that changes only {id}'s record (a standalone task) or the epic's planning amendment, then merge '{target}'; then run `codeflow work start {id}`";
+    /// A task that builds on a spec nobody has approved yet.
+    WORK_START_DRAFT_SPEC = Step::Codeflow("codeflow spec status"),
+        "when {spec} is settled, approve it with `codeflow spec status {spec} approved`; when this work does not build on it, or is what writes it, take {spec} out of `specs` in {lister} instead; bring either change to '{target}' in a planning pull request, merge '{target}' into this branch, then run `codeflow work start {id}`";
+    /// A task that builds on a spec which is neither a draft nor in force.
+    WORK_START_RETIRED_SPEC = Step::Codeflow("codeflow work start"),
+        "in {lister}, list under `specs` the spec that replaces {spec}, or take {spec} out; bring that to '{target}' in a planning pull request, merge '{target}' into this branch, then run `codeflow work start {id}`";
+    /// A task of an epic that is closed.
+    WORK_START_CLOSED_EPIC = Step::Codeflow("codeflow work start"),
+        "a closed epic takes no more work: in a planning pull request, give {id} the `epic_id` of an open epic; once that is on '{target}', merge '{target}' into this branch and run `codeflow work start {id}`";
     /// A task whose planning record has not reached the target.
     WORK_START_MERGE_PLANNING = Step::Codeflow("codeflow work start"),
         "merge the epic's planning change into '{target}', or for a standalone task commit its record on this branch, then run `codeflow work start {id}`";
