@@ -190,7 +190,7 @@ fn status_and_work_next_show_names_and_titles_escaped() {
         &status,
         &[
             "snapshot: ev\\x9b31mil@",
-            "active: TSK-001 work \\x9b2J \\u{202e} \\xad\\u{e0001}",
+            "In progress: TSK-001 work \\x9b2J \\u{202e} \\xad\\u{e0001}",
             "(task/TSK-001-ev\\x9b31mil)",
             "removable branch ev\\u{202e}lim ",
         ],
@@ -431,8 +431,8 @@ fn record_titles_cannot_forge_status_or_orient_lines() {
         "status",
         &status,
         &[
-            "in flight (epic): EPC-001 work \\u{202e}",
-            "in flight (task):",
+            "In progress (epic): EPC-001 work \\u{202e}",
+            "In progress (task):",
         ],
     );
     let orient = printed(&codeflow(root).arg("orient").output().unwrap());

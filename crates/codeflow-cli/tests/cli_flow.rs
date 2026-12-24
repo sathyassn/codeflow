@@ -355,7 +355,7 @@ fn status_full_tier_shows_work_and_capability_table() {
     let output = codeflow(dir.path(), &["status", "--capabilities"]);
     assert_eq!(output.status.code(), Some(0));
     let out = stdout(&output);
-    assert!(out.contains("in_progress 1"), "epic counts: {out}");
+    assert!(out.contains("In progress 1"), "epic counts: {out}");
     assert!(out.contains("EPC-001 Build flow"), "in-flight epic: {out}");
     assert!(out.contains("CAP-001"), "capability table: {out}");
     assert!(out.contains("shipped"), "{out}");

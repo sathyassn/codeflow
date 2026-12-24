@@ -2,6 +2,7 @@
 //! hours, never in seconds or an undefined session unit.
 
 use super::{OutcomeReport, Point, Started};
+use crate::state_words::record_label;
 
 pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
     // Record titles and paths are quoted: each `writeln!` is one line
@@ -22,13 +23,21 @@ pub(super) fn text(report: &OutcomeReport) -> crate::git::TextBlock {
         let _ = writeln!(out, "forecast: {path} ({joined} task(s) joined)");
     }
     if report.tasks.is_empty() {
-        let _ = writeln!(out, "tasks: no complete or cancelled task record matches");
+        let _ = writeln!(
+            out,
+            "tasks: no task record that is {} or {} matches",
+            record_label("complete"),
+            record_label("cancelled")
+        );
     }
     for task in &report.tasks {
         let _ = writeln!(
             out,
             "{} {} {}: {}",
-            task.task_id, task.work_type, task.status, task.title
+            task.task_id,
+            task.work_type,
+            record_label(&task.status),
+            task.title
         );
         line(&mut out, "planned", task.planned.as_ref());
         match &task.started {

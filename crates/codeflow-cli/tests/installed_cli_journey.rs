@@ -290,8 +290,8 @@ fn a_project_without_a_remote_runs_from_plan_to_a_green_ci_offline() {
 
     // Read: one ready task and one waiting, from local refs only.
     let next = ok(&codeflow(&root, &["work", "next"]), "work next");
-    assert!(next.contains("ready    TSK-001"), "{next}");
-    assert!(next.contains("waiting  TSK-002"), "{next}");
+    assert!(next.contains("Ready: TSK-001"), "{next}");
+    assert!(next.contains("Waiting: TSK-002"), "{next}");
 
     // Fault: the dependent task cannot start while TSK-001 is open.
     git(&root, &["switch", "-q", "-c", "task/TSK-002-second", LINE]);
@@ -373,7 +373,7 @@ fn a_project_without_a_remote_runs_from_plan_to_a_green_ci_offline() {
         &codeflow(&root, &["work", "next"]),
         "work next after landing",
     );
-    assert!(next.contains("ready    TSK-002"), "{next}");
+    assert!(next.contains("Ready: TSK-002"), "{next}");
     assert_eq!(git(&root, &["remote"]), "", "still no remote");
 }
 

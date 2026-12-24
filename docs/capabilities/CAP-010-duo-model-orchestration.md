@@ -360,6 +360,27 @@ A pin left out keeps the edge unmet.
   reasons from the refs as last fetched. A task whose branch has landed with
   work beyond its own record while the record is open is `landed`, never
   `ready` (TSK-1038).
+- Each state has one key for programs and one label for people, both in
+  `crates/codeflow-core/src/state_words.json`. Text output of `work next`,
+  `status`, `orient` and `estimate outcomes` prints the label; `--json`, record
+  files and command arguments keep the key. The labels were settled on
+  2026-12-23:
+
+  | Key | Label |
+  |---|---|
+  | `ready` | Ready |
+  | `active`, in a record `in_progress` | In progress |
+  | `waiting` | Waiting |
+  | `blocked` | Blocked |
+  | `landed` | Merged, not closed |
+  | `complete` | Done |
+  | `cancelled` | Cancelled |
+  | `invalid` | Record error |
+
+  The file also holds the labels for boards and agent sessions, which no
+  command prints yet. `status` counts what the records say on its `work (as
+  recorded)` line and the derived states on its `tasks` line, so one word can
+  show two numbers there.
 - `work claim` fetches, refuses a task a visible branch already carries, and
   pushes `task/TSK-NNN-<slug>` as an advisory claim.
 - Claim selects the live target tip or one line holding a completed code

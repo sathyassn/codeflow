@@ -111,24 +111,24 @@ fn a_task_whose_work_landed_is_listed_as_landed_with_the_command() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     let line = task_line(&text, "TSK-001").expect(&text);
-    assert!(line.starts_with("landed"), "{text}");
-    assert!(text.contains("landed branch: task/TSK-001-work"), "{text}");
+    assert!(line.starts_with("Merged, not closed: "), "{text}");
+    assert!(text.contains("merged branch: task/TSK-001-work"), "{text}");
     assert!(
         text.contains("next: codeflow task status TSK-001 complete"),
         "{text}"
     );
     assert!(
-        task_line(&text, "TSK-002").is_some_and(|line| line.starts_with("ready")),
+        task_line(&text, "TSK-002").is_some_and(|line| line.starts_with("Ready: ")),
         "the control stays ready: {text}"
     );
 
     let status = succeeds(&cli(root, &["status"]));
     assert!(
-        status.contains("landed task: TSK-001")
+        status.contains("Merged, not closed: TSK-001")
             && status.contains("codeflow task status TSK-001 complete"),
         "{status}"
     );
-    assert!(status.contains("landed 1"), "{status}");
+    assert!(status.contains("Merged, not closed 1"), "{status}");
 
     let json = succeeds(&cli(root, &["work", "next", "--json"]));
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -192,10 +192,10 @@ fn a_branch_that_only_filed_the_record_stays_ready() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     assert!(
-        task_line(&text, "TSK-003").is_some_and(|line| line.starts_with("ready")),
+        task_line(&text, "TSK-003").is_some_and(|line| line.starts_with("Ready: ")),
         "{text}"
     );
-    assert!(!text.contains("landed branch"), "{text}");
+    assert!(!text.contains("merged branch"), "{text}");
     succeeds(&cli(root, &["work", "claim", "TSK-003"]));
 }
 
@@ -217,7 +217,7 @@ fn a_record_branch_with_one_other_file_counts_as_work() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     assert!(
-        task_line(&text, "TSK-003").is_some_and(|line| line.starts_with("landed")),
+        task_line(&text, "TSK-003").is_some_and(|line| line.starts_with("Merged, not closed: ")),
         "{text}"
     );
 }
@@ -240,7 +240,7 @@ fn a_squash_landing_is_listed_as_landed() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     assert!(
-        task_line(&text, "TSK-001").is_some_and(|line| line.starts_with("landed")),
+        task_line(&text, "TSK-001").is_some_and(|line| line.starts_with("Merged, not closed: ")),
         "{text}"
     );
 }
@@ -257,7 +257,7 @@ fn completing_the_record_clears_the_landed_task() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     assert!(
-        task_line(&text, "TSK-001").is_some_and(|line| line.starts_with("landed")),
+        task_line(&text, "TSK-001").is_some_and(|line| line.starts_with("Merged, not closed: ")),
         "{text}"
     );
 
@@ -282,9 +282,9 @@ fn completing_the_record_clears_the_landed_task() {
 
     let text = succeeds(&cli(root, &["work", "next"]));
     assert!(task_line(&text, "TSK-001").is_none(), "{text}");
-    assert!(!text.contains("landed branch"), "{text}");
+    assert!(!text.contains("merged branch"), "{text}");
     assert!(
-        task_line(&text, "TSK-002").is_some_and(|line| line.starts_with("ready")),
+        task_line(&text, "TSK-002").is_some_and(|line| line.starts_with("Ready: ")),
         "{text}"
     );
 }

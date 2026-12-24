@@ -44,7 +44,7 @@ pub enum State {
 }
 
 impl State {
-    /// The word used in output.
+    /// The key programs read: the `state` in `work next --json`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -55,6 +55,12 @@ impl State {
             Self::Blocked => "blocked",
             Self::Invalid => "invalid",
         }
+    }
+
+    /// The label people read in text output, from [`crate::state_words`].
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        crate::state_words::label(self.as_str())
     }
 }
 
@@ -146,7 +152,7 @@ impl Backlog {
         // `landed` is shown only when a task is in it, so a repository with
         // no finished-but-open task reads as it always did.
         .filter(|state| *state != State::Landed || self.in_state(*state).next().is_some())
-        .map(|state| format!("{} {}", state.as_str(), self.in_state(state).count()))
+        .map(|state| format!("{} {}", state.label(), self.in_state(state).count()))
         .collect::<Vec<_>>()
         .join(" · ")
     }
@@ -3095,7 +3101,7 @@ mod tests {
         assert_eq!(entry(&backlog, "TSK-002").state, State::Ready);
         assert_eq!(
             backlog.counts_line(),
-            "ready 1 · active 0 · landed 1 · waiting 0 · blocked 0 · invalid 0"
+            "Ready 1 · In progress 0 · Merged, not closed 1 · Waiting 0 · Blocked 0 · Record error 0"
         );
         let refused = claim(root, "TSK-001").unwrap_err();
         assert!(refused.contains("already landed"), "{refused}");
@@ -3262,7 +3268,7 @@ mod tests {
         assert!(line.contains("fetched never"), "{line}");
         assert_eq!(
             backlog.counts_line(),
-            "ready 2 · active 2 · waiting 1 · blocked 1 · invalid 0"
+            "Ready 2 · In progress 2 · Waiting 1 · Blocked 1 · Record error 0"
         );
     }
 
@@ -4222,7 +4228,7 @@ mod tests {
                 .any(|line| line.contains(&claimed.branch) && line.contains("removable")),
             "{rendered:?}"
         );
-        assert!(rendered.contains("active"), "{rendered:?}");
+        assert!(rendered.contains("In progress: TSK-001"), "{rendered:?}");
     }
 
     /// TSK-110 AC-2: the in-process read decides no landing by itself. On

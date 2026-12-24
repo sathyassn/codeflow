@@ -24,7 +24,7 @@ pub struct WorkArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkCommand {
-    /// List ready tasks first, then landed (work merged), waiting and blocked
+    /// List ready tasks first, then merged but not closed, waiting and blocked
     /// ones with their reasons, from the refs as last fetched. Checks review
     /// evidence for stack hints.
     Next {
@@ -295,7 +295,10 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
     }
     let active = backlog.in_state(State::Active).count();
     if active > 0 {
-        println!("{active} active (a visible branch carries the id); `codeflow status` lists them");
+        println!(
+            "{}: {active} (a visible branch carries the id); `codeflow status` lists them",
+            State::Active.label()
+        );
     }
     0
 }
@@ -306,8 +309,8 @@ fn entry_line(entry: &Entry) -> String {
     // A title is record text and a target a branch name: shown escaped,
     // with a further line of either indented (TSK-388).
     let mut line = format!(
-        "{:<8} {} {} ({scope} -> {})",
-        entry.state.as_str(),
+        "{}: {} {} ({scope} -> {})",
+        entry.state.label(),
         entry.task_id,
         display_message(&entry.title),
         display_text(&entry.target)
@@ -322,7 +325,7 @@ fn entry_line(entry: &Entry) -> String {
         line.push_str(&entry.branches.join(", "));
     }
     if !entry.landed_branches.is_empty() {
-        line.push_str("\n         landed branch: ");
+        line.push_str("\n         merged branch: ");
         line.push_str(&entry.landed_branches.join(", "));
         line.push_str("\n         next: ");
         line.push_str(&readiness::landed_status_command(&entry.task_id));
