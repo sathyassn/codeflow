@@ -946,23 +946,32 @@ fn without_a_pinned_digest_the_install_warns_and_checks_sha256_sum() {
 /// Run the gates job's `codeflow test` step in `repo` with a logging
 /// `codeflow` first on PATH. Returns the output and the log.
 fn run_test_step(repo: &Path) -> (Output, String) {
-    run_test_step_on(repo, None)
+    run_test_step_on(repo, None, &[])
 }
 
-fn run_test_step_on(repo: &Path, event: Option<&str>) -> (Output, String) {
+/// The logging `codeflow` ends a gate run with `GATE_EXIT` and answers the
+/// question whether a mode would run a target with `WOULD_RUN`, both 0 when
+/// unset. It logs gate runs only.
+fn run_test_step_on(repo: &Path, event: Option<&str>, env: &[(&str, &str)]) -> (Output, String) {
+    let program = "case \"$*\" in *--would-run*) exit \"${WOULD_RUN:-0}\" ;; esac\n\
+                   echo \"codeflow $* HOOK_VALUE=${HOOK_VALUE:-unset} PWD=$(pwd)\" >> \"$LOG\"\n\
+                   exit \"${GATE_EXIT:-0}\"\n";
+    run_test_step_with(repo, event, env, program)
+}
+
+/// Run the step with `program`, the lines of a shell script, as `codeflow`.
+fn run_test_step_with(
+    repo: &Path,
+    event: Option<&str>,
+    env: &[(&str, &str)],
+    program: &str,
+) -> (Output, String) {
     let script = run_blocks(CI, "codeflow test").remove(0);
     let bin = repo.parent().unwrap().join("fake-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let log = repo.parent().unwrap().join("calls.log");
     let _ = std::fs::remove_file(&log);
-    std::fs::write(
-        bin.join("codeflow"),
-        format!(
-            "#!/bin/sh\necho \"codeflow $* HOOK_VALUE=${{HOOK_VALUE:-unset}} PWD=$(pwd)\" >> '{}'\n",
-            log.display()
-        ),
-    )
-    .unwrap();
+    std::fs::write(bin.join("codeflow"), format!("#!/bin/sh\n{program}")).unwrap();
     Command::new("chmod")
         .arg("755")
         .arg(bin.join("codeflow"))
@@ -977,9 +986,38 @@ fn run_test_step_on(repo: &Path, event: Option<&str>) -> (Output, String) {
         )
         .env("LOG", &log)
         .env("EVENT", event.unwrap_or_default())
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     (out, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+/// The step passes only when `codeflow test` ran to its end and passed,
+/// whatever the setup hook does at its own end: a hook with its own cleanup
+/// trap that exits 0, or one that replaces the shell, fails the step. A
+/// cleanup trap alone does no harm, and the gate's exit code is kept.
+#[test]
+fn the_step_passes_only_after_the_test_gate_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    for (hook, gate, code, runs) in [
+        ("true\n", "0", 0, 1),
+        ("true\n", "3", 3, 1),
+        ("trap 'true' EXIT\n", "0", 0, 1),
+        ("trap 'true' EXIT\n", "3", 3, 1),
+        ("trap 'true' EXIT\nexit 0\n", "0", 1, 0),
+        ("exec true\n", "0", 1, 0),
+        ("trap 'exit 0' EXIT\n", "3", 1, 1),
+    ] {
+        std::fs::write(work.join(".codeflow/ci-setup.sh"), hook).unwrap();
+        let (out, log) = run_test_step_on(&work, Some("push"), &[("GATE_EXIT", gate)]);
+        assert_eq!(out.status.code(), Some(code), "{hook:?}, {gate}: {out:?}");
+        assert_eq!(log.lines().count(), runs, "{hook:?}, {gate}: {log}");
+        let ended = String::from_utf8_lossy(&out.stdout)
+            .contains("::error::the run ended before codeflow test");
+        assert_eq!(ended, code == 1, "{hook:?}, {gate}: {out:?}");
+    }
 }
 
 /// sathyassn/codeflow#46: the gates job sources a project-owned setup hook
@@ -1723,8 +1761,8 @@ fn the_project_exception_hook_reports_at_the_warn_level() {
 
 /// The shipped gate runs the short tests (`essential`) on pull requests and
 /// on pushes to the protected branch, and the full test on the nightly
-/// schedule and manual runs. A config with no essential target, or none that
-/// can be read, runs full on every event, so no run is left without tests.
+/// schedule and manual runs. Without a config, and whenever the gate does not
+/// say that a short target would run, it runs full on every event.
 #[test]
 fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     let dir = tempfile::tempdir().unwrap();
@@ -1738,21 +1776,21 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
         )
     };
     let config = work.join(".codeflow/test-config.json");
-    let full_only = r#"{"targets":[{"name":"t","modes":{"full":{"command":"true"}}}]}"#;
     let both = r#"{"targets":[{"name":"t","modes":{"essential":{"command":"true"},"full":{"command":"true"}}}]}"#;
-    for (body, event, mode) in [
-        (None, Some("pull_request"), "full"),
-        (Some(full_only), Some("pull_request"), "full"),
-        (Some(both), Some("pull_request"), "essential"),
-        (None, Some("push"), "full"),
-        (Some(full_only), Some("push"), "full"),
-        (Some(both), Some("push"), "essential"),
-        (Some(both), Some("schedule"), "full"),
-        (Some(both), Some("workflow_dispatch"), "full"),
-        (Some(both), Some("an_event_added_later"), "full"),
-        (Some(both), None, "full"),
-        (Some("{ not json"), Some("pull_request"), "full"),
-        (Some("{ not json"), Some("push"), "full"),
+    // The gate's answer: 0 a target would run, 2 none would, 1 refused; an
+    // older codeflow does not know the question and also ends with 2.
+    for (body, answer, event, mode) in [
+        (None, "0", Some("pull_request"), "full"),
+        (None, "0", Some("push"), "full"),
+        (Some(both), "0", Some("pull_request"), "essential"),
+        (Some(both), "0", Some("push"), "essential"),
+        (Some(both), "2", Some("pull_request"), "full"),
+        (Some(both), "2", Some("push"), "full"),
+        (Some(both), "1", Some("push"), "full"),
+        (Some(both), "0", Some("schedule"), "full"),
+        (Some(both), "0", Some("workflow_dispatch"), "full"),
+        (Some(both), "0", Some("an_event_added_later"), "full"),
+        (Some(both), "0", None, "full"),
     ] {
         match body {
             Some(body) => std::fs::write(&config, body).unwrap(),
@@ -1760,14 +1798,95 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
                 let _ = std::fs::remove_file(&config);
             }
         }
-        let (out, log) = run_test_step_on(&work, event);
+        let (out, log) = run_test_step_on(&work, event, &[("WOULD_RUN", answer)]);
         assert!(out.status.success(), "{event:?}: {out:?}");
-        assert_eq!(log.trim(), line(mode), "{body:?} on {event:?}");
+        assert_eq!(log.trim(), line(mode), "answer {answer} on {event:?}");
     }
     assert!(
         !job(CI, "gates").contains("\n    if:"),
         "the gates job runs on every event"
     );
+}
+
+/// The step with the real `codeflow`: a short target that is switched off, or
+/// that does not run in CI, is no reason to choose the short tests, so the
+/// full ones run. A config that leaves nothing to run, or that cannot be
+/// read, fails; no choice ends green without a test.
+#[test]
+fn the_shipped_gate_chooses_the_short_tests_only_when_one_would_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    let home = dir.path().join("home");
+    let program = format!(
+        "unset CODEFLOW_REQUIRE_GATE_GRANT CODEFLOW_GATE_GRANT_FILE CARGO_TARGET_DIR\n\
+         export CI=true CODEFLOW_HOME='{}'\nexec '{}' \"$@\"\n",
+        home.display(),
+        env!("CARGO_BIN_EXE_codeflow")
+    );
+    let log = dir.path().join("calls.log");
+    let target = |name: &str, extra: &str, modes: &[&str]| {
+        let modes: Vec<String> = modes
+            .iter()
+            .map(|mode| {
+                format!(
+                    r#""{mode}":{{"command":"echo {name} {mode} >> '{}'"}}"#,
+                    log.display()
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"name":"{name}","runner":"custom"{extra},"modes":{{{}}}}}"#,
+            modes.join(",")
+        )
+    };
+    let both = ["essential", "full"];
+    let config = |targets: &[String]| {
+        format!(
+            r#"{{"schema_version":"1.0","targets":[{}]}}"#,
+            targets.join(",")
+        )
+    };
+    let nightly = target("long", "", &["full"]);
+    let off = target("short", r#","enabled":false"#, &both);
+    let not_in_ci = target("short", r#","ci_skip":true"#, &both);
+    for (body, event, ran) in [
+        (
+            config(&[target("short", "", &both), nightly.clone()]),
+            "push",
+            Some("short essential"),
+        ),
+        (
+            config(&[target("short", "", &["essential"]), nightly.clone()]),
+            "schedule",
+            Some("long full"),
+        ),
+        (
+            config(&[off.clone(), nightly.clone()]),
+            "push",
+            Some("long full"),
+        ),
+        (
+            config(&[off.clone(), nightly.clone()]),
+            "pull_request",
+            Some("long full"),
+        ),
+        (
+            config(&[not_in_ci.clone(), nightly.clone()]),
+            "push",
+            Some("long full"),
+        ),
+        (config(&[nightly]), "push", Some("long full")),
+        (config(&[off]), "push", None),
+        (config(&[not_in_ci]), "push", None),
+        ("{ not json".to_string(), "push", None),
+    ] {
+        std::fs::write(work.join(".codeflow/test-config.json"), &body).unwrap();
+        let (out, log) = run_test_step_with(&work, Some(event), &[], &program);
+        assert_eq!(out.status.success(), ran.is_some(), "{body}: {out:?}");
+        assert_eq!(log.trim(), ran.unwrap_or_default(), "{body} on {event}");
+    }
 }
 
 /// sathyassn/codeflow#48: the full-history secret scan runs on a schedule

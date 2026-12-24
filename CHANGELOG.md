@@ -100,11 +100,20 @@ steps under Security to replace packages with known vulnerabilities.
 
 <!-- codeflow:release-impact minor -->
 - **The managed GitHub check runs the full test every night, and no longer
-  after every merge.** A pull request and a push to `main` run the short tests,
-  the `essential` mode of your test targets; a project without that mode still
-  runs the full test each time. The names of the checks stay the same. Look at
-  the nightly run in the Actions tab, because a fault that only the long tests
-  find now shows up there.
+  after every merge.** A pull request and a push to `main` or `master` run the
+  short tests, the `essential` mode of your test targets. When none of them
+  would run in CI, the full test still runs each time. The names of the checks
+  stay the same. Look at the nightly run in the Actions tab, because a fault
+  that only the long tests find now shows up there.
+
+<!-- codeflow:release-impact patch -->
+- **The managed GitHub check passes only after `codeflow test` ran to its end
+  and passed.** If your setup script `.codeflow/ci-setup.sh` ends with `exit`,
+  the check fails and says so; remove the `exit`.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow test --would-run` names the targets a run would execute, without
+  running them.** It ends with exit code 2 when there is none.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow test` warns when a target used more than half its time limit.**

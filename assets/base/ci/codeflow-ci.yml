@@ -16,7 +16,8 @@
 #
 # A project that needs its own toolchain for the gate commits
 # .codeflow/ci-setup.sh; the gates job sources it just before `codeflow test`.
-# A pull request and a push run the short tests; the full test runs at night.
+# A pull request and a push to `main` or `master` run the short tests; the
+# full test runs at night and when a person starts it.
 # The secret scan reads only the commits a pull request or push brings; the
 # nightly and manual runs read the full history.
 #
@@ -28,10 +29,14 @@ on:
   pull_request:
   push:
     branches: [main, master]
-  # The nightly and manual runs scan the full history of the default branch
-  # for secrets and run the full test; a pull request or push scans only its
-  # own commits and runs the short tests. The time is in UTC, and GitHub runs
-  # the schedule only from the default branch.
+  # A merge into one of the branches above is a push and gets a run, except
+  # one a workflow makes with its own GITHUB_TOKEN. When your default branch
+  # has another name, add it there, or its merges wait for the nightly run.
+  # A pull request or push runs the short tests and scans only its own
+  # commits for secrets. The nightly and manual runs run the full test and
+  # scan the full history of their commit. GitHub starts the nightly run on
+  # the default branch only, at this time in UTC; a manual run takes the
+  # branch or tag that the person who starts it picks.
   schedule:
     - cron: "37 5 * * *"
   workflow_dispatch:
@@ -45,10 +50,12 @@ jobs:
   # under these jobs without a commit here. Move the label deliberately, after
   # a green run on the new image. Actions are on the node24 runtime.
   # The gate runs the short tests, the `essential` mode, on pull requests and
-  # on pushes to the protected branch, and the full test on the nightly
-  # schedule and manual runs. A test config with no essential target, or one
-  # that cannot be read, runs full every time, so no run is left without
-  # tests. The job's time limit has to be at least twice the longest time the
+  # on pushes to the branches above, and the full test on the nightly
+  # schedule and manual runs. When no short test would run here, because no
+  # target has that mode or each one is switched off or skipped in CI, the
+  # full test runs every time. A test config that cannot be read fails the
+  # job, and so does a run that finds no test at all.
+  # The job's time limit has to be at least twice the longest time the
   # nightly run takes: raise it in your copy when your full test needs more
   # than about 20 minutes (`codeflow update` keeps your edit).
   gates:
@@ -180,28 +187,42 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           set -eu
+          # The short tests run only when the gate answers that at least one of
+          # them would run here; any other answer runs the full test.
           codeflow_mode=full
-          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && python3 -I -c 'import json, sys; c = json.load(open(".codeflow/test-config.json")); sys.exit(0 if any("essential" in (t.get("modes") or {}) for t in c.get("targets", [])) else 1)' 2>/dev/null; then
+          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && [ -f .codeflow/test-config.json ] && codeflow test --mode essential --would-run >/dev/null 2>&1; then
             codeflow_mode=essential
           fi
           # The hook runs with the gate's authority, like this file, so it is
-          # reviewed as this file is. These lines keep it from skipping the gate
-          # by accident: the shell variables naming the binary and folder are
-          # read-only (the binary itself is not), set -eu holds again once it
-          # returns, and a run it ends (an `exit`) fails.
+          # reviewed as this file is. The shell variables naming the binary,
+          # folder and mark are read-only (the binary itself is not), and
+          # set -eu holds again once the hook returns. Hook and gate run in a
+          # subshell, and the step passes only when the mark says that the
+          # gate ran to its end and passed.
           codeflow_bin=$(command -v codeflow)
           codeflow_root=$(pwd)
-          readonly codeflow_bin codeflow_root codeflow_mode
-          codeflow_gated=
-          trap '[ -n "$codeflow_gated" ] || { echo "::error::the run ended before codeflow test ran; a project setup hook must not exit"; exit 1; }' EXIT
-          if [ -f .codeflow/ci-setup.sh ]; then
-            echo "codeflow: sourcing the project setup hook .codeflow/ci-setup.sh"
-            . ./.codeflow/ci-setup.sh
+          codeflow_mark=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codeflow-gate.XXXXXX")
+          readonly codeflow_bin codeflow_root codeflow_mode codeflow_mark
+          set +e
+          (
             set -eu
-            cd "$codeflow_root"
+            if [ -f .codeflow/ci-setup.sh ]; then
+              echo "codeflow: sourcing the project setup hook .codeflow/ci-setup.sh"
+              . ./.codeflow/ci-setup.sh
+              set -eu
+              cd "$codeflow_root"
+            fi
+            "$codeflow_bin" test --strict --mode "$codeflow_mode"
+            echo passed >>"$codeflow_mark"
+          )
+          codeflow_status=$?
+          codeflow_result=$(cat "$codeflow_mark")
+          rm -f "$codeflow_mark"
+          if [ "$codeflow_status" -eq 0 ] && [ "$codeflow_result" != passed ]; then
+            echo "::error::the run ended before codeflow test ran to its end and passed; a project setup hook must not exit"
+            codeflow_status=1
           fi
-          codeflow_gated=1
-          "$codeflow_bin" test --strict --mode "$codeflow_mode"
+          exit "$codeflow_status"
 
       # The gate's run record, target/codeflow-gate/<run id>/run.json, lists
       # each target's name, state and duration under `outcomes`, failed and
