@@ -158,6 +158,18 @@ class ArchiveStartTests(ArchiveCase):
         with self.assertRaisesRegex(release.ReleaseError, r"CHANGELOG-ARCHIVE\.md lacks 2\.1\.0, the last release"):
             self.state()
 
+    def test_a_repair_keeps_the_target_of_each_reference_link_before_the_archive(self) -> None:
+        guide = "[guide]: docs/releasing.md\n"
+        self.edit("CHANGELOG.md", "to the command\n", f"to the command, see the [guide]\n\n{guide}")
+        publish(self.repo, "2.1.0", self.repo.commit("docs: name the guide"))
+        self.repo.write_stamps("2.0.0")
+        self.base = self.repo.commit("chore: break the stamps")
+        self.repo.write_stamps("2.1.0")
+        self.edit("CHANGELOG.md", guide, guide.replace("releasing", "other"))
+        self.refused("published changelog sections differ from their exact public source")
+        self.edit("CHANGELOG.md", "docs/other.md", "docs/releasing.md")
+        self.assertIn("disagree", str(self.verdict()["repair"]))
+
     def test_the_archive_equals_the_old_changelog_byte_for_byte(self) -> None:
         # Each change leaves every version's text as it was.
         for old, new in [("# Changelog\n", "# Archive\n"), ("- public\n", "- public\n\n"), ("\n", "\r\n")]:
@@ -553,6 +565,61 @@ class ArchiveProtectionTests(ArchiveCase):
         self.refused("a repair cannot change the rewritten 2.0.0", state=False)
         self.edit("CHANGELOG.md", "You can use it now.", "You can use it.")
         self.assertIn("disagree", str(self.verdict()["repair"]))
+
+    GUIDE = "[guide]: docs/releasing.md\n"
+
+    def test_a_repair_keeps_the_target_of_each_reference_link(self) -> None:
+        # 2.0.0 is frozen as a rewrite no release holds yet, then as released text.
+        for published, message in [
+            (False, "a repair cannot change the rewritten 2.0.0"),
+            (True, "2.0.0 in CHANGELOG.md differs from its exact public source"),
+        ]:
+            with self.subTest(published=published):
+                self.repo.cleanup()
+                self.repo = Repository(archived=True)
+                self.repo.pending("2.0.1", [("patch", "Fix a crash")])
+                self.edit("CHANGELOG.md", "You can use it.", "You can use it, as the [guide] says.")
+                self.edit("CHANGELOG.md", "[2.0.0]: ", self.GUIDE + "[2.0.0]: ")
+                source = self.repo.commit("fix: a crash")
+                if published:
+                    publish(self.repo, "2.0.1", source)
+                self.repo.write_stamps("2.0.0")
+                self.base = self.repo.commit("chore: break the stamps")
+                self.repo.write_stamps("2.0.1")
+                for change in [self.GUIDE.replace("releasing", "other"), ""]:
+                    self.edit("CHANGELOG.md", self.GUIDE, change)
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        self.verdict()
+                    if published:
+                        with self.assertRaisesRegex(release.ReleaseError, message):
+                            self.state()
+                    command(self.repo.root, "git", "checkout", "-q", self.base, "--", "CHANGELOG.md")
+                self.assertIn("disagree", str(self.verdict()["repair"]))
+
+    def test_a_repair_may_correct_the_comparison_link_beside_a_reference_link(self) -> None:
+        good = STANDARD_CHANGELOG.replace("[2.0.0]: ", self.GUIDE + "[2.0.0]: ")
+        broken = good.replace("releases/tag/v2.0.0", "releases/tag/v1.0.0")
+        self.assertIn("needs exactly one link line", str(self.repair(broken, good)["repair"]))
+
+    def test_each_link_name_is_defined_once(self) -> None:
+        # The first definition wins, so one above would redirect released text.
+        self.edit("CHANGELOG.md", "[2.0.0]: ", self.GUIDE + "[2.0.0]: ")
+        self.base = self.repo.commit("docs: a reference link")
+        self.assertEqual(self.state()["version"], "2.0.0")
+        self.edit("CHANGELOG.md", "## [2.0.0]", "[Guide]: docs/other.md\n\n## [2.0.0]")
+        self.refused(r"CHANGELOG.md defines the link \[guide\] more than once")
+
+    def test_the_whole_setting_stays_once_the_archive_exists(self) -> None:
+        # Only the pending version stands beside the archive, so no released
+        # text holds the address.
+        entry = "<!-- codeflow:release-impact patch -->\n- **Fix a crash.**"
+        self.write_changelog(STANDARD_PREAMBLE + standard_section("2.0.1", f"### Fixed\n\n{entry}"))
+        self.repo.write_stamps("2.0.1")
+        self.base = self.repo.commit("fix: a crash")
+        self.assertEqual(self.state()["version"], "2.0.1")
+        for path in [".release/config.json", "CHANGELOG.md"]:
+            self.edit(path, PROJECT, "https://github.com/other/project")
+        self.refused("`changelog` in .release/config.json stays as it is on the target", state=False)
 
     def two_rewrites(self) -> tuple[str, str, str]:
         """A base with 2.0.0 and 1.1.0 rewritten, in its three parts."""

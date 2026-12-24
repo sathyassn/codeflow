@@ -1367,21 +1367,39 @@ def section_bytes(text: str, version: str) -> str:
 
 
 def published_texts(
-    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+    text: str,
+    through: str,
+    *,
+    allow_legacy_unreleased: bool = False,
+    name: str = CHANGELOG_PATH,
+    own_links: bool = False,
 ) -> dict[str, str]:
-    """The text of each version up to `through`, without the link lines that
-    stand together at its end."""
+    """The text of each version up to `through`, without the comparison links
+    at its end. The old changelog keeps those of every version together, under
+    the oldest one. With `own_links`, as the standard has it, only the link of
+    the version itself is left out."""
     texts = {}
     for section in changelog_sections(
         text, allow_legacy_unreleased=allow_legacy_unreleased, name=name
     ):
         if semver(section.version) <= semver(through):
-            texts[section.version] = without_links(text[section.start : section.end])
+            names = re.escape(section.version) if own_links else ANY_VERSION
+            texts[section.version] = without_links(text[section.start : section.end], names)
     return texts
 
 
-def without_links(section: str) -> str:
-    return re.sub(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z", "", section.rstrip()).rstrip()
+ANY_VERSION = r"\d+\.\d+\.\d+|Unreleased"
+
+
+def without_links(section: str, names: str) -> str:
+    """`section` without the link lines at its end whose name matches `names`.
+    Every other link line belongs to the text: it says where a link leads."""
+    lines = section.rstrip().split("\n")
+    end = len(lines)
+    while end > 1 and re.match(r"\[[^\]]+\]: .", lines[end - 1]):
+        end -= 1
+    kept = [line for line in lines[end:] if not re.match(rf"\[(?:{names})\]: ", line)]
+    return "\n".join(lines[:end] + kept).rstrip()
 
 
 def published_snapshot(
@@ -1583,8 +1601,8 @@ def validate_changelogs(
         if logs.archive.encode("utf-8") != released:
             fail(f"{ARCHIVE_PATH} differs from the archive of release {baseline.version}")
         source = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
-        published = published_texts(source, baseline.version)
-        present = published_texts(logs.text, baseline.version)
+        published = published_texts(source, baseline.version, own_links=True)
+        present = published_texts(logs.text, baseline.version, own_links=True)
         for version, text in published.items():
             if present.get(version) != text:
                 fail(
@@ -1688,8 +1706,15 @@ def validate_standard(
         link = comparison_link(logs.repository, section.version, before[-1] if before else None)
         if links.get(section.version) != [link]:
             fail(f"{section.version} in {CHANGELOG_PATH} needs exactly one link line: [{section.version}]: {link}")
+    # Markdown follows the first definition of a name and ignores its case, so
+    # a second one could redirect a link in released text.
+    names = Counter(" ".join(name.split()).casefold() for name in LINK_NAME.findall(text))
+    for name, count in names.items():
+        if count > 1:
+            fail(f"{CHANGELOG_PATH} defines the link [{name}] more than once; a reader follows only the first")
 
 
+LINK_NAME = re.compile(r"(?m)^ {0,3}\[([^\]\n]+)\]:")
 ARCHIVE_LINK = re.compile(r"\]\(<?([^)>\s]+)|(?m:^ {0,3}\[[^\]]+\]:[ \t]*<?([^>\s]+))")
 
 
@@ -1718,21 +1743,24 @@ def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> No
 
 def archive_change(base: str, proposed: str, *, cwd: Path) -> str | None:
     """Why the archive in `proposed` is not the one `base` leads to, or None.
-    A new archive is the base's CHANGELOG.md byte for byte, and an existing
-    one never changes."""
+    A new archive is the base's CHANGELOG.md byte for byte. An existing one
+    never changes, and neither does any part of its setting."""
     after = file_at_optional(proposed, ARCHIVE_PATH, cwd=cwd)
-    if archive_setting_at(base, cwd=cwd) is None:
-        if archive_setting_at(proposed, cwd=cwd) is None or after is None:
+    kept, setting = archive_setting_at(base, cwd=cwd), archive_setting_at(proposed, cwd=cwd)
+    if kept is None:
+        if setting is None or after is None:
             return None  # No archive, or a missing file the tree check names.
         if after == file_at_optional(base, CHANGELOG_PATH, cwd=cwd):
             return None
         return f"a new {ARCHIVE_PATH} must equal the target's {CHANGELOG_PATH} byte for byte"
-    if archive_setting_at(proposed, cwd=cwd) is None:
+    if setting is None:
         return f"{CONFIG_PATH} must keep naming the archive under `changelog`"
     if after is None:
         return f"{ARCHIVE_PATH} cannot be removed"
     if after != file_at_optional(base, ARCHIVE_PATH, cwd=cwd):
         return f"{ARCHIVE_PATH} stays byte for byte as it is on the target; it is never replaced"
+    if setting != kept:
+        return f"`changelog` in {CONFIG_PATH} stays as it is on the target, with its digest and its address"
     return None
 
 
@@ -2064,9 +2092,10 @@ def typed_repair(
 def rewrites_unchanged(
     base: str, proposed: str, baseline: Baseline, config: dict[str, Any], invariant: str, *, cwd: Path
 ) -> None:
-    """A repair keeps the words of each rewritten version. The tree check
-    compares released text with the last release, and a rewrite added after
-    that release is not in it. Only its heading and its link may be repaired.
+    """A repair keeps the words of each rewritten version and where its links
+    lead. The tree check compares released text with the last release, and a
+    rewrite added after that release is not in it. Only its heading and its own
+    comparison link may be repaired.
 
     The base may be too broken to parse, so it is read heading by heading, and
     what cannot be shown to stay the same is refused: each text that stood
@@ -2091,40 +2120,51 @@ def rewrites_unchanged(
     repaired = file_at_ref(proposed, CHANGELOG_PATH, cwd=cwd).decode()
     after = {
         version: text.partition("\n")[2].strip()
-        for version, text in published_texts(repaired, baseline.version).items()
+        for version, text in published_texts(repaired, baseline.version, own_links=True).items()
     }
+
+    def words(section: str, version: str) -> str:
+        """What `section` says as `version`: without its heading and the
+        comparison link of that version."""
+        return without_links(section, re.escape(version)).partition("\n")[2].strip()
+
+    def stands(section: str) -> bool:
+        return any(words(section, version) == text for version, text in after.items())
+
     before: dict[str, list[str]] = {}
-    unnamed: dict[str, str] = {}
-    others: set[str] = set()
-    for heading, words in heading_texts(broken):
+    unnamed: list[tuple[str, str]] = []
+    others: list[str] = []
+    for heading, section in heading_sections(broken):
         version = named_version(heading)
         if version in rewritten:
-            before.setdefault(version, []).append(words)
+            before.setdefault(version, []).append(section)
             continue
-        others.add(words)
-        if version is None and words and not re.fullmatch(r"##[ \t]*\[?Unreleased\]?\s*", heading):
-            unnamed[words] = heading
+        others.append(section)
+        said = without_links(section, ANY_VERSION).partition("\n")[2].strip()
+        if version is None and said and not re.fullmatch(r"##[ \t]*\[?Unreleased\]?\s*", heading):
+            unnamed.append((heading, section))
     for version in sorted(before, key=semver):
-        if after.get(version) not in before[version] or not set(before[version]) <= set(after.values()):
+        same = after.get(version) in [words(section, version) for section in before[version]]
+        if not same or not all(stands(section) for section in before[version]):
             refuse(f"a repair cannot change the rewritten {version}")
-    for words, heading in unnamed.items():
-        if words not in after.values():
+    for heading, section in unnamed:
+        if not stands(section):
             refuse(f"no released version of the repair holds the text that stood under '{heading.strip()[:60]}'")
     for version in sorted((set(after) & rewritten) - set(before), key=semver):
-        if after[version] not in others:
+        if after[version] not in [words(section, version) for section in others]:
             refuse(f"no section of the base holds the rewritten {version} with this text")
     linked = [{version for version, _ in LINK_LINE.findall(text)} for text in [broken, repaired]]
     for version in sorted((linked[0] - linked[1]) & rewritten - set(before), key=semver):
         refuse(f"the base links to {version} under no heading of its own, and the repair drops it")
 
 
-def heading_texts(text: str) -> list[tuple[str, str]]:
-    """Each second-level heading of a changelog, valid or not, with the text
-    under it as `published_texts` reads it. The errata are not a section."""
+def heading_sections(text: str) -> list[tuple[str, str]]:
+    """Each second-level heading of a changelog, valid or not, with the section
+    it starts, the heading included. The errata are not a section."""
     headings = list(re.finditer(r"(?m)^##(?!#).*$", text))
     ends = [match.start() for match in headings[1:]] + [len(text)]
     return [
-        (heading.group(0), without_links(text[heading.start() : end]).partition("\n")[2].strip())
+        (heading.group(0), text[heading.start() : end])
         for heading, end in zip(headings, ends, strict=True)
         if not ERRATA_HEADING.fullmatch(heading.group(0).rstrip())
     ]
