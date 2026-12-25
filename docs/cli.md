@@ -255,7 +255,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow work next` | | List ready tasks first, then merged but not closed, waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
 | | `--epic <EPC-NNN>` | Only tasks of this epic. |
 | | `--json` | Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`. |
-| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see |
+| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |
 | `codeflow work start <TASK_ID>` | | Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base |
@@ -661,6 +661,8 @@ is in
 |---|---|
 | Predecessor complete only on another line | Wait until its accepted change is on the branch this task must start from, which the worktree rules name in "Where a branch starts"; then claim. Old behaviour kept for compatibility, not for new work: `codeflow work claim TSK-NNN` still selects the other line's live tip without changing the target. |
 | Two unmerged sources, or missing shared planning | Claim refuses and names the line-sync route. |
+| Push of a claim failed | The claim keeps its local branch and names the command to repeat once the cause is gone. The repeat pushes exactly the claimed commit. It refuses when a remote has a branch for the task, when the local branch has no recorded claim or is not as that claim left it, when the claim was released by version 4.3.0 or newer, or when the remote does not answer. A claim released with an older version leaves its mark; do not make that branch again. |
+| Title of a task changed | Two clones can claim the task at the same moment under two branch names, because the names differ. |
 | Fixed claim evidence | Local annotated Git object at `refs/codeflow/claims/<task branch>`, shared by linked worktrees; records the base, source and reviewed pins independently of the ledger and shared Git configuration. |
 | Source advances after claim | Start retains the recorded base and reports the new tip. |
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |
