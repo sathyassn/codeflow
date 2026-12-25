@@ -2264,16 +2264,9 @@ operands.
   pieces given together to one function or method, and the fields of a format.
   It does not know what a function does with them, so it reads them as joined
   in their order, and a protected name after a value it cannot read refuses.
-  Text given to a call that only prints is not read this way.
-  This reading does not recognize every path. These kinds stay open:
-  - a name of which the program decodes or computes any part while it runs,
-    even one character. When the readable part of the path names a protected
-    file or folder by itself, the command still refuses. Refusing the whole
-    kind would refuse every program that opens a file under a computed name;
-  - a name of one plain word, without a dot, given alone to a method or to a
-    function the program defines. A web route looks the same;
-  - a piece the program keeps anywhere but in one plain variable;
-  - a name in a quoting operator of Perl or Ruby (TSK-1561).
+  When the readable part of a path names a protected file or folder by itself,
+  the command refuses even when the program computes the rest. Some joined names
+  are still not recognized, so the guard is no replacement for reading a command.
 
   A harmless line can refuse too, for example a web route that has a protected
   name and directly follows a variable in an argument list. An ordinary path
