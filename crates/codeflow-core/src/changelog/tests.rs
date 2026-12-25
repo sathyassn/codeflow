@@ -512,6 +512,13 @@ fn an_archive_never_changes_and_never_goes() {
     );
     let faults = archived(side(Some("a\n")), side(None));
     assert!(faults[0].starts_with("CHANGELOG-ARCHIVE.md:- Refused the archive is gone"));
+    let large = Texts {
+        unread: &[("CHANGELOG-ARCHIVE.md", "is larger than 8 MiB")],
+        ..Texts::default()
+    };
+    let faults = archived(large, side(Some("a\n")));
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].starts_with("CHANGELOG-ARCHIVE.md:1 Refused the archive was replaced"));
     assert_eq!(
         archived(side(Some(OLD)), side(Some(OLD))),
         Vec::<String>::new()

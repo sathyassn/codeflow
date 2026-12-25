@@ -425,6 +425,21 @@ fn a_file_too_large_to_read_does_not_go_in_silence() {
 }
 
 #[test]
+fn a_small_file_in_place_of_a_large_archive_is_refused() {
+    let dir = oversize(&["CHANGELOG-ARCHIVE.md"]);
+    let root = dir.path();
+    write(root, "CHANGELOG-ARCHIVE.md", "# Old\n");
+    commit(root, "docs: shorten the history");
+    let out = ci(root);
+    let text = output_text(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        text.contains("CHANGELOG-ARCHIVE.md:1: the archive was replaced"),
+        "{text}"
+    );
+}
+
+#[test]
 fn an_unknown_date_is_a_warning_when_the_archive_is_too_large_to_compare() {
     let dir = oversize(&["CHANGELOG-ARCHIVE.md"]);
     let root = dir.path();
