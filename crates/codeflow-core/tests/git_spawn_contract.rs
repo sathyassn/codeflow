@@ -120,6 +120,12 @@ const DYNAMIC: &[(&str, &str, usize, &str)] = &[
         "a test re-running its own binary from a removed working directory",
     ),
     (
+        "codeflow-cli/src/cmd/hook/work_tests.rs",
+        "std::env::current_exe().unwrap()",
+        1,
+        "a test re-running its own binary, so each count of a guard's work has a process of its own (TSK-1774)",
+    ),
+    (
         "codeflow-core/src/hooks/conflict_markers.rs",
         "std::env::current_exe().unwrap()",
         1,

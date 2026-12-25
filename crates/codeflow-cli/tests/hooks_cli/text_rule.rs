@@ -489,6 +489,11 @@ fn a_joined_path_keeps_its_refusal_when_the_program_does_more() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Text the guards judge and nothing runs. It has a name of its own, so the
+/// list of reviewed clone texts names this one and not the whole table.
+const JOINED_CLONE: &str =
+    "python3 -c 'cp.run([\"git\", \"clone\", \"https://example.com/%s.git\" % name])'";
+
 /// The everyday side of the tests above: routes, printed text, lists, search
 /// patterns and ordinary joins keep their verdict.
 #[test]
@@ -510,7 +515,7 @@ fn everyday_joins_in_program_text_stay_allowed() {
             "python3 -c 'p.add_argument(\"--path\", default=\"/config\")'",
             "python3 -c 'if path == \"/config\": print(1)'",
             "python3 -c 'cp.run([\"docker\", \"exec\", name, \"ls\", \"/config\"])'",
-            "python3 -c 'cp.run([\"git\", \"clone\", \"https://example.com/%s.git\" % name])'",
+            JOINED_CLONE,
             "python3 -c 'print(re.search(r\"\\bconfig\\b\", s))'",
             "python3 -c 'open(\"notes.md\", \"w\").write(\"a\\nconfig b\")'",
             "python3 -c 'from pathlib import Path; print((Path(\"notes\") / \"report.json\").read_text())'",
