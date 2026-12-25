@@ -656,6 +656,9 @@ pub struct GitPolicy {
     /// --hard`, `clean`, `stash drop`), judged by git-guard (TSK-172).
     /// Default `block`.
     pub discard_uncommitted: PolicyLevel,
+    /// A native file edit in another checkout of the same repository, judged
+    /// by edit-guard. Default `block`.
+    pub other_checkout_writes: PolicyLevel,
     /// Unsupported legacy key; discard checks do not read this list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clean_regenerable: Option<Vec<String>>,
@@ -826,6 +829,7 @@ impl Default for GitPolicy {
             security_review: PolicyLevel::Warn,
             dep_audit: PolicyLevel::Warn,
             discard_uncommitted: PolicyLevel::Block,
+            other_checkout_writes: PolicyLevel::Block,
             clean_regenerable: None,
         }
     }

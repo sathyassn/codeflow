@@ -87,6 +87,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `git.security_review` | Level | `warn` | off \| warn \| allow \| block | The umbrella gate for the CI security-review job. | Ships at warn (ADR-0016); harden to block when ready. |
 | `git.dep_audit` | Level | `warn` | off \| warn \| allow \| block | The dependency-audit gate in CI. | Ships at warn (ADR-0016); harden to block when ready. |
 | `git.discard_uncommitted` | Level | `block` | off \| warn \| allow \| block | Commands in an agent session that discard locally unique uncommitted work (ADR-0075). | Default block. The in-session guard judges it; a human terminal and the git hooks are unaffected. A `git branch` listing runs with quoted patterns and with quoted generated values for its filters, `--sort` and `--format` (`git branch -a --list '*344*'`, `git branch --contains "$(git rev-parse HEAD)"`). A force delete still needs branch names the guard can resolve, and an unquoted brace group in a discard command refuses, since the shell can expand it into an option such as `-D`. |
+| `git.other_checkout_writes` | Level | `block` | off \| warn \| allow \| block | A file edit in an agent session that lands in another checkout of the same repository. | Default block. edit-guard judges the file tools of Claude Code, Codex and Grok. The shipped policy file does not list it, so an older binary never meets the key. |
 | `git.clean_regenerable` | string list | `absent` | an array of directory paths, each ending with `/` | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 
 ## Security keys
@@ -2184,6 +2185,32 @@ counts as an earlier write for later commands on the line. Ordinary outputs such
 and `git diff --output=out.diff` remain available.
 Source-removing rsync spellings protect the checkout's gitfile as well
 as its directory.
+
+### File edits in another checkout
+
+`git.other_checkout_writes` keeps the file tools of an agent session inside
+the session's own checkout. edit-guard refuses an edit whose target lies in
+another checkout of the same repository: a sibling worktree, the main
+checkout, or a linked worktree when the session works in the main checkout.
+The change belongs to a session started in that folder.
+
+- **Target:** the path after symbolic links, `..` and the letter case on
+  disk; a new file counts by its nearest existing folder. A link counts by
+  where it leads and by where it lies. Every file of a patch is judged, and
+  both ends of a move.
+- **Checkout:** the innermost one around the path, so a worktree under
+  `.worktrees/` is not part of the main checkout. A submodule belongs to the
+  checkout around it.
+- **The session's own checkout:** the one the session works in, as the
+  harness reports it to the hook, also when the session started in a
+  subfolder. A Claude Code subagent with its own worktree under
+  `.claude/worktrees/` owns that one.
+- **Not judged:** a path outside every checkout, another repository (also one
+  nested in a checkout), a session outside the repository, and the shared Git
+  directory, which `git.hook_integrity` protects.
+- **Level:** the landed policy of the repository the checkouts share.
+- **Failure:** a path or a worktree registration the guard cannot read
+  refuses the edit with the reason, like the other edit-guard checks.
 
 ### Shell expansions and checkout paths
 

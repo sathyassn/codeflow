@@ -499,6 +499,9 @@ catalog! {
     /// A recursive delete of a registered worktree or a directory holding one.
     WORKTREE_DELETE = Step::Git("git worktree remove"),
         "commit or save the worktree's work, then remove it with `git worktree remove <path>`, which refuses while it holds uncommitted changes; remove a directory that holds worktrees only after each of them is removed";
+    /// A native file edit in another checkout of the same repository.
+    OTHER_CHECKOUT_WRITE = Step::Git("git worktree list"),
+        "a checkout is changed by the session that works in it: make a change in `{other}` from an interactive session started in that folder, and keep this session's edits under `{own}`; `git worktree list` names every checkout";
     /// A hook binary built from other hook or policy sources than the tree's.
     JUDGE_SOURCE_DRIFT = Step::Codeflow("codeflow doctor"),
         "rebuild the hook binary from the current hook and policy sources (`cargo build -p codeflow-cli`) and rerun; `codeflow doctor` reports the binary the hooks run; until then a human decides whether this judgment stands";
