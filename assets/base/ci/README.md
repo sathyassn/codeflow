@@ -353,15 +353,18 @@ the GitLab, Bitbucket and generic wrappers source it after installing
 codeflow and just before `codeflow test --strict`, so the managed file stays
 managed and the gate runs once, on the project's toolchain:
 
-- It is sourced (`. ./.codeflow/ci-setup.sh`) under `set -eu` by the shell
-  that runs the gate, so write POSIX sh. Variables it exports and `PATH`
-  changes reach `codeflow test`; on GitHub it may also write `GITHUB_PATH`
+- It is sourced (`. ./.codeflow/ci-setup.sh`) under `set -eu`, so write POSIX
+  sh. On GitHub it runs in a shell of its own, which hands only its exported
+  variables to the gate; in the other scripts it runs in the gate's shell.
+  Variables it exports and `PATH` changes reach `codeflow test`, but on GitHub
+  a `umask` or `ulimit` does not; there it may also write `GITHUB_PATH`
   or `GITHUB_ENV`. A `cd` in it does not move the gate.
 - A failing command fails the job before the gate runs. An `exit` in it,
-  even `exit 0`, fails the job too, since the gate never ran, but only
-  while the hook leaves the script's `EXIT` trap in place; a hook that
-  replaces that trap and then exits can end the job green, because it
-  shares the gate's shell (below).
+  even `exit 0`, fails the job too, since the gate never ran. In the GitLab,
+  Bitbucket and generic scripts that holds only while the hook leaves the
+  script's `EXIT` trap in place; a hook that replaces that trap and then
+  exits can end the job green there, because it shares the gate's shell
+  (below).
 - It cannot skip the gate by accident: the gate runs the `codeflow` binary
   found before the hook, from the folder the hook started in, and `set -eu`
   holds again once the hook returns, so a `codeflow` function, a `PATH`
@@ -369,8 +372,11 @@ managed and the gate runs once, on the project's toolchain:
   Bitbucket and generic scripts the exit trap is set again once the hook
   returns too, so an `EXIT` trap the hook sets does not run; remove the
   hook's own temporary files before it returns.
-- It is not a security boundary. It shares the gate's shell and runs with
-  the gate's authority, as the CI file does, which a change can also edit,
+  On GitHub an `EXIT` trap of the hook runs before the gate, so it must not
+  stop a service or remove a file that the tests need.
+- It is not a security boundary. In the GitLab, Bitbucket and generic
+  scripts it shares the gate's shell, and everywhere it runs with the
+  gate's authority, as the CI file does, which a change can also edit,
   so a hook written to defeat the gate can. Review it as you would the CI
   file: `codeflow ci` in the enforcing policy job names a change that adds,
   edits or removes it, and you can protect `.codeflow/` and the CI file with
