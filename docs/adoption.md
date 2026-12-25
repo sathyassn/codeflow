@@ -322,7 +322,7 @@ the table below gives the commands.
 | Spec (SPC) | `codeflow spec new --for <epic-or-task>`, when a contract consumers rely on must be pinned; approved once it has no open questions |
 | Task (TSK) in an epic | `codeflow task new` on the epic's `plan/` branch; the record is anchored in that planning change |
 | Standalone task | `codeflow task new --standalone-reason <why>` on the task's own branch; the record and the code land in the same reviewed PR |
-| Start a task | `codeflow work claim TSK-NNN`, then `codeflow work start TSK-NNN` on `task/TSK-NNN-<slug>` before editing. Add `--on TSK-NNN@<sha>` to build on a predecessor before it lands; pin its tip, reviewed directly or followed only by changes to its own record's status and Closeout |
+| Start a task | `codeflow work claim TSK-NNN`, then `codeflow work start TSK-NNN` on `task/TSK-NNN-<slug>` before editing. The worktree rules (`.codeflow/rules/worktrees.md`, "Where a branch starts") say which branch it starts from and what to do when a predecessor has not landed |
 | A later change of scope | One batched epic amendment on a `plan/` branch, reviewed once; a task changes only its own criteria, in its own PR, and CI prints the change for the reviewer |
 | A team tracker already owns the portfolio | Link its ids in `external_refs`; do not mirror its status, specs or task trees |
 | Operator feedback (FB) | `codeflow feedback new --topic <topic> --source chat "<summary>"` for feedback that sets a standing rule, declines or reorders planned work, or spans several units; `codeflow feedback status` places, closes, declines or supersedes it, and `codeflow feedback list` shows it by topic. Topics are `[feedback] topics` in `.codeflow/project.toml` |
@@ -389,12 +389,12 @@ An upgrade therefore takes two pull requests, in order:
 | `codeflow doctor` | Reports the version CI installs and whether it is checked against pinned digests or `sha256.sum` alone, a digest table CI would refuse, a raise alone (step 1), a lowered pin, or new policy keys or schema carried before the raise has landed, with this order |
 | The git hook shims | Check the binary first and warn when it is older than they are, then run the checks it has |
 
-The other CI templates carry the same pin: `.gitlab-ci.yml`,
-`bitbucket-pipelines.yml` and `ci-generic.sh` (in `assets/base/ci/` of the
-CodeFlow repository; copy the one your host needs). They run one shared
-script. It reads the pin from the target branch's current commit, installs
-that release with the same verification, and runs `codeflow ci` from
-a checkout of that commit, so the target's policy judges the change.
+The other CI templates carry the same pin:
+
+| Other CI templates | Detail |
+|---|---|
+| Which ones | `.gitlab-ci.yml`, `bitbucket-pipelines.yml` and `ci-generic.sh`, in `assets/base/ci/` of the CodeFlow repository; copy the one your host needs |
+| What they run | One shared script. It reads the pin from the target branch's current commit, installs that release with the same verification, and runs `codeflow ci` from a checkout of that commit, so the target's policy judges the change |
 
 | Managed CI, 3.1.0 | What it does |
 |---|---|
@@ -453,30 +453,24 @@ In an existing project:
 | any other value | Keeps it | Nothing is needed |
 | missing | The rule follows the new default, `warn`. The update names it with the line that sets it to `block` | Add that line to refuse. For the two new keys, first bring every binary you run and pin to 4.3.0 or later, since an older one rejects a key it does not know |
 
-`codeflow update --lighter-rules` changes these keys and nothing else. It
-prints each line as it is afterwards, and on a second run it says that there is
-nothing to move. If the run is interrupted, the policy file is either the old
-one or the new one; a hard stop can leave a temporary copy beside it, named
-`.codeflow/.policy.json.<id>.tmp`, which you can delete. If somebody saves the
-policy file while the command runs, the command changes nothing and asks you to
-run it again. It looks a last time directly before it replaces the file, so
-only an edit saved in the instant after that look is lost.
-
-The change is a policy change, so it lands as your project lands those.
-`codeflow ci` judges a pull request by the policy of its target branch, and the
-hooks judge by the policy of the default branch.
+| About `codeflow update --lighter-rules` | What happens |
+|---|---|
+| What it changes | These keys and nothing else. It prints each line as it is afterwards, and on a second run it says that there is nothing to move |
+| The run is interrupted | The policy file is either the old one or the new one. A hard stop can leave a temporary copy beside it, named `.codeflow/.policy.json.<id>.tmp`, which you can delete |
+| Somebody saves the policy file while the command runs | The command changes nothing and asks you to run it again. It looks a last time directly before it replaces the file, so only an edit saved in the instant after that look is lost |
+| When the change counts | It is a policy change, so it lands as your project lands those. `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch |
 
 The commit type, AI attribution, emoji, secrets, protected branches and the
-test gate still refuse. A footer your project requires
-(`git.commit_required_footers`) has the stricter level of `git.commit_body`
-and `git.commit_format` from 4.3.0, and it refuses when your file has no
-`git.commit_body` key. So an update takes no such refusal away. With
-`git.commit_body` at `warn` and `git.commit_format` at `block`, a missing
-footer is now refused at the commit and in `codeflow ci`, where it printed a
-warning before. The check before a push treats a missing footer as it did
-before 4.3.0, also in commits made before you required it. If your file has
-`git.commit_format` at `warn` or `off`, moving `git.commit_body` to `warn`
-makes a missing footer warn too.
+test gate still refuse. For a footer your project requires
+(`git.commit_required_footers`), this table applies:
+
+| A required footer from 4.3.0 | What happens when it is missing |
+|---|---|
+| Its level | The stricter level of `git.commit_body` and `git.commit_format` |
+| Your file has no `git.commit_body` key | It is refused, so an update takes no such refusal away |
+| `git.commit_body` at `warn`, `git.commit_format` at `block` | It is refused at the commit and in `codeflow ci`, where it printed a warning before |
+| `git.commit_format` at `warn` or `off` | Moving `git.commit_body` to `warn` makes a missing footer warn too |
+| The check before a push | Treats a missing footer as it did before 4.3.0, also in commits made before you required it |
 
 #### Read token for `codeflow ci`
 
@@ -599,13 +593,12 @@ together.
 
 #### Fast checks for a main-only CI setup
 
-The shipped adopter workflow `codeflow-ci.yml` runs the hosted test gate on
-every pull request, including those targeting integration branches. Pull
-requests run `essential` when configured and `full` otherwise. Pushes to
-`main` or `master`, scheduled runs and manual runs always use `full`. The registry
-workflow `codeflow-registry.yml` also runs on pushes to `integration/**`.
+| Shipped workflow | When it runs |
+|---|---|
+| `codeflow-ci.yml`, the hosted test gate | On every pull request, including those targeting integration branches: `essential` when configured and `full` otherwise. Pushes to `main` or `master`, scheduled runs and manual runs always use `full` |
+| `codeflow-registry.yml` | Also on pushes to `integration/**` |
 
-The table describes a **target design** in which only pull requests into
+The next table describes a **target design** in which only pull requests into
 `main` trigger hosted CI. CodeFlow ships no toggle for this design.
 Keep the shipped checks in place unless your repository has reviewed and
 adopted its own workflow changes.
@@ -651,8 +644,8 @@ Each task follows these steps, and each step has a check.
    worktree, never on the root checkout.
 3. **Commit small.** The hooks in the table below check every commit, merge and
    push. Keep `codeflow test --mode quick` and `codeflow validate --docs` green
-   before push, and merge the current integration line into the branch before
-   asking for review, so conflicts surface in the task.
+   before push. Before review, merge the latest head of the task's declared
+   target into its branch and resolve conflicts on the task branch.
 4. **Open one PR for the whole task.** Its body carries a `Task:` line,
    the template sections, and the test evidence with revision and command. [How
    work moves to main](delivery.md) gives the forms of that line and says when
