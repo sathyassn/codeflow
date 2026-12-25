@@ -142,7 +142,7 @@
         "modes": {
           "type": "object",
           "minProperties": 1,
-          "description": "Mode-specific commands. The public modes are full (CLI default), essential (explicit lighter run), and quick (fast format and lint checks, run by hand). A push runs no target. The shipped GitHub check runs essential on pull requests and pushes to main, and full at night, so give the short tests an essential mode and leave long tests to full. A manual `codeflow test --mode quick` aliases quick to essential only when no target defines quick. At least one mode must be defined.",
+          "description": "Mode-specific commands. The public modes are full (CLI default), essential (explicit lighter run), and quick (fast format and lint checks, run by hand). The pre-push hook runs no target. The shipped GitHub check runs essential on pull requests and pushes to main, and full at night, so give the short tests an essential mode and leave long tests to full. A manual `codeflow test --mode quick` aliases quick to essential only when no target defines quick. At least one mode must be defined.",
           "properties": {
             "quick": {
               "$ref": "#/$defs/mode_command"
