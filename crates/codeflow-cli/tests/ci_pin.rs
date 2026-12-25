@@ -993,29 +993,37 @@ fn run_test_step_with(
 }
 
 /// The step passes only when `codeflow test` ran to its end and passed,
-/// whatever the setup hook does at its own end: a hook with its own cleanup
-/// trap that exits 0, or one that replaces the shell, fails the step. A
-/// cleanup trap alone does no harm, and the gate's exit code is kept.
+/// whatever the setup hook does at its own end: a hook that exits 0, that
+/// replaces the shell, or that writes the word of a passed run into a file of
+/// the step fails it. The exit code of the step is the gate's own, also when
+/// the hook set a trap that exits 0.
 #[test]
 fn the_step_passes_only_after_the_test_gate_passed() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("repo");
     std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    // Every file name the step keeps in a variable of its own.
+    let forged = "for name in $(compgen -v codeflow_); do\n\
+                  [ -f \"${!name}\" ] && [ \"${!name}\" != \"$codeflow_bin\" ] && echo passed >>\"${!name}\"\n\
+                  done\nexit 0\n";
     for (hook, gate, code, runs) in [
+        (forged, "0", 1, 0),
+        (forged, "3", 1, 0),
         ("true\n", "0", 0, 1),
         ("true\n", "3", 3, 1),
         ("trap 'true' EXIT\n", "0", 0, 1),
         ("trap 'true' EXIT\n", "3", 3, 1),
         ("trap 'true' EXIT\nexit 0\n", "0", 1, 0),
         ("exec true\n", "0", 1, 0),
-        ("trap 'exit 0' EXIT\n", "3", 1, 1),
+        ("trap 'exit 0' EXIT\n", "0", 0, 1),
+        ("trap 'exit 0' EXIT\n", "3", 3, 1),
     ] {
         std::fs::write(work.join(".codeflow/ci-setup.sh"), hook).unwrap();
         let (out, log) = run_test_step_on(&work, Some("push"), &[("GATE_EXIT", gate)]);
         assert_eq!(out.status.code(), Some(code), "{hook:?}, {gate}: {out:?}");
         assert_eq!(log.lines().count(), runs, "{hook:?}, {gate}: {log}");
         let ended = String::from_utf8_lossy(&out.stdout)
-            .contains("::error::the run ended before codeflow test");
+            .contains("so codeflow test did not start; a project setup hook must not exit");
         assert_eq!(ended, code == 1, "{hook:?}, {gate}: {out:?}");
     }
 }
@@ -1119,7 +1127,7 @@ fn the_gates_job_sources_the_project_setup_hook_before_the_test_gate() {
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(log.trim(), "");
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("the run ended before codeflow test ran"),
+        String::from_utf8_lossy(&out.stdout).contains("so codeflow test did not start"),
         "{out:?}"
     );
 }

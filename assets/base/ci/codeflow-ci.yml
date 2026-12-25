@@ -188,21 +188,22 @@ jobs:
         run: |
           set -eu
           # The hook runs with the gate's authority, like this file, so it is
-          # reviewed as this file is. The shell variables naming the binary,
-          # folder, mark and event are read-only (the binary itself is not),
-          # and set -eu holds again once the hook returns. Hook and gate run
-          # in a subshell, and the step passes only when the mark says that
-          # the gate ran to its end and passed.
+          # reviewed as this file is. It runs in a subshell of its own and
+          # hands over its environment, which is read as data and never as
+          # commands. This shell then starts the gate in that environment, and
+          # the step ends with the exit code of the gate. So a hook that ends
+          # the shell, or that writes into a file of this step, cannot stand
+          # in for the gate. An EXIT trap of the hook runs before the gate,
+          # and only exported variables reach the gate, not a umask or a limit.
           # As with every check that runs the code of a pull request, somebody
           # who changes the setup hook or the tests there can make this check
           # say anything, so a person looks at changes to that hook. A
-          # cancelled run can leave the small mark file behind in the runner's
-          # temporary folder.
+          # cancelled run can leave a file with that environment behind in the
+          # runner's temporary folder.
           codeflow_bin=$(command -v codeflow)
           codeflow_root=$(pwd)
-          codeflow_mark=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codeflow-gate.XXXXXX")
-          codeflow_event=${EVENT:-}
-          readonly codeflow_bin codeflow_root codeflow_mark codeflow_event
+          codeflow_file=$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/codeflow-setup.XXXXXX")
+          readonly codeflow_bin codeflow_root codeflow_file
           set +e
           (
             set -eu
@@ -212,36 +213,46 @@ jobs:
               set -eu
               cd "$codeflow_root"
             fi
-            # Asked after the hook, in the environment that the gate gets:
-            # would a short test run here? Exit 0 is yes, and exit 3 is no, so
-            # the full test runs instead. Any other exit fails the step with
-            # the text of the error; exit 2 is also what a codeflow that does
-            # not know the question ends with.
-            codeflow_mode=full
-            if { [ "$codeflow_event" = pull_request ] || [ "$codeflow_event" = push ]; } && [ -f .codeflow/test-config.json ]; then
-              codeflow_answer=0
-              codeflow_text=$("$codeflow_bin" test --mode essential --would-run 2>&1) || codeflow_answer=$?
-              case "$codeflow_answer" in
-                0) codeflow_mode=essential ;;
-                3) echo "codeflow: no short test would run here; running the full test" ;;
-                *)
-                  printf '%s\n' "$codeflow_text"
-                  echo "::error::codeflow could not tell which short tests would run (exit ${codeflow_answer}); its message is above. A codeflow older than 4.3.0 does not know the question"
-                  exit 1
-                  ;;
-              esac
-            fi
-            "$codeflow_bin" test --strict --mode "$codeflow_mode"
-            echo passed >>"$codeflow_mark"
+            env -0 >"$codeflow_file"
           )
           codeflow_status=$?
-          codeflow_result=$(cat "$codeflow_mark")
-          rm -f "$codeflow_mark"
-          if [ "$codeflow_status" -eq 0 ] && [ "$codeflow_result" != passed ]; then
-            echo "::error::the run ended before codeflow test ran to its end and passed; a project setup hook must not exit"
-            codeflow_status=1
+          set -e
+          codeflow_env=()
+          while IFS= read -r -d '' codeflow_entry; do
+            case "$codeflow_entry" in
+              [!=]*=*) codeflow_env+=("$codeflow_entry") ;;
+              *) codeflow_env=(); break ;;
+            esac
+          done <"$codeflow_file"
+          rm -f "$codeflow_file"
+          if [ "$codeflow_status" -ne 0 ]; then
+            exit "$codeflow_status"
           fi
-          exit "$codeflow_status"
+          if [ "${#codeflow_env[@]}" -eq 0 ]; then
+            echo "::error::the project setup hook ended the shell, so codeflow test did not start; a project setup hook must not exit"
+            exit 1
+          fi
+          codeflow_run() { env -i -- "${codeflow_env[@]}" "$codeflow_bin" "$@"; }
+          # Asked in the environment that the gate gets: would a short test run
+          # here? Exit 0 is yes, and exit 3 is no, so the full test runs
+          # instead. Any other exit fails the step with the text of the error;
+          # exit 2 is also what a codeflow that does not know the question
+          # ends with.
+          codeflow_mode=full
+          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && [ -f .codeflow/test-config.json ]; then
+            codeflow_answer=0
+            codeflow_text=$(codeflow_run test --mode essential --would-run 2>&1) || codeflow_answer=$?
+            case "$codeflow_answer" in
+              0) codeflow_mode=essential ;;
+              3) echo "codeflow: no short test would run here; running the full test" ;;
+              *)
+                printf '%s\n' "$codeflow_text"
+                echo "::error::codeflow could not tell which short tests would run (exit ${codeflow_answer}); its message is above. A codeflow older than 4.3.0 does not know the question"
+                exit 1
+                ;;
+            esac
+          fi
+          codeflow_run test --strict --mode "$codeflow_mode"
 
       # The gate's run record, target/codeflow-gate/<run id>/run.json, lists
       # each target's name, state and duration under `outcomes`, failed and

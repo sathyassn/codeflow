@@ -12,7 +12,10 @@
 <!-- codeflow:release-impact patch -->
 - **The managed GitHub check passes only after `codeflow test` ran to its end
   and passed.** If your setup script `.codeflow/ci-setup.sh` ends with `exit`,
-  the check fails and says so; remove the `exit`.
+  the check fails and says so; remove the `exit`. The script now hands only its
+  exported variables to the test. An `EXIT` trap in it runs before the test, so
+  a trap that stops a service the test needs has to go, and a `umask` or
+  `ulimit` it sets does not reach the test.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow test --would-run` names the targets a run would execute, without
