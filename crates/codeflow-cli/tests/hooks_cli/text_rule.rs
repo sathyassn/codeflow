@@ -132,13 +132,16 @@ fn relaxed_keeps_a_retry_strict() {
 /// Whether a guard refused because of a protected file and said so. The
 /// reason stands on the line below the rule. The last line of every refusal
 /// names the policy file, so the whole text would prove nothing, and neither
-/// does exit 2: the guard's own time limit ends with it too.
+/// does exit 2: the guard's own time limit ends with it too. Where the home
+/// folder holds saved shell state, the rule for that state answers for a path
+/// under it, and names the same file.
 fn names_a_protected_file(out: &Output) -> bool {
     let said = String::from_utf8_lossy(&out.stderr);
     let lines: Vec<&str> = said.lines().collect();
     out.status.code() == Some(2)
         && lines.windows(2).any(|pair| {
-            pair[0].ends_with("policy rule git.hook_integrity (block)")
+            (pair[0].ends_with("policy rule git.hook_integrity (block)")
+                || pair[0].ends_with("policy rule security.shell_startup (block)"))
                 && [
                     "policy.json",
                     ".git/config",
