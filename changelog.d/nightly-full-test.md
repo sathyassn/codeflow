@@ -16,7 +16,7 @@
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow test --would-run` names the targets a run would execute, without
-  running them.** It ends with exit code 2 when there is none.
+  running them.** It ends with exit code 3 when there is none.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow test` warns when a target used more than half its time limit.**

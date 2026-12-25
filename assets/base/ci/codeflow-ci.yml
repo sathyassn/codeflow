@@ -213,20 +213,20 @@ jobs:
               cd "$codeflow_root"
             fi
             # Asked after the hook, in the environment that the gate gets:
-            # would a short test run here? Exit 0 is yes. Exit 2 is no, or a
-            # codeflow that does not know the question; only then does the
-            # full test run instead. Any other exit fails the step with the
-            # text of the error.
+            # would a short test run here? Exit 0 is yes, and exit 3 is no, so
+            # the full test runs instead. Any other exit fails the step with
+            # the text of the error; exit 2 is also what a codeflow that does
+            # not know the question ends with.
             codeflow_mode=full
             if { [ "$codeflow_event" = pull_request ] || [ "$codeflow_event" = push ]; } && [ -f .codeflow/test-config.json ]; then
               codeflow_answer=0
               codeflow_text=$("$codeflow_bin" test --mode essential --would-run 2>&1) || codeflow_answer=$?
               case "$codeflow_answer" in
                 0) codeflow_mode=essential ;;
-                2) echo "codeflow: no short test would run here, or this codeflow does not know the question; running the full test" ;;
+                3) echo "codeflow: no short test would run here; running the full test" ;;
                 *)
                   printf '%s\n' "$codeflow_text"
-                  echo "::error::codeflow could not tell which short tests would run (exit ${codeflow_answer}); its message is above"
+                  echo "::error::codeflow could not tell which short tests would run (exit ${codeflow_answer}); its message is above. A codeflow older than 4.3.0 does not know the question"
                   exit 1
                   ;;
               esac

@@ -174,10 +174,10 @@ fn would_run_names_the_targets_of_a_mode_without_running_them() {
             0,
             "on\nlocal\n",
         ),
-        (format!("{off},{local},{long}"), "true", 2, ""),
+        (format!("{off},{local},{long}"), "true", 3, ""),
         (format!("{needs},{local}"), "true", 1, ""),
         ("not json".to_string(), "true", 1, ""),
-        (String::new(), "true", 2, ""),
+        (String::new(), "true", 3, ""),
     ] {
         let dir = repo(&config(&targets));
         let home = dir.path().join("home");
@@ -197,8 +197,9 @@ fn would_run_names_the_targets_of_a_mode_without_running_them() {
         }
     }
 
-    // Exit 2 says that no target would run, so a repository that cannot be
-    // read ends with 1.
+    // Exit 3 alone says that no target would run. A codeflow that does not
+    // know the question ends with 2, and a repository that cannot be read
+    // ends with 1.
     let dir = repo(&config(&on));
     std::fs::write(dir.path().join(".git/config"), "[broken\n").unwrap();
     let home = dir.path().join("home");

@@ -43,7 +43,7 @@ pub struct TestArgs {
     pub lock_status: bool,
 
     /// Name the targets a run in this mode would execute here, without running any.
-    /// Exits 0 when there is at least one, 2 when there is none, and 1 when the
+    /// Exits 0 when there is at least one, 3 when there is none, and 1 when the
     /// repository or its test config cannot be used.
     #[arg(long, conflicts_with_all = ["lock_status", "strict", "since", "all", "only", "config", "wait_seconds"])]
     pub would_run: bool,
@@ -183,7 +183,7 @@ pub fn run(args: &TestArgs) -> i32 {
         Ok(root) => root,
         Err(error) => {
             eprintln!("codeflow: {error}", error = crate::cmd::shown(&error));
-            // For `--would-run`, 2 says that no target would run.
+            // For `--would-run`, 2 is left to a codeflow without the option.
             return if args.would_run { 1 } else { 2 };
         }
     };
@@ -267,12 +267,14 @@ pub fn run(args: &TestArgs) -> i32 {
     }
 }
 
-/// Answer `--would-run`: one target name a line. Takes no lock.
+/// Answer `--would-run`: one target name a line, or exit 3 for none. A
+/// codeflow that does not know the option ends with 2, so 2 is no answer.
+/// Takes no lock.
 fn print_would_run(root: &std::path::Path, mode: &str) -> i32 {
     match runnable_targets(root, mode) {
         Ok(names) if names.is_empty() => {
             eprintln!("codeflow test: no target would run here in mode {mode}");
-            2
+            3
         }
         Ok(names) => {
             for name in names {

@@ -1924,7 +1924,7 @@ fn the_project_exception_hook_reports_at_the_warn_level() {
 /// The shipped gate runs the short tests (`essential`) on pull requests and
 /// on pushes to the protected branch, and the full test on the nightly
 /// schedule and manual runs. Without a config, and when no short target would
-/// run or the gate does not know the question, it runs full on every event.
+/// run, it runs full on every event.
 #[test]
 fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     let dir = tempfile::tempdir().unwrap();
@@ -1939,15 +1939,14 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     };
     let config = work.join(".codeflow/test-config.json");
     let both = r#"{"targets":[{"name":"t","modes":{"essential":{"command":"true"},"full":{"command":"true"}}}]}"#;
-    // The gate's answer: 0 a target would run, 2 none would; an older
-    // codeflow does not know the question and also ends with 2.
+    // The gate's answer: 0 a target would run, 3 none would.
     for (body, answer, event, mode) in [
         (None, "0", Some("pull_request"), "full"),
         (None, "0", Some("push"), "full"),
         (Some(both), "0", Some("pull_request"), "essential"),
         (Some(both), "0", Some("push"), "essential"),
-        (Some(both), "2", Some("pull_request"), "full"),
-        (Some(both), "2", Some("push"), "full"),
+        (Some(both), "3", Some("pull_request"), "full"),
+        (Some(both), "3", Some("push"), "full"),
         (Some(both), "0", Some("schedule"), "full"),
         (Some(both), "0", Some("workflow_dispatch"), "full"),
         (Some(both), "0", Some("an_event_added_later"), "full"),
@@ -1969,9 +1968,10 @@ fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     );
 }
 
-/// The question which tests would run can end with an error. The step then
-/// fails with the text of that error and runs no test; the full test is not a
-/// way around it.
+/// The question which tests would run can end with an error, 2 being the one
+/// of a codeflow that does not know the question. The step then fails with
+/// the text of that error and runs no test; the full test is not a way around
+/// it.
 #[test]
 fn an_error_in_the_question_fails_the_step_with_its_text() {
     let dir = tempfile::tempdir().unwrap();
@@ -1979,7 +1979,7 @@ fn an_error_in_the_question_fails_the_step_with_its_text() {
     std::fs::create_dir_all(work.join(".codeflow")).unwrap();
     std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
     for event in ["pull_request", "push"] {
-        for answer in ["1", "3", "101"] {
+        for answer in ["1", "2", "101"] {
             let env = [("WOULD_RUN", answer), ("WOULD_SAY", "helper is skipped")];
             let (out, log) = run_test_step_on(&work, Some(event), &env);
             assert!(!out.status.success(), "{event}, {answer}: {out:?}");
@@ -1987,7 +1987,8 @@ fn an_error_in_the_question_fails_the_step_with_its_text() {
             let text = String::from_utf8_lossy(&out.stdout);
             assert!(text.contains("helper is skipped"), "{text}");
             assert!(
-                text.contains("::error::codeflow could not tell which short tests would run"),
+                text.contains("::error::codeflow could not tell which short tests would run")
+                    && text.contains("older than 4.3.0 does not know the question"),
                 "{text}"
             );
         }
@@ -2002,7 +2003,7 @@ fn the_question_is_asked_after_the_setup_in_the_gate_environment() {
     let work = dir.path().join("repo");
     std::fs::create_dir_all(work.join(".codeflow")).unwrap();
     std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
-    for (before, after, mode) in [("2", "0", "essential"), ("0", "2", "full")] {
+    for (before, after, mode) in [("3", "0", "essential"), ("0", "3", "full")] {
         std::fs::write(
             work.join(".codeflow/ci-setup.sh"),
             format!("export WOULD_RUN={after} HOOK_VALUE=set\n"),
