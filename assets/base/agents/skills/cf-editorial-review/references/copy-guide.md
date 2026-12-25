@@ -236,7 +236,7 @@ Example, a bullet with one fact (source: `cf-docs-portal/resources/design-system
 > Wrong branch is the failure to prevent.
 
 Example, its parallel neighbour (source: `cf-docs-portal/resources/design-system/portal.reference.html`):
-> New work starts off the current tip unless the task pins a base.
+> New work starts from the latest head of the task's target.
 
 Example, the bullet rule for a pull request (source: `.github/pull_request_template.md`):
 > One bullet per logical change, most important first

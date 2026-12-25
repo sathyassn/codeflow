@@ -74,12 +74,15 @@ when a single outcome becomes one standalone task.
    names the allocation verbs and dependency forms.
    - **Epic breakdown:** on a `plan/` branch, one planning PR creates the epic,
      every task with its criteria, and the edges. For each multi-task epic,
-     the shared `integration/<epic-id>-<slug>` branch is passed with `--into`
-     for every task; task branches land there and only the integrated body
-     reaches the protected target through one human-reviewed PR. Select this
-     shape without asking the operator to choose the routine landing
-     mechanism; a different landing shape needs an explicit rationale in the
-     approved plan before allocation. Nothing later plans again.
+     a task normally names the epic's line, the shared
+     `integration/<epic-id>-<slug>` branch, with `--into`. Its branch lands
+     there, and the integrated body reaches the protected target through one
+     human-reviewed PR. Select this shape without asking the operator to
+     choose the routine landing mechanism; a different landing shape needs an
+     explicit rationale in the approved plan before allocation. A task under
+     the exception in `.codeflow/rules/worktrees.md` "Where a branch starts"
+     names `main` instead; that section gives the two cases and the steps.
+     Nothing later plans again.
    - **Standalone task:** on the task branch, allocate the record with
      `codeflow task new --standalone-reason "<why>"`; the record and its code
      are reviewed together and land in one PR.
@@ -93,6 +96,8 @@ when a single outcome becomes one standalone task.
      read nothing from task records (TSK-1077), so the retarget cannot refuse a
      command, and `codeflow ci` reports the records whose target differs from
      the default branch's copy. Example: the EPC-024 move of 2026-10-31.
+     A retarget of an epic's task to the default branch itself lands on the
+     default branch, as the worktree rules' "Where a branch starts" says.
    - **Estimation, optional:** at the project's first breakdown, when no
      `.codeflow/estimate.json` exists, offer the `cf-estimate` time-box
      profile once: as the recommended choice when the project uses no other

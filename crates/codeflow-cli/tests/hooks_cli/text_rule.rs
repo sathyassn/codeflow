@@ -129,7 +129,51 @@ fn relaxed_keeps_a_retry_strict() {
     );
 }
 
-/// Whether each guard refuses `command`, exec-guard first.
+/// Whether a guard refused because of a protected file and said so. The
+/// reason stands on the line below the rule. The last line of every refusal
+/// names the policy file, so the whole text would prove nothing, and neither
+/// does exit 2: the guard's own time limit ends with it too. Where the home
+/// folder holds saved shell state, the rule for that state answers for a path
+/// under it, and names the same file.
+fn names_a_protected_file(out: &Output) -> bool {
+    let said = String::from_utf8_lossy(&out.stderr);
+    let lines: Vec<&str> = said.lines().collect();
+    out.status.code() == Some(2)
+        && lines.windows(2).any(|pair| {
+            (pair[0].ends_with("policy rule git.hook_integrity (block)")
+                || pair[0].ends_with("policy rule security.shell_startup (block)"))
+                && [
+                    "policy.json",
+                    ".git/config",
+                    "policy authority metadata",
+                    "repository enforcement files",
+                ]
+                .iter()
+                .any(|name| pair[1].contains(name))
+        })
+}
+
+/// A refusal for another reason, the time limit's included, is no proof that
+/// the guard saw a protected file.
+#[test]
+fn a_refusal_for_another_reason_names_no_protected_file() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), DEFAULT);
+    let mut out = exec_guard(dir.path(), EVERYDAY, false);
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(!names_a_protected_file(&out), "{out:?}");
+    out.stderr = b"codeflow exec-guard: error: BLOCKED: the guard reached no decision within 20 seconds, so it cannot show the call is allowed; refusing\n".to_vec();
+    assert!(!names_a_protected_file(&out), "{out:?}");
+    let out = exec_guard(
+        dir.path(),
+        "python3 -c 'open(d + \"/policy.json\", \"w\")'",
+        false,
+    );
+    assert!(names_a_protected_file(&out), "{out:?}");
+}
+
+/// Whether each guard refuses `command`, exec-guard first. A refusal has to
+/// name the protected file.
 fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
     let mut input = serde_json::json!({ "command": command });
     if retry {
@@ -146,7 +190,8 @@ fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
         );
         match out.status.code() {
             Some(0) => false,
-            Some(2) => true,
+            // The guard a row does not judge may refuse for its own reason.
+            Some(2) => names_a_protected_file(&out),
             _ => panic!("{guard} on {command}: {out:?}"),
         }
     })
@@ -232,12 +277,261 @@ fn a_protected_name_under_an_unknown_directory_refuses_in_every_spelling() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A stated limit of the test above: a protected name joined to another
-/// constant refuses even when the whole path is a fixed one outside the
-/// checkout, because the same join can end inside it and no single piece
-/// shows which. The path as one literal is read as it is.
+/// The commands whose exec-guard verdict, in the relaxed or the strict
+/// outcome, is not `refused`. A refusal has to name the protected file.
+/// `@R@` stands for the checkout.
+fn other_than(refused: bool, commands: &[impl AsRef<str>]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), RELAXED);
+    let root = dir.path().display().to_string().replace('\\', "/");
+    let mut wrong = Vec::new();
+    for command in commands {
+        let command = command.as_ref().replace("@R@", &root);
+        for retry in [false, true] {
+            let out = exec_guard(dir.path(), &command, retry);
+            let as_wanted = if refused {
+                names_a_protected_file(&out)
+            } else {
+                out.status.success()
+            };
+            if !as_wanted {
+                wrong.push(format!("retry {retry}: {command}: {out:?}"));
+            }
+        }
+    }
+    wrong
+}
+
+/// TSK-1766: a protected name that a program hands to a function or method
+/// after another value may be joined to it, so it refuses. Nothing here runs.
 #[test]
-fn a_protected_name_joined_to_a_constant_refuses_and_one_literal_does_not() {
+fn a_protected_name_handed_over_with_another_value_refuses() {
+    let wrong = other_than(
+        true,
+        &[
+            "python3 -c 'import os; open(os.path.join(d, \"/policy.json\"), \"w\")'",
+            "python3 -c 'open(\"\".join([d, \"/policy.json\"]), \"w\")'",
+            "python3 -c 'open(\"\".join((d, \"/config\")), \"w\")'",
+            "python3 -c 'open(\"\".join([d, \"\", \"/policy.json\"]), \"w\")'",
+            "python3 -c 'open(d.__add__(\"/policy.json\"), \"w\")'",
+            "python3 -c 'd = \".git\"\nopen(d.__add__(\"/config\"), \"w\")'",
+            "python3 -c 'open(join(base=d, path=\"/policy.json\"), \"w\")'",
+            "python3 -c 'open(\"{}{}\".format(d, \"/policy.json\"), \"w\")'",
+            "python3 -c 'open(\"%s%s\" % (d, \"/policy.json\"), \"w\")'",
+            "python3 -c 'def w(p): open(d + p, \"w\")\nw(\"/policy.json\")'",
+            "python3 - <<'EOF'\nopen(\"\".join([d, \"/policy.json\"]), \"w\")\nEOF",
+            "echo 'open(\"\".join([d, \"/policy.json\"]), \"w\")' | python3",
+            "node -e 'fs.writeFileSync(path.join(d, \"/policy.json\"), \"x\")'",
+            "node -e 'fs.writeFileSync(d.concat(\"/policy.json\"), \"x\")'",
+            "node -e 'fs.writeFileSync([d, \"/policy.json\"].join(\"\"), \"x\")'",
+            "node -e 'fs.writeFileSync(process.cwd().concat(\"/policy.json\"), \"x\")'",
+            "node -e 'fs.writeFileSync(path.join(\"@R@/.codeflow\", \"/policy.json\"), \"x\")'",
+            "node -e 'const w = (p) => fs.writeFileSync(d + p, \"x\"); w(\"/policy.json\")'",
+            "ruby -e 'File.write(File.join(d, \"/policy.json\"), \"x\")'",
+            "perl -e 'open(F, \">\", join(\"\", $d, \"/policy.json\"))'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// TSK-1766: the appending operator that a here-document also uses, and a
+/// literal that carries a prefix.
+#[test]
+fn a_protected_name_appended_or_prefixed_refuses() {
+    let wrong = other_than(
+        true,
+        &[
+            "ruby -e 'd << \"/policy.json\"; File.write(d, \"x\")'",
+            "ruby -e 'File.write(Dir.pwd << \"/policy.json\", \"x\")'",
+            "ruby - <<'EOF'\nd << '/policy.json'\nFile.write(d, \"x\")\nEOF",
+            "python3 -c 'open(d + f\"/policy.json\", \"w\")'",
+            "python3 -c 'open(d + r\"/policy.json\", \"w\")'",
+            "python3 -c 'open(d + rb\"/policy.json\", \"w\")'",
+            "python3 -c 'open(d + F\"/.git/config\", \"w\")'",
+            "python3 -c 'd += r\"/policy.json\"; open(d, \"w\")'",
+            "python3 -c 'open(f\"{d}\" f\"/policy.json\", \"w\")'",
+            "python3 -c 'open(d + (r\"/policy.json\"), \"w\")'",
+            "node -e 'fs.writeFileSync(d + String.raw`/policy.json`, \"x\")'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// TSK-1766: a protected name built from pieces the program spells, joined
+/// or put into a format, or with a character given by its number.
+#[test]
+fn a_protected_name_built_from_spelled_pieces_refuses() {
+    let wrong = other_than(
+        true,
+        &[
+            "python3 -c 'open(\"pol\" + \"icy.json\", \"w\")'",
+            "python3 -c 'open(\"pol\" \"icy.json\", \"w\")'",
+            "python3 -c 'open(d + (\"/pol\" + \"icy.json\"), \"w\")'",
+            "python3 -c 'open(\"@R@/.g\" \"it/con\" \"fig\", \"w\")'",
+            "python3 -c 'open(\"\".join([\"pol\", \"icy.json\"]), \"w\")'",
+            "python3 -c 'a = \"pol\"\nb = \"icy.json\"\nopen(a + b, \"w\")'",
+            "python3 -c 'a = \"/policy.json\"\nopen(d + a, \"w\")'",
+            "python3 -c '# reconfigure\nopen(\"conf\" + \"ig\", \"w\")'",
+            "node -e 'fs.writeFileSync(\"pol\".concat(\"icy.json\"), \"x\")'",
+            "node -e 'const a = \"pol\"; fs.writeFileSync(a + \"icy.json\", \"x\")'",
+            "perl -e 'open(F, \">\", \"pol\" . \"icy.json\")'",
+            "ruby -e 'File.write(\"pol\" \"icy.json\", \"x\")'",
+            "python3 -c 'open(\"%s%s\" % (\"pol\", \"icy.json\"), \"w\")'",
+            "python3 -c 'open(\"%s/pol%s\" % (d, \"icy.json\"), \"w\")'",
+            "python3 -c 'open(\"{}.json\".format(\"policy\"), \"w\")'",
+            "python3 -c 'open(\"{0}icy.json\".format(\"pol\"), \"w\")'",
+            "python3 -c 'open(\"{a}.json\".format(a=\"policy\"), \"w\")'",
+            "python3 -c 'a = \"policy\"; open(f\"{a!s}.json\", \"w\")'",
+            "node -e 'const a = \"policy\"; fs.writeFileSync(`${a}.json`, \"x\")'",
+            "node -e 'fs.writeFileSync(`${\"pol\"}icy.json`, \"x\")'",
+            "python3 -c 'open(\"\\x70olicy.json\", \"w\")'",
+            "node -e 'fs.writeFileSync(\"\\u0070olicy.json\", \"x\")'",
+            // A computed part does not hide the protected folder in front.
+            "python3 -c 'open(\".codeflow/\" + str(n), \"w\")'",
+            "node -e 'fs.writeFileSync(\"@R@/.codeflow/\" + name(), \"x\")'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// TSK-1766: where a program only opens one file, a path joined from
+/// literals has the verdict of the same path as one literal.
+#[test]
+fn a_joined_path_is_judged_as_the_same_path_in_one_literal() {
+    let mut commands = [Vec::new(), Vec::new()];
+    for (joined, literal, refused) in [
+        // Outside every checkout.
+        ("\"/opt/data\" + \"/config\"", "/opt/data/config", false),
+        ("\"/opt/data.\" \"/config\"", "/opt/data./config", false),
+        (
+            "\"/opt/data (1)\" + \"/config\"",
+            "/opt/data (1)/config",
+            false,
+        ),
+        (
+            "\"/opt/a[b]/{c}\" \"/policy.json\"",
+            "/opt/a[b]/{c}/policy.json",
+            false,
+        ),
+        // Ordinary files in the checkout.
+        ("\"src\" + \"/main.rs\"", "src/main.rs", false),
+        ("\"@R@/src\" + \"/config\"", "@R@/src/config", false),
+        // Protected files.
+        (
+            "\"@R@/.git/info\" + \"/../config\"",
+            "@R@/.git/info/../config",
+            true,
+        ),
+        ("\"@R@/.g\" + \"it\" + \"/config\"", "@R@/.git/config", true),
+        (
+            "\"@R@/x(1)/..\" + \"/.git/config\"",
+            "@R@/x(1)/../.git/config",
+            true,
+        ),
+        ("\"conf\" + \"ig\"", "config", true),
+    ] {
+        for form in [
+            "open(@).read()",
+            "print(open(@).read())",
+            "open(@, \"w\").write(\"x\")",
+        ] {
+            for path in [joined, &format!("\"{literal}\"")] {
+                let code = form.split_once('@').unwrap();
+                commands[usize::from(refused)]
+                    .push(format!("python3 -c '{}{path}{}'", code.0, code.1));
+            }
+        }
+    }
+    let [allowed, refused] = commands;
+    let wrong = std::thread::scope(|scope| {
+        let allowed = scope.spawn(|| other_than(false, &allowed));
+        let mut wrong = other_than(true, &refused);
+        wrong.extend(allowed.join().unwrap());
+        wrong
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A refusal of the joined reading names its cause and how a harmless path
+/// passes, and the line written that way passes.
+#[test]
+fn a_joined_path_refusal_names_its_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    published(dir.path(), DEFAULT);
+    let out = exec_guard(dir.path(), "python3 -c 'load(d, \"/config\")'", false);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(
+        said.contains("puts this path together while it runs")
+            && said.contains("one absolute literal and the first argument of a plain function"),
+        "{said}"
+    );
+    let out = exec_guard(dir.path(), "python3 -c 'load(\"/config\", d)'", false);
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// The harmless reading above ends where anything else on the line or in the
+/// program could change the path or run the text.
+#[test]
+fn a_joined_path_keeps_its_refusal_when_the_program_does_more() {
+    let wrong = other_than(
+        true,
+        &[
+            "python3 -c 'import json; json.load(open(\"/opt/data\" + \"/config\"))'",
+            "python3 -c 'open(\"/opt/data\" + \"/config\".replace(\"/opt/data\", \".git\"), \"w\").write(\"x\")'",
+            "python3 -c 'print((\"/opt/data\" + \"/config\").replace(\"/opt/data\", \".git\"))'",
+            "python3 -c 'print(open(\"/opt/data\" + \"/config\").read())' | sh",
+            "cd x && python3 -c 'open(\"a\" + \"/config\").read()'",
+            "python3 x.py -c 'open(\"/opt/data\" + \"/config\").read()'",
+            "python3 -c 'open(\"a.txt\", \"w\").write(\"echo x > policy.json\")'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Text the guards judge and nothing runs. It has a name of its own, so the
+/// list of reviewed clone texts names this one and not the whole table.
+const JOINED_CLONE: &str =
+    "python3 -c 'cp.run([\"git\", \"clone\", \"https://example.com/%s.git\" % name])'";
+
+/// The everyday side of the tests above: routes, printed text, lists, search
+/// patterns and ordinary joins keep their verdict.
+#[test]
+fn everyday_joins_in_program_text_stay_allowed() {
+    let wrong = other_than(
+        false,
+        &[
+            "python3 -c 'print(d, \"/policy.json\")'",
+            "node -e 'console.log(x, \"/config\")'",
+            "python3 -c 'print(\"pol\" + \"icy.json\")'",
+            "python3 -c 'import os; print(os.listdir(\"/config\"))'",
+            "node -e 'const fs = require(\"fs\"); console.log(fs.readFileSync(\"/config\", \"utf8\"))'",
+            "node -e 'const app = require(\"express\")(); app.get(\"/config\", (q, r) => r.json({}))'",
+            "python3 -c 'from app import app; print(TestClient(app).get(\"/hooks\").json())'",
+            "python3 -c 'def get(p): return requests.get(BASE + p).json()\nprint(get(\"/config\"))'",
+            "python3 -c 'c.request(\"GET\", \"/config\"); print(c.getresponse().read())'",
+            "python3 -c 'routes = [(\"/health\", health), (\"/config\", cfg)]'",
+            "node -e 'const routes = { \"/\": home, \"/config\": cfg }'",
+            "python3 -c 'p.add_argument(\"--path\", default=\"/config\")'",
+            "python3 -c 'if path == \"/config\": print(1)'",
+            "python3 -c 'cp.run([\"docker\", \"exec\", name, \"ls\", \"/config\"])'",
+            JOINED_CLONE,
+            "python3 -c 'print(re.search(r\"\\bconfig\\b\", s))'",
+            "python3 -c 'open(\"notes.md\", \"w\").write(\"a\\nconfig b\")'",
+            "python3 -c 'from pathlib import Path; print((Path(\"notes\") / \"report.json\").read_text())'",
+            "python3 -c 'open(name + \".json\", \"w\").write(\"{}\")'",
+            "node -e 'console.log([\"a\", \"b.json\"].join(\"/\"))'",
+            "ruby -e 'a = []; a << \"/tmp/x\"; puts a'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A protected name joined to another constant: the path as one literal is
+/// read as it is, and since TSK-1766 the join of a program that only opens
+/// that file is too.
+#[test]
+fn a_protected_name_joined_to_a_constant_is_judged_by_where_it_ends() {
     let dir = tempfile::tempdir().unwrap();
     published(dir.path(), RELAXED);
     let root = dir.path().display();
@@ -252,7 +546,7 @@ fn a_protected_name_joined_to_a_constant_refuses_and_one_literal_does_not() {
         ),
         (
             "python3 -c 'open(\"/opt/data\" + \"/config\").read()'".to_string(),
-            true,
+            false,
         ),
         (
             format!("python3 -c 'open(\"{root}/.git/info\" + \"/../config\", \"w\")'"),
@@ -274,15 +568,16 @@ fn a_protected_name_joined_to_a_constant_refuses_and_one_literal_does_not() {
 }
 
 /// The refusals above can meet a harmless line, so the message says how to
-/// write its path, and the line written that way passes.
+/// write its path, and the line written that way passes. A refusal of the
+/// joined reading (TSK-1766) names its own cause.
 #[test]
 fn a_harmless_path_refused_in_program_text_is_told_how_to_pass() {
     let dir = tempfile::tempdir().unwrap();
     published(dir.path(), DEFAULT);
     for (refused, advised) in [
         (
-            "python3 -c 'open(\"/opt/data\" + \"/config\").read()'",
-            "python3 -c 'open(\"/opt/data/config\").read()'",
+            "python3 -c 'import json; json.load(open(\"/opt/data\" + \"/config\"))'",
+            "python3 -c 'import json; json.load(open(\"/opt/data/config\"))'",
         ),
         (
             "bash -c 'cat /opt/data.\"/config\"'",

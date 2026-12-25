@@ -65,10 +65,10 @@
 //! 15). A word is also
 //! judged with one surrounding `{}` pair removed, as Tcl runs it. Code in a
 //! file the guard does not read stays past the guard; the OS sandbox is the
-//! backstop. The guard stops at shell grammar: a path the interpreter's own
-//! code builds at run time, such as Python adjacent string literals or a
-//! node `+` concatenation, is the same residual (operator decision,
-//! 2026-10-15).
+//! backstop. In the interpreter's own code, a path put together from literals
+//! the code spells is read by the order they are joined in (TSK-1766); one
+//! the code decodes, computes or receives at run time is the same residual
+//! as before.
 //! Only string literals in code are read as file names, never identifiers
 //! or numbers.
 use super::{actions, composed, outward};
@@ -327,10 +327,53 @@ fn evaluate_rule(
                 }
             }
         }
-        for text in outward::quoted_texts(line) {
-            for word in possible_code_words(&text) {
-                reaches.extend(opaque_line_word(&word, QUOTED));
-            }
+        reaches.extend(quoted_reaches(
+            line,
+            !calls.is_empty(),
+            &code_dirs,
+            &mut facts,
+        ));
+    }
+    reaches
+}
+
+/// What the quoted strings of a line reach where a shell or interpreter runs,
+/// as spelled and, where an interpreter runs, as its program joins them.
+fn quoted_reaches(
+    line: &str,
+    interpreter: bool,
+    code_dirs: &[Option<PathBuf>],
+    facts: &mut Facts<'_>,
+) -> Vec<Reach> {
+    let mut reaches = Vec::new();
+    // A program that only opens one file is known to the end: its path
+    // is judged as one literal, whatever it is joined from (TSK-1766).
+    let whole = outward::single_file_call(line);
+    let texts = match &whole {
+        Some(call) => call.texts.clone(),
+        None => outward::quoted_texts(line),
+    };
+    for text in &texts {
+        for word in possible_code_words(text) {
+            reaches.extend(opaque_line_word(&word, QUOTED));
+        }
+    }
+    // Where an interpreter runs, a text it can put together from its
+    // literals is judged like one it spells (TSK-1766).
+    let mut joined: Vec<String> = Vec::new();
+    if let Some(call) = whole {
+        joined.push(call.path);
+    } else if interpreter {
+        let bodies = outward::interpreter_bodies(line);
+        let mut codes: Vec<String> = texts.into_iter().chain(bodies).collect();
+        codes.sort();
+        codes.dedup();
+        joined.extend(codes.iter().flat_map(|code| outward::joined_words(code)));
+    }
+    for word in joined {
+        reaches.extend(opaque_line_word(&word, JOINED));
+        for dir in code_dirs {
+            reaches.extend(code_reach(&word, dir.as_deref(), facts));
         }
     }
     reaches
@@ -1139,6 +1182,9 @@ const PRINTF: &str =
 /// Why a quoted string is judged: a shell or interpreter runs on the line.
 /// It says how to write a harmless path, since this reading refuses some.
 const QUOTED: &str = "a quoted string on a line where a shell or interpreter runs may be its code; an ordinary path outside the checkout passes this check when it is one absolute literal, neither split by quotes nor joined or appended to anything";
+
+/// Why a text is judged that a program puts together from its literals.
+const JOINED: &str = "a program on this line puts this path together while it runs, and the guard reads its pieces, and a value in front of them, as joined in this order; an ordinary path outside the checkout passes this check when it is one absolute literal and the first argument of a plain function such as `open`";
 
 /// The words of a text that may be code: each word as spelled, and each
 /// path recognized as joined to a directory the text leaves open

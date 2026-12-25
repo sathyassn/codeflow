@@ -659,16 +659,17 @@ is in
 
 | Claim or start case | Base and admission behavior |
 |---|---|
-| Predecessor complete on another line | `codeflow work claim TSK-NNN` selects that line's live tip without changing the target. Create a linked worktree on the reported branch, then run `codeflow work start TSK-NNN`. |
+| Predecessor complete only on another line | Wait until its accepted change is on the branch this task must start from, which the worktree rules name in "Where a branch starts"; then claim. Old behaviour kept for compatibility, not for new work: `codeflow work claim TSK-NNN` still selects the other line's live tip without changing the target. |
 | Two unmerged sources, or missing shared planning | Claim refuses and names the line-sync route. |
 | Fixed claim evidence | Local annotated Git object at `refs/codeflow/claims/<task branch>`, shared by linked worktrees; records the base, source and reviewed pins independently of the ledger and shared Git configuration. |
 | Source advances after claim | Start retains the recorded base and reports the new tip. |
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |
-| Unlanded reviewed stack | Supply current reviewed `--on TSK@SHA` pins. After rebasing, explicit replacement pins renew only a reviewed claim once current review, ancestry and planning checks pass and Git records the new base. Once the predecessor lands, ordinary completion checks replace the pin requirement. |
+| Predecessor reviewed but not landed | Wait until its accepted change is on the branch this task must start from, as in the first row. Old behaviour kept for compatibility, not for new work: claim and start still accept current reviewed `--on TSK@SHA` pins. After rebasing, explicit replacement pins renew only a reviewed claim once current review, ancestry and planning checks pass and Git records the new base. Once the predecessor lands, ordinary completion checks replace the pin requirement. |
 | Source fetch fails | Claim and start refuse, naming the remote and last fetch time, or unknown; missing live evidence blocks even at `git.work_planning: warn`. |
-| Head lacks the current target | Before review, merge the target into the task branch. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
+| Head lacks the current target | Before review, merge the latest head of the task's declared target into its branch and resolve conflicts on the task branch. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
 
-A `work start --on` pin names the predecessor branch tip. Its Reviews section
+For a branch claimed the old way, a `work start --on` pin names the
+predecessor branch tip. Its Reviews section
 must approve that tip or an ancestor whose later commits touch only the
 predecessor's own task record, and in it only its status and Closeout.
 Every intervening commit is checked, so a

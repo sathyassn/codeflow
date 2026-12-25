@@ -1825,7 +1825,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D20 classification", "classify analogous occurrences by mechanism and materiality", TSK131_FINDINGS),
     ("D20 siblings", "Same-cause occurrences to fix now are repaired together", TSK131_FINDINGS),
     ("D20 discovery", "other discoveries route through `fix now`, `track once` or `drop` under [materiality](materiality.md)", TSK131_FINDINGS),
-    ("D20 stacking", "separately authorized work stacks only where a dependency justifies it", TSK131_FINDINGS),
+    ("D20 separate work", "separately authorized work gets its own branch, started where `.codeflow/rules/worktrees.md` \"Where a branch starts\" says", TSK131_FINDINGS),
     ("D20 selection body", "Run the tests of the change's dependents and consumers and of the journey the change sits in", TSK131_FINDINGS),
     ("D20 selection scope", "verify each same-mechanism sibling repaired with it", TSK131_FINDINGS),
     ("D20 agents pointer", "Verify effects upstream, downstream and where users see them.", TSK131_MAP),
@@ -1877,7 +1877,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D23 rejection", "Rejecting a remedy never closes the finding or waives a gate; a disputed finding returns with evidence to the reviewer who raised it.", TSK131_FINDINGS),
     ("D23 conflict", "Conflicting remedies are investigated against the mechanism, the impact evidence and the accepted contract.", TSK131_FINDINGS),
     ("D23 escalation", "One consolidated decision goes to the operator in the departure form under [blocker navigation](blockers-and-gates.md) only when resolution needs operator-owned intent, authority or risk acceptance.", TSK131_FINDINGS),
-    ("D23 one cycle", "Apply the accepted batch as one apply-and-verify cycle (stacked dependents from Change impact stay separate) and re-verify the impact set.", TSK131_FINDINGS),
+    ("D23 one cycle", "Apply the accepted batch as one apply-and-verify cycle (separately authorized work from Change impact stays separate) and re-verify the impact set.", TSK131_FINDINGS),
     // Issue 121, revised by TSK-452: the finder confirms a fix on the delta
     // between review stages; the probe rerun needs no model turn, and its
     // home is the discipline file every tier installs.

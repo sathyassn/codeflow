@@ -383,8 +383,10 @@ A pin left out keeps the edge unmet.
   show two numbers there.
 - `work claim` fetches, refuses a task a visible branch already carries, and
   pushes `task/TSK-NNN-<slug>` as an advisory claim.
-- Claim selects the live target tip or one line holding a completed code
-  predecessor and records its base in Git independently of the ledger.
+- Claim selects the live target tip and records its base in Git
+  independently of the ledger. Old behaviour kept for compatibility, not for
+  new work: when a completed code predecessor is only on one other line, claim
+  selects that line's tip.
   Start fetches and checks containment while preserving the planning anchor.
   Missing shared planning or two unmerged sources require line sync.
   Source advancement keeps a recorded base valid. Explicit replacement pins
@@ -392,8 +394,9 @@ A pin left out keeps the edge unmet.
   checks and a successful Git write.
   CI warns until the head contains its target's current tip and names the
   verified commit to merge. See [the command details](../cli.md#verify-notes).
-- `work claim` and `work start` accept a code predecessor that is reviewed but
-  not complete only through `--on TSK-NNN@<sha>`. The pin must equal the
+- Old behaviour kept for compatibility, not for new work: `work claim` and
+  `work start` accept a code predecessor that is reviewed but not complete,
+  only through `--on TSK-NNN@<sha>`. The pin must equal the
   predecessor branch's tip. The Reviews section must approve that tip or an
   ancestor whose later commits change only the predecessor's own record path,
   read from the pinned work graph, and in that record only its status and
