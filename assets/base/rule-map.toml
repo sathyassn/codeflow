@@ -328,7 +328,7 @@ key = "start"
 group = "delivery"
 tiers = ["full"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Start the branch only where the branch rule allows."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Branch only where the rule allows."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
@@ -340,7 +340,7 @@ key = "start"
 group = "delivery"
 tiers = ["standard", "minimal"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Start the branch only where the branch rule allows."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Branch only where the rule allows."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
@@ -352,7 +352,7 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge the task's target in before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
 see = [
   { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },
@@ -724,7 +724,7 @@ independent discovery. Use `/cf-plan` and `/cf-develop` within the routed or sol
   and the unattended pipeline.
 
 - `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix refusals at the cause.
+  Git is hook-enforced.
 - Before changing the fail-closed sandbox or retrying permissions, read
   "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 """
