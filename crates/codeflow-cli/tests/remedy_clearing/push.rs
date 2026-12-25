@@ -1490,10 +1490,12 @@ fn a_commit_older_than_the_required_footer_is_pushed_with_a_warning() {
             let changed = serde_json::to_string_pretty(&policy).unwrap();
             write(root, POLICY, &changed);
             // The commit-msg hook already judges this commit by the new policy.
+            // `land_on_default` then finds nothing left to commit.
             let signed = "chore: require a footer\n\nSigned-off-by: Proof <proof@example.test>";
             let said = commit_all(root, signed);
-            let landed = text(&run("git", root, &["show", &format!("HEAD:{POLICY}")]));
-            assert!(landed.contains("Signed-off-by"), "{body:?}: {said}");
+            let message = text(&run("git", root, &["log", "-1", "--format=%B"]));
+            assert_eq!(message.trim(), signed, "{body:?}: {said}");
+            git(root, &["diff", "--quiet", "HEAD", "--", POLICY]);
         });
         let out = pushed(&root);
         assert!(
