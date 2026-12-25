@@ -1487,8 +1487,13 @@ fn a_commit_older_than_the_required_footer_is_pushed_with_a_warning() {
             keys.insert("test_gate_on_push".into(), gate.into());
             let footers = serde_json::json!(["Signed-off-by"]);
             keys.insert("commit_required_footers".into(), footers);
-            let text = serde_json::to_string_pretty(&policy).unwrap();
-            write(root, POLICY, &text);
+            let changed = serde_json::to_string_pretty(&policy).unwrap();
+            write(root, POLICY, &changed);
+            // The commit-msg hook already judges this commit by the new policy.
+            let signed = "chore: require a footer\n\nSigned-off-by: Proof <proof@example.test>";
+            let said = commit_all(root, signed);
+            let landed = text(&run("git", root, &["show", &format!("HEAD:{POLICY}")]));
+            assert!(landed.contains("Signed-off-by"), "{body:?}: {said}");
         });
         let out = pushed(&root);
         assert!(
