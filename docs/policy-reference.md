@@ -1079,6 +1079,22 @@ asks the receiver to reopen an unrelated task. Pass the intended
 `--branch` and `--base` when checking a detached or historical range; naming
 the same base by ref or commit id does not change the proof.
 
+## Main conflicts with a line
+
+A sync of `main` into a line carries no resolved conflict. When `main`
+conflicts with the line, a task of the epic brings it in:
+
+1. Use a task of the epic that targets the line. When none fits, file one in
+   the epic's planning amendment.
+2. Claim and start it from the line's latest head.
+3. Merge the fetched `origin/main` into the task branch and resolve the
+   conflicts on the task branch. Keep the line's version of every record
+   whose home is the line.
+4. Have the whole task reviewed at the result, then land it as in [landing a
+   task on its epic line](delivery.md#landing-a-task-on-its-epic-line-without-a-pull-request).
+   When the line moved meanwhile, merge its new head into the task branch
+   first.
+
 ## Home moves a sync of main accepts
 
 `main` can move a task's home through a reviewed planning merge, as when it

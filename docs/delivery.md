@@ -221,7 +221,7 @@ request.
    started or landed on the line. Until then `work claim`, `work start` and
    the line checks refuse the line. A task that lands on the line has
    `integration_target: integration/EPC-NNN-<slug>`. The worktree rules,
-   "Where a branch starts", name the two cases in which it has `main`.
+   "Where a branch starts", name two exceptions that target `main`.
 
    The binding is read from trusted records, never from the task branch
    alone. The records at the protected branch's tip, or at the pushed
@@ -339,18 +339,8 @@ Refused, naming the cause:
 | A merge with a resolved conflict or a change of its own | Its tree differs from the clean merge of its parents; land it through a task, as below |
 | A branch named like a sync whose history is not one | A name proves nothing |
 
-When `main` conflicts with the line, a task of the epic brings it in:
-
-1. Use a task of the epic that targets the line. When none fits, file one in
-   the epic's planning amendment.
-2. Claim and start it from the line's latest head.
-3. Merge the fetched `origin/main` into the task branch and resolve the
-   conflicts on the task branch. Keep the line's version of every record whose home is the
-   line.
-4. Have the whole task reviewed at the result, then land it as in [landing a
-   task on its epic line](#landing-a-task-on-its-epic-line-without-a-pull-request).
-   When the line moved meanwhile, merge its new head into the task branch
-   first.
+When `main` conflicts with the line, an epic task [brings it
+in](policy-reference.md#main-conflicts-with-a-line).
 
 ### Acceptance waivers and redactions
 
