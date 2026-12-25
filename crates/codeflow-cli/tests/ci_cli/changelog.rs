@@ -342,17 +342,20 @@ fn only_new_notes_are_read_and_only_up_to_a_limit() {
     let root = dir.path();
     write(root, "changelog.d/old.md", "### Improved\n\n- Old.\n");
     commit_on_target(root, "docs: add a note");
-    lose(root, "changelog.d/old.md");
     let note = |at: usize| {
         let text = format!("### Improved\n\n- Part {at} is faster.\n");
         write(root, &format!("changelog.d/{at}.md"), text);
     };
     (1..=200).for_each(note);
     commit(root, "docs: add many notes");
+    // Without its content the old note cannot be read. Git needs it again
+    // for the next commit.
+    lose(root, "changelog.d/old.md");
     let out = ci(root);
     let text = output_text(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
     assert_eq!(text.matches("is no group").count(), 200, "{text}");
+    git(root, &["hash-object", "-w", "changelog.d/old.md"]);
     note(201);
     commit(root, "docs: add one more note");
     // The reminder of a missing entry would be wrong: nobody looked.
@@ -437,6 +440,28 @@ fn a_small_file_in_place_of_a_large_archive_is_refused() {
         text.contains("CHANGELOG-ARCHIVE.md:1: the archive was replaced"),
         "{text}"
     );
+}
+
+/// The other direction, and a large archive that grew: an archive never
+/// changes, so a new one that cannot be read is refused as well.
+#[test]
+fn a_large_file_in_place_of_an_archive_is_refused() {
+    for before in [fixture("block"), oversize(&["CHANGELOG-ARCHIVE.md"])] {
+        let root = before.path();
+        let long = format!("\0{}", "a".repeat(8 * 1024 * 1024 + 1));
+        write(root, "CHANGELOG-ARCHIVE.md", &long);
+        commit(root, "docs: lengthen the history");
+        let out = ci(root);
+        let text = output_text(&out);
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        assert!(text.contains(&format!("{RULE} (block)")), "{text}");
+        assert!(
+            text.contains(
+                "CHANGELOG-ARCHIVE.md: the file is larger than 8 MiB, so it cannot be checked"
+            ),
+            "{text}"
+        );
+    }
 }
 
 #[test]
