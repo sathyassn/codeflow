@@ -399,12 +399,10 @@ pub const SCHEMA: [KeySpec; 89] = [
                 variable, a substitution, a directory after a `cd` it cannot \
                 follow) refuses when its spelled part could name an enforcement \
                 path or the line names one, as git-guard judges a writer's \
-                operands. Code in a file the guard does not read, and a path \
-                a script builds at run time, stay past the guard; the OS \
-                sandbox's write denies are the backstop. The guard stops at \
-                shell grammar, so a path built by interpreter code, such as \
-                Python adjacent string literals or a node `+` concatenation, \
-                is part of that residual.",
+                operands. It also refuses a protected path that interpreter \
+                code joins from several texts. Some joined names are still not \
+                recognized, so the guard is no replacement for reading a \
+                command; the OS sandbox's write denies are the backstop.",
     },
     KeySpec {
         path: "git.line_sync_interval",

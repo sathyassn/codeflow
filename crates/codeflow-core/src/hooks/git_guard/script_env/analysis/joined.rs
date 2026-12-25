@@ -7,8 +7,8 @@
 //! placeholder, so the caller judges it by its names. What a function does
 //! with its arguments is not known; their order is read as the join.
 //!
-//! Not read: a value the program decodes, computes or receives, and a name
-//! that holds a literal through more than one plain assignment.
+//! Some joined names are still not recognized, so the guard is no replacement
+//! for reading a command.
 
 use super::{collect_script_aliases, next_non_nl, prev_non_nl};
 use super::{tokenize_non_shell, NonShellLang, NsToken};
@@ -119,7 +119,7 @@ impl Program {
                         }
                         break;
                     }
-                    // One plain word is as likely a route or a key as a file.
+                    // Read behind an unknown value when it looks like a path.
                     Before::Handed => {
                         if text.starts_with('/') && text[1..].contains(['/', '.']) {
                             text.insert(0, SUBSTITUTED);

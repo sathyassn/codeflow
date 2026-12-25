@@ -63,12 +63,11 @@
 //! A part filled in at run time may be empty, so a word holding one is
 //! also judged with it removed, the spelled pieces joined (review round
 //! 15). A word is also
-//! judged with one surrounding `{}` pair removed, as Tcl runs it. Code in a
-//! file the guard does not read stays past the guard; the OS sandbox is the
-//! backstop. In the interpreter's own code, a path put together from literals
-//! the code spells is read by the order they are joined in (TSK-1766); one
-//! the code decodes, computes or receives at run time is the same residual
-//! as before.
+//! judged with one surrounding `{}` pair removed, as Tcl runs it. In the
+//! interpreter's own code, a path put together from literals the code spells
+//! is read by the order they are joined in (TSK-1766). Some joined names are
+//! still not recognized, so the guard is no replacement for reading a
+//! command; the OS sandbox is the backstop.
 //! Only string literals in code are read as file names, never identifiers
 //! or numbers.
 use super::{actions, composed, outward};
