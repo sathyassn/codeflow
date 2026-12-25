@@ -929,6 +929,7 @@ def expected_pending(
     released = {section.version for section in sections}
     if archive is not None:
         released |= {section.version for section in changelog_sections(archive, name=ARCHIVE_PATH)}
+        refuse_version_links(text)  # Here also for the entries of fragments.
     if baseline.version not in released:
         fail(f"CHANGELOG.md lacks published baseline {baseline.version}")
     pending = [
@@ -1446,6 +1447,33 @@ def without_links(section: str, names: str) -> str:
     return "\n".join(lines[:end] + kept).rstrip()
 
 
+# The name of a version, as Markdown compares names, with a colon behind it. What
+# stands before it does not matter: quotes, lists, footnotes and line endings
+# give a definition more places than a list of them would name.
+VERSION_DEFINED = re.compile(r"\[[\s>]*(\d+\.\d+\.\d+)[\s>]*\]:")
+
+
+def refuse_version_links(text: str) -> None:
+    """The heading of a version is a link by its name, and a reader follows the
+    first definition of it. So in a changelog with an archive the comparison
+    line at the end of the version's own section is the only one, for every
+    version: a name no section has yet could be the next release."""
+    sections = changelog_sections(text)
+    parts = [text[: sections[0].start] if sections else text]
+    parts += [without_links(text[item.start : item.end], re.escape(item.version)) for item in sections]
+    for part in parts:
+        if match := VERSION_DEFINED.search(part):
+            start = part.rfind("\n", 0, match.start()) + 1
+            start = start if match.start() - start <= 60 else match.start()  # Show the name in a long line too.
+            line = part[start : match.end()] + part[match.end() :].partition("\n")[0]
+            fail(
+                f"the changelog defines the link [{match[1]}] in the line '{' '.join(line.split())[:120]}'; only "
+                "the comparison line at the end of its own section may do that, because the heading of the version "
+                f"follows it. Remove the line or give its link another name, such as [version {match[1]}]; "
+                "in a sentence, leave out the colon after the bracket"
+            )
+
+
 def published_snapshot(
     text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
 ) -> str:
@@ -1746,6 +1774,7 @@ def validate_standard(
     sections = changelog_sections(text)
     if f"]({ARCHIVE_PATH})" not in text[: sections[0].start]:
         fail(f"{CHANGELOG_PATH} must link to {ARCHIVE_PATH} before its first version")
+    refuse_version_links(text)
     published = sorted(({section.version for section in sections} | originals) - unpublished, key=semver)
     links: dict[str, list[str]] = {}
     for version, target in LINK_LINE.findall(text):

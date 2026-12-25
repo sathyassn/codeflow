@@ -669,6 +669,86 @@ class ArchiveProtectionTests(ArchiveCase):
         self.edit("CHANGELOG.md", "## [2.0.0]", "[Guide]: docs/other.md\n\n## [2.0.0]")
         self.refused(r"CHANGELOG.md defines the link \[guide\] more than once")
 
+    # Each leads the heading 2.0.0, or could, when it stands above its comparison line.
+    ELSEWHERE = "https://other.example/x"
+    STRAY = {
+        "a quote": f"> [2.0.0]: {ELSEWHERE}",
+        "a list": f"- [2.0.0]: {ELSEWHERE}",
+        "a numbered list": f"1. [2.0.0]: {ELSEWHERE}",
+        "nested": f"> - > [2.0.0]: {ELSEWHERE}",
+        "indented": f"    [2.0.0]: {ELSEWHERE}",
+        "a footnote": f"[^1]: [2.0.0]: {ELSEWHERE}",
+        "spaces in the name": f"> [ 2.0.0 ]: {ELSEWHERE}",
+        "a name on two lines": f"> [2.0.0\n  > ]: {ELSEWHERE}",
+        "no space after the colon": f"> [2.0.0]:{ELSEWHERE}",
+        "a target on the next line": f"> [2.0.0]:\n  > {ELSEWHERE}",
+        "the right target": f"> [2.0.0]: {PROJECT}/releases/tag/v2.0.0",
+        "the pending version": f"> [2.0.1]: {ELSEWHERE}",
+        "a version of the archive": f"> [1.0.0]: {ELSEWHERE}",
+        "a version still to come": f"> [2.0.2]: {ELSEWHERE}",
+    }
+    ONLY = r"defines the link \[{0}\] in the line '.*'; only the comparison line at the end of its own section"
+
+    def test_only_the_comparison_line_defines_the_name_of_a_version(self) -> None:
+        for why, stray in self.STRAY.items():
+            name = re.search(r"\d+\.\d+\.\d+", stray)[0]
+            for carrier in ["section", "fragment"]:
+                with self.subTest(why=why, carrier=carrier):
+                    command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+                    self.repo.write_stamps("2.0.1")
+                    if carrier == "fragment":
+                        self.repo.fragment("TSK-001", [("patch", "Fix a crash", f"in it\n\n  {stray}")], "Fixed")
+                    else:
+                        entry = f"<!-- codeflow:release-impact patch -->\n- **Fix a crash.** in it\n\n  {stray}"
+                        section = standard_section("2.0.1", f"### Fixed\n\n{entry}")
+                        self.write_changelog(STANDARD_PREAMBLE + section + REWRITTEN)
+                    self.refused(self.ONLY.format(re.escape(name)), impact="patch")
+
+    def test_a_version_name_is_defined_nowhere_else_in_the_file(self) -> None:
+        only = self.ONLY.format(r"2\.0\.0")
+        comparison = f"[2.0.0]: {PROJECT}/releases/tag/v2.0.0\n"
+        for why, text in {
+            "before the first version": STANDARD_PREAMBLE + self.STRAY["a quote"] + "\n\n" + REWRITTEN,
+            "in its own section": STANDARD_CHANGELOG.replace("### Added", self.STRAY["a list"] + "\n\n### Added"),
+            "after another line ending": STANDARD_PREAMBLE + f"Text.\r\r[2.0.0]: {self.ELSEWHERE}\n\n" + REWRITTEN,
+            "the right line in the middle": STANDARD_CHANGELOG.replace(comparison, "").replace(
+                "### Added", comparison + "\n### Added"),
+            "the right line, indented": STANDARD_CHANGELOG.replace(comparison, "  " + comparison),
+        }.items():
+            with self.subTest(why=why):
+                command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+                (self.repo.root / "CHANGELOG.md").write_bytes(text.encode())
+                self.refused(only)
+                self.refused_in_the_worktree(only)
+        # A fragment is refused before `assemble` or `sync` writes it.
+        command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
+        self.repo.fragment("TSK-001", [("patch", "Fix a crash", f"in it\n\n  {self.STRAY['a quote']}")], "Fixed")
+        self.refused_in_the_worktree(only)
+
+    def test_the_comparison_lines_of_a_release_and_the_use_of_a_version_name_stay_free(self) -> None:
+        # A new version, its release and the next one, whose entry names both.
+        self.repo.pending("2.0.1", [("patch", "Fix a crash", "since [2.0.0], see [the first][2.0.0]")])
+        source = self.repo.commit("fix: a crash")
+        self.assertEqual(self.state()["version"], "2.0.1")
+        publish(self.repo, "2.0.1", source)
+        flag = (
+            "### Added\n\n<!-- codeflow:release-impact minor -->\n- **Add a flag.** After [2.0.1] and [v2.0.0].\n\n"
+            "  [v2.0.0]: docs/releasing.md"
+        )
+        text = (self.repo.root / "CHANGELOG.md").read_text()
+        newer = standard_section("2.1.0", flag, previous="2.0.1")
+        self.base = source
+        self.write_changelog(text.replace("## [2.0.1]", newer + "## [2.0.1]", 1))
+        self.repo.write_stamps("2.1.0")
+        self.assertEqual(self.verdict("minor")["version"], "2.1.0")
+        self.assertEqual(self.state()["version"], "2.1.0")
+
+    def test_a_repair_removes_a_stray_definition_of_a_version_name(self) -> None:
+        stray = STANDARD_PREAMBLE + self.STRAY["a quote"] + "\n\n" + REWRITTEN
+        self.assertIn("defines the link [2.0.0]", str(self.repair(stray, STANDARD_CHANGELOG)["repair"]))
+        with self.assertRaisesRegex(release.ReleaseError, self.ONLY.format(r"2\.0\.0")):
+            self.repair(stray, stray.replace("other.example", "another.example"))
+
     def test_the_whole_setting_stays_once_the_archive_exists(self) -> None:
         # Only the pending version stands beside the archive, so no released
         # text holds the address.
