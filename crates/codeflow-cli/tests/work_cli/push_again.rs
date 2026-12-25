@@ -65,10 +65,7 @@ fn commit(root: &Path, name: &str) {
 /// Another person's clone of the same remote.
 fn colleague(origin: &Path) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    git(
-        dir.path(),
-        &["clone", "-q", origin.to_str().unwrap(), "work"],
-    );
+    codeflow_fixture::clone(dir.path(), origin, "work").run();
     let root = dir.path().join("work");
     git(&root, &["config", "user.name", "u"]);
     git(&root, &["config", "user.email", "u@example.test"]);

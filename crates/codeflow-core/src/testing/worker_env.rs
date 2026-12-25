@@ -111,7 +111,7 @@ fn sets_go_jobs(flags: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn env(jobs: usize, set: &[(&str, &str)]) -> std::collections::BTreeMap<&'static str, String> {
+    fn vars(jobs: usize, set: &[(&str, &str)]) -> std::collections::BTreeMap<&'static str, String> {
         WorkerEnv::new(jobs, 10, false, |name| {
             set.iter()
                 .find(|(key, _)| *key == name)
@@ -131,7 +131,7 @@ mod tests {
 
     #[test]
     fn an_empty_environment_gets_the_limit_in_every_variable() {
-        let vars = env(3, &[]);
+        let vars = vars(3, &[]);
         for name in COUNTED {
             assert_eq!(vars[name], "3", "{name}");
         }
@@ -142,9 +142,9 @@ mod tests {
     #[test]
     fn a_smaller_number_stays_and_a_larger_one_is_lowered() {
         for name in COUNTED {
-            assert_eq!(env(3, &[(name, "2")])[name], "2", "{name}");
-            assert_eq!(env(3, &[(name, "3")])[name], "3", "{name}");
-            assert_eq!(env(3, &[(name, "64")])[name], "3", "{name}");
+            assert_eq!(vars(3, &[(name, "2")])[name], "2", "{name}");
+            assert_eq!(vars(3, &[(name, "3")])[name], "3", "{name}");
+            assert_eq!(vars(3, &[(name, "64")])[name], "3", "{name}");
         }
     }
 
@@ -152,10 +152,10 @@ mod tests {
     fn a_value_that_is_no_count_does_not_lift_the_limit() {
         for name in COUNTED {
             for value in ["", "0", "all", "num-cpus", "default", "2.5"] {
-                assert_eq!(env(3, &[(name, value)])[name], "3", "{name}={value}");
+                assert_eq!(vars(3, &[(name, value)])[name], "3", "{name}={value}");
             }
             let huge = "9".repeat(40);
-            assert_eq!(env(3, &[(name, &huge)])[name], "3", "{name}");
+            assert_eq!(vars(3, &[(name, &huge)])[name], "3", "{name}");
         }
     }
 
@@ -163,11 +163,11 @@ mod tests {
     #[test]
     fn a_negative_number_counts_down_from_the_processors() {
         for name in ["CARGO_BUILD_JOBS", "NEXTEST_TEST_THREADS"] {
-            assert_eq!(env(3, &[(name, "-9")])[name], "1", "{name}");
-            assert_eq!(env(3, &[(name, "-50")])[name], "1", "{name}");
-            assert_eq!(env(3, &[(name, "-2")])[name], "3", "{name}");
+            assert_eq!(vars(3, &[(name, "-9")])[name], "1", "{name}");
+            assert_eq!(vars(3, &[(name, "-50")])[name], "1", "{name}");
+            assert_eq!(vars(3, &[(name, "-2")])[name], "3", "{name}");
         }
-        assert_eq!(env(3, &[("GOMAXPROCS", "-9")])["GOMAXPROCS"], "3");
+        assert_eq!(vars(3, &[("GOMAXPROCS", "-9")])["GOMAXPROCS"], "3");
     }
 
     #[test]
