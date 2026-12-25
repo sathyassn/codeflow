@@ -6,7 +6,10 @@ use std::path::Path;
 
 use git2::{Oid, Repository};
 
+use self::shared::{Ancestry, Shared};
 use super::{history, work_start};
+
+mod shared;
 
 /// Facts at one integration ref and one protected target tip.
 #[derive(Debug, Clone)]
@@ -70,6 +73,7 @@ pub fn read(root: &Path, remote: Option<&str>) -> Result<Vec<LineDrift>, String>
         .find_reference(&target_ref)
         .and_then(|r| r.peel_to_commit())
         .map_err(|e| e.to_string())?;
+    let mut shared = Shared::new(&repo, target.id());
     refs.into_iter()
         .map(|reference| {
             let reference_name = crate::git::name::reference_name(&reference);
@@ -84,7 +88,7 @@ pub fn read(root: &Path, remote: Option<&str>) -> Result<Vec<LineDrift>, String>
                 name,
                 &target_ref,
                 tip.id(),
-                target.id(),
+                &mut shared,
                 remote.is_none(),
             )
         })
@@ -122,34 +126,52 @@ fn target_reference(
     Err("protected target unavailable; fetch the default branch or create a local main/master target".into())
 }
 
+/// The ancestry of the line at `tip`, by walks for this line alone.
+fn walked(repo: &Repository, tip: Oid, target: Oid) -> Result<Ancestry, git2::Error> {
+    let base = history::merge_base(repo, tip, target)?;
+    let (_, behind) = history::ahead_behind(repo, tip, target)?;
+    let mut walk = history::revwalk(repo)?;
+    walk.push(tip)?;
+    walk.hide(base)?;
+    walk.simplify_first_parent()?;
+    let mut last_sync = None;
+    let mut oldest = None;
+    for oid in walk {
+        let commit = repo.find_commit(oid?)?;
+        let date = commit.time().seconds();
+        oldest = Some(oldest.map_or(date, |old: i64| old.min(date)));
+        for parent in history::parents(repo, &commit)?.iter().skip(1) {
+            if *parent == target || history::descendant_of(repo, target, *parent)? {
+                last_sync = Some(last_sync.map_or(date, |last: i64| last.max(date)));
+            }
+        }
+    }
+    Ok(Ancestry {
+        behind,
+        last_sync,
+        oldest_divergent_commit: oldest,
+    })
+}
+
 fn read_line(
     repo: &Repository,
     line: &str,
     reference: &str,
     target_ref: &str,
     tip: Oid,
-    target: Oid,
+    shared: &mut Shared<'_>,
     local: bool,
 ) -> Result<LineDrift, String> {
-    let result = || -> Result<LineDrift, git2::Error> {
-        let base = history::merge_base(repo, tip, target)?;
-        let (_, behind) = history::ahead_behind(repo, tip, target)?;
-        let mut walk = history::revwalk(repo)?;
-        walk.push(tip)?;
-        walk.hide(base)?;
-        walk.simplify_first_parent()?;
-        let mut last_sync = None;
-        let mut oldest = None;
-        for oid in walk {
-            let commit = repo.find_commit(oid?)?;
-            let date = commit.time().seconds();
-            oldest = Some(oldest.map_or(date, |old: i64| old.min(date)));
-            for parent in history::parents(repo, &commit)?.iter().skip(1) {
-                if *parent == target || history::descendant_of(repo, target, *parent)? {
-                    last_sync = Some(last_sync.map_or(date, |last: i64| last.max(date)));
-                }
-            }
-        }
+    let mut result = || -> Result<LineDrift, git2::Error> {
+        let Ancestry {
+            behind,
+            last_sync,
+            oldest_divergent_commit,
+        } = match shared.ancestry(tip) {
+            Ok(Some(ancestry)) => ancestry,
+            // The walk gives the answer, or its own error.
+            Ok(None) | Err(_) => walked(repo, tip, shared.target)?,
+        };
         let created = if local {
             creation(repo, reference)?
         } else {
@@ -162,7 +184,7 @@ fn read_line(
             behind,
             last_sync,
             created,
-            oldest_divergent_commit: oldest,
+            oldest_divergent_commit,
             oldest_unlanded_task: None,
             undated_tasks: Vec::new(),
             local,
@@ -336,7 +358,7 @@ mod tests {
             "refs/heads/integration/line",
             "refs/heads/main",
             second,
-            second_target,
+            &mut Shared::new(&repo, second_target),
             false,
         )
         .unwrap();

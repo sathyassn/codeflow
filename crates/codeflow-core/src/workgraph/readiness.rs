@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use git2::{BranchType, Repository};
 
+use super::landings::Landings;
 use super::work_start::record_kind_for_tree_path;
 use super::work_start::{
     carried_task_id_name, parse_record, records_from_tree, validate_anchored_task, work_prefixes,
@@ -466,7 +467,12 @@ fn scope_scan<'a>(
 /// first-parent line added nothing: that is a claim not yet started, not a
 /// landing. Work lands with a merge commit, so a landed tip is off that line.
 /// Anything unproven is not landed.
-fn landed(repo: &Repository, repo_root: &Path, tip: git2::Oid, target: git2::Oid) -> bool {
+pub(super) fn landed(
+    repo: &Repository,
+    repo_root: &Path,
+    tip: git2::Oid,
+    target: git2::Oid,
+) -> bool {
     if tip == target || history::descendant_of(repo, target, tip).unwrap_or(false) {
         return on_first_parent_line(repo, target, tip) == Some(false);
     }
@@ -513,7 +519,7 @@ fn cherry_landed_in(
     }
 }
 
-fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
+pub(super) fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
     if history::check_command(repo_root).is_err() {
         return false;
     }
@@ -528,7 +534,7 @@ fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
     cherry_all_equivalent(repo_root, target, tip)
 }
 
-fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -> bool {
+pub(super) fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -> bool {
     if history::check_command(repo_root).is_err() {
         return false;
     }
@@ -590,7 +596,6 @@ thread_local! {
 /// pair count, as both enter the patch id. `None` when the commit changes
 /// nothing or cannot be read.
 fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
     history::parents(repo, commit).ok()?;
     if let Some(known) = CHANGED_PATHS.with(|memo| memo.borrow().get(&commit.id()).copied()) {
         return known;
@@ -604,20 +609,13 @@ fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
         let diff = repo
             .diff_tree_to_tree(parent.as_ref(), Some(&tree), None)
             .ok()?;
-        let mut paths: Vec<Vec<u8>> = diff
-            .deltas()
-            .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
-            .flatten()
-            .map(patch_id_path)
-            .collect();
-        if paths.is_empty() {
-            return None;
-        }
-        paths.sort_unstable();
-        paths.dedup();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        paths.hash(&mut hasher);
-        Some(hasher.finish())
+        paths_digest(
+            diff.deltas()
+                .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
+                .flatten()
+                .map(patch_id_path)
+                .collect(),
+        )
     })();
     CHANGED_PATHS.with(|memo| {
         let mut memo = memo.borrow_mut();
@@ -629,9 +627,23 @@ fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
     digest
 }
 
+/// One digest of the paths a commit changes, each as [`patch_id_path`] gives
+/// it; `None` when there are none.
+pub(super) fn paths_digest(mut paths: Vec<Vec<u8>>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    if paths.is_empty() {
+        return None;
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    paths.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// A path as a patch id hashes it: without the bytes C's `isspace` matches
 /// (git's `remove_space`).
-fn patch_id_path(path: &[u8]) -> Vec<u8> {
+pub(super) fn patch_id_path(path: &[u8]) -> Vec<u8> {
     path.iter()
         .copied()
         .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
@@ -659,15 +671,13 @@ fn on_first_parent_line(repo: &Repository, target: git2::Oid, tip: git2::Oid) ->
 /// branches, by name (a local branch and its `origin/` copy are one name,
 /// open when any of its tips has not landed).
 fn split_landed(
-    repo: &Repository,
-    repo_root: &Path,
     branches: &[(GitName, git2::Oid)],
-    target: git2::Oid,
+    mut landed: impl FnMut(git2::Oid) -> bool,
 ) -> (Vec<GitName>, Vec<GitName>) {
     let mut open = BTreeSet::new();
     let mut done = BTreeSet::new();
     for (name, tip) in branches {
-        if landed(repo, repo_root, *tip, target) {
+        if landed(*tip) {
             done.insert(name.clone());
         } else {
             open.insert(name.clone());
@@ -716,7 +726,7 @@ fn landed_work_branches(
 
 /// The commits on the first-parent line of `target`, by parent links alone.
 /// `None` when the walk cannot be completed.
-fn first_parent_line(
+pub(super) fn first_parent_line(
     repo: &Repository,
     target: git2::Oid,
 ) -> Option<std::collections::HashSet<git2::Oid>> {
@@ -976,7 +986,46 @@ fn derive_state(
     }
 }
 
+/// The task records that belong to one tip, each with its declared target,
+/// without those an earlier tip has `judged`. A record belongs to the tip its
+/// own declared target resolves to, whatever spelling it uses.
+fn tasks_of_tip<'a>(
+    records: &'a BTreeMap<String, Record>,
+    default: Option<&String>,
+    judged: &mut BTreeSet<String>,
+    mut resolves_here: impl FnMut(&str) -> bool,
+) -> Vec<(&'a Record, String)> {
+    let mut here = Vec::new();
+    for record in records
+        .values()
+        .filter(|record| record.kind == RecordKind::Task)
+    {
+        let Some(declared) = record.integration_target.as_ref().or(default) else {
+            continue;
+        };
+        if resolves_here(declared) && judged.insert(record.id.clone()) {
+            here.push((record, declared.clone()));
+        }
+    }
+    here
+}
+
+/// The [`backlog`] for a caller that only shows it (`orient`, `work next` and
+/// `status`): the targets and the dependencies on other lines hold mostly the
+/// same records, so each blob is opened once for this one view. A caller that
+/// writes anything from the answer uses [`backlog`].
+///
+/// # Errors
+///
+/// Returns the reason when the repository or a target tip cannot be read.
+pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
+    let _view = super::work_start::records_once();
+    backlog(repo_root)
+}
+
 /// Compute the backlog from the last-fetched refs. Makes no network call.
+/// Every read of a record opens and checks its blob, unless the caller has
+/// opened a view of its own ([`backlog_to_show`]).
 ///
 /// # Errors
 ///
@@ -1006,27 +1055,26 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
         .collect();
     let mut scans = BTreeMap::new();
     let mut judged = BTreeSet::new();
+    let mut landings = Landings::new(&repo, repo_root);
     for (target, reference, tip, records) in &tips {
         let remotes = claim_remotes(&repo, repo_root, Some(target))?;
         let carried = scope_scan(&mut scans, &repo, &prefixes, &ids, remotes)?;
         let land_line = LandLine::new();
-        for record in records
-            .values()
-            .filter(|record| record.kind == RecordKind::Task)
-        {
-            // A record belongs to this tip when its own declared target
-            // resolves to this ref, whatever spelling it uses.
-            let Some(declared) = record
-                .integration_target
-                .clone()
-                .or_else(|| default.clone())
-            else {
-                continue;
-            };
-            let here = matches!(resolve(&declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip);
-            if !here || !judged.insert(record.id.clone()) {
-                continue;
-            }
+        let here = tasks_of_tip(
+            records,
+            default.as_ref(),
+            &mut judged,
+            |declared| matches!(resolve(declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip),
+        );
+        // The branches of this tip are read together, then judged one by one.
+        landings.prepare(
+            *tip,
+            here.iter()
+                .filter_map(|(record, _)| carried.claims.get(&record.id))
+                .flatten()
+                .map(|(_, claim)| *claim),
+        );
+        for (record, declared) in here {
             if let Some(epic) = &record.epic_id {
                 let progress = out.epics.entry(epic.clone()).or_default();
                 progress.total += 1;
@@ -1038,7 +1086,7 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                 .get(&record.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let (names, done) = split_landed(&repo, repo_root, claims, *tip);
+            let (names, done) = split_landed(claims, |claim| landings.landed(claim, *tip));
             // The report shows names; the decisions above used exact bytes.
             out.landed
                 .extend(done.iter().map(|name| name.display().to_string()));
@@ -1461,13 +1509,15 @@ fn completion_bound(
 /// than judged by the first name. The remote is chosen by this reader's own
 /// rule (see `tracking` below), which differs from `work start`'s. Makes no
 /// network call and writes nothing. The coordination ledger calls this only
-/// within its bounded record observer.
+/// within its bounded record observer, and saves what it observes: so this
+/// reads every record itself, also inside a view that is open around it.
 ///
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 #[allow(clippy::too_many_lines)]
 pub fn target_tasks(repo_root: &Path) -> Result<BTreeMap<String, TargetTask>, String> {
+    let _own_reads = super::work_start::records_anew();
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
@@ -1613,7 +1663,15 @@ fn git_bytes(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many Git processes landing verdicts have started on this thread.
+    pub(super) static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
+    #[cfg(test)]
+    SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
     let out = history::command()
         .arg("-C")
         .arg(repo_root)
@@ -2079,7 +2137,7 @@ fn refuse_claimed_or_landed(
     if let Some(current) = own.renamed {
         carried.retain(|(name, _)| name != current);
     }
-    let (open, done) = split_landed(repo, repo_root, &carried, target_tip);
+    let (open, done) = split_landed(&carried, |tip| landed(repo, repo_root, tip, target_tip));
     if !open.is_empty() {
         let shown: Vec<String> = open.iter().map(|name| name.display().to_string()).collect();
         // Only the person can decide about such a branch. The text names no
@@ -2193,6 +2251,7 @@ pub fn claim_on(
     task_id: &str,
     pins: &[super::work_start::ReviewedPin],
 ) -> Result<Claim, String> {
+    let _own_reads = super::work_start::records_anew();
     refresh_claim(repo_root, task_id)?;
     let declared = claim_target(repo_root, task_id)?
         .ok_or_else(|| format!("{task_id} has no visible record with an integration_target"))?;
@@ -2459,7 +2518,7 @@ pub fn other_branches(repo_root: &Path, task_id: &str, own: &str) -> Result<Vec<
         .and_then(|target| resolve_target(repo_root, &repo, &target).ok().flatten())
         .map(|(_, oid)| oid);
     let open = match target_tip {
-        Some(tip) => split_landed(&repo, repo_root, &carried, tip).0,
+        Some(target) => split_landed(&carried, |tip| landed(&repo, repo_root, tip, target)).0,
         None => carried.into_iter().map(|(name, _)| name).collect(),
     };
     // Compared with `own` byte for byte; the answer is shown as text.
@@ -4496,6 +4555,47 @@ mod tests {
                 "{name}: in-process read"
             );
         }
+    }
+
+    /// A claim decides, so it reads for itself: what a backlog has read a
+    /// moment ago in the same judgment does not count. The claim parses every
+    /// record again, and each of its own reads opens the blobs.
+    #[test]
+    fn a_claim_reads_and_parses_the_records_itself() {
+        use super::super::work_start::{OPENED_BLOBS, RECORD_PARSES};
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        commit(root, "plan");
+        let spec = "HEAD:project-management/tasks/TSK-002.md";
+        let blob = run(root, &["rev-parse", spec]).trim().to_string();
+        let object = root.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+        let aside = root.join(".git/aside");
+
+        let _judgment = history::judgment();
+        assert_eq!(
+            entry(&backlog_to_show(root).unwrap(), "TSK-001").state,
+            State::Ready
+        );
+        std::fs::rename(&object, &aside).unwrap();
+        let refused = claim(root, "TSK-001").unwrap_err();
+        assert!(refused.contains("tasks/TSK-002.md"), "{refused}");
+        std::fs::rename(&aside, &object).unwrap();
+
+        // The claim comes straight after a backlog that has read every record.
+        assert!(backlog(root).is_ok());
+        OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
+        RECORD_PARSES.with(|parses| parses.set(0));
+        claim(root, "TSK-001").unwrap();
+        let opened = OPENED_BLOBS.with(|opened| opened.borrow().clone());
+        let parses = RECORD_PARSES.with(std::cell::Cell::get);
+        let distinct: BTreeSet<_> = opened.iter().collect();
+        assert!(distinct.len() >= 3, "two tasks and their epic");
+        assert!(parses >= distinct.len(), "{parses} of {}", distinct.len());
+        let blob = git2::Oid::from_str(&blob).unwrap();
+        let times = opened.iter().filter(|oid| **oid == blob).count();
+        assert!(times >= 2, "base selection and validation: {times}");
     }
 
     /// Lines cut at one tree, as one commit or as commits that differ only
