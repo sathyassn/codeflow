@@ -493,6 +493,10 @@ impl Run {
                 "the archive differs from here on".into(),
                 restore,
             ),
+            // The old one could not be read and this one can, so they differ.
+            (None, Some(_)) if there(before) => {
+                self.refuse(1, "the archive was replaced".into(), restore);
+            }
             (None, Some(now)) => {
                 self.structure(&Document::read(now), old);
                 if let Some(was) = before.changelog.filter(|was| *was != now) {
