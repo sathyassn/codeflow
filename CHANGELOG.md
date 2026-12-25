@@ -69,37 +69,6 @@ steps under Security to replace packages with known vulnerabilities.
   session.** The limit was 64 MiB, and a refusal now states the file's size and
   the limit.
 
-<!-- codeflow:release-impact minor -->
-- **The managed GitHub check runs the full test every night, and no longer
-  after every merge.** A pull request and a push to `main` or `master` run the
-  short tests, the `essential` mode of your test targets. When none of them
-  would run in CI, the full test still runs each time. When `codeflow` cannot
-  tell which would run, the check fails with the reason. The names of the checks
-  stay the same. Look at the nightly run in the Actions tab, because a fault
-  that only the long tests find now shows up there.
-
-<!-- codeflow:release-impact patch -->
-- **The managed GitHub check passes only after `codeflow test` ran to its end
-  and passed.** If your setup script `.codeflow/ci-setup.sh` ends with `exit`,
-  the check fails and says so; remove the `exit`.
-
-<!-- codeflow:release-impact minor -->
-- **`codeflow test --would-run` names the targets a run would execute, without
-  running them.** It ends with exit code 2 when there is none.
-
-<!-- codeflow:release-impact minor -->
-- **`codeflow test` warns when a target used more than half its time limit.**
-  The line names the target, the measured time and the `timeout_seconds` to
-  set. The result of the run and the exit code do not change.
-
-<!-- codeflow:release-impact patch -->
-- **Three common rules for tests stand in the shipped rules.** Long tests run
-  at night, a time limit is at least twice the longest measured time, and no
-  test judges by the stopwatch. The shipped skills and the test settings schema
-  now say that a push runs no test. Three documents and four CI templates still
-  carry the old wording about pushes or the weekly run; they follow in a later
-  version.
-
 <!-- codeflow:release-impact patch -->
 - **Presentations and the docs portal have slightly different default colors.**
   This affects borders, figure lines, status colors and the dark green accent.
@@ -108,14 +77,6 @@ steps under Security to replace packages with known vulnerabilities.
 - **On a private GitHub repository, `codeflow ci` needs `CODEFLOW_CI_TOKEN`, as
   it has since 4.0.0.** If you wrote or edited the workflow yourself, add it as
   "Read token for `codeflow ci`" in `docs/adoption.md` shows.
-
-<!-- codeflow:release-impact minor -->
-- **`codeflow reserve` leaves room for other work.** It hands the programs it
-  starts a quarter of the processors as their number of jobs, at least one, and
-  says so before the start. Give another number with `--jobs`. Go now gets the
-  number too, and a smaller one in your environment stays. A program's own
-  option, such as `cargo --jobs`, and the settings of `codeflow test` go before
-  it.
 
 ### Fixed
 
