@@ -2242,6 +2242,21 @@ fn push_claim(
     )))
 }
 
+/// Record the base of the new claim `branch`, and mark it unpushed at the
+/// commit `unpushed` until its push to origin succeeds.
+fn record_claim(
+    repo_root: &Path,
+    task_id: &str,
+    branch: &str,
+    declared: &str,
+    base: &super::claim_base::Base,
+    unpushed: Option<git2::Oid>,
+) -> Result<(), String> {
+    super::claim_base::record(repo_root, task_id, branch, declared, base)
+        .and_then(|()| super::claim_base::set_unpushed(repo_root, branch, unpushed))
+        .map_err(|error| format!("created {branch} locally; recording its base failed: {error}"))
+}
+
 /// Claim from reviewed predecessors, or rename the branch holding a new standalone record.
 ///
 /// # Errors
@@ -2335,13 +2350,8 @@ pub fn claim_on(
         } else {
             git(repo_root, &["branch", &branch, &tip.to_string()])?;
         }
-        super::claim_base::record(repo_root, task_id, &branch, &declared, &selected)
-            .and_then(|()| {
-                super::claim_base::set_unpushed(repo_root, &branch, has_origin.then_some(tip))
-            })
-            .map_err(|error| {
-                format!("created {branch} locally; recording its base failed: {error}")
-            })?;
+        let unpushed = has_origin.then_some(tip);
+        record_claim(repo_root, task_id, &branch, &declared, &selected, unpushed)?;
     }
     if has_origin {
         push_claim(
