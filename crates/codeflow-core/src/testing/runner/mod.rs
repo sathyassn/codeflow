@@ -1207,14 +1207,15 @@ fn spawn_command(
     )
 }
 
-/// Run exact command arguments under the caller's gate reservation.
+/// Run exact command arguments under the caller's gate reservation, with
+/// `workers` as the number of jobs its environment hands to its programs.
 /// # Errors
 /// Returns an error if the command or its process-tree supervisor cannot start.
 pub fn run_reserved_command(
     args: &[std::ffi::OsString],
     cwd: &Path,
     timeout: Duration,
-    workers: Option<usize>,
+    workers: usize,
 ) -> Result<TargetRunResult, TestingError> {
     let Some(program) = args.first() else {
         return Err(TestingError::CommandSpawnError {
@@ -1233,19 +1234,17 @@ pub fn run_reserved_command(
             .map_or(program.as_os_str(), Path::as_os_str),
     );
     command.args(&args[1..]).current_dir(cwd);
-    if let Some(workers) = workers {
-        let oracle = if args.iter().any(|arg| arg == "nextest") {
-            1
-        } else {
-            workers
-        };
-        command
-            .env("CARGO_BUILD_JOBS", workers.to_string())
-            .env("NEXTEST_TEST_THREADS", workers.to_string())
-            .env("RUST_TEST_THREADS", "1")
-            .env("CODEFLOW_ORACLE_WORKERS", oracle.to_string());
-        progress!("[codeflow reserve] workers: jobs={workers}, nextest={workers}, rust-tests=1, oracle={oracle}");
-    }
+    let limits = super::worker_env::WorkerEnv::new(
+        workers,
+        super::capacity::processors(None),
+        args.iter().any(|arg| arg == "nextest"),
+        |name| std::env::var_os(name),
+    );
+    command.envs(limits.vars());
+    progress!(
+        "[codeflow reserve] handed to the command: {}; a program's own settings go first",
+        limits.handed_over()
+    );
     let start = Instant::now();
     let result = spawn_prepared(
         command,
