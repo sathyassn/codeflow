@@ -164,6 +164,8 @@ fn would_run_names_the_targets_of_a_mode_without_running_them() {
     let off = format!(r#"{{"name":"off","enabled":false,{modes}}}"#);
     let local = format!(r#"{{"name":"local","ci_skip":true,{modes}}}"#);
     let needs = format!(r#"{{"name":"needs","requires":["local"],{modes}}}"#);
+    let local_needs =
+        format!(r#"{{"name":"local-needs","ci_skip":true,"requires":["local"],{modes}}}"#);
     let long =
         r#"{"name":"long","runner":"custom","modes":{"full":{"command":"touch ran"}}}"#.to_string();
     for (targets, ci, code, names) in [
@@ -176,6 +178,9 @@ fn would_run_names_the_targets_of_a_mode_without_running_them() {
         ),
         (format!("{off},{local},{long}"), "true", 3, ""),
         (format!("{needs},{local}"), "true", 1, ""),
+        // A target that CI skips asks for nothing there.
+        (format!("{local_needs},{local},{long}"), "true", 3, ""),
+        (format!("{on},{local_needs},{local}"), "true", 0, "on\n"),
         ("not json".to_string(), "true", 1, ""),
         (String::new(), "true", 3, ""),
     ] {

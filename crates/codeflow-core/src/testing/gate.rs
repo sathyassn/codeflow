@@ -292,7 +292,8 @@ pub fn runnable_targets(project_dir: &Path, mode: &str) -> Result<Vec<String>, T
 }
 
 /// The names of the `targets` that do not run in this environment, because
-/// it is CI and they declare `ci_skip`. Refuses a target that requires one.
+/// it is CI and they declare `ci_skip`. Refuses a target that would run and
+/// requires one.
 fn ci_skipped_targets(
     project_dir: &Path,
     targets: &[TargetConfig],
@@ -303,7 +304,8 @@ fn ci_skipped_targets(
         .filter(|t| in_ci && t.ci_skip == Some(true))
         .map(|t| t.name.clone())
         .collect();
-    for required in targets.iter().flat_map(|t| &t.requires) {
+    let run = targets.iter().filter(|t| !skipped.contains(&t.name));
+    for required in run.flat_map(|t| &t.requires) {
         if skipped.contains(required) {
             return Err(delivery::invalid(
                 project_dir,

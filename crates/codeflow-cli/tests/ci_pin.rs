@@ -2107,6 +2107,16 @@ fn the_shipped_gate_chooses_the_short_tests_only_when_one_would_run() {
             "push",
             None,
         ),
+        // Both are skipped in CI, so neither asks for the other there.
+        (
+            config(&[
+                target("lint", r#","ci_skip":true,"requires":["tools"]"#, &both),
+                target("tools", r#","ci_skip":true"#, &both),
+                nightly.clone(),
+            ]),
+            "push",
+            Some("long full"),
+        ),
         (config(&[nightly]), "push", Some("long full")),
         (config(&[off]), "push", None),
         (config(&[not_in_ci]), "push", None),
