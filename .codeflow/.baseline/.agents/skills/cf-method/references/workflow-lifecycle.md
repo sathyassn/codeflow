@@ -124,7 +124,7 @@ keep".
 Each task owns its branch and worktree, and the work-start check in the
 worktree rules runs before the first mutation. For multiple tasks, load the
 task-graph and parallel-execution contracts and parallelize only independent
-work that shortens the critical path. The task merges the current line in
+work that shortens the critical path. The task merges its declared target in
 before review; batch landing is stated once in the `cf-method` skill,
 "Managing a body of work". Task-local green is not integrated evidence.
 

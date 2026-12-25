@@ -860,7 +860,7 @@ jobs:
       - name: docs portal JavaScript authority suite
         run: |
           npm run deps:install --prefix docs-portal
-          node --test docs-portal/tests/adapter.test.mjs docs-portal/tests/composition.test.mjs docs-portal/tests/figure-grammar.test.mjs
+          node --test docs-portal/tests/adapter.test.mjs docs-portal/tests/folder-name.test.mjs docs-portal/tests/composition.test.mjs docs-portal/tests/figure-grammar.test.mjs
 
       # The docs-portal target ends by validating the portal with codeflow,
       # so the cmd.exe check needs a built binary.
@@ -1072,11 +1072,11 @@ jobs:
       # and the base does not; on a push, what the pushed commit holds and
       # the previous tip did not. A finding already in the base, or on a
       # branch the pull request does not bring, is not this change's to fix
-      # and does not fail it. The weekly and manual runs, a push that
+      # and does not fail it. The nightly and manual runs, a push that
       # creates the branch and a push whose previous tip is not in the
       # checkout (a force push) read the whole history of HEAD instead, so
       # every commit on the default branch is scanned once as it arrives
-      # and again each week. No run reads a branch or tag that HEAD does
+      # and again each night. No run reads a branch or tag that HEAD does
       # not reach, so an unrelated ref can neither fail this scan nor hide a
       # leak from it. The step prints which history it read. A range that
       # changes no file has nothing to scan and passes. Before gitleaks
@@ -1653,6 +1653,17 @@ jobs:
       # osv-scanner runs with --no-ignore, so a .gitignore the change edits
       # cannot hide a lockfile from the audit.
       #
+      # When the ignoreUntil date of an [[IgnoredVulns]] entry has passed, the
+      # entry still applies and the step prints a warning with the line that
+      # opens the task to review it. A person runs that line: the job holds a
+      # read-only token and opens nothing itself. The entry names one known
+      # advisory, so a new one is judged at the level above, as is a scan that
+      # failed: at `block` it fails the job, at the shipped `warn` it is
+      # reported. The step reads the file as TOML and changes nothing in a
+      # file, or an entry, it cannot read that way. The effectiveUntil date of
+      # a [[PackageOverrides]] entry still ends it: it covers a whole package,
+      # new advisories included.
+      #
       # A project that records audit exceptions in its own reviewed register
       # commits .codeflow/audit-exceptions.sh. When the trusted commit holds
       # it, the scan reports JSON and, if it finds advisories, the step lists
@@ -1686,12 +1697,65 @@ jobs:
           done
           echo "Security policy from trusted commit ${TRUSTED_SHA}: security_review=${sr}, dep_audit=${da}."
           python3 -I -c '
-          import os, subprocess, sys
+          import datetime, os, re, subprocess, sys, tomllib
           sha = sys.argv[1]
           name = b"osv-scanner.toml"
           def refuse(message):
               print(f"::error::{message}; failing closed")
               sys.exit(1)
+          # The file as TOML, or None when a TOML reader does not accept it.
+          def read(lines):
+              try:
+                  return tomllib.loads(b"\n".join(lines).decode())
+              except (ValueError, RecursionError):
+                  return None
+          # The day an [[IgnoredVulns]] entry should have been reviewed, when
+          # it names a plain id and its ignoreUntil is a date that has passed.
+          def passed(entry):
+              until, advisory = entry.get("ignoreUntil"), entry.get("id")
+              if not isinstance(until, datetime.date) or not isinstance(advisory, str):
+                  return None
+              if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9._:-]*", advisory):
+                  return None
+              if not isinstance(until, datetime.datetime):
+                  until = datetime.datetime.combine(until, datetime.time())
+              if until.tzinfo is None:
+                  until = until.replace(tzinfo=datetime.timezone.utc)
+              return until.date() if until <= datetime.datetime.now(datetime.timezone.utc) else None
+          # Drop a passed ignoreUntil from the copy the scanner reads, and list
+          # (id, date) of each entry this carries on. The file is read as TOML
+          # before and after a line is taken out: a line counts only when it
+          # is the date of one passed entry and nothing else changes with it.
+          # Everything else reaches osv-scanner as the trusted commit holds it.
+          def carry(data):
+              lines = data.split(b"\n")
+              known = read(lines)
+              entries = known.get("IgnoredVulns") if known else None
+              if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+                  return data, []
+              if not any(passed(entry) for entry in entries):
+                  return data, []
+              kept, late = list(lines), []
+              for number, line in enumerate(lines):
+                  if not re.match(rb"\s*([\"\x27]?)ignoreUntil\1\s*=", line):
+                      continue
+                  trial = list(kept)
+                  trial[number] = b"# the review date has passed; the entry still applies"
+                  after = read(trial)
+                  if not after or not isinstance(after.get("IgnoredVulns"), list):
+                      continue
+                  found = [index for index, entry in enumerate(entries)
+                           if passed(entry) and after["IgnoredVulns"][index:index + 1]
+                           == [{key: entry[key] for key in entry if key != "ignoreUntil"}]]
+                  if len(found) != 1:
+                      continue
+                  expected = list(entries)
+                  expected[found[0]] = after["IgnoredVulns"][found[0]]
+                  if after != {**known, "IgnoredVulns": expected}:
+                      continue
+                  late.append((entries[found[0]]["id"], passed(entries[found[0]])))
+                  known, entries, kept = after, expected, trial
+              return b"\n".join(kept), late
           # Remove every suppression file the checkout holds, links included.
           for top, dirs, files in os.walk(b".", followlinks=False):
               dirs[:] = [d for d in dirs if d != b".git"]
@@ -1716,10 +1780,14 @@ jobs:
                   os.makedirs(where, exist_ok=True)
               data = subprocess.run(["git", "cat-file", "blob", blob.decode()],
                                     check=True, capture_output=True).stdout
+              data, late = carry(data)
               fd = os.open(os.path.join(b".", path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
               with os.fdopen(fd, "wb") as out:
                   out.write(data)
               print(f"osv-scanner suppressions from trusted commit: {shown}")
+              for advisory, until in late:
+                  due = until + datetime.timedelta(days=14)
+                  print(f"::warning::the review date {until} of the exception for {advisory} has passed; the exception still applies. This job opens no task; a person runs this line to open the one to review it by {due}: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for {advisory} by {due}\"")
           ' "$TRUSTED_SHA"
           # The project exception hook counts only when the trusted commit
           # holds it as a regular file.

@@ -248,7 +248,7 @@ ready, and cite them with the revision and the command; the full gate runs once 
 which carries every PR ready when its line lands, and a standalone PR is its
 own candidate. Gates, full ones included, run in parallel as host capacity
 allows. Adopted push and CI
-gates still run, and completed evidence is reused only for the same tree.
+gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.
 
 ## Tests and time

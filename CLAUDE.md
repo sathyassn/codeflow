@@ -1,4 +1,4 @@
-<!-- codeflow:managed:begin scaffold=4.2.0 -->
+<!-- codeflow:managed:begin scaffold=4.3.0 -->
 @AGENTS.md
 
 ## Routing gate
@@ -18,7 +18,7 @@ independent discovery. Use `/cf-plan` and `/cf-develop` within the routed or sol
   and the unattended pipeline.
 
 - `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix refusals at the cause.
+  Git is hook-enforced.
 - Before changing the fail-closed sandbox or retrying permissions, read
   "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 <!-- codeflow:managed:end -->
