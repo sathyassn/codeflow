@@ -65,9 +65,8 @@
 //! 15). A word is also
 //! judged with one surrounding `{}` pair removed, as Tcl runs it. In the
 //! interpreter's own code, a path put together from literals the code spells
-//! is read by the order they are joined in (TSK-1766). Some joined names are
-//! still not recognized, so the guard is no replacement for reading a
-//! command; the OS sandbox is the backstop.
+//! is read by the order they are joined in (TSK-1766). A guard does not
+//! replace reading a command; the OS sandbox is the backstop.
 //! Only string literals in code are read as file names, never identifiers
 //! or numbers.
 use super::{actions, composed, outward};

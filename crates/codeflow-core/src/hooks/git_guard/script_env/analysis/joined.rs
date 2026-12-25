@@ -7,8 +7,7 @@
 //! placeholder, so the caller judges it by its names. What a function does
 //! with its arguments is not known; their order is read as the join.
 //!
-//! Some joined names are still not recognized, so the guard is no replacement
-//! for reading a command.
+//! A guard does not replace reading a command.
 
 use super::{collect_script_aliases, next_non_nl, prev_non_nl};
 use super::{tokenize_non_shell, NonShellLang, NsToken};

@@ -400,9 +400,8 @@ pub const SCHEMA: [KeySpec; 89] = [
                 follow) refuses when its spelled part could name an enforcement \
                 path or the line names one, as git-guard judges a writer's \
                 operands. It also refuses a protected path that interpreter \
-                code joins from several texts. Some joined names are still not \
-                recognized, so the guard is no replacement for reading a \
-                command; the OS sandbox's write denies are the backstop.",
+                code joins from several texts. A guard does not replace \
+                reading a command; the OS sandbox's write denies are the backstop.",
     },
     KeySpec {
         path: "git.line_sync_interval",
