@@ -26,7 +26,9 @@ use super::state::{
 };
 use super::template::TemplateContext;
 use super::version::check_write_version;
-use super::{gitutil, hash, pr_template, should_skip_initial_stack_adr, ScaffoldError, Shown};
+use super::{
+    changelog, gitutil, hash, pr_template, should_skip_initial_stack_adr, ScaffoldError, Shown,
+};
 use crate::shown;
 
 /// Answers to init's at-most-three questions (charter §4.1: product
@@ -87,6 +89,8 @@ fn init_writes(
     if let Some(state) = &previous {
         check_write_version(&state.scaffold_version, &opts.binary_version, "init")?;
     }
+
+    let first_setup = changelog::is_first_setup(root, previous.as_ref())?;
 
     std::fs::create_dir_all(root).map_err(|e| ScaffoldError::io(root, e))?;
     let manifest = ScaffoldManifest::load(source)?;
@@ -252,6 +256,11 @@ fn init_writes(
             &mut written,
         )?;
     }
+    // Before the installed manifest is stored: until then a stopped run counts
+    // as not done, so the next one completes this step.
+    if first_setup {
+        changelog::seed(root, &project_name, &mut report)?;
+    }
     // An existing repository commits the starter ADR in its adoption range,
     // where the id registry judges it as a new record: reserve its number
     // now, as `new` would (TSK-338). A fresh repository's scaffold commit
@@ -311,6 +320,8 @@ fn init_writes(
     // commit is a sanctioned path: it passes via the gate-context token, and
     // hooks are still unwired at this point.
     if fresh_repo {
+        // Asked on every run, so one stopped before this commit is finished.
+        written.extend(changelog::own_files(root, &project_name)?);
         gitutil::add_and_commit(
             root,
             &written,

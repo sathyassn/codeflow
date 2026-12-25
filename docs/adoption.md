@@ -53,6 +53,11 @@ Five classes cover every managed path.
 | User-owned docs (write-once seeds) | all of `docs/`: product, architecture, capabilities, ADRs | Seeded once at init; `update` never mutates them, so they are yours to edit and own |
 | Engine-generated | `.codeflow/manifest.json`, `.codeflow/.baseline/`, `status` / `orient` views | Rewritten by the binary; never hand-edit |
 
+`CHANGELOG.md` and `changelog.d/` belong to no class; they are yours. The first
+`init` creates them unless the top folder already holds release notes, and it
+never replaces a file or folder of yours with one of these names. `update`
+never touches them, and a project set up earlier does not get them.
+
 Where project facts live:
 
 - `docs/product.md` describes the consuming project's purpose, users, scope
