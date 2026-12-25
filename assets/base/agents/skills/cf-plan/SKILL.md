@@ -16,7 +16,7 @@ when a single outcome becomes one standalone task.
 2. Reuse the current evidence set: what discovery or the epic plan already
    read. Read `docs/product.md` (scope and non-goals), `docs/capabilities.md`
    and the recent `docs/decisions/` ADRs, or run `codeflow recall`, only where
-   that set lacks them.
+   that set lacks them. Check that an ADR is still in force: use `docs/decision-map.md` if the project has one, and the ADR's own `status`, `superseded_by` and notes.
    When work spans areas/teams, involves source/build/runtime/release/data/trust
    boundaries, or an external method may own it, load
    `cf-method/references/project-organization.md`. Identify each item's

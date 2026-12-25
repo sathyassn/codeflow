@@ -1041,6 +1041,7 @@ pub const PROJECT_REFERENCES: &[&str] = &[
     "docs/capabilities/CAP-*.md",
     "docs/architecture.md",
     "docs/architecture/<area>.md",
+    "docs/decision-map.md",
     "docs/decisions/template.md",
     // Named by skills and references off the per-task chain (TSK-150 graph
     // audit): project settings, records and runtime files, never shipped

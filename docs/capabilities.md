@@ -287,7 +287,7 @@ area: engine
 status: shipped
 verified_by: ["cargo test remote::", "cargo test doctor::", "codeflow-cli tests/recall_remote_cli.rs"]
 epics: [EPC-001, EPC-002, EPC-003, EPC-020, EPC-022, EPC-023, EPC-024]
-adrs: [ADR-0002, ADR-0007, ADR-0025, ADR-0054, ADR-0081]
+adrs: [ADR-0006, ADR-0007, ADR-0025, ADR-0054, ADR-0081]
 ```
 
 - `codeflow remote protect` writes GitHub rulesets it owns: one role moves
@@ -467,7 +467,7 @@ area: engine
 status: shipped
 verified_by: ["cargo test recall::", "cargo test registry::", "codeflow-cli tests/recall_remote_cli.rs"]
 epics: [EPC-001]
-adrs: [ADR-0045]
+adrs: [ADR-0046]
 ```
 
 `codeflow recall [--all] "<query>"` searches project memory.
@@ -681,7 +681,8 @@ one bounded local review surface with anchored feedback.
   refused with its conversion named. A revision stored with one loads read only,
   with a notice and its escaped source.
 
-The status stays building until task TSK-007 records the full native platform
-and browser matrix.
+Task TSK-010 took over the full native platform and browser matrix from the
+cancelled TSK-007. The status stays building until task TSK-348 brings the
+narrower proof still open: native Windows, WSL2, and Firefox on macOS.
 Detail: [present architecture](architecture/present.md) and
 [present guide](present-guide.md).
