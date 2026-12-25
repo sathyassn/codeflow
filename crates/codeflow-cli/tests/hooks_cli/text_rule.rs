@@ -187,7 +187,8 @@ fn refusals(root: &Path, command: &str, retry: bool) -> [bool; 2] {
         );
         match out.status.code() {
             Some(0) => false,
-            Some(2) if names_a_protected_file(&out) => true,
+            // The guard a row does not judge may refuse for its own reason.
+            Some(2) => names_a_protected_file(&out),
             _ => panic!("{guard} on {command}: {out:?}"),
         }
     })
