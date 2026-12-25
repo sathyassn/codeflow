@@ -30,6 +30,7 @@
 pub mod adoption;
 mod agent_transport;
 pub mod conflict_markers;
+pub mod copied_run;
 pub mod delegate_turn;
 pub mod edit_guard;
 pub mod exec_guard;

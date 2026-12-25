@@ -148,6 +148,13 @@ const ROWS: &[(&str, Proof)] = &[
     ("ROOT_CHECKOUT_COMMIT", Runs),
     ("HOOK_INTEGRITY", Runs),
     ("INTERPRETER_ARGUMENT", Runs),
+    // The step is an edit with the harness's tool: the test sends that edit
+    // to `edit-guard` and then makes it.
+    ("SOURCE_FILE_EDIT", Runs),
+    // The same, for a file the refused line names and writes.
+    ("TEXT_FILE_WRITE", Runs),
+    // The step is the refused line's own commands, one call each.
+    ("COPY_THEN_RUN", Runs),
     ("WORKTREE_DELETE", Runs),
     ("JUDGE_SOURCE_DRIFT", Excluded(HumanAuthority)),
     ("COMMIT_TYPE", Runs),

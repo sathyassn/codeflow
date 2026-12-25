@@ -230,7 +230,7 @@
     },
     "tests/adapter.test.mjs": {
       "ownership": "managed",
-      "pristine_sha256": "6c245598ae9c9a31f873cd4dded288a72244cdb77532f6244c568be3eb3daa29"
+      "pristine_sha256": "391a874e1efd36a4fda9fe74e2b8dc17dabd61b0dcfe05f14c1ca99989374179"
     },
     "tests/browser-keyboard.test.mjs": {
       "ownership": "managed",

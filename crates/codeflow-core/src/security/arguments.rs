@@ -76,9 +76,16 @@ use crate::hooks::{edit_guard, git_guard, PolicyLevel, Violation};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-/// The sanctioned route of an authority refusal, as the code check gives it.
-const AUTHORITY_ROUTE: &str =
-    "the operator manages remote-tracking authority; use the configured remote's ordinary fetch";
+/// The sanctioned route of an authority refusal, which the code check gives
+/// too. A script refused because a value could reach that metadata may be
+/// meant for ordinary files only, so the edit tool comes first (TSK-1621).
+pub(super) fn authority_route() -> crate::remedy::Remedy {
+    crate::remedy::SOURCE_FILE_EDIT
+        .remedy()
+        .and(&crate::remedy::Remedy::sanctioned(
+            "the operator manages remote-tracking authority; use the configured remote's ordinary fetch",
+        ))
+}
 
 /// What an argument reaches: authority metadata, which always refuses, or
 /// an enforcement path, which refuses at the integrity level.
@@ -96,7 +103,7 @@ impl Reach {
             Self::Authority(message) => Some(Violation::always_blocking(
                 "git.hook_integrity",
                 message.clone(),
-                AUTHORITY_ROUTE,
+                &authority_route(),
             )),
             Self::Enforcement(message) => integrity.is_active().then(|| {
                 Violation::new(
@@ -118,7 +125,7 @@ impl Reach {
             ),
         };
         let route = match self {
-            Self::Authority(_) => crate::remedy::Remedy::sanctioned(AUTHORITY_ROUTE),
+            Self::Authority(_) => authority_route(),
             Self::Enforcement(_) if grep_line => crate::remedy::GREP_SEARCH.remedy(),
             Self::Enforcement(_) => crate::remedy::INTERPRETER_ARGUMENT.remedy(),
         };

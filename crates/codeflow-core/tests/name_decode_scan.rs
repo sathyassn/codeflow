@@ -4359,6 +4359,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "schema-reject-only",
     ),
+    // Strips only the LFs that close the command text; after a complete command the shell reads them as its end or as blank lines. An open quote or heredoc stays open and is refused, and every other whitespace character stays.
+    (
+        "crates/codeflow-core/src/security/prose.rs",
+        "readable",
+        "trim_end_matches",
+        1,
+        "grammar:posix-shell",
+    ),
     // An ancestry error drops that proof; the item becomes Removable only through the separate patch-equivalence proof, otherwise RetainUnproven.
     (
         "crates/codeflow-core/src/status.rs",

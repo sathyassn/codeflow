@@ -85,23 +85,8 @@ pub fn certify(raw: &str) -> Option<Vec<Argv>> {
 /// one names on disk with [`writes_are_plain_files`].
 #[must_use]
 pub fn certify_with_writes(raw: &str) -> Option<Certified> {
-    let mut text = raw;
-    while let Some(rest) = text.strip_suffix('\n') {
-        text = rest;
-    }
-    if text.is_empty() || !text.chars().all(char_allowed) {
-        return None;
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let mut parser = Parser {
-        chars: &chars,
-        at: 0,
-        commands: Vec::new(),
-        writes: Vec::new(),
-        heredoc: None,
-        heredoc_seen: false,
-        multiline_quote: false,
-    };
+    let chars = readable(raw)?;
+    let mut parser = Parser::new(&chars);
     parser.line()?;
     if parser.heredoc_seen && parser.multiline_quote {
         return None;
@@ -114,6 +99,69 @@ pub fn certify_with_writes(raw: &str) -> Option<Certified> {
             commands: parser.commands,
             writes: parser.writes,
         })
+}
+
+/// The characters of `raw` without its closing newlines, or `None` when it
+/// is empty or holds a character the grammar never reads.
+fn readable(raw: &str) -> Option<Vec<char>> {
+    let text = raw.trim_end_matches('\n');
+    (!text.is_empty() && text.chars().all(char_allowed)).then(|| text.chars().collect())
+}
+
+/// A line that writes the text of one heredoc to one file and does nothing
+/// else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TextWrite {
+    /// The file it writes, exactly as written, relative to the call's
+    /// directory.
+    pub(crate) target: String,
+    /// The same line with no text in the heredoc.
+    pub(crate) without_text: String,
+}
+
+/// The write `raw` makes when it is `cat` alone, with one heredoc whose
+/// delimiter is quoted and one `>` to a literal file of any name, and the
+/// delimiter ends the line (TSK-1621). `cat` runs nothing, the shell expands
+/// nothing in the text, and no other command stands on the line, so the line
+/// runs nothing. An append is not read: the text is then only a part of the
+/// file, and writing the file with that text alone would lose the rest.
+/// `None` says only that this is not shown, and it certifies nothing: a
+/// refusal reads this to choose its words, never to allow the line.
+pub(crate) fn text_write(raw: &str) -> Option<TextWrite> {
+    let chars = readable(raw)?;
+    let mut parser = Parser::new(&chars);
+    if parser.bare()? != "cat" {
+        return None;
+    }
+    let mut target = None;
+    loop {
+        let before = parser.at;
+        parser.skip_ws();
+        match parser.peek()? {
+            '\n' => break,
+            _ if parser.at == before => return None,
+            '<' => parser.heredoc_marker("cat")?,
+            '>' if target.is_none() && !parser.starts_with(">>") => {
+                parser.at += 1;
+                parser.skip_ws();
+                target = Some(match parser.peek()? {
+                    '\'' => parser.squote()?,
+                    '"' => parser.dquote()?,
+                    _ => parser.bare()?,
+                });
+            }
+            _ => return None,
+        }
+        parser.token_end()?;
+    }
+    let delimiter = parser.heredoc.take()?;
+    let header: String = chars[..parser.at].iter().collect();
+    parser.at += 1;
+    parser.body(&delimiter)?;
+    Some(TextWrite {
+        target: target.filter(|file| !file.is_empty() && !file.contains('\n'))?,
+        without_text: format!("{header}\n{delimiter}"),
+    })
 }
 
 /// True when every redirect target is a place a prose write cannot do harm:
@@ -211,7 +259,19 @@ struct Parser<'a> {
     multiline_quote: bool,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    fn new(chars: &'a [char]) -> Self {
+        Self {
+            chars,
+            at: 0,
+            commands: Vec::new(),
+            writes: Vec::new(),
+            heredoc: None,
+            heredoc_seen: false,
+            multiline_quote: false,
+        }
+    }
+
     fn peek(&self) -> Option<char> {
         self.chars.get(self.at).copied()
     }
@@ -699,6 +759,88 @@ mod tests {
             .unwrap()
             .success());
         assert!(!check("pipe.md"), "a named pipe");
+    }
+
+    /// TSK-1621: one `cat`, one quoted heredoc and one literal file, of any
+    /// name, is read as a line that only writes text.
+    #[test]
+    fn a_heredoc_to_one_literal_file_is_a_text_write() {
+        for (line, target, without_text) in [
+            (
+                "cat > src/run.sh <<'EOF'\ntrue; sudo id\nEOF",
+                "src/run.sh",
+                "cat > src/run.sh <<'EOF'\nEOF",
+            ),
+            (
+                "cat <<\"PY\" > tests/test_a.py\nprint(1)\n\nPY\n",
+                "tests/test_a.py",
+                "cat <<\"PY\" > tests/test_a.py\nPY",
+            ),
+            (
+                "cat >'a file.txt' <<'EOF'\n$(sudo id)\n`id`\nEOF",
+                "a file.txt",
+                "cat >'a file.txt' <<'EOF'\nEOF",
+            ),
+            ("cat > a.sh <<'EOF'\nEOF", "a.sh", "cat > a.sh <<'EOF'\nEOF"),
+        ] {
+            assert_eq!(
+                text_write(line),
+                Some(TextWrite {
+                    target: target.to_string(),
+                    without_text: without_text.to_string(),
+                }),
+                "{line:?}"
+            );
+        }
+    }
+
+    /// TSK-1621: anything that runs, or may run, a command beside the write,
+    /// and any file the line does not spell, is not shown to be only a write.
+    #[test]
+    fn a_line_that_may_do_more_than_write_is_no_text_write() {
+        for line in [
+            // Another command, before, beside or after the text.
+            "cat > a.sh <<'EOF'\nid\nEOF\nsh a.sh",
+            "cat > a.sh <<'EOF' && sh a.sh\nid\nEOF",
+            "cat > a.sh <<'EOF'; sh a.sh\nid\nEOF",
+            "cat > a.sh <<'EOF' | sh\nid\nEOF",
+            "cat > a.sh <<'EOF' & sh a.sh\nid\nEOF",
+            "mkdir -p d && cat > d/a.sh <<'EOF'\nid\nEOF",
+            "true\ncat > a.sh <<'EOF'\nid\nEOF",
+            // Another program reads the text.
+            "sh > a.log <<'EOF'\nid\nEOF",
+            "tee a.sh <<'EOF'\nid\nEOF",
+            "/bin/cat > a.sh <<'EOF'\nid\nEOF",
+            "env cat > a.sh <<'EOF'\nid\nEOF",
+            "X=1 cat > a.sh <<'EOF'\nid\nEOF",
+            // The shell expands the text.
+            "cat > a.sh <<EOF\n$(id)\nEOF",
+            "cat > a.sh <<\\EOF\nid\nEOF",
+            "cat > a.sh <<-'EOF'\nid\nEOF",
+            // An append: the text is only a part of the file.
+            "cat >> a.sh <<'EOF'\nid\nEOF",
+            "cat <<'EOF' >>a.sh\nid\nEOF",
+            // No file, two files, or a file the line does not spell.
+            "cat <<'EOF'\nid\nEOF",
+            "cat > a.sh > b.sh <<'EOF'\nid\nEOF",
+            "cat > \"$TMPDIR/a.sh\" <<'EOF'\nid\nEOF",
+            "cat > $(id) <<'EOF'\nid\nEOF",
+            "cat > >(sh) <<'EOF'\nid\nEOF",
+            "cat > a*.sh <<'EOF'\nid\nEOF",
+            "cat > ~/a.sh <<'EOF'\nid\nEOF",
+            "cat > '' <<'EOF'\nid\nEOF",
+            "cat >& a.sh <<'EOF'\nid\nEOF",
+            "cat 2> a.sh <<'EOF'\nid\nEOF",
+            // Another input, a second heredoc, or no end to the text.
+            "cat other > a.sh <<'EOF'\nid\nEOF",
+            "cat > a.sh <<'EOF' <<'B'\nid\nEOF\nB",
+            "cat > a.sh <<<'id'",
+            "cat > a.sh <<'EOF'\nid",
+            "cat > a.sh",
+            "",
+        ] {
+            assert_eq!(text_write(line), None, "{line:?}");
+        }
     }
 
     #[test]
