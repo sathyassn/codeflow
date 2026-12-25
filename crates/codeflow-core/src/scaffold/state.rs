@@ -2322,10 +2322,10 @@ mod tests {
             error.contains("`codeflow update --lighter-rules` again"),
             "{error}"
         );
-        let left: Vec<String> = std::fs::read_dir(root.join(".codeflow"))
+        let left: Vec<_> = std::fs::read_dir(root.join(".codeflow"))
             .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".tmp"))
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(left.is_empty(), "{left:?}");
 
