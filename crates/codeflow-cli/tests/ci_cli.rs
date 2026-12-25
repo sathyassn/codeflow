@@ -19,6 +19,8 @@ mod base_policy;
 mod cancelled_standalone;
 #[path = "ci_cli/change_class_probes.rs"]
 mod change_class_probes;
+#[path = "ci_cli/changelog.rs"]
+mod changelog;
 #[cfg(unix)]
 #[path = "ci_cli/destination.rs"]
 mod destination;

@@ -673,6 +673,11 @@ pub struct GitPolicy {
     /// `block`. A file that must hold markers sets `conflict-marker-size`
     /// for its path in `.gitattributes`. Suspended by bootstrap grace.
     pub conflict_markers: PolicyLevel,
+    /// What a change adds to `CHANGELOG.md`, judged by the changelog
+    /// standard in `codeflow ci` (TSK-1773): `off` (the default), `warn` or
+    /// `block`. The shipped policy file does not list it, so an older
+    /// binary never meets the key. Suspended by bootstrap grace.
+    pub changelog_standard: PolicyLevel,
     pub test_gate_on_push: PolicyLevel,
     pub security_review: PolicyLevel,
     pub dep_audit: PolicyLevel,
@@ -849,6 +854,7 @@ impl Default for GitPolicy {
             max_file_bytes: None,
             secret_scan_inline_allow: SecretScanInlineAllow::Trusted,
             conflict_markers: PolicyLevel::Block,
+            changelog_standard: PolicyLevel::Off,
             test_gate_on_push: PolicyLevel::Block,
             security_review: PolicyLevel::Warn,
             dep_audit: PolicyLevel::Warn,
@@ -1378,6 +1384,7 @@ impl GitPolicy {
         self.pr_summary = PolicyLevel::Off;
         self.branch_naming = PolicyLevel::Off;
         self.conflict_markers = PolicyLevel::Off;
+        self.changelog_standard = PolicyLevel::Off;
         self.test_gate_on_push = PolicyLevel::Off;
         self.security_review = PolicyLevel::Off;
         self.dep_audit = PolicyLevel::Off;

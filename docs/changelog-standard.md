@@ -125,6 +125,45 @@ If older versions stand in an archive, add this line before `Unreleased`:
 Versions up to <X.Y.Z> are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
 ```
 
+## Let CodeFlow check new notes
+
+`codeflow ci` can check what a pull request adds to `CHANGELOG.md`. It is off
+until you turn it on:
+
+1. Update the `codeflow` program on every computer, and the version your CI
+   installs. A version that does not know the key refuses the whole policy file.
+2. Add `"changelog_standard": "warn"` under `git` in `.codeflow/policy.json`, in a
+   pull request of its own. The check starts with the next pull request.
+3. Change it to `"block"` when your first version by this standard is released.
+
+Only new text is checked: a version the pull request adds or changes, and entries
+the changelog did not have before. A file the pull request does not touch is not
+judged. Each message names the file and the correct form, and the line where the
+mistake has one. A file that is gone or cannot be read, and an entry that is
+missing, have no line.
+
+| At `block`, refused | Only a warning |
+|---|---|
+| A new version without a date, an `https` link or a summary | A summary outside 2 to 5 lines, or more than two sentences in an entry |
+| A group that is unknown, repeated, empty or out of order | A record or pull request number, a source code path, or a dash |
+| A version that now stands twice or out of order | A heading in another form; the text below it is not checked |
+| A changed or removed `CHANGELOG-ARCHIVE.md` | A breaking or shipped change without an entry, in a pull request |
+| A changelog or archive that is a folder, a link, over 8 MiB or not UTF-8 text | Anything in `changelog.d/` |
+
+A group needs at least one entry with text; a code block or an empty bullet does
+not count.
+
+Limits of the check:
+
+- It looks for an `https` link with a host name. A person judges whether the link
+  leads to the right comparison. An IPv6 address as the host is not supported.
+- In `changelog.d/` it reads only new and changed files that end in `.md`, at most
+  200 of them and 8 MiB together. Above that it reads none of them and says so.
+- In a file whose lines end with a bare CR, a message may name line 1.
+
+A person still checks what no pattern can: names of customers and people, and
+whether the text is true and clear.
+
 ## In CodeFlow's own repository
 
 - New entries stand in `changelog.d/`, one file per pull request, until the

@@ -30,8 +30,8 @@ to the archive.
    exists, stop and look at it first; never overwrite it.
 3. Create `CHANGELOG.md` from the template, with the link to the archive.
 4. Write the next version by the standard.
-5. In a repository with CodeFlow, turn the check on, as described below. The check
-   comes with TSK-1773; until then a person reviews the result.
+5. In a repository with CodeFlow, turn the check on, as described below, once a
+   release with the check is installed. Until then a person reviews the result.
 6. If there is an archive, rewrite the released versions in `CHANGELOG.md` by the
    date above.
 
@@ -110,10 +110,12 @@ changes nothing. Released versions in the new file are protected as before.
 
 ## How the check is turned on (TSK-1773)
 
-The check does not exist yet; TSK-1773 adds it.
+The check and its key exist since TSK-1773. The rule file named above is still
+to come.
 
-- One policy key sets the check to `off`, `warn` or `block`. While the key is
-  missing, nothing is checked.
+- One policy key, `git.changelog_standard`, sets the check to `off`, `warn` or
+  `block`. While the key is missing, nothing is checked. A pull request is judged
+  by the key on its target branch, so it cannot switch off its own check.
 - **An update never adds the key.** The key is not in the policy file CodeFlow
   ships; an update adds only keys that are. This also holds for new repositories.
 - The repository adds the key itself in step 5. Before that, every `codeflow`
@@ -151,7 +153,21 @@ therefore reads and writes real dates only.
 | | Anything it finds in `changelog.d/` |
 
 The last three need more than the changelog: the entry may stand in `changelog.d/`
-or be written later by a release tool. Names of customers and people are checked
+or be written later by a release tool. The two about a missing entry come only
+where the check is given the pull request text, and `Impact: none` there answers
+the second one.
+
+Three points were settled when the check was built:
+
+- A double or misplaced version that the file had before the change is only a
+  warning. An archive must not be edited, so a refusal could never be cleared.
+- A changed changelog that is a folder, a link, over 8 MiB, not UTF-8 text or cannot
+  be read is refused. So is a comment or code block that never ends, because it
+  hides what follows it. A file the change does not touch is not judged.
+- An entry whose words the old changelog already held is not judged again when it
+  moves to another version.
+
+Names of customers and people are checked
 by the reviewer, because a list of forbidden names would publish them.
 
 The check knows these forms:

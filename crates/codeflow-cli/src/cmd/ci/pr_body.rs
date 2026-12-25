@@ -1480,6 +1480,21 @@ pub(super) fn declares_no_break(body: &str) -> bool {
         && field("rationale").is_some_and(|value| !value.is_empty() && !placeholder(value))
 }
 
+/// What the body's one Release impact section says about users: whether the
+/// change is breaking, and whether its impact is none.
+pub(super) fn effect_on_users(body: &str) -> (bool, bool) {
+    let fields = release_fields(body).unwrap_or_default();
+    let says = |name: &str, meaning: &str| {
+        fields
+            .iter()
+            .any(|(key, value)| key == name && value.eq_ignore_ascii_case(meaning))
+    };
+    (
+        says("breaking", "yes") || says("contract", "breaking"),
+        says("impact", "none"),
+    )
+}
+
 pub(super) fn release_heading(git: &GitPolicy) -> String {
     codeflow_core::hooks::adoption::mapped_sections(git, &["Release impact".into()]).remove(0)
 }

@@ -574,6 +574,10 @@ catalog! {
     CONFLICT_MARKER = Step::Edit("{path}"),
         "edit {path}: resolve the conflict and restage, or set conflict-marker-size for the path in .gitattributes to a length its markers do not have";
 
+    /// A new changelog note outside the changelog standard (TSK-1773).
+    CHANGELOG_NOTE = Step::Edit("{path}"),
+        "edit {path}: {form}";
+
     /// A git without `check-attr --source`, which the conflict-marker row
     /// of `codeflow ci` needs.
     GIT_ATTR_SOURCE_UNSUPPORTED = Step::Codeflow("codeflow ci"),
