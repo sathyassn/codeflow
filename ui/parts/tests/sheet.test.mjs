@@ -17,6 +17,20 @@ test('every file of the look equals its checksum in the manifest', () => {
   }
 });
 
+const sha = (path) => createHash('sha256').update(readFileSync(new URL(path, ui))).digest('hex');
+/** Every file below a folder of the package, as a path from ui/. Folders that start with a dot are left out. */
+const filesBelow = (folder) => readdirSync(new URL(`${folder}/`, ui), { withFileTypes: true })
+  .filter((e) => !e.name.startsWith('.'))
+  .flatMap((e) => (e.isDirectory() ? filesBelow(`${folder}/${e.name}`) : [`${folder}/${e.name}`]));
+
+test('the list of the package covers every file that a consumer copies, and names one version', () => {
+  const list = JSON.parse(read('MANIFEST.json'));
+  assert.equal(list.version, JSON.parse(read('package.json')).version);
+  const copied = [...filesBelow('look'), ...filesBelow('board'), ...filesBelow('parts/src'), 'parts/parts.css', 'package.json', 'tsconfig.json'].sort();
+  assert.deepEqual(Object.keys(list.files).sort(), copied);
+  for (const [path, sum] of Object.entries(list.files)) assert.equal(sha(path), sum, path);
+});
+
 test('the look holds exactly the five public themes', () => {
   const keys = readdirSync(new URL('look/themes/', ui)).map((f) => f.replace(/\.json$/, '')).sort();
   assert.deepEqual(keys, ['almanac', 'clear', 'console', 'ember', 'mulberry']);
