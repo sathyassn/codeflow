@@ -17,14 +17,18 @@ Every value read from a source is a fact:
 | `value` | The value, or `null` when it could not be read |
 | `source` | Where it was read: `git`, `record:<path>@<commit>`, `host`, `gate-runs` or `codeflow` |
 | `visibility` | `repository`, `host` or `this_machine` (see below) |
-| `missing` | Why `value` is `null`, else `null` |
+| `missing` | Why `value` is `null`, as `key` and `detail`, else `null` |
 
 Every calculated value is a result:
 
 | Field | Meaning |
 |---|---|
 | `value` | One of the named values of that result, or `unknown` |
-| `reasons` | The facts and rules the value was derived from, as sentences |
+| `reasons` | The facts and rules the value was derived from, each as `key` and `detail` |
+
+A `key` is one of a fixed list, such as `no_record_priority`,
+`host_not_read` or `shallow_history`, so a screen decides by the key and
+shows the detail. A new key is a change of the format.
 
 ### Who can see a fact
 
@@ -62,6 +66,9 @@ Every calculated value is a result:
 | `codeflow_source` | The source commit embedded in that binary |
 | `mode` | `offline` or `online` |
 | `host` | `null` offline; online, the host read and its `read_at` clock time |
+| `people` | `names_allowed` and `visibility` (`public` or `private`) from the `[people]` settings |
+| `main_test` | Online: the newest hosted check result of the `main` commit read; offline `null` with `host_not_read` |
+| `pull_requests` | Online: the open pull requests with number, head branch, head commit, draft flag and the task the branch names; offline `null` with `host_not_read` |
 
 ## The goal
 
@@ -105,6 +112,7 @@ A delivery is `finished` when every task of the epic that is not cancelled is
 | `facts` | no | yes | the four task facts below |
 | `on_main` | no | yes | result: `proven`, `not_found`, `unknown` |
 | `ready_to_merge` | no | yes | result: `yes`, `no`, `unknown` |
+| `not_proven` | no | yes | `true` when the record says `complete` and `on_main` is `not_found` |
 | `state` | yes | yes | result, see the next section |
 
 ### The facts of a task
@@ -117,24 +125,28 @@ A delivery is `finished` when every task of the epic that is not cancelled is
 | `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result`, `run` | full runs under the CodeFlow home | adds check runs on the pull request head |
 
 `found_by` is one of `branch_tip`, `merge_subject`, `squash_subject`,
-`line_merge` or `host_pr`. The ADR defines each rule. A task number that a
+`line_merge`, `reviewed_commit` or `host_pr`. The ADR defines each rule. A task number that a
 commit message only mentions does not count.
 
 ### Mapping from records to the task state
 
+The rows are read from the top; the first that matches decides.
+
 | Record status | Facts | `state` |
 |---|---|---|
-| `cancelled` | any | `cancelled` |
-| `complete` | `on_main` is `proven` | `on_main` |
-| `complete` | `on_main` is `not_found` | `not_proven` |
-| `complete` | `on_main` is `unknown` | `unknown` |
-| `todo`, `blocked` | `on_main` is `proven` | `on_main` (the record lags behind) |
-| `todo`, `blocked` | `ready_to_merge` is `yes` | `ready_to_merge` |
-| `todo`, `blocked` | a branch head exists | `in_progress` |
-| `todo` | no branch, readiness `waiting` or `blocked` | `waiting` |
-| `todo`, `blocked` | no branch, any other readiness | `not_started` |
+| `cancelled` | any | no state; the task is left out of every result |
+| any | `on_main` is `proven` | `done` |
+| any | history not read in full | `unknown` |
+| `complete` | `on_main` is `not_found` | `to_do`, with `not_proven: true` |
+| `blocked` | not on `main` | `on_hold` |
+| `todo` | `ready_to_merge` is `yes` | `ready_to_merge` |
+| `todo` | the record at the branch head says `complete`, and that head has no recorded approval or no recorded full test | `needs_review` |
+| `todo` | the branch has commits of its own | `in_progress` |
+| `todo` | readiness `waiting` or `blocked` | `on_hold` |
+| `todo` | otherwise | `to_do` |
 
-An epic's `state` is its delivery result: `finished`, `not_finished` or
+An epic's `state` combines the states of its tasks that are not cancelled:
+`done` when all are `done`, else the least advanced known state, else
 `unknown`. The epic statuses in the record (`draft`, `planning`,
 `in_progress`, `blocked`, `complete`, `cancelled`, `archived`) appear only as
 `record_status`.

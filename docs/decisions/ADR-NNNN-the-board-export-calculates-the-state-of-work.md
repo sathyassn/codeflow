@@ -44,10 +44,11 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    hours before the export's `as_of` time.
 
 3. **A finished task without proof on `main` is `not_proven`.** A task whose
-   record says `complete` gets the state `on_main` only when the export finds
+   record says `complete` gets the state `done` only when the export finds
    its merge on `main` by one of the rules in point 6. If the history was
-   read in full and no rule finds a merge, the state is `not_proven`. If the
-   history could not be read in full, the state is `unknown`.
+   read in full and no rule finds a merge, the task carries `not_proven:
+   true` and its state is `to_do`. If the history could not be read in full,
+   the state is `unknown`.
 
 4. **Each fact says who else can see it.** `visibility` is one of:
    - `repository`: in the commits of `main` that any clone holds (records,
@@ -79,6 +80,15 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      full test run. It is `no` when any of these is known to fail, and
      `unknown` when one cannot be read.
    - `on_main` is `proven`, `not_found` or `unknown`, from `merge_on_main`.
+   - The task `state` is one of `done`, `in_progress`, `needs_review`,
+     `ready_to_merge`, `on_hold`, `to_do` or `unknown`. A task is
+     `needs_review` when its record at the branch head says `complete` and
+     that head has no recorded approval or no recorded full test. A task
+     whose record says `complete` without a merge found on `main` also
+     carries `not_proven: true`.
+   - Every reason and every missing value carries a fixed key, such as
+     `no_record_priority` or `host_not_read`, beside its sentence, so a
+     screen never reads the sentence to decide.
 
 6. **How the export finds a task's merge on `main`.** It walks the
    first-parent history of `main` once and builds one index for all tasks.
@@ -95,6 +105,9 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      (TSK-1749) (#1030)`;
    - `line_merge`: the task merged into its epic's integration line by one
      of the rules above, and that line's merge commit is on `main`;
+   - `reviewed_commit`: the record on `main` names a `reviewed` commit in
+     its acceptance block, and that commit is reachable from `main` through
+     the second parent of a merge on the first-parent history;
    - `host_pr` (online only): a merged pull request whose head branch
      carries the task number and whose merge commit is on `main`.
    A task number anywhere else in a commit message, such as `tracked
@@ -121,6 +134,10 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    on `main`, both are `null` with `missing: "not supported by this
    version"`. A record without `priority` gives `null` with `missing: "no
    priority in the record"`; the export never supplies a default.
+   `repository.people` says whether the repository allows names
+   (`names_allowed`) and whether it counts as `public` or `private` under
+   the TSK-1792 rule. In a public repository a name is the public GitHub
+   user name only.
 
 9. **The same repository read twice gives the same bytes.** `--offline`
    starts no network or host process. Its `as_of` time is the committer
@@ -148,6 +165,12 @@ field reference is `docs/architecture/work-boards.md`, and an example is
     so this first format holds everything listed above. `board-change-set/v1`
     is left out because the export does not need it; it stays with `board
     apply` (TSK-1744).
+
+12. **What the online export adds.** Online, the export also reads the
+    newest hosted check result of the `main` commit read (`main_test`) and
+    the open pull requests with their head branch, head commit, draft flag
+    and the task the branch names (`pull_requests`). Offline both are
+    `null` with the key `host_not_read`.
 
 ## Consequences
 
