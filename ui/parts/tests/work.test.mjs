@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asOf, boardModule, html, parts, sampleJson, task, tasks } from './helpers.mjs';
+import { asOf, boardModule, html, parts, read, sampleJson, task, tasks } from './helpers.mjs';
 
 const { TaskBoard, TaskList, FilterBar, SidePanel, applyFilters, filterGroupsOf, groupTasks, shownTotal, sortTasks } = parts;
 const ids = (list) => list.map((t) => t.id);
@@ -119,6 +119,35 @@ test('TaskBoard and TaskList: two tasks with the same id both stand, each with i
   assert.match(listOut, /<small>Ticket desk, TSK-102<\/small>/);
   // One project alone: the row names the id only.
   assert.match(html(TaskList, { tasks: [task('TSK-102')] }), /<small>TSK-102<\/small>/);
+});
+
+test('QueueRow: an entry with a task of a board shows place, title, project, state, priority and due date', () => {
+  const t = task('TSK-103');
+  const out = html(parts.QueueRow, { place: 1, title: t.title, entryId: t.id, project: 'Ferry app', state: t.state, priority: t.priority, due: t.due, asOf, people: t.people });
+  assert.match(out, /^<div class="cfc-item cfc-entry" data-state="ready-to-merge"><span class="cfc-place" title="Place in the queue: 1">#1<\/span>/);
+  assert.match(out, /<span class="cfc-grow"><b>[^<]+<\/b><small>Ferry app, TSK-103<\/small><\/span>/);
+  assert.match(out, /<i class="cfc-mark" data-state="ready-to-merge" aria-hidden="true"><\/i>Ready to merge/);
+  assert.match(out, /class="cfc-pri"/);
+  assert.match(out, /class="cfc-date"/);
+});
+
+test('QueueRow: an entry without a task takes its state from the document of Agent Fleet', () => {
+  const doc = JSON.parse(read('parts/reference/sample-fleet.json')), states = boardModule.readFleetStates(doc);
+  const [first, second] = doc.entries;
+  const out = html(parts.QueueRow, { place: second.place, title: second.title, project: second.project, state: states.of(second.state), asOf });
+  assert.match(out, /<small>No project<\/small>/);
+  assert.match(out, /Reported<small class="cfc-quiet">completed<\/small>/);
+  assert.doesNotMatch(out, /cfc-pri|cfc-date/);
+  // A state that was typed beside the document is not drawn.
+  assert.match(html(parts.QueueRow, { place: null, title: first.title, state: { ...first.state }, asOf }), /data-state="unknown"><span class="cfc-place" data-none="">Not in the queue<\/span>/);
+  assert.match(html(parts.QueueRow, { place: 1, title: first.title, state: states.of(first.state), asOf, onOpen: () => {} }), /<b><button type="button" class="cfc-open">Order the new ticket printer<\/button><\/b>/);
+});
+
+test('Command: the exact text, a button that names what it copies, and a place for the result', () => {
+  const command = 'agent-fleet ask answer --id or-ferry-1 --words "<your answer>"';
+  const out = html(parts.Command, { command, label: 'Answer the request' });
+  assert.match(out, /^<div class="cfc-command"><pre class="cfc-term" tabindex="0" aria-label="Answer the request"><code>agent-fleet ask answer --id or-ferry-1 --words &quot;&lt;your answer&gt;&quot;<\/code><\/pre>/);
+  assert.match(out, /<button type="button" class="cfc-btn" data-size="s">Copy command<\/button><span class="cfc-quiet" role="status"><\/span><\/div>$/);
 });
 
 test('TaskBoard: with onOpen a card is a button, so the keyboard reaches it', () => {

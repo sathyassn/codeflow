@@ -61,20 +61,22 @@ export function SourceMark({ source, short = false, className, id }: SourceMarkP
 }
 
 export interface ReportedNoteProps extends PartProps {
-  /** What the agent wrote, unchanged. */
+  /** What the agent or the person wrote, unchanged. */
   text: string;
+  /** Who wrote it: a teammate, or a person. A decision of a person has no run. */
+  by?: string;
   /** The run that wrote it. */
-  run: string;
+  run?: string;
   /** ISO time of the note. */
   at: string;
 }
 
-/** Text that an agent wrote. It is never a state: it stands under the word Reported, with its run and time. */
-export function ReportedNote({ text, run, at, className, id }: ReportedNoteProps) {
+/** Text that an agent or a person wrote. It is never a state: it stands under the word Reported, with who wrote it, the run and the time. */
+export function ReportedNote({ text, by, run, at, className, id }: ReportedNoteProps) {
   return (
     <div id={id} className={cx('cfc-reported', className)}>
       <p>{text}</p>
-      <SourceMark source={{ kind: 'reported', source: null, run, at, missing: null, thisMachineOnly: false }} />
+      <SourceMark source={{ kind: 'reported', source: null, by: by ?? null, run: run ?? null, at, missing: null, thisMachineOnly: false }} />
     </div>
   );
 }

@@ -82,6 +82,13 @@ test('ReportedNote: the text of an agent stands under Reported, with run and tim
   assert.doesNotMatch(out, /cfc-st|cfc-chip|data-state/);
 });
 
+test('ReportedNote: it names who wrote it, also when no run did', () => {
+  const person = html(ReportedNote, { text: 'Take the second offer.', by: 'owner', at: '2026-12-25T11:20:00Z' });
+  assert.match(person, /<b>Reported<\/b> <time[^>]*>owner, 25 Dec, 11:20 UTC<\/time>/);
+  const teammate = html(ReportedNote, { text: 'The printer is ordered.', by: 'pier-ops', run: 'run 7', at: '2026-12-25T11:20:00Z' });
+  assert.match(teammate, /pier-ops, run 7, 25 Dec, 11:20 UTC/);
+});
+
 test('Priority: each value has its word, and an unknown value is Unknown', () => {
   assert.equal(html(Priority, { value: 'high' }), '<span class="cfc-pri" data-v="high" title="Priority: High">High</span>');
   assert.match(html(Priority, { value: 'none' }), /data-v="none"[^>]*>No priority</);

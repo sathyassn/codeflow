@@ -1,5 +1,5 @@
-// Filter bar and side panel. Both stand on Base UI, which gives the keyboard: arrows in a menu, Escape, and the focus back to the button that opened it.
-import type { ReactNode } from 'react';
+// Filter bar, side panel and command. The first two stand on Base UI, which gives the keyboard: arrows in a menu, Escape, and the focus back to the button that opened it.
+import { useState, type ReactNode } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Menu } from '@base-ui/react/menu';
 import { cx, type PartProps } from './marks.js';
@@ -51,6 +51,33 @@ export function FilterBar({ groups, chosen, onChange, shown, total, noun = 'task
       })}
       <span className="cfc-quiet cfc-num" role="status">{picked > 0 ? `${shown} of ${total} ${noun}` : `${total} ${noun}`}</span>
       {picked > 0 ? <button type="button" className="cfc-btn" data-variant="quiet" data-size="s" onClick={() => onChange({})}>Clear filters</button> : null}
+    </div>
+  );
+}
+
+export interface CommandProps extends PartProps {
+  /** The command as one line. It is shown and copied unchanged, and never run. */
+  command: string;
+  /** What the command does, as the name of the text for a screen reader: "Answer the request". */
+  label?: string;
+}
+
+const NOT_COPIED = 'Not copied. Select the command and copy it.';
+
+/** A command to copy into a terminal. The button copies the exact text and says whether that worked. */
+export function Command({ command, label = 'Command', className, id }: CommandProps) {
+  const [said, setSaid] = useState('');
+  const copy = () => {
+    const done = typeof navigator === 'undefined' ? undefined : navigator.clipboard?.writeText(command);
+    if (!done) { setSaid(NOT_COPIED); return; }
+    done.then(() => setSaid('Copied'), () => setSaid(NOT_COPIED));
+  };
+  return (
+    <div id={id} className={cx('cfc-command', className)}>
+      {/* The text can be wider than its place. With tabIndex the keyboard can scroll it. */}
+      <pre className="cfc-term" tabIndex={0} aria-label={label}><code>{command}</code></pre>
+      <button type="button" className="cfc-btn" data-size="s" onClick={copy}>Copy command</button>
+      <span className="cfc-quiet" role="status">{said}</span>
     </div>
   );
 }

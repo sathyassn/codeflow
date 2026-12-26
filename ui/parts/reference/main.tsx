@@ -7,6 +7,7 @@ import { boardSource, conditionViews, countStates, deliveryViews, isOnMain, read
 import type { ShownState, Source, TaskView } from '../../board/index.js';
 import {
   applyFilters,
+  Command,
   DeliveryCard,
   DueDate,
   EmptyState,
@@ -16,6 +17,7 @@ import {
   Priority,
   ProjectRow,
   QueuePlace,
+  QueueRow,
   ReportedNote,
   shownTotal,
   SidePanel,
@@ -141,6 +143,18 @@ function Page() {
 
         <Section title="Reported note">
           <ReportedNote text="The payment provider answers slowly today. I try the refund again after 14:00." run="run 12" at="2026-12-25T11:20:00-05:00" />
+          <ReportedNote text="Take the second offer for the printer." by="owner" at="2026-12-25T09:05:00-05:00" />
+        </Section>
+
+        <Section title="Queue entry">
+          <div className="cfc-card">
+            <QueueRow place={1} title={firstOf('ready-to-merge').title} entryId={firstOf('ready-to-merge').id} project="Ferry app" state={firstOf('ready-to-merge').state} priority={firstOf('ready-to-merge').priority} due={firstOf('ready-to-merge').due} asOf={asOf} people={firstOf('ready-to-merge').people} />
+            {sampleFleet.entries.map((e) => <QueueRow key={e.id} place={e.place + 1} title={e.title} entryId={e.id} project={e.project} state={fleet.of(e.state)} asOf={asOf} />)}
+          </div>
+        </Section>
+
+        <Section title="Command">
+          <Command command={'agent-fleet ask answer --id or-ferry-1 --words "<your answer>"'} label="Answer the request" />
         </Section>
 
         <Section title="Priority and place in the queue">

@@ -1,7 +1,8 @@
 // Board and list: the same tasks as cards in columns, or as rows.
 import { useId } from 'react';
 import { isOnMain, PRIORITIES, taskKey } from '../../board/index.js';
-import type { TaskView } from '../../board/index.js';
+import type { DueView, PriorityValue, ShownState, TaskView } from '../../board/index.js';
+import { OpenTitle } from './cards.js';
 import { cx, Priority, QueuePlace, safeState, StateSign, type PartProps } from './marks.js';
 import { DueDate, EmptyState } from './surfaces.js';
 import { groupTasks, hasProjects, sortTasks, type GroupBy, type SortBy, type SortDirection } from './tasks.js';
@@ -81,6 +82,45 @@ function TaskCard({ task, asOf, place, named, onOpen }: { task: TaskView; asOf: 
   );
   if (onOpen) return <button type="button" className="cfc-task" data-state={state.key} onClick={() => onOpen(task)}>{body}</button>;
   return <article className="cfc-task" data-state={state.key}>{body}</article>;
+}
+
+export interface QueueRowProps extends PartProps {
+  /** 1 is the first place. `null`: not in the queue. */
+  place: number | null;
+  title: string;
+  /** The id of the entry, or of its task. */
+  entryId?: string;
+  /** `null` shows "No project". Leave it out where the list is of one project. */
+  project?: string | null;
+  /** From `taskViews` for an entry with a task, from `readFleetStates` for an entry without one. */
+  state: ShownState;
+  priority?: PriorityValue;
+  /** Leave it out while the queue holds no due date. `null` shows "No due date". */
+  due?: DueView | null;
+  /** ISO time the days are counted from. */
+  asOf: string;
+  /** `null`: no names are shown. */
+  people?: string[] | null;
+  href?: string;
+  onOpen?: () => void;
+}
+
+/** One entry of the queue, with or without a task of a board: place, title, project, state, priority, due date. */
+export function QueueRow({ place, title, entryId, project, state, priority, due, asOf, people = null, href, onOpen, className, id }: QueueRowProps) {
+  const safe = safeState(state), where = [project === null ? 'No project' : project, entryId].filter(Boolean).join(', ');
+  return (
+    <div id={id} className={cx('cfc-item', 'cfc-entry', className)} data-state={safe.key}>
+      <QueuePlace place={place} />
+      <span className="cfc-grow">
+        <b><OpenTitle label={title} href={href} onOpen={onOpen} /></b>
+        {where ? <small>{where}</small> : null}
+      </span>
+      <StateSign state={safe} showReason />
+      {priority !== undefined ? <Priority value={priority} /> : null}
+      {due !== undefined ? <DueDate due={due} asOf={asOf} done={isOnMain(safe.key)} /> : null}
+      <People people={people} />
+    </div>
+  );
 }
 
 export interface TaskListProps extends WorkProps {
