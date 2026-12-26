@@ -64,10 +64,11 @@ erratum below, never an edit of the section.
   person's step holds it.
 
 <!-- codeflow:release-impact patch -->
-- **`cf-plan` gives size rules for epics and tasks.** An epic is one outcome
-  a user or operator can use, usually 5 to 12 tasks. A task is one result
-  that can be shown and tested alone, usually 3 to 8 criteria. The skill
-  lists the reasons to split a task and the order to plan tasks in.
+- **`cf-plan` and the epic template give size rules for epics and tasks.**
+  An epic is one outcome a named person can walk from start to end on main,
+  usually 3 to 8 tasks. The first task is the thinnest path through all
+  layers, and each later task adds one thing a person notices. A task never
+  covers one layer only, except an interface that several tasks need first.
 
 <!-- codeflow:release-impact patch -->
 - **`codeflow update` stops with an error when `.codeflow/policy.json` is a

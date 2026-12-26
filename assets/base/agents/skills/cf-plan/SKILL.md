@@ -57,21 +57,24 @@ when a single outcome becomes one standalone task.
    carries the point. Partition a task set by coherent durable outcomes and
    direct dependencies; a batch is not an epic boundary. Size epics and tasks
    by these rules:
-   - Epic: one outcome a user or operator can see and use, which leaves main
-     valid when it lands alone. Usually 5 to 12 tasks. Fewer than 3: make it
-     single tasks. More than 15: look for a second outcome and split there.
-     The numbers are a guide and never the reason.
-   - Task: one result that can be shown and tested alone, through all layers
-     it needs, in one request one reader can read well. Usually 3 to 8
-     criteria.
-   - Split a task only for: value that can ship alone; an interface others
-     need first; a decision that holds one part; too big for one good read; a
-     risk of security, data or something that cannot be undone. Never by
-     layer, person, file or paper.
-   - Order: first what others need (contract, rights, tables, shared parts),
-     then the thinnest complete path a user can walk, then the further cases,
-     then limits and scale. Dependencies only where one task really uses the
-     result of the other.
+   - Epic: one outcome a named person can walk from start to end on main. It
+     is as short as possible, and main is valid with the whole of it and
+     nothing else. Usually 3 to 8 tasks; above 12, look for the second
+     outcome. One task that is valid alone is a single task, not an epic.
+   - First task: the thinnest path that can be walked through all layers, one
+     normal case with its right and its record. Each further task adds one
+     thing a person notices: a further case, a refusal, a recovery, another
+     width, scale.
+   - Never a task for one layer only ("the tables", "the API", "the
+     screens"). The exception is an interface that several slices need
+     before they can start. It names those slices and is as small as they
+     need.
+   - Each epic states what becomes reachable, what stays inert and how, and
+     what every other line must do afterwards (expected: nothing).
+   - Each task states its step in the flow, all layers with "not applicable"
+     and the reason, success, refusal, failure and recovery, its tests, and
+     the walk that shows it.
+   - Numbers stay a guide, never a reason to split.
 
    Siblings that share a cause, a code path or a proof merge, keeping every
    criterion; a helper-only task folds into the task it helps; a misfiled
