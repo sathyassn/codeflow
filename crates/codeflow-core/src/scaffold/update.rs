@@ -58,8 +58,8 @@ use super::settings_merge::{
 };
 use super::state::{
     guard_beneath_root, remove_beneath_root, set_exec, write_beneath_root, write_file,
-    write_record, Baseline, InstalledFile, InstalledManifest, ProjectState, ScaffoldConfig,
-    SyncBatch, PROJECT_TOML,
+    write_record, write_record_if_unchanged, Baseline, InstalledFile, InstalledManifest,
+    ProjectState, ScaffoldConfig, SyncBatch, PROJECT_TOML,
 };
 use super::version::check_write_version;
 use super::{hash, pr_template, should_skip_initial_stack_adr, ScaffoldError, Shown};
@@ -1216,11 +1216,10 @@ fn sync_user_owned_json(
 
     let migrated = migrate_policy_values(&entry.dest, &mut user);
 
-    // Refresh the shipped-default baseline and record either way.
-    Baseline::write(root, &entry.dest, rendered)?;
-    record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
-
     if added.is_empty() && migrated.is_empty() && moved.is_empty() {
+        // Refresh the shipped-default baseline and record it.
+        Baseline::write(root, &entry.dest, rendered)?;
+        record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
         let mut notes = vec![Shown::fixed(
             "user-owned: values never mutated; no new default keys",
         )];
@@ -1282,11 +1281,25 @@ fn sync_user_owned_json(
         text.push('\n');
         text
     };
-    write_file(&dest_path, next.as_bytes())?;
+    // The file is replaced only while it still holds what this run read, and
+    // keeps its permissions. The baseline moves after it: a run stopped
+    // between the two finds the old baseline and adds the new keys again.
+    write_record_if_unchanged(
+        root,
+        &entry.dest,
+        &current_text,
+        next.as_bytes(),
+        UPDATE_COMMAND,
+    )?;
+    Baseline::write(root, &entry.dest, rendered)?;
+    record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
     push_diff(diffs, &entry.dest, &current_text, &next, rendered, raw);
     report.file_with_notes(&entry.dest, Action::KeysAdded, notes);
     Ok(())
 }
+
+/// The command a person repeats when the policy file changed while it ran.
+const UPDATE_COMMAND: &str = "codeflow update";
 
 /// The report line for an update that compared with an earlier release's
 /// shipped copy because no baseline was recorded.
@@ -1977,6 +1990,152 @@ mod tests {
     }
 
     use super::*;
+
+    const POLICY: &str = ".codeflow/policy.json";
+
+    /// A project that `update` set up, whose policy file and recorded
+    /// baseline both lack `git.secret_scan`, as after a release that did not
+    /// ship that key yet. Returns the policy text.
+    fn project_missing_a_key(root: &std::path::Path) -> String {
+        use super::super::Tier;
+        use super::ProjectState;
+        let version = env!("CARGO_PKG_VERSION");
+        ProjectState {
+            schema_version: 1,
+            tier: Tier::Minimal,
+            scaffold_version: version.to_string(),
+            stack: "generic".to_string(),
+            areas: vec![],
+            policy_armed: true,
+            git_hooks: "wired".to_string(),
+            permission_preset: "default".to_string(),
+            product_one_liner: "Fixture project".to_string(),
+            release_rules: Some(1),
+            file_size_rule: None,
+        }
+        .store(root)
+        .unwrap();
+        run_update(root).unwrap();
+        let mut policy: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(POLICY)).unwrap()).unwrap();
+        policy["git"]
+            .as_object_mut()
+            .unwrap()
+            .remove("secret_scan")
+            .expect("the shipped policy has git.secret_scan");
+        let text = format!("{}\n", serde_json::to_string_pretty(&policy).unwrap());
+        std::fs::write(root.join(POLICY), &text).unwrap();
+        super::Baseline::write(root, POLICY, &text).unwrap();
+        text
+    }
+
+    fn run_update(root: &std::path::Path) -> Result<super::Report, super::ScaffoldError> {
+        use super::super::DirSource;
+        use super::{update, UpdateOptions};
+        let assets =
+            DirSource::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets"));
+        update(
+            &assets,
+            root,
+            &UpdateOptions {
+                force: false,
+                binary_version: env!("CARGO_PKG_VERSION").to_string(),
+                diff_out: None,
+            },
+        )
+    }
+
+    fn has_the_key(text: &str) -> bool {
+        let policy: serde_json::Value = serde_json::from_str(text).unwrap();
+        policy["git"].get("secret_scan").is_some()
+    }
+
+    /// TSK-1805: an edit of the policy file saved while `update` runs stays.
+    /// The update stops at that file and names it, and it does not move the
+    /// baseline, so the next run still adds the new key.
+    #[test]
+    fn an_edit_of_the_policy_saved_during_the_update_stays() {
+        use super::super::state::interruption;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let before = project_missing_a_key(root);
+        let edited = before.replacen("{\n", "{\n  \"x_edit\": 1,\n", 1);
+        let saved = edited.clone();
+        interruption::arm(None);
+        interruption::before_write_of(POLICY, move |path| std::fs::write(path, saved).unwrap());
+        let error = run_update(root).unwrap_err();
+        let said = error.to_string();
+        assert!(
+            matches!(error, super::ScaffoldError::ChangedMeanwhile { .. }),
+            "{said}"
+        );
+        assert!(
+            said.contains("policy.json") && said.contains("codeflow update"),
+            "{said}"
+        );
+        assert_eq!(std::fs::read_to_string(root.join(POLICY)).unwrap(), edited);
+        let baseline = super::Baseline::read(root, POLICY).unwrap().unwrap();
+        assert!(!has_the_key(&baseline), "the baseline moved: {baseline}");
+
+        run_update(root).unwrap();
+        let after = std::fs::read_to_string(root.join(POLICY)).unwrap();
+        assert!(has_the_key(&after), "{after}");
+        assert!(after.contains("\"x_edit\": 1"), "{after}");
+    }
+
+    /// TSK-1805: an update stopped at any write before the policy file is
+    /// replaced leaves the baseline as it was, so the next run adds the new
+    /// key.
+    #[test]
+    fn an_update_stopped_before_the_policy_write_adds_the_key_next_time() {
+        use super::super::state::interruption;
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        std::fs::create_dir(&first).unwrap();
+        project_missing_a_key(&first);
+        interruption::arm(None);
+        run_update(&first).unwrap();
+        // The baseline copy's path ends the same way; it is not the file.
+        let at = interruption::completed()
+            .iter()
+            .position(|(path, _)| {
+                path.ends_with(POLICY)
+                    && !path
+                        .components()
+                        .any(|part| part.as_os_str() == ".baseline")
+            })
+            .expect("the update replaces the policy file");
+
+        let root = dir.path().join("stopped");
+        std::fs::create_dir(&root).unwrap();
+        project_missing_a_key(&root);
+        interruption::arm(Some(at));
+        assert!(run_update(&root).is_err());
+        interruption::arm(None);
+        assert!(!has_the_key(
+            &std::fs::read_to_string(root.join(POLICY)).unwrap()
+        ));
+        run_update(&root).unwrap();
+        assert!(has_the_key(
+            &std::fs::read_to_string(root.join(POLICY)).unwrap()
+        ));
+    }
+
+    /// TSK-1805: a policy file the owner made private stays private.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_policy_file_stays_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        project_missing_a_key(root);
+        let path = root.join(POLICY);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        run_update(root).unwrap();
+        assert!(has_the_key(&std::fs::read_to_string(&path).unwrap()));
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+    }
 
     #[test]
     fn new_keys_added_deletions_respected_values_kept() {
