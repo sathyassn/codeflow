@@ -275,6 +275,14 @@ erratum below, never an edit of the section.
   rebase still takes one `git cherry` process each, and a shallow clone is as
   slow as before.
 
+<!-- codeflow:release-impact patch -->
+- **Fixes a race in the interrupted-workflow test of the docs portal.** In
+  `tests/adapter.test.mjs`, the stand-in child program wrote its
+  ready file before it set its handler for the stop signal. When the signal
+  came between the two, the child ended without its handler and the test
+  failed. The child now sets the handler first. A portal you adopted gets the
+  corrected test at its next `codeflow update`.
+
 ### Security
 
 <!-- codeflow:release-impact patch -->

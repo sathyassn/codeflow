@@ -2308,11 +2308,13 @@ test("workflow interruption reaches the child and releases its lease", { skip: p
     await writeFile(astro, `
       import { writeFileSync } from "node:fs";
       import path from "node:path";
-      writeFileSync(path.join(process.cwd(), ".child-ready"), "ready\\n");
       process.on("SIGTERM", () => {
         writeFileSync(path.join(process.cwd(), ".child-signal"), "SIGTERM\\n");
         setTimeout(() => process.exit(0), 25);
       });
+      // Publish readiness only after the handler is set, so a signal that
+      // follows the mark always reaches it.
+      writeFileSync(path.join(process.cwd(), ".child-ready"), "ready\\n");
       setInterval(() => {}, 1000);
     `);
     const child = spawn(process.execPath, [path.join(root, "scripts/workflow.mjs"), "preview"], { cwd: root, stdio: "ignore" });
