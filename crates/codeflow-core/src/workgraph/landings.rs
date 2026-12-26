@@ -74,7 +74,14 @@ impl<'r> Landings<'r> {
     /// Read what the verdicts on `tips` against `target` need, in one pass
     /// over the commits and at most one process. A tip that cannot be read
     /// is left out, and [`Self::landed`] then judges it alone.
+    #[cfg(test)]
     pub(super) fn prepare(&mut self, target: Oid, tips: impl IntoIterator<Item = Oid>) {
+        self.prepare_all([(target, tips.into_iter().collect())]);
+    }
+
+    /// [`Self::prepare`] for several targets at once, with at most one
+    /// process for all of them, so the count does not grow with the lines.
+    pub(super) fn prepare_all(&mut self, batches: impl IntoIterator<Item = (Oid, Vec<Oid>)>) {
         #[cfg(test)]
         if one_by_one() {
             return;
@@ -82,30 +89,37 @@ impl<'r> Landings<'r> {
         if history::is_shallow(self.repo) != Ok(false) {
             return;
         }
-        let (mut own, mut theirs) = (HashSet::new(), HashSet::new());
-        let mut ranges = Vec::new();
-        for tip in tips {
-            if tip == target || self.ranges.contains_key(&(target, tip)) {
-                continue;
-            }
-            let Ok(sides) = self.sides(tip, target) else {
-                continue;
-            };
-            let range = match sides {
-                None => Range::Contained,
-                Some((added, _)) if added.iter().any(|oid| self.is_merge(*oid)) => Range::Merged,
-                Some((added, upstream)) => {
-                    // `git cherry` compares against non-merge commits only.
-                    theirs.extend(upstream.into_iter().filter(|oid| !self.is_merge(*oid)));
-                    own.extend(added.iter().copied());
-                    Range::Added(added.into())
+        let mut own = HashSet::new();
+        let mut planned = Vec::new();
+        for (target, tips) in batches {
+            let mut theirs = HashSet::new();
+            let mut ranges = Vec::new();
+            for tip in tips {
+                if tip == target || self.ranges.contains_key(&(target, tip)) {
+                    continue;
                 }
-            };
-            ranges.push(((target, tip), range));
+                let Ok(sides) = self.sides(tip, target) else {
+                    continue;
+                };
+                let range = match sides {
+                    None => Range::Contained,
+                    Some((added, _)) if added.iter().any(|oid| self.is_merge(*oid)) => {
+                        Range::Merged
+                    }
+                    Some((added, upstream)) => {
+                        // `git cherry` compares against non-merge commits only.
+                        theirs.extend(upstream.into_iter().filter(|oid| !self.is_merge(*oid)));
+                        own.extend(added.iter().copied());
+                        Range::Added(added.into())
+                    }
+                };
+                ranges.push(((target, tip), range));
+            }
+            planned.push((target, theirs, ranges));
         }
         let missing: BTreeSet<Oid> = own
             .iter()
-            .chain(&theirs)
+            .chain(planned.iter().flat_map(|(_, theirs, _)| theirs))
             .filter(|oid| !self.paths.contains_key(*oid))
             .copied()
             .collect();
@@ -115,10 +129,12 @@ impl<'r> Landings<'r> {
             };
             self.paths.extend(read);
         }
-        // Two targets can name one commit, so a later call adds to the first.
-        let digests = self.digests(theirs);
-        self.upstream.entry(target).or_default().extend(digests);
-        self.ranges.extend(ranges);
+        for (target, theirs, ranges) in planned {
+            // Two targets can name one commit, so a later call adds to the first.
+            let digests = self.digests(theirs);
+            self.upstream.entry(target).or_default().extend(digests);
+            self.ranges.extend(ranges);
+        }
     }
 
     /// The verdict of the one-tip check, from the shared reads where

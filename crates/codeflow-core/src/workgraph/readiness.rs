@@ -989,6 +989,31 @@ fn derive_state(
 /// The task records that belong to one tip, each with its declared target,
 /// without those an earlier tip has `judged`. A record belongs to the tip its
 /// own declared target resolves to, whatever spelling it uses.
+/// The claim remotes of one tip and the tasks it judges, with their targets.
+type Planned<'a> = (BTreeSet<String>, Vec<(&'a Record, String)>);
+
+/// Each tip with the claim tips of the tasks it judges, for one shared read
+/// of every target.
+fn tip_claims(
+    tips: &[Tip],
+    planned: &[Planned<'_>],
+    scans: &BTreeMap<BTreeSet<String>, WorkBranches>,
+) -> Vec<(git2::Oid, Vec<git2::Oid>)> {
+    tips.iter()
+        .zip(planned)
+        .map(|((_, _, tip, _), (remotes, here))| {
+            let carried = &scans[remotes];
+            let claims = here
+                .iter()
+                .filter_map(|(record, _)| carried.claims.get(&record.id))
+                .flatten()
+                .map(|(_, claim)| *claim)
+                .collect();
+            (*tip, claims)
+        })
+        .collect()
+}
+
 fn tasks_of_tip<'a>(
     records: &'a BTreeMap<String, Record>,
     default: Option<&String>,
@@ -1055,25 +1080,26 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
         .collect();
     let mut scans = BTreeMap::new();
     let mut judged = BTreeSet::new();
-    let mut landings = Landings::new(&repo, repo_root);
+    // The tasks and claims of every tip first, so that the branches of all
+    // tips are read together, with one process however many lines there are.
+    let mut planned = Vec::with_capacity(tips.len());
     for (target, reference, tip, records) in &tips {
         let remotes = claim_remotes(&repo, repo_root, Some(target))?;
-        let carried = scope_scan(&mut scans, &repo, &prefixes, &ids, remotes)?;
-        let land_line = LandLine::new();
+        scope_scan(&mut scans, &repo, &prefixes, &ids, remotes.clone())?;
         let here = tasks_of_tip(
             records,
             default.as_ref(),
             &mut judged,
             |declared| matches!(resolve(declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip),
         );
-        // The branches of this tip are read together, then judged one by one.
-        landings.prepare(
-            *tip,
-            here.iter()
-                .filter_map(|(record, _)| carried.claims.get(&record.id))
-                .flatten()
-                .map(|(_, claim)| *claim),
-        );
+        planned.push((remotes, here));
+    }
+    let mut landings = Landings::new(&repo, repo_root);
+    landings.prepare_all(tip_claims(&tips, &planned, &scans));
+    // Then each tip's tasks are judged one by one.
+    for ((_, reference, tip, records), (remotes, here)) in tips.iter().zip(planned) {
+        let carried = &scans[&remotes];
+        let land_line = LandLine::new();
         for (record, declared) in here {
             if let Some(epic) = &record.epic_id {
                 let progress = out.epics.entry(epic.clone()).or_default();
