@@ -31,6 +31,7 @@ from release_fixture import (
     check_state_json,
     command,
     fake_updater,
+    publish,
     release,
     standard_section,
 )
@@ -2539,9 +2540,71 @@ class ErrataTests(unittest.TestCase):
 
     PUBLISHED = "## [2.1.0] - 2026-02-01\n\n- feature\n\n## [2.0.0] - 2026-01-01\n\n- public\n"
 
+    def repository(self, carrier: str = "written") -> Repository:
+        repo = Repository(carrier)
+        self.addCleanup(repo.cleanup)
+        return repo
+
+    @staticmethod
+    def add_erratum(repo: Repository, version: str) -> None:
+        path = repo.root / "CHANGELOG.md"
+        note = f"## Errata\n\n- 2026-03-01, {version}: the note meant `run`.\n\n## ["
+        path.write_text(path.read_text().replace("## [", note, 1))
+        repo.commit("docs(changelog): add an erratum")
+
+    @staticmethod
+    def state(repo: Repository) -> dict[str, object]:
+        """`check-state` with the host's releases, not only the local tags."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            release.check_state(repo.args(ref="HEAD", structural=False))
+        return json.loads(output.getvalue())
+
+    def test_an_erratum_names_a_released_version_without_a_date(self) -> None:
+        repo = self.repository()
+        repo.pending("2.1.0", [("minor", "Add a flag")])
+        publish(repo, "2.1.0", repo.commit("feat: add a flag"))
+        self.add_erratum(repo, "2.1.0")
+        self.assertIn("## [2.1.0]\n", (repo.root / "CHANGELOG.md").read_text())
+        for result in [self.state(repo), check_state_json(repo)]:
+            self.assertEqual((result["version"], result["pending"]), ("2.1.0", False))
+
+    def test_an_erratum_of_a_version_without_a_verified_release_is_refused(self) -> None:
+        # 2.1.0 has a date and a tag, but its publication failed; 3.0.0 followed.
+        repo = self.repository()
+        command(repo.root, "git", "tag", "v2.1.0", repo.baseline)
+        repo.write(
+            "CHANGELOG.md",
+            "# Changelog\n\n## [3.0.0]\n\n<!-- codeflow:release-impact major -->\n- **Remove a flag.**\n\n"
+            + self.PUBLISHED,
+        )
+        repo.write_stamps("3.0.0")
+        publish(repo, "3.0.0", repo.commit("feat!: remove a flag"))
+        host = json.loads(repo.host.read_text())
+        repo.write_host(tags={**host["tags"], "v2.1.0": repo.baseline}, releases=host["releases"])
+        repo.commit("chore: host")
+        self.assertEqual(self.state(repo)["version"], "3.0.0")
+        self.add_erratum(repo, "2.1.0")
+        with self.assertRaisesRegex(release.ReleaseError, "erratum names 2.1.0, which is not a published"):
+            self.state(repo)
+
+    def test_an_erratum_of_the_version_being_assembled_is_refused(self) -> None:
+        for carrier in ["written", "fragments"]:
+            with self.subTest(carrier=carrier):
+                repo = self.repository(carrier)
+                repo.pending("2.1.0", [("minor", "Add a flag")])
+                self.add_erratum(repo, "2.1.0")
+                message = "erratum names 2.1.0, which is not a published"
+                for check in [self.state, check_state_json]:
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        check(repo)
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    release.assemble(repo.args(cargo="missing-cargo"))
+                self.assertEqual(command(repo.root, "git", "status", "--porcelain"), "")
+
     def test_a_dated_erratum_before_the_sections_is_accepted(self) -> None:
         text = "# Changelog\n\n## Errata\n\n- 2026-09-27, 2.0.0: the note meant `run`.\n\n" + self.PUBLISHED
-        release.validate_errata(text)
+        release.validate_errata(text, {"2.1.0", "2.0.0"})
         self.assertEqual(
             release.published_snapshot(text, "2.1.0"),
             release.published_snapshot("# Changelog\n\n" + self.PUBLISHED, "2.1.0"),
@@ -2554,11 +2617,12 @@ class ErrataTests(unittest.TestCase):
             ("# Changelog\n\n## Errata\n\n- 2026-09-27, 9.9.9: x\n\n" + self.PUBLISHED, "not a published"),
         ]:
             with self.subTest(message=message), self.assertRaisesRegex(release.ReleaseError, message):
-                release.validate_errata(text)
+                release.validate_errata(text, {"2.1.0", "2.0.0"})
 
     def test_the_repository_errata_sit_outside_frozen_bytes(self) -> None:
         text = original_changelog().read_text(encoding="utf-8")
-        release.validate_errata(text)
+        # `check-state` checks that each named version has a release.
+        release.validate_errata(text, {section.version for section in release.changelog_sections(text)})
         self.assertIn("## Errata", text)
         self.assertLess(text.index("## Errata"), text.index("## ["))
 

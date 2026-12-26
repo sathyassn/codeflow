@@ -1486,11 +1486,10 @@ ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t\r]*$")  # `\r` in a checkout wi
 ERRATUM = re.compile(r"- (\d{4}-\d{2}-\d{2}), (\d+\.\d+\.\d+): \S")
 
 
-def validate_errata(text: str, published: set[str] | None = None) -> None:
+def validate_errata(text: str, published: set[str]) -> None:
     """R-96: an erratum is a dated note in the `## Errata` block before the
-    first version section, outside every frozen byte. It names the published
-    version it corrects: one of `published`, or without that set a version
-    with a date, which before the archive only a published one had."""
+    first version section, outside every frozen byte. It names the version it
+    corrects, one of `published`."""
     headings = list(ERRATA_HEADING.finditer(text))
     if not headings:
         return
@@ -1498,8 +1497,6 @@ def validate_errata(text: str, published: set[str] | None = None) -> None:
     if len(headings) > 1 or first is None or headings[0].start() > first.start():
         fail("CHANGELOG.md errata live in one `## Errata` block before the first version section")
     block = text[headings[0].end() : first.start()]
-    if published is None:
-        published = {section.version for section in changelog_sections(text) if section.date is not None}
     for line in block.splitlines():
         if not line.startswith("- "):
             continue
@@ -1649,6 +1646,17 @@ def released_archive(baseline: Baseline, config: dict[str, Any], *, cwd: Path) -
     return file_at_ref(baseline.source, ARCHIVE_PATH, cwd=cwd)
 
 
+def without_release(versions: set[str], baseline: Baseline, config: dict[str, Any]) -> set[str]:
+    """The `versions` without a verified public release: the pending one, and
+    each withdrawn one, also when its tag is still there. The versions up to
+    the bootstrap are all public."""
+    first = semver(str(config["bootstrap"]["published"]["version"]))
+    return {
+        version for version in versions
+        if semver(version) > first and version != baseline.version and version not in baseline.public
+    }
+
+
 def validate_changelogs(
     logs: Changelogs, baseline: Baseline, config: dict[str, Any], *, cwd: Path
 ) -> None:
@@ -1667,7 +1675,8 @@ def validate_changelogs(
         if released is not None:
             fail(f"release {baseline.version} has {ARCHIVE_PATH}, and this tree has none")
         validate_published_sections(logs.text, baseline, config, cwd=cwd)
-        validate_errata(logs.text)
+        versions = {section.version for section in changelog_sections(logs.text)}
+        validate_errata(logs.text, versions - without_release(versions, baseline, config))
         return
     written = {section.version for section in changelog_sections(logs.text)}
     originals = {section.version for section in changelog_sections(logs.archive, name=ARCHIVE_PATH)}
@@ -1698,14 +1707,8 @@ def validate_changelogs(
     }
     for version in sorted((written & released_versions) - kept - originals, key=semver, reverse=True):
         fail(f"{CHANGELOG_PATH} rewrites {version}, but {ARCHIVE_PATH} does not hold its original")
-    # A version without a verified public release was withdrawn, also when its
-    # tag is still there: no erratum names it, and no link compares with it.
-    # The versions up to the bootstrap are all public.
-    first = semver(str(config["bootstrap"]["published"]["version"]))
-    unpublished = {
-        version for version in written | originals
-        if semver(version) > first and version != baseline.version and version not in baseline.public
-    }
+    # No erratum names a withdrawn version, and no link compares with it.
+    unpublished = without_release(written | originals, baseline, config)
     validate_errata(logs.text, released_versions - unpublished)
     validate_standard(logs, originals, unpublished)
 
