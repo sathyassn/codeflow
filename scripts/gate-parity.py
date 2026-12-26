@@ -258,7 +258,7 @@ COVERAGE_JOB = """\
           save-if: ${{ matrix.shard == 1 }}
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26.4.0
+          node-version: 26.15.1
           cache: npm
           cache-dependency-path: crates/codeflow-present/web/package-lock.json
       - name: Install exact npm for the owned presentation renderer
@@ -846,7 +846,7 @@ def version_file_problems(root: Path, pin: str) -> tuple[str | None, list[str]]:
     text = repository_text(path).strip()
     match = EXACT_VERSION.match(text)
     if not match:
-        return None, [f"{pin} must hold one exact Node version such as 24.18.0; "
+        return None, [f"{pin} must hold one exact Node version such as 24.24.0; "
                       f"it holds {text!r}"]
     return match.group(1), []
 

@@ -24,7 +24,7 @@ Changing them requires a matching Rust change and contract test.
 
 ## Maintainer workflow
 
-Use the official Node 26.4.0 distribution and npm 11.17.0, as pinned in
+Use the official Node 26.15.1 distribution and npm 11.17.0, as pinned in
 `package.json` and `.node-version`; the full gate selects that version for
 this package's target with `scripts/with-node.py`. The build also checks the bundled zlib and Brotli versions:
 system-library builds can report the same Node version but emit different

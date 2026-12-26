@@ -14,7 +14,7 @@
     },
     ".node-version": {
       "ownership": "managed",
-      "pristine_sha256": "55075b5ec4e8b31936cbbc282b8829116d1fd48f2f2f1856dee592a6650700ce"
+      "pristine_sha256": "c4ade2e66069e99fbaf073fd79df2ce24302e5f5965423bcf5ed04e1022f91d4"
     },
     "astro.config.mjs": {
       "ownership": "managed",

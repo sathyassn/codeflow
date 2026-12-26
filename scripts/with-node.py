@@ -39,7 +39,7 @@ def pinned_version(version_file: Path) -> str:
         fail(f"cannot read the Node version file {version_file}: {error.strerror}")
     match = VERSION.match(text)
     if not match:
-        fail(f"{version_file} must hold one exact Node version such as 24.18.0; "
+        fail(f"{version_file} must hold one exact Node version such as 24.24.0; "
              f"it holds {text!r}")
     return match.group(1)
 

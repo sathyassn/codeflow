@@ -148,8 +148,8 @@ Each lane names the Node version it runs on, and only the starter is a floor.
 | Lane | Node |
 |---|---|
 | Starter floor | 22.19.0 or newer |
-| Portal full strict target and the Windows adapter-test lane | 24.18.0, pinned by `docs-portal/.node-version`. The full strict target installs, checks, builds and validates the dogfood portal |
-| Presentation renderer target | 26.4.0, pinned by `crates/codeflow-present/web/.node-version` |
+| Portal full strict target and the Windows adapter-test lane | 24.24.0, pinned by `docs-portal/.node-version`. The full strict target installs, checks, builds and validates the dogfood portal |
+| Presentation renderer target | 26.15.1, pinned by `crates/codeflow-present/web/.node-version` |
 
 Each Node target runs on the version its own `.node-version` pins, locally and
 in CI. `scripts/with-node.py` selects each version for its target, and

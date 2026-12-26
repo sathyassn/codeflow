@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const crateRoot = resolve(webRoot, "..");
 const defaultAssetsRoot = join(crateRoot, "assets");
-const expectedNode = "v26.4.0";
+const expectedNode = "v26.15.1";
 const expectedNpm = "11.17.0";
 // Official Node builds use these compressors. Distribution builds can keep the
 // Node version while changing gzip bytes; the full tree check remains the proof.

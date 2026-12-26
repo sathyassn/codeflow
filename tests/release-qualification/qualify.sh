@@ -24,7 +24,7 @@
 #   --out <FILE>        Matrix destination (default: the v3.0.0 sibling record).
 #   --evidence <FILE>   Release record whose qualification block is refreshed.
 #   --work-dir <DIR>    Disposable root (default: a mktemp under $TMPDIR).
-#   --node <DIR>        bin/ directory of the portal's pinned Node (24.18.0).
+#   --node <DIR>        bin/ directory of the portal's pinned Node (24.24.0).
 #   --herdr-workspace   Herdr workspace id for the delegate canary (default: w2).
 #   --blocked-on        What a blocked verdict is blocked on, recorded verbatim.
 #   --no-session-reason Why no live session could be started, recorded verbatim.

@@ -275,6 +275,11 @@ erratum below, never an edit of the section.
   rebase still takes one `git cherry` process each, and a shallow clone is as
   slow as before.
 
+### Security
+
+<!-- codeflow:release-impact patch -->
+- Use Node 24.24.0 and 26.15.1, which repair known security flaws.
+
 ## [4.2.0]
 
 The guards now allow several harmless commands they used to refuse, and refuse
