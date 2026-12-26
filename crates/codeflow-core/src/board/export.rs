@@ -944,6 +944,10 @@ pub fn collect_with(
             ));
         }
     }
+    // The export only reads Git, so one snapshot of the history metadata
+    // serves every parent read; without it each read checks the metadata
+    // again, once per commit of every merge.
+    let _judgment = crate::workgraph::history::judgment();
     let mut gathered = gather(repo_root, options.home.as_deref(), options.at.as_deref())?;
     let applied =
         host.map(|host| super::online::read_and_apply(host, repo_root, &mut gathered, now));
