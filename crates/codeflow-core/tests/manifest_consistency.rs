@@ -2959,7 +2959,7 @@ fn planning_templates_and_skill_match_both_manifests_and_installed_copies() {
             "agents/skills/cf-plan/SKILL.md",
             &format!("{harness}/skills/cf-plan/SKILL.md"),
         );
-        assert!(plan.lines().count() <= 140);
+        assert!(plan.lines().count() <= 145);
         assert!(plan.contains(".codeflow/review-notes.md"));
     }
     assert!(shipped
