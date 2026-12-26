@@ -1,0 +1,338 @@
+{
+  "counts": { "done": 2, "not_proven": 1, "tasks": 10, "unknown": 1 },
+  "damaged_records": [],
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "epics": [
+    {
+      "blockers": { "missing": null, "source": "record:project-management/epics/EPC-004.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "id": "EPC-004",
+      "people": { "missing": null, "source": "record:project-management/epics/EPC-004.md@1111111111111111111111111111111111111111", "value": ["quay-dev"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/epics/EPC-004.md@1111111111111111111111111111111111111111", "value": "high", "visibility": "repository" },
+      "record_status": { "missing": null, "source": "record:project-management/epics/EPC-004.md@1111111111111111111111111111111111111111", "value": "in_progress", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "TSK-101 is In progress", "key": "proof_not_done" }], "value": "in_progress" },
+      "target_date": { "missing": null, "source": "record:project-management/epics/EPC-004.md@1111111111111111111111111111111111111111", "value": "2027-01-05", "visibility": "repository" },
+      "tasks": ["TSK-101", "TSK-102", "TSK-103", "TSK-106"],
+      "title": "Buy a ticket"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/epics/EPC-005.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "id": "EPC-005",
+      "people": { "missing": null, "source": "record:project-management/epics/EPC-005.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "priority": { "missing": { "detail": "no priority in the record", "key": "no_record_priority" }, "source": "record:project-management/epics/EPC-005.md@1111111111111111111111111111111111111111", "value": null, "visibility": "repository" },
+      "record_status": { "missing": null, "source": "record:project-management/epics/EPC-005.md@1111111111111111111111111111111111111111", "value": "planning", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "TSK-104 is To do", "key": "proof_not_done" }], "value": "to_do" },
+      "target_date": { "missing": null, "source": "record:project-management/epics/EPC-005.md@1111111111111111111111111111111111111111", "value": "2026-12-20", "visibility": "repository" },
+      "tasks": ["TSK-104", "TSK-105", "TSK-107", "TSK-108", "TSK-109"],
+      "title": "Winter timetable"
+    }
+  ],
+  "goal": {
+    "missing": null,
+    "source": "record:project-management/goal.md@1111111111111111111111111111111111111111",
+    "value": {
+      "approval": {
+        "missing": null,
+        "source": "git",
+        "value": { "account": null, "commit": "2222222222222222222222222222222222222222", "kind": "merge", "pr": 41, "record_blob": "3333333333333333333333333333333333333333", "time": "2026-12-10T09:30:00Z" },
+        "visibility": "repository"
+      },
+      "deliveries": [
+        {
+          "due": {
+            "current": "2027-01-05",
+            "first": "2026-12-18",
+            "moves": [
+              { "reason": "The payment provider changed its test account", "to": "2026-12-29" },
+              { "reason": "The refund rule needed a second review", "to": "2027-01-05" }
+            ]
+          },
+          "id": "D-1",
+          "outcome": "A traveller pays with a saved card",
+          "priority": "high",
+          "proven_by": [],
+          "scope": ["EPC-004"],
+          "state": {
+            "reasons": [
+              { "detail": "TSK-101 is In progress", "key": "proof_not_done" },
+              { "detail": "TSK-102 is Needs review", "key": "proof_not_done" },
+              { "detail": "TSK-103 is Ready to merge", "key": "proof_not_done" }
+            ],
+            "value": "in_progress"
+          }
+        },
+        {
+          "due": { "current": "2026-12-20", "first": "2026-12-20", "moves": [] },
+          "id": "D-2",
+          "outcome": "The winter timetable is in the app",
+          "priority": "normal",
+          "proven_by": [],
+          "scope": ["EPC-005"],
+          "state": {
+            "reasons": [
+              { "detail": "TSK-104 is To do", "key": "proof_not_done" },
+              { "detail": "TSK-105 is On hold", "key": "proof_not_done" },
+              { "detail": "TSK-109 is Unknown", "key": "proof_unknown" }
+            ],
+            "value": "to_do"
+          }
+        },
+        {
+          "due": null,
+          "id": "D-3",
+          "outcome": "Ticket prices follow the season",
+          "priority": "low",
+          "proven_by": [],
+          "scope": ["TSK-110"],
+          "state": { "reasons": [{ "detail": "squash_subject at 4444444444444444444444444444444444444444", "key": "merge_found" }], "value": "done" }
+        }
+      ],
+      "finished_when": [
+        {
+          "id": "FW-1",
+          "proven_by": [{ "proof": "EPC-004", "state": { "reasons": [{ "detail": "TSK-101 is In progress", "key": "proof_not_done" }], "value": "in_progress" } }],
+          "state": { "reasons": [{ "detail": "TSK-101 is In progress", "key": "proof_not_done" }], "value": "in_progress" },
+          "text": "A traveller buys a ticket and shows it at the pier without a network."
+        }
+      ],
+      "next_delivery": { "reasons": [], "value": "D-1" },
+      "proposal": null,
+      "statement": "A traveller buys and shows a ferry ticket on a phone."
+    },
+    "visibility": "repository"
+  },
+  "main_test": { "missing": null, "source": "host", "value": { "commit": "1111111111111111111111111111111111111111", "result": "passed", "url": "https://example.invalid/runs/7" }, "visibility": "host" },
+  "pull_requests": { "missing": null, "source": "host", "value": [], "visibility": "host" },
+  "repository": {
+    "as_of": "2026-12-25T17:54:00Z",
+    "branch": "main",
+    "codeflow_source": "5555555555555555555555555555555555555555",
+    "codeflow_version": "4.3.0",
+    "commit": "1111111111111111111111111111111111111111",
+    "commit_time": "2026-12-25T17:40:00Z",
+    "host": { "host": "example.invalid", "read_at": "2026-12-25T17:54:00Z", "repository": "ferry/app" },
+    "main": { "missing": null, "source": "git", "value": { "commit": "1111111111111111111111111111111111111111", "fetched_at": "2026-12-25T17:53:00Z", "ref": "refs/remotes/origin/main" }, "visibility": "host" },
+    "mode": "online",
+    "people": { "missing": null, "source": "record:.codeflow/project.toml@1111111111111111111111111111111111111111", "value": { "names_allowed": true, "visibility": "public" }, "visibility": "repository" },
+    "shallow": false,
+    "uncommitted_changes": false
+  },
+  "schema": "board/v1",
+  "sources": [
+    { "id": "gate-runs", "missing": null, "read": true, "visibility": "this_machine" },
+    { "id": "git", "missing": null, "read": true, "visibility": "repository" },
+    { "id": "host", "missing": null, "read": true, "visibility": "host" },
+    { "id": "records", "missing": null, "read": true, "visibility": "repository" }
+  ],
+  "tasks": [
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-101.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-004",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded for the branch head", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": null, "source": "git", "value": { "commit": "6666666666666666666666666666666666666666", "ref": "refs/remotes/origin/task/TSK-101-saved-card" }, "visibility": "host" },
+        "last_full_test": { "missing": { "detail": "no full test run of the branch head", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-101", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-101",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-101", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-101.md@1111111111111111111111111111111111111111", "value": ["quay-dev"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-101.md@1111111111111111111111111111111111111111", "value": "high", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": "active" },
+      "ready_to_merge": { "reasons": [{ "detail": "no approval is recorded for the branch head", "key": "no_approval" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-101.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "the branch has 4 commits of its own", "key": "no_merge" }], "value": "in_progress" },
+      "title": "Pay with a saved card"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-102.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-004",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded for the branch head", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": null, "source": "git", "value": { "commit": "7777777777777777777777777777777777777777", "ref": "refs/remotes/origin/task/TSK-102-ticket-offline" }, "visibility": "host" },
+        "last_full_test": { "missing": null, "source": "host", "value": { "commit": "7777777777777777777777777777777777777777", "kind": "hosted_ci", "result": "passed", "run": "https://example.invalid/runs/5" }, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-102", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-102",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-102", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-102.md@1111111111111111111111111111111111111111", "value": ["pier-ops", "quay-dev"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-102.md@1111111111111111111111111111111111111111", "value": "normal", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": "active" },
+      "ready_to_merge": { "reasons": [{ "detail": "no approval is recorded for the branch head", "key": "no_approval" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-102.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "the record at the branch head says complete", "key": "finished_on_branch" }, { "detail": "no approval is recorded for the branch head", "key": "no_approval" }], "value": "needs_review" },
+      "title": "Show the ticket without a network"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-103.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-004",
+      "facts": {
+        "approved_commit": { "missing": null, "source": "host", "value": { "by": "host_review", "commit": "8888888888888888888888888888888888888888" }, "visibility": "host" },
+        "branch_head": { "missing": null, "source": "git", "value": { "commit": "8888888888888888888888888888888888888888", "ref": "refs/remotes/origin/task/TSK-103-refund" }, "visibility": "host" },
+        "last_full_test": { "missing": null, "source": "host", "value": { "commit": "8888888888888888888888888888888888888888", "kind": "hosted_ci", "result": "passed", "run": "https://example.invalid/runs/6" }, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-103", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-103",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-103", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-103.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-103.md@1111111111111111111111111111111111111111", "value": "critical", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": "active" },
+      "ready_to_merge": { "reasons": [], "value": "yes" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-103.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "approved and passed the full test at 8888888888888888888888888888888888888888", "key": "finished_on_branch" }], "value": "ready_to_merge" },
+      "title": "Refund within one day"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-104.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-005",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-104", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-104", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-104",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-104", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-104.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "priority": { "missing": { "detail": "no priority in the record", "key": "no_record_priority" }, "source": "record:project-management/tasks/TSK-104.md@1111111111111111111111111111111111111111", "value": null, "visibility": "repository" },
+      "readiness": { "reasons": [], "value": "ready" },
+      "ready_to_merge": { "reasons": [{ "detail": "no local or remote-tracking branch carries TSK-104", "key": "no_branch" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-104.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "no local or remote-tracking branch carries TSK-104", "key": "no_branch" }], "value": "to_do" },
+      "title": "Read the winter timetable"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-105.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": ["TSK-104"],
+      "epic": "EPC-005",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-105", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-105", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-105",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-105", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-105.md@1111111111111111111111111111111111111111", "value": ["pier-ops"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-105.md@1111111111111111111111111111111111111111", "value": "low", "visibility": "repository" },
+      "readiness": { "reasons": [{ "detail": "TSK-104 is not done", "key": "waiting" }], "value": "waiting" },
+      "ready_to_merge": { "reasons": [{ "detail": "no local or remote-tracking branch carries TSK-105", "key": "no_branch" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-105.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "waiting for TSK-104", "key": "waiting" }], "value": "on_hold" },
+      "title": "Seat map for the night ferry"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-106.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-004",
+      "facts": {
+        "approved_commit": { "missing": null, "source": "record:project-management/tasks/TSK-106.md@1111111111111111111111111111111111111111", "value": { "by": "record", "commit": "9999999999999999999999999999999999999999" }, "visibility": "repository" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-106", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": null, "source": "git", "value": { "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "found_by": "merge_subject", "pr": 38, "time": "2026-12-21T14:05:00Z", "witness": null }, "visibility": "repository" }
+      },
+      "id": "TSK-106",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "merge_subject at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "key": "merge_found" }], "value": "proven" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-106.md@1111111111111111111111111111111111111111", "value": ["quay-dev"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-106.md@1111111111111111111111111111111111111111", "value": "normal", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": null },
+      "ready_to_merge": { "reasons": [{ "detail": "the task is on main", "key": "merge_found" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-106.md@1111111111111111111111111111111111111111", "value": "complete", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "merge_subject at aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "key": "merge_found" }], "value": "done" },
+      "title": "Ticket price by age"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-107.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-005",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-107", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-107", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-107",
+      "not_proven": true,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-107", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-107.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "priority": { "missing": { "detail": "no priority in the record", "key": "no_record_priority" }, "source": "record:project-management/tasks/TSK-107.md@1111111111111111111111111111111111111111", "value": null, "visibility": "repository" },
+      "readiness": { "reasons": [], "value": null },
+      "ready_to_merge": { "reasons": [{ "detail": "no local or remote-tracking branch carries TSK-107", "key": "no_branch" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-107.md@1111111111111111111111111111111111111111", "value": "complete", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "the record says complete", "key": "record_complete" }, { "detail": "no merge on main names TSK-107", "key": "no_merge" }], "value": "to_do" },
+      "title": "Print a ticket at the pier"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-108.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-005",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-108", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-108", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-108",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-108", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-108.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "priority": { "missing": { "detail": "no priority in the record", "key": "no_record_priority" }, "source": "record:project-management/tasks/TSK-108.md@1111111111111111111111111111111111111111", "value": null, "visibility": "repository" },
+      "readiness": { "reasons": [], "value": null },
+      "ready_to_merge": { "reasons": [{ "detail": "the record says cancelled", "key": "record_cancelled" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-108.md@1111111111111111111111111111111111111111", "value": "cancelled", "visibility": "repository" },
+      "state": null,
+      "title": "Paper timetable for the pier"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-109.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": "EPC-005",
+      "facts": {
+        "approved_commit": { "missing": { "detail": "no approval is recorded", "key": "no_approval" }, "source": "host", "value": null, "visibility": "host" },
+        "branch_head": { "missing": { "detail": "two branches carry TSK-109 with different heads", "key": "branches_disagree" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": { "detail": "no merge on main names TSK-109", "key": "no_merge" }, "source": "git", "value": null, "visibility": "repository" }
+      },
+      "id": "TSK-109",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "no merge on main names TSK-109", "key": "no_merge" }], "value": "not_found" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-109.md@1111111111111111111111111111111111111111", "value": ["pier-ops"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-109.md@1111111111111111111111111111111111111111", "value": "normal", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": "active" },
+      "ready_to_merge": { "reasons": [{ "detail": "two branches carry TSK-109 with different heads", "key": "branches_disagree" }], "value": "unknown" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-109.md@1111111111111111111111111111111111111111", "value": "todo", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "two branches carry TSK-109 with different heads", "key": "branches_disagree" }], "value": "unknown" },
+      "title": "Group ticket for a school class"
+    },
+    {
+      "blockers": { "missing": null, "source": "record:project-management/tasks/TSK-110.md@1111111111111111111111111111111111111111", "value": [], "visibility": "repository" },
+      "depends_on": [],
+      "epic": null,
+      "facts": {
+        "approved_commit": { "missing": null, "source": "record:project-management/tasks/TSK-110.md@1111111111111111111111111111111111111111", "value": { "by": "record", "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, "visibility": "repository" },
+        "branch_head": { "missing": { "detail": "no local or remote-tracking branch carries TSK-110", "key": "no_branch" }, "source": "git", "value": null, "visibility": null },
+        "last_full_test": { "missing": { "detail": "no full test run", "key": "no_full_test" }, "source": "host", "value": null, "visibility": "host" },
+        "merge_on_main": { "missing": null, "source": "git", "value": { "commit": "4444444444444444444444444444444444444444", "found_by": "squash_subject", "pr": 35, "time": "2026-12-17T10:20:00Z", "witness": null }, "visibility": "repository" }
+      },
+      "id": "TSK-110",
+      "not_proven": false,
+      "on_main": { "reasons": [{ "detail": "squash_subject at 4444444444444444444444444444444444444444", "key": "merge_found" }], "value": "proven" },
+      "people": { "missing": null, "source": "record:project-management/tasks/TSK-110.md@1111111111111111111111111111111111111111", "value": ["quay-dev"], "visibility": "repository" },
+      "priority": { "missing": null, "source": "record:project-management/tasks/TSK-110.md@1111111111111111111111111111111111111111", "value": "low", "visibility": "repository" },
+      "readiness": { "reasons": [], "value": null },
+      "ready_to_merge": { "reasons": [{ "detail": "the task is on main", "key": "merge_found" }], "value": "no" },
+      "record_status": { "missing": null, "source": "record:project-management/tasks/TSK-110.md@1111111111111111111111111111111111111111", "value": "complete", "visibility": "repository" },
+      "state": { "reasons": [{ "detail": "squash_subject at 4444444444444444444444444444444444444444", "key": "merge_found" }], "value": "done" },
+      "title": "Season prices in the price list"
+    }
+  ]
+}
