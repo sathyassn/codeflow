@@ -1211,7 +1211,7 @@ const CLAUDE_SETTINGS_BASELINE: &str = ".codeflow/.baseline/.claude/settings.jso
 fn shipped_compaction_env() -> serde_json::Value {
     serde_json::json!({
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-        "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+        "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"
     })
 }
 
@@ -1340,7 +1340,7 @@ fn roll_back_compaction(root: &Path, shipped: &str, project_env: &serde_json::Va
 fn update_diff_never_shows_an_env_value() {
     // A synthetic value standing for a secret; no output may show it.
     const SECRET: &str = "opaque-neighbour-value-31337";
-    for earlier in ["50", "35"] {
+    for earlier in ["40", "35"] {
         let (tmp, root) = project();
         init(&root, "--minimal");
         roll_back_compaction(
@@ -1364,7 +1364,7 @@ fn update_diff_never_shows_an_env_value() {
 
         let env = &read_json(&root, CLAUDE_SETTINGS)["env"];
         assert_eq!(
-            env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "40",
+            env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "50",
             "from {earlier}: {stdout}"
         );
         assert_eq!(env["PROJECT_TOKEN"], SECRET, "from {earlier}: {stdout}");
@@ -1405,7 +1405,7 @@ fn update_diff_never_shows_a_project_api_key_value() {
     const NUMBER: i64 = 271_828;
     let (tmp, root) = project();
     init(&root, "--minimal");
-    roll_back_compaction(&root, "50", &serde_json::json!({}));
+    roll_back_compaction(&root, "40",&serde_json::json!({}));
     // The project's fields go right after `env`, so the changed env line
     // has them as patch context.
     let mut settings = serde_json::Map::new();
@@ -1526,7 +1526,7 @@ fn update_diff_never_shows_a_replaced_shipped_scalar() {
     const SECRET: &str = "opaque-neighbour-value-31337";
     let (tmp, root) = project();
     init(&root, "--minimal");
-    roll_back_compaction(&root, "50", &serde_json::json!({}));
+    roll_back_compaction(&root, "40",&serde_json::json!({}));
     let mut settings = read_json(&root, CLAUDE_SETTINGS);
     settings["$schema"] =
         serde_json::json!(format!("https://user:{SECRET}@example.invalid/s.json"));
@@ -1561,7 +1561,7 @@ fn update_diff_never_trusts_the_baseline() {
 
         // The project's copies hold the planted line, item and scalar.
         std::fs::write(root.join(RULES), format!("{shipped_rules}{line}\n")).unwrap();
-        roll_back_compaction(&root, "50", &serde_json::json!({}));
+        roll_back_compaction(&root, "40",&serde_json::json!({}));
         let mut settings = read_json(&root, CLAUDE_SETTINGS);
         settings["$schema"] = serde_json::json!(url);
         settings["permissions"]["allow"]
@@ -1751,7 +1751,7 @@ fn update_refusals_never_show_adversarial_values() {
 fn update_reports_a_kept_project_value_when_the_default_moves() {
     const LINE: &str =
         "settings: kept the project's \"env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\"; the shipped default changed";
-    for earlier in ["50", "35"] {
+    for earlier in ["40", "35"] {
         let (_tmp, root) = project();
         init(&root, "--minimal");
         roll_back_compaction(&root, earlier, &serde_json::json!({}));
