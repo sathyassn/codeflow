@@ -13,7 +13,7 @@
 pub mod capacity;
 pub mod config;
 pub mod coverage;
-mod delivery;
+pub(crate) mod delivery;
 pub mod doctor;
 pub mod error;
 mod evidence;

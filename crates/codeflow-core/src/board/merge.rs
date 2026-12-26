@@ -1,0 +1,416 @@
+//! Find each task's merge on `main` from Git alone (ADR-NNNN point 6).
+//!
+//! One pass over the first-parent history of `main` builds one index for
+//! every task. For each first-parent commit `F`, the commits that `F`
+//! brought into `main` (reachable from `F` and not from its first parent)
+//! are attributed to `F`. A commit counts for a task only by these rules:
+//!
+//! - `merge_subject`: a merge whose subject names its source branch, and
+//!   that branch is `<work prefix>/TSK-NNN-<slug>` (a `plan/` branch does
+//!   not count, nor does a merge of `main` into a task branch);
+//! - `squash_subject`: a commit subject that ends with `(TSK-NNN)`,
+//!   optionally followed by ` (#N)`;
+//! - `line_merge`: either rule above, met by a commit that `F` brought in
+//!   rather than by `F` itself (the task reached a line, then `main`);
+//! - `branch_tip` and `reviewed_commit`: a given commit that some `F`
+//!   brought in, and that is not itself on the first-parent history.
+//!
+//! A task number anywhere else in a message does not count. The first
+//! (oldest) `F` that proves a task is its merge. Walks go through
+//! `workgraph::history`, which refuses grafts, replace refs and a shallow
+//! boundary; a refusal makes the index incomplete, so a task without a
+//! match is then `unknown`, never `not_found`.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::LazyLock;
+
+use git2::{Oid, Repository};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::workgraph::history;
+
+/// How a merge was found. The names are part of `board/v1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FoundBy {
+    BranchTip,
+    MergeSubject,
+    SquashSubject,
+    LineMerge,
+    ReviewedCommit,
+    HostPr,
+}
+
+impl FoundBy {
+    /// The name used in `board/v1`.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::BranchTip => "branch_tip",
+            Self::MergeSubject => "merge_subject",
+            Self::SquashSubject => "squash_subject",
+            Self::LineMerge => "line_merge",
+            Self::ReviewedCommit => "reviewed_commit",
+            Self::HostPr => "host_pr",
+        }
+    }
+}
+
+/// A task's merge on `main`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeOnMain {
+    /// The first-parent commit of `main` that brought the work in.
+    pub commit: String,
+    /// Its committer time, RFC 3339 UTC.
+    pub time: String,
+    pub found_by: FoundBy,
+    /// The pull request number its subject names, when it names one.
+    pub pr: Option<u64>,
+    /// The commit whose subject or identity matched, when it is not `commit`.
+    pub witness: Option<String>,
+}
+
+/// The answer for one task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    Found(MergeOnMain),
+    /// The whole history was read and nothing matched.
+    NotFound,
+    /// The history could not be read in full; the reason is given.
+    Unknown(String),
+}
+
+/// Work prefixes a task branch may carry (the conventional types less `plan`).
+const WORK_PREFIXES: &[&str] = &[
+    "task",
+    "feat",
+    "fix",
+    "docs",
+    "refactor",
+    "test",
+    "chore",
+    "ci",
+    "hotfix",
+    "spike",
+    "experiment",
+];
+
+static PULL_REQUEST: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Merge pull request #(\d+) from [^/\s]+/(\S+)$").expect("static pattern")
+});
+static MERGE_BRANCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Merge (?:remote-tracking )?branch '(?:origin/)?([^']+)'(?: into (\S+))?$")
+        .expect("static pattern")
+});
+static SQUASH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\((TSK-\d+)\)(?: \(#(\d+)\))?$").expect("static pattern"));
+static PR_SUFFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r" \(#(\d+)\)$").expect("static pattern"));
+static TASK_BRANCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([a-z]+)/(TSK-\d+)(?:-|$)").expect("static pattern"));
+
+/// The task a branch name carries, by the rule of `merge_subject`.
+#[must_use]
+pub fn task_of_branch(branch: &str) -> Option<String> {
+    let found = TASK_BRANCH.captures(branch)?;
+    WORK_PREFIXES
+        .contains(&&found[1])
+        .then(|| found[2].to_string())
+}
+
+/// The source branch a merge subject names, and the pull request number.
+/// A merge of `main` (or any branch) *into* a task branch names `main` as
+/// its source, so it yields no task.
+#[must_use]
+pub fn merge_source(subject: &str) -> Option<(String, Option<u64>)> {
+    if let Some(found) = PULL_REQUEST.captures(subject) {
+        return Some((found[2].to_string(), found[1].parse().ok()));
+    }
+    MERGE_BRANCH
+        .captures(subject)
+        .map(|found| (found[1].to_string(), None))
+}
+
+/// The task and pull request number a squash subject names.
+#[must_use]
+pub fn squash_task(subject: &str) -> Option<(String, Option<u64>)> {
+    let found = SQUASH.captures(subject)?;
+    Some((
+        found[1].to_string(),
+        found.get(2).and_then(|m| m.as_str().parse().ok()),
+    ))
+}
+
+fn first_line(message: &[u8]) -> String {
+    let text = String::from_utf8_lossy(message);
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_string()
+}
+
+fn pr_of(subject: &str) -> Option<u64> {
+    merge_source(subject)
+        .and_then(|(_, pr)| pr)
+        .or_else(|| PR_SUFFIX.captures(subject).and_then(|m| m[1].parse().ok()))
+}
+
+struct Landing {
+    commit: Oid,
+    time: i64,
+    pr: Option<u64>,
+}
+
+/// The index over `main`.
+pub struct MergeIndex {
+    by_task: BTreeMap<String, MergeOnMain>,
+    /// Commit brought in -> the first-parent commit that brought it.
+    brought_by: HashMap<Oid, usize>,
+    landings: Vec<Landing>,
+    first_parent: HashSet<Oid>,
+    /// Why the index is incomplete, when it is.
+    incomplete: Option<String>,
+}
+
+impl MergeIndex {
+    /// Build the index from `main_tip`. Never fails: a refused read makes
+    /// the index incomplete and keeps what was found before it.
+    #[must_use]
+    pub fn build(repo: &Repository, main_tip: Oid) -> Self {
+        let mut index = Self {
+            by_task: BTreeMap::new(),
+            brought_by: HashMap::new(),
+            landings: Vec::new(),
+            first_parent: HashSet::new(),
+            incomplete: None,
+        };
+        if let Err(error) = index.fill(repo, main_tip) {
+            index.incomplete = Some(error.message().to_string());
+        }
+        index
+    }
+
+    fn fill(&mut self, repo: &Repository, main_tip: Oid) -> Result<(), git2::Error> {
+        // Oldest first, so the first proof of a task is its merge.
+        let mut chain = Vec::new();
+        let mut walk = history::revwalk(repo)?;
+        walk.push(main_tip)?;
+        walk.simplify_first_parent()?;
+        for oid in walk {
+            chain.push(oid?);
+        }
+        chain.reverse();
+        self.first_parent.extend(chain.iter().copied());
+        for (position, &landing) in chain.iter().enumerate() {
+            let commit = repo.find_commit(landing)?;
+            let subject = first_line(commit.message_bytes());
+            self.landings.push(Landing {
+                commit: landing,
+                time: commit.committer().when().seconds(),
+                pr: pr_of(&subject),
+            });
+            // A commit that `F` brought in counts as `line_merge` when `F`
+            // merged an integration line, else as a commit of the merged
+            // branch (`merge_subject`, with the commit as witness).
+            let from_line = merge_source(&subject)
+                .is_some_and(|(branch, _)| branch.starts_with("integration/"));
+            let indirect = if from_line {
+                FoundBy::LineMerge
+            } else {
+                FoundBy::MergeSubject
+            };
+            let mut brought = history::revwalk(repo)?;
+            brought.push(landing)?;
+            let parents = history::parents(repo, &commit)?;
+            if let Some(first) = parents.first() {
+                brought.hide(*first)?;
+            }
+            for oid in brought {
+                let oid = oid?;
+                self.brought_by.entry(oid).or_insert(position);
+                let inner = repo.find_commit(oid)?;
+                let inner_subject = first_line(inner.message_bytes());
+                let direct = oid == landing;
+                // Parents go through the guarded reader (history_read_scan).
+                let is_merge = history::parents(repo, &inner)?.len() > 1;
+                if is_merge {
+                    if let Some(task) =
+                        merge_source(&inner_subject).and_then(|(branch, _)| task_of_branch(&branch))
+                    {
+                        let rule = if direct {
+                            FoundBy::MergeSubject
+                        } else {
+                            indirect
+                        };
+                        self.record(&task, position, rule, (!direct).then_some(oid));
+                    }
+                } else if let Some((task, _)) = squash_task(&inner_subject) {
+                    let rule = if direct {
+                        FoundBy::SquashSubject
+                    } else {
+                        indirect
+                    };
+                    self.record(&task, position, rule, (!direct).then_some(oid));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn record(&mut self, task: &str, position: usize, rule: FoundBy, witness: Option<Oid>) {
+        if self.by_task.contains_key(task) {
+            return; // an older landing already proves it
+        }
+        let landing = &self.landings[position];
+        self.by_task.insert(
+            task.to_string(),
+            MergeOnMain {
+                commit: landing.commit.to_string(),
+                time: crate::registry::rfc3339_from_epoch_secs(
+                    u64::try_from(landing.time).unwrap_or_default(),
+                ),
+                found_by: rule,
+                pr: landing.pr,
+                witness: witness.map(|oid| oid.to_string()),
+            },
+        );
+    }
+
+    /// Whether the whole history of `main` was read.
+    #[must_use]
+    pub fn incomplete(&self) -> Option<&str> {
+        self.incomplete.as_deref()
+    }
+
+    /// Whether `oid` sits on the first-parent history of `main`.
+    #[must_use]
+    pub fn on_first_parent(&self, oid: Oid) -> bool {
+        self.first_parent.contains(&oid)
+    }
+
+    /// The merge on `main` that a commit on the first-parent history is,
+    /// with `found_by`, for the host rule. `None` when `oid` is not on the
+    /// first-parent history read here (for example, not fetched yet). Each
+    /// first-parent commit is in `brought_by` at its own position, since
+    /// the walk of what it brought starts at itself.
+    #[must_use]
+    pub fn landing(&self, oid: Oid, found_by: FoundBy) -> Option<MergeOnMain> {
+        if !self.first_parent.contains(&oid) {
+            return None;
+        }
+        let landing = &self.landings[*self.brought_by.get(&oid)?];
+        Some(MergeOnMain {
+            commit: landing.commit.to_string(),
+            time: crate::registry::rfc3339_from_epoch_secs(
+                u64::try_from(landing.time).unwrap_or_default(),
+            ),
+            found_by,
+            pr: landing.pr,
+            witness: None,
+        })
+    }
+
+    /// The merge of a task, trying the subject rules, then the branch head,
+    /// then the reviewed commit of its record.
+    #[must_use]
+    pub fn lookup(&self, task: &str, branch_head: Option<Oid>, reviewed: Option<Oid>) -> Lookup {
+        if let Some(found) = self.by_task.get(task) {
+            return Lookup::Found(found.clone());
+        }
+        for (oid, rule) in [
+            (branch_head, FoundBy::BranchTip),
+            (reviewed, FoundBy::ReviewedCommit),
+        ] {
+            let Some(oid) = oid else { continue };
+            if self.first_parent.contains(&oid) {
+                continue; // no commits of its own: proves nothing
+            }
+            if let Some(&position) = self.brought_by.get(&oid) {
+                let landing = &self.landings[position];
+                return Lookup::Found(MergeOnMain {
+                    commit: landing.commit.to_string(),
+                    time: crate::registry::rfc3339_from_epoch_secs(
+                        u64::try_from(landing.time).unwrap_or_default(),
+                    ),
+                    found_by: rule,
+                    pr: landing.pr,
+                    witness: Some(oid.to_string()),
+                });
+            }
+        }
+        match &self.incomplete {
+            Some(why) => Lookup::Unknown(why.clone()),
+            None => Lookup::NotFound,
+        }
+    }
+
+    /// Every task id a rule proves, for the count of `not_proven` tasks.
+    pub fn proven_tasks(&self) -> impl Iterator<Item = &str> {
+        self.by_task.keys().map(String::as_str)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pull_request_merge_of_a_task_branch_names_the_task() {
+        let (branch, pr) =
+            merge_source("Merge pull request #1059 from owner/task/TSK-1774-time-limits").unwrap();
+        assert_eq!(pr, Some(1059));
+        assert_eq!(task_of_branch(&branch).as_deref(), Some("TSK-1774"));
+    }
+
+    #[test]
+    fn a_fix_branch_counts_and_a_plan_branch_does_not() {
+        assert_eq!(
+            task_of_branch("fix/TSK-1368-policy-check").as_deref(),
+            Some("TSK-1368")
+        );
+        assert_eq!(task_of_branch("plan/TSK-1434-drop-dependency"), None);
+        assert_eq!(task_of_branch("docs/public-plan-20261224"), None);
+    }
+
+    #[test]
+    fn a_merge_of_main_into_a_task_branch_names_no_task() {
+        for subject in [
+            "Merge remote-tracking branch 'origin/main' into task/TSK-1370-any-family",
+            "Merge commit '1f4e6f42c41a8b120324a760a75c99beaf6d5d11' into task/TSK-1321-plan",
+            "Merge branch 'main' into task/TSK-1488-x",
+            "chore(merge): take main 17510e9bd into TSK-1488",
+        ] {
+            let task = merge_source(subject).and_then(|(branch, _)| task_of_branch(&branch));
+            assert_eq!(task, None, "{subject}");
+        }
+    }
+
+    #[test]
+    fn a_squash_subject_names_the_task_and_the_pull_request() {
+        assert_eq!(
+            squash_task("fix(guard): fix three Windows v4.1.0 RC test failures (TSK-1749) (#1030)"),
+            Some(("TSK-1749".to_string(), Some(1030)))
+        );
+        assert_eq!(
+            squash_task("feat(core): add the board export (TSK-1741)"),
+            Some(("TSK-1741".to_string(), None))
+        );
+    }
+
+    #[test]
+    fn a_task_number_that_is_only_mentioned_does_not_count() {
+        for subject in [
+            "docs(records): mark TSK-1736 complete",
+            "chore(records): merge the stricter TSK-1762 criteria",
+            "fix(core): tracked separately under TSK-1750 (#1031)",
+            "docs: see (TSK-1750) for the rest of it",
+        ] {
+            assert_eq!(squash_task(subject), None, "{subject}");
+            let task = merge_source(subject).and_then(|(branch, _)| task_of_branch(&branch));
+            assert_eq!(task, None, "{subject}");
+        }
+    }
+}

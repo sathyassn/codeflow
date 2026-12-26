@@ -1,6 +1,8 @@
 //! CLI subcommand handlers. Each module owns its arg types and run function
 //! so `main.rs` stays a thin dispatcher (charter §3.1).
 
+pub mod board;
+pub mod board_check;
 pub mod ci;
 pub mod delegate;
 pub mod doctor;
@@ -8,6 +10,7 @@ pub mod estimate;
 pub mod feedback;
 pub mod follow;
 pub mod git_hook;
+pub mod goal;
 pub mod hook;
 pub mod ids;
 pub mod integrate;

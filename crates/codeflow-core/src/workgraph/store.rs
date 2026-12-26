@@ -262,15 +262,56 @@ impl MarkdownStore {
 
     fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(T, String), StoreError> {
         let content = fs::read_to_string(path)?;
-        let (yaml, body) = split_frontmatter(&content).ok_or_else(|| StoreError::Yaml {
-            path: path.display().to_string(),
+        Self::parse_record(&path.display().to_string(), &content)
+    }
+
+    fn parse_record<T: serde::de::DeserializeOwned>(
+        path: &str,
+        content: &str,
+    ) -> Result<(T, String), StoreError> {
+        let (yaml, body) = split_frontmatter(content).ok_or_else(|| StoreError::Yaml {
+            path: path.to_string(),
             message: "missing frontmatter delimiters".to_string(),
         })?;
         let record = serde_yaml::from_str(yaml).map_err(|e| StoreError::Yaml {
-            path: path.display().to_string(),
+            path: path.to_string(),
             message: e.to_string(),
         })?;
         Ok((record, body.to_string()))
+    }
+
+    /// Read one task record file: the record and its body. Unlike a scan,
+    /// a damaged file fails alone, so a caller can list it and go on.
+    ///
+    /// # Errors
+    /// When the file cannot be read or its front matter is not a task.
+    pub fn read_task_file(path: &Path) -> Result<(Task, String), StoreError> {
+        Self::read_record(path)
+    }
+
+    /// Read one epic record file ([`Self::read_task_file`]).
+    ///
+    /// # Errors
+    /// When the file cannot be read or its front matter is not an epic.
+    pub fn read_epic_file(path: &Path) -> Result<(Epic, String), StoreError> {
+        Self::read_record(path)
+    }
+
+    /// Parse the text of a task record read from elsewhere, such as the tree
+    /// of a commit; `path` names it in an error.
+    ///
+    /// # Errors
+    /// When the front matter is missing or is not a task.
+    pub fn parse_task_text(path: &str, text: &str) -> Result<(Task, String), StoreError> {
+        Self::parse_record(path, text)
+    }
+
+    /// Parse the text of an epic record ([`Self::parse_task_text`]).
+    ///
+    /// # Errors
+    /// When the front matter is missing or is not an epic.
+    pub fn parse_epic_text(path: &str, text: &str) -> Result<(Epic, String), StoreError> {
+        Self::parse_record(path, text)
     }
 
     fn scan<T: serde::de::DeserializeOwned>(

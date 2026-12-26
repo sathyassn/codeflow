@@ -199,8 +199,9 @@ apart without readiness. Without `--at` the export describes the checkout.
 ## Adding fields after the first release
 
 The `schema` value names the version of the format as `board/v<major>` or
-`board/v<major>.<minor>`. `board/v1` is version 1.0. Nothing in a released
-version changes.
+`board/v<major>.<minor>`. `board/v1` is version 1.0. Version 1.0 is written
+only as `board/v1`, and `codeflow board check` refuses `board/v1.0`.
+Nothing in a released version changes.
 
 - A minor version only adds. It may add a field, an enum value or a reason
   key. It never removes a field, renames one, changes a field's type or
@@ -224,8 +225,14 @@ follows the same rule.
 ## Order and bytes
 
 `--offline` starts no network or host process and gives the same bytes for
-the same repository. Keys are sorted by byte order, lists are sorted by id
-except `deliveries` and `finished_when`, which keep the record's order, and
-the file is pretty-printed with a final newline. `codeflow board check`
+the same repository. Keys are sorted by byte order. Lists are sorted by id,
+with three exceptions:
+
+- `deliveries`, `finished_when` and every list inside `goal` keep the
+  record's order;
+- `damaged_records` is sorted by path;
+- `pull_requests` is sorted by number.
+
+The file is pretty-printed with a final newline. `codeflow board check`
 refuses a document with a duplicate key, an unknown field, a missing stamp
 field, counts that do not match its tasks, or a digest that does not match.

@@ -101,7 +101,7 @@ fn first_error(value: &serde_json::Value) -> String {
 /// Run `gh` with `args` in `dir`, bounded by [`TIMEOUT`]. Its standard
 /// output is returned when it is a GraphQL answer, even on a nonzero exit,
 /// since `gh` exits nonzero for a partial answer.
-fn gh(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn gh(dir: &Path, args: &[&str]) -> Result<String, String> {
     let mut child = Command::new("gh")
         .args(args)
         .current_dir(dir)

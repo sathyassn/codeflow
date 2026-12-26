@@ -49,6 +49,7 @@ macro_rules! eprintln {
 }
 
 mod absence;
+pub mod board;
 mod bounded_file;
 pub mod capability;
 pub mod ceremony;

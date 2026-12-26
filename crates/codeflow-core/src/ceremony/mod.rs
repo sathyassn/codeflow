@@ -15,7 +15,7 @@
 //! and always print.
 
 mod history;
-mod host;
+pub(crate) mod host;
 
 use std::collections::BTreeMap;
 use std::fmt;

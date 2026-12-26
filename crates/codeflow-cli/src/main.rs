@@ -207,6 +207,10 @@ enum Command {
     Present(cmd::present::PresentArgs),
     /// Read-only reports: `ceremony`, the process cost over merged pull requests.
     Report(cmd::report::ReportArgs),
+    /// Export this repository's board/v1 document with every state calculated, and check one.
+    Board(cmd::board::BoardArgs),
+    /// The goal of this repository: show it with calculated states, or check the record.
+    Goal(cmd::goal::GoalArgs),
 }
 
 /// Whether a command records its repository in the user registry. Hook
@@ -230,6 +234,8 @@ fn touches_registry(command: &Command) -> bool {
             | Command::Estimate(_)
             | Command::Models(_)
             | Command::Report(_)
+            | Command::Board(_)
+            | Command::Goal(_)
             | Command::Follow(_)
             | Command::Update {
                 portal_only: true,
@@ -590,6 +596,8 @@ fn run() -> anyhow::Result<()> {
         Command::Estimate(args) => std::process::exit(cmd::estimate::run(&args)),
         Command::Present(args) => std::process::exit(cmd::present::run(&args)),
         Command::Report(args) => std::process::exit(cmd::report::run(&args)),
+        Command::Board(args) => std::process::exit(cmd::board::run(&args)),
+        Command::Goal(args) => std::process::exit(cmd::goal::run(&args)),
     }
     Ok(())
 }
