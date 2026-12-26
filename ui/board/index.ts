@@ -57,22 +57,33 @@ export const BOARD_OLD_HOURS = 24;
 export interface ReadOptions {
   /** ISO time of the read, from the program that sends the board. Without it no age is checked: the browser's clock is never used. */
   now?: string;
+  /**
+   * The verdict of the caller about the age: whether the board is current, and the time that its age counts from.
+   * With it the reader calculates no age of its own, and `now` is not used. A page then has one rule for the age, the one of its caller.
+   */
+  age?: { current: boolean; asOf: string };
   /** The name of the project that this board belongs to. Each task view carries it, so that two boards can both hold a TSK-102. */
   project?: string;
 }
 
-const READ = new WeakMap<object, { now: string | null; project: string | null }>();
+const READ = new WeakMap<object, { now: string | null; age: { current: boolean; asOf: string } | null; project: string | null }>();
 
 /** The key of a task among the tasks of all projects: "project/TSK-102", or the id alone for a board that was read without a project. */
 export const taskKey = (task: { id: string; project?: string | null }): string => (task.project ? `${task.project}/${task.id}` : task.id);
 
-/** The age of a board at the time of its read. `hours` is `null` when `readBoard` got no `now`. */
-export function boardAge(board: Board): { hours: number | null; old: boolean } {
-  const now = READ.get(board)?.now ?? null;
-  if (now === null) return { hours: null, old: false };
-  const hours = (Date.parse(now) - Date.parse(board.repository.as_of)) / 3_600_000;
+/**
+ * The age of a board at the time of its read. `asOf` is the time the age counts from.
+ * With a verdict of the caller, `old` is that verdict and `hours` is `null`: nothing is calculated.
+ * Without one, `hours` counts from `repository.as_of` to `now`, and is `null` when `readBoard` got no `now`.
+ */
+export function boardAge(board: Board): { hours: number | null; old: boolean; asOf: string } {
+  const read = READ.get(board), asOf = board.repository.as_of;
+  if (read?.age) return { hours: null, old: !read.age.current, asOf: read.age.asOf };
+  const now = read?.now ?? null;
+  if (now === null) return { hours: null, old: false, asOf };
+  const hours = (Date.parse(now) - Date.parse(asOf)) / 3_600_000;
   // A time that cannot be read counts as old.
-  return Number.isFinite(hours) ? { hours, old: hours > BOARD_OLD_HOURS } : { hours: null, old: true };
+  return Number.isFinite(hours) ? { hours, old: hours > BOARD_OLD_HOURS, asOf } : { hours: null, old: true, asOf };
 }
 
 /** Accepts a parsed JSON value. Refuses anything that is not a board/v1 document with a full stamp. */
@@ -90,7 +101,11 @@ export function readBoard(json: unknown, options: ReadOptions = {}): Board {
   }
   if (!isObject(json.goal)) throw new BoardError('board/v1: goal is missing');
   if (options.now !== undefined && !Number.isFinite(Date.parse(options.now))) throw new BoardError(`the time of the read is no ISO time: ${JSON.stringify(options.now)}`);
-  READ.set(json, { now: options.now ?? null, project: options.project || null });
+  const age = options.age;
+  if (age !== undefined && (!isObject(age) || typeof age.current !== 'boolean' || typeof age.asOf !== 'string' || !Number.isFinite(Date.parse(age.asOf)))) {
+    throw new BoardError('the verdict about the age needs current (true or false) and asOf (an ISO time)');
+  }
+  READ.set(json, { now: options.now ?? null, age: age ? { current: age.current, asOf: age.asOf } : null, project: options.project || null });
   return json as unknown as Board;
 }
 
@@ -136,8 +151,10 @@ export function unreadState(): ShownState {
 
 /** On an old board the state is Unknown. What the board said stays beside it as the last known state, with the time of the board. */
 function aged(state: ShownState, board: Board): ShownState {
-  if (!boardAge(board).old) return state;
-  const at = board.repository.as_of, detail = `the board is older than ${BOARD_OLD_HOURS} hours`;
+  const age = boardAge(board);
+  if (!age.old) return state;
+  // With a verdict of the caller the limit is the caller's, so the sentence names no number of hours.
+  const at = age.asOf, detail = READ.get(board)?.age ? 'the board is not current' : `the board is older than ${BOARD_OLD_HOURS} hours`;
   return shown('unknown', [{ key: 'board_old', detail }], source('unknown', state.source.source, at, detail), { key: state.key, label: state.label, at });
 }
 
@@ -258,9 +275,11 @@ function fleetState(s: Record<string, unknown>): ShownState {
   const reasons: Reason[] = (s.reasons as unknown[]).filter(isObject).map((r) => ({ key: String(r.key), detail: String(r.detail) }));
   const unknown = (key: string, detail: string): ShownState => shown('unknown', [{ key, detail }, ...reasons], source('unknown', from, last ?? at, detail));
   // A source with a problem never backs a state, whatever the object says beside it.
-  // `last_known` holds the name of the state and its time. It is shown only when the name is a word of states.json and the time is given.
-  const then = isObject(s.last_known) ? s.last_known : {}, thenAt = text(then.at), thenKey = STATE_ORDER.find((k) => STATES[k].label === then.name);
-  const lastKnown = thenKey !== undefined && thenAt !== null ? { key: thenKey, label: STATES[thenKey].label, at: thenAt } : null;
+  // `last_known` holds value, name and at. The value decides which state it was, by the same map as a state; the name of the document is not used.
+  // It is shown only when this version knows the value and the time is given.
+  const then = isObject(s.last_known) ? s.last_known : {}, thenAt = text(then.at);
+  const thenKey = own(own(FROM_FLEET, String(s.kind)), text(then.value) ?? '') as StateKey | undefined;
+  const lastKnown = thenKey !== undefined && Object.hasOwn(STATES, thenKey) && thenAt !== null ? { key: thenKey, label: STATES[thenKey].label, at: thenAt } : null;
   if (problem !== null) return shown('unknown', reasons.length > 0 ? reasons : [{ key: 'source_problem', detail: problem }], source('unknown', from, last ?? at, problem), lastKnown);
   if (s.basis === 'unknown') return shown('unknown', reasons, source('unknown', from, last ?? at, reasons[0]?.detail ?? 'the document gives no reason'), lastKnown);
   const kind = s.kind as string, value = text(s.value);

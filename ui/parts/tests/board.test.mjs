@@ -126,7 +126,7 @@ test('a board older than 24 hours: every state is Unknown, with the last known s
   assert.equal(BOARD_OLD_HOURS, 24);
   // The sample is as of 2026-12-25T17:54:00Z.
   const fresh = readBoard(sampleJson(), { now: '2026-12-26T17:54:00Z' });
-  assert.deepEqual(boardAge(fresh), { hours: 24, old: false });
+  assert.deepEqual(boardAge(fresh), { hours: 24, old: false, asOf: '2026-12-25T17:54:00Z' });
   assert.equal(taskViews(fresh).find((t) => t.id === 'TSK-106').state.key, 'done');
   assert.equal(taskViews(fresh).find((t) => t.id === 'TSK-106').state.lastKnown, null);
 
@@ -152,8 +152,27 @@ test('a board older than 24 hours: every state is Unknown, with the last known s
   assert.equal(epicState(old.epics[0], old).lastKnown.label, epicState(board.epics[0], board).label);
 });
 
+test('with a verdict of the caller the reader calculates no age of its own', () => {
+  const { boardAge, taskViews } = boardModule;
+  // The caller counts from its last fetch of main. By the export time alone this board would be two days old.
+  const current = readBoard(sampleJson(), { now: '2026-12-27T17:54:00Z', age: { current: true, asOf: '2026-12-27T17:00:00Z' } });
+  assert.deepEqual(boardAge(current), { hours: null, old: false, asOf: '2026-12-27T17:00:00Z' });
+  assert.equal(taskViews(current).find((t) => t.id === 'TSK-106').state.key, 'done');
+  // And the other way: fresh by the export time, not current for the caller.
+  const stale = readBoard(sampleJson(), { now: '2026-12-25T18:00:00Z', age: { current: false, asOf: '2026-12-20T08:00:00Z' } });
+  assert.deepEqual(boardAge(stale), { hours: null, old: true, asOf: '2026-12-20T08:00:00Z' });
+  const state = taskViews(stale).find((t) => t.id === 'TSK-106').state;
+  assert.equal(state.key, 'unknown');
+  assert.deepEqual(state.reasons, [{ key: 'board_old', detail: 'the board is not current' }]);
+  assert.deepEqual(state.lastKnown, { key: 'done', label: 'Done', at: '2026-12-20T08:00:00Z' });
+  assert.equal(state.source.at, '2026-12-20T08:00:00Z');
+  for (const bad of [{ current: 'no', asOf: '2026-12-20T08:00:00Z' }, { current: false }, { current: false, asOf: 'last week' }, 'old']) {
+    assert.throws(() => readBoard(sampleJson(), { age: bad }), BoardError);
+  }
+});
+
 test('without a time of the read no age is checked, and a time that is no ISO time is refused', () => {
-  assert.deepEqual(boardModule.boardAge(board), { hours: null, old: false });
+  assert.deepEqual(boardModule.boardAge(board), { hours: null, old: false, asOf: '2026-12-25T17:54:00Z' });
   assert.throws(() => readBoard(sampleJson(), { now: 'yesterday' }), BoardError);
   const doc = sampleJson();
   doc.repository.as_of = 'no time';

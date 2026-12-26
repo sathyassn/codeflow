@@ -64,14 +64,15 @@ const tasks = taskViews(board);
 | The work is on `main` and the record does not say `complete` | The state is Merged. |
 | The record says `complete` and no merge on `main` was found | The state is Not proven. |
 | `now` is more than 24 hours after `repository.as_of` | Each state is Unknown, and the sign adds "last known" with the state and the time of the board. Priority, dates and people stay. |
-| No `now` is given | No age is checked. The reader never uses the clock of the browser. |
+| `age` is given: `{ current, asOf }` | The reader takes this verdict of its caller and calculates no age of its own. `now` is not used. With `current: false` each state is Unknown, and "last known" carries `asOf`. |
+| Neither `now` nor `age` is given | No age is checked. The reader never uses the clock of the browser. |
 | A `project` is given | Each task carries it. `taskKey` gives "Ferry app/TSK-102", so the tasks of two boards can stand in one list. The places of the queue use the same key. |
 
 `readFleetStates` reads the states of a document of Agent Fleet with the schema `agent-fleet-hub/v1`.
 The Rust program calculated these states. The function gives each state object its words from `look/states.json`.
 A value with the basis `reported` keeps the name of who wrote it and the time.
 A source with a problem, and a value, kind or basis that this version does not know, gives Unknown with the reason.
-When the state object of an old source holds `last_known`, the sign adds "last known" with that state and its time.
+When the state object of an old source holds `last_known` (`value`, `name`, `at`), the sign adds "last known" with that state and its time. The value decides which state it was.
 
 ```tsx
 import { readFleetStates } from 'cf-ui/board';
