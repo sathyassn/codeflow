@@ -596,7 +596,7 @@ together.
 
 | Shipped workflow | When it runs |
 |---|---|
-| `codeflow-ci.yml`, the hosted test gate | On every pull request, including those targeting integration branches: `essential` when configured and `full` otherwise. Pushes to `main` or `master`, scheduled runs and manual runs always use `full` |
+| `codeflow-ci.yml`, the hosted test gate | On every pull request, including those targeting integration branches, and on every push to `main` or `master`: `essential` when a short test would run there, and `full` otherwise. While the pinned `codeflow` is older than 4.3.0, these runs use `full`. The nightly run and manual runs always use `full` |
 | `codeflow-registry.yml` | Also on pushes to `integration/**` |
 
 The next table describes a **target design** in which only pull requests into
