@@ -755,6 +755,13 @@ its remotes live, so a narrow fetch cannot hide work.
 - With `--offline` it starts no network or host process. Two runs on the
   same repository give the same bytes, because the document holds no clock
   time and its `as_of` is the committer time of the commit read.
+- With `--at <commit>` it describes that commit of `main` instead of the
+  checkout: the records, `main`, the goal and the stamp are read at that
+  commit, so a board matches a fetched `main` when the checkout is behind.
+  The export refuses a commit that is not on the first-parent history of
+  `main`. When the checkout is not that commit, readiness cannot be read,
+  and an open task without a branch is `unknown` with the reason
+  `source_old`.
 - It writes nothing to the repository. Local full test runs are read from
   the CodeFlow home, so another machine sees them as `unknown`.
 - `codeflow board check <file>` exits 0 for a valid document, and 1 with

@@ -160,7 +160,14 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    sorted keys and no insignificant white space by `serde_json`. The file
    is the same document, pretty-printed, with a final newline. The online
    export adds `host.read_at`, which is the clock time; it is excluded from
-   the determinism claim.
+   the determinism claim. `--at <commit>` describes a named commit of
+   `main` instead of the checkout, so a board can match a `main` fetched
+   while the checkout is behind. The records, the goal, the merge search,
+   the main tests, the release tags and the stamp are read at that commit.
+   A commit that is not on the first-parent history of `main` is refused.
+   Readiness reads the working tree; when the checkout is not the named
+   commit, readiness is `null` with `source_old`, and an open task without
+   a branch is `unknown`.
 
 10. **The export reuses the existing readers and adds no dependency.**
     Records load through `workgraph::store`; readiness comes from

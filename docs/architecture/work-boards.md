@@ -65,12 +65,12 @@ a change of the format.
 
 | Field | Content |
 |---|---|
-| `commit` | The commit read (full SHA) |
-| `branch` | The branch checked out, or `null` when detached |
+| `commit` | The commit read (full SHA): the checkout, or the commit `--at` names |
+| `branch` | The branch checked out, or `null` when detached. With `--at`, the name of the ref read for `main`, such as `origin/main` |
 | `commit_time` | Committer time of `commit`, UTC |
 | `as_of` | The time staleness is judged against: `--as-of`, else `commit_time` offline |
-| `uncommitted_changes` | `true` or `false` |
-| `main` | Fact: `ref`, `commit` and `fetched_at` of the ref read for `main` |
+| `uncommitted_changes` | `true` or `false`. Always `false` with `--at`, which does not read the working tree |
+| `main` | Fact: `ref`, `commit` and `fetched_at` of the ref read for `main`. With `--at`, `commit` is the named commit, not the ref's tip |
 | `shallow` | `true` when the clone is shallow |
 | `codeflow_version` | The version of the binary that wrote the export |
 | `codeflow_source` | The source commit embedded in that binary |
@@ -162,6 +162,20 @@ the top; the first that matches decides.
 An epic's `state` combines the states of its tasks that are not cancelled:
 `done` when all are `done`, else the least advanced known state, else
 `unknown`.
+
+## A named commit of main
+
+`codeflow board export --at <commit>` describes that commit of `main`
+instead of the checkout. The commit must be on the first-parent history of
+the ref read for `main`; any other commit is refused, including one that a
+merge brought in through its second parent. The task and epic records, the
+goal, the merge search, the main tests and the release tags are read at
+the named commit. Task branches, local test runs and the host are read as
+they are now. Readiness reads the working tree, so it is read only when the
+checkout is the named commit with no changes. Otherwise each open task's
+`readiness` is `null` with the reason `source_old`, and an open task
+without a branch is `unknown`, because `on_hold` and `to_do` cannot be told
+apart without readiness. Without `--at` the export describes the checkout.
 
 ## Order and bytes
 
