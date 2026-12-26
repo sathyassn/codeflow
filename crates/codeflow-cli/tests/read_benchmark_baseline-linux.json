@@ -11,13 +11,13 @@
       "wall_ms": 41062,
       "latency_ratio": 403.83,
       "peak_kib": 203620,
-      "git_processes": 500
+      "git_processes": 501
     },
     "status": {
       "wall_ms": 48385,
       "latency_ratio": 475.85,
       "peak_kib": 193272,
-      "git_processes": 500
+      "git_processes": 501
     },
     "validate --docs": {
       "wall_ms": 1564,
@@ -29,8 +29,9 @@
       "wall_ms": 45544,
       "latency_ratio": 447.91,
       "peak_kib": 198964,
-      "git_processes": 500
+      "git_processes": 501
     }
   },
+  "git_processes_reason": "501 for orient, status and work next: 500 git cherry calls, one for each squashed branch (50 on each of the 10 lines), and one git diff-tree for all lines together, which made the session start faster in 4.3.0",
   "recorded_on": "linux-x86_64"
 }
