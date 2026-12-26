@@ -1,0 +1,543 @@
+{
+  "damaged_records": [],
+  "digest": "sha256:8779ef15f8fae533c88f1f164f41a5b3f61017acd6afe89d06992a6bdd6a6196",
+  "epics": [
+    {
+      "blockers": {
+        "missing": null,
+        "source": "record:project-management/epics/EPC-064.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": [],
+        "visibility": "repository"
+      },
+      "id": "EPC-064",
+      "people": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "priority": {
+        "missing": "no priority in the record",
+        "source": "record:project-management/epics/EPC-064.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": null,
+        "visibility": "repository"
+      },
+      "record_status": {
+        "missing": null,
+        "source": "record:project-management/epics/EPC-064.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": "planning",
+        "visibility": "repository"
+      },
+      "state": {
+        "reasons": [
+          "TSK-1740 is not_started",
+          "TSK-1741 is in_progress"
+        ],
+        "value": "not_finished"
+      },
+      "target_date": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "title": "Work Boards: CodeFlow repo board, render, diff, and change-set contract"
+    }
+  ],
+  "goal": {
+    "missing": null,
+    "source": "record:project-management/goal.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+    "value": {
+      "deliveries": [
+        {
+          "epic": "EPC-064",
+          "outcome": {
+            "missing": null,
+            "source": "record:project-management/epics/EPC-064.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+            "value": "After this merges, operators and automation can export, verify, render offline, diff, and (once item 2699 authorizes change-set PR creation) apply repository-backed Work Boards snapshots through embedded schemas and existing workgraph rules.",
+            "visibility": "repository"
+          },
+          "priority": {
+            "missing": "no priority in the record",
+            "source": "record:project-management/epics/EPC-064.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+            "value": null,
+            "visibility": "repository"
+          },
+          "result": {
+            "reasons": [
+              "TSK-1740 is not_started",
+              "TSK-1741 is in_progress"
+            ],
+            "value": "not_finished"
+          },
+          "target_date": {
+            "missing": "not supported by this version",
+            "source": null,
+            "value": null,
+            "visibility": null
+          },
+          "title": "Work Boards: CodeFlow repo board, render, diff, and change-set contract"
+        }
+      ],
+      "finished_when": [
+        {
+          "id": "FW-1",
+          "proven_by": [
+            {
+              "item": "TSK-1740",
+              "result": {
+                "reasons": [
+                  "TSK-1740 is not_started"
+                ],
+                "value": "not_proven"
+              }
+            },
+            {
+              "item": "TSK-1741",
+              "result": {
+                "reasons": [
+                  "TSK-1741 is in_progress"
+                ],
+                "value": "not_proven"
+              }
+            }
+          ],
+          "result": {
+            "reasons": [
+              "TSK-1740 is not proven",
+              "TSK-1741 is not proven"
+            ],
+            "value": "not_proven"
+          },
+          "text": "codeflow board export and codeflow board check run on main."
+        },
+        {
+          "id": "FW-2",
+          "proven_by": [
+            {
+              "item": "test:docs-portal",
+              "result": {
+                "reasons": [
+                  "no full test run of commit e63d24f157b5 under the CodeFlow home on this machine"
+                ],
+                "value": "unknown"
+              }
+            }
+          ],
+          "result": {
+            "reasons": [
+              "test:docs-portal is unknown"
+            ],
+            "value": "unknown"
+          },
+          "text": "The docs portal check passes on main."
+        }
+      ],
+      "goal": "Each repository shows its goal, its deliveries in order and the calculated state of its work.",
+      "next_delivery": {
+        "reasons": [
+          "EPC-064 is the first delivery in the order and is not_finished"
+        ],
+        "value": "EPC-064"
+      }
+    },
+    "visibility": "repository"
+  },
+  "repository": {
+    "as_of": "2026-12-25T23:05:14Z",
+    "branch": "task/TSK-1741-board-export",
+    "codeflow_source": "e63d24f157b5c9ab1b84fe993d1057434d91f862",
+    "codeflow_version": "4.2.0",
+    "commit": "e63d24f157b5c9ab1b84fe993d1057434d91f862",
+    "commit_time": "2026-12-25T23:05:14Z",
+    "host": null,
+    "main": {
+      "missing": null,
+      "source": "git",
+      "value": {
+        "commit": "e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "fetched_at": "2026-12-25T23:07:54Z",
+        "ref": "refs/remotes/origin/main"
+      },
+      "visibility": "host"
+    },
+    "mode": "offline",
+    "shallow": false,
+    "uncommitted_changes": false
+  },
+  "schema": "board/v1",
+  "sources": [
+    {
+      "id": "gate-runs",
+      "missing": null,
+      "read": true,
+      "visibility": "this_machine"
+    },
+    {
+      "id": "git",
+      "missing": null,
+      "read": true,
+      "visibility": "repository"
+    },
+    {
+      "id": "host",
+      "missing": "not read: --offline",
+      "read": false,
+      "visibility": "host"
+    },
+    {
+      "id": "records",
+      "missing": null,
+      "read": true,
+      "visibility": "repository"
+    }
+  ],
+  "tasks": [
+    {
+      "blockers": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": [],
+        "visibility": "repository"
+      },
+      "depends_on": [],
+      "epic": null,
+      "facts": {
+        "approved_commit": {
+          "missing": null,
+          "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": {
+            "by": "record",
+            "commit": "fa50a8d306c993de6bb17620dc0233ba19368fb7"
+          },
+          "visibility": "repository"
+        },
+        "branch_head": {
+          "missing": "no local or remote-tracking branch carries TSK-1736",
+          "source": "git",
+          "value": null,
+          "visibility": null
+        },
+        "last_full_test": {
+          "missing": "no full test run of a TSK-1736 commit under the CodeFlow home on this machine; host not read: --offline",
+          "source": "gate-runs",
+          "value": null,
+          "visibility": "this_machine"
+        },
+        "merge_on_main": {
+          "missing": "no commit on the first-parent history of main matches a rule for TSK-1736; the history was read in full",
+          "source": "git",
+          "value": null,
+          "visibility": "repository"
+        }
+      },
+      "id": "TSK-1736",
+      "on_main": {
+        "reasons": [
+          "no merge on main names TSK-1736 by any rule",
+          "63cd43f96 mentions TSK-1736 in its subject, which does not count"
+        ],
+        "value": "not_found"
+      },
+      "people": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "priority": {
+        "missing": "no priority in the record",
+        "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": null,
+        "visibility": "repository"
+      },
+      "readiness": {
+        "reasons": [
+          "the task is closed in its record"
+        ],
+        "value": null
+      },
+      "ready_to_merge": {
+        "reasons": [
+          "no branch head"
+        ],
+        "value": "no"
+      },
+      "record_status": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": "complete",
+        "visibility": "repository"
+      },
+      "state": {
+        "reasons": [
+          "the record says complete",
+          "on_main is not_found"
+        ],
+        "value": "not_proven"
+      },
+      "title": "Assemble v4.1.0 CHANGELOG from changelog.d fragments"
+    },
+    {
+      "blockers": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1740.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": [],
+        "visibility": "repository"
+      },
+      "depends_on": [],
+      "epic": "EPC-064",
+      "facts": {
+        "approved_commit": {
+          "missing": "no acceptance block in the record; host not read: --offline",
+          "source": "record:project-management/tasks/TSK-1740.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
+        "branch_head": {
+          "missing": "no local or remote-tracking branch carries TSK-1740",
+          "source": "git",
+          "value": null,
+          "visibility": null
+        },
+        "last_full_test": {
+          "missing": "no branch head to test",
+          "source": "gate-runs",
+          "value": null,
+          "visibility": "this_machine"
+        },
+        "merge_on_main": {
+          "missing": "no commit on the first-parent history of main matches a rule for TSK-1740; the history was read in full",
+          "source": "git",
+          "value": null,
+          "visibility": "repository"
+        }
+      },
+      "id": "TSK-1740",
+      "on_main": {
+        "reasons": [
+          "no merge on main names TSK-1740 by any rule"
+        ],
+        "value": "not_found"
+      },
+      "people": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "priority": {
+        "missing": "no priority in the record",
+        "source": "record:project-management/tasks/TSK-1740.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": null,
+        "visibility": "repository"
+      },
+      "readiness": {
+        "reasons": [
+          "every dependency is complete and no branch carries the task"
+        ],
+        "value": "ready"
+      },
+      "ready_to_merge": {
+        "reasons": [
+          "no branch head"
+        ],
+        "value": "no"
+      },
+      "record_status": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1740.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": "todo",
+        "visibility": "repository"
+      },
+      "state": {
+        "reasons": [
+          "the record says todo",
+          "no branch head",
+          "readiness is ready"
+        ],
+        "value": "not_started"
+      },
+      "title": "Work boards: ADR, board/v1 and board-change-set/v1 schemas embedded in binary, ontology mapping table, and capability registry entry"
+    },
+    {
+      "blockers": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1741.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": [],
+        "visibility": "repository"
+      },
+      "depends_on": [
+        "TSK-1740"
+      ],
+      "epic": "EPC-064",
+      "facts": {
+        "approved_commit": {
+          "missing": "no acceptance block in the record; host not read: --offline",
+          "source": "record:project-management/tasks/TSK-1741.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
+        "branch_head": {
+          "missing": null,
+          "source": "git",
+          "value": {
+            "commit": "e63d24f157b5c9ab1b84fe993d1057434d91f862",
+            "ref": "refs/heads/task/TSK-1741-board-export"
+          },
+          "visibility": "this_machine"
+        },
+        "last_full_test": {
+          "missing": "no full test run of e63d24f157b5 under the CodeFlow home on this machine; host not read: --offline",
+          "source": "gate-runs",
+          "value": null,
+          "visibility": "this_machine"
+        },
+        "merge_on_main": {
+          "missing": "no commit on the first-parent history of main matches a rule for TSK-1741; the history was read in full",
+          "source": "git",
+          "value": null,
+          "visibility": "repository"
+        }
+      },
+      "id": "TSK-1741",
+      "on_main": {
+        "reasons": [
+          "the branch head e63d24f157b5 is on the first-parent history of main, so the branch has no commits of its own",
+          "no merge on main names TSK-1741 by any rule"
+        ],
+        "value": "not_found"
+      },
+      "people": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "priority": {
+        "missing": "no priority in the record",
+        "source": "record:project-management/tasks/TSK-1741.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": null,
+        "visibility": "repository"
+      },
+      "readiness": {
+        "reasons": [
+          "a visible, unlanded branch carries the task: task/TSK-1741-board-export"
+        ],
+        "value": "active"
+      },
+      "ready_to_merge": {
+        "reasons": [
+          "the branch has no commits of its own",
+          "no approved commit",
+          "no passed full test run of the branch head"
+        ],
+        "value": "no"
+      },
+      "record_status": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1741.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": "todo",
+        "visibility": "repository"
+      },
+      "state": {
+        "reasons": [
+          "the record says todo",
+          "branch head e63d24f157b5 exists",
+          "ready_to_merge is no"
+        ],
+        "value": "in_progress"
+      },
+      "title": "Work boards: codeflow board export and board check (store/readiness reuse, per-target stamp, PR linkage, --offline, canonical SHA-256 digest, golden tests)"
+    },
+    {
+      "blockers": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": [],
+        "visibility": "repository"
+      },
+      "depends_on": [],
+      "epic": null,
+      "facts": {
+        "approved_commit": {
+          "missing": null,
+          "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": {
+            "by": "record",
+            "commit": "01ac02498ecedc7e1dee8a9a0acb0f83c8a88dc3"
+          },
+          "visibility": "repository"
+        },
+        "branch_head": {
+          "missing": "no local or remote-tracking branch carries TSK-1749",
+          "source": "git",
+          "value": null,
+          "visibility": null
+        },
+        "last_full_test": {
+          "missing": "no full test run of a TSK-1749 commit under the CodeFlow home on this machine; host not read: --offline",
+          "source": "gate-runs",
+          "value": null,
+          "visibility": "this_machine"
+        },
+        "merge_on_main": {
+          "missing": null,
+          "source": "git",
+          "value": {
+            "commit": "9b4a5c048662cb21935cc6054d863f099b9908c2",
+            "found_by": "squash_subject",
+            "pr": 1030,
+            "time": "2026-12-20T21:44:59Z"
+          },
+          "visibility": "repository"
+        }
+      },
+      "id": "TSK-1749",
+      "on_main": {
+        "reasons": [
+          "squash_subject: 9b4a5c048662 fix(guard): fix three Windows v4.1.0 RC test failures (TSK-1749) (#1030)"
+        ],
+        "value": "proven"
+      },
+      "people": {
+        "missing": "not supported by this version",
+        "source": null,
+        "value": null,
+        "visibility": null
+      },
+      "priority": {
+        "missing": "no priority in the record",
+        "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": null,
+        "visibility": "repository"
+      },
+      "readiness": {
+        "reasons": [
+          "the task is closed in its record"
+        ],
+        "value": null
+      },
+      "ready_to_merge": {
+        "reasons": [
+          "the task is on main"
+        ],
+        "value": "no"
+      },
+      "record_status": {
+        "missing": null,
+        "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+        "value": "complete",
+        "visibility": "repository"
+      },
+      "state": {
+        "reasons": [
+          "the record says complete",
+          "on_main is proven"
+        ],
+        "value": "on_main"
+      },
+      "title": "Fix three v4.1.0 Windows RC CI blockers"
+    }
+  ]
+}
