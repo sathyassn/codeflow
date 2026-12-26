@@ -494,6 +494,37 @@ fn a_joined_path_keeps_its_refusal_when_the_program_does_more() {
 const JOINED_CLONE: &str =
     "python3 -c 'cp.run([\"git\", \"clone\", \"https://example.com/%s.git\" % name])'";
 
+/// A substitution method never joins its pattern to its replacement, so the
+/// two do not make a protected name. A protected name a substitution
+/// writes, and a join of other arguments, still refuse.
+#[test]
+fn a_substitution_does_not_join_its_pattern_to_its_replacement() {
+    let wrong = other_than(
+        false,
+        &[
+            "python3 -c 'open(\"out.txt\", \"w\").write(s.replace(\"policy\", \".json\"))'",
+            "python3 -c 'import re; open(\"out.txt\", \"w\").write(re.sub(\"policy\", \".json\", s))'",
+            "node -e 'fs.writeFileSync(\"out.txt\", s.replaceAll(\"policy\", \".json\"))'",
+            "ruby -e 'File.write(\"out.txt\", s.gsub(\"policy\", \".json\"))'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let wrong = other_than(
+        true,
+        &[
+            "python3 -c 'open(d.replace(\"x\", \"/policy.json\"), \"w\")'",
+            "python3 -c 'open(s.replace(\"x\", \"@R@/.codeflow/policy.json\"), \"w\")'",
+            "python3 -c 'open(s.replace(\"@R@/.codeflow/policy.json\", \"x\"), \"w\")'",
+            "node -e 'fs.writeFileSync(d.replaceAll(\"x\", \"/policy.json\"), \"x\")'",
+            "ruby -e 'File.write(d.gsub(\"x\", \"/policy.json\"), \"x\")'",
+            "python3 -c 'open(re.sub(\"x\", \"pol\", \"icy.json\"), \"w\")'",
+            "python3 -c 'open(replace(\"pol\", \"icy.json\"), \"w\")'",
+            "python3 -c 'open(s.f(\"pol\", \"icy.json\"), \"w\")'",
+        ],
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The everyday side of the tests above: routes, printed text, lists, search
 /// patterns and ordinary joins keep their verdict.
 #[test]

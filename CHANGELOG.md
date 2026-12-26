@@ -49,7 +49,9 @@ erratum below, never an edit of the section.
 <!-- codeflow:release-impact patch -->
 - **The guard also refuses a protected file whose path a program joins from
   several texts.** It reads joined and appended texts, the arguments of one call
-  and format fields. A guard does not replace reading a command.
+  and format fields. It does not join the pattern of a substitution method,
+  such as `replace`, `re.sub` or `gsub`, to its replacement. A guard does not
+  replace reading a command.
 
 <!-- codeflow:release-impact minor -->
 - **A unit of work gets one review, one repair and one check of the repair.** If
