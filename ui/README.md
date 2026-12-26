@@ -139,6 +139,8 @@ The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
 - No test runs in a browser yet. The tests render each part to markup on the server.
 - `look/MANIFEST.json` names the draft of the look, `8.0.0-draft.3`. The version of the package stands in `MANIFEST.json` and `package.json`.
 - `look/cf-ui.js` and the sheets of the look are copies and are not changed here. Four faults of the look are written down for its owner; `parts/parts.css` and `repairAddressMark` hold a repair for two of them.
+- When a browser refuses the repair of a broken mark in the address, the mark stays, and the script of the look can stop before the filters work. Reloading the page without the mark helps.
+- `setProgramAddress` counts for the whole program. A server that draws pages for more than one address at the same time is not supported.
 - The reader checks a state word against the same document only. It cannot see whether the export itself read Git correctly.
 - The states Archived and Replaced are not part of this version.
 - The package is private and is not published to a registry.
