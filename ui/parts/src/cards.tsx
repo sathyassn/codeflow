@@ -1,6 +1,7 @@
 // Delivery card and project row: what Home and the goal show.
 import { STATE_ORDER, STATES } from '../../board/index.js';
 import type { DeliveryView, Source, StateCounts, StateKey } from '../../board/index.js';
+import { programAddress } from './address.js';
 import { timeWord } from './dates.js';
 import { cx, Priority, safeState, SourceMark, StateSign, type PartProps } from './marks.js';
 import { DueDate } from './surfaces.js';
@@ -15,15 +16,25 @@ interface OpenTitleProps {
  * An address from a record is a link only when it leads to an allowed place: an `https:` address, or a place of the program itself
  * (a path that starts with one `/`, with `./` or `../`, a `#` mark or a `?` query). Every other address gives `null`:
  * `javascript:`, `data:`, `http:`, an address with another scheme, `//host`, a backslash or a control character.
+ *
+ * A place of the program is resolved here against the address of the program (`programAddress`), never against the base address of the page,
+ * and it is allowed only when the result has the same origin. What comes back is that full, checked address, and the link is drawn with it.
+ * So a `<base>` element in the page cannot send the click elsewhere. Where the address of the program is not known, such a place gives `null`.
  */
-export function allowedHref(href: string | null | undefined): string | null {
+export function allowedHref(href: string | null | undefined, program: string | null = programAddress()): string | null {
   if (typeof href !== 'string') return null;
   const address = href.trim();
   // A browser drops tab and line break inside an address and reads a backslash as a slash, so "java\tscript:" and "/\host" are refused as a whole.
   if (address === '' || /[\u0000-\u001f\u007f\\]/.test(address)) return null;
   if (/^https:\/\/[^/?#\s]/i.test(address)) return address;
-  if (/^(\/(?!\/)|\.\.?\/|#|\?)/.test(address)) return address;
-  return null;
+  if (!/^(\/(?!\/)|\.\.?\/|#|\?)/.test(address) || program === null) return null;
+  try {
+    const home = new URL(program), to = new URL(address, home);
+    if (to.origin !== home.origin || to.origin === 'null' || (to.protocol !== 'https:' && to.protocol !== 'http:')) return null;
+    return to.href;
+  } catch {
+    return null;
+  }
 }
 
 /** A title that opens something: a link with an allowed `href`, a button with `onOpen`, else plain text. */
@@ -82,8 +93,9 @@ export interface ProjectRowProps extends PartProps {
   /** From `countStates`. It draws the bar. */
   counts: StateCounts;
   /**
-   * The numbers that came with the data, such as `counts.done` and `counts.tasks` of the board. The row then shows these and does not count again.
-   * Without them it counts Done and Merged among all tasks that are not cancelled. A task that is Unknown or Not proven is a task: it is counted and named.
+   * The numbers that came with the data, such as `counts.done` and `counts.tasks` of the board.
+   * The row always counts the checked rows itself: Done and Merged among all tasks that are not cancelled. A task that is Unknown or Not proven is a task: it is counted and named.
+   * When the numbers of the data say something else, the row shows what it counted and adds "last known: the document says ...". Done is never higher than the rows prove.
    * When the source is not verified, the numbers of the data are old. They are shown as last known, with the time of the source.
    */
   done?: number;
@@ -106,9 +118,14 @@ export function ProjectRow({ name, counts, done, total, next = null, source, asO
   const all = bar.reduce((sum, k) => sum + n(k), 0), any = STATE_ORDER.some((k) => n(k) > 0);
   const words = bar.map((k) => `${n(k)} ${STATES[k].label}`).join(', ');
   const current = source.kind === 'verified', given = done !== undefined && total !== undefined;
-  let numbers: string;
-  if (current) numbers = `${done ?? n('done') + n('merged')} of ${total ?? all} done`;
-  else if (given) numbers = `last known: ${done} of ${total} done${source.at ? `, ${timeWord(source.at)}` : ''}`;
+  // Done is what the checked rows prove: Done and Merged. A number of the document never raises it.
+  // The totals of the document agree when they name the same Done, and the same total with or without the cancelled tasks.
+  const proven = n('done') + n('merged'), agrees = given && done === proven && (total === all || total === all + n('cancelled'));
+  let numbers: string, differs: string | null = null;
+  if (current) {
+    numbers = `${proven} of ${agrees ? total : all} done`;
+    if (given && !agrees) differs = `last known: the document says ${done} of ${total} done`;
+  } else if (given) numbers = `last known: ${done} of ${total} done${source.at ? `, ${timeWord(source.at)}` : ''}`;
   else numbers = all === 1 ? '1 task' : `${all} tasks`;
   return (
     <div id={id} className={cx('cfc-item', 'cfc-project', className)}>
@@ -126,6 +143,7 @@ export function ProjectRow({ name, counts, done, total, next = null, source, asO
         <span className="cfc-quiet">No tasks</span>
       ) : null}
       {all > 0 || given ? <span className="cfc-num">{numbers}</span> : null}
+      {differs ? <span className="cfc-quiet" data-differs="">{differs}</span> : null}
       {aside.length > 0 ? <span className="cfc-quiet">{aside.map((k) => `${n(k)} ${STATES[k].label}`).join(', ')}</span> : null}
       <SourceMark source={source} short />
     </div>

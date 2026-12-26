@@ -284,6 +284,31 @@ test('a board without a time of its read and without a verdict backs no state: U
   assert.equal(countStates(taskViews(bare)).done, 0);
 });
 
+test('a board that is stamped after the time of the read is Unknown; two minutes between clocks are allowed', () => {
+  const { boardAge, taskViews, CLOCK_DIFFERENCE_MINUTES } = boardModule;
+  assert.equal(CLOCK_DIFFERENCE_MINUTES, 2);
+  // The sample is as of 17:54:00. Read at 17:52:00, the board is two minutes ahead: that is allowed.
+  const near = readBoard(sampleJson(), { now: '2026-12-25T17:52:00Z' });
+  assert.equal(boardAge(near).old, false);
+  assert.equal(taskViews(near).find((t) => t.id === 'TSK-106').state.key, 'done');
+  assert.equal(boardSource(near).kind, 'verified');
+  // Read at 17:51:59, it is ahead by one second more.
+  for (const now of ['2026-12-25T17:51:59Z', '2026-12-25T09:00:00Z', '2026-12-01T00:00:00Z']) {
+    const ahead = readBoard(sampleJson(), { now });
+    assert.equal(boardAge(ahead).old, true, now);
+    assert.equal(boardAge(ahead).judged, true, now);
+    for (const t of taskViews(ahead)) {
+      assert.equal(t.state.key, 'unknown', t.id);
+      assert.deepEqual(t.state.reasons, [{ key: 'board_in_future', detail: 'the time of the board lies in the future' }], t.id);
+      assert.equal(t.state.source.kind, 'unknown', t.id);
+    }
+    assert.equal(taskViews(ahead).find((t) => t.id === 'TSK-106').state.lastKnown.label, 'Done');
+    assert.equal(boardSource(ahead).kind, 'unknown');
+    assert.equal(boardSource(ahead).missing, 'the time of the board lies in the future');
+    assert.equal(countStates(taskViews(ahead)).done, 0);
+  }
+});
+
 test('a board for which Git was not read backs no state', () => {
   const notRead = sampleJson();
   notRead.sources.find((s) => s.id === 'git').read = false;

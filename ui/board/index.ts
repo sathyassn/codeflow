@@ -178,10 +178,13 @@ export function boardAge(board: Board): { hours: number | null; old: boolean; as
   if (read?.age) return { hours: null, old: !read.age.current, asOf: read.age.asOf, judged: true };
   const now = read?.now ?? null;
   if (now === null) return { hours: null, old: true, asOf, judged: false };
-  const hours = (Date.parse(now) - Date.parse(asOf)) / 3_600_000;
-  // A time that cannot be read counts as old.
-  return Number.isFinite(hours) ? { hours, old: hours > BOARD_OLD_HOURS, asOf, judged: true } : { hours: null, old: true, asOf, judged: true };
+  const passed = Date.parse(now) - Date.parse(asOf), hours = passed / 3_600_000;
+  // A time that cannot be read counts as old. So does a board that is stamped after the time of the read: `hours` is then below zero.
+  return Number.isFinite(hours) ? { hours, old: hours > BOARD_OLD_HOURS || passed < -CLOCK_DIFFERENCE_MINUTES * 60_000, asOf, judged: true } : { hours: null, old: true, asOf, judged: true };
 }
+
+/** Two clocks can differ by this many minutes. A board that is stamped later than that after the time of the read backs no state. */
+export const CLOCK_DIFFERENCE_MINUTES = 2;
 
 /**
  * Accepts a parsed JSON value. Refuses anything that is not a board/v1 document with a full stamp.
@@ -264,6 +267,7 @@ function notBacked(board: Board): Reason | null {
   }
   const age = boardAge(board);
   if (!age.judged) return { key: 'age_not_known', detail: 'the age of the board is not known' };
+  if (age.old && age.hours !== null && age.hours < 0) return { key: 'board_in_future', detail: 'the time of the board lies in the future' };
   // With a verdict of the caller the limit is the caller's, so the sentence names no number of hours.
   if (age.old) return { key: 'board_old', detail: READ.get(board)?.age ? 'the board is not current' : `the board is older than ${BOARD_OLD_HOURS} hours` };
   return null;

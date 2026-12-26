@@ -5,6 +5,8 @@ import { asOf, board, boardModule, deliveries, html, parts, tasks } from './help
 const { DueDate, EmptyState, OldData, UnknownValue, DeliveryCard, ProjectRow, dueWords, historyWords, timeWord, dayDiff } = parts;
 const source = boardModule.boardSource(board);
 const due = (date, kind = 'due') => ({ date, kind, firstDate: null, moves: [], source });
+/** The made-up address of the program. A relative link is resolved against it. */
+const PROGRAM = 'https://example.invalid/app/board';
 const oldHost = { kind: 'unknown', source: 'host', run: null, at: '2026-12-25T09:10:00Z', missing: 'the host did not answer', thisMachineOnly: false };
 
 test('days are counted from the time of the export', () => {
@@ -103,7 +105,12 @@ test('DeliveryCard: a finished delivery lists nothing as missing and is not over
 });
 
 test('DeliveryCard: the outcome is a link with href and a button with onOpen', () => {
-  assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, href: '#d-2' }), /<h3><a class="cfc-open" href="#d-2">The winter timetable is in the app<\/a><\/h3>/);
+  // The tests have no window. The address of the program is set, and the link carries the full address that was checked.
+  parts.setProgramAddress(PROGRAM);
+  assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, href: '#d-2' }), /<h3><a class="cfc-open" href="https:\/\/example\.invalid\/app\/board#d-2">The winter timetable is in the app<\/a><\/h3>/);
+  parts.setProgramAddress(null);
+  // Without the address of the program a relative link is not drawn.
+  assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, href: '#d-2' }), /<h3>The winter timetable is in the app<\/h3>/);
   assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, onOpen: () => {} }), /<h3><button type="button" class="cfc-open">/);
 });
 
@@ -116,7 +123,8 @@ test('a count that comes with the data is shown as it is, and the part does not 
   const counts = boardModule.countStates(tasks);
   const given = html(ProjectRow, { name: 'Ferry app', counts, done: board.counts.done, total: board.counts.tasks, source, asOf });
   assert.match(given, new RegExp(`${board.counts.done} of ${board.counts.tasks} done`));
-  assert.match(html(ProjectRow, { name: 'Ferry app', counts, done: 40, total: 41, source, asOf }), /40 of 41 done/);
+  // The numbers of the document agree with the rows here: 2 done, and 10 tasks with the cancelled one.
+  assert.doesNotMatch(given, /data-differs|last known/);
   assert.match(html(DeliveryCard, { delivery: deliveries[0], asOf, tasks: { done: 3, of: 5 } }), /<span class="cfc-num">3 of 5 tasks done<\/span>/);
   assert.doesNotMatch(html(DeliveryCard, { delivery: deliveries[0], asOf }), /tasks done/);
   const column = html(parts.TaskBoard, { tasks: [tasks[0]], counts: { 'in-progress': 12 } });
@@ -169,9 +177,48 @@ test('ProjectRow: a project with only Unknown tasks names them as Unknown, and o
   assert.match(cancelled, /<span class="cfc-quiet">1 Cancelled<\/span>/);
 });
 
+test('ProjectRow: the numbers come from the checked rows, and a total of the document that says more is named as last known', () => {
+  const { readBoard, taskViews, countStates, boardSource } = boardModule;
+  // The document says 2 done of 10. Its row TSK-106 says done and holds no merge, so the reader shows it as Not proven: one task is proven.
+  const doc = JSON.parse(JSON.stringify(board));
+  doc.tasks.find((t) => t.id === 'TSK-106').facts.merge_on_main = { missing: { detail: 'no merge on main names TSK-106', key: 'no_merge' }, source: 'git', value: null, visibility: 'repository' };
+  const read = readBoard(doc, { now: '2026-12-25T18:00:00Z' }), counts = countStates(taskViews(read)), from = boardSource(read);
+  assert.equal(from.kind, 'verified');
+  assert.deepEqual([read.counts.done, read.counts.tasks, counts.done + counts.merged], [2, 10, 1]);
+  const out = html(ProjectRow, { name: 'Ferry app', counts, done: read.counts.done, total: read.counts.tasks, source: from, asOf });
+  assert.match(out, /<span class="cfc-num">1 of 9 done<\/span><span class="cfc-quiet" data-differs="">last known: the document says 2 of 10 done<\/span>/);
+  assert.doesNotMatch(out, /<span class="cfc-num">2 of/);
+  // Whatever the document says, the row never shows more Done than the rows prove.
+  for (const [done, total] of [[40, 41], [9, 9], [2, 3], [0, 10]]) {
+    const row = html(ProjectRow, { name: 'Ferry app', counts, done, total, source: from, asOf });
+    assert.match(row, /<span class="cfc-num">1 of 9 done<\/span>/, `${done} of ${total}`);
+    assert.match(row, new RegExp(`data-differs="">last known: the document says ${done} of ${total} done<`), `${done} of ${total}`);
+  }
+  // Numbers that agree with the rows add nothing: with or without the cancelled task in the total.
+  assert.match(html(ProjectRow, { name: 'Ferry app', counts, done: 1, total: 10, source: from, asOf }), /<span class="cfc-num">1 of 10 done<\/span><span class="cfc-quiet">2 Not proven/);
+  assert.match(html(ProjectRow, { name: 'Ferry app', counts, done: 1, total: 9, source: from, asOf }), /<span class="cfc-num">1 of 9 done<\/span><span class="cfc-quiet">2 Not proven/);
+  // Without numbers of the document the row counts alone.
+  assert.match(html(ProjectRow, { name: 'Ferry app', counts, source: from, asOf }), /<span class="cfc-num">1 of 9 done<\/span><span class="cfc-quiet">2 Not proven/);
+});
+
 test('OpenTitle: an address from a record is a link only to an https address or to a place of the program itself', () => {
   const { allowedHref } = parts;
-  for (const ok of ['https://example.invalid/runs/7', '/board/ferry-app', './goal', '../list?state=done', '#d-2', '?view=list']) assert.equal(allowedHref(ok), ok, ok);
+  assert.equal(allowedHref('https://example.invalid/runs/7'), 'https://example.invalid/runs/7');
+  // A place of the program is resolved against the address of the program, and the full address comes back.
+  const places = { '/board/ferry-app': 'https://example.invalid/board/ferry-app', './goal': 'https://example.invalid/app/goal', '../list?state=done': 'https://example.invalid/list?state=done', '#d-2': 'https://example.invalid/app/board#d-2', '?view=list': 'https://example.invalid/app/board?view=list' };
+  for (const [from, to] of Object.entries(places)) assert.equal(allowedHref(from, PROGRAM), to, from);
+  // The address of the program is not known, or is no address of a web page: no relative link.
+  for (const program of [null, 'not an address', 'file:///srv/app/index.html', 'data:text/html,x']) assert.equal(allowedHref('/board/ferry-app', program), null, String(program));
+  // In a test there is no window, so without a set address nothing is known.
+  assert.equal(parts.programAddress(), null);
+  assert.equal(allowedHref('#d-2'), null);
+  parts.setProgramAddress(PROGRAM);
+  assert.equal(parts.programAddress(), PROGRAM);
+  assert.equal(allowedHref('#d-2'), 'https://example.invalid/app/board#d-2');
+  // The link in the page carries the checked address. A base address of the page, which a browser would use for "/board", has no part in it.
+  assert.match(html(ProjectRow, { name: 'Ferry app', counts: boardModule.countStates(tasks), source, asOf, href: '/board/ferry-app' }), /<a class="cfc-open" href="https:\/\/example\.invalid\/board\/ferry-app">Ferry app<\/a>/);
+  parts.setProgramAddress(null);
+  for (const bad of ['//example.invalid/x', '/\\example.invalid', 'board', 'http://example.invalid/']) assert.equal(allowedHref(bad, PROGRAM), null, bad);
   for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', ' javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'http://example.invalid/', '//example.invalid/x', '/\\example.invalid', 'vbscript:x', 'file:///etc/hosts', 'mailto:a@example.invalid', 'https:', 'board', '', null, undefined, 7]) {
     assert.equal(allowedHref(bad), null, String(bad));
   }
@@ -213,11 +260,20 @@ test('a mark of the address with a broken percent sign is taken out before the s
   assert.equal(markIsWhole('#50%'), false);
   assert.equal(markIsWhole('#%E0%A4%A'), false);
   const calls = [];
-  const win = (hash) => ({ location: { hash, pathname: '/board', search: '?state=done' }, history: { replaceState: (...args) => calls.push(args) } });
+  const win = (hash, path = '/board') => ({ location: { hash, pathname: path, search: '?state=done', href: `https://example.invalid${path}?state=done${hash}` }, history: { replaceState: (...args) => calls.push(args) } });
   assert.equal(repairAddressMark(win('#d-2')), false);
   assert.deepEqual(calls, []);
   assert.equal(repairAddressMark(win('#50%')), true);
-  assert.deepEqual(calls, [[null, '', '/board?state=done']]);
+  assert.deepEqual(calls, [[null, '', 'https://example.invalid/board?state=done']]);
+  // A path that starts with two slashes: the new address is the full current one without its mark, so it stays on this host.
+  // Path and query alone would read "//other.invalid/x" as another host, and the browser would refuse the change with an error.
+  calls.length = 0;
+  assert.equal(repairAddressMark(win('#50%', '//other.invalid/x')), true);
+  assert.deepEqual(calls, [[null, '', 'https://example.invalid//other.invalid/x?state=done']]);
+  assert.equal(new URL(calls[0][2]).origin, 'https://example.invalid');
+  // A browser that refuses the change does not stop the start of the page.
+  const refusing = { location: { hash: '#50%', href: 'https://example.invalid/board#50%' }, history: { replaceState: () => { throw new Error('refused'); } } };
+  assert.equal(repairAddressMark(refusing), false);
   // On a server there is no window, and nothing happens.
   assert.equal(repairAddressMark(), false);
 });

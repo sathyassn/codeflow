@@ -69,6 +69,7 @@ const tasks = taskViews(board);
 | The board lists no source `git` with `read: true` | Each state is Unknown, with the reason. |
 | A row has a fault, or its id stands twice | The row is left out, and the rest of the board is read. `boardLeftOut` names each such row, and `LeftOutNote` shows the list. For a doubled id none of its rows is shown. |
 | `now` is more than 24 hours after `repository.as_of` | Each state is Unknown, and the sign adds "last known" with the state and the time of the board. Priority, dates and people stay. |
+| `repository.as_of` lies more than two minutes after `now` | Each state is Unknown with the reason "the time of the board lies in the future". Two minutes are allowed for a difference between clocks. |
 | `age` is given: `{ current, asOf }` | The reader takes this verdict of its caller and calculates no age of its own. `now` is not used. With `current: false` each state is Unknown, and "last known" carries `asOf`. |
 | Neither `now` nor `age` is given | Nobody judged the age. Each state is Unknown with the reason "the age of the board is not known", and `boardSource` is Unknown. The reader never uses the clock of the browser. |
 | A `project` is given | Each task carries it. `taskKey` gives "Ferry app/TSK-102", so the tasks of two boards can stand in one list. The places of the queue use the same key. |
@@ -91,11 +92,15 @@ const states = readFleetStates(viewDocument, { age: { current: isCurrent, asOf: 
 ```
 
 Where a count comes with the data, the part takes it: `done` and `total` of `ProjectRow`, `tasks` of `DeliveryCard`, `counts` of `TaskBoard`, and `shown`, `total` and the option counts of `FilterBar`.
-`ProjectRow` counts a task that is Unknown or Not proven as a task and names it. When its source is not verified, it shows the numbers of the data as "last known" with the time of the source.
+`ProjectRow` always counts the checked rows itself, and Done is never higher than the rows prove. A task that is Unknown or Not proven is a task: it is counted and named.
+When `done` and `total` of the data say something else, the row shows what it counted and adds "last known: the document says ...".
+When its source is not verified, it shows the numbers of the data as "last known" with the time of the source.
 
 A title is a link only when its address starts with `https://` or leads to a place of the program itself: `/path`, `./path`, `../path`, `#mark` or `?query`. `allowedHref` makes this check. Any other address leaves the title as text.
+A place of the program is resolved against the address of the program, never against the base address of the page, and it is a link only when the result has the same origin. The link carries that full address.
+In a browser the address of the program is the address of the window. A page that is drawn on a server sets it with `setProgramAddress`; without it a relative link is not drawn.
 
-A page that loads `look/cf-ui.js` calls `repairAddressMark()` before the script runs. The script stops on an address mark with a broken percent sign, such as `#50%`, and this function takes such a mark out of the address.
+A page that loads `look/cf-ui.js` calls `repairAddressMark()` before the script runs. The script stops on an address mark with a broken percent sign, such as `#50%`, and this function takes such a mark out of the full current address. It never stops the start of the page.
 
 A page that uses the parts loads `cf-ui/look/cf-ui.css` and `cf-ui/parts/parts.css`.
 `parts/src/index.ts` lists every part and the type of its properties.
