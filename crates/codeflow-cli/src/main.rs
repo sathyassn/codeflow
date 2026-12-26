@@ -151,8 +151,10 @@ enum Command {
         /// sets to `block` moves to `warn`, with one line for each. These are
         /// the commit title length, the commit body, the branch name, the
         /// sections and Summary of a pull request, one task for each pull
-        /// request and the planning order. Nothing else changes, and a second
-        /// run finds nothing to move. It counts for a pull request once the
+        /// request and the planning order. It leaves the commit body at
+        /// `block` when a commit without a footer the project requires would
+        /// otherwise only warn, and says why. Nothing else changes, and a
+        /// second run finds nothing to move. It counts for a pull request once the
         /// policy file is on its target branch, and for the hooks once it is
         /// on the default branch.
         #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only"])]
