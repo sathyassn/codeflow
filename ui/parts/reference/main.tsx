@@ -48,7 +48,7 @@ const source = boardSource(board);
 const places: Record<string, number> = { 'TSK-103': 1, 'TSK-101': 2, 'TSK-104': 3 };
 const oldHost: Source = { kind: 'unknown', source: 'host', run: null, at: '2026-12-25T09:10:00Z', missing: 'the host did not answer', thisMachineOnly: false };
 /** Typed by hand, as an agent could. The part must not show it as Done. */
-const typed = { key: 'done', label: 'Done', help: '', reasons: [], source } as ShownState;
+const typed = { key: 'done', label: 'Done', help: '', reasons: [], source, lastKnown: null } as ShownState;
 
 interface Choice<T extends string> {
   value: T;

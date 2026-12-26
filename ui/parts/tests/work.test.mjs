@@ -25,7 +25,7 @@ test('filterGroupsOf: a priority without a task stays, other empty values are le
   const groups = Object.fromEntries(filterGroupsOf(tasks).map((g) => [g.key, g]));
   assert.deepEqual(Object.keys(groups), ['state', 'priority', 'epic', 'people']);
   assert.deepEqual(groups.priority.options.map((o) => [o.value, o.count]), [['critical', 1], ['high', 1], ['normal', 3], ['low', 2], ['none', 3]]);
-  assert.equal(groups.state.options.length, 9);
+  assert.equal(groups.state.options.length, 10);
   assert.deepEqual(groups.epic.options.map((o) => o.label), ['No epic', 'EPC-004', 'EPC-005']);
   assert.deepEqual(groups.people.options.map((o) => o.label), ['Unassigned', 'pier-ops', 'quay-dev']);
   const onlyDone = filterGroupsOf(tasks.filter((t) => t.state.key === 'done'));

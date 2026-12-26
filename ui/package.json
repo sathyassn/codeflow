@@ -24,7 +24,7 @@
   "scripts": {
     "check": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
-    "test": "node --test parts/tests/",
+    "test": "node --test \"parts/tests/*.test.mjs\"",
     "page": "vite build --config parts/reference/vite.config.mjs"
   },
   "dependencies": {

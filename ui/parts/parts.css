@@ -6,7 +6,12 @@
 .cfc-open:hover { text-decoration: underline; }
 .cfc-tr .cfc-open.cfc-t { min-height: 24px; }
 
-/* ---------- board: a card that is a button ---------- */
+/* ---------- board ---------- */
+/* A hidden label in a column takes its place from the board. Without this it widens the page where the board scrolls sideways. */
+.cfc-board { position: relative; }
+/* A board can have ten columns. On a wide page each keeps a width that holds a card, and the board scrolls sideways. */
+@container (min-width: 981px) { .cfc-board { grid-template-columns: repeat(var(--cols, 4), minmax(220px, 1fr)); overflow-x: auto; padding-bottom: 6px; } }
+/* A card that is a button. */
 button.cfc-task { width: 100%; border: 0; font-family: inherit; text-align: left; cursor: pointer; }
 button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(var(--cf-lift)); }
 .cfc-task > small { color: var(--cf-text-muted); font-size: var(--cf-fs-1); }
@@ -63,7 +68,7 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 
 /* ---------- side panel ---------- */
 .cfc-side-back { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--cf-text) 28%, transparent); }
-.cfc-side { position: fixed; z-index: 41; inset: 12px 12px 12px auto; width: min(440px, calc(100vw - 24px)); overflow: auto; color: var(--cf-text); transition: transform var(--cf-dur-2) var(--cf-ease), opacity var(--cf-dur-2) var(--cf-ease); }
+.cfc-side { box-sizing: border-box; position: fixed; z-index: 41; inset: 12px 12px 12px auto; width: min(440px, calc(100vw - 24px)); overflow: auto; color: var(--cf-text); transition: transform var(--cf-dur-2) var(--cf-ease), opacity var(--cf-dur-2) var(--cf-ease); }
 .cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: translateX(24px); opacity: 0; }
 .cfc-side-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .cfc-side-h > :first-child { margin: 0; }
