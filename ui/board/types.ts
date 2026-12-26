@@ -209,6 +209,8 @@ export interface ShownState {
   readonly help: string;
   readonly reasons: readonly Reason[];
   readonly source: Source;
+  /** Set on an old board only: what the board said, and the time of the board. The state itself is then Unknown. */
+  readonly lastKnown: { readonly key: StateKey; readonly label: string; readonly at: string } | null;
 }
 
 export type PriorityValue = 'critical' | 'high' | 'normal' | 'low' | 'none' | 'unknown';

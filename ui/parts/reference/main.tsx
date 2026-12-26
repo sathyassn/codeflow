@@ -37,6 +37,8 @@ const deliveries = deliveryViews(board);
 const conditions = conditionViews(board);
 /** The states that the sample board holds, in the order of states.json. */
 const boardKeys = STATE_ORDER.filter((k) => tasks.some((t) => t.state.key === k));
+/** The same board, read two days later: older than 24 hours. */
+const oldTasks = taskViews(readBoard(structuredClone(sample), { now: '2026-12-27T17:54:00Z' }));
 const fleet = readFleetStates(sampleFleet);
 const fleetObjects = [...sampleFleet.entries, ...sampleFleet.requests, ...sampleFleet.requests.flatMap((r) => r.answers), ...sampleFleet.capabilities].map((x) => x.state);
 const source = boardSource(board);
@@ -113,6 +115,8 @@ function Page() {
           <div className="cfc-row">{boardKeys.map((k) => <StateSign key={k} state={firstOf(k).state} />)}</div>
           <div className="cfc-row">{boardKeys.map((k) => <StateSign key={k} state={firstOf(k).state} form="chip" />)}</div>
           <div className="cfc-row"><StateSign state={firstOf('on-hold').state} showReason /></div>
+          <p className="cfc-quiet">The same tasks from a board that is older than 24 hours:</p>
+          <div className="cfc-row">{oldTasks.slice(0, 3).map((t) => <StateSign key={t.id} state={t.state} />)}</div>
           <p className="cfc-quiet">The conditions of the goal, from the same board:</p>
           <ul className="cfc-list">
             {conditions.map((c) => <li className="cfc-item" key={c.id}><span className="cfc-grow">{c.text}</span><StateSign state={c.state} /></li>)}

@@ -27,6 +27,9 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 .cfc-place[data-none] { font-weight: 400; color: var(--cf-text-muted); }
 
 /* ---------- text that an agent wrote ---------- */
+/* A reason or the last known state beside a state sign. It moves to its own line where the place is narrow. */
+:is(.cfc-st, .cfc-chip) > small { font-size: var(--cf-fs-1); font-weight: 400; }
+.cfc-st:has(> small) { flex-wrap: wrap; row-gap: 0; white-space: normal; }
 .cfc-reported { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
 .cfc-reported > p { margin: 0; }
 

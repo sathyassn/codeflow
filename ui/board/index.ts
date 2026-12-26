@@ -51,8 +51,27 @@ const STAMP_FIELDS = ['commit', 'branch', 'commit_time', 'as_of', 'uncommitted_c
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** A board older than this many hours gives no state: each state is Unknown, with the last known state beside it. */
+export const BOARD_OLD_HOURS = 24;
+
+export interface ReadOptions {
+  /** ISO time of the read, from the program that sends the board. Without it no age is checked: the browser's clock is never used. */
+  now?: string;
+}
+
+const READ = new WeakMap<object, { now: string | null }>();
+
+/** The age of a board at the time of its read. `hours` is `null` when `readBoard` got no `now`. */
+export function boardAge(board: Board): { hours: number | null; old: boolean } {
+  const now = READ.get(board)?.now ?? null;
+  if (now === null) return { hours: null, old: false };
+  const hours = (Date.parse(now) - Date.parse(board.repository.as_of)) / 3_600_000;
+  // A time that cannot be read counts as old.
+  return Number.isFinite(hours) ? { hours, old: hours > BOARD_OLD_HOURS } : { hours: null, old: true };
+}
+
 /** Accepts a parsed JSON value. Refuses anything that is not a board/v1 document with a full stamp. */
-export function readBoard(json: unknown): Board {
+export function readBoard(json: unknown, options: ReadOptions = {}): Board {
   if (!isObject(json)) throw new BoardError('not a board document: the value is no object');
   if (json.schema !== 'board/v1') throw new BoardError(`not a board/v1 document: schema is ${JSON.stringify(json.schema)}`);
   const stamp = json.repository;
@@ -65,6 +84,8 @@ export function readBoard(json: unknown): Board {
     if (!Array.isArray(json[list])) throw new BoardError(`board/v1: ${list} is no list`);
   }
   if (!isObject(json.goal)) throw new BoardError('board/v1: goal is missing');
+  if (options.now !== undefined && !Number.isFinite(Date.parse(options.now))) throw new BoardError(`the time of the read is no ISO time: ${JSON.stringify(options.now)}`);
+  READ.set(json, { now: options.now ?? null });
   return json as unknown as Board;
 }
 
@@ -96,9 +117,9 @@ function factSource<T>(fact: Fact<T>, board: Board): Source {
   return source('verified', from, at, null, local);
 }
 
-function shown(key: StateKey, reasons: readonly Reason[], from: Source): ShownState {
+function shown(key: StateKey, reasons: readonly Reason[], from: Source, lastKnown: ShownState['lastKnown'] = null): ShownState {
   const words = STATES[key];
-  const state: ShownState = Object.freeze({ key, label: words.label, help: words.help, reasons, source: from });
+  const state: ShownState = Object.freeze({ key, label: words.label, help: words.help, reasons, source: from, lastKnown });
   made.add(state);
   return state;
 }
@@ -108,7 +129,16 @@ export function unreadState(): ShownState {
   return shown('unknown', [{ key: 'not_read_from_board', detail: 'not read from a board' }], source('unknown', null, null, 'not read from a board'));
 }
 
-function fromResult(result: Calculated<string> | null, notProven: boolean, board: Board): ShownState {
+/** On an old board the state is Unknown. What the board said stays beside it as the last known state, with the time of the board. */
+function aged(state: ShownState, board: Board): ShownState {
+  if (!boardAge(board).old) return state;
+  const at = board.repository.as_of, detail = `the board is older than ${BOARD_OLD_HOURS} hours`;
+  return shown('unknown', [{ key: 'board_old', detail }], source('unknown', state.source.source, at, detail), { key: state.key, label: state.label, at });
+}
+
+const fromResult = (result: Calculated<string> | null, notProven: boolean, board: Board): ShownState => aged(calculated(result, notProven, board), board);
+
+function calculated(result: Calculated<string> | null, notProven: boolean, board: Board): ShownState {
   const ok = boardSource(board);
   if (result === null) return shown('cancelled', [{ key: 'record_cancelled', detail: 'the record says cancelled' }], ok);
   if (notProven) return shown('done-merge-not-recorded', result.reasons, ok);
@@ -129,9 +159,9 @@ export const isOnMain = (key: StateKey): boolean => key === 'done' || key === 'm
  * Both facts come from the board. A record status that the board could not read leaves the state at Done.
  */
 export function taskState(task: BoardTask, board: Board): ShownState {
-  const state = fromResult(task.state, task.not_proven === true, board), record = task.record_status.value;
-  if (state.key !== 'done' || record === null || record === 'complete') return state;
-  return shown('merged', [...state.reasons, { key: 'record_open', detail: `the record says ${record}` }], state.source);
+  const state = calculated(task.state, task.not_proven === true, board), record = task.record_status.value;
+  if (state.key !== 'done' || record === null || record === 'complete') return aged(state, board);
+  return aged(shown('merged', [...state.reasons, { key: 'record_open', detail: `the record says ${record}` }], state.source), board);
 }
 export const epicState = (epic: BoardEpic, board: Board): ShownState => fromResult(epic.state, false, board);
 
@@ -167,7 +197,7 @@ export function taskViews(board: Board): TaskView[] {
       priority: priorityOf(t.priority.value, t.priority.missing?.key ?? null),
       people: names ? (t.people.value ?? []) : null,
       due: t.epic ? dueOfEpic(epics.get(t.epic), board) : null,
-      waitingFor: t.depends_on.filter((id) => { const key = states.get(id)?.key; return key === undefined || !isOnMain(key); }),
+      waitingFor: t.depends_on.filter((id) => { const s = states.get(id), key = s?.lastKnown?.key ?? s?.key; return key === undefined || !isOnMain(key); }),
       blockers: t.blockers.value ?? [],
       mergedAt: t.facts.merge_on_main.value?.time ?? null,
     }))

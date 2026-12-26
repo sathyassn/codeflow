@@ -121,6 +121,45 @@ test('deliveries keep the order of the record, with first date, moves and what i
   assert.equal(third.due, null);
 });
 
+test('a board older than 24 hours: every state is Unknown, with the last known state and its time', () => {
+  const { boardAge, taskViews, deliveryViews, conditionViews, BOARD_OLD_HOURS } = boardModule;
+  assert.equal(BOARD_OLD_HOURS, 24);
+  // The sample is as of 2026-12-25T17:54:00Z.
+  const fresh = readBoard(sampleJson(), { now: '2026-12-26T17:54:00Z' });
+  assert.deepEqual(boardAge(fresh), { hours: 24, old: false });
+  assert.equal(taskViews(fresh).find((t) => t.id === 'TSK-106').state.key, 'done');
+  assert.equal(taskViews(fresh).find((t) => t.id === 'TSK-106').state.lastKnown, null);
+
+  const old = readBoard(sampleJson(), { now: '2026-12-26T17:55:00Z' });
+  assert.equal(boardAge(old).old, true);
+  const views = taskViews(old), was = Object.fromEntries(tasks.map((t) => [t.id, t.state]));
+  for (const t of views) {
+    assert.equal(t.state.key, 'unknown', t.id);
+    assert.equal(t.state.source.kind, 'unknown', t.id);
+    assert.equal(t.state.source.at, '2026-12-25T17:54:00Z', t.id);
+    assert.deepEqual(t.state.reasons, [{ key: 'board_old', detail: 'the board is older than 24 hours' }]);
+    assert.deepEqual(t.state.lastKnown, { key: was[t.id].key, label: was[t.id].label, at: '2026-12-25T17:54:00Z' }, t.id);
+    assert.equal(isReadState(t.state), true);
+  }
+  // The other values stay.
+  const before = task('TSK-103'), after = views.find((t) => t.id === 'TSK-103');
+  assert.equal(after.priority, before.priority);
+  assert.deepEqual(after.due, before.due);
+  assert.deepEqual(after.waitingFor, before.waitingFor);
+  assert.equal(countStates(views).unknown, views.length);
+  for (const d of deliveryViews(old)) assert.equal(d.state.key, 'unknown');
+  for (const c of conditionViews(old)) assert.equal(c.state.key, 'unknown');
+  assert.equal(epicState(old.epics[0], old).lastKnown.label, epicState(board.epics[0], board).label);
+});
+
+test('without a time of the read no age is checked, and a time that is no ISO time is refused', () => {
+  assert.deepEqual(boardModule.boardAge(board), { hours: null, old: false });
+  assert.throws(() => readBoard(sampleJson(), { now: 'yesterday' }), BoardError);
+  const doc = sampleJson();
+  doc.repository.as_of = 'no time';
+  assert.equal(boardModule.boardAge(readBoard(doc, { now: '2026-12-26T00:00:00Z' })).old, true);
+});
+
 test('a board without a goal has no deliveries', () => {
   const doc = sampleJson();
   doc.goal = { value: null, source: null, visibility: 'repository', missing: { key: 'no_goal_record', detail: 'no goal record on main' } };

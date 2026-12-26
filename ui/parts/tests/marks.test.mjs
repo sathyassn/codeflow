@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { board, boardModule, html, parts, task } from './helpers.mjs';
+import { board, boardModule, html, parts, sampleJson, task } from './helpers.mjs';
 
 const { StateSign, SourceMark, ReportedNote, Priority, QueuePlace } = parts;
 const source = boardModule.boardSource(board);
@@ -87,6 +87,15 @@ test('Priority: each value has its word, and an unknown value is Unknown', () =>
   assert.match(html(Priority, { value: 'none' }), /data-v="none"[^>]*>No priority</);
   assert.match(html(Priority, { value: 'unknown' }), /data-v="unknown"[^>]*>Unknown</);
   assert.match(html(Priority, { value: 'p1' }), /data-v="unknown"/);
+});
+
+test('StateSign: on an old board it shows Unknown and the last known state with its time', () => {
+  const old = boardModule.readBoard(sampleJson(), { now: '2026-12-27T09:00:00Z' });
+  const state = boardModule.taskViews(old).find((t) => t.id === 'TSK-106').state;
+  const out = html(StateSign, { state });
+  assert.match(out, /^<span class="cfc-st" data-key="unknown"/);
+  assert.match(out, /<i class="cfc-mark" data-state="unknown" aria-hidden="true"><\/i>Unknown<small class="cfc-quiet" data-last="">last known: Done, 25 Dec, 17:54 UTC<\/small>/);
+  assert.doesNotMatch(html(StateSign, { state: task('TSK-106').state }), /last known/);
 });
 
 test('Priority: the word is never left out', () => {

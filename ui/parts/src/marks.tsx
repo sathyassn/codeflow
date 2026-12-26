@@ -28,6 +28,7 @@ export function StateSign({ state, form = 'sign', showReason = false, className,
       <i className="cfc-mark" data-state={mark} aria-hidden="true" />
       {s.label}
       {reason ? <small className="cfc-quiet">{reason}</small> : null}
+      {s.lastKnown ? <small className="cfc-quiet" data-last="">{`last known: ${s.lastKnown.label}, ${timeWord(s.lastKnown.at)}`}</small> : null}
     </span>
   );
 }
