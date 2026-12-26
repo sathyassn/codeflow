@@ -1,0 +1,201 @@
+/* Heights, lines and shadows, derived from the theme. The same for every theme. */
+[data-cf-theme]{--cf-cat-1:#257de0;--cf-cat-2:#f47230;--cf-cat-3:#00b894;--cf-cat-4:#f2a600;--cf-cat-5:#ee7fac;--cf-cat-6:#008a17;--cf-cat-7:#6a4ce2;--cf-cat-8:#ec4647;--cf-on-cat:#0b0d10}[data-cf-theme=dark]{--cf-cat-1:#338ced;--cf-cat-2:#e76624;--cf-cat-3:#00a888;--cf-cat-4:#d28e05;--cf-cat-5:#e24d8b;--cf-cat-6:#0aac23;--cf-cat-7:#9887ef;--cf-cat-8:#eb6263}
+/* Depth, version 1. Load it after the tokens and the theme files; one file for all themes, no theme writes a shadow.
+   It reads the theme roles canvas, surface-subtle, surface-raised, text, text-muted and the five text colours of state and
+   accent, and derives everything else.
+   Levels: in -1, ground 0, flat 0, card 1, up 2, float 3, block 4. DEPTH.md says what each one means. */
+
+/* ---------- 1. Light: the ground steps back, white stays on top, shadows do the rest ---------- */
+[data-cf-theme] {
+  /* The ground moves towards the theme's own sunken tone, the well a step past it. In dark each level takes a share of the
+     muted text colour, which carries the hue of the theme. */
+  --cf-tone-ground: color-mix(in oklab, var(--r-canvas), var(--r-surface-subtle) 80%);
+  --cf-tone-flat:   color-mix(in oklab, var(--cf-tone-ground), var(--r-surface-raised) 45%);
+  --cf-tone-card:   var(--r-surface-raised);
+  --cf-tone-up:     var(--r-surface-raised);
+  --cf-tone-float:  var(--r-surface-raised);
+  --cf-tone-block:  var(--r-surface-raised);
+  --cf-tone-control: var(--r-surface-raised);
+  --cf-tone-control-hover: color-mix(in oklab, var(--r-surface-raised), var(--r-text-muted) 5%);
+  --cf-tone-control-press: color-mix(in oklab, var(--r-surface-raised), var(--r-text-muted) 14%);
+  --cf-press-in: color-mix(in srgb, var(--cf-text) 8%, transparent);
+  /* In: a veil, so a well goes in on whatever it is cut into. The solid twin is for things that scroll over others. */
+  --cf-tone-in:       color-mix(in srgb, var(--r-text-muted) 9%, transparent);
+  --cf-tone-in-solid: color-mix(in oklab, var(--r-surface-subtle), var(--r-text-muted) 5%);
+  --cf-tone-track:    color-mix(in srgb, var(--r-text-muted) 20%, transparent);
+  --cf-tone-input:    color-mix(in oklab, var(--r-surface-raised), var(--r-text-muted) 2.5%);
+
+  /* Lines: one hairline inside things, one round things, one that must be seen (3 to 1) round inputs and the chosen part. */
+  --cf-line:         color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 17%);
+  --cf-line-strong:  color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 35%);
+  --cf-line-control: color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 82%);
+  --cf-ring:         color-mix(in srgb, var(--cf-text) 9%, transparent);
+  --cf-ring-up:      color-mix(in srgb, var(--cf-text) 12%, transparent);
+  /* Muted and status text move a step towards the ink, because wells and high levels take contrast away. */
+  --cf-ink-muted:    color-mix(in oklab, var(--r-text-muted), var(--cf-text) 12%);
+  --cf-ink-accent:   color-mix(in oklab, var(--r-accent-ink), var(--cf-text) 10%);
+  --cf-ink-positive: color-mix(in oklab, var(--r-positive), var(--cf-text) 14%);
+  --cf-ink-warning:  color-mix(in oklab, var(--r-warning), var(--cf-text) 10%);
+  --cf-ink-danger:   color-mix(in oklab, var(--r-danger), var(--cf-text) 10%);
+  --cf-ink-info:     color-mix(in oklab, var(--r-info), var(--cf-text) 10%);
+
+  /* The light comes from above. Edge: its fine line on a top edge. Lip: the same light on the lower rim of a well. */
+  --cf-edge: rgb(255 255 255 / 0);
+  --cf-lip:  rgb(255 255 255 / .7);
+  --cf-edge-ink: rgb(255 255 255 / .16);
+  /* Shade: near black with a trace of the theme's ink. The four parts below are all the shadow there is. */
+  --cf-shade: color-mix(in oklab, var(--cf-text) 40%, #000);
+  --cf-shade-1: color-mix(in srgb, var(--cf-shade) 5%, transparent);
+  --cf-shade-2: color-mix(in srgb, var(--cf-shade) 8%, transparent);
+  --cf-shade-3: color-mix(in srgb, var(--cf-shade) 13%, transparent);
+  --cf-shade-4: color-mix(in srgb, var(--cf-shade) 21%, transparent);
+
+  --cf-scrim-side:  color-mix(in srgb, var(--cf-shade) 24%, transparent);
+  --cf-scrim-block: color-mix(in srgb, var(--cf-shade) 42%, transparent);
+  --cf-lift: -1px; --cf-sink: 1px;
+
+  /* The shadows. Every level: ring, contact line, near shadow, far shadow. The far shadow falls 8, 16, 24, 32 px; x is always 0. */
+  --cf-shadow-in:      inset 0 1px 2px var(--cf-shade-2), inset 0 0 0 1px var(--cf-shade-1);
+  --cf-shadow-well:    inset 0 1px 2px var(--cf-shade-2), inset 0 0 0 1px var(--cf-shade-1), 0 1px 0 var(--cf-lip);
+  --cf-shadow-input:   inset 0 0 0 1px var(--cf-line-control), inset 0 2px 3px var(--cf-shade-2);
+  --cf-shadow-flat:    0 0 0 1px var(--cf-ring);
+  --cf-shadow-card:    0 0 0 1px var(--cf-ring), 0 1px 1px var(--cf-shade-1), 0 2px 4px -1px var(--cf-shade-1), 0 8px 14px -8px var(--cf-shade-3), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-up:      0 0 0 1px var(--cf-ring-up), 0 1px 1px var(--cf-shade-1), 0 4px 8px -2px var(--cf-shade-2), 0 16px 26px -12px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-float:   0 0 0 1px var(--cf-ring-up), 0 2px 4px -1px var(--cf-shade-2), 0 8px 16px -4px var(--cf-shade-3), 0 24px 40px -14px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-side:    0 0 0 1px var(--cf-ring-up), 0 2px 8px var(--cf-shade-1), 0 16px 56px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-block:   0 0 0 1px var(--cf-ring-up), 0 4px 8px -2px var(--cf-shade-2), 0 16px 32px -8px var(--cf-shade-3), 0 32px 56px -16px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-control: inset 0 0 0 1px var(--cf-line-strong), 0 1px 2px var(--cf-shade-2), 0 2px 3px -1px var(--cf-shade-1);
+  --cf-shadow-control-hover: inset 0 0 0 1px var(--cf-line-strong), 0 1px 2px var(--cf-shade-2), 0 4px 7px -2px var(--cf-shade-3);
+  --cf-shadow-chosen:  0 0 0 1px var(--cf-line-control), 0 1px 2px var(--cf-shade-3), 0 2px 4px -1px var(--cf-shade-2), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-seat:    0 0 0 1px var(--cf-ring), 0 1px 2px var(--cf-shade-2), inset 0 1px 0 var(--cf-edge);
+  --cf-shadow-ink:     0 1px 2px var(--cf-shade-3), 0 3px 5px -2px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge-ink);
+  --cf-shadow-ink-hover: 0 1px 2px var(--cf-shade-3), 0 6px 10px -3px var(--cf-shade-4), inset 0 1px 0 var(--cf-edge-ink);
+  --cf-shadow-press:   inset 0 0 0 1px var(--cf-line-strong), inset 0 2px 3px var(--cf-shade-3);
+  --cf-shadow-track:   inset 0 1px 1px var(--cf-shade-2);
+  --cf-shadow-bar:     0 1px 0 var(--cf-line), 0 6px 12px -8px var(--cf-shade-3);
+}
+
+/* ---------- 2. Dark: every level is lighter than the one below; the shadow only seats it ---------- */
+[data-cf-theme="dark"] {
+  --cf-tone-ground: var(--r-canvas);
+  --cf-tone-flat:   color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 5%);
+  --cf-tone-card:   color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 12%);
+  --cf-tone-up:     color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 18.5%);
+  --cf-tone-float:  color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 22.5%);
+  --cf-tone-block:  color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 25.5%);
+  --cf-tone-control: color-mix(in srgb, var(--cf-text) 5.5%, transparent);
+  --cf-tone-control-hover: color-mix(in srgb, var(--cf-text) 9%, transparent);
+  --cf-tone-control-press: rgb(0 0 0 / .2);
+  --cf-press-in: rgb(0 0 0 / .2);
+  --cf-tone-in:       rgb(0 0 0 / .24);
+  --cf-tone-in-solid: color-mix(in oklab, var(--r-canvas), #000 17%);
+  --cf-tone-track:    rgb(0 0 0 / .42);
+  --cf-tone-input:    rgb(0 0 0 / .26);
+
+  --cf-line:         color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 25%);
+  --cf-line-strong:  color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 42%);
+  --cf-line-control: color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 76%);
+  --cf-ring:         color-mix(in srgb, var(--cf-text) 9%, transparent);
+  --cf-ring-up:      color-mix(in srgb, var(--cf-text) 14%, transparent);
+
+  --cf-edge: rgb(255 255 255 / .07);
+  --cf-lip:  rgb(255 255 255 / .05);
+  --cf-edge-ink: rgb(255 255 255 / 0);
+  --cf-shade: #000;
+  --cf-shade-1: rgb(0 0 0 / .28); --cf-shade-2: rgb(0 0 0 / .36); --cf-shade-3: rgb(0 0 0 / .46); --cf-shade-4: rgb(0 0 0 / .6);
+  --cf-shadow-track: inset 0 0 0 1px color-mix(in srgb, var(--cf-text) 11%, transparent);
+  --cf-scrim-side: rgb(0 0 0 / .46); --cf-scrim-block: rgb(0 0 0 / .64);
+}
+
+/* ---------- 3. The names every screen uses today. Set on body, so the theme's own values above stay the source. ---------- */
+[data-cf-theme] {
+  --cf-canvas: var(--cf-tone-ground);
+  --cf-surface-subtle: var(--cf-tone-in-solid);
+  --cf-surface: var(--cf-tone-flat);
+  --cf-surface-raised: var(--cf-tone-card);
+  --cf-surface-overlay: var(--cf-tone-float);
+  --cf-text-muted: var(--cf-ink-muted); --cf-accent-ink: var(--cf-ink-accent);
+  --cf-positive: var(--cf-ink-positive); --cf-warning: var(--cf-ink-warning); --cf-danger: var(--cf-ink-danger); --cf-info: var(--cf-ink-info);
+  --cf-press: var(--cf-press-in);
+  --cf-border: var(--cf-line);
+  --cf-border-strong: var(--cf-line-strong);
+  --cf-border-control: var(--cf-line-control);
+  --cf-shadow-sheet: var(--cf-shadow-card);
+  --cf-shadow-tile: var(--cf-shadow-up);
+  --cf-shadow-pop: var(--cf-shadow-float);
+  --cf-shadow: var(--cf-shadow-side);
+  --cf-scrim: var(--cf-scrim-side);
+  --cf-fig-ground: var(--cf-tone-card); --cf-fig-rule: var(--cf-line);
+}
+
+/* The place you are in: a seat that stands up from the menu's ground. Themes with a tinted seat keep their tint. */
+
+/* ---------- 4. The levels as classes, for plain markup and for the parts ---------- */
+.cf-in    { background: var(--cf-tone-in);    box-shadow: var(--cf-shadow-in); }
+.cf-well  { background: var(--cf-tone-in-solid); box-shadow: var(--cf-shadow-well); }
+.cf-track { background: var(--cf-tone-track); box-shadow: var(--cf-shadow-track); }
+.cf-input { background: var(--cf-tone-input); box-shadow: var(--cf-shadow-input); border: 0; }
+.cf-flat  { background: var(--cf-tone-flat);  box-shadow: var(--cf-shadow-flat); }
+.cf-card  { background: var(--cf-tone-card);  box-shadow: var(--cf-shadow-card); }
+.cf-up    { background: var(--cf-tone-up);    box-shadow: var(--cf-shadow-up); }
+.cf-float { background: var(--cf-tone-float); box-shadow: var(--cf-shadow-float); }
+.cf-side  { background: var(--cf-tone-float); box-shadow: var(--cf-shadow-side); }
+.cf-block { background: var(--cf-tone-block); box-shadow: var(--cf-shadow-block); }
+.cf-ctl   { background: var(--cf-tone-control); box-shadow: var(--cf-shadow-control); border: 0; }
+.cf-ink   { background: var(--cf-text); color: var(--cf-tone-card); box-shadow: var(--cf-shadow-ink); border: 0; }
+.cf-seat  { background: var(--cf-tone-up); box-shadow: var(--cf-shadow-seat); }
+.cf-scrim-side { background: var(--cf-scrim-side); } .cf-scrim-block { background: var(--cf-scrim-block); }
+/* The chosen part of a switch stands up out of its track and stays there. */
+.cf-switch > [aria-checked="true"], .cf-switch > [aria-pressed="true"] { background: var(--cf-tone-up); box-shadow: var(--cf-shadow-chosen); }
+
+/* The hand. Things of their own lift; rows inside a card only change tone and go in. */
+.cf-ctl, .cf-ink, .cf-lifts, .cf-row { transition: background-color var(--cf-dur-1, 140ms) var(--cf-ease, ease), box-shadow var(--cf-dur-1, 140ms) var(--cf-ease, ease), transform var(--cf-dur-1, 140ms) var(--cf-ease, ease); }
+@media (hover: hover) {
+  .cf-lifts:hover { background: var(--cf-tone-up); box-shadow: var(--cf-shadow-up); transform: translateY(var(--cf-lift)); }
+  .cf-ctl:hover { background: var(--cf-tone-control-hover); box-shadow: var(--cf-shadow-control-hover); }
+  .cf-ink:hover { box-shadow: var(--cf-shadow-ink-hover); }
+  .cf-row:hover { background: var(--cf-hover); }
+}
+.cf-lifts:active { background: var(--cf-tone-card); box-shadow: var(--cf-shadow-seat); transform: none; }
+.cf-ctl:active { background: var(--cf-tone-control-press); box-shadow: var(--cf-shadow-press); }
+.cf-ink:active { box-shadow: inset 0 2px 3px rgb(0 0 0 / .3); transform: translateY(var(--cf-sink)); }
+.cf-row:active { background: var(--cf-press-in); box-shadow: inset 0 1px 3px var(--cf-shade-2); }
+/* Being carried: a board card under the pointer floats. */
+.cf-lifts.is-carried { background: var(--cf-tone-float); box-shadow: var(--cf-shadow-float); transform: translateY(-2px); }
+
+/* ---------- 6. More contrast: lines take over, shadows step back ---------- */
+@media (prefers-contrast: more) {
+  [data-cf-theme], [data-cf-theme="dark"] {
+    --cf-line: color-mix(in oklab, var(--r-canvas), var(--cf-text) 40%);
+    --cf-line-strong: color-mix(in oklab, var(--r-canvas), var(--cf-text) 62%);
+    --cf-line-control: color-mix(in oklab, var(--r-canvas), var(--cf-text) 80%);
+    --cf-ring: var(--cf-line-strong); --cf-ring-up: var(--cf-line-control);
+    --cf-ink-muted: color-mix(in oklab, var(--r-text-muted), var(--cf-text) 55%);
+    --cf-edge: transparent; --cf-lip: transparent;
+  }
+}
+/* ---------- 7. Forced colours: the system drops shadows and tones, so each level gets a line of its own ---------- */
+@media (forced-colors: active) {
+  .cf-in, .cf-well, .cf-track, .cf-input, .cf-flat, .cf-card, .cf-ctl, .cf-ink, .cf-seat, .sheet { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .cf-up, .cf-float, .cf-side, .sheet[data-level="up"] { outline: 2px solid CanvasText; outline-offset: -2px; }
+  .cf-block { outline: 3px solid CanvasText; outline-offset: -3px; }
+  .cf-track > * { forced-color-adjust: none; background: CanvasText !important; }
+  .cf-switch > [aria-checked="true"], .cf-switch > [aria-pressed="true"], [aria-current="page"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  :is(button, a, input, [tabindex]):focus-visible { outline: 3px solid Highlight; outline-offset: 2px; }
+}
+/* ---------- 8. Less motion: tone and shadow still answer the hand, nothing moves ---------- */
+@media (prefers-reduced-motion: reduce) { [data-cf-theme], [data-cf-theme="dark"] { --cf-lift: 0px; --cf-sink: 0px; } .cf-lifts.is-carried { transform: none; } }
+
+/* ---------- 9. Paper is flat ---------- */
+@media print {
+  [data-cf-theme][data-cf-theme][data-cf-theme] {
+    --cf-tone-ground: #fff; --cf-tone-flat: #fff; --cf-tone-card: #fff; --cf-tone-up: #fff; --cf-tone-float: #fff; --cf-tone-block: #fff;
+    --cf-tone-control: #fff; --cf-tone-input: #fff; --cf-tone-in: #f3f4f6; --cf-tone-in-solid: #f3f4f6; --cf-tone-track: #d9dce1;
+    --cf-line: #d5d8dd; --cf-line-strong: #b4b9c1; --cf-line-control: #757c88; --cf-ring: #c9ccd2; --cf-ring-up: #c9ccd2; --cf-ink-muted: #4c5563;
+    --cf-shadow-in: none; --cf-shadow-well: none; --cf-shadow-track: none; --cf-shadow-input: 0 0 0 1px #757c88; --cf-shadow-flat: 0 0 0 1px #c9ccd2; --cf-shadow-card: 0 0 0 1px #c9ccd2; --cf-shadow-up: 0 0 0 1px #757c88;
+    --cf-shadow-float: 0 0 0 1px #c9ccd2; --cf-shadow-side: 0 0 0 1px #c9ccd2; --cf-shadow-block: 0 0 0 1px #757c88; --cf-shadow-control: 0 0 0 1px #b4b9c1; --cf-shadow-chosen: 0 0 0 1px #757c88;
+    --cf-shadow-seat: none; --cf-shadow-ink: none; --cf-shadow-bar: none; --cf-scrim-side: transparent; --cf-scrim-block: transparent;
+  }
+  /* Clear in light, whatever the screen shows; a tool that has no print rules of its own is readable too. */
+  [data-cf-theme][data-cf-theme][data-cf-theme] { --cf-text: #14161a; --cf-accent-ink: #4338ca; --cf-positive: #227848; --cf-warning: #955200; --cf-warning-soft: #fdf1d8; --cf-danger: #c02b25; --cf-danger-soft: #fde9e7; --cf-info: #1c5bd0; --cf-info-soft: #e5edfd; }
+}

@@ -1,0 +1,170 @@
+{
+ "schema": "cf-terminal/1",
+ "note": "Layer 4. Colour helps, the word always stands beside the sign. Honour NO_COLOR and a pipe: then no colour and the plain sign.",
+ "colours": {
+  "light": {
+   "text": "#14161a",
+   "muted": "#566070",
+   "positive": "#227848",
+   "info": "#1c5bd0",
+   "warning": "#955200",
+   "danger": "#c02b25",
+   "command": "#4338ca"
+  },
+  "dark": {
+   "text": "#eceef2",
+   "muted": "#a3aab7",
+   "positive": "#66c48a",
+   "info": "#7fafff",
+   "warning": "#f1b450",
+   "danger": "#ff8d84",
+   "command": "#a9acff"
+  }
+ },
+ "ansi16": {
+  "positive": 32,
+  "info": 34,
+  "warning": 33,
+  "danger": 31,
+  "muted": 2,
+  "command": 35,
+  "chosen": 7
+ },
+ "signs": {
+  "to-do": {
+   "sign": "□",
+   "plain": "[ ]",
+   "word": "To do",
+   "colour": "text"
+  },
+  "in-progress": {
+   "sign": "◐",
+   "plain": "~",
+   "word": "In progress",
+   "colour": "text"
+  },
+  "on-hold": {
+   "sign": "┄",
+   "plain": "=",
+   "word": "On hold",
+   "colour": "text"
+  },
+  "needs-review": {
+   "sign": "◇",
+   "plain": "rev",
+   "word": "Needs review",
+   "colour": "text"
+  },
+  "ready-to-merge": {
+   "sign": "◈",
+   "plain": "rdy",
+   "word": "Ready to merge",
+   "colour": "text"
+  },
+  "merged": {
+   "sign": "◆",
+   "plain": "+",
+   "word": "Merged",
+   "colour": "positive"
+  },
+  "done": {
+   "sign": "■",
+   "plain": "done",
+   "word": "Done",
+   "colour": "positive"
+  },
+  "approved": {
+   "sign": "✓",
+   "plain": "ok",
+   "word": "Approved",
+   "colour": "positive"
+  },
+  "running": {
+   "sign": "●",
+   "plain": "*",
+   "word": "Running",
+   "colour": "info"
+  },
+  "planned": {
+   "sign": "○",
+   "plain": "o",
+   "word": "Planned",
+   "colour": "text"
+  },
+  "needs-you": {
+   "sign": "▨",
+   "plain": "!",
+   "word": "Waiting for you",
+   "colour": "warning"
+  },
+  "needs-action": {
+   "sign": "▽",
+   "plain": "you",
+   "word": "Needs your action",
+   "colour": "text"
+  },
+  "waiting": {
+   "sign": "…",
+   "plain": "-",
+   "word": "Waiting for others",
+   "colour": "muted"
+  },
+  "overdue": {
+   "sign": "▲",
+   "plain": "over",
+   "word": "Overdue",
+   "colour": "danger"
+  },
+  "at-risk": {
+   "sign": "△",
+   "plain": "risk",
+   "word": "At risk",
+   "colour": "text"
+  },
+  "failed": {
+   "sign": "✕",
+   "plain": "x",
+   "word": "Failed",
+   "colour": "danger"
+  },
+  "unknown": {
+   "sign": "?",
+   "plain": "?",
+   "word": "Unknown",
+   "colour": "muted"
+  },
+  "inactive": {
+   "sign": "·",
+   "plain": ".",
+   "word": "Inactive",
+   "colour": "muted"
+  }
+ },
+ "basis": {
+  "verified": {
+   "sign": "§",
+   "plain": "src",
+   "word": "Verified",
+   "colour": "muted"
+  },
+  "reported": {
+   "sign": "»",
+   "plain": "say",
+   "word": "Reported",
+   "colour": "muted"
+  },
+  "unknown": {
+   "sign": "?",
+   "plain": "?",
+   "word": "Unknown",
+   "colour": "muted"
+  }
+ },
+ "order": [
+  "name",
+  "state",
+  "detail",
+  "next command"
+ ],
+ "width": 64
+}

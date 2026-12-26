@@ -1,0 +1,48 @@
+{
+  "name": "cf-ui",
+  "version": "8.0.0-alpha.1",
+  "private": true,
+  "description": "Shared look and React parts for CodeFlow pages and the Fleet Hub",
+  "packageManager": "npm@11.17.0",
+  "type": "module",
+  "engines": {
+    "node": "26.4.0",
+    "npm": "11.17.0"
+  },
+  "exports": {
+    "./board": {
+      "types": "./dist/board/index.d.ts",
+      "default": "./dist/board/index.js"
+    },
+    "./parts": {
+      "types": "./dist/parts/src/index.d.ts",
+      "default": "./dist/parts/src/index.js"
+    },
+    "./parts/parts.css": "./parts/parts.css",
+    "./look/*": "./look/*"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test parts/tests/",
+    "page": "vite build --config parts/reference/vite.config.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.10.0"
+  },
+  "peerDependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@fontsource-variable/source-serif-4": "5.3.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
+  }
+}

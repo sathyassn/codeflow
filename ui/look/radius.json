@@ -1,0 +1,136 @@
+{
+ "schema": "cf-radius/1",
+ "version": 1,
+ "date": "2026-12-25",
+ "css": "--cf-radius-<name>: <value>px. 999 means full: a circle on a square thing, a pill on a wide one.",
+ "rule": "Inner = outer minus the gap, as long as the gap is 8 px or less. With a wider gap the inner thing keeps its own value. Never below 3.",
+ "roles": {
+  "ctl": "Button, input, search and the outside of a segmented control, 36 px high",
+  "ctl-s": "The same, 28 to 32 px high, inside a card or a row",
+  "ctl-l": "The same, 44 px high, on touch",
+  "seg": "The chosen segment. Outside 12, gap 3. The outside keeps 36 px, the segment is 30 px high",
+  "round": "Button with an icon alone: 36 by 36, 44 by 44 on touch",
+  "pill": "Chip, filter, count, state pill, person",
+  "well": "A lane or another trough that holds cards with a gap of 8",
+  "incard": "A card in a well: 22 minus 8",
+  "card": "A card on the page",
+  "panel": "Side panel, dialog, window",
+  "menu": "Menu, tooltip with content, popover, with a gap of 5",
+  "item": "A line in a menu, 14 minus 5",
+  "mark": "The icon of a tool or project at 28 px; at 20 px it is 6, at 44 px it is 12"
+ },
+ "chosen": {
+  "face_light": "var(--cf-tone-up)",
+  "face_dark": "color-mix(in oklab, var(--cf-canvas), var(--cf-text-muted) 30%)",
+  "frame": "none",
+  "shadow": "0 1px 2px var(--cf-shade-3), 0 2px 5px -1px var(--cf-shade-2)",
+  "text": "ink, weight 600; the others are muted, weight 500. Reserve the bold width, so nothing jumps",
+  "track": "var(--cf-tone-in) with one hairline: inset 0 0 0 1px var(--cf-line-strong)"
+ },
+ "focus": "outline 2px solid var(--cf-focus), offset 2px, and no border-radius of its own: the ring takes the shape of the thing it surrounds",
+ "themes": {
+  "clear": {
+   "factor": 1,
+   "values": {
+    "ctl": 12,
+    "ctl-s": 10,
+    "ctl-l": 14,
+    "seg": 9,
+    "round": 999,
+    "pill": 999,
+    "well": 22,
+    "incard": 14,
+    "card": 18,
+    "panel": 22,
+    "menu": 14,
+    "item": 9,
+    "mark": 8
+   }
+  },
+  "mulberry": {
+   "factor": 1,
+   "values": {
+    "ctl": 12,
+    "ctl-s": 10,
+    "ctl-l": 14,
+    "seg": 9,
+    "round": 999,
+    "pill": 999,
+    "well": 22,
+    "incard": 14,
+    "card": 18,
+    "panel": 22,
+    "menu": 14,
+    "item": 9,
+    "mark": 8
+   }
+  },
+  "ember": {
+   "factor": 1.15,
+   "values": {
+    "ctl": 14,
+    "ctl-s": 12,
+    "ctl-l": 16,
+    "seg": 11,
+    "round": 999,
+    "pill": 999,
+    "well": 25,
+    "incard": 17,
+    "card": 21,
+    "panel": 25,
+    "menu": 16,
+    "item": 11,
+    "mark": 9
+   }
+  },
+  "almanac": {
+   "factor": 0.7,
+   "values": {
+    "ctl": 8,
+    "ctl-s": 7,
+    "ctl-l": 10,
+    "seg": 5,
+    "round": 999,
+    "pill": 999,
+    "well": 15,
+    "incard": 7,
+    "card": 13,
+    "panel": 15,
+    "menu": 10,
+    "item": 5,
+    "mark": 6
+   }
+  },
+  "console": {
+   "factor": 0.5,
+   "values": {
+    "ctl": 6,
+    "ctl-s": 6,
+    "ctl-l": 7,
+    "seg": 3,
+    "round": 9,
+    "pill": 6,
+    "well": 14,
+    "incard": 6,
+    "card": 9,
+    "panel": 14,
+    "menu": 7,
+    "item": 3,
+    "mark": 4
+   }
+  }
+ },
+ "edges": {
+  "field (input, search)": "3 to 1: inset 0 0 0 1px var(--cf-line-control). Nothing else shows where to type",
+  "button, segmented control": "one soft hairline, var(--cf-line-strong). Their words (4.5 to 1 or more) show the control; a dark frame here looked like the old chosen frame in the trial",
+  "never": "two lines beside each other"
+ },
+ "heights": {
+  "normal": 36,
+  "small": 30,
+  "touch": 44,
+  "segment": 30,
+  "chip": 32,
+  "state pill": 24
+ }
+}
