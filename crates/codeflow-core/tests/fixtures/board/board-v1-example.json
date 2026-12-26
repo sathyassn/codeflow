@@ -6,7 +6,7 @@
     "unknown": 0
   },
   "damaged_records": [],
-  "digest": "sha256:4177f6f2e767497af0b32f558993103aa419e8962681319a958116305a3efd54",
+  "digest": "sha256:48da62539e9b68290a4131d43882a1a333775b3e7976792d5cba848b6c434c07",
   "epics": [
     {
       "blockers": {
@@ -276,6 +276,10 @@
           {
             "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf",
             "key": "merge_found"
+          },
+          {
+            "detail": "the merge 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf that first brought the reviewed commit to main changes only records; the work itself reached main by a merge that names no task",
+            "key": "records_merge"
           }
         ],
         "value": "done"

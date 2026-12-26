@@ -86,7 +86,7 @@ The goal record is `project-management/goal.md`, read from the commit of
 | Field | Content |
 |---|---|
 | `statement` | The goal, one sentence |
-| `approval` | Fact from Git: the commit on `main` that brought this version in force, with `time`, `kind` (`merge`, `squash`, `direct`), `pr`, `account` (not authenticated) and `record_blob` |
+| `approval` | Fact from Git: the commit on `main` that brought this version in force, with `time`, `kind` (`merge`, `squash`, `direct`), `pr`, `account` and `record_blob`. `account` is `null` until the people setting of TSK-1792 exists, because the board holds no person's name before a project allows names |
 | `proposal` | One line naming what the working tree changes against `main`, or `null` |
 | `finished_when` | Conditions: `id`, `text`, `proven_by` (each with `proof` and `state`) and `state` |
 | `deliveries` | `id`, `outcome`, `priority`, `due` (`first`, `current`, `moves`, or `null`), `scope`, `proven_by` and `state` |
@@ -131,9 +131,14 @@ run cover the head.
 `line_merge`, `reviewed_commit` or `host_pr`; ADR-NNNN defines each rule.
 `commit` is the commit on the first-parent history of `main` that brought
 the work in. `witness` is the commit that matched, when it is not `commit`
-itself. For `reviewed_commit` that merge can be a records merge: in the
-example, TSK-1736's reviewed commit reached `main` through pull request
-1054. A task number that a commit message only mentions does not count.
+itself. For `reviewed_commit`, `commit` is the merge that first brought
+the reviewed commit to `main`, and that merge can carry only records: in
+the example, TSK-1736's reviewed commit reached `main` through pull request
+1054. When that merge changes only files under `project-management/`, the
+task stays `done` and its state carries a second reason with the key
+`records_merge`. That reason says the work itself reached `main` by a merge
+that names no task. A task number that a commit message only mentions does
+not count.
 
 ### Mapping from records to the task state
 

@@ -115,7 +115,11 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      of the rules above, and that line's merge commit is on `main`;
    - `reviewed_commit`: the record on `main` names a `reviewed` commit in
      its acceptance block, and that commit is reachable from `main` through
-     the second parent of a merge on the first-parent history;
+     the second parent of a merge on the first-parent history. The export
+     names the merge that first brought that commit to `main`. When that
+     merge changes only files under `project-management/`, the task stays
+     `done` and its state carries a second reason, `records_merge`, saying
+     the work itself reached `main` by a merge that names no task;
    - `host_pr` (online only): a merged pull request whose head branch
      carries the task number and whose merge commit is on `main`.
    A task number anywhere else in a commit message, such as `tracked
