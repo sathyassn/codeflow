@@ -25,6 +25,9 @@ mod named_config;
 #[path = "support/own_repository.rs"]
 mod own_repository;
 #[cfg(unix)]
+#[path = "test_gate_cli/reserve_jobs.rs"]
+mod reserve_jobs;
+#[cfg(unix)]
 #[path = "test_gate_cli/reserved_lock.rs"]
 mod reserved_lock;
 use drain_pipe::{drain_lines, drain_pipe};
@@ -118,6 +121,97 @@ fn every_selection_control_names_why_every_target_runs() {
             stderr(&output)
         );
     }
+}
+
+/// A target that used more than half its limit is named with its measured
+/// time, its limit and the value to set, and the run still passes. A target
+/// far below its limit is not named. The slow target leaves seven seconds
+/// before its limit, so a busy machine does not turn the sample into a
+/// timeout.
+#[cfg(unix)]
+#[test]
+fn a_limit_below_twice_the_measured_time_is_named_and_the_run_still_passes() {
+    let dir = repo(
+        r#"{"schema_version":"1.0","targets":[
+          {"name":"slow","runner":"custom","timeout_seconds":16,"modes":{"quick":{"command":"sleep 9"}}},
+          {"name":"brisk","runner":"custom","modes":{"quick":{"command":"true"}}}
+        ]}"#,
+    );
+    let home = tempfile::tempdir().unwrap();
+    let output = run(
+        dir.path(),
+        home.path(),
+        &["test", "--mode", "quick", "--strict"],
+    );
+    let text = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{text}");
+    let warnings: Vec<_> = text.lines().filter(|l| l.contains("warning:")).collect();
+    assert_eq!(warnings.len(), 1, "{text}");
+    for part in ["'slow' ran for ", "limit is 16 s", "timeout_seconds"] {
+        assert!(warnings[0].contains(part), "{part}: {}", warnings[0]);
+    }
+}
+
+/// `--would-run` names the targets a run in that mode would execute here,
+/// and runs none: a disabled target never counts, one with `ci_skip` counts
+/// only outside CI, and a config the gate would refuse is refused.
+#[cfg(unix)]
+#[test]
+fn would_run_names_the_targets_of_a_mode_without_running_them() {
+    let config = |targets: &str| format!(r#"{{"schema_version":"1.0","targets":[{targets}]}}"#);
+    let modes = r#""runner":"custom","modes":{"essential":{"command":"touch ran"},"full":{"command":"touch ran"}}"#;
+    let on = format!(r#"{{"name":"on",{modes}}}"#);
+    let off = format!(r#"{{"name":"off","enabled":false,{modes}}}"#);
+    let local = format!(r#"{{"name":"local","ci_skip":true,{modes}}}"#);
+    let needs = format!(r#"{{"name":"needs","requires":["local"],{modes}}}"#);
+    let local_needs =
+        format!(r#"{{"name":"local-needs","ci_skip":true,"requires":["local"],{modes}}}"#);
+    let long =
+        r#"{"name":"long","runner":"custom","modes":{"full":{"command":"touch ran"}}}"#.to_string();
+    for (targets, ci, code, names) in [
+        (format!("{on},{off},{local},{long}"), "true", 0, "on\n"),
+        (
+            format!("{on},{off},{local},{long}"),
+            "false",
+            0,
+            "on\nlocal\n",
+        ),
+        (format!("{off},{local},{long}"), "true", 3, ""),
+        (format!("{needs},{local}"), "true", 1, ""),
+        // A target that CI skips asks for nothing there.
+        (format!("{local_needs},{local},{long}"), "true", 3, ""),
+        (format!("{on},{local_needs},{local}"), "true", 0, "on\n"),
+        ("not json".to_string(), "true", 1, ""),
+        (String::new(), "true", 3, ""),
+    ] {
+        let dir = repo(&config(&targets));
+        let home = dir.path().join("home");
+        let output = command(
+            dir.path(),
+            &home,
+            &["test", "--mode", "essential", "--would-run"],
+        )
+        .env("CI", ci)
+        .output()
+        .unwrap();
+        let text = stderr(&output);
+        assert_eq!(output.status.code(), Some(code), "{targets}, {ci}: {text}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), names, "{targets}");
+        for left in ["ran", "target", "home"] {
+            assert!(!dir.path().join(left).exists(), "{targets} left {left}");
+        }
+    }
+
+    // Exit 3 alone says that no target would run. A codeflow that does not
+    // know the question ends with 2, and a repository that cannot be read
+    // ends with 1.
+    let dir = repo(&config(&on));
+    std::fs::write(dir.path().join(".git/config"), "[broken\n").unwrap();
+    let home = dir.path().join("home");
+    let args = ["test", "--mode", "essential", "--would-run"];
+    let output = command(dir.path(), &home, &args).output().unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(stderr(&output).contains("codeflow: "), "{output:?}");
 }
 
 /// What a spawned gate has written to stdout, read to the end on its own

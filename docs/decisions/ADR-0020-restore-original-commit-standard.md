@@ -208,3 +208,64 @@ unparseable pattern a loud, hard error at the commit-msg hook, `codeflow ci`, an
 the config before enforcement runs — effective behavior fails **closed**. The
 fail-open path survives only as the loader's fallback behind that pre-check.
 (Append-only note; the decision body above is unchanged.)
+
+## Note (2026-12-23): the rules of form warn
+
+On 2026-12-23 the operator decided that the rules of form only warn at this
+stage. They come up again for tightening before the first new developers
+merge. The text above stays as the record of what was first decided.
+
+- **Warn by default:** the length of the commit title, the shape and length
+  of the commit body, the branch name, the sections and Summary of a pull
+  request, the planning order, and one task for each pull request. Each
+  prints a note and the work goes on.
+- **Still refused:** the commit type, the blank line after the subject and
+  the breaking footer, AI attribution, emoji, secrets, protected branches and
+  the test gate.
+- **Two new keys.** `git.commit_length` separates the two title lengths from
+  the commit type, which shared one level. It is never stricter than
+  `git.commit_format`. `git.pr_one_task` gives the one-task rule a level; at
+  `warn` the other checks judge the pull request by the task its branch
+  carries, else by the first one named, so none is skipped. The shipped
+  policy file lists neither key, because an older binary rejects a file with
+  a key it does not know.
+- **A required footer keeps its refusal.** `commit_required_footers` shared
+  the body's level. A sign-off that a project asks for is not a rule of
+  length. Its level is in the next note.
+- **Two cases stay refusals.** With work tracking on, a pull request that
+  names no task or epic on a branch that carries none has nothing the checks
+  could judge. A secret-scan exemption must name exactly its own work.
+- **Existing projects.** The next note says what an update does there. The way
+  back is one line for each key: set it to `block`.
+
+## Note (2026-12-24): a project keeps the `block` it has
+
+The owner decided that a project keeps each `block` it has, also when the
+value equals the one an earlier release shipped. The file does not show who
+chose a value, so an update that lowered it could undo a project's own choice.
+This ships with 4.3.0.
+
+- `codeflow update` changes no rule of form from `block`. It lists each one
+  that could warn and prints one command.
+- `codeflow update --lighter-rules` moves the listed rules to `warn`. Only a
+  person or a project's own change starts it. It changes the named keys and
+  nothing else, prints a line for each, and says so when there is nothing to
+  move. It replaces the policy file as a whole, so an interrupted run leaves
+  the old file or the new one. It reads the file again directly before the
+  replacement; if somebody has saved it meanwhile, it changes nothing and
+  names the command to repeat. Two limits are accepted: an edit saved in the
+  instant between that look and the replacement is lost, and a hard stop
+  before the replacement can leave a temporary copy of the policy beside it.
+- A key that is missing was never set in that project, so it follows the new
+  default, `warn`. The update names it with the line that sets it to `block`.
+- A required footer has the stricter of the level it had before and
+  `git.commit_format`. The level before was `git.commit_body`, and `block` in
+  a file without that key. So no project loses this refusal unless it changes
+  its own policy. Where the body is at `warn` and the format at `block`, a
+  warning becomes a refusal at the commit and in `codeflow ci`. The check
+  before a push keeps the level it had there, because a push also carries
+  commits made before the footer was required. The finding names
+  `git.commit_required_footers`.
+
+What this costs: a project that wants the relief has to ask for it, so some
+projects keep refusals they do not need until somebody reads the note.

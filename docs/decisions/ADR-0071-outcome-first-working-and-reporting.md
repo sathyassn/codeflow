@@ -171,3 +171,10 @@ note.
   pull request written by a person or an agent is checked like any other.
 - Owners: `writing.md` "Summaries", `cf-ship/references/pr-evidence.md`,
   the pull request template's Summary comment and the copy guide.
+
+## Note (2026-12-23): the Summary shape warns
+
+On 2026-12-23 the operator decided that the rules of form only warn at this
+stage (ADR-0020, note of the same day). `git.pr_summary` therefore warns by
+default. The shape and what the check reads stay as the note above says, and
+a project that sets the key to `block` refuses another shape again.

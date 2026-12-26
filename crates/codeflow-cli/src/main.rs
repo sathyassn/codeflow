@@ -121,6 +121,9 @@ enum Command {
         workspace: bool,
     },
     /// Refresh managed scaffold files (3-way merge; never clobbers).
+    ///
+    /// It lowers no level your policy file sets to `block`. It names the
+    /// rules of form that could warn; `--lighter-rules` moves them.
     Update {
         /// Write the report plus each applied change to a file. The export
         /// never shows a value, key name or line from the project's files or
@@ -144,6 +147,16 @@ enum Command {
         /// Refresh only the adopted documentation portal.
         #[arg(long, conflicts_with_all = ["pin", "force", "diff"])]
         portal_only: bool,
+        /// Only let the rules of form warn: every one .codeflow/policy.json
+        /// sets to `block` moves to `warn`, with one line for each. These are
+        /// the commit title length, the commit body, the branch name, the
+        /// sections and Summary of a pull request, one task for each pull
+        /// request and the planning order. Nothing else changes, and a second
+        /// run finds nothing to move. It counts for a pull request once the
+        /// policy file is on its target branch, and for the hooks once it is
+        /// on the default branch.
+        #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only"])]
+        lighter_rules: bool,
     },
     /// Claude-layer hooks, wired by the settings presets (charter §3.3).
     Hook(cmd::hook::HookArgs),
@@ -220,10 +233,15 @@ fn touches_registry(command: &Command) -> bool {
             | Command::GitHook(_)
             | Command::Ci(_)
             | Command::Pr(_)
-            | Command::Test(cmd::test::TestArgs {
-                command: Some(cmd::test::TestCommand::Surface { .. }),
-                ..
-            })
+            | Command::Test(
+                cmd::test::TestArgs {
+                    command: Some(cmd::test::TestCommand::Surface { .. }),
+                    ..
+                } | cmd::test::TestArgs {
+                    would_run: true,
+                    ..
+                }
+            )
             | Command::Validate(_)
             | Command::Review(_)
             | Command::Work(_)
@@ -554,6 +572,14 @@ fn run() -> anyhow::Result<()> {
             print_block!(report.block());
             cmd::present::provision_state_root_or_warn();
             report_workspace(&cwd, workspace_step)?;
+        }
+        Command::Update {
+            lighter_rules: true,
+            ..
+        } => {
+            let report =
+                scaffold::lighter_rules::lighten(&cwd, BINARY_VERSION).map_err(boundary_error)?;
+            say_report(&report);
         }
         Command::Update {
             diff, force, pin, ..

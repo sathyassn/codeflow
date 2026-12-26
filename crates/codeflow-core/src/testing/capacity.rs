@@ -9,6 +9,10 @@
 //! `execution.worker_budget`, else the whole budget); a run that finds more
 //! runs active than the budget holds at that width starts at once with the
 //! budget divided among the active runs, at least one job.
+//!
+//! A gate asks for its width in its configuration. A command under `codeflow
+//! reserve` asks with `--jobs`; without it the command gets the small
+//! [`default_jobs`], so that several of them never fill the host.
 
 /// Available memory one compile or test job is assumed to need when the
 /// host budget is computed.
@@ -33,6 +37,33 @@ pub fn budget_from(cores: usize, memory: Option<u64>) -> usize {
         usize::try_from(bytes / MEMORY_PER_JOB).unwrap_or(usize::MAX)
     });
     cores.min(by_memory).max(1)
+}
+
+/// A command under `codeflow reserve` that names no number uses one job for
+/// this many processors. A quarter leaves room for four such commands before
+/// the processors are taken, beside whatever else the machine does.
+pub const PROCESSORS_PER_DEFAULT_JOB: usize = 4;
+
+/// The logical processors, or `configured` (`execution.host_jobs`) when the
+/// project allows its work fewer of them. Never below one.
+#[must_use]
+pub fn processors(configured: Option<usize>) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    configured.map_or(cores, |jobs| cores.min(jobs)).max(1)
+}
+
+/// The jobs of a reserved command that names no number, on a machine with
+/// this many processors: the one place that says how small the default is.
+#[must_use]
+pub fn default_jobs(processors: usize) -> usize {
+    (processors / PROCESSORS_PER_DEFAULT_JOB).max(1)
+}
+
+/// The most jobs a reserved command can ask for: what a run may use when it
+/// is alone, by the host's budget and the project's `per_run` value.
+#[must_use]
+pub fn most_jobs(host_jobs: usize, per_run: Option<usize>) -> usize {
+    run_jobs(host_jobs, per_run, 1)
 }
 
 /// The jobs one run uses. Its width is `per_run` capped at `host_jobs`
@@ -146,6 +177,25 @@ mod tests {
         assert_eq!(host_jobs(Some(6)), 6);
         assert_eq!(host_jobs(Some(0)), 1);
         assert!(host_jobs(None) >= 1);
+    }
+
+    #[test]
+    fn a_command_that_names_no_number_gets_a_quarter_of_the_processors() {
+        for (processors, jobs) in [(0, 1), (1, 1), (2, 1), (4, 1), (8, 2), (10, 2), (64, 16)] {
+            assert_eq!(default_jobs(processors), jobs, "{processors} processors");
+        }
+        // The project's budget lowers the count and never raises it.
+        assert_eq!(processors(Some(1)), 1);
+        assert_eq!(processors(Some(0)), 1);
+        assert_eq!(processors(Some(usize::MAX)), processors(None));
+    }
+
+    #[test]
+    fn a_command_can_ask_for_what_a_run_alone_may_use() {
+        assert_eq!(most_jobs(10, Some(9)), 9);
+        assert_eq!(most_jobs(4, Some(9)), 4);
+        assert_eq!(most_jobs(10, None), 10);
+        assert_eq!(most_jobs(1, None), 1);
     }
 
     #[test]

@@ -1461,6 +1461,52 @@ fn an_earlier_push_is_checked_again_after_the_default_tightens() {
     refused(&dest, &out, &head_sha(&root));
 }
 
+/// A commit made before the default branch required a footer still gets only
+/// a warning before a push, as before 4.3.0: where the policy has neither
+/// `commit_body` nor `commit_format` and the push gate warns, and where the
+/// body warns and the format refuses.
+#[test]
+fn a_commit_older_than_the_required_footer_is_pushed_with_a_warning() {
+    for (body, gate) in [(None, "warn"), (Some("warn"), "block")] {
+        let dir = scaffolded("--standard");
+        let root = project(&dir);
+        let dest = with_destination(&root);
+        write(&root, ".codeflow/test-config.json", QUICK_CONFIG);
+        commit_all(&root, "chore: add a quick target");
+        write(&root, "old.txt", "old\n");
+        commit_all(&root, "feat: add an old file");
+        let old = head_sha(&root);
+        land_on_default(&root, &dest, |root| {
+            let mut policy: serde_json::Value = serde_json::from_str(&read(root, POLICY)).unwrap();
+            let keys = policy["git"].as_object_mut().unwrap();
+            keys.remove("commit_body");
+            keys.remove("commit_format");
+            if let Some(level) = body {
+                keys.insert("commit_body".into(), level.into());
+            }
+            keys.insert("test_gate_on_push".into(), gate.into());
+            let footers = serde_json::json!(["Signed-off-by"]);
+            keys.insert("commit_required_footers".into(), footers);
+            let changed = serde_json::to_string_pretty(&policy).unwrap();
+            write(root, POLICY, &changed);
+            // The commit-msg hook already judges this commit by the new policy.
+            // `land_on_default` then finds nothing left to commit.
+            let signed = "chore: require a footer\n\nSigned-off-by: Proof <proof@example.test>";
+            let said = commit_all(root, signed);
+            let message = text(&run("git", root, &["log", "-1", "--format=%B"]));
+            assert_eq!(message.trim(), signed, "{body:?}: {said}");
+            git(root, &["diff", "--quiet", "HEAD", "--", POLICY]);
+        });
+        let out = pushed(&root);
+        assert!(
+            out.contains("git.commit_required_footers (warn)"),
+            "{body:?}: {out}"
+        );
+        let there = text(&run("git", &dest, &["rev-parse", "feat/x"]));
+        assert_eq!(there.trim(), old, "{body:?}: {out}");
+    }
+}
+
 /// A target the task record declares does not shorten the commit checks:
 /// a four-bullet commit published on `integration/seed` while the default
 /// branch allowed ten is judged again once the default allows three, since

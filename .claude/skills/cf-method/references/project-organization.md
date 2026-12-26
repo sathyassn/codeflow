@@ -147,7 +147,7 @@ codeflow work next -> codeflow work claim TSK-NNN
 task/<TSK-NNN>-<slug> worktree -> codeflow work start TSK-NNN
         |
         v
-implement -> verify -> merge the line in -> cross-lineage review ->
+implement -> verify -> merge the target in -> cross-lineage review ->
 integrated judgment -> ship
         |
         v
@@ -261,17 +261,10 @@ quoted. The kind is never inferred from the predecessor's `work_type`.
 - A **code dependency** is met when the predecessor is `complete` and its
   accepted change is in this task's execution base, by merge or an explicit
   reviewed port. A predecessor complete only on another line is not here yet,
-  and an unfetched line is unknown, never met. Before that, a task may be
-  claimed and started on the predecessor's reviewed head, named with
-  `--on TSK-NNN@<sha>`: the tool checks the pin structurally (an ancestor of
-  HEAD, on the predecessor's branch, still its tip, and named by a review row,
-  in full or by a unique abbreviation of at least 7 characters, or following
-  the commit the review names only by single-parent commits that change only
-  the status and Closeout of the predecessor's own record), which is not
-  authentication of the review. Each push of the
-  new branch judges the commits up to the pin as the predecessor's own
-  reviewed pull request. CI still requires the predecessor complete at the
-  merge base when the task lands, so the stack lands in order.
+  and an unfetched line is unknown, never met. Until it is met, the task does
+  not start: `.codeflow/rules/worktrees.md` "Where a branch starts" says what
+  to do instead. CI requires the predecessor complete at the merge base when
+  the task lands.
 - A **research or decision dependency** is met when the predecessor is
   `complete` at the pinned commit and that commit is on a target that still
   exists: the predecessor's target, this task's target or the default
@@ -298,11 +291,11 @@ quoted. The kind is never inferred from the predecessor's `work_type`.
   reasons, and names the fetched snapshot it judged; both flags are
   optional.
 - `codeflow work claim TSK-NNN` checks readiness against the fetched target
-  tip, creates `task/TSK-NNN-<slug>` from it (or from a named reviewed pin,
-  `--on`) and pushes it; on a branch that already holds a new standalone
-  record, it renames that branch instead. The pushed branch is an advisory
-  claim, never a lock; two branches carrying one id show as a conflict in
-  `codeflow status`.
+  tip, creates `task/TSK-NNN-<slug>` from it and pushes it; on a branch that
+  already holds a new standalone record, it renames that branch instead.
+  The start must be one `.codeflow/rules/worktrees.md` "Where a branch
+  starts" allows. The pushed branch is an advisory claim, never a lock; two
+  branches carrying one id show as a conflict in `codeflow status`.
 - Before product edits, `codeflow work start TSK-NNN` runs on the task branch.
   It is a read-only preflight: it checks the task branch, the anchor (at the
   merge-base for an epic task, at head for a standalone task's own record),

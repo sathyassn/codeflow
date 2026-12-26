@@ -73,8 +73,10 @@ pub(crate) fn evaluate_ruled(
             violations.push(Violation::new(
                 "security.secret_reads",
                 levels.secret_reads,
-                "cannot verify the executable input's secret reads".to_string(),
-                crate::remedy::OUTWARD_ACTION.remedy(),
+                crate::hooks::copied_run::UNREAD_INPUT.to_string(),
+                crate::remedy::SOURCE_FILE_EDIT
+                    .remedy()
+                    .and(&crate::remedy::OUTWARD_ACTION.remedy()),
             ));
             continue;
         }
@@ -113,9 +115,11 @@ pub(crate) fn evaluate_ruled(
                     false,
                 );
             if authority {
-                violations.push(Violation::always_blocking("git.hook_integrity",
+                violations.push(Violation::always_blocking(
+                    "git.hook_integrity",
                     format!("interpreter code names policy authority metadata `{word}`"),
-                    "the operator manages remote-tracking authority; use the configured remote's ordinary fetch"));
+                    &super::arguments::authority_route(),
+                ));
                 continue;
             }
             if integrity.is_active() && (word.contains('/') || word.starts_with('.')) {
@@ -346,6 +350,53 @@ fn secret_selection_remedy(grep_call: bool) -> crate::remedy::Remedy {
         crate::remedy::GREP_SEARCH.remedy()
     } else {
         crate::remedy::SECRET_SELECTION.remedy()
+    }
+}
+
+/// Whether `name` is a shell or an interpreter, which runs a file it is
+/// given: a refusal of an operand it cannot read also names the edit tool.
+fn runs_program_files(name: &str) -> bool {
+    outward::interpreter_family(name).is_some() || crate::hooks::git_guard::is_shell(name)
+}
+
+/// Name the Write or Edit tool first in each refusal of a line that only
+/// writes text to an ordinary file (TSK-1621). Only the words of a refusal
+/// change: no finding is added, dropped or moved to another level.
+///
+/// The line must be one [`text_write`] reads, so it runs nothing. Its file
+/// must be new or plain, no enforcement file and no secret file. `judge`
+/// must find nothing in the same line without its text, so every finding is
+/// about the text and none about the file. Where one of these is not shown,
+/// the refusal keeps its own words. Only the whole command of a hook call is
+/// given here ([`evaluate_call`]), never a command it carries.
+///
+/// [`evaluate_call`]: crate::hooks::exec_guard::evaluate_call
+/// [`text_write`]: super::prose::text_write
+pub(crate) fn name_text_file_write(
+    command: &str,
+    cwd: &Path,
+    root: &Path,
+    findings: &mut [Violation],
+    judge: impl FnOnce(&str) -> Vec<Violation>,
+) {
+    if !crate::hooks::any_blocking(findings) {
+        return;
+    }
+    let Some(write) = super::prose::text_write(command) else {
+        return;
+    };
+    let home = crate::portable_path::user_home();
+    let home = home.as_deref();
+    let ordinary = super::prose::writes_are_plain_files(std::slice::from_ref(&write.target), cwd)
+        && crate::hooks::edit_guard::enforcement_path(&write.target, cwd, root, home) == Ok(false)
+        && secret_path_result(&write.target, cwd, home, None) == Ok(false);
+    if !ordinary || !judge(&write.without_text).is_empty() {
+        return;
+    }
+    for finding in findings {
+        if finding.level == PolicyLevel::Block {
+            finding.remedy = crate::remedy::TEXT_FILE_WRITE.remedy().and(&finding.remedy);
+        }
     }
 }
 
@@ -641,7 +692,11 @@ fn secret_reads_at(
                             ),
                             Ok(_) => format!("file operand names a secret file or store `{value}`"),
                         },
-                        if secret.is_err() || (grep_call && caret) {
+                        if secret.is_err() && runs_program_files(name) {
+                            crate::remedy::SOURCE_FILE_EDIT
+                                .remedy()
+                                .and(&crate::remedy::SECRET_SELECTION.remedy())
+                        } else if secret.is_err() || (grep_call && caret) {
                             secret_selection_remedy(grep_call)
                         } else {
                             crate::remedy::OUTWARD_ACTION.remedy()
@@ -5370,6 +5425,172 @@ mod tests {
         );
     }
 
+    /// TSK-1621: a program whose path the shell fills in, and a program
+    /// written earlier on the line, stay refused under every rule that
+    /// judges them, and each refusal names the edit tool for an ordinary
+    /// source file. With an enforcement file on the line the refusal stays,
+    /// and its text rules the edit tool out for that file.
+    #[test]
+    fn unread_program_refusals_name_the_edit_tool_for_ordinary_files_only() {
+        const EDIT: &str = "to change an ordinary source file, use your file-edit tool;";
+        const NEVER: &str =
+            "enforcement files never change through the edit tool, only through a human";
+        let filled_in =
+            "cat > \"$TMPDIR/edit.py\" <<'PY'\nprint(1)\nPY\npython3 \"$TMPDIR/edit.py\"";
+        let written_earlier = "cat > src/edit.py <<'PY'\nprint(1)\nPY\npython3 src/edit.py";
+        let repo = repo();
+        for (line, rules) in [
+            (
+                filled_in,
+                &[
+                    "git.hook_integrity",
+                    super::super::arguments::STRICT_RULE,
+                    "security.secret_reads",
+                ][..],
+            ),
+            (
+                written_earlier,
+                &["git.hook_integrity", "security.secret_reads"][..],
+            ),
+        ] {
+            for command in [line.to_string(), format!("{line} .codeflow/policy.json")] {
+                let findings = judge_with(
+                    &repo,
+                    &repo.root,
+                    &repo.root,
+                    &command,
+                    PolicyLevel::Block,
+                    Some(TEST_TRIGGER),
+                );
+                for rule in rules {
+                    let refusals: Vec<_> = findings
+                        .iter()
+                        .filter(|v| v.rule == *rule && v.level == PolicyLevel::Block)
+                        .collect();
+                    assert!(
+                        !refusals.is_empty(),
+                        "{command}: not refused under {rule}: {findings:?}"
+                    );
+                    assert!(
+                        refusals.iter().any(|v| v.remedy.contains(EDIT)),
+                        "{command}: {rule} names no edit tool: {refusals:?}"
+                    );
+                }
+                for finding in findings.iter().filter(|v| v.remedy.contains(EDIT)) {
+                    assert!(
+                        finding.remedy.contains(NEVER),
+                        "{command}: the edit tool is offered for any file: {finding:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// TSK-1621: a heredoc that only writes program text to an ordinary file
+    /// stays refused, by the same findings, and each refusal names the Write
+    /// or Edit tool first and then its own way out.
+    #[test]
+    fn a_refused_text_write_names_the_write_tool_first() {
+        let form = crate::remedy::TEXT_FILE_WRITE.text;
+        let repo = repo();
+        for command in [
+            "cat > src/run.sh <<'EOF'\ntrue; sudo id\nEOF",
+            "cat <<\"PY\" > src/app.py\ntrue; sudo id\nPY\n",
+            "cat > '@ROOT@/src/run it.sh' <<'EOF'\ntrue; sudo id\nEOF",
+        ] {
+            let named = whole_call(&repo, command, true);
+            // The evaluator every nested command goes through: the same
+            // judgment with no form named.
+            let plain = public(&repo, &repo.root, command, PolicyLevel::Block);
+            // A shell the grammar was not proved against names none either.
+            for finding in whole_call(&repo, command, false) {
+                assert!(!finding.remedy.contains(form), "{command}: {finding:?}");
+            }
+            assert!(crate::hooks::any_blocking(&named), "{command}: {named:?}");
+            assert_eq!(named.len(), plain.len(), "{command}: {named:?} {plain:?}");
+            for (named, plain) in named.iter().zip(&plain) {
+                assert_eq!(
+                    (&named.rule, named.level, &named.message, named.level_fixed),
+                    (&plain.rule, plain.level, &plain.message, plain.level_fixed),
+                    "{command}"
+                );
+                assert!(!plain.remedy.contains(form), "{command}: {plain:?}");
+                assert_eq!(
+                    named.remedy.to_string(),
+                    format!("{form}. Also, {}", plain.remedy),
+                    "{command}"
+                );
+            }
+        }
+    }
+
+    /// TSK-1621: the same text stays refused with no such form named when
+    /// the line also runs the file, writes an enforcement, startup or secret
+    /// file, appends to a file, carries the write for another program to run,
+    /// or is not shown to be only a write to one literal file.
+    #[test]
+    fn a_line_that_does_more_than_write_an_ordinary_file_names_no_write_tool() {
+        let repo = repo();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../.codeflow/policy.json", repo.root.join("src/link.json"))
+            .unwrap();
+        let mut commands = vec![
+            // The line runs the file, or may.
+            "cat > src/run.sh <<'EOF'\ntrue; sudo id\nEOF\nsh src/run.sh".to_string(),
+            "cat > src/run.sh <<'EOF' && sh src/run.sh\ntrue; sudo id\nEOF".to_string(),
+            "cat > src/run.sh <<'EOF' | sh\ntrue; sudo id\nEOF".to_string(),
+            // The shell fills in the text or the file.
+            "cat > src/run.sh <<EOF\ntrue; sudo id\nEOF".to_string(),
+            "cat > \"$TMPDIR/run.sh\" <<'EOF'\ntrue; sudo id\nEOF".to_string(),
+            // An append keeps the rest of the file, which Write would not.
+            "cat >> src/app.py <<'EOF'\ntrue; sudo id\nEOF".to_string(),
+            "cat >> src/new.py <<'EOF'\ntrue; sudo id\nEOF".to_string(),
+        ];
+        // The write is carried in an option, launched by Git from a variable,
+        // or run by a Git call.
+        commands.extend(
+            [
+                "flock src/lock -c \"@WRITE@\"",
+                "GIT_PAGER=\"@WRITE@\" git log",
+                "git -c core.pager=\"@WRITE@\" log",
+                "git -c alias.x=\"!@WRITE@\" x",
+            ]
+            .map(|line| line.replace("@WRITE@", "cat > src/run.sh <<'EOF'\ntrue; sudo id\nEOF")),
+        );
+        let files = [
+            ".codeflow/policy.json",
+            ".codeflow/git-hooks/pre-commit",
+            "src/../.claude/settings.json",
+            ".git/config",
+            ".git/hooks/pre-push",
+            "@LINKED@/.claude/settings.json",
+            // Reaches the policy through a link on Unix.
+            #[cfg(unix)]
+            "src/link.json",
+            // A startup file, a secret file, and no plain file.
+            "src/.envrc",
+            "src/id_rsa",
+            "src",
+        ];
+        commands.extend(
+            files
+                .iter()
+                .map(|file| format!("cat > {file} <<'EOF'\ntrue; sudo id\nEOF")),
+        );
+        for command in &commands {
+            let findings = whole_call(&repo, command, true);
+            assert!(crate::hooks::any_blocking(&findings), "{command}");
+            for finding in &findings {
+                assert!(
+                    !finding
+                        .remedy
+                        .contains(crate::remedy::TEXT_FILE_WRITE.step.named()),
+                    "{command}: {finding:?}"
+                );
+            }
+        }
+    }
+
     /// TSK-302 AC-5: ordinary data and output files, reading an
     /// enforcement file with a reader or on stdin, and text that only
     /// shows such a command stay allowed.
@@ -6771,6 +6992,23 @@ mod tests {
             level,
             dir,
             &repo.root,
+        )
+    }
+
+    /// The findings `codeflow hook exec-guard` gives a call whose whole
+    /// command is `command`, made from the repository's root.
+    fn whole_call(repo: &Repo, command: &str, posix: bool) -> Vec<Violation> {
+        let command = command
+            .replace("@ROOT@", &repo.root.display().to_string())
+            .replace("@LINKED@", &repo.linked.display().to_string());
+        crate::hooks::exec_guard::evaluate_call(
+            &command,
+            posix,
+            &SecuritySection::default(),
+            PolicyLevel::Block,
+            &repo.root,
+            &repo.root,
+            &crate::hooks::sandbox_state::Outcome::Relaxed,
         )
     }
 

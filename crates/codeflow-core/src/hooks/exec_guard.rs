@@ -170,6 +170,38 @@ fn add_agent_push_refusals(command: &str, cwd: &std::path::Path, violations: &mu
     }
 }
 
+/// [`evaluate_ruled`] for the whole command of one hook call, the only place
+/// a refusal can say that the command only writes text (TSK-1621). The
+/// findings are the same; only their remedies can differ. A command carried
+/// in an option, or run by Git, is judged by [`evaluate_ruled`] and never
+/// gets these words: its finding joins the refusal of a call that does more
+/// than that write.
+#[must_use]
+pub fn evaluate_call(
+    command: &str,
+    posix: bool,
+    levels: &SecuritySection,
+    integrity: PolicyLevel,
+    cwd: &std::path::Path,
+    root: &std::path::Path,
+    outcome: &super::sandbox_state::Outcome,
+) -> Vec<Violation> {
+    let judge = |line: &str| evaluate_ruled(line, posix, levels, integrity, cwd, root, outcome);
+    let mut violations = judge(command);
+    // The reader's grammar is POSIX shell grammar, as for certified prose.
+    if posix {
+        crate::security::interpreter::name_text_file_write(
+            command,
+            cwd,
+            root,
+            &mut violations,
+            judge,
+        );
+        super::copied_run::name_separate_calls(command, cwd, &mut violations);
+    }
+    violations
+}
+
 /// [`evaluate_in`] under the outcome [`super::sandbox_state`] selected for
 /// the call (TSK-397): the line's rule, or the line's rule with the strict
 /// branch added. Every check outside the interpreter-argument rule is the
@@ -1247,6 +1279,57 @@ mod tests {
                             .all(|v| v.rule == "security.text_guard" && v.level_fixed),
                     "{nested}: {found:?}"
                 );
+            }
+        }
+    }
+
+    /// TSK-1621: the finding on a write that an option carries never says
+    /// that the command only writes text, whichever finding of its rule the
+    /// line then prints. As a whole call, the same write does say it.
+    #[test]
+    fn a_write_carried_in_an_option_names_no_write_tool() {
+        let section = SecuritySection::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let relaxed = super::super::sandbox_state::Outcome::Relaxed;
+        let step = crate::remedy::TEXT_FILE_WRITE.step.named();
+        let write = "cat > run.sh <<'EOF'\ntrue; sudo id\nEOF";
+        let whole = evaluate_call(
+            write,
+            true,
+            &section,
+            PolicyLevel::Block,
+            &root,
+            &root,
+            &relaxed,
+        );
+        assert!(
+            whole
+                .iter()
+                .any(|v| v.rule == "security.privilege_escalation" && v.remedy.contains(step)),
+            "{whole:?}"
+        );
+        for line in [
+            format!("rsync -e \"{write}\" a host:a"),
+            format!("flock lock -c \"{write}\""),
+        ] {
+            let carried = option_violations(
+                &line,
+                true,
+                &section,
+                PolicyLevel::Block,
+                &root,
+                &root,
+                &relaxed,
+            );
+            assert!(
+                carried
+                    .iter()
+                    .any(|v| v.rule == "security.privilege_escalation"),
+                "{line}: {carried:?}"
+            );
+            for finding in &carried {
+                assert!(!finding.remedy.contains(step), "{line}: {finding:?}");
             }
         }
     }

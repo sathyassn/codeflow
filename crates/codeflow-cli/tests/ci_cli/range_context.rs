@@ -867,7 +867,7 @@ fn declared_target_push(target: &str) -> (Line, Output) {
     use std::process::Stdio;
     let f = Line::new();
     f.git(&["switch", "-q", "main"]);
-    f.write(".codeflow/policy.json", "{\"schema_version\":1,\"git\":{\"product_paths\":[\"src/**\"],\"test_gate_on_push\":\"warn\"}}\n");
+    f.write(".codeflow/policy.json", "{\"schema_version\":1,\"git\":{\"product_paths\":[\"src/**\"],\"test_gate_on_push\":\"warn\",\"work_planning\":\"block\"}}\n");
     f.write(
         "project-management/tasks/TSK-002.md",
         &super::planned_task("TSK-002", ""),

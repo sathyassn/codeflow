@@ -49,6 +49,16 @@ const SILENT: &[(&str, &str, &str)] = &[
         "the Grok sandbox file is user-owned: init writes it once and update never reads it",
     ),
     (
+        "proj/CHANGELOG.md",
+        "",
+        "the changelog belongs to the project: the first init writes it once and update never reads it (TSK-1788)",
+    ),
+    (
+        "proj/changelog.d/.gitkeep",
+        "",
+        "the fragment folder's empty file belongs to the project: the first init writes it once and update never reads it (TSK-1788)",
+    ),
+    (
         "proj/.codeflow/project.toml",
         "(Keys)",
         "update keeps keys of the project state it does not know, without a report",

@@ -1,9 +1,8 @@
 @AGENTS.md
 
-Minimal tier. The four-plane floor ships with no method machinery.
-`codeflow init --standard` adds skills, reviewer agents and the pipeline.
+Minimal tier: the four-plane floor, no method machinery.
 
 - `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix refusals at the cause and never bypass them.
+  Git is hook-enforced. Fix a refusal's cause, never bypass it.
 - Use the fail-closed sandbox. Before changing or retrying permissions, read
   "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.

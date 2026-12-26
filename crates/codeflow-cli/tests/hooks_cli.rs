@@ -138,12 +138,21 @@ fn run_with_stdin_bytes(cmd: &mut Command, stdin: &[u8]) -> Output {
 
 /// Runs `cmd` once, whatever it answers.
 fn run_once(cmd: &mut Command, stdin: &[u8]) -> Output {
+    // One start at a time: on macOS a process started by another thread can
+    // inherit a pipe that is just being made. The input of this hook would
+    // then stay open until that process ends, and a guard would reach its
+    // deadline before it reads the command (TSK-1621).
+    static START: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let start = START
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .expect("binary spawns");
+    drop(start);
     child
         .stdin
         .as_mut()
@@ -5258,10 +5267,12 @@ fn bootstrap_grace_applies_before_first_commit() {
 #[test]
 /// The planning anchor is checked once, at `work start` and in CI, never
 /// per commit (the 2026-09-26 audit decision): pre-commit lets the commit
-/// through, and `work start` names the missing anchor.
+/// through, and `work start` names the missing anchor and refuses it at
+/// `block`.
 fn pre_commit_leaves_the_planning_anchor_to_work_start_and_ci() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "main");
+    write_policy(dir.path(), r#"{"git":{"work_planning":"block"}}"#);
     git(dir.path(), &["switch", "-c", "task/TSK-001-unanchored"]);
     let task_dir = dir.path().join("project-management/tasks");
     std::fs::create_dir_all(&task_dir).unwrap();
@@ -5301,10 +5312,11 @@ fn pre_commit_leaves_the_planning_anchor_to_work_start_and_ci() {
 /// TSK-133 AC-1: pre-commit does not re-validate the workgraph on each
 /// commit. A task branch whose tree holds an unrelated graph defect (an
 /// epic file whose id does not match its name) commits; CI reports the
-/// defect once, as `work.valid_graph`.
+/// defect once, as `work.valid_graph`, and refuses it at `block`.
 fn pre_commit_ignores_an_unrelated_graph_defect_on_a_task_branch() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "main");
+    write_agent_policy(dir.path(), r#"{"git":{"work_planning":"block"}}"#);
     let tasks = dir.path().join("project-management/tasks");
     std::fs::create_dir_all(&tasks).unwrap();
     std::fs::write(
@@ -10269,12 +10281,19 @@ fn shell_directory_chain(count: usize, join: &str) -> String {
 /// Each chain runs once, after a control a quarter or half its length, and
 /// both times are printed. Their ratio is not judged: a loaded host changes
 /// it (TSK-1774). The work is counted instead, by
-/// `a_long_chain_costs_no_quadratic_work` in `git_guard.rs`. Here the guard
-/// has to refuse by itself: the control for a rule, as a refusal that only a
-/// time limit causes is no decision, and the long chain at its deadline at
-/// the latest.
+/// `a_long_chain_costs_the_whole_guard_no_quadratic_work` for the whole guard
+/// and by `a_long_chain_costs_no_quadratic_work` for the text it splits. Here
+/// the guard has to refuse by itself, for the rule that judges the last
+/// command. The exec-guard names every rule a line breaks in one answer, so
+/// the other rules these lines break may stand beside it, and no more.
 #[test]
 fn shell_expansion_chains_have_bounded_guard_time() {
+    const BESIDE: &[&str] = &[
+        "security.dangerous_commands",
+        "security.secret_reads",
+        "git.policy_authority",
+        "git.hook_integrity",
+    ];
     let tmp = tempfile::tempdir().unwrap();
     enforced_repo(tmp.path());
     let mut failures = Vec::new();
@@ -10282,17 +10301,24 @@ fn shell_expansion_chains_have_bounded_guard_time() {
         " || ", " && ", "eval", "eval-or", "here", "process", "pipe", "source",
     ];
     let groups = [
-        ("git-guard", "rm -rf $PWD/x"),
-        ("exec-guard", "rm -rf $PWD/x"),
+        ("git-guard", "git.hook_integrity"),
+        ("exec-guard", "security.text_guard"),
     ]
     .into_iter()
-    .flat_map(|(guard, tail)| {
+    .flat_map(|(guard, rule)| {
         routes
             .into_iter()
-            .map(move |join| (guard, join, tail, 20, 80))
+            .map(move |join| (guard, rule, join, "rm -rf $PWD/x", 20, 80))
     })
-    .chain([("exec-guard", " || ", "python3 tool.py $PWD/x", 10, 20)]);
-    for (guard, join, tail, control_count, chain_count) in groups {
+    .chain([(
+        "exec-guard",
+        "security.text_guard",
+        " || ",
+        "python3 tool.py $PWD/x",
+        10,
+        20,
+    )]);
+    for (guard, rule, join, tail, control_count, chain_count) in groups {
         for count in [control_count, chain_count] {
             let case = format!("{guard}: {count} commands joined by {join:?}, tail={tail}");
             let run = || guard_chain_answer(tmp.path(), guard, join, tail, count, &case);
@@ -10303,14 +10329,86 @@ fn shell_expansion_chains_have_bounded_guard_time() {
                 run()
             };
             let stderr = String::from_utf8_lossy(&out.stderr);
-            let limit = git_child_limit::names_a_limit(&stderr);
-            let decided = stderr.contains("policy rule ") && !limit;
-            if out.status.code() != Some(2) || !(decided || (limit && !control)) {
-                failures.push(format!("{case}: {}: {stderr}", out.status));
+            let beside = if guard == "exec-guard" { BESIDE } else { &[] };
+            match chain_refusal(out.status.code(), &stderr, rule, beside, control) {
+                Ok(true) => {}
+                Ok(false) => println!("{case}: a time limit came first, the rule is not checked"),
+                Err(why) => failures.push(format!("{case}: {why}: {stderr}")),
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Whether a guard refused a chain for `rule`, with none but the rules
+/// `beside` it (`Ok(true)`), or only because a time limit came first
+/// (`Ok(false)`). A slow host can cause that, so it is an answer for the long
+/// chain. It is none for the control, which has to show the rule.
+fn chain_refusal(
+    code: Option<i32>,
+    stderr: &str,
+    rule: &str,
+    beside: &[&str],
+    control: bool,
+) -> Result<bool, String> {
+    if code != Some(2) {
+        return Err(format!("not refused, exit {code:?}"));
+    }
+    if git_child_limit::names_a_limit(stderr) {
+        return if control {
+            Err("refused by a time limit alone".into())
+        } else {
+            Ok(false)
+        };
+    }
+    let named: Vec<_> = stderr
+        .split("policy rule ")
+        .skip(1)
+        .filter_map(|rest| rest.split_whitespace().next())
+        .collect();
+    let known = |name: &&str| *name == rule || beside.contains(name);
+    if named.contains(&rule) && named.iter().all(known) {
+        Ok(true)
+    } else {
+        Err(format!(
+            "refused for {named:?}, wanted {rule} with none but {beside:?}"
+        ))
+    }
+}
+
+/// The judgement above, on written answers: another rule fails at both
+/// lengths, and a time limit counts for the long chain only.
+#[test]
+fn a_chain_refused_for_another_rule_fails() {
+    let answer = |rule: &str| format!("codeflow git-guard: BLOCKED: policy rule {rule} (block)\n");
+    let expected = "git.hook_integrity";
+    let right = answer(expected);
+    let other = answer("git.push_to_protected");
+    let both = format!("{right}{other}");
+    let listed = answer("git.policy_authority");
+    let limit = format!("{right}  {}", git_child_limit::child_exceeded());
+    for control in [true, false] {
+        let judge = |code, stderr: &str| chain_refusal(code, stderr, expected, &[], control);
+        let beside = |stderr: &str| {
+            chain_refusal(
+                Some(2),
+                stderr,
+                expected,
+                &["git.policy_authority"],
+                control,
+            )
+        };
+        assert_eq!(beside(&format!("{listed}{right}")), Ok(true));
+        assert!(beside(&listed).is_err());
+        assert!(beside(&both).is_err());
+        assert_eq!(judge(Some(2), &right), Ok(true));
+        assert_eq!(judge(Some(2), &format!("{right}{right}")), Ok(true));
+        assert!(judge(Some(2), &other).is_err());
+        assert!(judge(Some(2), &both).is_err());
+        assert!(judge(Some(2), "").is_err());
+        assert!(judge(Some(0), &right).is_err());
+        assert_eq!(judge(Some(2), &limit).is_ok(), !control);
+    }
 }
 
 /// A run that has not finished by now has hung: the guard refuses by itself

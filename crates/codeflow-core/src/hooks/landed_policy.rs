@@ -504,7 +504,7 @@ pub fn checked_policy_at(repo: &Repository, commit: git2::Oid) -> Result<Policy,
         let shown: Vec<_> = errors.iter().map(ToString::to_string).collect();
         format!("invalid policy at {short}: {}", shown.join("; "))
     })?;
-    serde_json::from_str(&text).map_err(|e| format!("invalid policy at {short}: {e}"))
+    Policy::parse(&text).map_err(|e| format!("invalid policy at {short}: {e}"))
 }
 
 /// The text of the regular file at `path` in `tree`: `None` when the tree
@@ -558,7 +558,7 @@ fn at_commit(
         .and_then(|commit| commit.tree())
         .map_err(|e| format!("cannot read policy source {shown}: {e}"))?;
     let policy = file_in(repo, &tree, ".codeflow/policy.json", shown)?
-        .map_or_else(|| Ok(Policy::default()), |s| serde_json::from_str(&s))
+        .map_or_else(|| Ok(Policy::default()), |s| Policy::parse(&s))
         .map_err(|e| format!("invalid policy at {shown}: {e}"))?;
     let project = file_in(repo, &tree, ".codeflow/project.toml", shown)?
         .map(|s| toml::from_str(&s))

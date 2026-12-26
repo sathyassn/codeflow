@@ -1,0 +1,20 @@
+{
+  "words": [
+    { "key": "ready", "label": "Ready" },
+    { "key": "active", "label": "In progress" },
+    { "key": "waiting", "label": "Waiting" },
+    { "key": "blocked", "label": "Blocked" },
+    { "key": "landed", "label": "Merged, not closed" },
+    { "key": "complete", "label": "Done" },
+    { "key": "cancelled", "label": "Cancelled" },
+    { "key": "superseded", "label": "Replaced" },
+    { "key": "invalid", "label": "Record error" },
+    { "key": "unclassified", "label": "Not read" },
+    { "key": "review", "label": "In review" },
+    { "key": "passed", "label": "Passed" },
+    { "key": "failed", "label": "Check failed" },
+    { "key": "session-working", "label": "Working" },
+    { "key": "session-reading", "label": "Reading" },
+    { "key": "session-needs-you", "label": "Waits for you" }
+  ]
+}

@@ -1,6 +1,9 @@
 //! Real CLI coverage of reviewed stacks and standalone claims.
 #[path = "work_cli/live_base.rs"]
 mod live_base;
+#[cfg(unix)]
+#[path = "work_cli/push_again.rs"]
+mod push_again;
 #[path = "work_cli/release.rs"]
 mod release;
 use std::path::Path;
@@ -32,6 +35,8 @@ fn write(root: &Path, path: &str, content: &str) {
 fn record(id: &str, deps: &str) -> String {
     format!("---\nid: {id}\nepic_id: null\nstandalone_reason: bounded outcome\nintegration_target: main\ntitle: work {id}\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-29\n---\n\n## Description\nWork.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n")
 }
+/// `main` holds two planned tasks and a policy that refuses work out of its
+/// planned order, which only warns as shipped.
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -39,6 +44,11 @@ fn fixture() -> tempfile::TempDir {
     git(root, &["config", "user.name", "t"]);
     git(root, &["config", "user.email", "t@example.test"]);
     git(root, &["config", "core.autocrlf", "false"]);
+    write(
+        root,
+        ".codeflow/policy.json",
+        "{\n  \"schema_version\": 1,\n  \"git\": {\"work_planning\": \"block\"}\n}\n",
+    );
     write(
         root,
         "project-management/tasks/TSK-001.md",
@@ -546,6 +556,91 @@ fn ordinary_planning_findings_keep_their_policy_level() {
             "{error}"
         );
         assert_eq!(error.contains("continuing"), level == "warn", "{error}");
+    }
+}
+
+/// The case of 2026-10-30: an epic lists a draft spec as finished input, so
+/// each of its tasks inherits it. The note at `warn` and the refusal at
+/// `block` name the spec, its state, the record that lists it, and the step
+/// that clears it, from `work start` and from `codeflow ci`.
+#[test]
+fn a_draft_spec_listed_as_input_is_named_with_its_state_and_next_step() {
+    for (level, lister) in [
+        ("warn", "EPC-001"),
+        ("block", "EPC-001"),
+        ("warn", "TSK-001"),
+    ] {
+        let dir = fixture();
+        let root = dir.path();
+        write(
+            root,
+            ".codeflow/policy.json",
+            &format!(r#"{{"git": {{"work_planning": "{level}"}}}}"#),
+        );
+        let specs = |id: &str| if id == lister { "[SPC-001]" } else { "[]" };
+        write(
+            root,
+            "project-management/specs/SPC-001.md",
+            "---\nid: SPC-001\ntitle: the contract\nstatus: draft\nopen_questions: []\ncreated: 2026-09-27\n---\n\n## Summary\nS.\n\n## Behavior\nB.\n\n## Open questions\nNone.\n",
+        );
+        write(
+            root,
+            "project-management/epics/EPC-001.md",
+            &format!(
+                "---\nid: EPC-001\ntitle: the epic\nstatus: in_progress\nwork_type: feat\nspecs: {}\ncreated: 2026-09-27\n---\n\n## Summary\nAn outcome.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n",
+                specs("EPC-001")
+            ),
+        );
+        write(
+            root,
+            "project-management/tasks/TSK-001.md",
+            &record("TSK-001", "[]")
+                .replace("epic_id: null", "epic_id: EPC-001")
+                .replace(
+                    "standalone_reason: bounded outcome",
+                    "standalone_reason: null",
+                )
+                .replace("specs: []", &format!("specs: {}", specs("TSK-001"))),
+        );
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "docs: plan on a draft"]);
+        git(root, &["switch", "-qc", "feat/TSK-001-early"]);
+        write(root, "thing.rs", "fn work() {}\n");
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "feat: start on the draft"]);
+
+        let started = cli(root, &["work", "start", "TSK-001"], None);
+        let checked = cli(
+            root,
+            &[
+                "ci",
+                "--base",
+                "main",
+                "--head",
+                "HEAD",
+                "--branch",
+                "feat/TSK-001-early",
+            ],
+            None,
+        );
+        for (what, out) in [("work start", started), ("ci", checked)] {
+            let all = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let at = format!("{what} at {level}, listed in {lister}: {all}");
+            assert_eq!(out.status.code(), Some(i32::from(level == "block")), "{at}");
+            for named in [
+                "SPC-001".to_string(),
+                "'draft'".to_string(),
+                format!("`specs` of {lister}"),
+                "codeflow spec status SPC-001 approved".to_string(),
+                "codeflow work start TSK-001".to_string(),
+            ] {
+                assert!(all.contains(&named), "{named} missing from {at}");
+            }
+        }
     }
 }
 
@@ -1215,7 +1310,7 @@ fn tsk381_a_landed_research_pin_is_met_after_its_line_is_deleted() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("ready    TSK-004"), "{next}");
+    assert!(next.contains("Ready: TSK-004"), "{next}");
     assert!(!next.contains("not fetched here"), "{next}");
     succeeds(&cli(root, &["work", "claim", "TSK-004"], None));
     let branch = git(
@@ -1344,7 +1439,7 @@ fn tsk381_a_folded_remote_branch_cannot_forge_a_landing() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("waiting  TSK-004"), "{next}");
+    assert!(next.contains("Waiting: TSK-004"), "{next}");
 
     git(&origin, &["update-ref", "-d", "refs/heads/MAIN"]);
     git(root, &["push", "-q", "origin", "main:refs/heads/feat/new"]);
@@ -1574,7 +1669,7 @@ fn tsk381_a_differently_spelled_line_does_not_land_a_research_pin() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("waiting  TSK-004"), "{next}");
+    assert!(next.contains("Waiting: TSK-004"), "{next}");
 }
 
 /// TSK-381 review round 1 (Grok F1 demonstration 1): the local `main`, ahead
@@ -1644,7 +1739,7 @@ fn tsk381_an_unpushed_branch_cannot_land_a_research_pin() {
     let next = cli(root, &["work", "next"], None);
     succeeds(&next);
     let next = String::from_utf8_lossy(&next.stdout).to_string();
-    assert!(next.contains("waiting  TSK-004"), "{next}");
+    assert!(next.contains("Waiting: TSK-004"), "{next}");
     assert!(next.contains(&reason), "{next}");
     let claim = cli(root, &["work", "claim", "TSK-004"], None);
     let said = String::from_utf8_lossy(&claim.stderr).to_string();

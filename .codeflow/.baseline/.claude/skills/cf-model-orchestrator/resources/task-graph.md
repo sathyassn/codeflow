@@ -23,11 +23,10 @@ A -> B
 
 A bare edge is active unless its source lies on a branch resolved
 `not_selected`. Every active bare edge means B cannot be accepted or land
-until A has landed with its required gates green. B may start earlier only on
-A's exact reviewed head, named with `--on TSK-A@<sha>` to `codeflow work claim`
-and `work start`; A still lands first, and a change to A after its review
-means rebase on its new reviewed head and recheck. `when=complete(A)` is
-implicit and is never written. Ordering preference alone is not a dependency.
+until A has landed with its required gates green. B does not start before
+that: `.codeflow/rules/worktrees.md` "Where a branch starts" says what to do
+instead. `when=complete(A)` is implicit and is never written. Ordering
+preference alone is not a dependency.
 
 Reserve an evidence guard for a genuine decision settled before execution, or
 for evidence beyond ordinary predecessor completion:

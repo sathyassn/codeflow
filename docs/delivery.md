@@ -29,11 +29,13 @@ existing one or a new one.
 
 This page is for the operator who runs agents and wants to know what to
 approve and merge, and for a contributor landing a change. ADR-0076 retired
-three things without lowering any quality floor:
+two things without lowering any quality floor:
 
 - a plan for every task
-- a review capped at a number of rounds
 - a full gate for each pull request in a batch
+
+It also removed the cap on review rounds. Its note of 2026-12-23 sets one
+review, one repair and one check of the repair for this stage.
 
 A standalone pull request still runs its own gate as its own candidate. Where
 durable tracking is inactive (the standard and minimal tiers), the same flow
@@ -73,10 +75,12 @@ The builder and reviewer steps repeat for each task, and the primary gates
 each batch.
 
 - **The builder**, an agent seat, takes the task from start to pull request.
-  - It starts the task from the line tip or a predecessor's reviewed head.
+  - It starts the task with `codeflow work claim` and `codeflow work start`,
+    from the branch that the worktree rules name
+    (`.codeflow/rules/worktrees.md`, "Where a branch starts").
   - It builds with the tests in the same change.
-  - It merges the current integration line into the task branch, so conflicts
-    surface in the task.
+  - Before review, it merges the latest head of the task's declared target
+    into its branch and resolves conflicts on the task branch.
   - It opens one pull request that carries the whole task: code, tests, docs,
     the task record with its status and criteria, and the acceptance block.
   - It cites its targeted tests and the quick gate in the pull request.
@@ -84,7 +88,10 @@ each batch.
   once. The guide "When a check fails or an issue turns up"
   (`.codeflow/rules/workflow-discipline.md`) decides each finding. What is
   fixed now is fixed in the same pull request and confirmed by its finder.
-  Review ends on evidence, never on a round count.
+  There is one review, one repair and one check of the repair. If the check
+  still finds a material fault, the work is cut smaller, or it goes out with
+  an owner and a date for the repair. Privacy, security and loss of data
+  still hold the merge.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
   - It runs the full gate once on that exact candidate.
@@ -99,9 +106,8 @@ each batch.
   intent midway, and reviews and merges that one pull request into `main`.
   Agents never merge there.
 
-- A standalone pull request is its own candidate. It lands on the integration
-  line it targets, or, when it targets `main`, it is the pull request the
-  operator merges. Its required checks count only when they ran on the
+- A standalone pull request is its own candidate. It goes to `main`, where
+  the operator merges it. Its required checks count only when they ran on the
   current tip of `main`; under ADR-0081 the `main` ruleset requires an
   up-to-date branch, so a pull request that is behind is updated first. A
   clean update leaves a completed task's acceptance block standing, also
@@ -151,17 +157,10 @@ each batch.
   that never landed is still the task's own pull request and keeps the
   in-branch waiver route, as does a task pull request on a branch whose
   name carries no task id.
-- A later task may build on a predecessor before it lands, named with
-  `--on TSK-NNN@<sha>`. The pin names the predecessor branch tip. Its Reviews
-  section must approve that tip or an ancestor whose later commits change
-  only the predecessor's own task record, and in it only its status and
-  Closeout. Every intervening commit is checked, so a change later reverted
-  still needs a new review, and a merge after the review is refused: the
-  predecessor's own acceptance binding refuses a merge unless it is a clean
-  re-merge of its target, and that re-merge changes more than the record,
-  so this check refuses it too. The
-  predecessor still lands first. Any other post-review change needs a new
-  review, then a rebase and a recheck.
+- A task never builds on a predecessor that has not landed. It waits until the
+  predecessor's accepted change is on the branch the task must start from. The
+  worktree rules, "Where a branch starts", name that branch, the other ways
+  forward, and the two cases in which an epic's task goes straight to `main`.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 Only the operator adds process. A rule that adds a pull request, an approval,
@@ -176,8 +175,8 @@ or CI runs.**
 
 | Stage | What must hold | Checked by |
 |---|---|---|
-| Start | The task record exists and is anchored: in the epic's planning change, or, for a standalone task, at head on its own branch. Code predecessors are complete, or reviewed and pinned with `--on TSK-NNN@<sha>` | `codeflow work claim`, `codeflow work start`; CI applies the same read-only check once per pull request |
-| Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A pull request that names neither is refused, whatever it touches | `codeflow ci` |
+| Start | The task record exists and is anchored: in the epic's planning change, or, for a standalone task, at head on its own branch. The accepted change of each code predecessor is on the branch this task must start from (worktree rules, "Where a branch starts"); until then the task waits. Old behaviour kept for compatibility, not for new work: the command line still accepts a reviewed head that has not landed, named with `--on TSK-NNN@<sha>`, and still takes another line's head when a completed predecessor is only there | `codeflow work claim`, `codeflow work start`; CI applies the same read-only check once per pull request |
+| Pull request | A `Task:` line names the task (`Task: TSK-NNN`), or the epic for the breakdown PR and the PR into `main` (`Task: EPC-NNN`); a planning amendment names every epic it changes (`Task: EPC-001, EPC-002`); a sync of `main` into an integration line names the line's epic (see [a sync of main into a line](#a-sync-of-main-into-a-line)). A line that names more than one task, or another than the branch, is noted by default (`git.pr_one_task`), and the checks judge the pull request by its branch's task, else by the first one named. A pull request that names neither a task nor an epic, on a branch that carries none, is refused, whatever it touches | `codeflow ci` |
 | Criteria | The task may change its own criteria, and CI prints the change for the reviewer. Other records' criteria stay frozen except for completed standalone wording corrections (ADR-0080) and record-only redactions (ADR-0084). Both preserve every criterion and tag; see [acceptance waivers and redactions](#acceptance-waivers-and-redactions) | `codeflow ci` |
 | Evidence | The builder cites targeted tests and the quick gate (`codeflow test --mode quick`) with revision and command. The pull request stays a draft until its evidence exists | The reviewer |
 | Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
@@ -218,10 +217,11 @@ request.
 
 2. **Land the planning records before any task targets the line.** The
    planning pull request files the epic record and its task records, each
-   with `epic_id: EPC-NNN` and
-   `integration_target: integration/EPC-NNN-<slug>`, and reaches `main`
-   before any task is claimed, started or landed on the line. Until then
-   `work claim`, `work start` and the line checks refuse the line.
+   with `epic_id: EPC-NNN`, and reaches `main` before any task is claimed,
+   started or landed on the line. Until then `work claim`, `work start` and
+   the line checks refuse the line. A task that lands on the line has
+   `integration_target: integration/EPC-NNN-<slug>`. The worktree rules,
+   "Where a branch starts", name two exceptions that target `main`.
 
    The binding is read from trusted records, never from the task branch
    alone. The records at the protected branch's tip, or at the pushed
@@ -336,8 +336,11 @@ Refused, naming the cause:
 | A change to a record whose home is the line | It changes only on the line, through a planning amendment that names the epic |
 | A task whose home `main` moved by a direct commit, a merge carrying more than records, or in a state the move does not permit | The line did not agree to that home; the import check names each such record |
 | A commit that is not a merge, before or after the merge or as the whole range | The commit is work of its own; it lands through its task |
-| A merge with a resolved conflict or a change of its own | Its tree differs from the clean merge of its parents; land it through a task |
+| A merge with a resolved conflict or a change of its own | Its tree differs from the clean merge of its parents; land it through a task, as below |
 | A branch named like a sync whose history is not one | A name proves nothing |
+
+When `main` conflicts with the line, an epic task [brings it
+in](policy-reference.md#main-conflicts-with-a-line).
 
 ### Acceptance waivers and redactions
 
@@ -390,7 +393,7 @@ The installed `cf-method/references/project-organization.md` section
 | It is inside the open task's outcome | Handled in the same open pull request: a finding is fixed and its finder confirms; a sharper criterion is printed by CI and approved by the reviewer |
 | It affects a task already landed | That task is reopened and fixed in one pull request, unless it qualifies for a wording correction or record-only redaction |
 | It is a new or split outcome | One batched epic amendment with one other-lineage reviewer; nothing plans again per task |
-| A predecessor built on changes after review | Rebase on its new reviewed head and recheck what it touches |
+| A predecessor changes after the task started from its landed work | Once that change has landed, merge the target's latest head into the task branch and recheck what it touches |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review; only when none is available, recorded as reduced assurance naming the missing review, never faked or silently waived |
 
 ### Related guides

@@ -13,6 +13,7 @@ use std::path::Path;
 use crate::capability::{parse_capabilities, CapabilityEntry};
 use crate::git::GitName;
 use crate::models::{Epic, EpicFilter, Task, TaskFilter, TaskStatus};
+use crate::state_words::record_label;
 use crate::workgraph::readiness::{self, Backlog, State};
 use crate::workgraph::{durable_work_tracking_enabled, MarkdownStore, RecordStore};
 
@@ -186,7 +187,7 @@ pub fn collect_status(repo_root: &Path) -> StatusView {
 
     let work = collect_work(repo_root, &mut notes);
     let derived = match durable_work_tracking_enabled(repo_root) {
-        Ok(true) => match readiness::backlog(repo_root) {
+        Ok(true) => match readiness::backlog_to_show(repo_root) {
             Ok(backlog) => Some(backlog),
             Err(error) => {
                 notes.push(format!("derived task states unavailable: {error}"));
@@ -756,21 +757,25 @@ fn render_work(out: &mut crate::git::TextBlock, view: &StatusView) {
         Some(work) => {
             let _ = writeln!(
                 out,
-                "work: epics {} · tasks {}",
+                // What the record files say. The `tasks:` line below counts
+                // what the branches and dependencies show, so the two can
+                // give one word two numbers; the heading says which is which.
+                "work (as recorded): epics {} · tasks {}",
                 format_counts(&work.epics_by_status),
                 format_counts(&work.tasks_by_status)
             );
+            let in_progress = record_label("in_progress");
             for epic in &work.active_epics {
                 let _ = writeln!(
                     out,
-                    "  in flight (epic): {}",
+                    "  {in_progress} (epic): {}",
                     crate::git::display_message(epic)
                 );
             }
             for task in &work.active_tasks {
                 let _ = writeln!(
                     out,
-                    "  in flight (task): {}",
+                    "  {in_progress} (task): {}",
                     crate::git::display_message(task)
                 );
             }
@@ -787,7 +792,8 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
     for entry in backlog.in_state(State::Active) {
         let _ = writeln!(
             out,
-            "  active: {} {} ({})",
+            "  {}: {} {} ({})",
+            entry.state.label(),
             entry.task_id,
             crate::git::display_message(&entry.title),
             shown_branches(&entry.branches)
@@ -796,7 +802,8 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
     for entry in backlog.in_state(State::Ready) {
         let _ = writeln!(
             out,
-            "  ready: {} {}",
+            "  {}: {} {}",
+            entry.state.label(),
             entry.task_id,
             crate::git::display_message(&entry.title)
         );
@@ -804,7 +811,8 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
     for entry in backlog.in_state(State::Landed) {
         let _ = writeln!(
             out,
-            "  landed task: {} {} ({}; run `{}`)",
+            "  {}: {} {} ({}; run `{}`)",
+            entry.state.label(),
             entry.task_id,
             crate::git::display_message(&entry.title),
             shown_branches(&entry.landed_branches),
@@ -820,7 +828,7 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
             let _ = writeln!(
                 out,
                 "  {}: {} ({}; {})",
-                state.as_str(),
+                state.label(),
                 entry.task_id,
                 crate::git::display_message(&entry.reason),
                 shown_branches(&entry.branches)
@@ -836,13 +844,17 @@ fn render_derived(out: &mut crate::git::TextBlock, backlog: &Backlog) {
     }
     for branch in &backlog.landed {
         // In display form already, as the backlog holds it.
-        let _ = writeln!(out, "  landed: {branch}");
+        let _ = writeln!(out, "  merged branch: {branch}");
     }
     for (epic, progress) in crate::ids::sorted_by_id(&backlog.epics) {
         let _ = writeln!(
             out,
-            "  epic {epic}: {}/{} complete, {} cancelled",
-            progress.complete, progress.total, progress.cancelled
+            "  epic {epic}: {}/{} {}, {} {}",
+            progress.complete,
+            progress.total,
+            record_label("complete"),
+            progress.cancelled,
+            record_label("cancelled")
         );
     }
 }
@@ -971,7 +983,7 @@ fn format_counts(counts: &BTreeMap<String, usize>) -> String {
     let total: usize = counts.values().sum();
     let detail = counts
         .iter()
-        .map(|(status, n)| format!("{status} {n}"))
+        .map(|(status, n)| format!("{} {n}", record_label(status)))
         .collect::<Vec<_>>()
         .join(", ");
     format!("{total} ({detail})")
@@ -1329,7 +1341,7 @@ mod tests {
         assert_eq!(caps[0].id, "CAP-001");
 
         let rendered = render_status(&view, true);
-        assert!(rendered.contains("in flight (epic): EPC-001 Build the flow"));
+        assert!(rendered.contains("In progress (epic): EPC-001 Build the flow"));
         assert!(rendered.contains("capabilities: 1 (building 1)"));
         assert!(rendered.contains("CAP-001"));
         assert!(rendered.contains("integrate flow"));
@@ -1652,6 +1664,6 @@ mod tests {
         let mut counts = BTreeMap::new();
         counts.insert("draft".to_string(), 2);
         counts.insert("in_progress".to_string(), 1);
-        assert_eq!(format_counts(&counts), "3 (draft 2, in_progress 1)");
+        assert_eq!(format_counts(&counts), "3 (draft 2, In progress 1)");
     }
 }

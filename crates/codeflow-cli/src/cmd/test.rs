@@ -5,7 +5,8 @@ mod surface;
 use clap::{ArgGroup, Args, Subcommand};
 use codeflow_core::registry::codeflow_home;
 use codeflow_core::testing::gate::{
-    gate_uses_cargo, run_gate_with_options, CoverageReport, FailureReport, GateOptions, GateOutcome,
+    gate_uses_cargo, run_gate_with_options, runnable_targets, CoverageReport, FailureReport,
+    GateOptions, GateOutcome,
 };
 use codeflow_core::testing::gate_grant::check_gate_grant;
 use codeflow_core::testing::gate_guard::{
@@ -15,6 +16,7 @@ use codeflow_core::testing::setup::prompt::TerminalPromptProvider;
 use codeflow_core::testing::setup::{self, SetupError, SetupResult};
 
 #[derive(Args)]
+#[allow(clippy::struct_excessive_bools)] // one bool per command-line flag
 pub struct TestArgs {
     /// Optional subcommand. When omitted, `codeflow test` runs the gate.
     #[command(subcommand)]
@@ -39,6 +41,12 @@ pub struct TestArgs {
     /// Records are snapshots; admission still checks the OS lock and live target groups.
     #[arg(long, conflicts_with_all = ["mode", "strict", "since", "all", "only", "config", "wait_seconds"])]
     pub lock_status: bool,
+
+    /// Name the targets a run in this mode would execute here, without running any.
+    /// Exits 0 when there is at least one, 3 when there is none, and 1 when the
+    /// repository or its test config cannot be used.
+    #[arg(long, conflicts_with_all = ["lock_status", "strict", "since", "all", "only", "config", "wait_seconds"])]
+    pub would_run: bool,
 
     /// Exit non-zero when no targets executed or a requested target was skipped.
     /// Explicit --only and mode exclusions are not skips.
@@ -118,6 +126,8 @@ pub struct SetupArgs {
 fn setup_conflict(args: &TestArgs) -> Option<&'static str> {
     if args.lock_status {
         Some("--lock-status")
+    } else if args.would_run {
+        Some("--would-run")
     } else if args.config.is_some() {
         Some("--config (setup writes .codeflow/test-config.json)")
     } else {
@@ -173,11 +183,13 @@ pub fn run(args: &TestArgs) -> i32 {
         Ok(root) => root,
         Err(error) => {
             eprintln!("codeflow: {error}", error = crate::cmd::shown(&error));
-            return 2;
+            // For `--would-run`, 2 is left to a codeflow without the option.
+            return if args.would_run { 1 } else { 2 };
         }
     };
     if let Some(TestCommand::Surface { strict }) = args.command {
         if args.lock_status
+            || args.would_run
             || args.config.is_some()
             || args.wait_seconds.is_some()
             || args.mode != "full"
@@ -192,6 +204,9 @@ pub fn run(args: &TestArgs) -> i32 {
     }
     if args.lock_status {
         return print_lock_status(&root);
+    }
+    if args.would_run {
+        return print_would_run(&root, &args.mode);
     }
     let _lock = match guard_gate(&root, &args.mode, args.config.as_deref(), args.wait_seconds) {
         Ok(lock) => lock,
@@ -247,6 +262,28 @@ pub fn run(args: &TestArgs) -> i32 {
         }
         Err(e) => {
             eprintln!("codeflow test: {e}", e = crate::cmd::shown(&e));
+            1
+        }
+    }
+}
+
+/// Answer `--would-run`: one target name a line, or exit 3 for none. A
+/// codeflow that does not know the option ends with 2, so 2 is no answer.
+/// Takes no lock.
+fn print_would_run(root: &std::path::Path, mode: &str) -> i32 {
+    match runnable_targets(root, mode) {
+        Ok(names) if names.is_empty() => {
+            eprintln!("codeflow test: no target would run here in mode {mode}");
+            3
+        }
+        Ok(names) => {
+            for name in names {
+                println!("{}", codeflow_core::git::display_text(&name));
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("codeflow test: {error}", error = crate::cmd::shown(&error));
             1
         }
     }

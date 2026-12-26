@@ -36,11 +36,11 @@ Details: [scope and version details](#scope-and-version-details).
 
 - [ ] 1.1 The normal work PR holds reviewed pending notes in its own `changelog.d/` fragment and every warranted coupled stamp change. Evidence: the PR link and `release.py check-pr` output.
 - [ ] 1.2 The cumulative version is the verified public baseline bumped once by the highest remaining pending impact, with breaking changes and migrations explicit. Evidence: `release.py sync` output.
-- [ ] 1.3 A reviewed `release.py assemble` PR (`Impact: none`) assembled the notes, and the release files and the proposed tag agree. Evidence: the assemble PR and `release.py check-pr` output.
+- [ ] 1.3 A reviewed `release.py assemble` PR (`Impact: none`) assembled the notes, with a changelog archive also their date, summary and comparison link, and the release files and the proposed tag agree. Evidence: the assemble PR and `release.py check-pr` output.
 - [ ] 1.4 PR validation used the current target and the actual proposed merge tree. Evidence: the fresh PR CI run.
 - [ ] 1.5 Every shipped behavior change links its capability or epic and its accepted architecture decision record (ADR). Evidence: those links.
 - [ ] 1.6 The notes rendered from the final assembled source were read twice before the tag, as a new user and as an upgrading user. Evidence: both reads and their fixes.
-- [ ] 1.7 No published section changed; any correction is a dated `## Errata` entry. Evidence: the `CHANGELOG.md` diff.
+- [ ] 1.7 No published section changed, and no byte of `CHANGELOG-ARCHIVE.md` when there is one; any correction is a dated `## Errata` entry. Evidence: the `CHANGELOG.md` diff, that of the archive, and `release.py check-state` output.
 - [ ] 1.8 The ceremony report over the release's window is pasted with a one-line comparison against the recorded baseline. Evidence: the report output.
 - [ ] 1.9 TSK-1145 ships only with TSK-1256. Evidence: the ancestry check.
 
@@ -53,6 +53,7 @@ Details: [scope and version details](#scope-and-version-details).
 | 1.2 | Conventional markers do not understate the version |
 | 1.3 | The assemble PR wrote every fragment into `CHANGELOG.md`, and no `changelog.d/` fragment remains at the source |
 | 1.3 | `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, the release notes and the proposed `vX.Y.Z` tag agree |
+| 1.3 | With a changelog archive, the date is the day the release was prepared. A stopped publication is tried again with the same date |
 | 1.4 | A clean result is not a fresh one, so recheck immediately before the human merge |
 | 1.5 | Documentation describes current behavior, never an aspiration |
 | 1.6 | The new-user read checks what the release does. The upgrade read checks what to do, in order |

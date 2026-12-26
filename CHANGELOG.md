@@ -12,10 +12,255 @@ erratum below, never an edit of the section.
 
 ## Errata
 
+- 2026-12-23, 4.2.0: two notes under "Fixed" promise more than the program
+  does. The guards wait 8 seconds only for the Git calls that carry a reading
+  deadline; every other Git call can run until the guard's own limit of 20
+  seconds ends it. In a presentation, a note you have just sent stays gone
+  after a reload only once the page has the answer to the submission and the
+  browser can store the draft.
 - 2026-09-27, 2.1.0: the `v2.1.0` tag and the published `source.tar.gz`
   identify different commits. The published archive is the release's source;
   the tag stays where it is. See "Public version baseline" in
   `docs/releasing.md`.
+
+## [4.3.0]
+
+### Added
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow update --lighter-rules` moves the rules of form your project has
+  at `block` to `warn`.** It prints a line for each key it moves and changes
+  nothing else. It says so when there is nothing to move. If somebody saves
+  the policy file while it runs, it changes nothing and asks you to run it
+  again. A person starts it;
+  a plain `codeflow update` only names the rules and the command (TSK-1786).
+
+<!-- codeflow:release-impact minor -->
+- **A new project starts with a changelog.** The first `codeflow init` writes an
+  empty `CHANGELOG.md` and a `changelog.d/` folder for notes that wait for the
+  next version; a project that already has release notes, or was set up earlier,
+  stays as it is. A repository still has one version and one changelog: a version
+  and a changelog for each of its parts are not in this release.
+
+### Changed
+
+<!-- codeflow:release-impact patch -->
+- **The guard also refuses a protected file whose path a program joins from
+  several texts.** It reads joined and appended texts, the arguments of one call
+  and format fields. A guard does not replace reading a command.
+
+<!-- codeflow:release-impact minor -->
+- **A unit of work gets one review, one repair and one check of the repair.** If
+  the check still finds a material fault, the work is cut smaller, or it goes
+  out with an owner and a date for the repair. Faults in privacy or security
+  and loss of data still hold the merge. The unattended pipeline now builds at
+  most twice by default; `maxRework` sets another number.
+
+<!-- codeflow:release-impact minor -->
+- **A passed `ignoreUntil` date in `osv-scanner.toml` no longer fails the
+  managed GitHub dependency audit.** The entry still applies, and the job
+  prints a warning with the command that opens a task to review it. A person
+  runs that command. The job reads the file as TOML and leaves anything it
+  cannot read that way to the scanner. A new advisory or a failed scan fails
+  the job only where `git.dep_audit` or `git.security_review` is `block`; both
+  ship as `warn`, which reports them. If `.codeflow/audit-exceptions.sh`
+  checks dates in a register of your own, change it as the example in the CI
+  guide (`assets/base/ci/README.md`) shows. The example compares the id,
+  package and version of a finding.
+
+<!-- codeflow:release-impact minor -->
+- **Rules of form warn in a new project, and the work goes on.** This covers the
+  length of a commit title and body, the branch name, the sections and Summary
+  of a pull request, the planning order, and one task for each pull request.
+  The commit type, AI attribution, emoji, secrets, protected branches and the
+  test gate still refuse. A project that has a rule at `block` keeps it, and a
+  key that is missing in your policy file follows the new default. `codeflow
+  update` names both cases. Two keys are new: `git.commit_length` and
+  `git.pr_one_task`. Add them to your policy file only when every binary you
+  run and pin is 4.3.0 or later (TSK-1786).
+
+<!-- codeflow:release-impact minor -->
+- **A missing footer from `git.commit_required_footers` has the stricter level
+  of `git.commit_body` and `git.commit_format`.** A project that refused it
+  still refuses it after the update. If your policy has `commit_body` at `warn`
+  and `commit_format` at `block`, a missing footer is now refused at the commit
+  and in `codeflow ci`, where it printed a warning before. The check before a
+  push treats it as before, also for older commits. To keep the warning, set `commit_format` to `warn`,
+  which also lets a wrong commit type pass with a warning (TSK-1786).
+
+<!-- codeflow:release-impact patch -->
+- **A note or refusal about the planning order names the record behind it.** It
+  gives the record's state, the record that lists it, and what to do next. For
+  example, it names a draft spec that an epic lists as finished input
+  (TSK-1786).
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow status`, `work next`, `orient` and `estimate outcomes` show each
+  state with the same words.** A claimed task is "In progress", a merged one
+  with an open record is "Merged, not closed", a finished one is "Done", and a
+  faulty record is "Record error". `work next` now writes `Ready: TSK-001`. The
+  keys in `--json`, in record files and in arguments stay as they were; a
+  script that reads the text output needs the new words.
+
+<!-- codeflow:release-impact minor -->
+- **The rules now say where every branch starts: the latest `main`, or for an
+  epic's task the latest head of that epic's integration line.** They no longer
+  tell an agent to build on another task's reviewed branch before it lands.
+  A repository whose `git.root_branch` names another branch starts from that
+  branch, and an epic's task goes straight to `main` in two named cases only.
+  They also say how a conflict is resolved before a task lands.
+  `codeflow work claim` still allows two old starts in this version, `--on` and
+  another line's head. The rules say to use neither: the release planned for
+  8 January 2027 warns about both, and the release after it refuses both.
+
+<!-- codeflow:release-impact minor -->
+- **The managed GitHub check runs the full test every night, and no longer
+  after every merge.** A pull request and a push to `main` or `master` run the
+  short tests, the `essential` mode of your test targets. When none of them
+  would run in CI, the full test still runs each time. When `codeflow` cannot
+  tell which would run, the check fails with the reason. The names of the checks
+  stay the same. Look at the nightly run in the Actions tab, because a fault
+  that only the long tests find now shows up there.
+
+<!-- codeflow:release-impact patch -->
+- **The managed GitHub check passes only after `codeflow test` ran to its end
+  and passed.** If your setup script `.codeflow/ci-setup.sh` ends with `exit`,
+  the check fails and says so; remove the `exit`. The script now hands only its
+  exported variables to the test. An `EXIT` trap in it runs before the test, so
+  a trap that stops a service the test needs has to go, and a `umask` or
+  `ulimit` it sets does not reach the test.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow test --would-run` names the targets a run would execute, without
+  running them.** It ends with exit code 3 when there is none.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow test` warns when a target used more than half its time limit.**
+  The line names the target, the measured time and the `timeout_seconds` to
+  set. The result of the run and the exit code do not change.
+
+<!-- codeflow:release-impact patch -->
+- **Three common rules for tests stand in the shipped rules.** Long tests run
+  at night, a time limit is at least twice the longest measured time, and no
+  test judges by the stopwatch. The shipped skills and the test settings schema
+  now say that a push runs no test. Three documents and four CI templates still
+  carry the old wording about pushes or the weekly run; they follow in a later
+  version.
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow reserve` leaves room for other work.** It hands the programs it
+  starts a quarter of the processors as their number of jobs, at least one, and
+  says so before the start. Give another number with `--jobs`. Go now gets the
+  number too, and a smaller one in your environment stays. A program's own
+  option, such as `cargo --jobs`, and the settings of `codeflow test` go before
+  it.
+
+### Fixed
+
+<!-- codeflow:release-impact patch -->
+- **A refused edit script now names the edit tool.** When `exec-guard`
+  refuses a program it cannot read, such as a script whose path the shell
+  fills in or one written earlier on the same line, the message says to change
+  an ordinary source file with the file-edit tool. It also says that hooks,
+  policy and other enforcement files never change that way. It says so first,
+  before the ordinary fetch, when a script is refused because a file name could
+  mean Git's own records. When several rules refuse a line that copies files
+  and then runs something from the copy, both guards now name one way: run the
+  commands separately. The message names the Write or Edit tool for one kind of
+  refused write: the whole command is `cat` with one heredoc whose delimiter is
+  quoted and one `>` to a literal path, the path names an ordinary file, and
+  only the text is refused. It then lists what the session must check itself.
+  An append with `>>`, a write that another command carries, and every other
+  write keep their old message. The guard refuses the same commands as before.
+
+<!-- codeflow:release-impact patch -->
+- **One harmless command that opens a file outside the project is no longer
+  refused by mistake.**
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal builds in a Windows folder opened by its short name.** It no
+  longer refuses the project's own files as uncommitted when the project is
+  opened through a name such as `MYPROJ~1`.
+
+<!-- codeflow:release-impact patch -->
+- **A guard that has begun to refuse at its time limit no longer lets the
+  command through.** Its check could finish while the refusal was being written
+  and then end the guard with "allowed". The first answer now counts, and a
+  refusal that has begun stays a refusal.
+
+<!-- codeflow:release-impact patch -->
+- **The docs portal build now also fails when all search files are there but a
+  search finds nothing.** With search on, the build looks for words of the
+  portal's own pages in each language, with the script the search box loads.
+
+<!-- codeflow:release-impact patch -->
+- **The review page keeps a verdict and a summary when you reload it.** They
+  used to come back only if you had also saved a note.
+
+<!-- codeflow:release-impact patch -->
+- **End review and Submit review no longer leave out a note that is still being
+  saved.** They now wait until the note is saved. If its picture cannot be made,
+  the note is sent without it.
+
+<!-- codeflow:release-impact patch -->
+- **End review and Submit review no longer pass over a note you are still
+  writing.** They now keep the editor open and say that the note is not saved
+  yet.
+
+<!-- codeflow:release-impact patch -->
+- **Starting a second note while the first is being saved no longer loses the
+  second one's text.** The end of a save now closes only its own editor.
+
+<!-- codeflow:release-impact patch -->
+- **The review page no longer drops the text of an open note without asking.**
+  Turning Comment off or opening another note now says that the note is not
+  saved yet. Text you add while the note is being saved stays in the editor, and
+  a reload brings the open editor back.
+
+<!-- codeflow:release-impact patch -->
+- **A note you emptied is no longer sent with its old text.** End review and
+  Submit review now ask about it first, as about any other unsaved edit.
+
+<!-- codeflow:release-impact patch -->
+- **Remove now also closes the open editor of that note.** Undo brings the note
+  back with the text that was in the editor.
+
+<!-- codeflow:release-impact patch -->
+- **Sending a review again after a lost answer and a reload no longer records it
+  twice.** The page keeps the number of the review with your draft. On a newer
+  revision, or after you withdrew a note of that review, the draft is sent as a
+  new review. If the service may lack a picture of the draft, the page keeps the
+  draft and says so.
+
+<!-- codeflow:release-impact patch -->
+- **A withdrawal, Submit review and End review no longer overlap.** Each waits
+  until the one before it is answered, so a note you withdraw no longer takes
+  your unsent draft with it.
+
+<!-- codeflow:release-impact patch -->
+- **A lost answer is no longer called "Review was not submitted".** The page now
+  says that receipt could not be confirmed and keeps your draft. A refusal still
+  names its reason.
+
+<!-- codeflow:release-impact patch -->
+- **A reload no longer loses a note whose picture is still being made.** The note
+  comes back without its picture.
+
+<!-- codeflow:release-impact patch -->
+- **The session start is fast in a repository with many branches.** The
+  session start text, `codeflow orient`, `codeflow work next` and
+  `codeflow status` walked the history of `main` again for every task branch,
+  and read every work record again for each integration line and each
+  dependency on another line. The branches now share one read of the history,
+  the integration lines share another, and one Git process names the changed
+  paths for each target. Within one such view, a record that many lines hold
+  unchanged is opened, checked and parsed once; claiming and starting work
+  and the `codeflow follow` commands still read every record themselves. The
+  answers are the same: a shallow clone, a missing commit and anything else
+  the shared read cannot settle go to the earlier check for that branch or
+  line. Nothing is kept between runs. A branch that landed as a squash or a
+  rebase still takes one `git cherry` process each, and a shallow clone is as
+  slow as before.
 
 ## [4.2.0]
 

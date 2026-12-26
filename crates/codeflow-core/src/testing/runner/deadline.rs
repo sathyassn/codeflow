@@ -125,6 +125,46 @@ pub fn result_status(exit: i32, error: Option<&str>, info: Option<&Supervision>)
     }
 }
 
+/// The warning for a target whose limit is below twice the time it took, with
+/// the `timeout_seconds` that clears it. `None` when the limit is long enough
+/// or the target did not end by itself: a stopped target has no measured time.
+#[must_use]
+pub fn short_limit(
+    name: &str,
+    status: TargetStatus,
+    duration_ms: u64,
+    info: &Supervision,
+) -> Option<String> {
+    if !matches!(status, TargetStatus::Passed | TargetStatus::Failed) {
+        return None;
+    }
+    let twice_ms = duration_ms.saturating_mul(2);
+    if twice_ms <= info.ceiling_seconds.saturating_mul(1000) {
+        return None;
+    }
+    let (times, basis) = if info.heavy {
+        (
+            HEAVY_TIMEOUT_MULTIPLIER,
+            format!(", {HEAVY_TIMEOUT_MULTIPLIER} times its timeout_seconds"),
+        )
+    } else {
+        (1, String::new())
+    };
+    let base = twice_ms.div_ceil(times * 1000);
+    let advice = if base > MAX_TIMEOUT_SECONDS {
+        "and no allowed timeout_seconds is high enough; split the target".to_string()
+    } else {
+        format!("so set timeout_seconds to {base} or more")
+    };
+    Some(format!(
+        "warning: target '{name}' ran for {}.{} s and its limit is {} s{basis}; a limit is at \
+         least twice the longest measured time, {advice}",
+        duration_ms / 1000,
+        duration_ms % 1000 / 100,
+        info.ceiling_seconds,
+    ))
+}
+
 /// Elapsed durations make the boundary testable without long sleeps or distant Instants.
 pub(super) struct Deadline {
     pub info: Supervision,
@@ -253,6 +293,65 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Exactly half the limit is enough, one millisecond more is named, and
+    /// the value the warning gives clears it, for light and heavy targets.
+    #[test]
+    fn a_limit_below_twice_the_measured_time_names_the_value_that_clears_it() {
+        let limit = |base, heavy| Deadline::new(Duration::from_secs(base), heavy, 300, None).info;
+        let passed = TargetStatus::Passed;
+        assert_eq!(short_limit("t", passed, 50_000, &limit(100, false)), None);
+        assert_eq!(
+            short_limit("t", passed, 62_340, &limit(100, false)).unwrap(),
+            "warning: target 't' ran for 62.3 s and its limit is 100 s; a limit is at least \
+             twice the longest measured time, so set timeout_seconds to 125 or more"
+        );
+        for (base, heavy, duration, wanted) in [
+            (100, false, 50_001, 101),
+            (100, false, 99_999, 200),
+            (100, true, 200_001, 101),
+            (100, true, 399_000, 200),
+            (1, false, 501, 2),
+        ] {
+            let text = short_limit("t", passed, duration, &limit(base, heavy)).unwrap();
+            assert!(text.contains(&format!("to {wanted} or more")), "{text}");
+            assert_eq!(
+                text.contains("4 times its timeout_seconds"),
+                heavy,
+                "{text}"
+            );
+            assert_eq!(
+                short_limit("t", passed, duration, &limit(wanted, heavy)),
+                None
+            );
+        }
+        assert_eq!(short_limit("t", passed, 200_000, &limit(100, true)), None);
+    }
+
+    /// A target that was stopped or never ran has no measured time to judge,
+    /// one that failed by itself has, and an extreme time does not overflow.
+    #[test]
+    fn only_a_target_that_ended_by_itself_is_judged_against_its_limit() {
+        let info = Deadline::new(Duration::from_secs(10), false, 300, None).info;
+        for status in [
+            TargetStatus::Stalled,
+            TargetStatus::TimedOut,
+            TargetStatus::CleanupIncomplete,
+            TargetStatus::NotRun,
+        ] {
+            assert_eq!(short_limit("t", status, 10_000, &info), None, "{status:?}");
+        }
+        assert!(short_limit("t", TargetStatus::Failed, 9_000, &info).is_some());
+        // No allowed value is high enough for this time, so none is named.
+        for heavy in [false, true] {
+            let info = Deadline::new(Duration::from_secs(10), heavy, 300, None).info;
+            let text = short_limit("t", TargetStatus::Passed, u64::MAX, &info).unwrap();
+            assert!(text.ends_with("no allowed timeout_seconds is high enough; split the target"));
+            assert!(!text.contains("or more"), "{text}");
+        }
+        let longest = Deadline::new(Duration::from_secs(MAX_TIMEOUT_SECONDS), true, 300, None).info;
+        assert_eq!(short_limit("t", TargetStatus::Passed, 1, &longest), None);
     }
 
     #[test]

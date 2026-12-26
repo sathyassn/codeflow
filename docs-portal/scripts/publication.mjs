@@ -1,8 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
-import { link, lstat, mkdir, open, readdir, rename, rm } from "node:fs/promises";
+import { link, lstat, mkdir, open, readdir, realpath, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
+import { gunzipSync } from "node:zlib";
 import { compareDeterministicText, portablePathKey, safeRelative, sha256 } from "./lib.mjs";
 
 const PUBLICATION_LIVE_PATHS = new Set([".portal/generated", "src/content/docs", "public"]);
@@ -1030,7 +1033,9 @@ export function assertExpectedPageArtifacts(pages, artifacts) {
 
 // Pagefind can report success and leave a file empty or unwritten, and then
 // the search box finds nothing. `search` is the site's setting (SITE_SEARCH in
-// lib.mjs): while it is on, a build without an index is a fault too.
+// lib.mjs): while it is on, a build without an index is a fault too. Files that
+// are all there can still fail to search, so each language also gets a search
+// with the script the search box loads, for words of its own pages.
 export async function assertSearchIndex(root, artifacts, search) {
   if (typeof search !== "boolean") throw new Error("the search setting must be true or false");
   if (!search) return;
@@ -1056,6 +1061,84 @@ export async function assertSearchIndex(root, artifacts, search) {
     // Pagefind loads its general runtime where a language names none.
     requireFile(`wasm.${record.wasm || "unknown"}.pagefind`, `the language ${language} needs it`);
   }
+  for (const [language] of languages) {
+    const pages = await searchablePages(root, artifacts, language, refuse);
+    const problem = await trySearch(root, language, pages);
+    if (problem !== null) refuse("pagefind.js", `cannot search in the language ${language}: ${problem}`);
+  }
+}
+
+const SEARCH_TRIAL = { pages: 3, words: 5, pageBytes: 64 * 1024 * 1024, hangMs: 60_000 };
+const PAGEFIND_SIGNATURE = Buffer.from("pagefind_dcd");
+
+// The first pages of the index that hold a word, each with its longest words:
+// they are the least likely to stand on every page.
+async function searchablePages(root, artifacts, language, refuse) {
+  const pages = [];
+  const prefix = `dist/pagefind/fragment/${language}_`;
+  for (const { path: artifact } of artifacts) {
+    if (pages.length === SEARCH_TRIAL.pages) break;
+    if (!artifact.startsWith(prefix) || !artifact.endsWith(".pf_fragment")) continue;
+    const id = path.posix.basename(artifact, ".pf_fragment");
+    let content;
+    try {
+      let bytes = await readBoundedRegularFile(path.join(root, "pagefind/fragment", `${id}.pf_fragment`), SEARCH_TRIAL.pageBytes, "search index page");
+      if (!bytes.subarray(0, PAGEFIND_SIGNATURE.length).equals(PAGEFIND_SIGNATURE)) bytes = gunzipSync(bytes, { maxOutputLength: SEARCH_TRIAL.pageBytes });
+      content = JSON.parse(bytes.subarray(PAGEFIND_SIGNATURE.length).toString("utf8")).content;
+    } catch { refuse(`fragment/${id}.pf_fragment`, "is not a readable page of the index"); }
+    // Pagefind separates the words of a language without spaces by U+200B.
+    const words = [...new Set(String(content ?? "").split(/[\s\u200B]+/u))].filter((word) => /^[\p{L}\p{M}\p{N}]+$/u.test(word));
+    words.sort((left, right) => right.length - left.length);
+    if (words.length) pages.push({ id, words: words.slice(0, SEARCH_TRIAL.words) });
+  }
+  if (pages.length === 0) refuse("pagefind-entry.json", `names the language ${language}, but no page of it holds a word to search for`);
+  return pages;
+}
+
+// Resolves to null when a search finds one of `pages`, and to the reason when
+// none does. The search has a worker of its own, so nothing the script sets up
+// or leaves running stays in the build.
+async function trySearch(root, language, pages) {
+  const base = `${pathToFileURL(path.join(await realpath(root), "pagefind")).href}/`;
+  return new Promise((resolve) => {
+    const worker = new Worker(`(${searchInWorker})();`, { eval: true, workerData: { base, language, pages } });
+    // The first answer counts. The time only ends a script that hangs.
+    const settle = (problem) => { clearTimeout(hang); resolve(worker.terminate().then(() => problem)); };
+    const hang = setTimeout(() => settle(`it gave no answer within ${SEARCH_TRIAL.hangMs / 1000} seconds`), SEARCH_TRIAL.hangMs);
+    worker.once("message", settle);
+    worker.once("error", (error) => settle(String(error?.message ?? error)));
+    worker.once("exit", () => settle("it ended without an answer"));
+  });
+}
+
+// The worker gets this function as text, so it names nothing outside itself.
+// The script asks a browser for two things: the language of the page and the
+// files beside it. Here it gets those files from the disk, and nothing else.
+async function searchInWorker() {
+  const { parentPort, workerData: { base, language, pages } } = await import("node:worker_threads");
+  const { readFile } = await import("node:fs/promises");
+  const { fileURLToPath } = await import("node:url");
+  globalThis.document = { currentScript: null, querySelector: () => ({ getAttribute: () => language }) };
+  globalThis.fetch = async (input) => {
+    const url = new URL(input);
+    url.search = "";
+    if (!url.href.startsWith(base)) throw new Error(`it asked for ${url.href}, which is outside the index`);
+    return new Response(await readFile(fileURLToPath(url)));
+  };
+  const attempt = async () => {
+    const { search } = await import(`${base}pagefind.js`);
+    if (typeof search !== "function") return "it exports no search";
+    for (const { id, words } of pages) {
+      for (const word of words) {
+        const found = (await search(word)).results.find((result) => result.id === id);
+        if (!found) continue;
+        const page = await found.data();
+        return typeof page?.url === "string" && page.url !== "" ? null : `its result for ${JSON.stringify(word)} names no page`;
+      }
+    }
+    return `it did not find the page of any of these words: ${pages.flatMap(({ words }) => words).join(", ")}`;
+  };
+  parentPort.postMessage(await attempt().catch((error) => String(error?.message ?? error)));
 }
 
 export async function hashBoundedRegularFile(file, maximumBytes, label = "file", testHooks = {}) {

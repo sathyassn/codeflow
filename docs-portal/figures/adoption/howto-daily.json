@@ -43,12 +43,12 @@
         "value": true
       },
       {
-        "claim": "the pre-push hook checks branch naming and the test gate",
+        "claim": "the pre-push hook checks protected-branch rules, the test gate and branch naming, which only warns by default",
         "source": "docs/adoption.md#technical",
         "derive": "the pre-push row",
         "check": {
           "kind": "contains",
-          "text": "| `pre-push` | Branch naming, protected-branch rules, test gate |"
+          "text": "| `pre-push` | Protected-branch rules, test gate; branch naming, which only warns by default |"
         },
         "value": true
       }

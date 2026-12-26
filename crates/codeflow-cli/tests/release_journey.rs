@@ -758,7 +758,15 @@ fn fragments_merge_assemble_and_publish(project: &Adopted, work: &str, next: &st
         assembled.contains("\"status\": \"assembled\""),
         "{assembled}"
     );
-    assert!(!root.join("changelog.d").exists());
+    // `init` keeps the folder in Git with an empty `.gitkeep` (TSK-1788
+    // AC-6); `assemble` removes every fragment and leaves that file.
+    let left: Vec<_> = std::fs::read_dir(root.join("changelog.d"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(left, [".gitkeep"], "{left:?}");
+    let keep = std::fs::read(root.join("changelog.d/.gitkeep")).unwrap();
+    assert!(keep.is_empty());
     let changelog = std::fs::read_to_string(root.join("CHANGELOG.md")).unwrap();
     let section = format!(
         "## [{next}]\n\n### Fixed\n\n<!-- codeflow:release-impact patch -->\n- **Start the tool.** A new helper.\n\n## [{BASE}]"

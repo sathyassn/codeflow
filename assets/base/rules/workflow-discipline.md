@@ -70,7 +70,9 @@ during development, not only before a merge. Take the points in order; 5 and
    no other option. "Wrong" means that it does not do what it is for, or gives
    a false result that people rely on. A limit in a special case that nobody
    relies on belongs to point 4, or to 3 if it is required. A security fault,
-   data loss or harm to customer data always blocks.
+   data loss or harm to customer data always blocks. When the one check of a
+   repair still finds another material fault, "Review verdicts" says how the
+   work goes on.
 3. **Required.** A "must" criterion or key requirement is not met, or the
    owner (the operator) or a project team member wants it fixed now. Do not
    ship it quietly. Bring them three options and a recommendation: fix now,
@@ -246,8 +248,25 @@ ready, and cite them with the revision and the command; the full gate runs once 
 which carries every PR ready when its line lands, and a standalone PR is its
 own candidate. Gates, full ones included, run in parallel as host capacity
 allows. Adopted push and CI
-gates still run, and completed evidence is reused only for the same tree.
+gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.
+
+## Tests and time
+
+A test must give the same answer on a fast and on a slow machine, and nobody
+should wait for a long test after every merge. Three rules follow:
+
+- **Long tests run at night.** At the hosting service, a pull request and a
+  merge run the short tests, and the full test runs once a night. Look at the
+  nightly result, and treat a failure like any other failed test. A project
+  that wants the full test before a merge or a release still runs it there.
+- **A time limit is at least twice the longest measured time.** This holds for
+  one test and for a whole hosted job. The limit is there to stop a test that
+  hangs, and a slow machine must not reach it. `codeflow test` warns when a
+  target used more than half its limit.
+- **No test judges by the stopwatch.** A test does not pass or fail because of
+  how long something took. It waits for the event it needs, under a generous
+  limit. Measure speed apart from the tests, and report the number.
 
 ## Claims need evidence
 
@@ -373,9 +392,10 @@ Review runs at four stages, and only these:
 
 Between stages the finder confirms each material fix on the delta plus the
 affected tests; a small fix whose finding came with a failing probe is
-confirmed by rerunning that probe and those tests, with no model turn. One
-final holistic pass over the whole unit on the final substantive revision
-precedes approval; a PR-ready pass that finds nothing material is that pass.
+confirmed by rerunning that probe and those tests, with no model turn. That
+one check of the repair closes the review: the approval names the repaired
+head, and no second holistic pass follows. A PR-ready pass that finds nothing
+material needs no check.
 
 Before the first review of a class fix (a defect whose mechanism can recur
 elsewhere), the builder sweeps for siblings and lists each site with
@@ -420,13 +440,21 @@ the PR's review row: the reviewer's verdict, with the disposition and
 evidence of each finding added to it.
 
 The findings to fix now are fixed in one batch in the open PR, and the
-material ones confirmed as the stages above say. There is no round cap:
-continue while repairs produce relevant evidence; diagnose a stalled
-mechanism, an invalid assumption or a materially changed scope (split,
-redesign or an intent question), never a round counter and never automatic
-acceptance. Review ends when every criterion not marked deferred has evidence
-on the reviewed revision or its decision under the guide, the required checks
-are green and every finding has a disposition.
+material ones confirmed as the stages above say. A unit gets one review, one
+repair and one check of the repair. If that check still finds a material
+fault, there is no second repair of the same unit. The lead chooses:
+
+- cut the work smaller, so that the faulty part stays out; or
+- let it go out with a task for the repair that names an owner and a date,
+  and one plain line in the pull request. A missed "must" criterion also
+  needs its decision under point 3 of the guide.
+
+A fault in privacy or security, or one that loses data, still holds the
+merge until it is fixed and checked or its part is cut out. A gate or
+required check that refuses still refuses. Review ends when every criterion
+not marked deferred has evidence on the reviewed revision or its decision
+under the guide, the required checks are green and every finding has a
+disposition.
 
 Use `codeflow models resolve` where installed to identify standing reviews
 owed for the changed areas. Include them in the PR and review verdict.

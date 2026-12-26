@@ -22,7 +22,7 @@ import type {
 } from "./contracts";
 import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
-import { ThreadRail, THREAD_EVENT } from "./threads";
+import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
@@ -77,7 +77,7 @@ interface PendingPin {
   readonly clientY: number;
   readonly targetRect?: DOMRect;
   /** The element an element pin resolved to, for "select enclosing". */
-  readonly element?: Element;
+  readonly element?: Element | undefined;
   /** The top of the selected line, where a text note's marker points. */
   readonly lineTop?: number;
 }
@@ -156,9 +156,10 @@ const SPEECH_PATH =
 
 export function Chrome({ config, documentRoot }: ChromeProps) {
   const [appearance, setAppearance] = useState(initialAppearance);
-  // Unsent notes survive a reload of this tab (QA defect 4), until a submit
-  // succeeds. They stay in this browser's session storage for this session,
-  // and are dropped once the service reports the session closed (B6).
+  // An unsent review (its notes, verdict and summary) survives a reload of
+  // this tab (QA defect 4), until a submit succeeds. It stays in this
+  // browser's session storage for this session, and is dropped once the
+  // service reports the session closed (B6).
   const [draft] = useState(() => readDraft(config.session_id));
   const closedRef = useRef(false);
   const [sessionClosed, setSessionClosed] = useState(false);
@@ -170,15 +171,15 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     setSessionClosed(true);
     clearDraft(config.session_id);
     documentRoot.dispatchEvent(new CustomEvent<SessionEventDetail>(SESSION_EVENT, { detail: "session_closed" }));
-    if (announce) {
-      const notice = "This review session is closed.";
-      setStatus(notice);
-      showToast(notice, { sticky: true });
-    }
+    if (announce) announceNotice("This review session is closed.");
   };
   const closeSessionRef = useRef(closeSession);
   closeSessionRef.current = closeSession;
   const [notes, setNotes] = useState<readonly PendingFeedback[]>(draft?.notes ?? []);
+  // Notes whose picture is still being made: stored with the draft, not yet in the list.
+  const [saving, setSaving] = useState<readonly { readonly pin: PendingPin; readonly note: PendingFeedback }[]>([]);
+  // The number of a review the service has not confirmed, for a second try.
+  const [attempt, setAttempt] = useState(draft?.attempt ?? null);
   const [verdict, setVerdict] = useState<ReviewVerdict | "">(draft?.verdict ?? "");
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
@@ -192,11 +193,11 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [regionDraft, setRegionDraft] = useState<RegionDraft | null>(null);
   const [markerEpoch, setMarkerEpoch] = useState(0);
   const [hintMode, setHintMode] = useState<HintMode>("element");
-  const [pendingPin, setPendingPin] = useState<PendingPin | null>(null);
-  const [composerOpen, setComposerOpen] = useState(false);
-  const [composerBody, setComposerBody] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [discardPrompt, setDiscardPrompt] = useState(false);
+  const [pendingPin, setPendingPin] = useState<PendingPin | null>(draft?.editor?.pin ?? null);
+  const [composerOpen, setComposerOpen] = useState(Boolean(draft?.editor));
+  const [composerBody, setComposerBody] = useState(draft?.editor?.body ?? "");
+  const [editingId, setEditingId] = useState<string | null>(draft?.editor?.editingId ?? null);
+  const [discardPrompt, setDiscardPrompt] = useState<string | null>(null);
   const [removedNote, setRemovedNote] = useState<{ note: PendingFeedback; index: number } | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sentCount, setSentCount] = useState(0);
@@ -216,6 +217,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     toastStickyRef.current = Boolean(opts?.sticky);
     if (!opts?.sticky) toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
   };
+  const announceNotice = (notice: string): void => {
+    setStatus(notice);
+    showToast(notice, { sticky: true });
+  };
 
   const dockRef = useRef<HTMLElement>(null);
   const hintRef = useRef<HTMLDivElement>(null);
@@ -228,10 +233,20 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [moreBelow, setMoreBelow] = useState(false);
   const composerTextRef = useRef<HTMLTextAreaElement>(null);
   const regionDraftRef = useRef<RegionDraft | null>(null);
-  const submitAttemptRef = useRef<{ fingerprint: string; eventId: string } | null>(null);
   // Held from the first step of a submit to its end (C071-1): crop fitting
-  // awaits, and nothing that goes into the review may change meanwhile.
+  // awaits, and nothing that goes into the review may change meanwhile. A
+  // withdrawal and the end of the session hold it too, so only one of the
+  // three is under way. Taking it returns false while another has it.
   const submittingRef = useRef(false);
+  const hold = (on: boolean): boolean => {
+    if (on && submittingRef.current) return false;
+    submittingRef.current = on;
+    setBusy(on);
+    return true;
+  };
+  // The notes being saved, by the pin each was written on. A note joins the
+  // list only once its picture is made, so a review waits for these first.
+  const savesRef = useRef(new Map<PendingPin, Promise<void>>());
   const notesRef = useRef<readonly PendingFeedback[]>(notes);
   const commentModeRef = useRef(false);
   const captureModeRef = useRef<CaptureMode>(null);
@@ -250,6 +265,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const pressTargetRef = useRef<Element | null>(null);
   const composerOpenRef = useRef(false);
   const pendingPinRef = useRef<PendingPin | null>(null);
+  // The keyboard handler outlives the render it was made in, so it reads this.
+  const editingIdRef = useRef<string | null>(null);
   const pinCaptureRef = useRef<(c: CapturedTarget, x: number, y: number, o?: PinOptions) => void>(() => undefined);
   const saveComposerRef = useRef<() => void>(() => undefined);
   const settingsOpenRef = useRef(false);
@@ -269,6 +286,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   notesRef.current = notes;
   composerOpenRef.current = composerOpen;
   pendingPinRef.current = pendingPin;
+  editingIdRef.current = editingId;
   // The float is placed near the pointer, then kept inside the viewport by
   // its measured width, so ESC is never cut off (QA defect 7).
   useLayoutEffect(() => {
@@ -382,21 +400,15 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   };
 
   const armComment = (on: boolean): void => {
+    if (!on && heldByEditor()) return;
     setCommentMode(on);
     commentModeRef.current = on;
     if (!on) {
-      lastPinnedSelectionRef.current = "";
+      closeComposer();
       toolbarSelectionRef.current = null;
       setPanelOpen(false);
       setCaptureMode(null);
       captureModeRef.current = null;
-      setRegionDraft(null);
-      regionDraftRef.current = null;
-      setPendingPin(null);
-      setComposerOpen(false);
-      setComposerBody("");
-      setEditingId(null);
-      clearHot();
       dragGestureRef.current = null;
       window.getSelection()?.removeAllRanges();
       setStatus(notesCountRef.current ? `${notesCountRef.current} note${notesCountRef.current === 1 ? "" : "s"} saved as drafts · Comment off` : "Ready for review.");
@@ -438,9 +450,18 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // A layout effect: the stored draft changes in the same step as the notes
   // on the page, so a reload never brings back a note that was just sent.
   useLayoutEffect(() => {
-    if (!closedRef.current) writeDraft(config.session_id, config.revision, notes, verdict, instruction);
-  }, [notes, verdict, instruction]);
+    if (closedRef.current) return;
+    // A pin is stored with its target and place, without its live element.
+    const pin = pendingPin && { ...pendingPin, element: undefined };
+    // The editor of a note being saved is stored as an edit of that note.
+    const stored = [...notes, ...saving.map(({ note }) => note)];
+    const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
+    const editor = composerOpen && isUnsaved(composerBody, edited, stored) ? { body: composerBody, editingId: edited, pin } : null;
+    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt });
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
   useEffect(() => {
+    // A restored editor belongs to Comment mode, as it did before the reload.
+    if (draft?.editor) armComment(true);
     // A restored draft is named in the notes panel, never over the editor,
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
@@ -1000,9 +1021,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   /* ─── Pin → float → composer (qualified Comment flow) ─── */
   function pinCapture(captured: CapturedTarget, clientX: number, clientY: number, opts?: PinOptions): void {
     if (submittingRef.current) {
-      setStatus("The review is being sent. Add the note when it is done.");
+      setStatus("Still sending. Add the note when it is done.");
       return;
     }
+    if (heldByEditor()) return;
     if (notesCountRef.current >= config.review_limits.max_notes) {
       setStatus(noteLimitMessage(config.review_limits.max_notes));
       if (!commentModeRef.current) armComment(true);
@@ -1029,7 +1051,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       ...(opts?.lineTop !== undefined ? { lineTop: opts.lineTop } : {}),
     });
     setComposerBody("");
-    setDiscardPrompt(false);
+    setDiscardPrompt(null);
     setEditingId(null);
     // Default open composer (tools + a11y). Gestures pass openComposer:false for float-first.
     setComposerOpen(opts?.openComposer !== false);
@@ -1044,6 +1066,20 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
 
   async function saveComposer(): Promise<void> {
     if (submittingRef.current) return;
+    const pin = editingId ? null : pendingPin;
+    // A second press while the picture is made would save the note twice.
+    if (pin && savesRef.current.has(pin)) return;
+    const saving = storeNote();
+    if (!pin) return saving;
+    savesRef.current.set(pin, saving);
+    try {
+      await saving;
+    } finally {
+      savesRef.current.delete(pin);
+    }
+  }
+
+  async function storeNote(): Promise<void> {
     const body = composerBody.trim();
     if (!body) {
       setStatus("Write a note before saving.");
@@ -1068,71 +1104,87 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         const ay = rect && rect.height > 0 ? Math.min(1, Math.max(0, (lineY - rect.top) / rect.height)) : 0;
         markerMetaRef.current.set(clientId, { ay });
       }
-      let excerptText = c.excerptText?.trim() || c.selector?.exact?.trim() || "";
+      const excerptText = c.excerptText?.trim() || c.selector?.exact?.trim() || "";
+      const words: PendingFeedback = {
+        client_id: clientId,
+        block_id: c.blockId,
+        block_label: c.blockLabel,
+        kind: "comment" as FeedbackKind,
+        body,
+        ...(c.selector ? { selector: c.selector } : {}),
+        ...(c.element_selector ? { element_selector: c.element_selector } : {}),
+        ...(c.entity_selector ? { entity_selector: c.entity_selector } : {}),
+        ...(c.region_selector ? { region_selector: c.region_selector } : {}),
+        target_summary: c.summary,
+        ...(excerptText ? { excerpt: { text: excerptText } } : {}),
+      };
+      // A reload while the picture is made brings the note back without it.
+      const save = { pin: pendingPin, note: words };
+      setSaving((current) => [...current, save]);
       let excerptImage = null;
       let cropBox: EntitySelector["crop_box"] | null = null;
-      if (c.region_selector) {
-        const region = resolveRegion(documentRoot, c.region_selector);
-        // A whole-document note shows what was on screen: the full page
-        // squeezed into one crop was a sliver (QA defect 8).
-        const whole = c.region_selector.scope === "document" && c.region_selector.height_ppm === 1_000_000 && c.region_selector.width_ppm === 1_000_000;
-        const box = region && whole ? visiblePart(region) : region;
-        if (box) excerptImage = await captureRectJpeg(documentRoot, box);
-      } else if (c.element_selector) {
-        const el = (c.entity_selector ? resolveEntity(documentRoot, c.blockId, c.entity_selector.entity_id) : null)
-          ?? resolveElement(documentRoot, c.blockId, c.element_selector);
-        // A drawing part is cropped with the thin-stroke padding (SPC-014 B4),
-        // in its own drawing, and an entity note records that crop in the
-        // drawing's user space.
-        const owner = el instanceof SVGElement ? el.closest("svg") : null;
-        const rect = el?.getBoundingClientRect();
-        const box = rect && owner ? paddedRect(rect, entityCropPadding(owner, STROKE_PADDING_PX)) : rect;
-        if (box && box.width >= 4 && box.height >= 4) {
-          excerptImage = await captureRectJpeg(documentRoot, box, owner, { png: Boolean(c.entity_selector) });
-          if (excerptImage && owner && c.entity_selector) cropBox = userSpaceBox(owner, box);
+      try {
+        if (c.region_selector) {
+          const region = resolveRegion(documentRoot, c.region_selector);
+          // A whole-document note shows what was on screen: the full page
+          // squeezed into one crop was a sliver (QA defect 8).
+          const box = region && targetKindOf(c) === "document" ? visiblePart(region) : region;
+          if (box) excerptImage = await captureRectJpeg(documentRoot, box);
+        } else if (c.element_selector) {
+          const el = (c.entity_selector ? resolveEntity(documentRoot, c.blockId, c.entity_selector.entity_id) : null)
+            ?? resolveElement(documentRoot, c.blockId, c.element_selector);
+          // A drawing part is cropped with the thin-stroke padding (SPC-014 B4),
+          // in its own drawing, and an entity note records that crop in the
+          // drawing's user space.
+          const owner = el instanceof SVGElement ? el.closest("svg") : null;
+          const rect = el?.getBoundingClientRect();
+          const box = rect && owner ? paddedRect(rect, entityCropPadding(owner, STROKE_PADDING_PX)) : rect;
+          if (box && box.width >= 4 && box.height >= 4) {
+            excerptImage = await captureRectJpeg(documentRoot, box, owner, { png: Boolean(c.entity_selector) });
+            if (excerptImage && owner && c.entity_selector) cropBox = userSpaceBox(owner, box);
+          }
         }
+      } catch {
+        // A picture that cannot be made never costs the note its words.
+        excerptImage = null;
+        cropBox = null;
       }
-      const excerpt = excerptText || excerptImage ? { ...(excerptText ? { text: excerptText } : {}), ...(excerptImage ? { image: excerptImage } : {}) } : undefined;
-      const entitySelector: EntitySelector | undefined = c.entity_selector ? { ...c.entity_selector, ...(cropBox ? { crop_box: cropBox } : {}) } : undefined;
-      setNotes((current) => [
-        ...current,
-        {
-          client_id: clientId,
-          block_id: c.blockId,
-          block_label: c.blockLabel,
-          kind: "comment" as FeedbackKind,
-          body,
-          ...(c.selector ? { selector: c.selector } : {}),
-          ...(c.element_selector ? { element_selector: c.element_selector } : {}),
-          ...(entitySelector ? { entity_selector: entitySelector } : {}),
-          ...(c.region_selector ? { region_selector: c.region_selector } : {}),
-          target_summary: c.summary,
-          ...(excerpt ? { excerpt } : {}),
-        },
-      ]);
+      const note: PendingFeedback = {
+        ...words,
+        ...(c.entity_selector && cropBox ? { entity_selector: { ...c.entity_selector, crop_box: cropBox } } : {}),
+        ...(excerptImage ? { excerpt: { ...words.excerpt, image: excerptImage } } : {}),
+      };
+      // The ref takes the note now, not at the next render: a review that
+      // waited for this save reads the ref as soon as the save ends.
+      notesRef.current = [...notesRef.current, note];
+      setSaving((current) => current.filter((item) => item !== save));
+      setNotes((current) => [...current, note]);
       setStatus(`Note saved for ${c.summary.replace(/[.…]+$/u, "")}.`);
-      lastPinnedSelectionRef.current = "";
-      window.getSelection()?.removeAllRanges();
+      // The reviewer can leave this editor while the picture is made. What
+      // they opened since then is not this save's to close.
+      if (pendingPinRef.current !== pendingPin) return;
+      // Text changed since Save was pressed, emptied too, stays open as an edit of this note.
+      if (composerTextRef.current && composerTextRef.current.value.trim() !== body) {
+        editingIdRef.current = clientId;
+        setEditingId(clientId);
+        return;
+      }
     }
-    clearHot();
-    setRegionDraft(null);
-    regionDraftRef.current = null;
-    setPendingPin(null);
-    setComposerOpen(false);
-    setComposerBody("");
-    setEditingId(null);
-    if (!sheetLayout()) setPanelOpen(true);
-    else {
-      setPanelOpen(true);
-      setSheetExpanded(true);
-    }
+    window.getSelection()?.removeAllRanges();
+    closeComposer();
+    // At once, as for the note: a review that waited for this save must not
+    // take the closed editor for an open one.
+    composerOpenRef.current = false;
+    setPanelOpen(true);
+    if (sheetLayout()) setSheetExpanded(true);
   }
   saveComposerRef.current = () => {
     void saveComposer();
   };
 
-  function cancelComposer(): void {
-    setDiscardPrompt(false);
+  /** Closes the editor and lets go of its target. Callers settle unsaved text first. */
+  function closeComposer(): void {
+    setDiscardPrompt(null);
     releaseCapturedSelection(pendingPinRef.current);
     setComposerOpen(false);
     setComposerBody("");
@@ -1144,27 +1196,43 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     regionDraftRef.current = null;
   }
 
-  function requestCancelComposer(): void {
-    // Ask only when typed words would be lost: a new note with text, or an
-    // edit whose text differs from the saved note.
+  /** The open editor holds words no note has: a new note with text, or an edit whose text differs from the saved note. */
+  function editorHasUnsavedText(): boolean {
+    if (!composerOpenRef.current) return false;
     const typed = composerTextRef.current?.value ?? "";
-    const saved = editingId ? notesRef.current.find(note => note.client_id === editingId)?.body ?? "" : "";
-    if (typed.trim() && typed !== saved) setDiscardPrompt(true);
-    else cancelComposer();
+    return isUnsaved(typed, editingIdRef.current, notesRef.current);
+  }
+
+  function requestCancelComposer(): void {
+    // Ask only when typed words would be lost.
+    if (editorHasUnsavedText()) setDiscardPrompt("Discard this unsaved note?");
+    else closeComposer();
+  }
+
+  /** True while the editor holds unsaved text, and says so in the editor: nothing may close or replace it then. */
+  function heldByEditor(): boolean {
+    if (!editorHasUnsavedText()) return false;
+    setDiscardPrompt("This note is not saved yet.");
+    composerTextRef.current?.focus();
+    return true;
   }
 
   function removeNote(id: string): void {
     const index = notesRef.current.findIndex(note => note.client_id === id);
     if (index < 0) return;
-    setRemovedNote({ note: notesRef.current[index]!, index });
+    const note = notesRef.current[index]!;
+    // The note's open editor goes with it, and Undo brings back the text it held.
+    const open = editingIdRef.current === id;
+    setRemovedNote({ note: { ...note, body: (open && composerTextRef.current?.value.trim()) || note.body }, index });
+    if (open) closeComposer();
     setNotes(current => current.filter(note => note.client_id !== id));
     setStatus("Note removed. Undo is available.");
   }
 
   function openNoteEditor(note: PendingFeedback, at?: { x: number; y: number }): void {
-    if (submittingRef.current) return;
+    if (submittingRef.current || heldByEditor()) return;
     editAtRef.current = at ?? null;
-    setDiscardPrompt(false);
+    setDiscardPrompt(null);
     setEditingId(note.client_id);
     setComposerBody(note.body);
     setPendingPin(null);
@@ -1212,14 +1280,14 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     if (instruction.length > limit) return { field: "instruction", message: `The review summary is limited to ${limit} characters.` };
     // Pictures can be made smaller or left out, words cannot: a review whose
     // words alone pass the request limit can never be sent as it is.
-    const words = new TextEncoder().encode(JSON.stringify({
+    const words = jsonBytes({
       event_id: "00000000-0000-0000-0000-000000000000",
       session_id: config.session_id,
       revision: config.revision,
       verdict,
-      notes: notesRef.current.map(({ target_summary: _s, excerpt, ...note }) => ({ ...note, ...(excerpt?.text ? { excerpt: { text: excerpt.text } } : {}) })),
+      notes: notesRef.current.map(({ target_summary: _s, ...note }) => withoutPicture(note)),
       ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
-    })).byteLength;
+    });
     if (words > config.review_limits.max_payload_bytes) return { field: "size", message: tooLarge(words, config.review_limits.max_payload_bytes) };
     return null;
   };
@@ -1246,9 +1314,23 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   };
 
+  // Waits until every note being saved is in the list, with its picture or
+  // without one. The review is held meanwhile, so a second press does nothing.
+  const waitForSaves = async (): Promise<void> => {
+    hold(true);
+    setStatus("Waiting for your note to be saved…");
+    try {
+      await Promise.all(savesRef.current.values());
+    } finally {
+      hold(false);
+    }
+  };
+
   // Resolves true once the service has received the review.
   const submitReview = async (): Promise<boolean> => {
     if (submittingRef.current) return false;
+    if (savesRef.current.size) await waitForSaves();
+    if (heldByEditor()) return false;
     const problem = reviewProblem();
     if (problem || !verdict) {
       if (problem) showReviewProblem(problem);
@@ -1256,13 +1338,12 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
     const chosen: ReviewVerdict = verdict;
     // What this review carries: exactly these notes and this instruction.
-    const sentNotes = notes;
+    const sentNotes = notesRef.current;
     const sentInstruction = instruction;
     const normalizedNotes = sentNotes.map(({ target_summary: _s, ...note }) => ({ ...note, body: note.body.trim() }));
     // The guard and the disabled controls come before the first await, so
     // nothing is edited or sent twice while the crops are fitted (C071-1).
-    submittingRef.current = true;
-    setBusy(true);
+    hold(true);
     try {
       const payloadOf = (list: readonly (typeof normalizedNotes)[number][]) => ({
         session_id: config.session_id,
@@ -1274,61 +1355,72 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       // Crops share what the notes leave of the body limit (QA defect 3): a
       // crop is made smaller, or left out, and no note is lost.
       const requestBytes = (list: readonly (typeof normalizedNotes)[number][]): number =>
-        new TextEncoder().encode(JSON.stringify({ event_id: crypto.randomUUID(), ...payloadOf(list) })).byteLength;
+        jsonBytes({ event_id: crypto.randomUUID(), ...payloadOf(list) });
       setStatus("Preparing the review…");
       const fitted = await fitCrops(normalizedNotes, config.review_limits.max_payload_bytes, requestBytes);
       const payload = payloadOf(fitted.notes);
-      const cropNotice = fitted.reduced || fitted.dropped
-        ? ` To fit the review limit, ${[
-          fitted.reduced ? `${fitted.reduced} ${fitted.reduced === 1 ? "picture was" : "pictures were"} made smaller` : "",
-          fitted.dropped ? `${fitted.dropped} ${fitted.dropped === 1 ? "picture was" : "pictures were"} left out` : "",
-        ].filter(Boolean).join(" and ")}; every note was kept.`
-        : "";
-      const fingerprint = JSON.stringify(payload);
-      const previous = submitAttemptRef.current;
-      const eventId = previous?.fingerprint === fingerprint ? previous.eventId : crypto.randomUUID();
-      submitAttemptRef.current = { fingerprint, eventId };
+      const pictures = (count: number, change: string): string => (count ? `${count} ${count === 1 ? "picture was" : "pictures were"} ${change}` : "");
+      const fitting = [pictures(fitted.reduced, "made smaller"), pictures(fitted.dropped, "left out")].filter(Boolean).join(" and ");
+      const cropNotice = fitting && ` To fit the review limit, ${fitting}; every note was kept.`;
+      // The revision and the words make it the same review: a reload drops the
+      // pictures, and a second try after it must carry the number of the first.
+      // The stored draft belongs to one session, so its number does too.
+      const fingerprint = JSON.stringify([config.revision, chosen, sentInstruction.trim(), normalizedNotes.map(withoutPicture)]);
+      const eventId = attempt?.fingerprint === fingerprint ? attempt.eventId : crypto.randomUUID();
+      setAttempt({ fingerprint, eventId });
       const request: ReviewRequest = { event_id: eventId, ...payload };
-      if (new TextEncoder().encode(JSON.stringify(request)).byteLength > config.review_limits.max_payload_bytes) {
-        showReviewProblem({ field: "size", message: tooLarge(new TextEncoder().encode(JSON.stringify(request)).byteLength, config.review_limits.max_payload_bytes) });
+      const size = jsonBytes(request);
+      if (size > config.review_limits.max_payload_bytes) {
+        showReviewProblem({ field: "size", message: tooLarge(size, config.review_limits.max_payload_bytes) });
         return false;
       }
       setStatus("Submitting review…");
-      const response = await postJson<ReviewResponse>("/app/api/reviews", request);
-      // Only what was sent is cleared: a note whose save finished while the
-      // review was on its way stays pending, and so does its draft.
+      let duplicate = true;
+      try {
+        duplicate = (await postJson<ReviewResponse>("/app/api/reviews", request)).state === "duplicate";
+      } catch (error) {
+        const refused = error instanceof PresentRequestError && error.status >= 400;
+        // The service has these words under this number, with other pictures.
+        const known = refused && error.message.includes(`${eventId} was reused with different content`);
+        if (refused && !known) throw error;
+        // After a reload the draft has no picture, so the service has all of
+        // it: the review was received. It does not say which pictures it has,
+        // so a draft with one stays, and goes as a new review. Without a
+        // refusal the answer was lost, and the review may be stored or not.
+        if (!known || sentNotes.some((note) => note.excerpt?.image)) {
+          if (known) setAttempt(null);
+          announceNotice(`${known ? "An earlier version of this review was received" : "Receipt could not be confirmed"}. Your draft is kept; submit it again.`);
+          return false;
+        }
+      }
+      // Only what was sent is cleared.
       const sent = new Set(sentNotes);
-      const left = notesRef.current.filter((note) => !sent.has(note)).length;
       setNotes((current) => current.filter((note) => !sent.has(note)));
       setInstruction((current) => (current === sentInstruction ? "" : current));
-      submitAttemptRef.current = null;
+      setAttempt(null);
+      // An editor still open on a sent note holds nothing new and has no note to save to.
+      if (editingIdRef.current) closeComposer();
       setVerdict("");
       setRemovedNote(null);
       setHistoryOpen(true);
       documentRoot.dispatchEvent(new CustomEvent(THREAD_EVENT));
-      const pending = left ? ` ${left} ${left === 1 ? "note saved while it was sent is" : "notes saved while it was sent are"} still in Draft notes.` : "";
-      const confirmation = `${response.state === "duplicate" ? "Review already received" : "Review received"}.${cropNotice}${pending}`;
+      const confirmation = `${duplicate ? "Review already received" : "Review received"}.${cropNotice}`;
       setStatus(confirmation);
-      const verdictLabel = verdict === "request_changes" ? "Request changes" : verdict === "approve" ? "Approve" : "Approve with notes";
       setSentCount((count) => count + 1);
       // The card and the newest sent review sit at the top of the panel.
       requestAnimationFrame(() => bodyRef.current?.scrollTo({ top: 0 }));
-      setSentReview(`Review sent: ${sentNotes.length} ${sentNotes.length === 1 ? "note" : "notes"} · ${verdictLabel}.`);
+      setSentReview(`Review sent: ${sentNotes.length} ${sentNotes.length === 1 ? "note" : "notes"} · ${verdictWords(chosen)}.`);
       setToast(null);
       return true;
     } catch (error) {
       // SPC-014 I3: a refused review names its reason; the pending notes stay
       // for every refusal, so the reviewer can correct and resend them.
-      const refusal = error instanceof PresentRequestError ? parseServiceError(error.message) : null;
-      if (refusal?.error === "session_closed") closeSession(false);
-      const reason = refusal?.message ?? (error instanceof Error ? error.message : String(error));
-      const notice = `Review was not submitted: ${reason} Your draft notes are unchanged.`;
-      setStatus(notice);
-      showToast(notice, { sticky: true });
+      const { closed, reason } = refusalOf(error);
+      if (closed) closeSession(false);
+      announceNotice(`Review was not submitted: ${reason} Your draft notes are unchanged.`);
       return false;
     } finally {
-      submittingRef.current = false;
-      setBusy(false);
+      hold(false);
     }
   };
 
@@ -1337,6 +1429,12 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // quits this browser, as `codeflow present close` does.
   const endReview = async (): Promise<void> => {
     if (submittingRef.current || closedRef.current) return;
+    if (savesRef.current.size) {
+      await waitForSaves();
+      // The session can close while the page waits.
+      if (closedRef.current) return;
+    }
+    if (heldByEditor()) return;
     const queued = notesRef.current.length;
     // End review checks the review before it asks to end: it never sends a
     // verdict the reviewer did not choose or a review that would be refused.
@@ -1353,28 +1451,18 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       : "End this review? This window closes and the session ends.";
     if (!window.confirm(question)) return;
     if ((queued || instruction.trim()) && !await submitReview()) return;
-    submittingRef.current = true;
-    setBusy(true);
+    hold(true);
     try {
       setStatus("Ending the review…");
       await postJson<{ state: string }>("/app/api/session/end", {});
       closeSession(false);
-      const notice = "Review ended. This window closes now.";
-      setStatus(notice);
-      showToast(notice, { sticky: true });
+      announceNotice("Review ended. This window closes now.");
     } catch (error) {
-      const refusal = error instanceof PresentRequestError ? parseServiceError(error.message) : null;
-      if (refusal?.error === "session_closed") {
-        closeSession(true);
-        return;
-      }
-      const reason = refusal?.message ?? (error instanceof Error ? error.message : String(error));
-      const notice = `The review was not ended: ${reason}`;
-      setStatus(notice);
-      showToast(notice, { sticky: true });
+      const { closed, reason } = refusalOf(error);
+      if (closed) closeSession(true);
+      else announceNotice(`The review was not ended: ${reason}`);
     } finally {
-      submittingRef.current = false;
-      setBusy(false);
+      hold(false);
     }
   };
 
@@ -1394,13 +1482,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         }
         if (pendingPinRef.current) {
           event.preventDefault();
-          releaseCapturedSelection(pendingPinRef.current);
+          closeComposer();
           pendingPinRef.current = null;
-          setPendingPin(null);
-          lastPinnedSelectionRef.current = "";
-          clearHot();
-          setRegionDraft(null);
-          regionDraftRef.current = null;
           return;
         }
         if (captureModeRef.current) {
@@ -1455,9 +1538,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       const revision = Number(event.cursor.split(":", 1)[0]);
       if (!Number.isSafeInteger(revision) || revision <= config.revision) return;
       documentRoot.dispatchEvent(new CustomEvent<SessionEventDetail>(SESSION_EVENT, { detail: { kind: "revision", revision } }));
-      const notice = "A newer document revision is available. Finish or discard this review before reloading.";
-      setStatus(notice);
-      showToast(notice, { sticky: true });
+      announceNotice("A newer document revision is available. Finish or discard this review before reloading.");
     } else if (event.kind === "session_closed") {
       // The closure carries each form's answer as a reload renders it: the
       // forms bind to it before they latch closed.
@@ -1766,14 +1847,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
             type="button"
             class="esc"
             data-testid="float-esc"
-            onClick={() => {
-              releaseCapturedSelection(pendingPin);
-              setPendingPin(null);
-              lastPinnedSelectionRef.current = "";
-              clearHot();
-              setRegionDraft(null);
-              regionDraftRef.current = null;
-            }}
+            onClick={closeComposer}
           >
             Cancel
           </button>
@@ -1806,13 +1880,14 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
             aria-label="Note"
             placeholder="Write your note"
             maxLength={config.review_limits.max_text_utf16}
+            readOnly={busy}
             value={composerBody}
             onInput={(e) => setComposerBody(e.currentTarget.value)}
           />
           {discardPrompt ? <div class="cf-discard" role="alert" data-testid="discard-prompt">
-            <p>Discard this unsaved note?</p>
-            <button type="button" onClick={() => { setDiscardPrompt(false); composerTextRef.current?.focus(); }}>Keep writing</button>
-            <button type="button" data-testid="discard-note" onClick={cancelComposer}>Discard note</button>
+            <p>{discardPrompt}</p>
+            <button type="button" onClick={() => { setDiscardPrompt(null); composerTextRef.current?.focus(); }}>Keep writing</button>
+            <button type="button" data-testid="discard-note" onClick={closeComposer}>Discard note</button>
           </div> : null}
           <div class="row">
             <button type="button" class="pri" data-testid="composer-save" disabled={busy || !composerBody.trim()} onClick={saveComposer}>
@@ -1824,11 +1899,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
                 class="danger"
                 data-testid="composer-delete"
                 disabled={busy}
-                onClick={() => {
-                  removeNote(editingId);
-                  cancelComposer();
-                  setStatus("Note removed.");
-                }}
+                onClick={() => removeNote(editingId)}
               >
                 Remove note
               </button>
@@ -1942,8 +2013,12 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           )}
         </div>
 
-        <ThreadRail config={config} documentRoot={documentRoot} expanded={historyOpen} onToggle={setHistoryOpen}
-          onWithdrawn={() => setStatus("Note withdrawn. The agent is told it was withdrawn.")} />
+        <ThreadRail config={config} documentRoot={documentRoot} expanded={historyOpen} onToggle={setHistoryOpen} busy={busy} hold={hold}
+          onWithdrawn={(target) => {
+            // The agent no longer sees that note: a draft that still holds it is a new review.
+            setAttempt((current) => (current?.eventId === target ? null : current));
+            setStatus("Note withdrawn. The agent is told it was withdrawn.");
+          }} />
       </div>
       {/* Undo sits outside the scroll area, so it is in view wherever the
           removed note was in the list. */}
@@ -2070,7 +2145,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
             disabled={busy || (notes.length === 0 && verdict === "approve_with_notes")}
             onClick={() => void submitReview()}
           >
-            {busy ? "Submitting…" : notes.length === 0 ? "Submit review" : `Submit review (${notes.length})`}
+            {notes.length === 0 ? "Submit review" : `Submit review (${notes.length})`}
           </button>
           <p class="cf-status" role="status" aria-live="polite">
             {status}
@@ -2111,6 +2186,17 @@ function composerPositionStyle(clientX: number, clientY: number): string {
   const left = Math.min(Math.max(runtime.lengths.px12, clientX - runtime.lengths.px20), Math.max(runtime.lengths.px12, window.innerWidth - width - runtime.lengths.px12));
   const top = Math.min(Math.max(runtime.lengths.px12, clientY + runtime.lengths.px16), Math.max(runtime.lengths.px12, window.innerHeight - runtime.lengths.px280));
   return `left:${left}px;top:${top}px;width:${width}px`;
+}
+
+/** The size of a value as a request body. */
+function jsonBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+/** Why a request failed, in the service's words where it gave any, and whether the session is closed. */
+function refusalOf(error: unknown): { readonly closed: boolean; readonly reason: string } {
+  const refusal = error instanceof PresentRequestError ? parseServiceError(error.message) : null;
+  return { closed: refusal?.error === "session_closed", reason: refusal?.message ?? (error instanceof Error ? error.message : String(error)) };
 }
 
 /** A refusal for a review over the request limit, in kilobytes. */
@@ -2280,7 +2366,7 @@ function markerHeight(): number {
 /** The faint outline of a saved area, in document coordinates; none for a whole-document note. */
 function savedRegionStyle(documentRoot: HTMLElement, note: PendingFeedback, markerEpoch: number): string | null {
   const selector = note.region_selector;
-  if (!selector || (selector.scope === "document" && selector.width_ppm === 1_000_000 && selector.height_ppm === 1_000_000)) return null;
+  if (!selector || targetKindOf(note) === "document") return null;
   const rect = targetRect(documentRoot, note, markerEpoch);
   if (!rect || rect.width <= 0 || rect.height <= 0) return null;
   const root = documentRoot.getBoundingClientRect();
@@ -2321,6 +2407,20 @@ interface Draft {
   readonly notes: readonly PendingFeedback[];
   readonly verdict: ReviewVerdict | "";
   readonly instruction: string;
+  /** The open editor, while it holds words no note has. */
+  readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
+  /** The number of a review that was sent and not confirmed, and the revision and words it stands for. */
+  readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
+}
+
+/** Whether there is anything a reload must bring back. */
+function hasDraft({ notes, verdict, instruction, editor }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor);
+}
+
+/** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
+function isUnsaved(typed: string, editingId: string | null, notes: readonly PendingFeedback[]): boolean {
+  return typed.trim() !== (notes.find((note) => note.client_id === editingId)?.body ?? "");
 }
 
 const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
@@ -2328,7 +2428,7 @@ const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
 function readDraft(sessionId: string): Draft | null {
   try {
     const stored = JSON.parse(sessionStorage.getItem(draftKey(sessionId)) ?? "null") as Draft | null;
-    return stored && Array.isArray(stored.notes) && stored.notes.length > 0 ? stored : null;
+    return stored && Array.isArray(stored.notes) && hasDraft(stored) ? stored : null;
   } catch {
     return null;
   }
@@ -2336,13 +2436,13 @@ function readDraft(sessionId: string): Draft | null {
 
 // The stored draft keeps the reviewer's words and anchors, never a picture of
 // the page: a note restored after a reload is sent without its picture.
-function writeDraft(sessionId: string, revision: number, notes: readonly PendingFeedback[], verdict: ReviewVerdict | "", instruction: string): void {
-  if (notes.length === 0) {
+function writeDraft(sessionId: string, draft: Draft): void {
+  if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;
   }
   try {
-    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({ revision, notes: notes.map(withoutPicture), verdict, instruction }));
+    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({ ...draft, notes: draft.notes.map(withoutPicture) }));
   } catch {
     // Storage full or unavailable: give up quietly, the notes stay on screen.
   }
@@ -2358,6 +2458,7 @@ function clearDraft(sessionId: string): void {
 
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
+  if (!draft.notes.length) return `Restored your unsent review${draft.revision === revision ? "" : ` from revision ${draft.revision}`}.`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
   return draft.revision === revision
     ? `Restored ${count}.`

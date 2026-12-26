@@ -29,10 +29,9 @@ function snapshot(value: unknown, config: ChromeConfig): value is Snapshot {
 }
 
 /** Stored conversation lives separately from the unsent comment draft. */
-export function ThreadRail({config, documentRoot, expanded = false, onToggle, onWithdrawn}: {config: ChromeConfig; documentRoot: HTMLElement; expanded?: boolean; onToggle?: (open: boolean) => void; onWithdrawn?: () => void}) {
+export function ThreadRail({config, documentRoot, expanded, onToggle, onWithdrawn, busy, hold}: {config: ChromeConfig; documentRoot: HTMLElement; expanded: boolean; onToggle: (open: boolean) => void; onWithdrawn: (target: string) => void; busy: boolean; hold: (on: boolean) => boolean}) {
   const [data, setData] = useState<Snapshot>({feedback:config.feedback ?? {items:[],omitted_older:0},answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0});
   const [error,setError] = useState("");
-  const [busy,setBusy] = useState(false);
   const [closed,setClosed] = useState(false);
   // A sent note is withdrawn only after an in-page confirmation (SPC-014 B9).
   const [confirming,setConfirming] = useState<string | null>(null);
@@ -58,15 +57,17 @@ export function ThreadRail({config, documentRoot, expanded = false, onToggle, on
   const deleted = (target: string,note?: string): boolean => data.tombstones.some(r => matches(r,target,note));
   const reopened = (target: string,note?: string): boolean => data.reopens.some(r => matches(r,target,note) && !data.acknowledged.includes(r.reopen_id));
   async function change(target: string,note: string | undefined, remove: boolean): Promise<void> {
-    setBusy(true);
+    // One at a time with Submit and End review: a withdrawal can make the review they send a new one.
+    if (!hold(true)) return;
     try {
       await postJson(`/app/api/${remove ? "notes/tombstone" : "threads/reopen"}`, {
         session_id:config.session_id,revision:config.revision,target,...(note ? {note_id:note} : {}),
       });
-      await refresh();
-      if (remove) onWithdrawn?.();
+      if (remove) onWithdrawn(target);
+      // Not awaited: a slow list must not hold the review.
+      void refresh();
     } catch(e) { setError(e instanceof Error ? e.message : "The thread was not changed"); }
-    finally { setBusy(false); }
+    finally { hold(false); }
   }
   const replies = (target: string,note?: string) => data.replies.filter(r => matches(r,target,note)).map(r => (
     <div class="cf-thread-reply" data-testid="thread-reply" key={r.reply_id}>
@@ -84,7 +85,7 @@ export function ThreadRail({config, documentRoot, expanded = false, onToggle, on
   if (!data.feedback.items.length && !data.answers.length && !error) return null;
   // Newest first: the review just sent is the first one listed.
   const reviews = [...data.feedback.items].reverse();
-  return <details open={expanded} onToggle={(e) => onToggle?.((e.currentTarget as HTMLDetailsElement).open)} class="cf-feedback-history" data-testid="feedback-history">
+  return <details open={expanded} onToggle={(e) => onToggle((e.currentTarget as HTMLDetailsElement).open)} class="cf-feedback-history" data-testid="feedback-history">
     <summary id="cf-feedback-history-title">Earlier feedback</summary>
     {error ? <p role="alert">{error}</p> : null}
     {data.omitted_older + data.feedback.omitted_older > 0 ? <p>{data.omitted_older + data.feedback.omitted_older} older entries in session history</p> : null}
@@ -117,7 +118,7 @@ export function ThreadRail({config, documentRoot, expanded = false, onToggle, on
   </details>;
 }
 
-function verdictWords(verdict: string): string {
+export function verdictWords(verdict: string): string {
   return verdict === "request_changes" ? "Request changes" : verdict === "approve" ? "Approve" : verdict === "approve_with_notes" ? "Approve with notes" : verdict.replaceAll("_", " ");
 }
 

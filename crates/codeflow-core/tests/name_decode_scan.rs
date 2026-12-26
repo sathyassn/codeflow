@@ -122,6 +122,32 @@ const GIT2_TEXT: &[&str] = &["shorthand", "symbolic_target"];
 /// only reaches a person or is not a git or OS name: (file, enclosing item,
 /// call, how many, closed reason tag); the comment states the precise contract.
 const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // The decoded entry name is only compared with ASCII words such as "changelog". A match
+    // keeps init from writing its own file, and the entry itself stays an OsString.
+    (
+        "codeflow-core/src/scaffold/changelog.rs",
+        "existing_notes",
+        "to_string_lossy",
+        1,
+        "ascii-marker",
+    ),
+    // GOFLAGS is read to leave Go's number out of the line that is printed; no name is decoded.
+    (
+        "codeflow-core/src/testing/worker_env.rs",
+        "WorkerEnv::new",
+        "to_string_lossy",
+        1,
+        "display",
+    ),
+    // Git's porcelain output: one line is compared whole with the refspec this function
+    // wrote itself, and the rest is the reason a failed push prints.
+    (
+        "codeflow-core/src/workgraph/readiness.rs",
+        "push_claim",
+        "from_utf8_lossy",
+        2,
+        "format-contract",
+    ),
     // Script file body bytes (never a git object or path name) are decoded lossily after stripping NULs so non-UTF-8 comments or data still scan for ASCII GIT_CONFIG* overrides (TSK-1705).
     (
         "codeflow-core/src/hooks/git_guard/script_env.rs",
@@ -1548,6 +1574,75 @@ fn the_scan_does_not_flag_the_strict_decodes() {
 // Exceptions concern prose, diagnostics, schema validation, or a language
 // whose lexical grammar explicitly includes Unicode separators. Counts reject both new calls and stale exceptions.
 const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    // An unreadable policy only leaves out the notes about rules that could warn.
+    (
+        "crates/codeflow-core/src/scaffold/lighter_rules.rs",
+        "notes",
+        "obtain-absent:from_str",
+        1,
+        "display",
+    ),
+    // A job count that is not text or not a number is replaced by the limit, never let through.
+    (
+        "crates/codeflow-core/src/testing/worker_env.rs",
+        "WorkerEnv::new",
+        "obtain-absent:into_string",
+        1,
+        "schema-reject-only",
+    ),
+    (
+        "crates/codeflow-core/src/testing/worker_env.rs",
+        "WorkerEnv::new",
+        "obtain-absent:read",
+        1,
+        "schema-reject-only",
+    ),
+    (
+        "crates/codeflow-core/src/testing/worker_env.rs",
+        "WorkerEnv::new",
+        "trim",
+        2,
+        "schema-reject-only",
+    ),
+    // Looks for -p in GOFLAGS to leave Go's number out of the printed line; GOFLAGS is not changed.
+    (
+        "crates/codeflow-core/src/testing/worker_env.rs",
+        "sets_go_jobs",
+        "split_whitespace",
+        1,
+        "display",
+    ),
+    (
+        "crates/codeflow-core/src/testing/worker_env.rs",
+        "sets_go_jobs",
+        "trim_start_matches",
+        1,
+        "display",
+    ),
+    // A claim writes its ref from a String, so a ref name that is not UTF-8 is no claim.
+    (
+        "crates/codeflow-core/src/workgraph/claim_base.rs",
+        "claimed_branch",
+        "obtain-absent:from_utf8",
+        1,
+        "format-contract",
+    ),
+    // One line of git push --porcelain a ref; the line is compared with the refspec written here.
+    (
+        "crates/codeflow-core/src/workgraph/readiness.rs",
+        "push_claim",
+        "lines",
+        1,
+        "format-contract",
+    ),
+    // Formats the reason of a failed push.
+    (
+        "crates/codeflow-core/src/workgraph/readiness.rs",
+        "push_claim",
+        "trim",
+        1,
+        "display",
+    ),
     // Only rejects blank review notes. No path, SHA or verdict is trimmed.
     (
         "crates/codeflow-core/src/review_receipt.rs",
@@ -2558,14 +2653,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         1,
         "display",
-    ),
-    // target_policy maps unreadable/invalid policy to Malformed, judged_by maps that to Invalid, and run_ci_ranges always refuses Invalid.
-    (
-        "crates/codeflow-cli/src/cmd/push_set.rs",
-        "target_policy",
-        "obtain-absent:from_str",
-        1,
-        "unproven",
     ),
     // Trims captured test output only when printing failure reports.
     (
@@ -4358,6 +4445,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "is_whitespace",
         1,
         "schema-reject-only",
+    ),
+    // Strips only the LFs that close the command text; after a complete command the shell reads them as its end or as blank lines. An open quote or heredoc stays open and is refused, and every other whitespace character stays.
+    (
+        "crates/codeflow-core/src/security/prose.rs",
+        "readable",
+        "trim_end_matches",
+        1,
+        "grammar:posix-shell",
     ),
     // An ancestry error drops that proof; the item becomes Removable only through the separate patch-equivalence proof, otherwise RetainUnproven.
     (
@@ -6704,6 +6799,171 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
+    // TSK-1773: git prints the merge base as an ASCII commit id and a newline.
+    (
+        "crates/codeflow-cli/src/cmd/ci/changelog.rs",
+        "judge",
+        "trim_end",
+        1,
+        "format-contract",
+    ),
+    // TSK-1773: counts the lines of a changelog to name the place where an archive differs.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "first_difference",
+        "lines",
+        1,
+        "display",
+    ),
+    // TSK-1773: the words of a changelog heading. A version is compared only after it parses as one, and a date only by its digits.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Heading::read",
+        "trim",
+        3,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Heading::read",
+        "trim_end",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the words of a changelog entry; other line breaks do not make an old entry a new one.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::key",
+        "split_whitespace",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::body",
+        "trim",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Entry::breaking",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the first line of a heading and the start of a comment, in blocks the Markdown parser found.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "trim",
+        2,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::block",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: counts the lines with text, for the advice on a long summary.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::prose",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::prose",
+        "trim",
+        1,
+        "prose",
+    ),
+    // TSK-1773: the text of a version without spaces at line ends, compared with the same text before the change.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::signature",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "Document::signature",
+        "trim_end",
+        2,
+        "prose",
+    ),
+    // TSK-1773: the first and the last line of a code block the Markdown parser found.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "fence_closed",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "fence_closed",
+        "trim",
+        1,
+        "prose",
+    ),
+    // TSK-1773: a version in a heading of another form; what is cut out counts only when it parses as a version.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "loose_version",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "loose_version",
+        "is_whitespace",
+        1,
+        "prose",
+    ),
+    // TSK-1773: a link line named after a version; the name must parse as one.
+    (
+        "crates/codeflow-core/src/changelog.rs",
+        "is_version_link",
+        "trim_start",
+        1,
+        "prose",
+    ),
+    // TSK-1773: counts the sentences of a summary, for advice only.
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "split_whitespace",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "trim_end_matches",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/changelog/wording.rs",
+        "Prose::sentences",
+        "trim_start_matches",
+        1,
+        "prose",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
@@ -7301,6 +7561,10 @@ const ABSENCE_METHODS: &[&str] = &["try_exists", "exists", "is_file", "is_dir"];
 const ABSENCE_KINDS: &[&str] = &["NotFound", "InvalidFilename", "NotADirectory"];
 
 const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    ("crates/codeflow-cli/src/cmd/ci/changelog.rs", "sizes", "is_file", 1, "Reads the file mode Git recorded for a tree entry, not the disk; an entry that is no file has no size to ask for."),
+    ("crates/codeflow-core/src/scaffold/changelog.rs", "holds", "is_file", 1, "Type check on symlink_metadata, whose errors other than a proven absent file stop init; anything but an ordinary file is not the one init writes, so it is left alone."),
+    ("crates/codeflow-core/src/scaffold/changelog.rs", "is_own", "is_dir", 1, "Type check on DirEntry::file_type, whose error stops init and which follows no link; anything but a real folder counts as the project's own notes, so init writes nothing."),
+    ("crates/codeflow-core/src/scaffold/changelog.rs", "own_files", "is_dir", 1, "Type check on symlink_metadata, whose errors other than a proven absent folder stop init; anything but a real folder is not committed."),
     ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "LandedTree::records", "is_file", 1, "Type check on opened regular-file metadata when checking whether a script matches its landed blob; false fails closed to untrusted so any git-config override finding still blocks."),
     ("crates/codeflow-core/src/hooks/git_guard/script_env.rs", "read_script_file", "is_file", 2, "Type checks on metadata before and after opening with O_NONBLOCK so FIFOs and directories never hang script inspection; non-regular files are skipped cleanly (TSK-1705)."),
     ("crates/codeflow-core/src/git/unreadable.rs", "read_regular_file", "is_file", 1, "Type check on symlink_metadata, which already succeeded; a non-file is not opened so a FIFO cannot block the scan, and it is reported as readable because only a refused stat or open counts (TSK-1315)."),

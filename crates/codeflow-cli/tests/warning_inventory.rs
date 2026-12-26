@@ -89,6 +89,18 @@ fn every_catalogued_remedy_names_a_step_that_exists() {
                 });
                 assert!(known, "{}: `{command}` is not a git command", clearing.name);
             }
+            // The two steps a session takes with its own tool: no command
+            // does them, and `edit-guard` judges them (TSK-1621).
+            Step::Manual(step) if clearing.name == "SOURCE_FILE_EDIT" => {
+                assert_eq!(step, "use your file-edit tool");
+            }
+            Step::Manual(step) if clearing.name == "TEXT_FILE_WRITE" => {
+                assert_eq!(step, "use your Write or Edit tool");
+            }
+            // The refused line's own commands, one call each.
+            Step::Manual(step) if clearing.name == "COPY_THEN_RUN" => {
+                assert_eq!(step, "run the commands separately");
+            }
             Step::Manual(_) => {
                 assert!(
                     clearing.name.starts_with("DOCTOR_") && clearing.text.contains("cannot verify"),

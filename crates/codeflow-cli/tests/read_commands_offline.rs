@@ -332,7 +332,7 @@ fn read_commands_make_no_network_call_and_a_claim_is_seen_fetching() {
     }
     let next = observed(&root, &trap, &["work", "next"]);
     let next = String::from_utf8_lossy(&next.output.stdout);
-    assert!(next.contains("ready    TSK-001"), "{next}");
+    assert!(next.contains("Ready: TSK-001"), "{next}");
 
     // Fault: `work claim` fetches before it claims. The same detectors see
     // it, so the control above is not blind.
@@ -449,7 +449,7 @@ fn a_missing_tree_outside_the_records_does_not_stop_the_reads() {
         &root_with(&root, "vendor", &format!("040000 tree {absent}")),
     );
     let next = ok(&codeflow(&root, &["work", "next"]), "work next");
-    assert!(next.contains("ready    TSK-001"), "{next}");
+    assert!(next.contains("Ready: TSK-001"), "{next}");
     let status = ok(&codeflow(&root, &["status"]), "status");
     assert!(
         !status.contains("derived task states unavailable"),

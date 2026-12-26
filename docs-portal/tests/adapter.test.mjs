@@ -243,15 +243,28 @@ test("built page identity is case-sensitive", () => {
   assert.throws(() => assertExpectedPageArtifacts(pages, [{ path: "dist/records/epc-001/index.html" }]), /exact page route/);
 });
 
+// Stands in for Pagefind's script: like it, this one takes the language from the
+// page and reads the index beside it through fetch.
+const SEARCH_SCRIPT = `const base = import.meta.url.slice(0, -"pagefind.js".length);
+export async function search(word) {
+  const id = document.querySelector("html").getAttribute("lang") + "_page";
+  const data = async () => JSON.parse((await (await fetch(base + "fragment/" + id + ".pf_fragment?ts=1")).text()).slice(12));
+  return { results: (await data()).content.includes(word) ? [{ id, data }] : [] };
+}
+`;
+const searchPage = (content) => `pagefind_dcd${JSON.stringify({ url: "/orient/product/", content })}`;
+
 // The files of a site whose search works, and each way one of them can fail:
 // `undefined` leaves the file out.
 const SEARCH_FILES = {
-  "pagefind.js": "export {};",
+  "pagefind.js": SEARCH_SCRIPT,
   "pagefind-entry.json": JSON.stringify({ version: "1.5.2", languages: { en: { hash: "en_1", wasm: "en", page_count: 1 }, tlh: { hash: "tlh_2", wasm: null, page_count: 1 } } }),
   "pagefind.en_1.pf_meta": "meta",
   "pagefind.tlh_2.pf_meta": "meta",
   "wasm.en.pagefind": "wasm",
   "wasm.unknown.pagefind": "wasm",
+  "fragment/en_page.pf_fragment": searchPage("One fixture page."),
+  "fragment/tlh_page.pf_fragment": searchPage("tlhIngan\u200BHol"),
 };
 const SEARCH_FAULTS = [
   ["pagefind-entry.json", undefined, /dist\/pagefind\/pagefind-entry\.json is missing, but search is on/],
@@ -267,6 +280,20 @@ const SEARCH_FAULTS = [
     [file, undefined, new RegExp(`dist/pagefind/${file} is missing`)],
     [file, "", new RegExp(`dist/pagefind/${file} is empty`)],
   ]),
+  // A script that is there and does not search.
+  ["pagefind.js", "export {};", /dist\/pagefind\/pagefind\.js cannot search in the language en: it exports no search\. Run the build again/],
+  ["pagefind.js", 'throw new Error("broken at the start");', /cannot search in the language en: broken at the start/],
+  ["pagefind.js", 'export const search = async () => { throw new Error("broken in the search"); };', /cannot search in the language en: broken in the search/],
+  ["pagefind.js", "export const search = async () => ({ results: [] });", /did not find the page of any of these words: fixture, One\./],
+  ["pagefind.js", 'export const search = async () => ({ results: [{ id: "en_other", data: async () => ({ url: "/" }) }] });', /did not find the page of any/],
+  ["pagefind.js", 'export const search = async () => ({ results: [{ id: "en_page", data: async () => ({}) }] });', /its result for "fixture" names no page/],
+  ["pagefind.js", "export const search = () => new Promise(() => {});", /it ended without an answer/],
+  ["pagefind.js", 'export const search = () => fetch("https://example.com/");', /it asked for https:\/\/example\.com\/, which is outside the index/],
+  // A search that works in one language does not stand for another.
+  ["pagefind.js", SEARCH_SCRIPT.replace('"_page"', '(document.querySelector("html").getAttribute("lang") === "tlh" ? "_none" : "_page")'), /cannot search in the language tlh/],
+  ["fragment/tlh_page.pf_fragment", undefined, /names the language tlh, but no page of it holds a word/],
+  ["fragment/en_page.pf_fragment", searchPage(" - "), /names the language en, but no page of it holds a word/],
+  ["fragment/en_page.pf_fragment", "page", /fragment\/en_page\.pf_fragment is not a readable page of the index/],
 ];
 
 async function writeSite(dist, searchFiles) {
@@ -275,9 +302,12 @@ async function writeSite(dist, searchFiles) {
     await mkdir(path.join(dist, page), { recursive: true });
     await writeFile(path.join(dist, page, "index.html"), "<h1>Fixture</h1>");
   }
-  const files = Object.entries(searchFiles).filter(([, text]) => text !== undefined);
-  if (files.length) await mkdir(path.join(dist, "pagefind"));
-  for (const [file, text] of files) await writeFile(path.join(dist, "pagefind", file), text);
+  for (const [file, text] of Object.entries(searchFiles)) {
+    if (text === undefined) continue;
+    const target = path.join(dist, "pagefind", file);
+    await mkdir(path.dirname(target), { recursive: true });
+    await writeFile(target, text);
+  }
 }
 
 test("the build refuses a search index that would find nothing", async () => {
@@ -294,6 +324,37 @@ test("the build refuses a search index that would find nothing", async () => {
     await judge({}, false);
     await assert.rejects(judge({}, undefined), /search setting must be true or false/);
   } finally { await rm(dist, treeRemoval); }
+});
+
+test("the search index check searches with the script Pagefind writes", async () => {
+  const { close, createIndex } = await import("pagefind");
+  const dist = await mkdtemp(path.join(os.tmpdir(), "codeflow-portal-search-trial-"));
+  try {
+    await writeSite(dist, {});
+    const { index } = await createIndex();
+    for (const [language, text] of [["en", "The lighthouse keeper writes a letter."], ["de", "Der Leuchtturm steht am Hafen."]]) {
+      const added = await index.addHTMLFile({ url: `/${language}/`, content: `<html lang="${language}"><body><h1>Fixture</h1><p>${text}</p></body></html>` });
+      assert.deepEqual(added.errors, []);
+    }
+    const folder = path.join(dist, "pagefind");
+    assert.deepEqual((await index.writeFiles({ outputPath: folder })).errors, []);
+    const judge = async () => assertSearchIndex(dist, await collectBuiltArtifacts(dist), true);
+    await judge();
+    const { languages } = JSON.parse(await readFile(path.join(folder, "pagefind-entry.json"), "utf8"));
+    assert.deepEqual(Object.keys(languages).sort(), ["de", "en"]);
+    // Pagefind's own script beside a damaged file, and then a script without a search.
+    const wasm = path.join(folder, `wasm.${languages.en.wasm}.pagefind`);
+    const whole = await readFile(wasm);
+    await writeFile(wasm, "no program");
+    await assert.rejects(judge(), /pagefind\.js cannot search in the language en: /);
+    await writeFile(wasm, whole);
+    await judge();
+    await writeFile(path.join(folder, "pagefind.js"), "export {};");
+    await assert.rejects(judge(), /it exports no search/);
+  } finally {
+    await close();
+    await rm(dist, treeRemoval);
+  }
 });
 
 test("npm run build ends with the search index check, by the site's setting", async () => {
@@ -338,6 +399,7 @@ await cp("prepared", "dist", { recursive: true });
     await refused({}, /is missing, but search is on/);
     await refused({ ...SEARCH_FILES, "pagefind.en_1.pf_meta": "" }, /pagefind\.en_1\.pf_meta is empty/);
     await refused({ ...SEARCH_FILES, "wasm.en.pagefind": undefined }, /wasm\.en\.pagefind is missing/);
+    await refused({ ...SEARCH_FILES, "pagefind.js": "export {};" }, /pagefind\.js cannot search in the language en: it exports no search/);
     const settings = path.join(root, "scripts/lib.mjs");
     const source = await readFile(settings, "utf8");
     assert(source.includes("export const SITE_SEARCH = true;"));

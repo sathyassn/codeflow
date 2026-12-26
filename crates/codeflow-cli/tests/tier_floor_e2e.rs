@@ -246,18 +246,22 @@ fn init_minimal_installs_the_four_plane_floor_and_not_the_method() {
         read(&root, ".grok/sandbox.toml").contains("[profiles.cf-guard-worktree]"),
         "minimal missing the Grok sandbox profiles"
     );
-    // Plane 4 — the armed policy, at block level.
+    // Plane 4 — the armed policy: the floor at block level, the rules of
+    // form at warn.
     let policy = read(&root, ".codeflow/policy.json");
-    for rule in [
-        "commit_format",
-        "secret_scan",
-        "branch_naming",
-        "ai_attribution",
-        "commit_emoji",
+    for (rule, level) in [
+        ("commit_format", "block"),
+        ("secret_scan", "block"),
+        ("ai_attribution", "block"),
+        ("commit_emoji", "block"),
+        ("branch_naming", "warn"),
+        ("commit_body", "warn"),
+        ("pr_sections", "warn"),
+        ("work_planning", "warn"),
     ] {
         assert!(
-            policy.contains(&format!("\"{rule}\": \"block\"")),
-            "minimal policy.json rule {rule} is not block-level:\n{policy}"
+            policy.contains(&format!("\"{rule}\": \"{level}\"")),
+            "minimal policy.json rule {rule} is not at {level}:\n{policy}"
         );
     }
     // Lean contract present.
@@ -746,23 +750,49 @@ fn git_ok_env(dir: &Path, args: &[&str], envs: &[(&str, &str)], what: &str) {
     );
 }
 
-/// The restored v1 commit standard (ADR-0020) is enforced by the floor: after
-/// `init --minimal`, the commit-msg hook rejects a story-body commit — a
-/// conventional subject followed by a prose paragraph — both as a direct hook
-/// invocation naming `git.commit_body` and as a real `git commit` on a feature
-/// branch, while a bullet-body commit of the same change passes.
+/// Set `git.<rule>` in the project's policy, as a project that wants the rule
+/// stricter than shipped does.
+fn set_level(root: &Path, rule: &str, level: &str) {
+    let path = root.join(".codeflow/policy.json");
+    let mut policy: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    policy["git"][rule] = level.into();
+    std::fs::write(&path, serde_json::to_string_pretty(&policy).unwrap()).unwrap();
+}
+
+/// The restored v1 commit standard (ADR-0020) is judged by the floor: after
+/// `init --minimal`, the commit-msg hook names a story-body commit — a
+/// conventional subject followed by a prose paragraph — and lets it through.
+/// With `git.commit_body` at `block` it rejects the same commit, both as a
+/// direct hook invocation and as a real `git commit` on a feature branch,
+/// while a bullet-body commit of the same change passes.
 #[test]
-fn minimal_floor_blocks_a_story_body_commit() {
+fn minimal_floor_warns_on_a_story_body_commit_and_blocks_it_at_block() {
+    const STORY: &str =
+        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n";
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
-    // Direct hook invocation: a prose body is rejected and names the body rule.
+    // As shipped, the hook names the body rule and the commit goes on. The
+    // message is in git's own file, so no other rule of the hook applies.
+    let pending = root.join(".git/COMMIT_EDITMSG");
+    std::fs::write(&pending, STORY).unwrap();
+    let out = codeflow(
+        &root,
+        &["git-hook", "commit-msg", pending.to_str().unwrap()],
+    );
+    let msg = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "a rule of form stopped: {msg}");
+    assert!(msg.contains("git.commit_body (warn)"), "{msg}");
+
+    // At block, a prose body is rejected and names the body rule.
+    set_level(&root, "commit_body", "block");
     let story = root.join("story-msg.txt");
-    std::fs::write(
-        &story,
-        "feat: add a thing\n\nThis is a story paragraph about why the thing was added.\n",
-    )
-    .unwrap();
+    std::fs::write(&story, STORY).unwrap();
     let out = codeflow(&root, &["git-hook", "commit-msg", story.to_str().unwrap()]);
     let msg = format!(
         "{}{}",
@@ -823,17 +853,18 @@ fn minimal_floor_blocks_a_story_body_commit() {
     );
 }
 
-/// The footer/ticket amendment (ADR-0020): the shipped floor is STRICT by
-/// default — a standard git-trailer footer (`Refs:`) blocks because no trailer is
-/// opted in, and the same trailer commits cleanly only after the project adds the
+/// The footer/ticket amendment (ADR-0020): with `git.commit_body` at `block`
+/// a standard git-trailer footer (`Refs:`) blocks because no trailer is opted
+/// in, and the same trailer commits cleanly only after the project adds the
 /// token to `commit_footer_tokens`. Proven end-to-end through the wired
 /// commit-msg hook and a real `git commit`.
 #[test]
 fn minimal_floor_is_strict_then_opt_in_for_trailers() {
     let (_tmp, root) = project();
     init(&root, "--minimal");
+    set_level(&root, "commit_body", "block");
 
-    // Direct hook invocation: a Refs footer BLOCKS at the shipped strict default.
+    // Direct hook invocation: a Refs footer blocks while no trailer is opted in.
     let msg = root.join(".git/COMMIT_EDITMSG");
     std::fs::write(&msg, "feat: add a thing\n\n- wire it\n\nRefs: PROJ-142\n").unwrap();
     let blocked = codeflow(&root, &["git-hook", "commit-msg", msg.to_str().unwrap()]);

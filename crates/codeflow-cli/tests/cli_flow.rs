@@ -60,6 +60,18 @@ fn write(root: &Path, rel: &str, content: &str) {
     std::fs::write(path, content).unwrap();
 }
 
+/// Commit a policy that refuses work out of its planned order, which only
+/// warns as shipped.
+fn block_work_out_of_order(dir: &Path) {
+    write(
+        dir,
+        ".codeflow/policy.json",
+        "{\"schema_version\":1,\"git\":{\"work_planning\":\"block\"}}\n",
+    );
+    git(dir, &["add", ".codeflow/policy.json"]);
+    git(dir, &["commit", "-m", "chore: refuse work out of order"]);
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).to_string()
 }
@@ -355,7 +367,7 @@ fn status_full_tier_shows_work_and_capability_table() {
     let output = codeflow(dir.path(), &["status", "--capabilities"]);
     assert_eq!(output.status.code(), Some(0));
     let out = stdout(&output);
-    assert!(out.contains("in_progress 1"), "epic counts: {out}");
+    assert!(out.contains("In progress 1"), "epic counts: {out}");
     assert!(out.contains("EPC-001 Build flow"), "in-flight epic: {out}");
     assert!(out.contains("CAP-001"), "capability table: {out}");
     assert!(out.contains("shipped"), "{out}");
@@ -658,6 +670,7 @@ fn work_start_anchors_on_the_tracking_ref_past_a_stale_local_target() {
     // fast-forwarded. Anchoring on it would miss the record.
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path());
+    block_work_out_of_order(dir.path());
     git(dir.path(), &["switch", "-c", "plan/anchor"]);
     codeflow(dir.path(), &["epic", "new", "Anchored work"]);
     codeflow(
@@ -737,6 +750,7 @@ fn work_start_anchors_on_the_tracking_ref_past_a_stale_local_target() {
 fn work_start_rejects_an_invalid_visible_workgraph() {
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path());
+    block_work_out_of_order(dir.path());
     codeflow(
         dir.path(),
         &[

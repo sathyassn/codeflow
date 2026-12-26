@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-FDSWFPGK.js.br",
-      "name": "service/app-FDSWFPGK.js.br",
+      "bom-ref": "service/app-P7TGAFGR.js.br",
+      "name": "service/app-P7TGAFGR.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "a6d75d9b5646bb124aa032f190edbd6a81c313d06b2daf5fb8c4de96e6168f51"
+          "content": "b68570482f6048a68ee0db8d08fa56d06130954b097cad6a8a821580121d0251"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-FDSWFPGK.js.gz",
-      "name": "service/app-FDSWFPGK.js.gz",
+      "bom-ref": "service/app-P7TGAFGR.js.gz",
+      "name": "service/app-P7TGAFGR.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "8b9dff9d9ba301a0e7c06bdf02d447267d623fff4781ee04a3a694a40aeda3c7"
+          "content": "0351f79a1171c97936821847f2eab26ffd20fab446d2e42938a646e3c7776742"
         }
       ]
     },

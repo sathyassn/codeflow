@@ -124,6 +124,27 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "an embedded asset path and the destination it renders to",
     ),
     (
+        "crates/codeflow-core/src/scaffold/lighter_rules.rs",
+        "notes",
+        "path",
+        1,
+        "the policy file, by its fixed name",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/lighter_rules.rs",
+        "lighten",
+        "path",
+        3,
+        "the policy file, by its fixed name",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/lighter_rules.rs",
+        "edit_error",
+        "path",
+        1,
+        "the policy file, by its fixed name",
+    ),
+    (
         "crates/codeflow-core/src/scaffold/manifest.rs",
         "validate",
         "path",
@@ -269,6 +290,13 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "path",
         4,
         "the project state file",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/state.rs",
+        "write_record_if_unchanged",
+        "path",
+        1,
+        "the record that changed while the command ran, by its path in the project",
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",

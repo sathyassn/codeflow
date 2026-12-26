@@ -221,27 +221,127 @@ pub(super) struct Input<'a> {
     /// `None` when the range does not target that epic's line. Asked only
     /// when the range cannot be a planning amendment.
     pub main_sync: &'a dyn Fn(&str) -> SyncProof,
+    /// The `git.pr_one_task` level: at `warn` a body that names more than one
+    /// task, or another than its branch, is judged by the one task
+    /// [`one_task`] settles on; at `block` it has no class.
+    pub one_task: PolicyLevel,
+}
+
+/// The one `Task:` line a pull request is judged by, and the fault of form
+/// when its body does not name exactly that one (`git.pr_one_task`).
+///
+/// A branch that carries a task is judged by that task whatever the body
+/// says. Otherwise the first task or epic named counts, as it would alone. A
+/// body that names nothing on a branch that carries nothing stays as it is:
+/// the class rules refuse it, since no check could be bound to any work.
+/// The fault repeats no text of the body (TSK-1040).
+fn one_task(input: &Input<'_>) -> (Option<TaskLine>, Option<String>) {
+    let lines = task_lines(input.body);
+    let count = lines.len();
+    let first = lines.into_iter().next();
+    let listed = match &first {
+        Some(TaskLine::Malformed(value)) => first_listed_task(value),
+        _ => None,
+    };
+    if let Some(carried) = &input.branch_task {
+        let own = Some(TaskLine::Tracked(carried.clone()));
+        let fault = match &first {
+            _ if count > 1 => several(count),
+            _ if listed.is_some() => SEVERAL_TASKS.to_string(),
+            line if *line == own => return (own, None),
+            Some(TaskLine::Tracked(_)) => format!(
+                "the `Task:` line names another task than branch '{}' ({carried})",
+                input.branch
+            ),
+            Some(TaskLine::Epic(_) | TaskLine::Epics(_)) => {
+                "a task branch must name its own task".to_string()
+            }
+            Some(TaskLine::Malformed(_) | TaskLine::Unit(_)) => NOT_AN_ID.to_string(),
+            None => NO_LINE.to_string(),
+        };
+        return (own, Some(fault));
+    }
+    if count > 1 {
+        return (
+            listed.map(TaskLine::Tracked).or(first),
+            Some(several(count)),
+        );
+    }
+    match listed {
+        Some(task) => (
+            Some(TaskLine::Tracked(task)),
+            Some(SEVERAL_TASKS.to_string()),
+        ),
+        None => (first, None),
+    }
+}
+
+fn several(count: usize) -> String {
+    format!("the body has {count} `Task:` lines; a pull request has exactly one class")
+}
+
+const SEVERAL_TASKS: &str = "the `Task:` line is not a list of distinct epics; only a planning amendment names several, as `Task: EPC-001, EPC-002`, and a task id never takes a list";
+const NOT_AN_ID: &str = "the `Task:` line is neither `TSK-NNN` nor `EPC-NNN`";
+const NO_LINE: &str =
+    "no `Task:` line; name the task, or the epic for a planning change or integration line";
+
+/// The first id of a comma-separated list of task ids only.
+fn first_listed_task(value: &str) -> Option<String> {
+    let items: Vec<&str> = value
+        .split(',')
+        .map(|item| item.trim_matches([' ', '\t']))
+        .collect();
+    (items.len() > 1
+        && items
+            .iter()
+            .all(|item| codeflow_core::workgraph::is_valid_task_format_id(item)))
+    .then(|| items[0].to_string())
+}
+
+/// Whether a fault of [`one_task`] refuses the class: at `block`, and for a
+/// secret-scan exemption at every level, since what the secret scan lets
+/// through is tied to exactly the work its body names.
+fn one_task_refuses(input: &Input<'_>) -> bool {
+    input.one_task == PolicyLevel::Block || is_secret_scan_exemption(input.files)
+}
+
+impl<'a> Input<'a> {
+    /// The same pull request with `git.pr_one_task` at `warn`.
+    fn at_warn(&self) -> Input<'a> {
+        Input {
+            branch_task: self.branch_task.clone(),
+            epic_line: self.epic_line.clone(),
+            one_task: PolicyLevel::Warn,
+            ..*self
+        }
+    }
+}
+
+/// The fault of form [`one_task`] found, as `codeflow ci` prints it when
+/// `git.pr_one_task` lets the pull request go on.
+fn one_task_note(input: &Input<'_>) -> Option<String> {
+    if one_task_refuses(input) {
+        return None;
+    }
+    let (_, fault) = one_task(input);
+    fault.map(|fault| {
+        let judged = if input.branch_task.is_some() {
+            "the task its branch carries"
+        } else {
+            "the first one named"
+        };
+        format!("{fault}; the checks judge this pull request by {judged}")
+    })
 }
 
 /// Resolve the class, or the reason the pull request has none.
 pub(super) fn classify(input: &Input<'_>) -> Result<Class, String> {
-    let lines = task_lines(input.body);
-    if lines.len() > 1 {
-        return Err(format!(
-            "the body has {} `Task:` lines; a pull request has exactly one class",
-            lines.len()
-        ));
+    let (line, fault) = one_task(input);
+    if let Some(fault) = fault.filter(|_| one_task_refuses(input)) {
+        return Err(fault);
     }
-    match lines.into_iter().next() {
+    match line {
         Some(TaskLine::Tracked(task_id)) => {
-            if let Some(carried) = input.branch_task.as_deref() {
-                if carried != task_id {
-                    return Err(format!(
-                        "the `Task:` line names another task than branch '{}' ({carried})",
-                        input.branch
-                    ));
-                }
-            }
             if is_secret_scan_exemption(input.files) {
                 Ok(Class::SecretScanExemption(ExemptionWork::Task(task_id)))
             } else {
@@ -249,9 +349,6 @@ pub(super) fn classify(input: &Input<'_>) -> Result<Class, String> {
             }
         }
         Some(TaskLine::Epic(epic)) => {
-            if input.branch_task.is_some() {
-                return Err("a task branch must name its own task".into());
-            }
             if input.branch.starts_with("integration/") {
                 return match &input.epic_line {
                     Some(Ok(actual)) if actual == &epic => Ok(Class::EpicLine(epic)),
@@ -272,9 +369,6 @@ pub(super) fn classify(input: &Input<'_>) -> Result<Class, String> {
             }
         }
         Some(TaskLine::Epics(epics)) => {
-            if input.branch_task.is_some() {
-                return Err("a task branch must name its own task".into());
-            }
             if input.branch.starts_with("integration/") {
                 return Err(
                     "an integration line lands one epic; the `Task:` line names several".into(),
@@ -282,17 +376,10 @@ pub(super) fn classify(input: &Input<'_>) -> Result<Class, String> {
             }
             planning(input, epics)
         }
-        Some(TaskLine::Malformed(value)) if value.contains(',') => Err(
-            "the `Task:` line is not a list of distinct epics; only a planning amendment names several, as `Task: EPC-001, EPC-002`, and a task id never takes a list".into(),
-        ),
-        Some(TaskLine::Malformed(_) | TaskLine::Unit(_)) => {
-            Err("the `Task:` line is neither `TSK-NNN` nor `EPC-NNN`".into())
-        }
+        Some(TaskLine::Malformed(value)) if value.contains(',') => Err(SEVERAL_TASKS.into()),
+        Some(TaskLine::Malformed(_) | TaskLine::Unit(_)) => Err(NOT_AN_ID.into()),
         None if input.root_branch => Ok(Class::RootBranch(input.branch.to_string())),
-        None => Err(
-            "no `Task:` line; name the task, or the epic for a planning change or integration line"
-                .into(),
-        ),
+        None => Err(NO_LINE.into()),
     }
 }
 
@@ -586,6 +673,7 @@ fn names_its_unit(
 /// unreadable tracking state or invalid unit name before dispatch can return.
 fn classification_applies(
     root: &Path,
+    git: &GitPolicy,
     body: &str,
     branch: &str,
     range: Option<&Range<'_>>,
@@ -596,7 +684,11 @@ fn classification_applies(
         Ok(false) => {
             match names_its_unit(root, body, branch, range) {
                 Ok(true) => {},
-                Ok(false) => push(tagged, RULE, "the PR must have exactly one non-empty, non-placeholder Task: unit name matching its branch".into(), HINT),
+                Ok(false) => push_one_task(
+                    tagged,
+                    git.pr_one_task_level(),
+                    "the PR must have exactly one non-empty, non-placeholder Task: unit name matching its branch".into(),
+                ),
                 Err(error) => push(tagged, RULE, error, HINT),
             }
             false
@@ -629,7 +721,7 @@ pub(super) fn dispatch(
     ran: &mut Vec<&str>,
 ) -> Option<Class> {
     ran.push("classification");
-    if !classification_applies(root, body, branch, range, tagged) {
+    if !classification_applies(root, git, body, branch, range, tagged) {
         return None;
     }
     let Some(range) = range else {
@@ -664,20 +756,12 @@ pub(super) fn dispatch(
     // The branch's task from the judged head under the run's policy
     // (TSK-350 AC-1), so the class does not depend on the checkout.
     let judged = codeflow_core::workgraph::judged_task_id;
-    let branch_task = match judged(root, &git.branch_prefixes, branch, range.head) {
-        Ok(task) => task,
-        Err(error) => {
-            push(tagged, RULE, error.to_string(), HINT);
-            return None;
-        }
-    };
-    let root_branch = match root_branch_at(root, range.base) {
-        Ok(name) => name,
-        Err(error) => {
-            push(tagged, RULE, error, HINT);
-            return None;
-        }
-    };
+    let branch_task = judged(root, &git.branch_prefixes, branch, range.head)
+        .map_err(|error| push(tagged, RULE, error.to_string(), HINT))
+        .ok()?;
+    let root_branch = root_branch_at(root, range.base)
+        .map_err(|error| push(tagged, RULE, error, HINT))
+        .ok()?;
     let epic_line = branch.starts_with("integration/").then(|| {
         check_epic_line_with_adoptions(root, branch, range.target, range.base, range.head)
     });
@@ -691,23 +775,22 @@ pub(super) fn dispatch(
         amendment_problem: &amendment_problem,
         epic_problem: &epic_problem,
         main_sync: &|epic: &str| main_sync(root, range, trusted, epic),
+        one_task: git.pr_one_task_level(),
     };
-    let class = match classify(&input)
-        .and_then(|class| cancellation_entry(root, branch, range, &files, class))
-        .and_then(|class| exemption_entry(root, range, &changes, class))
-        .map(|class| release_class(release, class))
-        // Last, so every class a later step produces (a demoted exemption, a
-        // release integration) is judged as the task it finally names.
-        .and_then(|class| named_task_entry(&input, (root, range), class))
-    {
+    if let Some(note) = one_task_note(&input) {
+        push_one_task(tagged, input.one_task, note);
+    }
+    let judge = |input: &Input<'_>| judged_class(input, (root, range), &changes, release);
+    let class = match judge(&input) {
         Ok(class) => class,
         Err(reason) => {
-            push(
-                tagged,
-                RULE,
-                format!("unclassified pull request: {reason}"),
-                HINT,
-            );
+            let message = format!("unclassified pull request: {reason}");
+            // The command helps only where `warn` really gives a class.
+            if input.one_task == PolicyLevel::Block && judge(&input.at_warn()).is_ok() {
+                push_one_task(tagged, input.one_task, message);
+            } else {
+                push(tagged, RULE, message, HINT);
+            }
             return None;
         }
     };
@@ -717,6 +800,7 @@ pub(super) fn dispatch(
             let anchor = Anchor {
                 own_branch: input.branch_task.as_deref() == Some(task_id.as_str()),
                 level: git.work_planning_level(),
+                one_task: input.one_task,
                 branch,
                 base: range.base,
                 head: range.head,
@@ -731,6 +815,22 @@ pub(super) fn dispatch(
         _ => {}
     }
     Some(class)
+}
+
+/// The class of `input` after every step that can change or refuse it.
+fn judged_class(
+    input: &Input<'_>,
+    (root, range): (&Path, &Range<'_>),
+    changes: &[(String, GitName)],
+    release: Option<&ReleaseHead>,
+) -> Result<Class, String> {
+    classify(input)
+        .and_then(|class| cancellation_entry(root, input.branch, range, input.files, class))
+        .and_then(|class| exemption_entry(root, range, changes, class))
+        .map(|class| release_class(release, class))
+        // Last, so every class a later step produces (a demoted exemption, a
+        // release integration) is judged as the task it finally names.
+        .and_then(|class| named_task_entry(input, (root, range), class))
 }
 
 /// Whether the range is a sync of the default branch into `epic`'s line
@@ -1024,6 +1124,29 @@ fn push(tagged: &mut Vec<super::TaggedViolation>, rule: &str, message: String, h
     });
 }
 
+/// One fault of the rule that a pull request names one task. At `block` it is
+/// the classification refusal it always was, and it names the command for the
+/// lighter rules; at `warn` it is a note under its own rule id, so that the
+/// other classification refusals keep their level.
+fn push_one_task(tagged: &mut Vec<super::TaggedViolation>, level: PolicyLevel, message: String) {
+    if level == PolicyLevel::Block {
+        tagged.push(super::TaggedViolation {
+            sha: None,
+            violation: Violation::always_blocking(RULE, message, HINT).by_a_rule_of_form(),
+        });
+        return;
+    }
+    tagged.push(super::TaggedViolation {
+        sha: None,
+        violation: Violation::new(
+            "work.one_task",
+            level,
+            message,
+            codeflow_core::remedy::WORK_CLASSIFICATION.remedy(),
+        ),
+    });
+}
+
 /// Tracked work: the record cannot authorise itself (R-78), the anchored
 /// preflight holds for the named task (R-72), and a spike lands only its
 /// findings (R-64). When the branch carries the same task, `codeflow ci`'s
@@ -1036,6 +1159,8 @@ fn push(tagged: &mut Vec<super::TaggedViolation>, rule: &str, message: String, h
 struct Anchor<'a> {
     own_branch: bool,
     level: PolicyLevel,
+    /// The `git.pr_one_task` level, for another task's new record.
+    one_task: PolicyLevel,
     /// The branch under judgement and the head its records are read at:
     /// CI judges a pull request head from a base checkout.
     branch: &'a str,
@@ -1188,11 +1313,10 @@ fn task_record_additions(
             .map_or(true, |path| !is_record_of(path, task_id))
     }) || (added_records.len() > 1)
     {
-        push(
+        push_one_task(
             tagged,
-            RULE,
-            "a task PR may add only its own standalone task record".into(),
-            "put the other records in the epic amendment",
+            anchor.one_task,
+            "a task PR may add only its own standalone task record; put the other records in the epic amendment".into(),
         );
     }
 }
@@ -1411,6 +1535,7 @@ mod tests {
                         exemption: false,
                         own_branch,
                         level: PolicyLevel::Off,
+                        one_task: PolicyLevel::Block,
                         branch: "task/TSK-001-test",
                         base: &head,
                         head: &head,
@@ -1442,6 +1567,7 @@ mod tests {
                     exemption: false,
                     own_branch,
                     level: PolicyLevel::Off,
+                    one_task: PolicyLevel::Block,
                     branch: "spike/TSK-001-test",
                     base: "HEAD",
                     head: "HEAD",
@@ -1471,6 +1597,7 @@ mod tests {
                     exemption: false,
                     own_branch,
                     level: PolicyLevel::Off,
+                    one_task: PolicyLevel::Block,
                     branch: "spike/TSK-001-test",
                     base: &head,
                     head: &head,
@@ -1613,7 +1740,58 @@ mod tests {
             amendment_problem: &path_problem,
             epic_problem: &no_problem,
             main_sync: &no_sync,
+            one_task: PolicyLevel::Block,
         }
+    }
+
+    /// The operator's decision of 2026-12-23: more than one task in a pull
+    /// request, or another than its branch, is noted and the work goes on,
+    /// judged by one task. A body that names nothing is still refused where
+    /// the branch names nothing either, and so is a secret-scan exemption.
+    #[test]
+    fn at_warn_a_fault_of_the_task_line_is_noted_and_one_task_is_judged() {
+        let code = paths(&["src/lib.rs"]);
+        let tracked = |id: &str| Class::Tracked { task_id: id.into() };
+        for (body, branch_task, judged) in [
+            ("Task: TSK-002", Some("TSK-001"), "TSK-001"),
+            ("Task: TSK-002\nTask: TSK-001", Some("TSK-001"), "TSK-001"),
+            ("Task: TSK-002, TSK-001", Some("TSK-001"), "TSK-001"),
+            ("Task: EPC-001", Some("TSK-001"), "TSK-001"),
+            ("Task: a small fix", Some("TSK-001"), "TSK-001"),
+            ("", Some("TSK-001"), "TSK-001"),
+            ("Task: TSK-002\nTask: TSK-003", None, "TSK-002"),
+            ("Task: TSK-002, TSK-003", None, "TSK-002"),
+        ] {
+            let mut warned = input(body, "feat/work", &code);
+            warned.branch_task = branch_task.map(String::from);
+            assert!(classify(&warned).is_err(), "at block: {body:?}");
+            assert_eq!(one_task_note(&warned), None, "at block: {body:?}");
+            warned.one_task = PolicyLevel::Warn;
+            assert_eq!(classify(&warned), Ok(tracked(judged)), "{body:?}");
+            let note = one_task_note(&warned).unwrap_or_else(|| panic!("no note: {body:?}"));
+            for named in ["TSK-002", "TSK-003", "a small fix"] {
+                assert!(!note.contains(named), "{body:?} repeated: {note}");
+            }
+        }
+        // The one right line is no fault.
+        let mut right = input("Task: TSK-001", "task/TSK-001-work", &code);
+        right.branch_task = Some("TSK-001".into());
+        right.one_task = PolicyLevel::Warn;
+        assert_eq!(one_task_note(&right), None);
+        assert_eq!(classify(&right), Ok(tracked("TSK-001")));
+        // Nothing named anywhere: no check could be bound to any work.
+        for body in ["", "Task:", "Task: TSK-NNN", "Task: a small fix"] {
+            let mut nothing = input(body, "feat/work", &code);
+            nothing.one_task = PolicyLevel::Warn;
+            assert!(classify(&nothing).is_err(), "{body:?}");
+        }
+        // What the secret scan lets through keeps the strict form.
+        let ignore = paths(&[".gitleaksignore"]);
+        let mut exemption = input("Task: TSK-002", "task/TSK-001-work", &ignore);
+        exemption.branch_task = Some("TSK-001".into());
+        exemption.one_task = PolicyLevel::Warn;
+        assert!(classify(&exemption).is_err());
+        assert_eq!(one_task_note(&exemption), None);
     }
 
     fn no_sync(_: &str) -> SyncProof {

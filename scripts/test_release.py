@@ -10,6 +10,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,279 +18,23 @@ import tomllib
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).with_name("release.py")
-SPEC = importlib.util.spec_from_file_location("codeflow_release", SCRIPT)
-assert SPEC and SPEC.loader
-release = importlib.util.module_from_spec(SPEC)
-sys.modules[SPEC.name] = release
-SPEC.loader.exec_module(release)
-
-
-def built_codeflow() -> Path:
-    """The codeflow that reads PR bodies for these tests (release.py takes
-    it from CODEFLOW_BIN): the one named there, else this checkout's own
-    build, which cargo brings up to date. Never a codeflow found on PATH,
-    and never a skip: without the binary the run stops here."""
-    named = os.environ.get(release.CODEFLOW_BIN)
-    if named:
-        path = Path(named)
-    else:
-        root = SCRIPT.parent.parent
-        try:
-            subprocess.run(["cargo", "build", "--locked", "-q", "-p", "codeflow-cli"], cwd=root, check=True)
-            metadata = subprocess.run(
-                ["cargo", "metadata", "--format-version", "1", "--no-deps"],
-                cwd=root, check=True, capture_output=True, text=True,
-            )
-        except (OSError, subprocess.CalledProcessError) as error:
-            sys.exit(
-                "test_release.py reads PR bodies with the codeflow binary built from this "
-                f"checkout, and building it failed: {error}. Build it, or set "
-                f"{release.CODEFLOW_BIN} to a codeflow built from this tree."
-            )
-        target = Path(json.loads(metadata.stdout)["target_directory"])
-        path = target / "debug" / ("codeflow.exe" if os.name == "nt" else "codeflow")
-    if not path.is_file() or not os.access(path, os.X_OK):
-        sys.exit(f"test_release.py: the codeflow binary {path} is not an executable file")
-    os.environ[release.CODEFLOW_BIN] = str(path)
-    return path
-
-
-CODEFLOW = built_codeflow()
-
-
-# The published source archive whose digest the fixture config records.
-BOOTSTRAP_ARCHIVE = {"name": "source.tar.gz", "digest": "sha256:" + "a" * 64, "size": 1}
-
-
-def command(root: Path, *args: str) -> str:
-    result = subprocess.run(
-        list(args), cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True
-    )
-    return result.stdout.strip()
-
-
-PUBLISHED_CHANGELOG = "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public\n"
-
-
-def fragment_name(label: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", label.casefold())[:48].strip("-") or "entry"
-
-
-class Repository:
-    """A fixture repository. `carrier` is where `pending` writes pending
-    entries: one fragment per entry under changelog.d/ (ADR-0082), or the
-    written section of CHANGELOG.md, the carrier `assemble` produces."""
-
-    def __init__(self, carrier: str = "written") -> None:
-        self.carrier = carrier
-        self.temp = tempfile.TemporaryDirectory(prefix="codeflow-release-")
-        self.root = Path(self.temp.name)
-        command(self.root, "git", "init", "-q", "-b", "main")
-        command(self.root, "git", "config", "user.name", "Release Test")
-        command(self.root, "git", "config", "user.email", "release@example.invalid")
-        self.version = "2.0.0"
-        self.write_stamps(self.version)
-        self.write("CHANGELOG.md", "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public\n")
-        self.write("docs/releasing.md", "policy\n")
-        self.commit("chore: baseline")
-        self.baseline = command(self.root, "git", "rev-parse", "HEAD")
-        command(self.root, "git", "tag", "v2.0.0")
-        self.config = self.root / ".release/config.json"
-        self.host = self.root / "host.json"
-        self.write_config()
-        self.write_host()
-        self.commit("chore: release config")
-        self.target = command(self.root, "git", "rev-parse", "HEAD")
-
-    def cleanup(self) -> None:
-        self.temp.cleanup()
-
-    def load(self) -> dict[str, object]:
-        return release.load_config(self.config)
-
-    def write(self, path: str, value: str) -> None:
-        destination = self.root / path
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(value, encoding="utf-8")
-
-    def write_stamps(self, version: str) -> None:
-        self.write("Cargo.toml", f'[workspace]\nmembers = []\n\n[workspace.package]\nversion = "{version}"\n')
-        packages = "".join(
-            f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-            for name in ["codeflow-cli", "codeflow-core", "codeflow-present"]
-        )
-        self.write("Cargo.lock", f"version = 4\n\n{packages}")
-        self.write(".codeflow/project.toml", f'scaffold_version = "{version}"\n')
-        self.write(".codeflow/manifest.json", json.dumps({"scaffold_version": version}) + "\n")
-        marker = f"<!-- codeflow:managed:begin scaffold={version} -->\n"
-        self.write("AGENTS.md", marker)
-        self.write("CLAUDE.md", marker)
-
-    def write_config(self) -> None:
-        value = {
-            "schema_version": 2,
-            "release_unit": "codeflow",
-            "main_branch": "main",
-            "bootstrap": {
-                "comparison": {
-                    "tag": "v2.0.0",
-                    "commit": self.baseline,
-                    "tree": command(self.root, "git", "rev-parse", "HEAD^{tree}"),
-                },
-                "published": {
-                    "changelog_sha256": release.hashlib.sha256(
-                        release.published_snapshot(
-                            (self.root / "CHANGELOG.md").read_text(), "2.0.0"
-                        ).encode()
-                    ).hexdigest(),
-                    "version": "2.0.0",
-                    "source_commit": self.baseline,
-                    "release_target_commit": self.baseline,
-                    "source_archive_sha256": "a" * 64,
-                },
-            },
-            "legacy_pending_group": {
-                "version": "3.0.0",
-                "impact": "major",
-                "id": "pre-policy-v3",
-            },
-            "required_publication_checks": [
-                "release state",
-                "codeflow gates",
-                "windows",
-                "secret scan",
-                "security review",
-            ],
-            "watched_contract_paths": ["docs/releasing.md", "assets/**"],
-        }
-        self.write(".release/config.json", json.dumps(value, indent=2) + "\n")
-
-    def write_host(
-        self,
-        *,
-        tags: dict[str, str] | None = None,
-        releases: list[dict[str, object]] | None = None,
-    ) -> None:
-        bootstrap_release = {
-            "tag": "v2.0.0",
-            "draft": False,
-            "prerelease": False,
-            "target": self.baseline,
-            "body": "historical bootstrap",
-            "assets": [BOOTSTRAP_ARCHIVE],
-        }
-        self.write(
-            "host.json",
-            json.dumps(
-                {
-                    "schema_version": 1,
-                    "drafts_visible": True,
-                    "tags": tags or {"v2.0.0": self.baseline},
-                    "releases": releases if releases is not None else [bootstrap_release],
-                }
-            ),
-        )
-
-    def commit(self, message: str) -> str:
-        command(self.root, "git", "add", ".")
-        command(self.root, "git", "commit", "-q", "-m", message)
-        return command(self.root, "git", "rev-parse", "HEAD")
-
-    def pending(self, version: str, entries: list[tuple[str, ...]]) -> None:
-        """Pending entries as (impact, label) or (impact, label, body): each
-        is written `- **Label.** body`, identified by its label (R-92). With
-        fragments, each entry is its own fragment under `### Changed`, named
-        after its label, and the written changelog holds no pending section."""
-        if self.carrier == "fragments":
-            for old in (self.root / "changelog.d").glob("*.md"):
-                old.unlink()
-            names: set[str] = set()
-            for index, entry in enumerate(entries):
-                name = fragment_name(entry[1])
-                name = name if name not in names else f"{name}-{index}"
-                names.add(name)
-                self.fragment(name, [entry])
-            self.write("CHANGELOG.md", PUBLISHED_CHANGELOG)
-            self.write_stamps(version)
-            return
-        body = "\n".join(
-            f"<!-- codeflow:release-impact {entry[0]} -->\n- **{entry[1]}.**"
-            + (f" {entry[2]}" if len(entry) > 2 else "")
-            + "\n"
-            for entry in entries
-        )
-        self.write(
-            "CHANGELOG.md",
-            f"# Changelog\n\n## [{version}]\n\n{body}\n## [2.0.0] - 2026-01-01\n\n- public\n",
-        )
-        self.write_stamps(version)
-
-    def fragment(self, name: str, entries: list[tuple[str, ...]], kind: str = "Changed") -> str:
-        """Write `changelog.d/<name>.md` holding `entries` under one kind
-        heading, as (impact, label) or (impact, label, body); return its path."""
-        body = "\n\n".join(
-            f"<!-- codeflow:release-impact {entry[0]} -->\n- **{entry[1]}.**"
-            + (f" {entry[2]}" if len(entry) > 2 else "")
-            for entry in entries
-        )
-        path = f"changelog.d/{name}.md"
-        self.write(path, f"### {kind}\n\n{body}\n")
-        return path
-
-    def pending_files(self) -> list[Path]:
-        """The files that carry the pending entries."""
-        if self.carrier == "fragments":
-            return sorted((self.root / "changelog.d").glob("*.md"))
-        return [self.root / "CHANGELOG.md"]
-
-    def pending_source(self) -> str:
-        return "".join(path.read_text() for path in self.pending_files())
-
-    def replace_pending(self, old: str, new: str) -> None:
-        """Replace `old` in the one file that carries it."""
-        hits = [path for path in self.pending_files() if old in path.read_text()]
-        assert len(hits) == 1, (old, hits)
-        hits[0].write_text(hits[0].read_text().replace(old, new))
-
-    def args(self, **values: object) -> argparse.Namespace:
-        defaults = {
-            "root": self.root,
-            "config": self.config,
-            "host_state": self.host,
-            "repository": "",
-        }
-        defaults.update(values)
-        return argparse.Namespace(**defaults)
-
-    @staticmethod
-    def body(
-        impact: str,
-        *,
-        breaking: str | None = None,
-        contract: str | None = None,
-        migration: str | None = "none",
-        withdrawal: str = "",
-    ) -> str:
-        """A Release impact block. With neither Breaking nor the legacy
-        Contract given, Breaking follows Impact; None omits a field."""
-        if breaking is None and contract is None:
-            breaking = "yes" if impact == "major" else "no"
-        lines = [
-            "## Release impact\n\n",
-            "- Unit: codeflow\n",
-            f"- Impact: {impact}\n",
-            "- Rationale: reviewed fixture.\n",
-            "- Evidence: CHANGELOG.md pending entry.\n",
-        ]
-        if breaking is not None:
-            lines.append(f"- Breaking: {breaking}\n")
-        if contract is not None:
-            lines.append(f"- Contract: {contract}\n")
-        if migration is not None:
-            lines.append(f"- Migration: {migration}\n")
-        lines.append(f"- Withdrawal: {withdrawal}\n")
-        return "".join(lines)
+from release_fixture import (
+    ARCHIVE,
+    BOOTSTRAP_ARCHIVE,
+    CODEFLOW,
+    PUBLISHED_CHANGELOG,
+    REWRITTEN,
+    SCRIPT,
+    STANDARD_PREAMBLE,
+    Repository,
+    check_pr_json,
+    check_state_json,
+    command,
+    fake_updater,
+    publish,
+    release,
+    standard_section,
+)
 
 
 class PendingVersionTests(unittest.TestCase):
@@ -941,9 +686,10 @@ class LocalVerdictTests(unittest.TestCase):
 
 class PullRequestTests(unittest.TestCase):
     carrier = "written"
+    archived = False
 
     def setUp(self) -> None:
-        self.repo = Repository(self.carrier)
+        self.repo = Repository(self.carrier, self.archived)
 
     def tearDown(self) -> None:
         self.repo.cleanup()
@@ -1212,7 +958,7 @@ class PullRequestTests(unittest.TestCase):
         # check reruns with the event base at the old or the new tip, and
         # its verdict is computed on the merge with the current tip.
         for work_name, other_name in [("alpha", "beta"), ("beta", "alpha")]:
-            repo = Repository(self.carrier)
+            repo = Repository(self.carrier, self.archived)
             try:
                 base, head, target = self.behind_target(
                     repo, work_name, {f"{other_name}.txt": "other work advanced main\n"}
@@ -1230,8 +976,8 @@ class PullRequestTests(unittest.TestCase):
                 repo.cleanup()
 
     def test_a_target_whose_release_record_moved_stays_stale(self) -> None:
-        for path in ["CHANGELOG.md", ".release/config.json"]:
-            repo = Repository(self.carrier)
+        for path in ["CHANGELOG.md", ".release/config.json", *([ARCHIVE] if self.archived else [])]:
+            repo = Repository(self.carrier, self.archived)
             try:
                 moved = (repo.root / path).read_text() + "\n"
                 base, head, target = self.behind_target(repo, "alpha", {path: moved})
@@ -1244,7 +990,7 @@ class PullRequestTests(unittest.TestCase):
                 repo.cleanup()
 
     def test_a_base_the_target_no_longer_contains_stays_stale(self) -> None:
-        repo = Repository(self.carrier)
+        repo = Repository(self.carrier, self.archived)
         try:
             base, head, target = self.behind_target(repo, "alpha", {"beta.txt": "other work\n"})
             command(repo.root, "git", "switch", "-q", "-c", "elsewhere", base)
@@ -1267,7 +1013,7 @@ class PullRequestTests(unittest.TestCase):
     def test_withdrawal_cannot_reuse_a_tagged_or_draft_version(self) -> None:
         self.repo.pending("3.0.0", [("major", "withdraw me")])
         base = self.repo.commit("feat!: pending")
-        self.repo.write("CHANGELOG.md", "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public\n")
+        self.repo.write("CHANGELOG.md", self.repo.released)
         self.repo.write_stamps("2.0.0")
         head = self.repo.commit("revert: withdraw pending break")
         source = "b" * 40
@@ -1704,8 +1450,8 @@ class PublicationTests(unittest.TestCase):
             self.notes_for(f"### Fixed\n\n{entries}")
 
     def test_working_tree_changelog_renders_clean_3_0_0_notes(self) -> None:
-        # Renders the real CHANGELOG.md this checkout carries, not a fixture.
-        text = (Path(__file__).resolve().parent.parent / "CHANGELOG.md").read_text()
+        # Renders the real text this checkout carries, not a fixture.
+        text = original_changelog().read_text()
         self.repo.write("CHANGELOG.md", text)
         head = self.repo.commit("docs: real changelog")
         notes = release.release_notes(self.repo.root, head, "v3.0.0", head, "owner/repo")
@@ -1836,6 +1582,13 @@ class PublicationTests(unittest.TestCase):
 
 REPOSITORY = SCRIPT.parent.parent
 IMPACT_CASES = REPOSITORY / "scripts" / "fixtures" / "release_impact_cases.json"
+
+
+def original_changelog() -> Path:
+    """The file with the original text of this repository's old versions: the
+    archive, or CHANGELOG.md while the repository has no archive."""
+    archive = REPOSITORY / ARCHIVE
+    return archive if archive.exists() else REPOSITORY / "CHANGELOG.md"
 
 
 class SharedReleaseImpactFixtureTests(unittest.TestCase):
@@ -2038,9 +1791,10 @@ class EntryEditTests(unittest.TestCase):
     edit whose net change is assessed, never wording by default."""
 
     carrier = "written"
+    archived = False
 
     def setUp(self) -> None:
-        self.repo = Repository(self.carrier)
+        self.repo = Repository(self.carrier, self.archived)
 
     def tearDown(self) -> None:
         self.repo.cleanup()
@@ -2133,7 +1887,7 @@ class EntryEditTests(unittest.TestCase):
         }
         for why, (before, after) in cases.items():
             with self.subTest(why=why):
-                repo = Repository(self.carrier)
+                repo = Repository(self.carrier, self.archived)
                 try:
                     repo.pending("2.1.0", [("minor", "Publication", before)])
                     base = repo.commit("feat: publication")
@@ -2187,7 +1941,8 @@ class EntryEditTests(unittest.TestCase):
             self.repo.replace_pending("### Changed", "### Added")
         else:
             text = (self.repo.root / "CHANGELOG.md").read_text()
-            self.repo.write("CHANGELOG.md", text.replace("## [2.1.0]\n", "## [2.1.0]\n\n### Added\n", 1))
+            marker = "<!-- codeflow:release-impact minor -->"
+            self.repo.write("CHANGELOG.md", text.replace(marker, f"### Added\n\n{marker}", 1))
         head = self.repo.commit("docs: add a heading")
         result = self.check(base, head, self.repo.body("none"))
         self.assertEqual((result["added"], result["edited"], result["withdrawn"]), ([], [], []))
@@ -2226,9 +1981,10 @@ class TypedRepairTests(unittest.TestCase):
     state only by changing the changelog and the coupled version stamps."""
 
     carrier = "written"
+    archived = False
 
     def setUp(self) -> None:
-        self.repo = Repository(self.carrier)
+        self.repo = Repository(self.carrier, self.archived)
         # The base is broken: a patch entry landed without its stamps.
         self.repo.pending("2.0.1", [("patch", "Fix a crash")])
         self.repo.write_stamps("2.0.0")
@@ -2264,7 +2020,7 @@ class TypedRepairTests(unittest.TestCase):
 
     def test_a_changelog_repair_is_accepted(self) -> None:
         self.repo.pending("2.0.0", [])
-        self.repo.write("CHANGELOG.md", "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public\n")
+        self.repo.write("CHANGELOG.md", self.repo.released)
         self.repo.write_stamps("2.0.0")
         head = self.repo.commit("docs(changelog): withdraw the entry")
         with self.assertRaisesRegex(release.ReleaseError, "withdrawal rationale"):
@@ -2312,10 +2068,11 @@ class TypedRepairTests(unittest.TestCase):
 
     def test_frozen_sections_stay_frozen(self) -> None:
         self.repo.write_stamps("2.0.1")
-        changelog = self.repo.root / "CHANGELOG.md"
+        changelog = self.repo.original
         changelog.write_text(changelog.read_text().replace("- public", "- public, amended"))
         head = self.repo.commit("chore(release): sync stamps")
-        with self.assertRaisesRegex(release.ReleaseError, "published changelog sections differ"):
+        message = "stays byte for byte" if self.archived else "published changelog sections differ"
+        with self.assertRaisesRegex(release.ReleaseError, message):
             self.check(head)
 
     def test_version_non_reuse_holds(self) -> None:
@@ -2341,26 +2098,36 @@ class TypedRepairTests(unittest.TestCase):
         config["legacy_pending_group"]["sha256"] = digest
         self.repo.write(".release/config.json", json.dumps(config, indent=2) + "\n")
         entry = "<!-- codeflow:release-impact patch -->\n- **New fix.** landed in the group\n\n"
-        broken = (
-            "# Changelog\n\n## [3.0.0]\n\n"
-            f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
-            f"### Fixed\n\n{entry}- **Old fix.** kept\n<!-- codeflow:legacy-group-end -->\n\n"
-            "## [2.0.0] - 2026-01-01\n\n- public\n"
-        )
-        self.repo.write("CHANGELOG.md", broken)
+
+        def changelog(body: str) -> str:
+            if self.archived:
+                return STANDARD_PREAMBLE + standard_section("3.0.0", body) + REWRITTEN
+            return f"# Changelog\n\n## [3.0.0]\n\n{body}\n\n## [2.0.0] - 2026-01-01\n\n- public\n"
+
+        begin = f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
+        end = "\n<!-- codeflow:legacy-group-end -->"
+        self.repo.write("CHANGELOG.md", changelog(f"{begin}### Fixed\n\n{entry}- **Old fix.** kept{end}"))
         self.repo.write_stamps("3.0.0")
         self.base = self.repo.commit("fix: the new fix")
-        repaired = (
-            "# Changelog\n\n## [3.0.0]\n\n### Fixed\n\n" + entry +
-            f"<!-- codeflow:release-impact major legacy-group=pre-policy-v3 sha256={digest} -->\n"
-            f"{backlog}\n<!-- codeflow:legacy-group-end -->\n\n"
-            "## [2.0.0] - 2026-01-01\n\n- public\n"
-        )
+        repaired = changelog(f"### Fixed\n\n{entry}{begin}{backlog}{end}")
         self.repo.write("CHANGELOG.md", repaired)
         head = self.repo.commit("docs(changelog): move the entry out of the group")
         result = self.check(head)
         self.assertEqual(result["repair"], "legacy marker is not the bounded bootstrap group")
         self.assertEqual((result["added"], result["edited"]), ([], []))
+        # The repair keeps the group, its bytes and the words of the entry.
+        without = repaired.replace(f"{begin}{backlog}{end}", "").replace("3.0.0", "2.0.1")
+        for why, changed, version, message in [
+            ("the group's bytes", repaired.replace("kept", "changed"), "3.0.0", "is not the bounded bootstrap group"),
+            ("the entry's words", repaired.replace("landed in", "stood in"), "3.0.0", "keeps every existing pending"),
+            ("no group", without, "2.0.1", "requires withdrawal rationale"),
+        ]:
+            with self.subTest(why):
+                self.repo.write("CHANGELOG.md", changed)
+                self.repo.write_stamps(version)
+                head = self.repo.commit("docs(changelog): change more than the repair needs")
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    self.check(head)
 
     def test_manifest_hashes_must_be_the_managed_baselines(self) -> None:
         for version, commit in [("2.0.0", True), ("2.0.1", False)]:
@@ -2479,8 +2246,8 @@ class TypedRepairTests(unittest.TestCase):
             older = json.dumps(value, indent=2) + "\n"
         self.repo.write(".release/config.json", older)
         if published is not None:
-            text = (self.repo.root / "CHANGELOG.md").read_text()
-            self.repo.write("CHANGELOG.md", text.replace("- public", published))
+            text = self.repo.original.read_text()
+            self.repo.original.write_text(text.replace("- public", published))
         self.base = self.repo.commit("chore: an older configuration")
         return current
 
@@ -2504,7 +2271,7 @@ class TypedRepairTests(unittest.TestCase):
         self.repo.pending("2.0.1", [("patch", "Fix a crash")])
         self.repo.write_stamps("2.0.1")
         current = self.older_base(published="- corrupted published history")
-        text = (self.repo.root / "CHANGELOG.md").read_text()
+        text = self.repo.original.read_text()
         current["bootstrap"]["published"]["changelog_sha256"] = release.hashlib.sha256(
             release.published_snapshot(text, "2.0.0").encode()
         ).hexdigest()
@@ -2571,9 +2338,10 @@ class PreflightTests(unittest.TestCase):
     """TSK-106 AC-4 (R-93): the local release checks pre-push runs."""
 
     carrier = "written"
+    archived = False
 
     def setUp(self) -> None:
-        self.repo = Repository(self.carrier)
+        self.repo = Repository(self.carrier, self.archived)
         command(self.repo.root, "git", "switch", "-q", "-c", "feat/work")
 
     def tearDown(self) -> None:
@@ -2772,9 +2540,71 @@ class ErrataTests(unittest.TestCase):
 
     PUBLISHED = "## [2.1.0] - 2026-02-01\n\n- feature\n\n## [2.0.0] - 2026-01-01\n\n- public\n"
 
+    def repository(self, carrier: str = "written") -> Repository:
+        repo = Repository(carrier)
+        self.addCleanup(repo.cleanup)
+        return repo
+
+    @staticmethod
+    def add_erratum(repo: Repository, version: str) -> None:
+        path = repo.root / "CHANGELOG.md"
+        note = f"## Errata\n\n- 2026-03-01, {version}: the note meant `run`.\n\n## ["
+        path.write_text(path.read_text().replace("## [", note, 1))
+        repo.commit("docs(changelog): add an erratum")
+
+    @staticmethod
+    def state(repo: Repository) -> dict[str, object]:
+        """`check-state` with the host's releases, not only the local tags."""
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            release.check_state(repo.args(ref="HEAD", structural=False))
+        return json.loads(output.getvalue())
+
+    def test_an_erratum_names_a_released_version_without_a_date(self) -> None:
+        repo = self.repository()
+        repo.pending("2.1.0", [("minor", "Add a flag")])
+        publish(repo, "2.1.0", repo.commit("feat: add a flag"))
+        self.add_erratum(repo, "2.1.0")
+        self.assertIn("## [2.1.0]\n", (repo.root / "CHANGELOG.md").read_text())
+        for result in [self.state(repo), check_state_json(repo)]:
+            self.assertEqual((result["version"], result["pending"]), ("2.1.0", False))
+
+    def test_an_erratum_of_a_version_without_a_verified_release_is_refused(self) -> None:
+        # 2.1.0 has a date and a tag, but its publication failed; 3.0.0 followed.
+        repo = self.repository()
+        command(repo.root, "git", "tag", "v2.1.0", repo.baseline)
+        repo.write(
+            "CHANGELOG.md",
+            "# Changelog\n\n## [3.0.0]\n\n<!-- codeflow:release-impact major -->\n- **Remove a flag.**\n\n"
+            + self.PUBLISHED,
+        )
+        repo.write_stamps("3.0.0")
+        publish(repo, "3.0.0", repo.commit("feat!: remove a flag"))
+        host = json.loads(repo.host.read_text())
+        repo.write_host(tags={**host["tags"], "v2.1.0": repo.baseline}, releases=host["releases"])
+        repo.commit("chore: host")
+        self.assertEqual(self.state(repo)["version"], "3.0.0")
+        self.add_erratum(repo, "2.1.0")
+        with self.assertRaisesRegex(release.ReleaseError, "erratum names 2.1.0, which is not a published"):
+            self.state(repo)
+
+    def test_an_erratum_of_the_version_being_assembled_is_refused(self) -> None:
+        for carrier in ["written", "fragments"]:
+            with self.subTest(carrier=carrier):
+                repo = self.repository(carrier)
+                repo.pending("2.1.0", [("minor", "Add a flag")])
+                self.add_erratum(repo, "2.1.0")
+                message = "erratum names 2.1.0, which is not a published"
+                for check in [self.state, check_state_json]:
+                    with self.assertRaisesRegex(release.ReleaseError, message):
+                        check(repo)
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    release.assemble(repo.args(cargo="missing-cargo"))
+                self.assertEqual(command(repo.root, "git", "status", "--porcelain"), "")
+
     def test_a_dated_erratum_before_the_sections_is_accepted(self) -> None:
         text = "# Changelog\n\n## Errata\n\n- 2026-09-27, 2.0.0: the note meant `run`.\n\n" + self.PUBLISHED
-        release.validate_errata(text)
+        release.validate_errata(text, {"2.1.0", "2.0.0"})
         self.assertEqual(
             release.published_snapshot(text, "2.1.0"),
             release.published_snapshot("# Changelog\n\n" + self.PUBLISHED, "2.1.0"),
@@ -2787,11 +2617,12 @@ class ErrataTests(unittest.TestCase):
             ("# Changelog\n\n## Errata\n\n- 2026-09-27, 9.9.9: x\n\n" + self.PUBLISHED, "not a published"),
         ]:
             with self.subTest(message=message), self.assertRaisesRegex(release.ReleaseError, message):
-                release.validate_errata(text)
+                release.validate_errata(text, {"2.1.0", "2.0.0"})
 
     def test_the_repository_errata_sit_outside_frozen_bytes(self) -> None:
-        text = (REPOSITORY / "CHANGELOG.md").read_text(encoding="utf-8")
-        release.validate_errata(text)
+        text = original_changelog().read_text(encoding="utf-8")
+        # `check-state` checks that each named version has a release.
+        release.validate_errata(text, {section.version for section in release.changelog_sections(text)})
         self.assertIn("## Errata", text)
         self.assertLess(text.index("## Errata"), text.index("## ["))
 
@@ -3678,47 +3509,6 @@ class FragmentPreflightTests(PreflightTests):
 
 
 
-def check_pr_json(repo: Repository, base: str, head: str, body: str) -> dict[str, object]:
-    path = repo.root / ".git" / "body.md"
-    path.write_text(body)
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        release.check_pr(repo.args(base=base, head=head, target_ref=base, body_file=path, body_env=None))
-    return json.loads(output.getvalue())
-
-
-def check_state_json(repo: Repository, ref: str = "HEAD") -> dict[str, object]:
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output):
-        release.check_state(repo.args(ref=ref, structural=True))
-    return json.loads(output.getvalue())
-
-
-def fake_updater(repo: Repository, old: str, new: str) -> str:
-    """A cargo that does nothing and a `target/debug/codeflow` whose `update`
-    moves every coupled stamp from `old` to `new`; returns the cargo path."""
-    cargo = repo.root / "fake-cargo"
-    repo.write("fake-cargo", "#!/bin/sh\nexit 0\n")
-    cargo.chmod(0o755)
-    stamped = [path for path in release.VERSION_STAMP_PATHS if path != "Cargo.toml"]
-    repo.write(
-        "target/debug/codeflow",
-        "#!/usr/bin/env python3\n"
-        "from pathlib import Path\n"
-        "import sys\n"
-        "if sys.argv[1:] == ['--version']:\n"
-        f"    print('codeflow {new} source=0123abcd dirty=false inputs=89ef')\n"
-        "elif sys.argv[1:] == ['update']:\n"
-        f"    for name in {stamped!r}:\n"
-        "        path = Path(name)\n"
-        f"        path.write_text(path.read_text().replace({old!r}, {new!r}))\n"
-        "else:\n"
-        "    raise SystemExit(2)\n",
-    )
-    (repo.root / "target/debug/codeflow").chmod(0o755)
-    return str(cargo)
-
-
 class FragmentTests(unittest.TestCase):
     """TSK-264 AC-1 and AC-2 (ADR-0082): pending entries in one fragment per
     pull request merge without conflict and compose one pending section."""
@@ -3848,6 +3638,26 @@ class FragmentValidationTests(unittest.TestCase):
         "a file that is not Markdown": (
             {"changelog.d/a.txt": f"### Fixed\n\n{ENTRY}"},
             r"changelog fragment changelog\.d/a\.txt is misnamed",
+        ),
+        "a .gitkeep that holds text": (
+            {"changelog.d/.gitkeep": f"### Fixed\n\n{ENTRY}"},
+            r"changelog fragment changelog\.d/\.gitkeep is misnamed",
+        ),
+        "a .gitkeep with only a line end": (
+            {"changelog.d/.gitkeep": "\n"},
+            r"changelog fragment changelog\.d/\.gitkeep is misnamed",
+        ),
+        "a .gitkeep in a folder below": (
+            {"changelog.d/sub/.gitkeep": ""},
+            r"changelog fragment changelog\.d/sub/\.gitkeep is misnamed",
+        ),
+        "a folder named .gitkeep": (
+            {"changelog.d/.gitkeep/a.md": ""},
+            r"changelog fragment changelog\.d/\.gitkeep/a\.md is misnamed",
+        ),
+        "an empty file with another name": (
+            {"changelog.d/.keep": ""},
+            r"changelog fragment changelog\.d/\.keep is misnamed",
         ),
         "a legacy-group marker": (
             {"changelog.d/a.md": "### Fixed\n\n<!-- codeflow:release-impact major legacy-group=x sha256="
@@ -4062,6 +3872,43 @@ class FragmentPublicationTests(unittest.TestCase):
         self.assertEqual((verdict["added"], verdict["edited"], verdict["withdrawn"]), ([], [], []))
         self.assertEqual(verdict["version"], "2.1.0")
 
+    def test_the_fragment_folder_of_a_new_project_goes_through_every_step(self) -> None:
+        """The folder is the one `codeflow init` makes, not a copy of its shape."""
+        with tempfile.TemporaryDirectory(prefix="codeflow-new-project-") as temp:
+            project = Path(temp) / "sample"
+            project.mkdir()
+            command(project, "git", "init", "-q", "-b", "main")
+            command(project, str(CODEFLOW.resolve()), "init", "--minimal", "--yes")
+            self.assertEqual([path.name for path in (project / "changelog.d").iterdir()], [".gitkeep"])
+            for source in (project, "HEAD"):
+                self.assertEqual(release.read_fragments(source, cwd=project), [])
+            shutil.copy(project / "changelog.d/.gitkeep", self.repo.root / "changelog.d/.gitkeep")
+        head = self.repo.commit("chore: the folder of a new project")
+        for source in (self.repo.root, head):
+            read = [path for path, _ in release.read_fragments(source, cwd=self.repo.root)]
+            self.assertEqual(read, ["changelog.d/TSK-001.md", "changelog.d/TSK-002.md"])
+        result = self.assemble()
+        self.assertEqual((result["status"], result["version"]), ("assembled", "2.1.0"))
+        self.assertNotIn("added_later", result)
+        self.assertEqual([path.name for path in (self.repo.root / "changelog.d").iterdir()], [".gitkeep"])
+        done = self.repo.commit("chore(release): assemble the pending section")
+        self.assertEqual(check_pr_json(self.repo, head, done, self.repo.body("none"))["version"], "2.1.0")
+        self.assertEqual(self.assemble()["status"], "nothing to assemble")
+        release.release_notes(self.repo.root, done, "v2.1.0", done, "o/r")
+
+    @unittest.skipIf(os.name == "nt", "links need a privilege on Windows")
+    def test_a_link_named_gitkeep_is_refused(self) -> None:
+        keep = self.repo.root / "changelog.d/.gitkeep"
+        self.repo.write("docs/empty", "")
+        for target in ("../docs/empty", "../docs/missing"):
+            with self.subTest(target=target):
+                keep.symlink_to(target)
+                head = self.repo.commit("chore: a link")
+                for source in (self.repo.root, head):
+                    with self.assertRaisesRegex(release.ReleaseError, r"changelog\.d/\.gitkeep is not a regular file"):
+                        release.read_fragments(source, cwd=self.repo.root)
+                keep.unlink()
+
     def test_assemble_without_fragments_changes_nothing(self) -> None:
         self.assemble()
         self.repo.commit("chore(release): assemble")
@@ -4137,6 +3984,37 @@ class FragmentRepairTests(unittest.TestCase):
         self.repo.write_stamps("2.1.0")
         head = self.repo.commit("chore(release): sync stamps")
         self.assertIn("disagree", str(check_pr_json(self.repo, self.base, head, self.repo.body("none"))["repair"]))
+
+
+# TSK-1772: every rule above still holds after the move to an archive. A None
+# is a test about a state that only the time before the archive had.
+class ArchivedPullRequestTests(PullRequestTests):
+    archived = True
+    test_historical_unreleased_link_is_not_a_new_migration = None  # type: ignore[assignment]
+    test_historical_link_does_not_hide_new_impact = None  # type: ignore[assignment]
+    test_actual_unreleased_and_staged_section_can_adopt_new_model = None  # type: ignore[assignment]
+
+
+class ArchivedEntryEditTests(EntryEditTests):
+    archived = True
+
+
+class ArchivedTypedRepairTests(TypedRepairTests):
+    archived = True
+
+
+class ArchivedPreflightTests(PreflightTests):
+    archived = True
+
+
+class ArchivedFragmentPullRequestTests(ArchivedPullRequestTests):
+    carrier = "fragments"
+
+
+class ArchivedFragmentTypedRepairTests(ArchivedTypedRepairTests):
+    carrier = "fragments"
+    # The bounded legacy group lives only in the written section.
+    test_an_entry_moved_out_of_the_legacy_group_is_a_repair = None  # type: ignore[assignment]
 
 
 if __name__ == "__main__":

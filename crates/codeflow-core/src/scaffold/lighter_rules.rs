@@ -1,0 +1,160 @@
+//! The rules of form in an existing project (ADR-0020, note of 2026-12-24).
+//!
+//! These rules refused until 4.3.0 and warn by default since. `codeflow
+//! update` moves none of them by itself, because it cannot tell a `block` a
+//! project chose from the one an earlier release wrote. It names them
+//! (`notes`), and `codeflow update --lighter-rules` moves them ([`lighten`])
+//! when somebody asks for it.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use super::state::{read_beneath_root, write_record_if_unchanged, ProjectState};
+use super::version::check_write_version;
+use super::{json_edit, Report, ScaffoldError, Shown};
+use crate::hooks::{LIGHTER_RULES_COMMAND, RULES_OF_FORM};
+use crate::shown;
+
+const POLICY: &str = ".codeflow/policy.json";
+
+type Rule = (&'static str, &'static str);
+
+/// The rules of form `policy` sets to `block`.
+fn refusing(policy: &Value) -> Vec<Rule> {
+    rules_where(policy, |level| {
+        level.and_then(Value::as_str) == Some("block")
+    })
+}
+
+/// The rules of form `policy` has no key for: they follow the default.
+fn unset(policy: &Value) -> Vec<Rule> {
+    rules_where(policy, |level| level.is_none())
+}
+
+fn rules_where(policy: &Value, holds: impl Fn(Option<&Value>) -> bool) -> Vec<Rule> {
+    RULES_OF_FORM
+        .iter()
+        .copied()
+        .filter(|(key, _)| holds(policy.pointer(&format!("/git/{key}"))))
+        .collect()
+}
+
+/// What `codeflow update` says about the rules of form, from the policy file
+/// as the run leaves it. Nothing for a project whose policy file is
+/// absent or does not read: the sync of that file reports it.
+pub(super) fn notes(root: &Path) -> Vec<Shown> {
+    let Some(policy) = read_beneath_root(root, POLICY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+    else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    let named = |rules: &[Rule]| {
+        let names = rules
+            .iter()
+            .map(|(key, name)| shown!("git.{} ({})", Shown::fixed(key), Shown::fixed(name)));
+        Shown::join(names, ", ")
+    };
+    let refusing = refusing(&policy);
+    if !refusing.is_empty() {
+        notes.push(shown!(
+            "rules of form that refuse here and could only warn: {}. This update leaves them at \"block\"; to let all of them warn, run `{}`",
+            named(&refusing),
+            Shown::fixed(LIGHTER_RULES_COMMAND)
+        ));
+    }
+    let unset = unset(&policy);
+    if !unset.is_empty() {
+        let lines = unset
+            .iter()
+            .map(|(key, _)| shown!("\"{}\": \"block\"", Shown::fixed(key)));
+        notes.push(shown!(
+            "rules of form your policy file has no key for, which only warn since 4.3.0: {}. To refuse one, add its line under \"git\" in {}: {}. Add commit_length and pr_one_task only when every binary you run and pin is 4.3.0 or later",
+            named(&unset),
+            Shown::path(POLICY),
+            Shown::join(lines, ", ")
+        ));
+    }
+    notes
+}
+
+/// `codeflow update --lighter-rules`: move every rule of form the policy file
+/// sets to `block` to `warn`, and nothing else. The file is replaced as a
+/// whole in one step, so a run that is cut off leaves the old file or the
+/// new one. An edit somebody saves while the command runs is kept, within
+/// the limits that `write_record_if_unchanged` names.
+///
+/// # Errors
+///
+/// [`ScaffoldError::NotInitialized`] outside a project, a refusal for a
+/// binary older than the project's pin, and an error that changes nothing
+/// when the policy file does not read, is behind a symlink, cannot be
+/// edited without touching another byte, or was saved by somebody else
+/// while the command ran.
+pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldError> {
+    let state = ProjectState::load(root)?;
+    check_write_version(&state.scaffold_version, binary_version, "update")?;
+    let mut report = Report::new(Shown::fixed(LIGHTER_RULES_COMMAND));
+    let Some(text) = read_beneath_root(root, POLICY)? else {
+        report.notes.push(shown!(
+            "nothing to move: there is no {}, so every rule of form warns",
+            Shown::path(POLICY)
+        ));
+        return Ok(report);
+    };
+    let mut policy: Value = serde_json::from_str(&text)?;
+    let rules = refusing(&policy);
+    if rules.is_empty() {
+        report.notes.push(shown!(
+            "nothing to move: no rule of form is at \"block\" in {}",
+            Shown::path(POLICY)
+        ));
+        return Ok(report);
+    }
+    let mut edited = text.clone();
+    for (key, _) in &rules {
+        policy["git"][key] = Value::from("warn");
+        edited = json_edit::replace_value(&edited, &["git", key], "\"warn\"")
+            .ok_or_else(|| edit_error(&rules))?;
+    }
+    let edited = json_edit::verified(edited, &policy).ok_or_else(|| edit_error(&rules))?;
+    write_record_if_unchanged(
+        root,
+        POLICY,
+        &text,
+        edited.as_bytes(),
+        LIGHTER_RULES_COMMAND,
+    )?;
+    let moved = rules
+        .iter()
+        .map(|(key, name)| {
+            shown!(
+                "moved git.{} to \"warn\" ({}). To refuse again, set it to \"block\"; `codeflow update` keeps it",
+                Shown::fixed(key),
+                Shown::fixed(name)
+            )
+        })
+        .collect();
+    report.file_with_notes(POLICY, super::report::Action::Changed, moved);
+    report.notes.push(shown!(
+        "commit {} and land it: `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch",
+        Shown::path(POLICY)
+    ));
+    Ok(report)
+}
+
+fn edit_error(rules: &[Rule]) -> ScaffoldError {
+    let keys = rules
+        .iter()
+        .map(|(key, _)| shown!("git.{}", Shown::fixed(key)));
+    ScaffoldError::invalid(
+        Shown::path(POLICY),
+        shown!(
+            "cannot move {} without touching other text, so nothing was changed; look for a key that stands twice, or set them to \"warn\" by hand",
+            Shown::join(keys, ", ")
+        ),
+    )
+}

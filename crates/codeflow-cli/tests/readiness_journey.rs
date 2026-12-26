@@ -181,6 +181,30 @@ fn planned_project() -> (tempfile::TempDir, PathBuf) {
         &codeflow(&root, &["init", "--yes", "--full"]),
         "init --full",
     );
+    // The planning order and one task for each pull request only warn as
+    // shipped. This project refuses both from its first commit on.
+    let policy = root.join(".codeflow/policy.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&policy).unwrap()).unwrap();
+    value["git"]["work_planning"] = "block".into();
+    value["git"]["pr_one_task"] = "block".into();
+    std::fs::write(
+        &policy,
+        serde_json::to_string_pretty(&value).unwrap() + "\n",
+    )
+    .unwrap();
+    git(
+        &root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse work out of order",
+            ".codeflow/policy.json",
+        ],
+    );
     // The origin starts as a bare copy: the hooks refuse a push to the
     // protected default branch, as they should.
     let default = git(&root, &["branch", "--show-current"]);
@@ -342,21 +366,21 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
     );
     assert!(!lines[0].contains("fetched never"), "{next}");
     assert!(
-        lines[1].starts_with("ready    TSK-001 Root (EPC-001"),
+        lines[1].starts_with("Ready: TSK-001 Root (EPC-001"),
         "{next}"
     );
-    assert!(next.contains("ready    TSK-006 Across (EPC-002"), "{next}");
+    assert!(next.contains("Ready: TSK-006 Across (EPC-002"), "{next}");
     assert!(!next.contains("TSK-005 Taken"), "claimed elsewhere: {next}");
-    assert!(next.contains("waiting  TSK-002"), "{next}");
-    assert!(next.contains("waiting  TSK-007"), "{next}");
+    assert!(next.contains("Waiting: TSK-002"), "{next}");
+    assert!(next.contains("Waiting: TSK-007"), "{next}");
     assert!(next.contains("TSK-006"), "{next}");
-    assert!(next.contains("blocked  TSK-003"), "{next}");
-    assert!(next.contains("blocked  TSK-004"), "{next}");
+    assert!(next.contains("Blocked: TSK-003"), "{next}");
+    assert!(next.contains("Blocked: TSK-004"), "{next}");
     assert!(next.contains("awaiting selection"), "{next}");
-    assert!(next.contains("1 active"), "{next}");
-    let ready_at = next.find("ready    TSK-001").unwrap();
-    assert!(ready_at < next.find("waiting  TSK-002").unwrap());
-    assert!(next.find("waiting  TSK-002").unwrap() < next.find("blocked  TSK-003").unwrap());
+    assert!(next.contains("In progress: 1 ("), "{next}");
+    let ready_at = next.find("Ready: TSK-001").unwrap();
+    assert!(ready_at < next.find("Waiting: TSK-002").unwrap());
+    assert!(next.find("Waiting: TSK-002").unwrap() < next.find("Blocked: TSK-003").unwrap());
 
     let json: serde_json::Value = serde_json::from_str(&ok(
         &codeflow(&root, &["work", "next", "--json"]),
@@ -417,14 +441,14 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
 
     let status = ok(&codeflow(&root, &["status"]), "status");
     assert!(
-        status.contains("tasks: ready 1 · active 2 · waiting 2 · blocked 2 · invalid 0"),
+        status.contains("tasks: Ready 1 · In progress 2 · Waiting 2 · Blocked 2 · Record error 0"),
         "{status}"
     );
     assert!(
-        status.contains("active: TSK-001 Root (task/TSK-001-root)"),
+        status.contains("In progress: TSK-001 Root (task/TSK-001-root)"),
         "{status}"
     );
-    assert!(status.contains("ready: TSK-006 Across"), "{status}");
+    assert!(status.contains("Ready: TSK-006 Across"), "{status}");
     assert!(
         status.contains(&format!("retain-live branch {OTHER}")),
         "a live line is never removable: {status}"
@@ -432,7 +456,7 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
     let orient = ok(&codeflow(&root, &["orient"]), "orient");
     assert!(
         orient.contains(
-            "tasks: ready 1 · active 2 · waiting 2 · blocked 2 · invalid 0; next: TSK-006"
+            "tasks: Ready 1 · In progress 2 · Waiting 2 · Blocked 2 · Record error 0; next: TSK-006"
         ),
         "{orient}"
     );
@@ -520,7 +544,10 @@ fn the_three_contexts_judge_one_task_the_same_way() {
     assert_eq!(code, 1, "{out}");
     assert!(out.contains("work.stable_planning_anchor"), "{out}");
     let landed = ok(&codeflow(&root, &["status"]), "status");
-    assert!(landed.contains("landed: task/TSK-001-root"), "{landed}");
+    assert!(
+        landed.contains("merged branch: task/TSK-001-root"),
+        "{landed}"
+    );
 
     // TSK-002 is ready now; the own-branch context holds on every prefix.
     for branch in ["fix/TSK-002-a", "feat/TSK-002-b", "spike/TSK-002-c"] {
@@ -611,7 +638,7 @@ fn the_three_contexts_judge_one_task_the_same_way() {
         &codeflow(&root, &["work", "next"]),
         "work next after selection",
     );
-    assert!(next.contains("ready    TSK-004 Join"), "{next}");
+    assert!(next.contains("Ready: TSK-004 Join"), "{next}");
     assert!(!next.contains("TSK-003"), "{next}");
 }
 
@@ -760,7 +787,7 @@ fn archive_branches_are_information_until_policy_names_the_remote() {
     );
     git(&root, &["fetch", "-q", "archive"]);
     let next = ok(&codeflow(&root, &["work", "next"]), "archive next");
-    assert!(next.contains("ready    TSK-001 Root"), "{next}");
+    assert!(next.contains("Ready: TSK-001 Root"), "{next}");
     assert!(
         next.contains("also on archive: task/TSK-001-old (not a claim:"),
         "{next}"

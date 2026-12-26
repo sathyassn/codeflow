@@ -775,18 +775,29 @@ mod tests {
         assert_eq!(kept, now);
     }
 
+    /// The level a project set is kept: `block`, once the shipped default,
+    /// and `warn`, the shipped level now.
     #[test]
-    fn upgrade_keeps_every_policy_byte_and_an_equal_to_default_block() {
-        let (dir, _, _) = diagnosed_repo(SHIPPED, false);
+    fn upgrade_keeps_every_policy_byte_and_the_level_it_holds() {
+        const LEVEL: &str = "\"pr_sections\": \"warn\"";
+        assert!(SHIPPED.contains(LEVEL));
+        for level in ["warn", "block"] {
+            let policy = SHIPPED.replace(LEVEL, &format!("\"pr_sections\": \"{level}\""));
+            upgrade_keeps_every_byte(&policy, level);
+        }
+    }
+
+    fn upgrade_keeps_every_byte(policy: &str, level: &str) {
+        let (dir, _, _) = diagnosed_repo(policy, false);
         let after = read(dir.path(), POLICY);
         let without: String = after
             .lines()
             .filter(|l| !l.contains("\"pr_section_mapping\""))
             .flat_map(|l| [l, "\n"])
             .collect();
-        assert_eq!(without, SHIPPED);
+        assert_eq!(without, policy);
         let v: Value = serde_json::from_str(&after).unwrap();
-        assert_eq!(v["git"]["pr_sections"], "block");
+        assert_eq!(v["git"]["pr_sections"], level);
     }
 
     #[test]
@@ -794,7 +805,7 @@ mod tests {
         let policy = r#"{"git":{"pr_required_sections":["Summary"]}}"#;
         let (dir, _, _) = diagnosed_repo(policy, false);
         let v: Value = serde_json::from_str(&read(dir.path(), POLICY)).unwrap();
-        assert_eq!(v["git"]["pr_sections"], "block");
+        assert_eq!(v["git"]["pr_sections"], "warn");
         assert_eq!(v["git"]["pr_required_sections"][0], "Summary");
     }
 
@@ -848,7 +859,7 @@ mod tests {
             let (dir, _, d) = diagnosed_repo(prior, false);
             assert!(matches!(d, Diagnosis::Diagnosed { .. }), "{prior}");
             let v: Value = serde_json::from_str(&read(dir.path(), POLICY)).unwrap();
-            assert_eq!(v["git"]["pr_sections"], "block", "{prior}");
+            assert_eq!(v["git"]["pr_sections"], "warn", "{prior}");
             assert_eq!(
                 v["git"]["pr_section_mapping"]["state"], "diagnosed",
                 "{prior}"

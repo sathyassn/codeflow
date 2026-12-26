@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Output;
 
-use super::sequence::{host_merge, merge, planned_project, status, task_block, write};
+use super::sequence::{host_merge, merge, planned_project, set_policy, status, task_block, write};
 use super::{body, codeflow, commit, edit, fails, git, ok, push, text, LINE, SECOND, TASK};
 
 /// The `work.records` refusal header.
@@ -175,6 +175,34 @@ fn a_blocked_task_is_unblocked_and_completed_in_its_own_pull_request() {
     git(&root, &["switch", "-q", "-c", waiting, LINE]);
     ok(&status(&root, "task", "TSK-001", &["todo"]), "unblock");
     commit(&root, "chore: unblock TSK-001");
+    // As shipped, planning only warns: the open predecessor is named.
+    let noted = ok(
+        &ci_into(&root, LINE, waiting, "TSK-001"),
+        "an unblock with an open predecessor, as shipped",
+    );
+    assert!(
+        noted.contains("work.stable_planning_anchor (warn)")
+            && noted.contains("depends on TSK-002"),
+        "{noted}"
+    );
+    // A line that sets planning to block refuses it.
+    git(
+        &root,
+        &["switch", "-q", "-c", "chore/planning-blocks", LINE],
+    );
+    set_policy(&root, |git| git["work_planning"] = "block".into());
+    commit(&root, "chore: refuse work out of order");
+    merge(
+        &root,
+        LINE,
+        "chore/planning-blocks",
+        "chore: land the policy",
+    );
+    git(&root, &["switch", "-q", waiting]);
+    git(
+        &root,
+        &["merge", "-q", LINE, "-m", "chore: sync the policy"],
+    );
     fails(
         &ci_into(&root, LINE, waiting, "TSK-001"),
         "an unblock with an open predecessor",

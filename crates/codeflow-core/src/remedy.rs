@@ -21,8 +21,13 @@ pub enum Step {
     /// Edit a named file, as a path from the project root. `{path}` stands
     /// for the file the message itself names.
     Edit(&'static str),
-    /// Confirm by hand, only in a doctor note about a state doctor cannot
-    /// read; its text says doctor cannot verify it (TSK-147 AC-1).
+    /// An action that is no command and names no fixed file. In a doctor
+    /// note about a state doctor cannot read it is the confirmation by
+    /// hand, and its text says doctor cannot verify it (TSK-147 AC-1). The
+    /// other entries name a tool of the harness ([`SOURCE_FILE_EDIT`], where
+    /// the refused program alone knew the file, and [`TEXT_FILE_WRITE`],
+    /// where the refused line names it) or the refused line's own commands
+    /// ([`COPY_THEN_RUN`]).
     Manual(&'static str),
 }
 
@@ -355,6 +360,15 @@ catalog! {
     /// record alone, which lands before the work.
     WORK_START_DEPENDENCY = Step::Codeflow("codeflow work start"),
         "once the dependency is complete on '{target}', merge '{target}' into this branch, or stack on its reviewed head with `--on TSK-NNN@SHA`; to remove or narrow the edge instead, land a pull request that changes only {id}'s record (a standalone task) or the epic's planning amendment, then merge '{target}'; then run `codeflow work start {id}`";
+    /// A task that builds on a spec nobody has approved yet.
+    WORK_START_DRAFT_SPEC = Step::Codeflow("codeflow spec status"),
+        "when {spec} is settled, approve it with `codeflow spec status {spec} approved`; when this work does not build on it, or is what writes it, take {spec} out of `specs` in {lister} instead; bring either change to '{target}' in a planning pull request, merge '{target}' into this branch, then run `codeflow work start {id}`";
+    /// A task that builds on a spec which is neither a draft nor in force.
+    WORK_START_RETIRED_SPEC = Step::Codeflow("codeflow work start"),
+        "in {lister}, list under `specs` the spec that replaces {spec}, or take {spec} out; bring that to '{target}' in a planning pull request, merge '{target}' into this branch, then run `codeflow work start {id}`";
+    /// A task of an epic that is closed.
+    WORK_START_CLOSED_EPIC = Step::Codeflow("codeflow work start"),
+        "a closed epic takes no more work: in a planning pull request, give {id} the `epic_id` of an open epic; once that is on '{target}', merge '{target}' into this branch and run `codeflow work start {id}`";
     /// A task whose planning record has not reached the target.
     WORK_START_MERGE_PLANNING = Step::Codeflow("codeflow work start"),
         "merge the epic's planning change into '{target}', or for a standalone task commit its record on this branch, then run `codeflow work start {id}`";
@@ -489,7 +503,24 @@ catalog! {
     /// An interpreter given an argument that names, or may name, an
     /// enforcement path (TSK-302).
     INTERPRETER_ARGUMENT = Step::Codeflow("codeflow update"),
-        "an interpreter can write any file its arguments name, so the guard refuses one given an enforcement path, or a value it cannot read on a line that names one: read an enforcement file with `cat`, `jq` or `grep`, or redirect it into the interpreter's stdin (`python3 tool.py < file`); give ordinary files as literal paths; hooks and policy change through a human or `codeflow update` (ADR-0009)";
+        "an interpreter can write any file its arguments name, so the guard refuses one given an enforcement path, or a value it cannot read on a line that names one: to change an ordinary source file, use your file-edit tool; read an enforcement file with `cat`, `jq` or `grep`, or redirect it into the interpreter's stdin (`python3 tool.py < file`); give ordinary files as literal paths; hooks, policy and other enforcement files never change through the edit tool, only through a human or `codeflow update` (ADR-0009)";
+    /// A program the guard cannot read, refused under
+    /// `security.secret_reads`, or one that could reach Git's authority
+    /// metadata: the way to make an ordinary edit without one. Printed
+    /// before the finding's own way out (TSK-1621).
+    SOURCE_FILE_EDIT = Step::Manual("use your file-edit tool"),
+        "to change an ordinary source file, use your file-edit tool; hooks, policy and other enforcement files never change through the edit tool, only through a human or `codeflow update` (ADR-0009)";
+    /// A call whose whole command only writes text to an ordinary file,
+    /// refused for what the text says: the way to write that file. Printed
+    /// before the finding's own way out, and only where the guard has shown
+    /// that the command runs nothing and appends to nothing (TSK-1621).
+    TEXT_FILE_WRITE = Step::Manual("use your Write or Edit tool"),
+        "this command only writes text to a file, and the guard refused it for what the text says: use your Write or Edit tool for that file, one literal file per call, with the whole text readable in the call; you may do so after this refusal, and this permission covers no other refusal; the guard does not check the text or its later use, so check yourself that the text holds no secret and that nobody runs the file to reach what the guard refuses as a command; hooks, policy and other enforcement files never change this way, only through a human or `codeflow update` (ADR-0009)";
+    /// A line that copies files and then runs something from the copy,
+    /// refused by several rules that cannot read the copy yet: one way for
+    /// all of them ([`crate::hooks::copied_run`], TSK-1621).
+    COPY_THEN_RUN = Step::Manual("run the commands separately"),
+        "this line copies files and then runs something from the copy, which the guard cannot read before the copy exists: run the commands separately; run the copy first, as its own call; only if it ended without an error and the file or folder the rest names is there, run the rest in a second call with literal paths; otherwise repair that first; you may do so after this refusal, and this permission covers no other refusal; the guard judges each call on its own, so where it refuses one of them, stop and report it; hooks, policy and other enforcement files never change this way, only through a human or `codeflow update` (ADR-0009)";
     /// An option value the guard does not read as a command: an editor's
     /// commands, a program Cargo runs, an option spelling the reader does
     /// not parse, a startup setting nested in another, or a carried command
@@ -542,6 +573,10 @@ catalog! {
     /// An unresolved conflict marker on an added line of a file.
     CONFLICT_MARKER = Step::Edit("{path}"),
         "edit {path}: resolve the conflict and restage, or set conflict-marker-size for the path in .gitattributes to a length its markers do not have";
+
+    /// A new changelog note outside the changelog standard (TSK-1773).
+    CHANGELOG_NOTE = Step::Edit("{path}"),
+        "edit {path}: {form}";
 
     /// A git without `check-attr --source`, which the conflict-marker row
     /// of `codeflow ci` needs.

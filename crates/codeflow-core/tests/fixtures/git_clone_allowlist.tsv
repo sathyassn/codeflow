@@ -1,5 +1,6 @@
 # file	normalized call span	count	reason
 crates/codeflow-cli/tests/delegate_pty_stress.rs	expect("clone PTY reader")	1	Diagnostic for duplicating a PTY reader, unrelated to Git.
+crates/codeflow-cli/tests/hooks_cli/text_rule.rs	"python3 -c 'cp.run([\"git\", \"clone\", \"https://example.com/%s.git\" % name])'"	1	TSK-1766 inert hook payload that both guards must allow; judged as text, no Git clone executes.
 crates/codeflow-cli/tests/remedy_clearing/records.rs	join("clone")	2	Fixture directory name only; not a command argument.
 crates/codeflow-core/src/hooks/git_guard.rs	"clone"	1	Git subcommand vocabulary used for command classification; never executes this literal.
 crates/codeflow-core/src/hooks/git_guard.rs	"git clone {} o/r"	1	TSK-1490 test template for the bare command a carried clone argument is compared with; judged as text, never executed.

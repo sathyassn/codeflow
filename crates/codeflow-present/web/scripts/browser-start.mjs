@@ -52,9 +52,9 @@ export async function launchOrExplain(name, engine, options, host = {}) {
 const ENGINE_NAMES = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
 const METADATA_LIMIT_MS = 2000;
 const CLOSING = "This is a browser start failure before any page; the host or session is a known candidate, see TSK-348 AC-7. The target fails.";
-const FIREFOX_ON_MACOS = "This is a browser start failure before any page. The known cause is that macOS 27 protects the folder ~/Library/Application Support/Firefox, "
-  + "and Firefox waits without end when it is refused there. The check gives it a folder of its own through MOZ_APP_DATA and MOZ_LOCAL_APP_DATA: "
-  + "see whether both reached the browser. The target fails.";
+const FIREFOX_ON_MACOS = "This is a browser start failure before any page. One possible cause, on macOS 27 or later, is that the system protects the folder "
+  + "~/Library/Application Support/Firefox and Firefox waits without end when it is refused there. The check gives it a folder of its own through "
+  + "MOZ_APP_DATA and MOZ_LOCAL_APP_DATA: see whether both reached the browser. The launch log above names any other cause. The target fails.";
 
 function closing(name, platform) {
   return name === "firefox" && platform === "darwin" ? FIREFOX_ON_MACOS : CLOSING;

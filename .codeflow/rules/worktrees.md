@@ -40,6 +40,60 @@ marks the session, and only warn a human at their own terminal. `codeflow
 doctor` reports the root branch, a root checkout off it or holding task
 edits, and a linked worktree outside `git.worktree_locations`.
 
+## Where a branch starts
+
+All work starts from the latest `main`. Only an epic has an integration line.
+Its tasks start from the latest head of that line and go back to it. Nothing
+starts from another task's branch, from an old line or from a local copy.
+
+- **Latest** means the head just fetched from the remote, such as
+  `origin/main` or `origin/<line>`. Only a repository with no remote uses its
+  own branch.
+- **`main`** here is the repository's default branch. Where `git.root_branch`
+  in `.codeflow/policy.json` names another branch, as in an umbrella, the
+  repository's own work starts from the latest head of that branch until the
+  repository moves its work to `main`.
+- **A task of an epic goes straight to `main`** in two cases only: later
+  checks of the epic's line need it on `main` first, or it repairs a failing
+  `main`. It goes in this order:
+  1. Its planning record on `main` says `integration_target: main`. When the
+     record names the epic's line, a planning pull request from a `plan/`
+     branch into `main` changes that field first. The line's copy then still
+     names the old target, and the line can take the change only when both
+     hold: the task is `todo` or `blocked` with no acceptance block, before
+     and after the change; and the line has not changed its copy of the
+     record since the commit the check compares with. That is normally the
+     merge base, the last commit the line and `main` have in common. If a
+     later planning merge on the line, with planning records only, took over
+     a version of the record that `main` held since then, it is that merge.
+     Otherwise `codeflow ci` refuses the merge of `main` into the line.
+  2. From a checkout of the latest `main`, run `codeflow work claim <id>`,
+     which reads the target from the record in that checkout. Then run
+     `codeflow work start <id>` in the task's worktree.
+  3. Its pull request goes into `main`. Right after it lands, the epic's line
+     merges `main`.
+- **A task whose predecessor has not landed** has three ways forward:
+  - It waits until the predecessor is on `main`, then starts from there. An
+    epic's line first merges `main`, and its task starts from the line's new
+    head.
+  - Both tasks belong to one epic: the predecessor lands on the epic's line,
+    then the task starts from the line's new head.
+  - The two are one task, when neither can land without the other.
+- **Conflicts:** Before review, merge the latest head of the task's declared
+  target into its branch and resolve conflicts on the task branch. The review
+  covers the whole task at the result. When the target moves later and
+  conflicts, do the same again, review included. Never resolve in
+  the landing merge itself: `codeflow integrate` stops at a conflict, and
+  `codeflow ci` refuses a landing merge that resolved one. When `main`
+  conflicts with an epic's line, a task of that epic merges the latest `main`
+  into its branch and resolves it the same way.
+
+`codeflow work claim` still allows two old ways of starting: from a
+predecessor's reviewed head that has not landed, named with `--on`, and from
+another line's head, when a completed predecessor is only there. Use neither.
+The CodeFlow release planned for 8 January 2027 warns about both, and the
+release after it refuses both.
+
 ## Work-start check
 
 Before a task's first branch, worktree, commit, merge, rebase, push, or
@@ -58,17 +112,15 @@ delete mutation, make three ordered work-start assertions:
    three assertions inside the new worktree. Absence alone never authorizes
    repair.
 3. **CURRENCY:** `codeflow work claim <id>` fetches and selects the live
-   tip holding the needed work: the task's target, or a predecessor's line
-   when its completed work has not reached the target. Two unmerged source
-   lines require line sync first. An unlanded predecessor uses its exact
-   reviewed head with `--on TSK-NNN@<sha>`. The claim records its base and
-   source in Git. `work start` fetches and refuses a HEAD missing that base;
-   a source advancing after the claim does not revoke it. An explicit new
-   reviewed pin renews only a reviewed claim after current review, ancestry
-   and planning checks pass and Git records the new base. Without claim
-   metadata, start requires the base selected from the current fetched refs.
-   A failed fetch refuses admission. Before review, merge the target's current
-   tip into the task branch; `codeflow ci` warns until it is contained.
+   base, and reports its branch and commit. Before you edit, check them
+   against the freshly fetched head that "Where a branch starts" asks for. If
+   they differ, stop: do not build on that base. The claim records its base
+   and source in Git. `work start`
+   fetches and refuses a HEAD missing that base; a source advancing after the
+   claim does not revoke it. Without claim metadata, start requires the base
+   selected from the current fetched refs. A failed fetch refuses admission.
+   Before review, merge the target's current tip into the task branch;
+   `codeflow ci` warns until it is contained.
 
 Work claims count local branches, branches on `origin` when configured, and
 branches on the target's fetch remote. Other remote branches are reported as
@@ -168,11 +220,12 @@ When a line lands, every PR reviewed and ready at that moment goes on one
 candidate, and a PR that becomes ready later joins the next candidate; no
 PR waits for another PR's landing or hosted run. Only correctness
 serializes: one landing candidate at a time on a line tip, while different
-lines land in parallel. Before review,
-each builder merges the current line into the task branch and resolves the
-conflicts there. The primary assembles reviewed task heads on a candidate
-from the line tip in dependency order, resolves any remaining conflicts
-there, and inspects each landing merge: a clean merge does not reopen unit
+lines land in parallel. Before review, merge the latest head of the task's
+declared target into its branch and resolve conflicts on the task branch
+("Where a branch starts"). The primary assembles reviewed task
+heads on a candidate from the line tip in dependency order, returns a head
+that conflicts to its task, and inspects each landing merge: a clean merge
+does not reopen unit
 review; a hand-resolved product hunk returns its task to a whole-unit
 review at its new head (cf-method "Land in batches" where installed). Then
 one full gate runs on the exact candidate

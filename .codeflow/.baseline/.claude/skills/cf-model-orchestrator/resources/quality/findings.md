@@ -28,10 +28,11 @@ docs), refine it during verification into the actual impact set, and classify
 analogous occurrences by mechanism and materiality. Same-cause occurrences
 to fix now are repaired together; other discoveries route
 through `fix now`, `track once` or `drop` under [materiality](materiality.md);
-separately authorized work stacks only where a dependency justifies it. Run
-the tests of the change's dependents and consumers and of the journey the
-change sits in, and verify each same-mechanism sibling repaired with it; the
-consumers' checks are the targeted tests "Prove it at every surface" defines.
+separately authorized work gets its own branch, started where
+`.codeflow/rules/worktrees.md` "Where a branch starts" says. Run the tests of
+the change's dependents and consumers and of the journey the change sits in,
+and verify each same-mechanism sibling repaired with it; the consumers' checks
+are the targeted tests "Prove it at every surface" defines.
 
 ### Findings and remedies
 
@@ -60,8 +61,8 @@ in Herdr.
 
 ### Review rounds
 
-The review stages, the finder's delta confirmation between them, the one
-final holistic pass and the pre-review sibling sweep are stated once in
+The review stages, the one check of the repair by the finder, what happens
+to a fault that check still finds, and the pre-review sibling sweep are stated once in
 `.codeflow/rules/workflow-discipline.md` "Review verdicts"; which findings
 hold the merge, in its "When a check fails or an issue turns up". This section
 covers what the builder does with findings. The builder collects the findings into one dependency-ordered batch
@@ -75,14 +76,14 @@ decision goes to the operator in the departure form under
 [blocker navigation](blockers-and-gates.md) only when resolution needs
 operator-owned intent, authority or risk acceptance.
 
-Apply the accepted batch as one apply-and-verify cycle (stacked dependents from
-Change impact stay separate) and re-verify the impact set. The finder
+Apply the accepted batch as one apply-and-verify cycle (separately authorized
+work from Change impact stays separate) and re-verify the impact set. The finder
 confirms each material fix on the delta, as "Review verdicts" in
 `.codeflow/rules/workflow-discipline.md` says. A cycle that introduces an attributable regression is a failed cycle. The required gates and the [completion](completion.md) section
 are unchanged.
 
-Continue while repairs produce relevant
-evidence; diagnose a stalled mechanism, an invalid assumption or a materially
-changed scope, then split, redesign or take the intent question to the
-operator. That decision is never made by a round counter and never by
-automatic acceptance.
+A unit gets one review, one repair and one check of the repair. If the check
+still finds a material fault, the work is cut smaller, or it goes out with an
+owner and a date for the repair. A fault in privacy or security, or one that
+loses data, still holds the merge. Never accept a fault silently: the choice
+and its reason go in the findings record.

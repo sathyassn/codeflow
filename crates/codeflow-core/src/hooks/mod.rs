@@ -30,6 +30,7 @@
 pub mod adoption;
 mod agent_transport;
 pub mod conflict_markers;
+pub mod copied_run;
 pub mod delegate_turn;
 pub mod edit_guard;
 pub mod exec_guard;
@@ -95,6 +96,9 @@ pub struct Violation {
     pub remedy: Remedy,
     /// An always-blocking rule: it has no level to lower (R-80).
     pub level_fixed: bool,
+    /// A refusal that a rule of form at `block` causes under another rule's
+    /// id, so it names [`LIGHTER_RULES_COMMAND`] too.
+    pub of_form: bool,
 }
 
 impl Violation {
@@ -107,7 +111,16 @@ impl Violation {
             message,
             remedy,
             level_fixed: false,
+            of_form: false,
         }
+    }
+
+    /// Mark a refusal that a rule of form at `block` causes under another
+    /// rule's id. Its level stays as it is.
+    #[must_use]
+    pub fn by_a_rule_of_form(mut self) -> Self {
+        self.of_form = true;
+        self
     }
 
     /// Build a violation of an always-blocking rule (R-80). It never prints
@@ -140,6 +153,9 @@ impl Violation {
         if self.level_fixed {
             return self.level;
         }
+        if self.rule == REQUIRED_FOOTERS_RULE {
+            return self.footer_level_under(running, raw);
+        }
         let Some(key) = adjustable_key(&self.rule) else {
             return self.level;
         };
@@ -155,6 +171,44 @@ impl Violation {
         }
     }
 
+    /// [`level_under`](Self::level_under) for a missing required footer: the
+    /// level it had there before 4.3.0, when it was a finding of
+    /// `commit_body`. A push also carries commits made before the footer was
+    /// required, so `commit_format` makes it no stricter there.
+    fn footer_level_under(
+        &self,
+        running: PolicyLevel,
+        raw: &Result<Option<serde_json::Value>, String>,
+    ) -> PolicyLevel {
+        let Ok(raw) = raw else {
+            return self.level;
+        };
+        let set = raw
+            .as_ref()
+            .and_then(|value| value.get("git")?.get("commit_body"))
+            .and_then(|level| serde_json::from_value(level.clone()).ok());
+        match set {
+            Some(PolicyLevel::Block) => self.level,
+            Some(level) => self.level.lower(level).lower(running),
+            None => self.level.lower(running),
+        }
+    }
+
+    /// For a refusal by a rule of form, the line that names the command which
+    /// lets these rules warn; empty for every other finding.
+    fn lighter(&self) -> String {
+        let own_level = !self.level_fixed
+            && adjustable_key(&self.rule)
+                .is_some_and(|key| RULES_OF_FORM.iter().any(|(form, _)| *form == key));
+        if self.level == PolicyLevel::Block && (self.of_form || own_level) {
+            format!(
+                "\n  lighter: this is a rule of form, and the project's policy sets it to block; a person can let all of them warn with `{LIGHTER_RULES_COMMAND}`, which counts for a pull request once the policy file is on its target branch, and for the hooks once it is on the default branch"
+            )
+        } else {
+            String::new()
+        }
+    }
+
     /// Render the violation for stderr, prefixed with the emitting plane
     /// (e.g. `git-guard`, `pre-commit`).
     #[must_use]
@@ -165,7 +219,8 @@ impl Violation {
             PolicyLevel::Allow | PolicyLevel::Off => "note",
         };
         format!(
-            "codeflow {plane}: {verdict} — policy rule {rule} ({level})\n  {msg}\n  sanctioned: {remedy}\n  policy file: .codeflow/policy.json",
+            "codeflow {plane}: {verdict} — policy rule {rule} ({level})\n  {msg}\n  sanctioned: {remedy}{lighter}\n  policy file: .codeflow/policy.json",
+            lighter = self.lighter(),
             rule = self.rule,
             level = self.level,
             // A message can quote a name or content a remote supplied.
@@ -203,7 +258,8 @@ impl Violation {
             PolicyLevel::Allow | PolicyLevel::Off => "note",
         };
         format!(
-            "codeflow {plane}: {verdict} — lifecycle invariant {rule} ({level})\n  {msg}\n  sanctioned: {remedy}\n  authority: {authority}",
+            "codeflow {plane}: {verdict} — lifecycle invariant {rule} ({level})\n  {msg}\n  sanctioned: {remedy}{lighter}\n  authority: {authority}",
+            lighter = self.lighter(),
             rule = self.rule,
             level = self.level,
             msg = crate::git::display_message(&self.message),
@@ -244,6 +300,7 @@ pub const LEVEL_KEYS: &[&str] = &[
     "hook_integrity",
     "root_checkout_commits",
     "commit_format",
+    "commit_length",
     "commit_body",
     "commit_ticket_required",
     "ai_attribution",
@@ -252,17 +309,37 @@ pub const LEVEL_KEYS: &[&str] = &[
     "pr_sections",
     "pr_release_impact",
     "pr_summary",
+    "pr_one_task",
     "work_records",
     "work_planning",
     "branch_naming",
     "secret_scan",
     "path_policy",
     "conflict_markers",
+    "changelog_standard",
     "test_gate_on_push",
     "security_review",
     "dep_audit",
     "discard_uncommitted",
 ];
+
+/// The rules of form, by their `git` level key and in words (ADR-0020, notes
+/// of 2026-12-23 and 2026-12-24). They warn by default; an existing project
+/// keeps the `block` in its policy file until somebody runs
+/// [`LIGHTER_RULES_COMMAND`].
+pub const RULES_OF_FORM: &[(&str, &str)] = &[
+    ("commit_length", "length of the commit title"),
+    ("commit_body", "shape and length of the commit body"),
+    ("branch_naming", "branch name"),
+    ("pr_sections", "sections of a pull request"),
+    ("pr_summary", "shape of the Summary"),
+    ("pr_one_task", "one task for each pull request"),
+    ("work_planning", "planning order"),
+];
+
+/// The command that moves every rule of form a policy file sets to `block`
+/// to `warn`.
+pub const LIGHTER_RULES_COMMAND: &str = "codeflow update --lighter-rules";
 
 /// The rules whose level is set by a key of another name.
 const RULE_KEYS: &[(&str, &str)] = &[
@@ -272,7 +349,13 @@ const RULE_KEYS: &[(&str, &str)] = &[
     ("work.valid_graph", "work_planning"),
     ("work.stable_planning_anchor", "work_planning"),
     ("work.task_record", "work_planning"),
+    ("work.one_task", "pr_one_task"),
 ];
+
+/// The rule id of a commit that lacks a footer from
+/// `git.commit_required_footers`. Its level comes from two keys
+/// ([`GitPolicy::commit_footer_level`]).
+pub const REQUIRED_FOOTERS_RULE: &str = "git.commit_required_footers";
 
 /// The `git` policy key that sets `rule`'s level, when an adopter may adjust
 /// it (the Adjustable column of R-80); `None` for a rule with a fixed level,
@@ -553,6 +636,38 @@ mod tests {
             crate::remedy::COMMIT_BLANK_LINE.remedy(),
         );
         assert!(v.render("commit-msg").contains("warning"));
+    }
+
+    /// Every rule of form is an adjustable level key, and only its refusal
+    /// names the command that lets it warn.
+    #[test]
+    fn only_a_refusal_by_a_rule_of_form_names_the_lighter_command() {
+        for (key, _) in RULES_OF_FORM {
+            assert!(LEVEL_KEYS.contains(key), "{key}");
+            let rule = format!("git.{key}");
+            let refused = finding(&rule, PolicyLevel::Block);
+            assert!(
+                refused.render("ci").contains(LIGHTER_RULES_COMMAND),
+                "{key}"
+            );
+            let noted = finding(&rule, PolicyLevel::Warn);
+            assert!(!noted.render("ci").contains(LIGHTER_RULES_COMMAND), "{key}");
+        }
+        let planned = finding("work.stable_planning_anchor", PolicyLevel::Block);
+        assert!(planned
+            .render_invariant("ci", "records")
+            .contains(LIGHTER_RULES_COMMAND));
+        for other in [
+            "git.commit_format",
+            "git.secret_scan",
+            "work.tracking_state",
+        ] {
+            let refused = finding(other, PolicyLevel::Block);
+            assert!(
+                !refused.render("ci").contains(LIGHTER_RULES_COMMAND),
+                "{other}"
+            );
+        }
     }
 
     #[test]

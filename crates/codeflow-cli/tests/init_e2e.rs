@@ -890,10 +890,10 @@ fn git_output_with_binary(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// TSK-133 AC-4 (journey): a freshly scaffolded full-tier project ships
-/// `git.work_planning = block`; a work branch carrying an unplanned task id
-/// is refused once by `work start` and once by `codeflow ci`, and pre-commit
-/// lets the commit through. The adopter sets `warn`: both report and pass,
-/// and `codeflow update` keeps the value.
+/// `git.work_planning = warn`: a work branch carrying an unplanned task id is
+/// reported once by `work start` and once by `codeflow ci`, and both go on.
+/// The adopter sets `block`: both refuse, and `codeflow update` keeps the
+/// value. Pre-commit lets the commit through at either level.
 #[test]
 fn a_fresh_full_tier_project_checks_planning_once_at_the_policy_level() {
     let dir = tempfile::tempdir().unwrap();
@@ -904,7 +904,7 @@ fn a_fresh_full_tier_project_checks_planning_once_at_the_policy_level() {
     let policy_path = root.join(".codeflow/policy.json");
     let policy: serde_json::Value =
         serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
-    assert_eq!(policy["git"]["work_planning"], "block");
+    assert_eq!(policy["git"]["work_planning"], "warn");
 
     let target = git_stdout(&root, &["branch", "--show-current"]);
     let target = target.trim();
@@ -926,51 +926,7 @@ fn a_fresh_full_tier_project_checks_planning_once_at_the_policy_level() {
             String::from_utf8_lossy(&out.stderr)
         )
     };
-    let blocked = ci(&root, &[]);
-    assert_eq!(blocked.status.code(), Some(1), "{}", text(&blocked));
-    assert!(text(&blocked).contains("(block)"), "{}", text(&blocked));
-    assert!(
-        text(&blocked).contains("level work_planning = block (configured)"),
-        "{}",
-        text(&blocked)
-    );
-    let start = codeflow(&root, &["work", "start", "TSK-404"]);
-    assert_eq!(start.status.code(), Some(1), "{}", text(&start));
-    assert!(
-        text(&start).contains("work start: error:"),
-        "{}",
-        text(&start)
-    );
-
-    let mut policy = policy;
-    policy["git"]["work_planning"] = "warn".into();
-    std::fs::write(
-        &policy_path,
-        format!("{}\n", serde_json::to_string_pretty(&policy).unwrap()),
-    )
-    .unwrap();
-    git_with_binary(&root, &["add", ".codeflow/policy.json"]);
-    git_with_binary(
-        &root,
-        &[
-            "commit",
-            "-q",
-            "-m",
-            "chore: report planning findings as warnings",
-        ],
-    );
-    // The branch's own change does not relax the check that judges it:
-    // CI reads the policy at the target (sathyassn/codeflow#22).
-    let still = ci(&root, &[]);
-    assert_eq!(still.status.code(), Some(1), "{}", text(&still));
-    assert!(
-        text(&still).contains("level work_planning = block (configured)"),
-        "{}",
-        text(&still)
-    );
-    // `--policy-from HEAD` names the commit carrying the change as the
-    // authority, so CI reads its levels and reports at warn; nothing lands.
-    let warned = ci(&root, &["--policy-from", "HEAD"]);
+    let warned = ci(&root, &[]);
     assert_eq!(warned.status.code(), Some(0), "{}", text(&warned));
     assert!(
         text(&warned).contains("level work_planning = warn (configured)")
@@ -978,8 +934,6 @@ fn a_fresh_full_tier_project_checks_planning_once_at_the_policy_level() {
         "{}",
         text(&warned)
     );
-    // `work start` is a local check of the working copy, so it reports at
-    // warn at once.
     let start = codeflow(&root, &["work", "start", "TSK-404"]);
     assert_eq!(start.status.code(), Some(0), "{}", text(&start));
     assert!(
@@ -989,11 +943,52 @@ fn a_fresh_full_tier_project_checks_planning_once_at_the_policy_level() {
         text(&start)
     );
 
+    let mut policy = policy;
+    policy["git"]["work_planning"] = "block".into();
+    std::fs::write(
+        &policy_path,
+        format!("{}\n", serde_json::to_string_pretty(&policy).unwrap()),
+    )
+    .unwrap();
+    git_with_binary(&root, &["add", ".codeflow/policy.json"]);
+    git_with_binary(
+        &root,
+        &["commit", "-q", "-m", "chore: refuse unplanned work"],
+    );
+    // The branch's own change does not set the level that judges it:
+    // CI reads the policy at the target (sathyassn/codeflow#22).
+    let still = ci(&root, &[]);
+    assert_eq!(still.status.code(), Some(0), "{}", text(&still));
+    assert!(
+        text(&still).contains("level work_planning = warn (configured)"),
+        "{}",
+        text(&still)
+    );
+    // `--policy-from HEAD` names the commit carrying the change as the
+    // authority, so CI reads its levels and refuses; nothing lands.
+    let blocked = ci(&root, &["--policy-from", "HEAD"]);
+    assert_eq!(blocked.status.code(), Some(1), "{}", text(&blocked));
+    assert!(
+        text(&blocked).contains("level work_planning = block (configured)")
+            && text(&blocked).contains("(block)"),
+        "{}",
+        text(&blocked)
+    );
+    // `work start` is a local check of the working copy, so it refuses at
+    // once.
+    let start = codeflow(&root, &["work", "start", "TSK-404"]);
+    assert_eq!(start.status.code(), Some(1), "{}", text(&start));
+    assert!(
+        text(&start).contains("work start: error:"),
+        "{}",
+        text(&start)
+    );
+
     let update = codeflow(&root, &["update"]);
     assert!(update.status.success(), "{}", text(&update));
     let after: serde_json::Value =
         serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
-    assert_eq!(after["git"]["work_planning"], "warn");
+    assert_eq!(after["git"]["work_planning"], "block");
 }
 
 /// TSK-129 AC-5 (serves EPC-020 AC-13): the whole files that TSK-129 split,
@@ -1367,7 +1362,6 @@ fn update_migrates_the_spec_template_and_keeps_the_pr_mapping() {
     assert_eq!(pr_templates(&root), 1);
 
     // The adopter accepted the proposed mapping.
-    let policy_path = root.join(".codeflow/policy.json");
     let mut policy: serde_json::Value =
         serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
     let mapping = &mut policy["git"]["pr_section_mapping"];
@@ -1375,8 +1369,10 @@ fn update_migrates_the_spec_template_and_keeps_the_pr_mapping() {
     mapping["state"] = "accepted".into();
     mapping["decided"] = "2026-09-27".into();
     let accepted = mapping.clone();
+    // They also chose to refuse a body without its sections.
+    policy["git"]["pr_sections"] = "block".into();
     std::fs::write(
-        &policy_path,
+        root.join(".codeflow/policy.json"),
         format!("{}\n", serde_json::to_string_pretty(&policy).unwrap()),
     )
     .unwrap();
@@ -1565,7 +1561,7 @@ const DOCTRINE_PINS: [(&str, &str); 10] = [
     ),
     (
         ".claude/skills/cf-develop/SKILL.md",
-        "No cycle count decides: continue while repairs produce relevant evidence",
+        "That is one review, one repair and one check of the repair.",
     ),
     (
         ".claude/agents/cf-reviewer.md",
@@ -1628,8 +1624,11 @@ fn fresh_scaffolds_install_the_holistic_fix_doctrine_and_update_brings_it() {
             );
             let develop = format!("{tree}/skills/cf-develop/SKILL.md");
             let current = read(&root, &develop);
-            let older = current.replace("cycle count decides", "Maximum 3 evidence-moving cycles");
-            assert_ne!(older, current, "{tier}: cf-develop lost the progress rule");
+            let older = current.replace(
+                "one review, one repair and one check of the repair",
+                "Maximum 3 evidence-moving cycles",
+            );
+            assert_ne!(older, current, "{tier}: cf-develop lost the review rule");
             record_as_installed(&root, &develop, Some(&older));
         }
         let writing = read(&root, ".codeflow/rules/writing.md");

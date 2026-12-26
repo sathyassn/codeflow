@@ -154,7 +154,9 @@ on `main`, and the human reviews **one** final PR. Every other gate (commit
 standards, secret scan, destructive-op rules, the test gate) still applies on
 every branch; only the merge into `main` is deferred. This is the default
 landing shape for a multi-task epic; an exception needs a recorded rationale
-in the approved plan before tasks are allocated. The branch holds one coherent
+in the approved plan before tasks are allocated. A single task of the epic goes
+straight to `main` only in the two cases `.codeflow/rules/worktrees.md` "Where a
+branch starts" names. The branch holds one coherent
 epic outcome, never unrelated standalone tasks. The orchestrating agent
 chooses this routine mechanism without an operator question once the outcome,
 acceptance boundaries, and dependency graph are clear. An explicit operator
@@ -168,11 +170,12 @@ waive the clarity, safety, review or protected-branch conditions.
    `depends_on`; it is validated, reviewed once and merged there. Later
    changes ride in the batched epic amendment.
 2. **One PR per task.** Each task works on `task/<task-id>-<slug>` from the
-   integration branch, in its own worktree, and runs
+   latest head of the task's declared target, in its own worktree, and runs
    `codeflow work start <task-id>` before product edits. Its one PR carries
    the code, tests, docs, any change to its own criteria, its status and its
-   acceptance block. Before review, it merges the current integration line
-   into the task branch and resolves conflicts there. Each task still
+   acceptance block. Before review, merge the latest head of the task's
+   declared target into its branch and resolve conflicts on the task branch
+   (`.codeflow/rules/worktrees.md` "Where a branch starts"). Each task still
    completes its producer verification and cross-lineage review before it
    joins a batch.
 3. **Land in batches.** When a line lands, the primary puts every PR
@@ -204,7 +207,8 @@ waive the clarity, safety, review or protected-branch conditions.
    fix goes in that task's PR, and the rest is regated.
 5. **Drift control** (long-running epics): periodically **merge** `origin/main`
    *into* the integration branch. Merge only: never rebase a shared branch;
-   rebase only task branches.
+   rebase only task branches. A merge with conflicts goes through a task of
+   the epic, as the worktree rules' "Where a branch starts" says.
 6. **Finish once.** After the last batch lands, prove the epic once on the
    integration branch (the full gate over everything, `validate --docs`, the
    capability, doc and epic-record updates), close the epic, and raise

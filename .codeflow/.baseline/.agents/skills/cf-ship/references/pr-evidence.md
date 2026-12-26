@@ -19,7 +19,11 @@ Every PR names its work on one `Task:` line. With durable tracking (judged
 from tracking state, not tier): `TSK-NNN` for a task, `EPC-NNN` for the
 breakdown PR and the PR to main, and every epic it changes for a planning
 amendment, `Task: EPC-001, EPC-002`. Without it, a non-empty unit name.
-A missing, empty, malformed, repeated or mismatched line is refused.
+A repeated or mismatched line is noted, and the checks judge the PR by the
+task its branch carries, else by the first one named (`git.pr_one_task`).
+With durable tracking, a PR that names no task or epic on a branch that
+carries none is refused. A missing section and a Summary of another shape are
+noted too, unless the project sets those keys to `block`.
 
 | Section | When | Content |
 |---|---|---|
@@ -117,8 +121,7 @@ alone cannot establish behavior, risk, or completeness. For a code change,
 commands, paste their real summaries, and state their scope. A builder
 pastes its targeted tests and its `codeflow test --mode quick` run,
 targeted meaning the checks that read what changed, each with revision and
-command; the pre-push hook's quick run counts when it
-covered the same tree. The full gate runs once on the landing candidate:
+command. A push runs no test, so it is never this evidence. The full gate runs once on the landing candidate:
 the primary links it in each member's PR when the batch lands, and a
 standalone PR runs it as its own candidate. Cite a gate run by its run id
 and revision from its durable home (the CodeFlow home's `gate-runs`

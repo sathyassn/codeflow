@@ -163,7 +163,7 @@ const LEVEL_VALID: &str = "off | warn | allow | block";
 /// The complete key schema: every leaf key the [`Policy`] structs deserialize,
 /// in file order (top-level, then `git`, `security` and `guidance`). A drift-guard test
 /// pins this table to the serde fields in both directions.
-pub const SCHEMA: [KeySpec; 86] = [
+pub const SCHEMA: [KeySpec; 89] = [
     // ---- top-level -------------------------------------------------------
     KeySpec {
         path: "schema_version",
@@ -399,12 +399,9 @@ pub const SCHEMA: [KeySpec; 86] = [
                 variable, a substitution, a directory after a `cd` it cannot \
                 follow) refuses when its spelled part could name an enforcement \
                 path or the line names one, as git-guard judges a writer's \
-                operands. Code in a file the guard does not read, and a path \
-                a script builds at run time, stay past the guard; the OS \
-                sandbox's write denies are the backstop. The guard stops at \
-                shell grammar, so a path built by interpreter code, such as \
-                Python adjacent string literals or a node `+` concatenation, \
-                is part of that residual.",
+                operands. It also refuses a protected path that interpreter \
+                code joins from several texts. A guard does not replace \
+                reading a command; the OS sandbox's write denies are the backstop.",
     },
     KeySpec {
         path: "git.line_sync_interval",
@@ -524,8 +521,21 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Conventional-commit subject shape: `type(scope): description`.",
-        notes: "Governs three checks: commit_types, commit_desc_max_len, and \
-                commit_subject_max_len; off/allow disables all of them.",
+        notes: "Governs the type (commit_types), the blank line after the \
+                subject, the breaking footer and the required footers; \
+                off/allow disables them and the title lengths, whose own \
+                level is commit_length.",
+    },
+    KeySpec {
+        path: "git.commit_length",
+        kind: KeyKind::Level,
+        valid: LEVEL_VALID,
+        purpose: "Level of the two title lengths, commit_desc_max_len and commit_subject_max_len.",
+        notes: "Defaults to warn: a long title is noted and the commit goes \
+                on; set block to refuse it. Never stricter than \
+                commit_format: at commit_format warn the lengths warn at \
+                most, at off/allow they are not checked. The shipped policy \
+                file does not list it, so an older binary never meets the key.",
     },
     KeySpec {
         path: "git.commit_types",
@@ -539,14 +549,14 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::UInt,
         valid: "a non-negative integer (character count)",
         purpose: "Max length of the description, the text after `type(scope): `.",
-        notes: "Enforced under commit_format.",
+        notes: "Judged at the commit_length level.",
     },
     KeySpec {
         path: "git.commit_subject_max_len",
         kind: KeyKind::UInt,
         valid: "a non-negative integer (character count)",
         purpose: "Max length of the whole subject line (git's 72-column wrap).",
-        notes: "Enforced under commit_format.",
+        notes: "Judged at the commit_length level.",
     },
     // ---- git: commit body / footers / tickets -----------------------------
     KeySpec {
@@ -554,9 +564,10 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Shape of the commit body: only `- ` bullets, blank lines, and sanctioned footers.",
-        notes: "Governs the whole body family: the bullet caps, footer \
-                tokens, required footers, and ticket trailers; off/allow \
-                disables them all. Merge/revert/fixup/squash commits are exempt.",
+        notes: "Defaults to warn; set block to refuse. Governs the bullet \
+                caps, footer tokens and ticket trailers; off/allow disables \
+                them and the required footers. \
+                Merge/revert/fixup/squash commits are exempt.",
     },
     KeySpec {
         path: "git.commit_body_max_bullets",
@@ -595,15 +606,18 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::StringList,
         valid: "an array of exact, case-sensitive trailer tokens (e.g. Signed-off-by)",
         purpose: "Footer trailers that MUST appear on every non-exempt commit (e.g. DCO).",
-        notes: "A required token is implicitly allowed; a commit missing one \
-                blocks under commit_body.",
+        notes: "A required token is implicitly allowed; while commit_body is \
+                active, a commit missing one is a finding at the stricter \
+                level of commit_body and commit_format, and a refusal when \
+                the file has no commit_body key.",
     },
     KeySpec {
         path: "git.commit_ticket_keys",
         kind: KeyKind::StringList,
         valid: "an array of exact, case-sensitive trailer tokens (e.g. Refs, Closes)",
         purpose: "Ticket-reference trailer tokens the project recognizes.",
-        notes: "EMPTY = the ticket feature is off and a `Refs:` line BLOCKS \
+        notes: "EMPTY = the ticket feature is off and a `Refs:` line is a \
+                commit_body finding \
                 unless listed in commit_footer_tokens; non-empty allows these \
                 tokens and arms commit_ticket_required.",
     },
@@ -668,7 +682,8 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Required sections in the PR/MR body: the structure check `codeflow ci` runs on a provided PR body.",
-        notes: "Governs pr_required_sections and pr_code_sections; off/allow \
+        notes: "Defaults to warn; set block to refuse. Governs \
+                pr_required_sections and pr_code_sections; off/allow \
                 disables both. PR events require a non-empty body; local/push runs without one skip. \
                 Presentation and template-remnant checks always warn, never block.",
     },
@@ -684,13 +699,27 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "The shape of the PR body's Summary: one prose paragraph that anchors the reader, then a list or table, then at most one closing paragraph (ADR-0071).",
-        notes: "Defaults to block independently of pr_sections. Judges the visible \
+        notes: "Defaults to warn independently of pr_sections; set block to \
+                refuse. Judges the visible \
                 blocks of the one Summary section, never a word or sentence \
                 count; HTML comments and the `Task:` line are skipped, and a \
                 code block, quote, heading or HTML block in the Summary fails. \
                 Runs at most at warn while a kept PR template is diagnosed, and \
                 a trusted automation profile skips it. The shipped policy file \
                 does not list it, so an older binary never meets the key.",
+    },
+    KeySpec {
+        path: "git.pr_one_task",
+        kind: KeyKind::Enum(&["block", "warn"]),
+        valid: "block | warn",
+        purpose: "One pull request names one task: the level of the finding for more than one `Task:` line or task id, a line that differs from the task the branch carries, or another new task record than its own.",
+        notes: "Defaults to warn; set block to refuse. At warn the other \
+                checks judge the pull request by the branch's task, else by \
+                the first one named, so none is skipped. With work tracking \
+                on, a pull request that names no task or epic on a branch \
+                that carries none is still refused: nothing could be judged. \
+                There is no `off`. The shipped policy file does not list it, \
+                so an older binary never meets the key.",
     },
     KeySpec {
         path: "git.pr_breaking_level",
@@ -746,7 +775,8 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of the planning checks run once per task at `work start` and in `codeflow ci`, on any work prefix: a valid visible workgraph, a task record for the branch's task, and that record anchored on its target.",
-        notes: "There is no `off`: with work tracking on, the checks always \
+        notes: "Defaults to warn; set block to refuse. There is no `off`: \
+                with work tracking on, the checks always \
                 run. Pre-commit does not repeat them. An undeterminable \
                 tracking state and pull request classification block \
                 whatever this says. `codeflow update` keeps the value a \
@@ -849,7 +879,8 @@ pub const SCHEMA: [KeySpec; 86] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Branch names must match `{prefix}/{kebab-name}` with a sanctioned prefix.",
-        notes: "Protected branches are exempt (governed by the protection \
+        notes: "Defaults to warn; set block to refuse. Protected branches \
+                are exempt (governed by the protection \
                 rules, not naming); prefixes come from branch_prefixes.",
     },
     KeySpec {
@@ -940,6 +971,23 @@ pub const SCHEMA: [KeySpec; 86] = [
                 markers sets `conflict-marker-size` for its path in \
                 .gitattributes to a length its markers do not have. \
                 Suspended by bootstrap grace.",
+    },
+    KeySpec {
+        path: "git.changelog_standard",
+        kind: KeyKind::Enum(&["off", "warn", "block"]),
+        valid: "off | warn | block",
+        purpose: "Whether `codeflow ci` checks what a change adds to CHANGELOG.md by the changelog standard (TSK-1773).",
+        notes: "Defaults to off. Judged are a version the change adds or \
+                alters and an entry the old changelog did not hold; released \
+                text keeps its form. At block, a new version without a date, \
+                a link or a summary, a wrong group, a double or misplaced \
+                version and a changed CHANGELOG-ARCHIVE.md are refused. \
+                Wording, a heading in another form and notes in changelog.d/ \
+                only warn. Set it to warn until the first version by the \
+                standard is released. Every codeflow that reads this policy, \
+                the one CI installs included, must know the key first. \
+                The shipped policy file does not list it, so an older binary \
+                never meets the key.",
     },
     KeySpec {
         path: "git.test_gate_on_push",
@@ -2303,8 +2351,10 @@ mod tests {
             assert_eq!(errs[0].key, "git.work_planning");
         }
         let mut git = super::super::policy::GitPolicy::default();
-        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
+        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Warn);
         git.work_planning = super::super::PolicyLevel::Off;
+        assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
+        git.work_planning = super::super::PolicyLevel::Block;
         assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Block);
         git.work_planning = super::super::PolicyLevel::Warn;
         assert_eq!(git.work_planning_level(), super::super::PolicyLevel::Warn);

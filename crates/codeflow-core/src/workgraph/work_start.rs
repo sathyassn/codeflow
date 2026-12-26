@@ -89,10 +89,13 @@ pub enum WorkStartError {
     },
     #[error("task {task_id} requires missing spec {spec_id} at the merge-base")]
     MissingSpec { task_id: String, spec_id: String },
-    #[error("task {task_id} requires spec {spec_id}, whose anchored status is '{status}', not approved or implemented")]
+    /// `lister` is the record whose `specs` names the spec: the task, or the
+    /// epic every one of whose tasks inherits it.
+    #[error("task {task_id} requires spec {spec_id}, listed under `specs` of {lister}, whose anchored status is '{status}', not approved or implemented")]
     SpecNotReady {
         task_id: String,
         spec_id: String,
+        lister: String,
         status: String,
     },
     #[error("task {task_id} is blocked: {reason}")]
@@ -183,11 +186,44 @@ impl WorkStartError {
     /// The catalogued step that clears this refusal of a task's admission:
     /// a task blocked on the target is unblocked in its own pull request
     /// (TSK-1036); an unmet dependency is met, stacked on or narrowed, and
-    /// never sent to commit a record the merge-base already holds; any
-    /// other refusal reconciles the planning anchor.
+    /// never sent to commit a record the merge-base already holds; a spec
+    /// not in force is approved, replaced or no longer listed; any other
+    /// refusal reconciles the planning anchor.
     #[must_use]
     pub fn admission_remedy(&self, target: &str, task_id: &str) -> crate::remedy::Remedy {
-        match self {
+        self.record_remedy(target, task_id).unwrap_or_else(|| {
+            crate::remedy::WORK_START_MERGE_PLANNING.with(&[("target", target), ("id", task_id)])
+        })
+    }
+
+    /// The step that clears a refusal a planning record causes; `None` when
+    /// the cause lies elsewhere, such as the branch, the target or the
+    /// repository, whose message says what to repair.
+    #[must_use]
+    pub fn record_remedy(&self, target: &str, task_id: &str) -> Option<crate::remedy::Remedy> {
+        Some(match self {
+            Self::SpecNotReady {
+                spec_id,
+                lister,
+                status,
+                ..
+            } => {
+                let remedy = if status == "draft" {
+                    &crate::remedy::WORK_START_DRAFT_SPEC
+                } else {
+                    &crate::remedy::WORK_START_RETIRED_SPEC
+                };
+                remedy.with(&[
+                    ("spec", spec_id),
+                    ("lister", lister),
+                    ("target", target),
+                    ("id", task_id),
+                ])
+            }
+            Self::EpicClosed { .. } => {
+                crate::remedy::WORK_START_CLOSED_EPIC.with(&[("target", target), ("id", task_id)])
+            }
+            Self::TaskNotStartable { .. } => crate::remedy::TASK_STATUS.with(&[("id", task_id)]),
             Self::Blocked { .. } => crate::remedy::WORK_START_UNBLOCK.with(&[("id", task_id)]),
             Self::DependencyIncomplete { .. }
             | Self::DependencyOnOtherLine { .. }
@@ -196,9 +232,14 @@ impl WorkStartError {
             | Self::DependencyPin { .. } => {
                 crate::remedy::WORK_START_DEPENDENCY.with(&[("target", target), ("id", task_id)])
             }
-            _ => crate::remedy::WORK_START_MERGE_PLANNING
+            Self::TaskNotAnchored(_)
+            | Self::MissingEpic { .. }
+            | Self::MissingSpec { .. }
+            | Self::MissingDependency { .. }
+            | Self::AwaitingSelection { .. } => crate::remedy::WORK_START_MERGE_PLANNING
                 .with(&[("target", target), ("id", task_id)]),
-        }
+            _ => return None,
+        })
     }
 
     /// The derived state this refusal puts a task in.
@@ -3431,7 +3472,7 @@ fn validate_task_structure(
             specs.push(spec.clone());
         }
     }
-    validate_specs(records, task_id, &specs)?;
+    validate_specs(records, task, epic, &specs)?;
     if pins.iter().any(|pin| {
         !task
             .depends_on
@@ -3463,21 +3504,27 @@ fn validate_task_structure(
 
 fn validate_specs(
     records: &BTreeMap<String, Record>,
-    task_id: &str,
+    task: &Record,
+    epic: Option<&Record>,
     specs: &[String],
 ) -> Result<(), WorkStartError> {
+    let task_id = &task.id;
     for spec_id in specs {
         let spec = records
             .get(spec_id)
             .filter(|record| record.kind == RecordKind::Spec)
             .ok_or_else(|| WorkStartError::MissingSpec {
-                task_id: task_id.to_string(),
+                task_id: task_id.clone(),
                 spec_id: spec_id.clone(),
             })?;
         if !matches!(spec.status.as_str(), "approved" | "implemented") {
+            let lister = epic
+                .filter(|epic| epic.specs.contains(spec_id))
+                .unwrap_or(task);
             return Err(WorkStartError::SpecNotReady {
-                task_id: task_id.to_string(),
+                task_id: task_id.clone(),
                 spec_id: spec_id.clone(),
+                lister: lister.id.clone(),
                 status: spec.status.clone(),
             });
         }
@@ -3881,6 +3928,147 @@ const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 thread_local! {
     /// How many trees `records_from_tree` has parsed on this thread.
     pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many record contents `records_from_tree` has parsed on this thread.
+    pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The record blobs `records_from_tree` has opened on this thread.
+    pub(crate) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records by the blob that holds them and the kind they were read as.
+type ParsedRecords = std::collections::HashMap<(Oid, RecordKind), Result<Record, String>>;
+
+thread_local! {
+    /// What the current [`history::judgment`] or [`records_once`] scope has
+    /// parsed, by repository. A blob id names its content, so lines and
+    /// dependencies that share a record parse it once.
+    static PARSED_RECORDS: std::cell::RefCell<std::collections::HashMap<PathBuf, ParsedRecords>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    /// How many [`records_once`] scopes are open on this thread.
+    static RECORD_SCOPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Keeps the records read over several judgments, and nothing else: each
+/// judgment inside still reads the history facts for itself.
+#[must_use]
+pub(crate) struct RecordScope {
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+/// Begin a scope that opens, checks and parses each record blob once, for
+/// one read-only call that shows a picture of one moment. The outermost scope
+/// starts empty, so its first read of a blob is always a real one, and leaves
+/// nothing behind. Only a caller that shows its answer opens this scope:
+/// `orient`, `work next` and `status`. Whatever claims, starts, lands or
+/// writes anything never does: outside it every read opens the blob again.
+///
+/// Known limit of these showing callers: when another repository takes this
+/// one's path during the call, a blob it lacks is noticed by the next call,
+/// not by this one.
+pub(crate) fn records_once() -> RecordScope {
+    if RECORD_SCOPES.with(std::cell::Cell::get) == 0 {
+        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+    }
+    RECORD_SCOPES.with(|open| open.set(open.get() + 1));
+    RecordScope {
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for RecordScope {
+    /// The outermost scope takes its records with it, on an error and a panic
+    /// too, also when a longer judgment around it goes on.
+    fn drop(&mut self) {
+        RECORD_SCOPES.with(|open| open.set(open.get() - 1));
+        if !in_records_once() {
+            PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+        }
+    }
+}
+
+/// Sets aside every open [`records_once`] scope and what this thread has
+/// parsed, and puts both back at its end.
+#[must_use]
+pub(super) struct OwnReads {
+    scopes: usize,
+    parsed: std::collections::HashMap<PathBuf, ParsedRecords>,
+    _thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+/// Read every record anew until the guard ends, whatever is open around it:
+/// for a claim, and for an answer that a caller may write down.
+pub(super) fn records_anew() -> OwnReads {
+    OwnReads {
+        scopes: RECORD_SCOPES.with(|open| open.replace(0)),
+        parsed: PARSED_RECORDS.with(std::cell::RefCell::take),
+        _thread: std::marker::PhantomData,
+    }
+}
+
+impl Drop for OwnReads {
+    fn drop(&mut self) {
+        RECORD_SCOPES.with(|open| open.set(self.scopes));
+        PARSED_RECORDS.with(|parsed| parsed.replace(std::mem::take(&mut self.parsed)));
+    }
+}
+
+/// Test only: how many parsed records this thread keeps.
+#[cfg(test)]
+pub(super) fn kept_records() -> usize {
+    PARSED_RECORDS.with(|parsed| parsed.borrow().values().map(ParsedRecords::len).sum())
+}
+
+/// Forget the parsed records once no judgment and no scope is open.
+pub(super) fn clear_parsed_records() {
+    if !keeps_parsed_records() {
+        PARSED_RECORDS.with(|parsed| parsed.borrow_mut().clear());
+    }
+}
+
+fn keeps_parsed_records() -> bool {
+    history::in_judgment() || in_records_once()
+}
+
+fn in_records_once() -> bool {
+    RECORD_SCOPES.with(std::cell::Cell::get) > 0
+}
+
+/// What `blob` of `repo` was parsed to before, if that is still kept.
+fn parsed_before(repo: &Repository, blob: Oid, kind: RecordKind) -> Option<Result<Record, String>> {
+    PARSED_RECORDS.with(|parsed| {
+        let parsed = parsed.borrow();
+        parsed.get(repo.commondir())?.get(&(blob, kind)).cloned()
+    })
+}
+
+/// The record that `text` holds, the content of `blob` as `repo` just gave
+/// it. Only the parse is saved: a content that `repo` cannot read now never
+/// gets here, whatever was parsed before.
+fn record_in_blob(
+    repo: &Repository,
+    blob: Oid,
+    kind: RecordKind,
+    text: &str,
+) -> Result<Record, String> {
+    if let Some(record) = parsed_before(repo, blob, kind) {
+        return record;
+    }
+    let record = parse_record(text, kind);
+    #[cfg(test)]
+    {
+        RECORD_PARSES.with(|parses| parses.set(parses.get() + 1));
+        if super::landings::one_by_one() {
+            return record;
+        }
+    }
+    if keeps_parsed_records() {
+        PARSED_RECORDS.with(|parsed| {
+            let mut parsed = parsed.borrow_mut();
+            let of_repo = parsed.entry(repo.commondir().to_path_buf()).or_default();
+            of_repo.insert((blob, kind), record.clone());
+        });
+    }
+    record
 }
 
 pub(crate) fn records_from_tree(
@@ -3930,30 +4118,39 @@ pub(crate) fn records_from_tree_matching(
         if !include(path, kind) {
             return crate::git::Walk::Continue;
         }
-        // A record's size is read from its object header before its bytes,
-        // so a hostile tip cannot make every reader load it.
-        let size = match odb.read_header(entry.id()) {
-            Ok((size, _)) => size,
+        let record = (|| {
+            if in_records_once() {
+                if let Some(record) = parsed_before(repo, entry.id(), kind) {
+                    return Ok(record);
+                }
+            }
+            #[cfg(test)]
+            OPENED_BLOBS.with(|opened| opened.borrow_mut().push(entry.id()));
+            // A record's size is read from its object header before its bytes,
+            // so a hostile tip cannot make every reader load it.
+            let (size, _) = odb
+                .read_header(entry.id())
+                .map_err(|error| format!("{path}: cannot read record size: {error}"))?;
+            if u64::try_from(size).map_or(true, |size| size > MAX_RECORD_BYTES) {
+                return Err(format!(
+                    "{path}: record exceeds the 4 MiB bound for a work record"
+                ));
+            }
+            let blob = repo
+                .find_blob(entry.id())
+                .map_err(|_| format!("{path}: cannot read blob"))?;
+            let text = std::str::from_utf8(blob.content())
+                .map_err(|_| format!("{path}: record is not UTF-8"))?;
+            Ok(record_in_blob(repo, entry.id(), kind, text))
+        })();
+        let record = match record {
+            Ok(record) => record,
             Err(error) => {
-                failure = Some(format!("{path}: cannot read record size: {error}"));
+                failure = Some(error);
                 return crate::git::Walk::Stop;
             }
         };
-        if u64::try_from(size).map_or(true, |size| size > MAX_RECORD_BYTES) {
-            failure = Some(format!(
-                "{path}: record exceeds the 4 MiB bound for a work record"
-            ));
-            return crate::git::Walk::Stop;
-        }
-        let Ok(blob) = repo.find_blob(entry.id()) else {
-            failure = Some(format!("{path}: cannot read blob"));
-            return crate::git::Walk::Stop;
-        };
-        let Ok(content) = std::str::from_utf8(blob.content()) else {
-            failure = Some(format!("{path}: record is not UTF-8"));
-            return crate::git::Walk::Stop;
-        };
-        match parse_record(content, kind) {
+        match record {
             Ok(record) => {
                 if records.insert(record.id.clone(), record).is_some() {
                     failure = Some(format!("{path}: duplicate work id"));

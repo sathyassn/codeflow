@@ -164,7 +164,7 @@ impl Fx {
         fx.write(
             ".codeflow/policy.json",
             &format!(
-                "{{\n  \"schema_version\": 1,\n  \"git\": {{\"product_paths\": [\"src/**\"]{extra_policy}}}\n}}\n"
+                "{{\n  \"schema_version\": 1,\n  \"git\": {{\"product_paths\": [\"src/**\"], \"work_planning\": \"block\", \"pr_one_task\": \"block\"{extra_policy}}}\n}}\n"
             ),
         );
         fx.write("src/lib.rs", "pub fn base() {}\n");

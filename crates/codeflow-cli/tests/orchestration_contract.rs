@@ -691,7 +691,8 @@ fn orchestrator_is_host_neutral_with_capability_routed_execution() {
         "never starts a nested duo",
         "**Evidence outranks agreement.**",
         "**Bounded parallelism.**",
-        // TSK-184: one plan, approved once; the round cap is gone.
+        // TSK-184: one plan, approved once.
+        "in one repair with one check of the repair",
         // EPC-018 settled dissent (ADR-0070) rides inside the one approval.
         "Plan settlement ends when the Claude primary and the cross-family seat approve one version, with any open reversible item settled under the plan contract's `SETTLED_DISSENT` rule, or the host stops for the operator.",
         "approval of an older version does not carry forward",
@@ -1824,7 +1825,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D20 classification", "classify analogous occurrences by mechanism and materiality", TSK131_FINDINGS),
     ("D20 siblings", "Same-cause occurrences to fix now are repaired together", TSK131_FINDINGS),
     ("D20 discovery", "other discoveries route through `fix now`, `track once` or `drop` under [materiality](materiality.md)", TSK131_FINDINGS),
-    ("D20 stacking", "separately authorized work stacks only where a dependency justifies it", TSK131_FINDINGS),
+    ("D20 separate work", "separately authorized work gets its own branch, started where `.codeflow/rules/worktrees.md` \"Where a branch starts\" says", TSK131_FINDINGS),
     ("D20 selection body", "Run the tests of the change's dependents and consumers and of the journey the change sits in", TSK131_FINDINGS),
     ("D20 selection scope", "verify each same-mechanism sibling repaired with it", TSK131_FINDINGS),
     ("D20 agents pointer", "Verify effects upstream, downstream and where users see them.", TSK131_MAP),
@@ -1876,7 +1877,7 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D23 rejection", "Rejecting a remedy never closes the finding or waives a gate; a disputed finding returns with evidence to the reviewer who raised it.", TSK131_FINDINGS),
     ("D23 conflict", "Conflicting remedies are investigated against the mechanism, the impact evidence and the accepted contract.", TSK131_FINDINGS),
     ("D23 escalation", "One consolidated decision goes to the operator in the departure form under [blocker navigation](blockers-and-gates.md) only when resolution needs operator-owned intent, authority or risk acceptance.", TSK131_FINDINGS),
-    ("D23 one cycle", "Apply the accepted batch as one apply-and-verify cycle (stacked dependents from Change impact stay separate) and re-verify the impact set.", TSK131_FINDINGS),
+    ("D23 one cycle", "Apply the accepted batch as one apply-and-verify cycle (separately authorized work from Change impact stays separate) and re-verify the impact set.", TSK131_FINDINGS),
     // Issue 121, revised by TSK-452: the finder confirms a fix on the delta
     // between review stages; the probe rerun needs no model turn, and its
     // home is the discipline file every tier installs.
@@ -1886,13 +1887,16 @@ const HOLISTIC_FIX_PINS: &[(&str, &str, &str)] = &[
     ("D23 not a round", "confirmed by rerunning that probe and those tests, with no model turn", TSK131_DISCIPLINE),
     ("D23 failed cycle", "A cycle that introduces an attributable regression is a failed cycle.", TSK131_FINDINGS),
     ("D23 gates unchanged", "The required gates and the [completion](completion.md) section are unchanged.", TSK131_FINDINGS),
-    // TSK-184 removed the cycle cap (change list WP3 findings row, WP4
-    // cf-develop row); the progress rule and the strategy change replace it.
-    ("D23 progress", "Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope", TSK131_FINDINGS),
-    ("D23 strategic", "then split, redesign or take the intent question to the operator. That decision is never made by a round counter and never by automatic acceptance.", TSK131_FINDINGS),
-    ("D23 develop", "No cycle count decides: continue while repairs produce relevant evidence", TSK131_DEVELOP),
+    // ADR-0076, note of 2026-12-23: one review, one repair, one check of the
+    // repair; what is left is cut out or goes out with an owner and a date.
+    ("D23 one repair", "A unit gets one review, one repair and one check of the repair.", TSK131_FINDINGS),
+    ("D23 fault left", "If the check still finds a material fault, the work is cut smaller, or it goes out with an owner and a date for the repair.", TSK131_FINDINGS),
+    ("D23 still holds", "A fault in privacy or security, or one that loses data, still holds the merge.", TSK131_FINDINGS),
+    ("D23 never silent", "Never accept a fault silently: the choice and its reason go in the findings record.", TSK131_FINDINGS),
+    ("D23 develop", "That is one review, one repair and one check of the repair.", TSK131_DEVELOP),
+    ("D23 develop holds", "privacy, security and loss of data still hold the merge", TSK131_DEVELOP),
     ("D23 develop owner", "act on the findings as `cf-model-orchestrator/resources/quality/findings.md` sets out", TSK131_DEVELOP),
-    ("D23 eval kit", "\"diagnose a stalled mechanism, an invalid assumption or a materially changed scope\"", TSK131_EVAL_REQUIREMENTS),
+    ("D23 eval kit", "\"one review, one repair and one check of the repair\"", TSK131_EVAL_REQUIREMENTS),
 ];
 
 /// TSK-131 AC-1: every present or carried D19 to D23 obligation keeps its
@@ -1930,11 +1934,12 @@ fn holistic_fix_pins_fail_when_a_duty_is_deleted() {
 #[test]
 fn working_method_rounds_agree_across_the_shipped_skills() {
     let findings = normalize_whitespace(&read(TSK131_FINDINGS));
-    // TSK-184: no round or cycle cap. TSK-452: the cadence and the finder's
-    // confirmation are stated once in "Review verdicts"; findings points there.
+    // TSK-452: the cadence and the finder's check are stated once in "Review
+    // verdicts"; findings points there. ADR-0076, note of 2026-12-23: one
+    // repair and one check of it.
     for required in [
-        "The review stages, the finder's delta confirmation between them, the one final holistic pass and the pre-review sibling sweep are stated once in `.codeflow/rules/workflow-discipline.md` \"Review verdicts\"; which findings hold the merge, in its \"When a check fails or an issue turns up\".",
-        "That decision is never made by a round counter and never by automatic acceptance.",
+        "The review stages, the one check of the repair by the finder, what happens to a fault that check still finds, and the pre-review sibling sweep are stated once in `.codeflow/rules/workflow-discipline.md` \"Review verdicts\"; which findings hold the merge, in its \"When a check fails or an issue turns up\".",
+        "A unit gets one review, one repair and one check of the repair.",
     ] {
         assert!(
             findings.contains(required),
@@ -1956,8 +1961,8 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
     }
     assert!(
         normalize_whitespace(&read(TSK131_DEVELOP))
-            .contains("No cycle count decides: continue while repairs produce relevant evidence"),
-        "cf-develop lost the progress rule"
+            .contains("That is one review, one repair and one check of the repair."),
+        "cf-develop lost the one-repair rule"
     );
     // Fable review of d60ce13f0: the defect-fix duty is stated where every
     // build happens, not only after a review bounces the change.
@@ -1982,7 +1987,10 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
             .contains("Between stages the finder confirms each material fix on the delta plus the affected tests")
             && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains("the material ones confirmed as the stages above say")
             && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains(
-                "There is no round cap: continue while repairs produce relevant evidence"
+                "A unit gets one review, one repair and one check of the repair. If that check still finds a material fault, there is no second repair of the same unit."
+            )
+            && normalize_whitespace(&read(TSK131_DISCIPLINE)).contains(
+                "A fault in privacy or security, or one that loses data, still holds the merge until it is fixed and checked or its part is cut out."
             ),
         "the discipline reference lost the review rule"
     );
@@ -2017,6 +2025,74 @@ fn working_method_rounds_agree_across_the_shipped_skills() {
             holders.is_empty(),
             "superseded round bound `{superseded}` still shipped in {holders:?}"
         );
+    }
+}
+
+/// Wordings that say a review may go on for any number of rounds. ADR-0076's
+/// note of 2026-12-23 allows one review, one repair and one check of it.
+const UNLIMITED_REVIEW: &[&str] = &[
+    "no round cap",
+    "no round or count cap",
+    "no round count",
+    "no cycle count decides",
+    "never on a round count",
+    "never made by a round counter",
+    "continue while repairs produce",
+    "<repairs producing relevant evidence?>",
+    "one final holistic pass",
+    "a.maxrework ?? 3",
+];
+
+fn unlimited_review_wording(text: &str) -> Vec<&'static str> {
+    let text = normalize_whitespace(text).to_lowercase();
+    UNLIMITED_REVIEW
+        .iter()
+        .copied()
+        .filter(|wording| text.contains(wording))
+        .collect()
+}
+
+/// The deciding check of the one-repair rule: no shipped page, and no page
+/// this repository installs from them, says the opposite.
+#[test]
+fn no_shipped_page_allows_unlimited_review_rounds() {
+    let root = repo_root();
+    let mut files = vec![
+        root.join("AGENTS.md"),
+        root.join("docs/delivery.md"),
+        root.join("assets/base/rule-map.toml"),
+        root.join("assets/base/claude/workflows/pipeline.workflow.js"),
+        root.join(".claude/workflows/pipeline.workflow.js"),
+    ];
+    for dir in [
+        "assets/base",
+        ".agents/skills",
+        ".claude/skills",
+        ".claude/agents",
+        ".codeflow/rules",
+    ] {
+        collect_markdown(&root.join(dir), &mut files);
+    }
+    let holders: Vec<String> = files
+        .iter()
+        .flat_map(|path| {
+            unlimited_review_wording(&std::fs::read_to_string(path).unwrap())
+                .into_iter()
+                .map(move |wording| format!("{}: {wording}", path.display()))
+        })
+        .collect();
+    assert!(
+        holders.is_empty(),
+        "pages that still allow unlimited review rounds: {holders:#?}"
+    );
+    // The check can fail: each of the retired sentences is caught.
+    for retired in [
+        "There is no round cap:\ncontinue while repairs produce relevant evidence",
+        "self-review is not review; no round or count caps.",
+        "Review ends on evidence, never on a round count.",
+        "const MAX_REWORK = A.maxRework ?? 3;",
+    ] {
+        assert!(!unlimited_review_wording(retired).is_empty(), "{retired}");
     }
 }
 
@@ -2892,7 +2968,7 @@ fn review_cadence_and_security_lens_are_stated_once() {
     for sentence in [
         "Review runs at four stages, and only these:",
         "Between stages the finder confirms each material fix on the delta plus the affected tests;",
-        "One final holistic pass over the whole unit on the final substantive revision precedes approval;",
+        "That one check of the repair closes the review: the approval names the repaired head, and no second holistic pass follows.",
         "Before the first review of a class fix (a defect whose mechanism can recur elsewhere), the builder sweeps for siblings and lists each site with file:line in the PR.",
         "\"When a check fails or an issue turns up\" decides whether a finding holds the merge.",
         "This is the one statement of when `cf-reviewer` runs.",

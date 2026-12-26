@@ -202,6 +202,7 @@ pub fn apply_profile_exemptions(git: &GitPolicy) -> GitPolicy {
     let mut exempt = git.clone();
     exempt.branch_naming = PolicyLevel::Off;
     exempt.commit_format = PolicyLevel::Off;
+    exempt.commit_length = PolicyLevel::Off;
     exempt.commit_body = PolicyLevel::Off;
     exempt.commit_ticket_required = PolicyLevel::Off;
     exempt.commit_ticket_keys = Vec::new();
@@ -371,6 +372,7 @@ mod tests {
                 headings: std::collections::BTreeMap::new(),
                 decided: "none".into(),
             }),
+            pr_sections: PolicyLevel::Block,
             ..GitPolicy::default()
         };
         let level = pr_sections_effective(&Err("unreadable".into()), &g);
@@ -385,7 +387,7 @@ mod tests {
                 r#"{{"git":{{"pr_section_mapping":{{"state":"{state}","decided":"2026-09-26"}}}}}}"#
             );
             let level = pr_sections_effective(&raw(&json), &git(&json));
-            assert_eq!(level.level, PolicyLevel::Block, "{state}");
+            assert_eq!(level.level, PolicyLevel::Warn, "{state}");
             assert_eq!(level.origin, LevelOrigin::ShippedDefault, "{state}");
             assert!(pending_decision(&git(&json)).is_none());
         }
@@ -466,10 +468,14 @@ mod tests {
         for (policy, expected) in [
             (
                 serde_json::json!({"git": {"pr_sections": "block", "pr_section_mapping": mapping}}),
-                (PolicyLevel::Warn, LevelOrigin::Diagnosed),
+                (PolicyLevel::Warn, LevelOrigin::ShippedDefault),
             ),
             (
                 serde_json::json!({"git": {"pr_section_mapping": mapping}}),
+                (PolicyLevel::Warn, LevelOrigin::ShippedDefault),
+            ),
+            (
+                serde_json::json!({"git": {"pr_summary": "block", "pr_section_mapping": mapping}}),
                 (PolicyLevel::Warn, LevelOrigin::Diagnosed),
             ),
             (
@@ -490,11 +496,15 @@ mod tests {
             ),
             (
                 serde_json::json!({"git": {"pr_sections": "block", "pr_section_mapping": {"state": "accepted", "headings": {}, "decided": "2026-10-03"}}}),
-                (PolicyLevel::Block, LevelOrigin::ShippedDefault),
+                (PolicyLevel::Warn, LevelOrigin::ShippedDefault),
+            ),
+            (
+                serde_json::json!({"git": {"pr_summary": "block", "pr_section_mapping": {"state": "accepted", "headings": {}, "decided": "2026-10-03"}}}),
+                (PolicyLevel::Block, LevelOrigin::Configured),
             ),
             (
                 serde_json::json!({"git": {}}),
-                (PolicyLevel::Block, LevelOrigin::ShippedDefault),
+                (PolicyLevel::Warn, LevelOrigin::ShippedDefault),
             ),
         ] {
             let git = serde_json::from_value::<Policy>(policy.clone())

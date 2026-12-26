@@ -298,26 +298,107 @@ mod tests {
         assert_eq!(out.status.code(), Some(0), "{out:?}");
     }
 
-    /// What a Git does that never answers while its guard lives. It writes
-    /// its process id to `$CHILDREN`, and it ends by itself once the guard is
-    /// gone, so no test leaves it behind. Then it writes to `$CHILDREN.left`:
-    /// the guard went without ending it.
+    /// What a Git does that never answers while its guard lives. It holds the
+    /// pipe `$CHILDREN.alive` open for as long as it runs, and it writes its
+    /// process id to `$CHILDREN`. It ends by itself once the guard is gone, so
+    /// no test leaves it behind. Then it writes to `$CHILDREN.left`: the guard
+    /// went without ending it.
     #[cfg(unix)]
-    const SILENT: &str = "echo $$ >> \"$CHILDREN\"; while kill -0 $PPID 2>/dev/null; do sleep 1 >/dev/null; done; echo $$ >> \"$CHILDREN.left\"; exit 1";
+    const SILENT: &str = "exec 9>\"$CHILDREN.alive\"; echo $$ >> \"$CHILDREN\"; while kill -0 $PPID 2>/dev/null; do sleep 1 >/dev/null 9>&-; done; echo $$ >> \"$CHILDREN.left\"; exit 1";
 
-    /// Waits until the process `pid` is gone.
     #[cfg(unix)]
-    fn wait_until_gone(pid: &str) {
-        let pid: libc::pid_t = pid.parse().unwrap();
-        let start = Instant::now();
-        // SAFETY: signal 0 only asks whether the process exists.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(
-                start.elapsed() < Duration::from_secs(60),
-                "the Git child {pid} runs on without its guard"
-            );
-            std::thread::sleep(Duration::from_millis(20));
+    fn make_pipe(path: &std::path::Path) {
+        let made = std::process::Command::new("mkfifo").arg(path).status();
+        assert!(made.unwrap().success(), "no pipe at {}", path.display());
+    }
+
+    /// The reading end of the pipe that [`SILENT`] children hold open. The
+    /// system closes a child's end when the child ends, whether or not anyone
+    /// has collected its exit status. Its process id stays taken until then,
+    /// so the id does not tell an ended child from a running one.
+    #[cfg(unix)]
+    struct Children {
+        alive: std::path::PathBuf,
+        end: std::fs::File,
+    }
+
+    #[cfg(unix)]
+    impl Children {
+        /// Has to come before the first child, which waits for a reader.
+        fn at(children: &std::path::Path) -> Self {
+            let alive = children.with_extension("alive");
+            make_pipe(&alive);
+            // The reading end alone would wait for a writer to open.
+            let both = std::fs::File::options()
+                .read(true)
+                .write(true)
+                .open(&alive)
+                .unwrap();
+            let end = std::fs::File::open(&alive).unwrap();
+            drop(both);
+            Self { alive, end }
         }
+
+        /// Whether a child that opened the pipe runs now.
+        fn any_runs(&self) -> bool {
+            use std::io::Read as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+
+            let mut look = std::fs::File::options()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&self.alive)
+                .unwrap();
+            match look.read(&mut [0]) {
+                Ok(0) => false,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => true,
+                other => panic!("no child writes to the pipe: {other:?}"),
+            }
+        }
+
+        /// Waits until every child that opened the pipe has ended. The minute
+        /// only ends a hang.
+        fn wait_for_the_end(&self, case: &str) {
+            use std::io::Read as _;
+
+            let mut end = self.end.try_clone().unwrap();
+            let (ended, all) = std::sync::mpsc::channel();
+            std::thread::spawn(move || ended.send(end.read(&mut [0])));
+            let read = all
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|_| panic!("{case}: a Git child runs on without its guard"));
+            assert_eq!(read.unwrap(), 0, "{case}: no child writes to the pipe");
+        }
+    }
+
+    /// A child runs until it ends and no longer, also while nobody collects
+    /// its exit status. Where the first process of a system collects none, as
+    /// in many containers, the child of a guard that is gone stays like that.
+    #[cfg(unix)]
+    #[test]
+    fn a_child_that_ended_uncollected_does_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("children");
+        let children = Children::at(&path);
+        assert!(!children.any_runs(), "no child has started");
+        // A pipe as well: reading the id waits until the child holds the
+        // other one open.
+        make_pipe(&path);
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", SILENT])
+            .env("CHILDREN", &path)
+            .spawn()
+            .unwrap();
+        let pid = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(pid.trim(), child.id().to_string());
+        assert!(children.any_runs(), "the child waits for this process");
+        child.kill().unwrap();
+        children.wait_for_the_end("a child that was killed");
+        assert!(!children.any_runs());
+        // SAFETY: signal 0 only asks whether the process id is taken.
+        let taken = unsafe { libc::kill(pid.trim().parse().unwrap(), 0) };
+        assert_eq!(taken, 0, "the child is not collected yet");
+        child.wait().unwrap();
     }
 
     /// TSK-1774: a Git that never answers any reading is refused by the
@@ -346,25 +427,26 @@ mod tests {
         ];
         let (answers, answered) = std::sync::mpsc::channel();
         for (at, (guard, command)) in cases.into_iter().enumerate() {
-            let children = dir.path().join(format!("children-{at}"));
+            let written = dir.path().join(format!("children-{at}"));
+            let children = Children::at(&written);
             let mut cmd = codeflow();
             cmd.args(["hook", guard, "--contract", "3"])
                 .current_dir(&root)
                 .env("PATH", &path)
-                .env("CHILDREN", &children);
+                .env("CHILDREN", &written);
             let payload = guard_payload(command, &root);
             let answers = answers.clone();
             std::thread::spawn(move || {
                 let start = Instant::now();
                 let out = run_once(&mut cmd, payload.as_bytes());
-                let _ = answers.send((guard, command, out, start.elapsed(), children));
+                let _ = answers.send((guard, command, out, start.elapsed(), written, children));
             });
         }
         for _ in cases {
-            let (guard, command, out, took, children) = answered
+            let (guard, command, out, took, written, children) = answered
                 .recv_timeout(Duration::from_secs(120))
                 .expect("every guard exits by itself");
-            let pids = std::fs::read_to_string(&children).unwrap_or_default();
+            let pids = std::fs::read_to_string(&written).unwrap_or_default();
             let stderr = String::from_utf8_lossy(&out.stderr);
             println!(
                 "{guard} `{command}`: {} Git children, {took:?}: {stderr}",
@@ -374,8 +456,8 @@ mod tests {
             assert_eq!(out.status.code(), Some(2), "{guard} `{command}`: {stderr}");
             assert!(timed_out(&out, took), "{guard} `{command}`: {stderr}");
             deadlines += usize::from(stderr.contains(&guard_deadline()));
-            pids.lines().for_each(wait_until_gone);
-            let left = std::fs::read_to_string(children.with_extension("left"));
+            children.wait_for_the_end(&format!("{guard} `{command}`"));
+            let left = std::fs::read_to_string(written.with_extension("left"));
             assert!(
                 left.is_err(),
                 "{guard} `{command}` left its child: {left:?}"

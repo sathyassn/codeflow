@@ -12,7 +12,7 @@ This file is the canonical instruction set for any agent or human working in thi
 repo. The block between the codeflow markers below is maintained by
 `codeflow update`; everything outside it is project-owned — extend freely.
 
-<!-- codeflow:managed:begin scaffold=4.2.0 -->
+<!-- codeflow:managed:begin scaffold=4.3.0 -->
 Open bare rule filenames under `.codeflow/rules/`; a `MUST OPEN` pointer is read before acting.
 Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors and [enforced] rules always hold.
 
@@ -28,7 +28,7 @@ Precedence: operator, nearest AGENTS.md, parent, skill defaults. Safety floors a
 - **Prove it where it runs.** Verify effects upstream, downstream and where users see them. Disclose mocks.
 - **Plan once, at the breakdown.** Set outcome-sized tasks and criteria once (CodeFlow ADR-0076). Replan only on changed outcomes, interfaces, dependencies or safety. One task per PR. See `/cf-plan`, `/cf-method`.
 - **Change only work you own.** Every repository change belongs to tracked work and only its owner edits it. No ad hoc edits. Notify other owners of needed changes.
-- **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps. See `/cf-review`, `cf-reviewer`.
+- **Review is independent.** A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; one review, one repair, one check of the repair. See `/cf-review`, `cf-reviewer`.
 - **Git floor [enforced].** Conventional commits on a prefixed branch; no AI attribution, emoji or staged secrets; never commit, merge, push, force-push or delete on a protected branch; never bypass a gate; fix the cause a refusal names. See `.codeflow/rules/git-rules.md`.
 - **Only the operator adds process.** New recurring PRs, approvals, rounds, records or numeric caps require explicit operator approval of protection and cost.
 - **Write plainly.** Write plainly and briefly. Check what readers could take your words to mean. See `.agents/skills/cf-editorial-review/references/editorial-smells.md`.
@@ -46,12 +46,12 @@ Delivery, in the order work moves:
 | take a request | Name mode, outcome, user, proof and scope. Stop at the requested artifact. | MUST OPEN `/cf-model-orchestrator` (outcome mode, seats); MUST OPEN `.agents/skills/cf-method/references/workflow-lifecycle.md` (the stage transitions) |
 | plan work | Both lineages discover. File criteria, edges, builders and reviewers in one planning PR. Require other-lineage review and validate docs. | MUST OPEN `/cf-plan` (allocation verbs and the graph) |
 | settle design | Settle direction with evidence. Record `conform` or `N/A` for bounded work. | MUST OPEN `/cf-design` for a new user-facing surface (the DESIGN_INTENT record) |
-| start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Pin unlanded predecessors to their reviewed SHA. | `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
-| build | Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Sync the line before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate. | MUST OPEN `/cf-develop` (build, verification and naming); `.agents/skills/cf-method/references/workflow-lifecycle.md` "Planned work keeps to its band" |
+| start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Branch only where the rule allows. | `worktrees.md` "Where a branch starts"; `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
+| build | Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate. | MUST OPEN `/cf-develop` (build, verification and naming); `.agents/skills/cf-method/references/workflow-lifecycle.md` "Planned work keeps to its band" |
 | verify | Drive the real journey. Report gaps. Run `codeflow validate --docs` for docs and records. | `workflow-discipline.md` "Prove it at every surface" |
 | open a PR | One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. Name `Task: TSK-NNN` or the epic. Complete acceptance last. Include standing reviews. | MUST OPEN `/cf-ship` steps 2 to 4 (truth updates and release impact); MUST OPEN `.agents/skills/cf-ship/references/pr-evidence.md` (the body `codeflow ci` reads) |
 | review | Cite criteria, gates, findings and gaps. Effort never lowers severity. Dispose of every finding. Include standing reviews. | `workflow-discipline.md` "Review verdicts" stages, sibling sweep and security; MUST OPEN `/cf-review` (review and test quality); `cf-reviewer` for the same-family fallback agent and verdict format; `/cf-consult` for the other lineage |
-| receive findings | Decide each one first. Batch the fixes and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope. | `workflow-discipline.md` "When a check fails or an issue turns up"; `.agents/skills/cf-model-orchestrator/resources/quality/findings.md` "Review rounds" |
+| receive findings | Decide each one first. Batch the fixes and have the finder check the repair once. A material fault still there: cut the work smaller, or let it go out with an owner and a date for the repair. Privacy, security and data loss hold the merge. | `workflow-discipline.md` "When a check fails or an issue turns up"; `.agents/skills/cf-model-orchestrator/resources/quality/findings.md` "Review rounds" |
 | land a batch | One ordered batch of all ready PRs per line. Re-review hand-resolved product hunks. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it. | MUST OPEN `/cf-method` "Managing a body of work" (landing modes and drift control) |
 | close the body of work | Prove the final epic, qualify once, then run `codeflow epic status <id> complete`. One epic PR to main, merged by the operator. | `/cf-ship` steps 5 to 9 |
 | assess or release | Follow the project's release authority. Agents never publish or move tags. | `.agents/skills/cf-ship/references/release-policy.md` before impact, notes or publication |
@@ -112,8 +112,8 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   - Before every push: `cargo fmt --all -- --check`, `cargo clippy
     --workspace --all-targets -- -D warnings`, `RUSTDOCFLAGS="-D warnings"
     cargo doc --workspace --no-deps`, targeted tests (`cargo test -p <crate>
-    --test <name>`) and `codeflow test --mode quick`. The pre-push hook's
-    quick run is that evidence when it covers the same tree.
+    --test <name>`) and `codeflow test --mode quick`. A push runs no
+    test, so run these yourself.
   - Builders do not run routine whole essential or full gates. A check that
     exists only in a heavier mode runs as a targeted check, such as `codeflow
     test --mode essential --only <target>` (`rust-workspace` is defined only
@@ -145,8 +145,8 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
     candidate. The repair still takes its own review.
   - Hosted verdicts on a pull request into `main` follow `docs/releasing.md`
     "Where CI suites run": pending, cancelled, missing and stale verdicts
-    are not green; a skipped heavy job is never proof; a skip counts only
-    when it is a reuse that names a green run (TSK-359).
+    are not green; a skipped heavy job is never proof, and no run reuses the
+    result of an earlier one.
 - **Direct heavy Cargo work uses `codeflow reserve -- <command>` while another worktree may be gating; keep its target directory inside this worktree.**
 - **Hook and policy tasks run the worktree's own binary.** For a task that
   changes the policy schema or a hook check, point `CODEFLOW_HOOK_BINARY`
@@ -197,5 +197,6 @@ Also `/cf-stack`, `/cf-customize`, `/cf-docs-portal`.
   - No new task or epic is filed without Orca Chief's approval. This
     covers splits and follow-ups.
   - A unit gets one review and one confirm of its repairs. If the confirm
-    still finds a material problem, cut a smaller slice or stop and report;
-    there is no third round.
+    still finds a material problem, cut a smaller slice, or let it go out
+    with an owner and a date for the repair (changed 2026-12-23); there is
+    no third round. Privacy, security and loss of data hold the merge.
