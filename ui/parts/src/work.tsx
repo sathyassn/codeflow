@@ -36,9 +36,14 @@ function Waiting({ task }: { task: TaskView }) {
 
 export interface TaskBoardProps extends WorkProps {
   groupBy?: GroupBy;
+  /**
+   * The count of each column as the data gives it, by the key of the group: a state key, a priority, an epic or a project.
+   * A column with a number here shows it and does not count its cards. Without it the column shows how many cards it holds.
+   */
+  counts?: Record<string, number>;
 }
 
-export function TaskBoard({ tasks, groupBy = 'state', asOf, places, onOpen, emptyText = 'No task matches the filters.', className, id }: TaskBoardProps) {
+export function TaskBoard({ tasks, groupBy = 'state', counts, asOf, places, onOpen, emptyText = 'No task matches the filters.', className, id }: TaskBoardProps) {
   const base = useId();
   if (tasks.length === 0) return <EmptyState id={id} className={className} title="No tasks" text={emptyText} />;
   const groups = groupTasks(tasks, groupBy), named = hasProjects(tasks);
@@ -52,7 +57,7 @@ export function TaskBoard({ tasks, groupBy = 'state', asOf, places, onOpen, empt
             <h3 id={head}>
               {g.mark ? <i className="cfc-mark" data-state={g.mark} aria-hidden="true" /> : null}
               {g.label}
-              <span className="cfc-count">{g.tasks.length}</span>
+              <span className="cfc-count">{counts?.[g.key] ?? g.tasks.length}</span>
             </h3>
             {g.tasks.length === 0 ? <p className="cfc-quiet cfc-column-e">No tasks</p> : null}
             {g.tasks.map((t) => <TaskCard key={taskKey(t)} task={t} asOf={t.asOf || asOf || ''} place={places?.[taskKey(t)]} named={named} onOpen={onOpen} />)}

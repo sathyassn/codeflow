@@ -21,13 +21,15 @@ export interface DeliveryCardProps extends PartProps {
   delivery: DeliveryView;
   /** ISO time the days are counted from: `repository.as_of` of the board. */
   asOf: string;
+  /** How many tasks of the delivery are done, as the data gives it. The card shows the numbers and counts nothing itself. */
+  tasks?: { done: number; of: number };
   /** Makes the outcome a link. */
   href?: string;
   /** Makes the outcome a button. */
   onOpen?: (id: string) => void;
 }
 
-export function DeliveryCard({ delivery, asOf, href, onOpen, className, id }: DeliveryCardProps) {
+export function DeliveryCard({ delivery, asOf, tasks, href, onOpen, className, id }: DeliveryCardProps) {
   const state = safeState(delivery.state), done = state.key === 'done';
   return (
     <article id={id} className={cx('cfc-card', 'cfc-delivery', className)} data-next={delivery.next ? '' : undefined} data-key={state.key} aria-label={`Delivery ${delivery.id}`}>
@@ -40,6 +42,7 @@ export function DeliveryCard({ delivery, asOf, href, onOpen, className, id }: De
         <StateSign state={state} />
         <Priority value={delivery.priority} />
         <DueDate due={delivery.due} asOf={asOf} done={done} showHistory />
+        {tasks ? <span className="cfc-num">{`${tasks.done} of ${tasks.of} tasks done`}</span> : null}
       </div>
       {!done ? (
         <div className="cfc-delivery-m">
@@ -59,8 +62,14 @@ export function DeliveryCard({ delivery, asOf, href, onOpen, className, id }: De
 export interface ProjectRowProps extends PartProps {
   /** Name of the repository or project. */
   name: string;
-  /** From `countStates`. */
+  /** From `countStates`. It draws the bar. */
   counts: StateCounts;
+  /**
+   * The numbers that came with the data, such as `counts.done` and `counts.tasks` of the board. The row then shows these and does not count again.
+   * Without them it counts Done and Merged among the states that count as work.
+   */
+  done?: number;
+  total?: number;
   /** The next delivery, or `null` when the board has no goal or all deliveries are done. */
   next?: DeliveryView | null;
   /** Where the board was read, with its time: from `boardSource`. */
@@ -71,7 +80,7 @@ export interface ProjectRowProps extends PartProps {
 }
 
 /** One repository in a list of repositories: its tasks by state, its next delivery, and the age of its data. */
-export function ProjectRow({ name, counts, next = null, source, asOf, href, onOpen, className, id }: ProjectRowProps) {
+export function ProjectRow({ name, counts, done, total, next = null, source, asOf, href, onOpen, className, id }: ProjectRowProps) {
   const counted = STATE_ORDER.filter((k) => STATES[k].counted), aside = STATE_ORDER.filter((k) => !STATES[k].counted && counts[k] > 0);
   const all = counted.reduce((sum, k) => sum + counts[k], 0);
   const bar = counted.filter((k) => counts[k] > 0);
@@ -91,7 +100,7 @@ export function ProjectRow({ name, counts, next = null, source, asOf, href, onOp
       ) : (
         <span className="cfc-quiet">No tasks</span>
       )}
-      <span className="cfc-num">{`${counts.done + counts.merged} of ${all} done`}</span>
+      <span className="cfc-num">{`${done ?? counts.done + counts.merged} of ${total ?? all} done`}</span>
       {aside.length > 0 ? <span className="cfc-quiet">{aside.map((k) => `${counts[k]} ${STATES[k].label}`).join(', ')}</span> : null}
       <SourceMark source={source} short />
     </div>

@@ -112,6 +112,19 @@ test('DeliveryCard: a delivery with a typed state is Unknown', () => {
   assert.match(html(DeliveryCard, { delivery: typed, asOf }), /data-key="unknown"/);
 });
 
+test('a count that comes with the data is shown as it is, and the part does not count again', () => {
+  const counts = boardModule.countStates(tasks);
+  // The board counts every task that is not cancelled; the row alone leaves Not proven and Unknown out.
+  const given = html(ProjectRow, { name: 'Ferry app', counts, done: board.counts.done, total: board.counts.tasks, source, asOf });
+  assert.match(given, new RegExp(`${board.counts.done} of ${board.counts.tasks} done`));
+  assert.match(html(ProjectRow, { name: 'Ferry app', counts, done: 40, total: 41, source, asOf }), /40 of 41 done/);
+  assert.match(html(DeliveryCard, { delivery: deliveries[0], asOf, tasks: { done: 3, of: 5 } }), /<span class="cfc-num">3 of 5 tasks done<\/span>/);
+  assert.doesNotMatch(html(DeliveryCard, { delivery: deliveries[0], asOf }), /tasks done/);
+  const column = html(parts.TaskBoard, { tasks: [tasks[0]], counts: { 'in-progress': 12 } });
+  assert.match(column, /In progress<span class="cfc-count">12<\/span>/);
+  assert.match(column, /To do<span class="cfc-count">0<\/span>/);
+});
+
 test('ProjectRow: counts as a bar with a name, the next delivery, and the age of the data', () => {
   const counts = boardModule.countStates(tasks);
   const out = html(ProjectRow, { name: 'Ferry app', counts, next: deliveries[0], source, asOf });
