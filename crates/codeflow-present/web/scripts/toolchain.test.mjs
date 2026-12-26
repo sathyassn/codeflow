@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assertToolchain } from "./build.mjs";
 
-const qualified = { node: "26.15.1", zlib: "1.3.2.1-motley-3246f1b", brotli: "1.2.0" };
+const qualified = { node: "26.15.1", zlib: "1.4-02826db", brotli: "1.2.1" };
 const npm = "npm/11.17.0 node/v26.15.1";
 
 test("qualified runtime and direct Node invocations retain their contract", () => {
