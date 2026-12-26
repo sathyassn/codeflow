@@ -253,6 +253,10 @@ fn touches_registry(command: &Command) -> bool {
                 portal_only: true,
                 ..
             }
+            | Command::Update {
+                lighter_rules: true,
+                ..
+            }
     )
 }
 
@@ -537,7 +541,8 @@ fn run() -> anyhow::Result<()> {
 
     // Hooks, CI and read-only commands leave the user registry alone: they
     // run in sandboxes and CI, and forecast checking and model resolution are
-    // strictly read-only.
+    // strictly read-only. `update --lighter-rules` writes only the project's
+    // policy file.
     // Other commands keep their best-effort upkeep (charter §7).
     if touches_registry(&cli.command) {
         cmd::touch_registry_best_effort();

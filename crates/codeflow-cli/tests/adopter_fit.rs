@@ -1043,6 +1043,39 @@ fn the_lighter_rules_command_never_lowers_a_required_footer() {
     }
 }
 
+/// The command writes the project's policy file and nothing in the user's
+/// CodeFlow home: it leaves the registry of projects as it is. Another
+/// command in the same project records it there.
+#[test]
+fn the_lighter_rules_command_leaves_the_user_registry_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    let home = tempfile::tempdir().unwrap();
+    let out = codeflow_cmd(dir.path())
+        .env("CODEFLOW_HOME", home.path())
+        .args(["update", "--lighter-rules"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("binary runs");
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(all.contains("moved git."), "{all}");
+    let names: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(names.is_empty(), "{names:?}: {all}");
+
+    let other = tempfile::tempdir().unwrap();
+    codeflow_cmd(dir.path())
+        .env("CODEFLOW_HOME", other.path())
+        .arg("orient")
+        .stdin(Stdio::null())
+        .output()
+        .expect("binary runs");
+    assert!(other.path().join("registry.json").is_file());
+}
+
 /// The policy file is replaced as a whole, never written in place: a second
 /// name for the old file still reads the complete old text, so a run that is
 /// cut off leaves the one or the other. No temporary file stays behind, and
