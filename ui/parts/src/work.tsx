@@ -1,16 +1,17 @@
 // Board and list: the same tasks as cards in columns, or as rows.
 import { useId } from 'react';
-import { isOnMain, PRIORITIES } from '../../board/index.js';
+import { isOnMain, PRIORITIES, taskKey } from '../../board/index.js';
 import type { TaskView } from '../../board/index.js';
 import { cx, Priority, QueuePlace, safeState, StateSign, type PartProps } from './marks.js';
 import { DueDate, EmptyState } from './surfaces.js';
-import { groupTasks, sortTasks, type GroupBy, type SortBy, type SortDirection } from './tasks.js';
+import { groupTasks, hasProjects, sortTasks, type GroupBy, type SortBy, type SortDirection } from './tasks.js';
 
 interface WorkProps extends PartProps {
+  /** The tasks of one board, or of several boards that were each read with their project. */
   tasks: readonly TaskView[];
-  /** ISO time the days are counted from: `repository.as_of` of the board. */
-  asOf: string;
-  /** Place in the queue for each task id. A task without a place is not in the queue. */
+  /** Not needed any more: each task carries the time of its own board, and that time wins. */
+  asOf?: string;
+  /** Place in the queue for each `taskKey`: "project/TSK-102", or the id alone for a board without a project. A task without a place is not in the queue. */
   places?: Record<string, number>;
   /** A card or a row opens its task. */
   onOpen?: (task: TaskView) => void;
@@ -39,11 +40,12 @@ export interface TaskBoardProps extends WorkProps {
 export function TaskBoard({ tasks, groupBy = 'state', asOf, places, onOpen, emptyText = 'No task matches the filters.', className, id }: TaskBoardProps) {
   const base = useId();
   if (tasks.length === 0) return <EmptyState id={id} className={className} title="No tasks" text={emptyText} />;
-  const groups = groupTasks(tasks, groupBy);
+  const groups = groupTasks(tasks, groupBy), named = hasProjects(tasks);
   return (
     <div id={id} className={cx('cfc-board', className)} data-group={groupBy} style={{ ['--cols' as string]: groups.length }}>
-      {groups.map((g) => {
-        const head = `${base}-${g.key}`;
+      {groups.map((g, i) => {
+        // The number, not the key: a project name can hold a space, and an id must not.
+        const head = `${base}-${i}`;
         return (
           <section className="cfc-column" key={g.key} aria-labelledby={head}>
             <h3 id={head}>
@@ -52,7 +54,7 @@ export function TaskBoard({ tasks, groupBy = 'state', asOf, places, onOpen, empt
               <span className="cfc-count">{g.tasks.length}</span>
             </h3>
             {g.tasks.length === 0 ? <p className="cfc-quiet cfc-column-e">No tasks</p> : null}
-            {g.tasks.map((t) => <TaskCard key={t.id} task={t} asOf={asOf} place={places?.[t.id]} onOpen={onOpen} />)}
+            {g.tasks.map((t) => <TaskCard key={taskKey(t)} task={t} asOf={t.asOf || asOf || ''} place={places?.[taskKey(t)]} named={named} onOpen={onOpen} />)}
           </section>
         );
       })}
@@ -60,13 +62,14 @@ export function TaskBoard({ tasks, groupBy = 'state', asOf, places, onOpen, empt
   );
 }
 
-function TaskCard({ task, asOf, place, onOpen }: { task: TaskView; asOf: string; place?: number; onOpen?: (task: TaskView) => void }) {
+function TaskCard({ task, asOf, place, named, onOpen }: { task: TaskView; asOf: string; place?: number; named: boolean; onOpen?: (task: TaskView) => void }) {
   const state = safeState(task.state);
   const body = (
     <>
       <b>{task.title}</b>
       <Waiting task={task} />
       <span className="cfc-task-f">
+        {named ? <span className="cfc-quiet">{task.project ?? 'No project'}</span> : null}
         <span className="cfc-mono">{task.id}</span>
         <Priority value={task.priority} />
         {place !== undefined ? <QueuePlace place={place} /> : null}
@@ -100,7 +103,7 @@ const COLUMNS: { key: SortBy | null; label: string }[] = [
 
 export function TaskList({ tasks, sortBy = 'id', sortDirection = 'ascending', onSort, asOf, places, onOpen, emptyText = 'No task matches the filters.', label = 'Tasks', className, id }: TaskListProps) {
   if (tasks.length === 0) return <EmptyState id={id} className={className} title="No tasks" text={emptyText} />;
-  const rows = sortTasks(tasks, sortBy, sortDirection, places);
+  const rows = sortTasks(tasks, sortBy, sortDirection, places), named = hasProjects(tasks);
   return (
     <div id={id} className={cx('cfc-rows', className)} role="group" aria-label={label}>
       <div className="cfc-hd">
@@ -116,17 +119,17 @@ export function TaskList({ tasks, sortBy = 'id', sortDirection = 'ascending', on
       </div>
       <ul className="cfc-rows-l">
         {rows.map((t) => {
-          const state = safeState(t.state);
+          const state = safeState(t.state), key = taskKey(t);
           return (
-            <li className="cfc-tr" key={t.id} data-state={state.key} data-pri={PRIORITIES[t.priority].rank}>
+            <li className="cfc-tr" key={key} data-state={state.key} data-pri={PRIORITIES[t.priority].rank}>
               <span>
                 {onOpen ? <button type="button" className="cfc-open cfc-t" onClick={() => onOpen(t)}>{t.title}</button> : <span className="cfc-t">{t.title}</span>}
-                <small>{t.id}</small>
+                <small>{named ? `${t.project ?? 'No project'}, ${t.id}` : t.id}</small>
               </span>
               <StateSign state={state} />
               <Priority value={t.priority} />
-              {places?.[t.id] !== undefined ? <QueuePlace place={places[t.id] ?? null} /> : <span className="cfc-quiet" />}
-              <DueDate due={t.due} asOf={asOf} done={isOnMain(state.key)} />
+              {places?.[key] !== undefined ? <QueuePlace place={places[key] ?? null} /> : <span className="cfc-quiet" />}
+              <DueDate due={t.due} asOf={t.asOf || asOf || ''} done={isOnMain(state.key)} />
               <span><People people={t.people} /></span>
             </li>
           );

@@ -57,9 +57,14 @@ export const BOARD_OLD_HOURS = 24;
 export interface ReadOptions {
   /** ISO time of the read, from the program that sends the board. Without it no age is checked: the browser's clock is never used. */
   now?: string;
+  /** The name of the project that this board belongs to. Each task view carries it, so that two boards can both hold a TSK-102. */
+  project?: string;
 }
 
-const READ = new WeakMap<object, { now: string | null }>();
+const READ = new WeakMap<object, { now: string | null; project: string | null }>();
+
+/** The key of a task among the tasks of all projects: "project/TSK-102", or the id alone for a board that was read without a project. */
+export const taskKey = (task: { id: string; project?: string | null }): string => (task.project ? `${task.project}/${task.id}` : task.id);
 
 /** The age of a board at the time of its read. `hours` is `null` when `readBoard` got no `now`. */
 export function boardAge(board: Board): { hours: number | null; old: boolean } {
@@ -85,7 +90,7 @@ export function readBoard(json: unknown, options: ReadOptions = {}): Board {
   }
   if (!isObject(json.goal)) throw new BoardError('board/v1: goal is missing');
   if (options.now !== undefined && !Number.isFinite(Date.parse(options.now))) throw new BoardError(`the time of the read is no ISO time: ${JSON.stringify(options.now)}`);
-  READ.set(json, { now: options.now ?? null });
+  READ.set(json, { now: options.now ?? null, project: options.project || null });
   return json as unknown as Board;
 }
 
@@ -188,9 +193,12 @@ export function taskViews(board: Board): TaskView[] {
   const epics = new Map(board.epics.map((e) => [e.id, e]));
   const states = new Map(board.tasks.map((t) => [t.id, taskState(t, board)]));
   const names = board.repository.people.value?.names_allowed === true;
+  const project = READ.get(board)?.project ?? null, asOf = board.repository.as_of;
   return board.tasks
     .map((t): TaskView => ({
       id: t.id,
+      project,
+      asOf,
       title: t.title,
       epic: t.epic,
       state: states.get(t.id)!,

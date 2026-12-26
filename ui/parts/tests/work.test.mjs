@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asOf, html, parts, tasks } from './helpers.mjs';
+import { asOf, boardModule, html, parts, sampleJson, task, tasks } from './helpers.mjs';
 
 const { TaskBoard, TaskList, FilterBar, SidePanel, applyFilters, filterGroupsOf, groupTasks, shownTotal, sortTasks } = parts;
 const ids = (list) => list.map((t) => t.id);
@@ -59,7 +59,7 @@ test('groupTasks: by state the five work columns always stand, the others only w
 
 test('TaskBoard: one named column for each state, with its count and its cards', () => {
   const out = html(TaskBoard, { tasks: applyFilters(tasks, {}), asOf, places });
-  assert.match(out, /^<div class="cfc-board" data-group="state" style="--cols:8">/);
+  assert.match(out, /^<div class="cfc-board" data-group="state" style="--cols:9">/);
   assert.equal(out.match(/<section class="cfc-column"/g).length, 9);
   assert.match(out, /<h3 id="[^"]+"><i class="cfc-mark" data-state="needs-review" aria-hidden="true"><\/i>Needs review<span class="cfc-count">1<\/span><\/h3>/);
   const heads = [...out.matchAll(/aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
@@ -68,6 +68,57 @@ test('TaskBoard: one named column for each state, with its count and its cards',
   assert.match(out, /<article class="cfc-task" data-state="in-progress"><b>Pay with a saved card<\/b>/);
   assert.match(out, /Waiting for TSK-104/);
   assert.match(out, /#2/);
+});
+
+// Two boards with the same task ids: the sample read once for each of two made-up projects, the second one a day later.
+const twoProjects = () => {
+  const { readBoard, taskViews } = boardModule;
+  const later = sampleJson();
+  later.repository.as_of = '2026-12-26T17:54:00Z';
+  return [...taskViews(readBoard(sampleJson(), { project: 'Ferry app' })), ...taskViews(readBoard(later, { project: 'Ticket desk' }))];
+};
+
+test('a task carries its project and the time of its board, and its key holds both', () => {
+  const { taskKey } = boardModule, all = twoProjects();
+  assert.equal(task('TSK-102').project, null);
+  assert.equal(taskKey(task('TSK-102')), 'TSK-102');
+  assert.equal(all.length, tasks.length * 2);
+  assert.equal(new Set(all.map(taskKey)).size, all.length);
+  const [first, second] = all.filter((t) => t.id === 'TSK-102');
+  assert.deepEqual([taskKey(first), first.asOf], ['Ferry app/TSK-102', '2026-12-25T17:54:00Z']);
+  assert.deepEqual([taskKey(second), second.asOf], ['Ticket desk/TSK-102', '2026-12-26T17:54:00Z']);
+  assert.equal(parts.hasProjects(all), true);
+  assert.equal(parts.hasProjects(tasks), false);
+});
+
+test('tasks of two projects: a filter and a group by project, and places by project and id', () => {
+  const all = twoProjects();
+  const groups = filterGroupsOf(all);
+  assert.equal(groups[0].key, 'project');
+  assert.deepEqual(groups[0].options, [{ value: 'Ferry app', label: 'Ferry app', count: tasks.length }, { value: 'Ticket desk', label: 'Ticket desk', count: tasks.length }]);
+  assert.equal(applyFilters(all, { project: ['Ticket desk'] }).every((t) => t.project === 'Ticket desk'), true);
+  assert.deepEqual(applyFilters(all, { epic: ['Ferry app/EPC-004'] }).map((t) => t.project).filter((p) => p !== 'Ferry app'), []);
+  assert.deepEqual(groupTasks(all, 'project').map((g) => [g.label, g.tasks.length]), [['Ferry app', tasks.length], ['Ticket desk', tasks.length]]);
+  const byPlace = sortTasks(all, 'place', 'ascending', { 'Ticket desk/TSK-102': 1, 'Ferry app/TSK-102': 2 });
+  assert.deepEqual(byPlace.slice(0, 2).map((t) => t.project), ['Ticket desk', 'Ferry app']);
+});
+
+test('TaskBoard and TaskList: two tasks with the same id both stand, each with its project and its own place', () => {
+  const all = applyFilters(twoProjects(), { state: ['needs-review'] });
+  assert.deepEqual(all.map((t) => t.id), ['TSK-102', 'TSK-102']);
+  const twoPlaces = { 'Ferry app/TSK-102': 4, 'Ticket desk/TSK-102': 7 };
+  const boardOut = html(TaskBoard, { tasks: all, places: twoPlaces, groupBy: 'project' });
+  assert.equal(boardOut.match(/class="cfc-task"/g).length, 2);
+  assert.match(boardOut, /<span class="cfc-quiet">Ferry app<\/span><span class="cfc-mono">TSK-102<\/span>/);
+  assert.match(boardOut, /#4/);
+  assert.match(boardOut, /#7/);
+  for (const m of boardOut.matchAll(/aria-labelledby="([^"]+)"/g)) assert.doesNotMatch(m[1], /\s/);
+  const listOut = html(TaskList, { tasks: all, places: twoPlaces });
+  assert.equal(listOut.match(/<li class="cfc-tr"/g).length, 2);
+  assert.match(listOut, /<small>Ferry app, TSK-102<\/small>/);
+  assert.match(listOut, /<small>Ticket desk, TSK-102<\/small>/);
+  // One project alone: the row names the id only.
+  assert.match(html(TaskList, { tasks: [task('TSK-102')] }), /<small>TSK-102<\/small>/);
 });
 
 test('TaskBoard: with onOpen a card is a button, so the keyboard reaches it', () => {

@@ -1,5 +1,5 @@
 // Filter, sort and group for a list of tasks. The board and the list use these, and a caller with its own layout can too.
-import { PRIORITIES, STATE_ORDER, STATES } from '../../board/index.js';
+import { PRIORITIES, STATE_ORDER, STATES, taskKey } from '../../board/index.js';
 import type { PriorityValue, StateKey, TaskView } from '../../board/index.js';
 import { safeState } from './marks.js';
 
@@ -19,7 +19,7 @@ export interface FilterGroup {
 /** Chosen values for each group key. A group without a value filters nothing. */
 export type Chosen = Record<string, string[]>;
 
-export type GroupBy = 'state' | 'priority' | 'epic';
+export type GroupBy = 'state' | 'priority' | 'epic' | 'project';
 export type SortBy = 'id' | 'title' | 'state' | 'priority' | 'due' | 'place';
 export type SortDirection = 'ascending' | 'descending';
 
@@ -39,12 +39,18 @@ const BOARD_ORDER: StateKey[] = [...WORK_ORDER, ...STATE_ORDER.filter((k) => !WO
 const ALWAYS: StateKey[] = ['to-do', 'in-progress', 'needs-review', 'ready-to-merge', 'done'];
 
 const stateKey = (t: TaskView): StateKey => safeState(t.state).key;
-const byId = (a: TaskView, b: TaskView) => a.id.localeCompare(b.id, 'en', { numeric: true });
+/** By id, and for the same id by project: two projects can both have a TSK-102. */
+const byId = (a: TaskView, b: TaskView) => a.id.localeCompare(b.id, 'en', { numeric: true }) || (a.project ?? '').localeCompare(b.project ?? '', 'en');
+/** The epic of a task among the tasks of all projects. */
+const epicKey = (t: TaskView): string => (t.epic && t.project ? `${t.project}/${t.epic}` : (t.epic ?? ''));
+/** True when the tasks come from more than one project. Then a card, a row and a filter name the project. */
+export const hasProjects = (tasks: readonly TaskView[]): boolean => new Set(tasks.map((t) => t.project ?? '')).size > 1;
 
 function valueOf(task: TaskView, group: string): string[] {
   if (group === 'state') return [stateKey(task)];
   if (group === 'priority') return [task.priority];
-  if (group === 'epic') return [task.epic ?? ''];
+  if (group === 'epic') return [epicKey(task)];
+  if (group === 'project') return [task.project ?? ''];
   if (group === 'people') return task.people === null ? [] : task.people.length ? task.people : [''];
   return [];
 }
@@ -57,12 +63,14 @@ export function filterGroupsOf(tasks: readonly TaskView[]): FilterGroup[] {
   const count = (group: string, value: string) => tasks.filter((t) => valueOf(t, group).includes(value)).length;
   const states = STATE_ORDER.map((k) => ({ value: k, label: STATES[k].label, count: count('state', k) })).filter((o) => o.count > 0);
   const priorities = PRIORITY_ORDER.map((p) => ({ value: p, label: PRIORITIES[p].label, count: count('priority', p) })).filter((o) => o.value !== 'unknown' || o.count > 0);
-  const epicIds = [...new Set(tasks.map((t) => t.epic ?? ''))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const epicIds = [...new Set(tasks.map(epicKey))].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   const epics = epicIds.map((e) => ({ value: e, label: e || 'No epic', count: count('epic', e) }));
-  const groups: FilterGroup[] = [
-    { key: 'state', label: 'State', options: states },
-    { key: 'priority', label: 'Priority', options: priorities },
-  ];
+  const groups: FilterGroup[] = [];
+  if (hasProjects(tasks)) {
+    const projects = [...new Set(tasks.map((t) => t.project ?? ''))].sort((a, b) => a.localeCompare(b, 'en'));
+    groups.push({ key: 'project', label: 'Project', options: projects.map((p) => ({ value: p, label: p || 'No project', count: count('project', p) })) });
+  }
+  groups.push({ key: 'state', label: 'State', options: states }, { key: 'priority', label: 'Priority', options: priorities });
   if (epics.length > 1) groups.push({ key: 'epic', label: 'Epic', options: epics });
   if (tasks.some((t) => t.people !== null)) {
     const names = [...new Set(tasks.flatMap((t) => valueOf(t, 'people')))].sort((a, b) => a.localeCompare(b, 'en'));
@@ -94,7 +102,7 @@ export function sortTasks(tasks: readonly TaskView[], sortBy: SortBy = 'id', dir
     // Ascending by priority starts with the highest one, as a reader expects from "sort by priority".
     if (sortBy === 'priority') return -PRIORITIES[t.priority].rank;
     if (sortBy === 'due') return t.due?.date ?? '9999-99-99';
-    if (sortBy === 'place') return places[t.id] ?? Number.MAX_SAFE_INTEGER;
+    if (sortBy === 'place') return places[taskKey(t)] ?? Number.MAX_SAFE_INTEGER;
     return 0;
   };
   const sign = direction === 'descending' ? -1 : 1;
@@ -113,6 +121,11 @@ export function groupTasks(tasks: readonly TaskView[], groupBy: GroupBy = 'state
   if (groupBy === 'priority') {
     return PRIORITY_ORDER.map((p) => ({ key: p, label: PRIORITIES[p].label, mark: null, tasks: sorted.filter((t) => t.priority === p) })).filter((g) => g.tasks.length > 0);
   }
-  const epics = [...new Set(sorted.map((t) => t.epic ?? ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'en', { numeric: true })));
-  return epics.map((e) => ({ key: e || 'none', label: e || 'No epic', mark: null, tasks: sorted.filter((t) => (t.epic ?? '') === e) }));
+  const last = (a: string, b: string) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b, 'en', { numeric: true }));
+  if (groupBy === 'project') {
+    const projects = [...new Set(sorted.map((t) => t.project ?? ''))].sort(last);
+    return projects.map((p) => ({ key: p || 'none', label: p || 'No project', mark: null, tasks: sorted.filter((t) => (t.project ?? '') === p) }));
+  }
+  const epics = [...new Set(sorted.map(epicKey))].sort(last);
+  return epics.map((e) => ({ key: e || 'none', label: e || 'No epic', mark: null, tasks: sorted.filter((t) => epicKey(t) === e) }));
 }

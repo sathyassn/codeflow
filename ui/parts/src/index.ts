@@ -9,7 +9,7 @@ export { TaskBoard, TaskList } from './work.js';
 export type { TaskBoardProps, TaskListProps } from './work.js';
 export { FilterBar, SidePanel } from './controls.js';
 export type { FilterBarProps, SidePanelProps } from './controls.js';
-export { applyFilters, filterGroupsOf, groupTasks, shownTotal, sortTasks } from './tasks.js';
+export { applyFilters, filterGroupsOf, groupTasks, hasProjects, shownTotal, sortTasks } from './tasks.js';
 export type { Chosen, FilterGroup, FilterOption, GroupBy, SortBy, SortDirection, TaskGroup } from './tasks.js';
 export { dayDiff, dayWord, dueWords, historyWords, timeWord } from './dates.js';
 export type { DueKey } from './dates.js';

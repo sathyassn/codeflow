@@ -228,6 +228,10 @@ export interface DueView {
 
 export interface TaskView {
   id: string;
+  /** The project of its board, from the options of `readBoard`. `null` when the board was read without one. */
+  project: string | null;
+  /** `repository.as_of` of its board: the time its days are counted from. */
+  asOf: string;
   title: string;
   epic: string | null;
   state: ShownState;
