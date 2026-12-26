@@ -3,7 +3,7 @@
 //! These rules refused until 4.3.0 and warn by default since. `codeflow
 //! update` moves none of them by itself, because it cannot tell a `block` a
 //! project chose from the one an earlier release wrote. It names them
-//! ([`notes`]), and `codeflow update --lighter-rules` moves them ([`lighten`])
+//! (`notes`), and `codeflow update --lighter-rules` moves them ([`lighten`])
 //! when somebody asks for it.
 
 use std::path::Path;
