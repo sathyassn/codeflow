@@ -12,12 +12,6 @@ erratum below, never an edit of the section.
 
 ## Errata
 
-- 2026-12-23, 4.2.0: two notes under "Fixed" promise more than the program
-  does. The guards wait 8 seconds only for the Git calls that carry a reading
-  deadline; every other Git call can run until the guard's own limit of 20
-  seconds ends it. In a presentation, a note you have just sent stays gone
-  after a reload only once the page has the answer to the submission and the
-  browser can store the draft.
 - 2026-09-27, 2.1.0: the `v2.1.0` tag and the published `source.tar.gz`
   identify different commits. The published archive is the release's source;
   the tag stays where it is. See "Public version baseline" in
