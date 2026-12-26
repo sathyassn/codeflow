@@ -16,10 +16,13 @@ test('StateSign: the chip carries the state for its colour', () => {
   assert.match(out, /^<span class="cfc-chip" data-state="done" data-key="done"/);
 });
 
-test('StateSign: the mark alone keeps its word for a screen reader', () => {
-  const out = html(StateSign, { state: task('TSK-105').state, form: 'mark' });
-  assert.match(out, /role="img"/);
-  assert.match(out, /aria-label="On hold"/);
+test('StateSign: a mark always has its word beside it, for every state and form', () => {
+  for (const t of boardModule.taskViews(board)) {
+    for (const form of ['sign', 'chip', 'mark']) {
+      const out = html(StateSign, { state: t.state, form });
+      assert.match(out, new RegExp(`<i class="cfc-mark"[^>]*aria-hidden="true"></i>${t.state.label}`), `${t.id} ${form}`);
+    }
+  }
 });
 
 test('StateSign: showReason adds the first reason of the export', () => {
@@ -86,8 +89,8 @@ test('Priority: each value has its word, and an unknown value is Unknown', () =>
   assert.match(html(Priority, { value: 'p1' }), /data-v="unknown"/);
 });
 
-test('Priority: the short form keeps the word for a screen reader', () => {
-  assert.match(html(Priority, { value: 'critical', short: true }), /<span class="cfc-vh">Priority: Critical<\/span>/);
+test('Priority: the word is never left out', () => {
+  assert.match(html(Priority, { value: 'critical', short: true }), /data-v="critical"[^>]*>Critical</);
 });
 
 test('QueuePlace: a place, and the words for no place', () => {

@@ -15,15 +15,14 @@ export const safeState = (state: ShownState): ShownState => (isReadState(state) 
 
 export interface StateSignProps extends PartProps {
   state: ShownState;
-  /** `sign`: mark and word. `chip`: the same on a filled ground. `mark`: the word only for a screen reader. */
-  form?: 'sign' | 'chip' | 'mark';
+  /** `sign`: mark and word. `chip`: the same on a filled ground. A mark never stands without its word. */
+  form?: 'sign' | 'chip';
   /** Shows the detail of the first reason after the word. */
   showReason?: boolean;
 }
 
 export function StateSign({ state, form = 'sign', showReason = false, className, id }: StateSignProps) {
   const s = safeState(state), mark = STATES[s.key].mark, reason = showReason ? s.reasons[0]?.detail : undefined;
-  if (form === 'mark') return <i id={id} className={cx('cfc-mark', className)} data-state={mark} data-key={s.key} role="img" aria-label={s.label} title={`${s.label}: ${s.help}`} />;
   return (
     <span id={id} className={cx(form === 'chip' ? 'cfc-chip' : 'cfc-st', className)} data-state={form === 'chip' ? mark : undefined} data-key={s.key} title={s.help}>
       <i className="cfc-mark" data-state={mark} aria-hidden="true" />
@@ -81,15 +80,13 @@ export function ReportedNote({ text, run, at, className, id }: ReportedNoteProps
 
 export interface PriorityProps extends PartProps {
   value: PriorityValue;
-  /** The sign alone. The word stays for a screen reader. */
-  short?: boolean;
 }
 
-export function Priority({ value, short = false, className, id }: PriorityProps) {
+export function Priority({ value, className, id }: PriorityProps) {
   const known = value in PRIORITIES ? value : 'unknown', label = PRIORITIES[known].label;
   return (
     <span id={id} className={cx('cfc-pri', className)} data-v={known} title={`Priority: ${label}`}>
-      {short ? <span className="cfc-vh">{`Priority: ${label}`}</span> : label}
+      {label}
     </span>
   );
 }

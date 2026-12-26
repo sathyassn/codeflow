@@ -19,7 +19,7 @@ The type check, the build, the tests and a browser check have not run yet.
 
 | Part | Shows |
 |---|---|
-| `StateSign` | The state of a task, an epic or a delivery, as a sign, a chip or a mark. |
+| `StateSign` | The state of a task, an epic or a delivery, as a sign or a chip. The mark always has its word beside it. |
 | `SourceMark` | Whether a value is verified, reported or unknown. |
 | `ReportedNote` | A text that an agent wrote, with its run and its time. |
 | `Priority` | The priority of a task or a delivery. |

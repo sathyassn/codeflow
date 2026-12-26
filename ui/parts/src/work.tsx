@@ -120,7 +120,6 @@ export function TaskList({ tasks, sortBy = 'id', sortDirection = 'ascending', on
           return (
             <li className="cfc-tr" key={t.id} data-state={state.key} data-pri={PRIORITIES[t.priority].rank}>
               <span>
-                <StateSign state={state} form="mark" />
                 {onOpen ? <button type="button" className="cfc-open cfc-t" onClick={() => onOpen(t)}>{t.title}</button> : <span className="cfc-t">{t.title}</span>}
                 <small>{t.id}</small>
               </span>

@@ -106,7 +106,6 @@ function Page() {
         <Section title="State sign">
           <div className="cfc-row">{STATE_ORDER.map((k) => <StateSign key={k} state={firstOf(k).state} />)}</div>
           <div className="cfc-row">{STATE_ORDER.map((k) => <StateSign key={k} state={firstOf(k).state} form="chip" />)}</div>
-          <div className="cfc-row">{STATE_ORDER.map((k) => <StateSign key={k} state={firstOf(k).state} form="mark" />)}</div>
           <div className="cfc-row"><StateSign state={firstOf('on-hold').state} showReason /></div>
           <p className="cfc-quiet">A state that was typed and not read from a board is drawn as Unknown:</p>
           <div className="cfc-row"><StateSign state={typed} showReason /></div>
@@ -130,7 +129,6 @@ function Page() {
 
         <Section title="Priority and place in the queue">
           <div className="cfc-row">{(['critical', 'high', 'normal', 'low', 'none', 'unknown'] as const).map((p) => <Priority key={p} value={p} />)}</div>
-          <div className="cfc-row">{(['critical', 'high', 'normal', 'low', 'none'] as const).map((p) => <Priority key={p} value={p} short />)}</div>
           <div className="cfc-row"><QueuePlace place={1} /><QueuePlace place={12} /><QueuePlace place={null} /></div>
         </Section>
 
