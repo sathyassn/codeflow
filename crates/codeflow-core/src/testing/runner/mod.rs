@@ -371,6 +371,15 @@ fn announce_start(target: &TargetConfig, mode: &str) {
     progress!("{}", start_line(&target.name, mode));
 }
 
+/// Sequential fail-fast stops on any target that did not pass by its
+/// supervised status, so a target that exits 0 and fails its cleanup check
+/// stops the run too; a target that could not run stops it as well.
+fn stops_fail_fast(result: &Result<TargetRunResult, TestingError>) -> bool {
+    result
+        .as_ref()
+        .map_or(true, |r| r.status() != TargetStatus::Passed)
+}
+
 fn run_sequential(
     targets: &[&TargetConfig],
     mode: &str,
@@ -381,7 +390,7 @@ fn run_sequential(
     for target in targets {
         announce_start(target, mode);
         let result = run_target(target, mode, project_dir);
-        let should_stop = fail_fast && result.as_ref().is_ok_and(|r| r.exit_code != 0);
+        let should_stop = fail_fast && stops_fail_fast(&result);
         results.push(result);
         if should_stop {
             break;
@@ -1544,6 +1553,52 @@ mod tests {
     use super::*;
     use crate::testing::config::{ModeCommand, RunnerType};
     use std::collections::BTreeMap;
+
+    /// Sequential fail-fast follows the supervised status: exit 0 with a
+    /// failed cleanup check stops the run; a pass, marked or not, does not.
+    #[test]
+    fn fail_fast_stops_on_a_cleanup_failure_with_exit_zero() {
+        let with_status = |status: TargetStatus, mark: bool| {
+            let mut info = deadline::Deadline::new(Duration::ZERO, false, 0, None).info;
+            info.status = status;
+            if mark {
+                info.cleanup_not_complete.push("late".into());
+            }
+            TargetRunResult {
+                supervision: Some(info),
+                termination_unconfirmed: false,
+                evidence: None,
+                target_name: "first".into(),
+                exit_code: 0,
+                error: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                duration_ms: 0,
+                report_path: None,
+                coverage_path: None,
+            }
+        };
+        for status in [
+            TargetStatus::CleanupIncomplete,
+            TargetStatus::NotConfirmed,
+            TargetStatus::TimedOut,
+        ] {
+            assert!(
+                stops_fail_fast(&Ok(with_status(status, false))),
+                "{status:?}"
+            );
+        }
+        assert!(!stops_fail_fast(&Ok(with_status(
+            TargetStatus::Passed,
+            false
+        ))));
+        assert!(!stops_fail_fast(&Ok(with_status(
+            TargetStatus::Passed,
+            true
+        ))));
+    }
 
     #[test]
     fn adoption_decision_stops_each_failed_child_and_names_the_target() {

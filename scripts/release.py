@@ -2600,7 +2600,16 @@ def take_fragment(path: Path, text: str) -> Path:
     except BaseException:
         private.unlink()  # Still the empty file made above.
         raise
-    if private.read_bytes() != text.encode("utf-8"):
+    # The caller learns of the move only from the return value, so a failed
+    # read gives the fragment its own name back before the error goes on.
+    try:
+        moved = private.read_bytes()
+    except BaseException as error:
+        kept = put_back({path: private})
+        if kept:
+            fail(" ".join([f"{FRAGMENT_DIR}/{path.name} could not be read after it was moved: {error}.", *kept]))
+        raise
+    if moved != text.encode("utf-8"):
         error = (
             f"{FRAGMENT_DIR}/{path.name} changed while `assemble` ran, so it stays; {CHANGELOG_PATH} holds "
             "its earlier text. Write the new text there too, remove the fragment and run `assemble` again"

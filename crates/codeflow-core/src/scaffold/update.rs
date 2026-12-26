@@ -1157,6 +1157,34 @@ fn update_entry(
     Ok(())
 }
 
+/// Carry the new default's `schema_version` into `user` when it is higher,
+/// with a note. Returns whether it moved. The project's own number is not
+/// shown; the new one is the shipped default's.
+fn advance_schema_version(
+    user: &mut serde_json::Value,
+    new_default: &serde_json::Value,
+    notes: &mut Vec<Shown>,
+) -> bool {
+    let (Some(user_sv), Some(new_sv)) = (
+        user.get("schema_version")
+            .and_then(serde_json::Value::as_u64),
+        new_default
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64),
+    ) else {
+        return false;
+    };
+    if new_sv <= user_sv {
+        return false;
+    }
+    user["schema_version"] = serde_json::Value::from(new_sv);
+    notes.push(shown!(
+        "schema_version advanced to {}",
+        Shown::number(new_sv)
+    ));
+    true
+}
+
 /// Additive key sync for schema-versioned, user-owned JSON (policy.json):
 /// keys present in the new shipped default but absent from BOTH the user's
 /// file and the old shipped default (baseline) are added with their default
@@ -1247,25 +1275,7 @@ fn sync_user_owned_json(
     notes.extend(migrated);
     notes.extend(recommended);
     notes.extend(unsupported_policy_notes(&user));
-    let mut schema_advanced = false;
-    if let (Some(user_sv), Some(new_sv)) = (
-        user.get("schema_version")
-            .and_then(serde_json::Value::as_u64),
-        new_default
-            .get("schema_version")
-            .and_then(serde_json::Value::as_u64),
-    ) {
-        if new_sv > user_sv {
-            user["schema_version"] = serde_json::Value::from(new_sv);
-            // The project's own number is not shown; the new one is the
-            // shipped default's.
-            notes.push(shown!(
-                "schema_version advanced to {}",
-                Shown::number(new_sv)
-            ));
-            schema_advanced = true;
-        }
-    }
+    let schema_advanced = advance_schema_version(&mut user, &new_default, &mut notes);
 
     // Splice only the added keys into the adopter's bytes; a migrated value
     // or a layout the splice cannot reproduce falls back to a rewrite.

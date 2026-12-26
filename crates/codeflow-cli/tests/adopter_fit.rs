@@ -1099,7 +1099,7 @@ fn project_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 }
 
 /// The command writes the project's policy file and nothing else: no other
-/// file of the project, and nothing in the user's CodeFlow home, whose
+/// file of the project, and nothing in the user's `CodeFlow` home, whose
 /// registry of projects stays as it is. Another command in the same project
 /// records it there.
 #[test]

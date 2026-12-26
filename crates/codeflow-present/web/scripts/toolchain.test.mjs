@@ -12,7 +12,7 @@ test("qualified runtime and direct Node invocations retain their contract", () =
 
 test("Node and npm version mismatches fail before asset generation", () => {
   assert.throws(() => assertToolchain({ ...qualified, node: "26.3.0" }, npm), /Node 26\.15\.1 is required/);
-  assert.throws(() => assertToolchain(qualified, "npm/11.16.0 node/v26.15.1"), /npm 11\.17\.0 is required/);
+  assert.throws(() => assertToolchain(qualified, "npm/11.16.0 node/v26.15.1"), /npm 11\.17\.0 is required; found 11\.16\.0\. Node 26\.15\.1 brings another npm: install the pinned one beside it with `npm install --global npm@11\.17\.0`, as CI does$/);
 });
 
 test("same Node version with different or absent compressors is rejected", () => {

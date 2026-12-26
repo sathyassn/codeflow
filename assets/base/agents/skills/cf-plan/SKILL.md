@@ -86,7 +86,9 @@ when a single outcome becomes one standalone task.
    finished. It never says when to start. Ready work starts at once when a
    place is free, and goes to main when it is ready, however early. Only a
    named real dependency holds work: another task it needs, a machine that is
-   taken, or a person's step. When a work item is planned,
+   taken, or a person's step. For a task of an epic, going to main means
+   landing on the epic's integration line as soon as it is ready; the line
+   reaches main as the epic breakdown below says. When a work item is planned,
    started, blocked, completed or cancelled, follow
    [the work lifecycle](../cf-method/references/project-organization.md#the-work-lifecycle):
    its standalone test decides between an epic and a standalone task, and it

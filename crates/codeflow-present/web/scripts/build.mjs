@@ -307,7 +307,7 @@ export function assertToolchain(versions = process.versions, userAgent = process
   }
   const npmVersion = userAgent?.match(/npm\/([^ ]+)/u)?.[1];
   if (npmVersion && npmVersion !== expectedNpm) {
-    throw new Error(`npm ${expectedNpm} is required; found ${npmVersion}`);
+    throw new Error(`npm ${expectedNpm} is required; found ${npmVersion}. Node ${expectedNode.slice(1)} brings another npm: install the pinned one beside it with \`npm install --global npm@${expectedNpm}\`, as CI does`);
   }
   for (const [name, expected] of Object.entries(expectedCompression)) {
     if (versions[name] !== expected) {

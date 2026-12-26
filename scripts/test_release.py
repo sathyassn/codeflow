@@ -4059,5 +4059,26 @@ class BootstrapLinkLineTests(unittest.TestCase):
             self.validate(changed)
 
 
+class TakeFragmentReadErrorTests(unittest.TestCase):
+    """A fragment whose read fails after its move gets its own name back."""
+
+    def test_a_read_error_after_the_move_puts_the_fragment_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fragment = Path(tmp) / "fix.md"
+            fragment.write_text("- A fix.\n", encoding="utf-8")
+            real_read = Path.read_bytes
+
+            def failing_read(path: Path) -> bytes:
+                if path.name.endswith(".removing"):
+                    raise OSError("disk read failed")
+                return real_read(path)
+
+            with mock.patch.object(Path, "read_bytes", failing_read):
+                with self.assertRaises(OSError):
+                    release.take_fragment(fragment, "- A fix.\n")
+            self.assertEqual(fragment.read_text(encoding="utf-8"), "- A fix.\n")
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["fix.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
