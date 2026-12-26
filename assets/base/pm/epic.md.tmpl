@@ -94,9 +94,14 @@ created: {{DATE}}
      profile (`cf-estimate`); otherwise leave it out. An epic is one coherent
      outcome built from meaningful Medium-to-Hard tasks, small enough that its
      finished part reaches main within a few days through checkpoint PRs;
-     about 5 to 10 tasks is a reference point for that, not a rule.
+     `cf-plan` gives the size rules for epics and tasks.
      `cf-plan` writes this section at breakdown; the expected mix is frozen
-     then. Copy it out of this comment as a `## Estimate` section here:
+     then. A target date says when we expect to be finished. It never says
+     when to start. Ready work starts at once when a place is free, and goes
+     to main when it is ready, however early. Only a named real dependency
+     holds work: another task it needs, a machine that is taken, or a
+     person's step. Copy it out of this comment as a `## Estimate` section
+     here:
 
      ## Estimate
      - spec_pin: <SPC-NNN or source>@<commit>

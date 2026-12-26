@@ -55,19 +55,35 @@ when a single outcome becomes one standalone task.
    and clear, no mannered prose (see `.codeflow/rules/writing.md`), in short
    prose and bullets, with a fenced ASCII figure where a flow or structure
    carries the point. Partition a task set by coherent durable outcomes and
-   direct dependencies; a batch is not an epic boundary. Size tasks by the
-   sizing test, which is guidance: a task is one noticeable outcome with its
-   own proof; siblings that share a cause, a code path or a proof merge,
-   keeping every criterion; a helper-only task folds into the task it helps;
-   a misfiled task moves to the epic that owns its outcome. No number caps a
-   task's size or a plan's task count, so each merge, fold or split is a
-   stated judgement. An epic is one coherent outcome built from meaningful
-   Medium-to-Hard tasks, small enough that its finished part reaches main
-   within a few days through checkpoint PRs; about 5 to 10 tasks is a
-   reference point for that, not a rule. Grade tasks by judgement: most are
-   Medium or Hard, an Easy task usually belongs with a sibling that shares its
-   cause, code path or proof, and a Very Hard task is split before claim.
-   Every task carries its own outcome and proof. When a work item is planned,
+   direct dependencies; a batch is not an epic boundary. Size epics and tasks
+   by these rules:
+   - Epic: one outcome a user or operator can see and use, which leaves main
+     valid when it lands alone. Usually 5 to 12 tasks. Fewer than 3: make it
+     single tasks. More than 15: look for a second outcome and split there.
+     The numbers are a guide and never the reason.
+   - Task: one result that can be shown and tested alone, through all layers
+     it needs, in one request one reader can read well. Usually 3 to 8
+     criteria.
+   - Split a task only for: value that can ship alone; an interface others
+     need first; a decision that holds one part; too big for one good read; a
+     risk of security, data or something that cannot be undone. Never by
+     layer, person, file or paper.
+   - Order: first what others need (contract, rights, tables, shared parts),
+     then the thinnest complete path a user can walk, then the further cases,
+     then limits and scale. Dependencies only where one task really uses the
+     result of the other.
+
+   Siblings that share a cause, a code path or a proof merge, keeping every
+   criterion; a helper-only task folds into the task it helps; a misfiled
+   task moves to the epic that owns its outcome. Each merge, fold or split is
+   a stated judgement. Grade tasks by judgement: most are Medium or Hard, an
+   Easy task usually belongs with a sibling that shares its cause, code path
+   or proof, and a Very Hard task is split before claim. Every task carries
+   its own outcome and proof. A target date says when we expect to be
+   finished. It never says when to start. Ready work starts at once when a
+   place is free, and goes to main when it is ready, however early. Only a
+   named real dependency holds work: another task it needs, a machine that is
+   taken, or a person's step. When a work item is planned,
    started, blocked, completed or cancelled, follow
    [the work lifecycle](../cf-method/references/project-organization.md#the-work-lifecycle):
    its standalone test decides between an epic and a standalone task, and it
