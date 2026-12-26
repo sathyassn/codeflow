@@ -950,6 +950,23 @@ class StandardFormTests(ArchiveCase):
                 self.refused("CHANGELOG-ARCHIVE.md links to docs/.*leads to no file")
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
+    def test_a_link_with_a_query_leads_to_its_file(self) -> None:
+        # The query and the fragment are no part of the file's name, in the
+        # worktree and in a commit. A name with an encoded number sign is
+        # still read whole.
+        self.repo.write("docs/guide one.md", "guide\n")
+        self.repo.write("docs/a#b.md", "a\n")
+        head = self.repo.commit("docs: pages")
+        links = (
+            "[a](docs/guide%20one.md?plain=1#usage) [b](docs/releasing.md?plain=1)\n"
+            "[c](docs/a%23b.md?plain=1)\n\n[d]: docs/releasing.md?raw=true#top\n"
+        )
+        for source in [self.repo.root, head]:
+            with self.subTest(source=str(source)):
+                release.validate_archive_links(source, links, cwd=self.repo.root)
+        with self.assertRaisesRegex(release.ReleaseError, "leads to no file"):
+            release.validate_archive_links(self.repo.root, "[x](docs/missing.md?plain=1)\n", cwd=self.repo.root)
+
     def test_a_link_out_of_the_repository_leads_to_no_file(self) -> None:
         for target in ["../outside.md", "/etc/hosts", ".."]:
             with self.subTest(target=target), self.assertRaisesRegex(release.ReleaseError, "leads to no file"):

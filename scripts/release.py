@@ -1482,6 +1482,35 @@ def published_snapshot(
     )
 
 
+# A link line at the end of a section, as releases before 4.3.0 read it.
+LEGACY_END_LINKS = re.compile(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z")
+
+
+def legacy_texts(
+    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+) -> dict[str, str]:
+    """The text of each version up to `through` without every link line at its
+    end. Releases before 4.3.0 recorded the digest of the bootstrap from this
+    text, so it is read the same way here."""
+    texts = {}
+    for section in changelog_sections(text, allow_legacy_unreleased=allow_legacy_unreleased, name=name):
+        if semver(section.version) <= semver(through):
+            raw = text[section.start : section.end].rstrip()
+            texts[section.version] = LEGACY_END_LINKS.sub("", raw).rstrip()
+    return texts
+
+
+def end_links(
+    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+) -> dict[str, str]:
+    """The link lines at the end of each version up to `through` that name no
+    version: the text that `published_texts` holds and `legacy_texts` leaves
+    out."""
+    present = published_texts(text, through, allow_legacy_unreleased=allow_legacy_unreleased, name=name)
+    legacy = legacy_texts(text, through, allow_legacy_unreleased=allow_legacy_unreleased, name=name)
+    return {version: body[len(legacy[version]) :] for version, body in present.items()}
+
+
 ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t\r]*$")  # `\r` in a checkout with CRLF.
 ERRATUM = re.compile(r"- (\d{4}-\d{2}-\d{2}), (\d+\.\d+\.\d+): \S")
 
@@ -1513,9 +1542,24 @@ def validate_published_sections(
     bootstrap_version = str(config["bootstrap"]["published"].get("version", ""))
     current = published_snapshot(text, baseline.version, name=name)
     if baseline.version == bootstrap_version:
+        # The recorded digest leaves out every link line at the end of a
+        # section. The lines that name no version are text, and are compared
+        # with the recorded source commit.
         expected = config["bootstrap"]["published"].get("changelog_sha256")
-        if not isinstance(expected, str) or hashlib.sha256(current.encode()).hexdigest() != expected:
+        recorded = "\n\n".join(legacy_texts(text, baseline.version, name=name).values())
+        if not isinstance(expected, str) or hashlib.sha256(recorded.encode()).hexdigest() != expected:
             fail(f"published changelog sections differ from the bounded historical bootstrap ({name})")
+        links = end_links(text, baseline.version, name=name)
+        if not any(links.values()):
+            return
+        source_text = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
+        source_links = end_links(source_text, baseline.version, allow_legacy_unreleased=True)
+        for version, own in links.items():
+            if source_links.get(version, "") != own:
+                fail(
+                    f"the link lines at the end of {version} in {name} differ from the recorded "
+                    f"source commit {baseline.source} of the bootstrap"
+                )
         return
     source_text = file_at_ref(baseline.source, "CHANGELOG.md", cwd=cwd).decode()
     source = published_snapshot(
@@ -1810,7 +1854,8 @@ def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> No
     committed = {} if isinstance(source, Path) else tree_kinds(source, "-r", cwd=cwd)
     for inline, defined in ARCHIVE_LINK.findall(archive):
         target = inline or defined
-        path = unquote(target.split("#", 1)[0])
+        # The query and the fragment are no part of the file's name.
+        path = unquote(re.split(r"[?#]", target, maxsplit=1)[0])
         if not path or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//", target):
             continue
         path = posixpath.normpath(path)
