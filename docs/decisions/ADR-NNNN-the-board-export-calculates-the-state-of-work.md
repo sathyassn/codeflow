@@ -67,18 +67,26 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    - `merge_on_main`: the commit and time of the merge on `main`, and the
      rule that found it.
    - `approved_commit`: the commit a review approved. Offline it is the
-     `reviewed` commit of the acceptance block in the record on `main`.
-     Online it is also the commit of the newest approving review on the
-     task's pull request. When both exist and differ, the value is
-     `unknown`.
+     `reviewed` commit of the acceptance block, read from the record at the
+     branch head when there is a branch, else from the record in the
+     working tree. Online it is also the commit of the newest approving
+     review on the task's pull request. For an open task, when both exist
+     and neither covers the head, the value is `unknown` with
+     `approval_disagrees`. For a task on `main` the record's value stands,
+     because a closed record often binds a later records commit.
+   - A commit covers the branch head when it is the head, or when the head
+     differs from it only by single-parent commits that change nothing but
+     the task's own record. The closeout that records a review is such a
+     commit on top of the reviewed one, as the acceptance binding already
+     requires.
    - `last_full_test`: the commit, kind (`local_full` or `hosted_ci`) and
-     result of the newest full test run for the task's branch. Local runs
-     are read from the CodeFlow home (`gate-runs/`), so this fact is
-     `this_machine` unless it comes from the host.
-   - `ready_to_merge` is `yes` when the branch head exists, is not on
-     `main`, equals the approved commit, and equals the commit of a passed
-     full test run. It is `no` when any of these is known to fail, and
-     `unknown` when one cannot be read.
+     result of the newest full test run of a commit of the branch's own.
+     Local runs are read from the CodeFlow home (`gate-runs/`), so this
+     fact is `this_machine` unless it comes from the host.
+   - `ready_to_merge` is `yes` when the branch head exists, has commits of
+     its own, is not on `main`, the approved commit covers it, and a passed
+     full test run covers it. It is `no` when any of these is known to
+     fail, and `unknown` when one cannot be read.
    - `on_main` is `proven`, `not_found` or `unknown`, from `merge_on_main`.
    - The task `state` is one of `done`, `in_progress`, `needs_review`,
      `ready_to_merge`, `on_hold`, `to_do` or `unknown`. A task is

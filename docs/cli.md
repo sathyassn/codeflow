@@ -745,6 +745,23 @@ its remotes live, so a narrow fetch cannot hide work.
 `codeflow follow` is described in the
 [coordination ledger reference](coordination-ledger.md#the-command).
 
+`codeflow board export` writes the `board/v1` document described in
+[the board/v1 format](architecture/work-boards.md).
+
+- Without `--offline` it also asks the Git host through `gh` for pull
+  requests, approving reviews and checks. When `gh` cannot answer, the
+  export still succeeds: the host facts are `null` with the reason
+  `host_failed`, and nothing read from Git changes.
+- With `--offline` it starts no network or host process. Two runs on the
+  same repository give the same bytes, because the document holds no clock
+  time and its `as_of` is the committer time of the commit read.
+- It writes nothing to the repository. Local full test runs are read from
+  the CodeFlow home, so another machine sees them as `unknown`.
+- `codeflow board check <file>` exits 0 for a valid document, and 1 with
+  the name of the first failing check for an unknown field, a missing stamp
+  field, counts that do not match the tasks, or a digest that does not
+  match.
+
 ### Delegate notes
 
 `codeflow delegate wait` has the exit contract a host polls:

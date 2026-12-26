@@ -121,6 +121,12 @@ The goal record is `project-management/goal.md`, read from the commit of
 | `approved_commit` | `commit`, `by` (`record` or `host_review`) | `reviewed` in the acceptance block, at the branch head when there is one | adds approving reviews on the pull request |
 | `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run` | full runs under the CodeFlow home | adds check runs on the pull request head |
 
+A review or a full test run covers the branch head when it names the head,
+or a commit from which the head differs only by commits that change nothing
+but the task's own record, such as the closeout that records the review.
+`ready_to_merge` is `yes` only when both an approval and a passed full test
+run cover the head.
+
 `found_by` is one of `branch_tip`, `merge_subject`, `squash_subject`,
 `line_merge`, `reviewed_commit` or `host_pr`; ADR-NNNN defines each rule.
 `commit` is the commit on the first-parent history of `main` that brought

@@ -69,6 +69,7 @@ from their area:
 | CAP-005 | integrate | engine | shipped |
 | CAP-007 | orient-session-summary | engine | shipped |
 | CAP-006 | recall-registry | engine | shipped |
+| CAP-018 | work-board-export | engine | building |
 | CAP-009 | cross-vendor-delegation | scaffold | shipped |
 | CAP-010 | duo-model-orchestration | scaffold | shipped |
 | CAP-013 | model-binding-evaluation | scaffold | shipped |
@@ -475,6 +476,36 @@ adrs: [ADR-0045]
 | Cross-repository view | from `~/.codeflow/registry.json`, a locked registry updated on every command run and read lazily at query time, with no daemon |
 
 Detail: [commands](cli.md).
+
+#### work-board-export
+
+```yaml
+id: CAP-018
+name: work-board-export
+area: engine
+status: building
+verified_by: ["codeflow-core tests/board_export.rs", "cargo test board::"]
+epics: [EPC-064]
+adrs: [ADR-NNNN]
+```
+
+`codeflow board export` writes one `board/v1` JSON document for the
+repository: its goal, its epics and tasks, and the state of each task.
+
+- Every state is calculated from Git, local test runs, review records and,
+  online, the Git host. No person or model types a state, and the format
+  has no field for one.
+- A source that is missing or old gives `unknown` with a fixed reason key.
+  A task whose record says `complete` with no merge found on `main` is
+  marked `not_proven`.
+- Each fact says whether another machine can see it: `repository`, `host`
+  or `this_machine`.
+- `--offline` starts no network or host process, and the same repository
+  gives the same bytes. `codeflow board check` refuses a document with an
+  unknown field or a digest that does not match.
+
+Detail: [the board/v1 format](architecture/work-boards.md) and
+[commands](cli.md).
 
 ### Delegate
 
