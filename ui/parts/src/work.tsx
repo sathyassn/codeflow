@@ -1,6 +1,6 @@
 // Board and list: the same tasks as cards in columns, or as rows.
 import { useId } from 'react';
-import { PRIORITIES } from '../../board/index.js';
+import { isOnMain, PRIORITIES } from '../../board/index.js';
 import type { TaskView } from '../../board/index.js';
 import { cx, Priority, QueuePlace, safeState, StateSign, type PartProps } from './marks.js';
 import { DueDate, EmptyState } from './surfaces.js';
@@ -72,7 +72,7 @@ function TaskCard({ task, asOf, place, onOpen }: { task: TaskView; asOf: string;
         {place !== undefined ? <QueuePlace place={place} /> : null}
         <StateSign state={state} />
         <People people={task.people} />
-        <DueDate due={task.due} asOf={asOf} done={state.key === 'done'} />
+        <DueDate due={task.due} asOf={asOf} done={isOnMain(state.key)} />
       </span>
     </>
   );
@@ -126,7 +126,7 @@ export function TaskList({ tasks, sortBy = 'id', sortDirection = 'ascending', on
               <StateSign state={state} />
               <Priority value={t.priority} />
               {places?.[t.id] !== undefined ? <QueuePlace place={places[t.id] ?? null} /> : <span className="cfc-quiet" />}
-              <DueDate due={t.due} asOf={asOf} done={state.key === 'done'} />
+              <DueDate due={t.due} asOf={asOf} done={isOnMain(state.key)} />
               <span><People people={t.people} /></span>
             </li>
           );

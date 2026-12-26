@@ -28,8 +28,22 @@ test('each value of the export maps to its state key', () => {
     'TSK-107': 'done-merge-not-recorded',
     'TSK-108': 'cancelled',
     'TSK-109': 'unknown',
-    'TSK-110': 'done',
+    'TSK-110': 'merged',
   });
+});
+
+test('Merged: the work is proved on main and the record is still open', () => {
+  const merged = task('TSK-110').state;
+  assert.equal(merged.label, 'Merged');
+  assert.equal(merged.source.kind, 'verified');
+  assert.deepEqual(merged.reasons.at(-1), { key: 'record_open', detail: 'the record says todo' });
+  assert.equal(boardModule.isReadState(merged), true);
+  assert.equal(boardModule.isOnMain(merged.key), true);
+  const doc = sampleJson();
+  doc.tasks.find((t) => t.id === 'TSK-110').record_status = { value: null, source: null, visibility: null, missing: { key: 'record_unreadable', detail: 'the record cannot be read' } };
+  assert.equal(boardModule.taskViews(readBoard(doc)).find((t) => t.id === 'TSK-110').state.key, 'done');
+  // A record that says complete without a merge stays Not proven, never Merged.
+  assert.equal(task('TSK-107').state.label, 'Not proven');
 });
 
 test('the sample holds every state key, and the map holds words for each', () => {
@@ -112,7 +126,8 @@ test('a board without a goal has no deliveries', () => {
 
 test('countStates gives one number for each key and counts a typed state as unknown', () => {
   const counts = countStates(tasks);
-  assert.equal(counts.done, 2);
+  assert.equal(counts.done, 1);
+  assert.equal(counts.merged, 1);
   assert.equal(counts['done-merge-not-recorded'], 1);
   assert.equal(counts.cancelled, 1);
   assert.equal(Object.values(counts).reduce((a, b) => a + b, 0), tasks.length);

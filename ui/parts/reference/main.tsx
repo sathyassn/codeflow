@@ -2,7 +2,7 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from './sample-board.json' with { type: 'json' };
-import { boardSource, countStates, deliveryViews, readBoard, STATE_ORDER, taskViews } from '../../board/index.js';
+import { boardSource, countStates, deliveryViews, isOnMain, readBoard, STATE_ORDER, taskViews } from '../../board/index.js';
 import type { ShownState, Source, TaskView } from '../../board/index.js';
 import {
   applyFilters,
@@ -172,7 +172,7 @@ function Page() {
               <>
                 <div className="cfc-row"><span className="cfc-mono">{open.id}</span><StateSign state={open.state} /><Priority value={open.priority} /></div>
                 <SourceMark source={open.state.source} />
-                <DueDate due={open.due} asOf={asOf} done={open.state.key === 'done'} />
+                <DueDate due={open.due} asOf={asOf} done={isOnMain(open.state.key)} />
                 <ul className="cfc-list">{open.state.reasons.map((r) => <li className="cfc-item" key={r.key + r.detail}>{r.detail}</li>)}</ul>
               </>
             ) : null}

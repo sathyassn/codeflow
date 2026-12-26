@@ -89,5 +89,5 @@ The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
 
 - No test runs in a browser yet. The tests render each part to markup on the server.
 - `MANIFEST.json` does not list `look/states.json` or `parts/parts.css`.
-- The states Merged, Archived and Replaced are not part of this version.
+- The states Archived and Replaced are not part of this version.
 - The package is private and is not published to a registry.

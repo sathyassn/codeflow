@@ -113,7 +113,18 @@ function fromResult(result: Calculated<string> | null, notProven: boolean, board
   return shown(key, result.reasons, ok);
 }
 
-export const taskState = (task: BoardTask, board: Board): ShownState => fromResult(task.state, task.not_proven === true, board);
+/** True for the two states of work that is on main: Done and Merged. */
+export const isOnMain = (key: StateKey): boolean => key === 'done' || key === 'merged';
+
+/**
+ * Merged: the export proved the work on main (`state` is `done`) and the record does not say `complete` yet.
+ * Both facts come from the board. A record status that the board could not read leaves the state at Done.
+ */
+export function taskState(task: BoardTask, board: Board): ShownState {
+  const state = fromResult(task.state, task.not_proven === true, board), record = task.record_status.value;
+  if (state.key !== 'done' || record === null || record === 'complete') return state;
+  return shown('merged', [...state.reasons, { key: 'record_open', detail: `the record says ${record}` }], state.source);
+}
 export const epicState = (epic: BoardEpic, board: Board): ShownState => fromResult(epic.state, false, board);
 
 // ---------- views
@@ -148,7 +159,7 @@ export function taskViews(board: Board): TaskView[] {
       priority: priorityOf(t.priority.value, t.priority.missing?.key ?? null),
       people: names ? (t.people.value ?? []) : null,
       due: t.epic ? dueOfEpic(epics.get(t.epic), board) : null,
-      waitingFor: t.depends_on.filter((id) => states.get(id)?.key !== 'done'),
+      waitingFor: t.depends_on.filter((id) => { const key = states.get(id)?.key; return key === undefined || !isOnMain(key); }),
       blockers: t.blockers.value ?? [],
       mergedAt: t.facts.merge_on_main.value?.time ?? null,
     }))

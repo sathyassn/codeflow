@@ -148,6 +148,7 @@ export type StateKey =
   | 'needs-review'
   | 'ready-to-merge'
   | 'done'
+  | 'merged'
   | 'done-merge-not-recorded'
   | 'cancelled'
   | 'unknown';

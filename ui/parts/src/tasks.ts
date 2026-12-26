@@ -33,7 +33,7 @@ export interface TaskGroup {
 
 const PRIORITY_ORDER: PriorityValue[] = ['critical', 'high', 'normal', 'low', 'none', 'unknown'];
 /** Columns of a board from left to right. */
-const BOARD_ORDER: StateKey[] = ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'done', 'done-merge-not-recorded', 'unknown', 'cancelled'];
+const BOARD_ORDER: StateKey[] = ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'merged', 'done', 'done-merge-not-recorded', 'unknown', 'cancelled'];
 /** A board always shows these columns, also when they are empty. */
 const ALWAYS: StateKey[] = ['to-do', 'in-progress', 'needs-review', 'ready-to-merge', 'done'];
 

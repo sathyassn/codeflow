@@ -3,6 +3,7 @@
   "note": "The one map from the values of a board/v1 export to the words on a screen. Every tool reads it here. No screen has a map of its own.",
   "order": [
     "done",
+    "merged",
     "ready-to-merge",
     "needs-review",
     "in-progress",
@@ -47,6 +48,12 @@
       "label": "Done",
       "help": "The work is on main",
       "mark": "done",
+      "counted": true
+    },
+    "merged": {
+      "label": "Merged",
+      "help": "The work is on main. The record is still open",
+      "mark": "merged",
       "counted": true
     },
     "done-merge-not-recorded": {

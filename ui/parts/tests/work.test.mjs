@@ -13,7 +13,7 @@ test('applyFilters: cancelled tasks show only when the state filter names them',
 });
 
 test('applyFilters: values add up inside a group and narrow between groups', () => {
-  assert.deepEqual(ids(applyFilters(tasks, { state: ['done', 'to-do'] })), ['TSK-104', 'TSK-106', 'TSK-110']);
+  assert.deepEqual(ids(applyFilters(tasks, { state: ['done', 'merged', 'to-do'] })), ['TSK-104', 'TSK-106', 'TSK-110']);
   assert.deepEqual(ids(applyFilters(tasks, { state: ['done', 'to-do'], epic: ['EPC-004'] })), ['TSK-106']);
   assert.deepEqual(ids(applyFilters(tasks, { priority: ['none'] })), ['TSK-104', 'TSK-107']);
   assert.deepEqual(ids(applyFilters(tasks, { people: ['pier-ops'] })), ['TSK-102', 'TSK-105', 'TSK-109']);
@@ -51,7 +51,7 @@ test('sortTasks: by priority the highest comes first, and the id breaks a tie', 
 
 test('groupTasks: by state the five work columns always stand, the others only with a task', () => {
   const open = applyFilters(tasks, {});
-  assert.deepEqual(groupTasks(open, 'state').map((g) => g.key), ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'done', 'done-merge-not-recorded', 'unknown']);
+  assert.deepEqual(groupTasks(open, 'state').map((g) => g.key), ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'merged', 'done', 'done-merge-not-recorded', 'unknown']);
   assert.deepEqual(groupTasks([tasks[0]], 'state').map((g) => [g.key, g.tasks.length]), [['to-do', 0], ['in-progress', 1], ['needs-review', 0], ['ready-to-merge', 0], ['done', 0]]);
   assert.deepEqual(groupTasks(open, 'priority').map((g) => g.label), ['Critical', 'High', 'Normal', 'Low', 'No priority']);
   assert.deepEqual(groupTasks(open, 'epic').map((g) => g.label), ['EPC-004', 'EPC-005', 'No epic']);
@@ -60,7 +60,7 @@ test('groupTasks: by state the five work columns always stand, the others only w
 test('TaskBoard: one named column for each state, with its count and its cards', () => {
   const out = html(TaskBoard, { tasks: applyFilters(tasks, {}), asOf, places });
   assert.match(out, /^<div class="cfc-board" data-group="state" style="--cols:8">/);
-  assert.equal(out.match(/<section class="cfc-column"/g).length, 8);
+  assert.equal(out.match(/<section class="cfc-column"/g).length, 9);
   assert.match(out, /<h3 id="[^"]+"><i class="cfc-mark" data-state="needs-review" aria-hidden="true"><\/i>Needs review<span class="cfc-count">1<\/span><\/h3>/);
   const heads = [...out.matchAll(/aria-labelledby="([^"]+)"/g)].map((m) => m[1]);
   for (const head of heads) assert.ok(out.includes(`<h3 id="${head}">`), head);

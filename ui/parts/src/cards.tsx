@@ -91,7 +91,7 @@ export function ProjectRow({ name, counts, next = null, source, asOf, href, onOp
       ) : (
         <span className="cfc-quiet">No tasks</span>
       )}
-      <span className="cfc-num">{`${counts.done} of ${all} done`}</span>
+      <span className="cfc-num">{`${counts.done + counts.merged} of ${all} done`}</span>
       {aside.length > 0 ? <span className="cfc-quiet">{aside.map((k) => `${counts[k]} ${STATES[k].label}`).join(', ')}</span> : null}
       <SourceMark source={source} short />
     </div>

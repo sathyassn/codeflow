@@ -116,8 +116,8 @@ test('ProjectRow: counts as a bar with a name, the next delivery, and the age of
   const counts = boardModule.countStates(tasks);
   const out = html(ProjectRow, { name: 'Ferry app', counts, next: deliveries[0], source, asOf });
   assert.match(out, /^<div class="cfc-item cfc-project">/);
-  assert.match(out, /role="img" aria-label="Ferry app: 2 Done, 1 Ready to merge, 1 Needs review, 1 In progress, 1 To do, 1 On hold"/);
-  assert.match(out, /<i data-k="done" style="--v:2" title="2 Done"><\/i>/);
+  assert.match(out, /role="img" aria-label="Ferry app: 1 Done, 1 Merged, 1 Ready to merge, 1 Needs review, 1 In progress, 1 To do, 1 On hold"/);
+  assert.match(out, /<i data-k="done" style="--v:1" title="1 Done"><\/i><i data-k="merged" style="--v:1" title="1 Merged"><\/i>/);
   assert.match(out, /2 of 7 done/);
   assert.match(out, /1 Not proven, 1 Unknown, 1 Cancelled/);
   assert.match(out, /Next delivery: A traveller pays with a saved card/);
