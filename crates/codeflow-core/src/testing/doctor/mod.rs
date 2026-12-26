@@ -454,6 +454,8 @@ mod tests {
             timeout_seconds: None,
             stall_timeout_seconds: None,
             cleanup_grace_seconds: None,
+            cleanup_records_seconds: None,
+            cleanup_incomplete: None,
             structural: None,
             tags: Vec::new(),
             test_files: Vec::new(),

@@ -297,6 +297,17 @@ erratum below, never an edit of the section.
   rebase still takes one `git cherry` process each, and a shallow clone is as
   slow as before.
 
+<!-- codeflow:release-impact minor -->
+- **A target whose test passed is no longer failed because the run's lock
+  records were written slowly.** On a busy disk `codeflow test` reported
+  "cleanup incomplete (exit -1)" for such a target. The record update now has
+  its own limit, `cleanup_records_seconds`, 60 seconds by default, counted
+  from its own start. Past that limit the target stays passed and shows "ok,
+  clean-up not complete" with the process group that is left, in the summary
+  and in `result.json`. Set `cleanup_incomplete` to `block` to fail it
+  instead. The real exit code is reported, a failed test stays failed, and a
+  target whose exit status could not be read is "not confirmed" (TSK-1812).
+
 <!-- codeflow:release-impact patch -->
 - **Fixes a race in the interrupted-workflow test of the docs portal.** In
   `tests/adapter.test.mjs`, the stand-in child program wrote its

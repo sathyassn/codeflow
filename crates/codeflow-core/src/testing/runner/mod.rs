@@ -146,17 +146,19 @@ fn run_target_with_workers(
             });
         }
     }
-    if target
-        .cleanup_grace_seconds
-        .is_some_and(|v| v == 0 || v > deadline::MAX_CLEANUP_GRACE_SECONDS)
-    {
-        return Err(TestingError::ConfigInvalid {
-            path: project_dir.join(".codeflow/test-config.json"),
-            message: format!(
-                "cleanup_grace_seconds must be in 1..={}",
-                deadline::MAX_CLEANUP_GRACE_SECONDS
-            ),
-        });
+    for (key, value) in [
+        ("cleanup_grace_seconds", target.cleanup_grace_seconds),
+        ("cleanup_records_seconds", target.cleanup_records_seconds),
+    ] {
+        if value.is_some_and(|v| v == 0 || v > deadline::MAX_CLEANUP_GRACE_SECONDS) {
+            return Err(TestingError::ConfigInvalid {
+                path: project_dir.join(".codeflow/test-config.json"),
+                message: format!(
+                    "{key} must be in 1..={}",
+                    deadline::MAX_CLEANUP_GRACE_SECONDS
+                ),
+            });
+        }
     }
     let mode_cmd = target
         .modes
@@ -210,6 +212,9 @@ fn run_target_with_workers(
     };
     for detail in &outcome.supervision.cleanup_details {
         let _ = writeln!(stderr, "[codeflow test] cleanup: {detail}");
+    }
+    for detail in &outcome.supervision.cleanup_not_complete {
+        let _ = writeln!(stderr, "[codeflow test] clean-up not complete: {detail}");
     }
     let exit_code = outcome.exit_code;
     Ok(TargetRunResult {
@@ -1197,6 +1202,13 @@ fn spawn_command(
             .cleanup_grace_seconds
             .unwrap_or(deadline::DEFAULT_CLEANUP_GRACE_SECONDS),
     );
+    limits.cleanup_records = Duration::from_secs(
+        target
+            .cleanup_records_seconds
+            .unwrap_or(deadline::DEFAULT_CLEANUP_RECORDS_SECONDS),
+    );
+    limits.cleanup_block =
+        target.cleanup_incomplete == Some(crate::testing::config::CleanupIncomplete::Block);
     spawn_prepared(
         cmd,
         &target.name,
@@ -1611,6 +1623,8 @@ mod tests {
             timeout_seconds: None,
             stall_timeout_seconds: None,
             cleanup_grace_seconds: None,
+            cleanup_records_seconds: None,
+            cleanup_incomplete: None,
             structural: None,
             tags: Vec::new(),
             test_files: Vec::new(),
@@ -2031,7 +2045,9 @@ else:
             result.termination_unconfirmed,
             "a closed pipe cannot prove termination"
         );
-        assert_ne!(result.exit_code, 0);
+        // The target's own exit code is reported, never replaced by -1
+        // (TSK-1812); the status alone carries the incomplete cleanup.
+        assert_eq!(result.exit_code, 0);
         assert_eq!(result.supervision.status, TargetStatus::CleanupIncomplete);
         assert!(result
             .supervision

@@ -410,6 +410,10 @@ Cleanup has a grace, `cleanup_grace_seconds`, default five seconds; the gate
 kills a supervised group still running at half of it. An open descendant pipe or unconfirmed
 termination cannot turn a timeout into a pass. The run report retains
 `termination_unconfirmed` for the allocation/lease consumer (TSK-1279).
+A target that reads "ok, clean-up not complete" passed, but the run's lock
+records were not updated within `cleanup_records_seconds` (default 60); check
+the disk load, and raise that limit or set `cleanup_incomplete` to `block` in
+`.codeflow/test-config.json` (TSK-1812).
 
 If all target commands pass but tracked files change during the gate, the
 block names those files. Review and commit the intended generated changes,

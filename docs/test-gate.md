@@ -146,6 +146,8 @@ continue executing their targets until their dependencies are declared.
 | `requires` and `outputs` | Producer relationships and their output files. A missing or changed producer output executes the consumer and its prerequisites |
 | `timeout_seconds` | Base deadline, default 600 seconds. Heavy targets have a ceiling four times this value; light targets retain a fixed deadline |
 | `cleanup_grace_seconds` | Time allowed after a target stops for termination, reaping and pipe draining, default 5 seconds, from 1 through 3600. On Unix a supervised process group still running at half this time is killed; on Windows the target's job is terminated when it stops. Cleanup that does not finish is a non-pass |
+| `cleanup_records_seconds` | Time allowed for the update of the run's lock records after the target ended, default 60 seconds, from 1 through 3600. It counts from the start of that update, so the steps before it never use it up |
+| `cleanup_incomplete` | `warn` (default) or `block`. When the test passed, its exit status was read as 0 and its processes ended, but the record update did not finish in `cleanup_records_seconds`: `warn` keeps the target passed with the mark "clean-up not complete", which names the process group and target that are left; `block` fails the target. A failed test stays failed, and a target whose exit status was not read is "not confirmed", never passed |
 | `stall_timeout_seconds` | Heavy-target inactivity window, default 300 seconds. Early stalls require valid scoped CPU accounting; otherwise the run explicitly uses its ceiling |
 
 `timeout_seconds` and `stall_timeout_seconds` accept integers from 1 through 4611686018427386 seconds.

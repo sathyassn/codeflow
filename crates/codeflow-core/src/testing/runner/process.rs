@@ -4,6 +4,69 @@ use super::{CommandOutcome, TestingError, POLL_INTERVAL};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// Names the record update at the start of a target in its error text.
+const START_STEP: &str = "record update at the start of the target";
+/// Names the record update after the target ended in its error text.
+const END_STEP: &str = "record update at the end of the target";
+
+/// The deadline of the record update after a target ended: its own limit,
+/// counted from the moment the update starts (TSK-1812).
+fn records_deadline(now: Instant, limit: Duration) -> Instant {
+    now.checked_add(limit).unwrap_or(now)
+}
+
+/// What the runner knows when a target has ended and its cleanup is over.
+struct EndOfTarget {
+    /// The target's own exit code, read before cleanup; `None` when the
+    /// runner could not read its end status.
+    exit: Option<i32>,
+    /// Termination, reaping and pipe draining finished without error.
+    termination_clean: bool,
+    /// The record update after the end did not finish in its limit.
+    records_error: Option<String>,
+    /// `cleanup_incomplete: block`.
+    block: bool,
+    pid: u32,
+    name: String,
+}
+
+/// Settle a target's status from its own end status and its cleanup, and
+/// return the exit code to report. Cleanup never turns a failed test green,
+/// and the real exit code is reported, never replaced by -1 (TSK-1812).
+fn classify_end(info: &mut super::deadline::Supervision, ended: EndOfTarget) -> i32 {
+    let timed_out = matches!(info.status, TargetStatus::Stalled | TargetStatus::TimedOut);
+    if info.status == TargetStatus::Passed {
+        match ended.exit {
+            None => info.status = TargetStatus::NotConfirmed,
+            Some(code) if code != 0 => info.status = TargetStatus::Failed,
+            Some(_) if !ended.termination_clean => {
+                info.status = TargetStatus::CleanupIncomplete;
+            }
+            Some(_) => {}
+        }
+    }
+    if let Some(error) = ended.records_error {
+        let left = format!(
+            "{error}; left: the run's lock records still list process group {} ({})",
+            ended.pid,
+            crate::git::display_text(&ended.name)
+        );
+        if info.status == TargetStatus::Passed && !ended.block {
+            info.cleanup_not_complete.push(left);
+        } else {
+            if info.status == TargetStatus::Passed {
+                info.status = TargetStatus::CleanupIncomplete;
+            }
+            info.cleanup_details.push(left);
+        }
+    }
+    if timed_out {
+        super::TIMEOUT_EXIT_CODE
+    } else {
+        ended.exit.unwrap_or(-1)
+    }
+}
+
 /// Scoped CPU observation. Exit-sensitive anomalies are re-checked before
 /// they invalidate termination evidence from the original group.
 pub(super) struct CpuObservation {
@@ -116,7 +179,10 @@ pub(super) fn run_observed(
         if let Err(error) = complete_bookkeeping_before(record_by, move |until| {
             crate::testing::gate_guard::target_group_started_before(pid, until)
         }) {
-            deadline.info.cleanup_details.push(error);
+            deadline
+                .info
+                .cleanup_details
+                .push(format!("{START_STEP}: {error}"));
         }
     }
     // On Windows the target's tree ends with this process. With no fence
@@ -419,15 +485,16 @@ pub(super) fn run_observed(
     if !termination_confirmed {
         cleanup_errors.push("process-tree termination unconfirmed".into());
     }
+    // The record update after the target ended. Its error is kept apart
+    // from the termination errors above: the processes have ended, and the
+    // target's own end status is already read.
+    #[allow(unused_mut)]
+    let mut records_error: Option<String> = None;
     #[cfg(unix)]
     if termination_confirmed {
-        let finish_by = start
-            .checked_add(
-                stop.expect("cleanup follows a stop")
-                    .min(deadline.ceiling)
-                    .saturating_add(grace),
-            )
-            .unwrap_or_else(Instant::now);
+        // The update has its own limit, counted from its own start, so the
+        // drain step above never uses up its time (TSK-1812).
+        let finish_by = records_deadline(Instant::now(), deadline.cleanup_records);
         let pid = child.id();
         #[cfg(target_os = "linux")]
         let group = cgroup.take();
@@ -453,7 +520,7 @@ pub(super) fn run_observed(
                 Err(failures.join("; "))
             }
         }) {
-            cleanup_errors.push(error);
+            records_error = Some(format!("{END_STEP}: {error}"));
         }
     }
     let ordinary_exit = status
@@ -467,26 +534,17 @@ pub(super) fn run_observed(
     };
     #[cfg(not(unix))]
     let signal = None;
-    if deadline.info.status == TargetStatus::Passed && ordinary_exit != 0 {
-        deadline.info.status = TargetStatus::Failed;
-    }
-    if deadline.info.status == TargetStatus::Passed
-        && (!cleanup_errors.is_empty() || !deadline.info.cleanup_details.is_empty())
-    {
-        deadline.info.status = TargetStatus::CleanupIncomplete;
-    }
+    let termination_clean = cleanup_errors.is_empty() && deadline.info.cleanup_details.is_empty();
     deadline.info.cleanup_details.extend(cleanup_errors);
-    let timed_out = matches!(
-        deadline.info.status,
-        TargetStatus::Stalled | TargetStatus::TimedOut
-    );
-    let exit_code = if timed_out {
-        super::TIMEOUT_EXIT_CODE
-    } else if deadline.info.status == TargetStatus::CleanupIncomplete {
-        -1
-    } else {
-        ordinary_exit
+    let ended = EndOfTarget {
+        exit: status.as_ref().map(|_| ordinary_exit),
+        termination_clean,
+        records_error,
+        block: deadline.cleanup_block,
+        pid: child.id(),
+        name: target_name.to_string(),
     };
+    let exit_code = classify_end(&mut deadline.info, ended);
     if status.is_none() {
         // Preserve reaping ownership after bounded return. The controller never
         // joins this helper; termination remains explicitly unconfirmed.
@@ -573,4 +631,131 @@ pub(crate) fn complete_bookkeeping_before(
         return Err("target group bookkeeping completed after the shared deadline".into());
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn passed() -> super::super::deadline::Supervision {
+        Deadline::new(Duration::from_secs(10), false, 300, None).info
+    }
+
+    fn ended(exit: Option<i32>, records_error: Option<&str>, block: bool) -> EndOfTarget {
+        EndOfTarget {
+            exit,
+            termination_clean: true,
+            records_error: records_error.map(str::to_string),
+            block,
+            pid: 4242,
+            name: "js-control".into(),
+        }
+    }
+
+    /// TSK-1812 AC-1: the record update keeps its whole own limit, counted
+    /// from its own start, however long the drain step before it took.
+    #[test]
+    fn the_record_update_limit_counts_from_its_own_start() {
+        let target_end = Instant::now();
+        let drained = target_end + Duration::from_secs(5);
+        let limit = Duration::from_secs(60);
+        assert_eq!(records_deadline(drained, limit), drained + limit);
+        assert!(records_deadline(drained, limit) > target_end + Duration::from_secs(5));
+    }
+
+    /// A record update below its limit leaves a passed target passed, with
+    /// no mark.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_record_update_below_its_limit_stays_passed() {
+        let bookkeeping = complete_bookkeeping_before(
+            records_deadline(Instant::now(), Duration::from_secs(5)),
+            |_| {
+                std::thread::sleep(Duration::from_millis(200));
+                Ok(())
+            },
+        );
+        let mut info = passed();
+        let exit = classify_end(
+            &mut info,
+            ended(Some(0), bookkeeping.err().as_deref(), false),
+        );
+        assert_eq!((info.status, exit), (TargetStatus::Passed, 0));
+        assert!(info.cleanup_not_complete.is_empty(), "{info:?}");
+    }
+
+    /// Above the limit, with the end status known and 0: passed, with the
+    /// mark naming the process and what was left; the exit code stays 0.
+    #[cfg(unix)]
+    #[test]
+    fn a_record_update_past_its_limit_marks_a_passed_target() {
+        let error = complete_bookkeeping_before(
+            records_deadline(Instant::now(), Duration::from_millis(50)),
+            |_| {
+                std::thread::sleep(Duration::from_millis(500));
+                Ok(())
+            },
+        )
+        .expect_err("the update ran past its limit");
+        let mut info = passed();
+        let exit = classify_end(
+            &mut info,
+            ended(Some(0), Some(&format!("{END_STEP}: {error}")), false),
+        );
+        assert_eq!((info.status, exit), (TargetStatus::Passed, 0));
+        let mark = info.cleanup_not_complete.join("\n");
+        assert!(mark.contains(END_STEP), "{mark}");
+        assert!(mark.contains("process group 4242 (js-control)"), "{mark}");
+        assert!(info.cleanup_details.is_empty(), "{info:?}");
+    }
+
+    /// The same with `cleanup_incomplete: block`: the target fails, and its
+    /// real exit code is still reported.
+    #[test]
+    fn block_fails_a_passed_target_whose_record_update_was_late() {
+        let mut info = passed();
+        let exit = classify_end(&mut info, ended(Some(0), Some("late"), true));
+        assert_eq!((info.status, exit), (TargetStatus::CleanupIncomplete, 0));
+        assert!(info.cleanup_not_complete.is_empty());
+        assert!(info.cleanup_details.iter().any(|d| d.contains("4242")));
+    }
+
+    /// A failed test stays failed, whatever the cleanup did.
+    #[test]
+    fn a_failed_test_with_a_slow_cleanup_stays_failed() {
+        for block in [false, true] {
+            let mut info = passed();
+            let exit = classify_end(&mut info, ended(Some(3), Some("late"), block));
+            assert_eq!((info.status, exit), (TargetStatus::Failed, 3));
+            assert!(info.cleanup_not_complete.is_empty());
+        }
+    }
+
+    /// With the end status unknown, a pass is not confirmed and not green.
+    #[test]
+    fn an_unknown_end_status_is_not_confirmed() {
+        for records in [None, Some("late")] {
+            let mut info = passed();
+            let exit = classify_end(&mut info, ended(None, records, false));
+            assert_eq!((info.status, exit), (TargetStatus::NotConfirmed, -1));
+            assert!(info.cleanup_not_complete.is_empty());
+        }
+    }
+
+    /// Processes that did not end keep the target incomplete, as before.
+    #[test]
+    fn an_unconfirmed_termination_stays_incomplete() {
+        let mut info = passed();
+        let mut end = ended(Some(0), None, false);
+        end.termination_clean = false;
+        let exit = classify_end(&mut info, end);
+        assert_eq!((info.status, exit), (TargetStatus::CleanupIncomplete, 0));
+    }
+
+    /// TSK-1812 AC-3: the start and the end of a target have their own texts.
+    #[test]
+    fn the_start_and_the_end_texts_differ() {
+        assert_ne!(START_STEP, END_STEP);
+        assert!(START_STEP.contains("start") && END_STEP.contains("end"));
+    }
 }
