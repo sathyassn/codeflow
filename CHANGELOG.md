@@ -49,6 +49,11 @@ erratum below, never an edit of the section.
 ### Changed
 
 <!-- codeflow:release-impact patch -->
+- **`codeflow update` stops with an error when `.codeflow/policy.json` is a
+  symbolic link and the update would add keys to it, where it used to replace
+  the link with a file.**
+
+<!-- codeflow:release-impact patch -->
 - **The guard also refuses a protected file whose path a program joins from
   several texts.** It reads joined and appended texts, the arguments of one call
   and format fields. It does not join the pattern of a substitution method,
