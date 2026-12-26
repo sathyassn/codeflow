@@ -1405,7 +1405,7 @@ fn update_diff_never_shows_a_project_api_key_value() {
     const NUMBER: i64 = 271_828;
     let (tmp, root) = project();
     init(&root, "--minimal");
-    roll_back_compaction(&root, "40",&serde_json::json!({}));
+    roll_back_compaction(&root, "40", &serde_json::json!({}));
     // The project's fields go right after `env`, so the changed env line
     // has them as patch context.
     let mut settings = serde_json::Map::new();
@@ -1526,7 +1526,7 @@ fn update_diff_never_shows_a_replaced_shipped_scalar() {
     const SECRET: &str = "opaque-neighbour-value-31337";
     let (tmp, root) = project();
     init(&root, "--minimal");
-    roll_back_compaction(&root, "40",&serde_json::json!({}));
+    roll_back_compaction(&root, "40", &serde_json::json!({}));
     let mut settings = read_json(&root, CLAUDE_SETTINGS);
     settings["$schema"] =
         serde_json::json!(format!("https://user:{SECRET}@example.invalid/s.json"));
@@ -1561,7 +1561,7 @@ fn update_diff_never_trusts_the_baseline() {
 
         // The project's copies hold the planted line, item and scalar.
         std::fs::write(root.join(RULES), format!("{shipped_rules}{line}\n")).unwrap();
-        roll_back_compaction(&root, "40",&serde_json::json!({}));
+        roll_back_compaction(&root, "40", &serde_json::json!({}));
         let mut settings = read_json(&root, CLAUDE_SETTINGS);
         settings["$schema"] = serde_json::json!(url);
         settings["permissions"]["allow"]
