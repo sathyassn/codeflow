@@ -309,6 +309,11 @@ erratum below, never an edit of the section.
   target whose exit status could not be read is "not confirmed" (TSK-1812).
 
 <!-- codeflow:release-impact patch -->
+- **With `fail_fast`, a run of targets one after another now stops at a
+  target that exited 0 but failed its clean-up check.** It used to look
+  only at the exit code and start the next target.
+
+<!-- codeflow:release-impact patch -->
 - **Fixes a race in the interrupted-workflow test of the docs portal.** In
   `tests/adapter.test.mjs`, the stand-in child program wrote its
   ready file before it set its handler for the stop signal. When the signal
