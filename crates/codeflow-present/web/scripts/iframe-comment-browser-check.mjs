@@ -62,6 +62,43 @@ async function moveOntoFigure(page, { x, y }) {
   seen.dispose().catch(() => {});
 }
 
+/**
+ * A reviewer whose pointer already stands over the figure turns Comment mode
+ * on and presses once, with no move before the press. The press opens the
+ * comment chip for the figure; a press that the embedded frame receives
+ * instead fails the check. Comment mode is off at the start and at the end.
+ */
+async function firstPressWithoutMove(page, comment) {
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.locator("#frame-scroll").evaluate((el) => { el.scrollTop = 80; el.scrollIntoView({ block: "center", behavior: "instant" }); });
+    const point = await page.locator("#frame-scroll").evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + 60 };
+    });
+    // The pointer comes to rest over the figure while Comment mode is off.
+    await page.mouse.move(point.x, point.y);
+    // The key, unlike a click on the button, leaves the pointer where it is.
+    await comment.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents === "none");
+    await page.mouse.down();
+    await page.mouse.up();
+    const chip = page.getByTestId("float-chip");
+    await chip.waitFor({ timeout: 2000 }).catch(() => {
+      throw new Error(`At ${width} pixels, the first press after Comment mode started, with the pointer already over the figure and no move before it, opened no comment chip: the first click was lost`);
+    });
+    assert.equal((await chip.locator(".lab").innerText()).trim(), "Element");
+    await page.keyboard.press("Escape");
+    await chip.waitFor({ state: "detached" });
+    if (await page.getByTestId('notes-expand').isVisible() && await page.getByTestId('notes-dock').getAttribute('data-expanded') === 'true') await page.getByTestId('notes-expand').click();
+    await comment.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents !== "none");
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 /** Exercise native hit-testing, rather than a programmatic annotation click. */
 export async function checkIframeComments(browser, origin) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -84,6 +121,7 @@ export async function checkIframeComments(browser, origin) {
       root: document.querySelector("#cf-present-document").getAttribute("style"),
     }));
     const comment = page.getByTestId("comment-btn");
+    await firstPressWithoutMove(page, comment);
     await comment.click();
     await page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents === "none");
     await frame.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
