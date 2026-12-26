@@ -174,8 +174,8 @@ erratum below, never an edit of the section.
   write keep their old message. The guard refuses the same commands as before.
 
 <!-- codeflow:release-impact patch -->
-- **A Python command that only opens one file outside the project is no longer
-  refused because its path is joined from several texts or holds punctuation.**
+- **One harmless command that opens a file outside the project is no longer
+  refused by mistake.**
 
 <!-- codeflow:release-impact patch -->
 - **The docs portal builds in a Windows folder opened by its short name.** It no
