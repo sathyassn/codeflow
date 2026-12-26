@@ -777,7 +777,7 @@ fn the_line_rows_see_history_metadata_that_changed_after_the_tasks_line() {
         });
         let text = crate::hooks::orient::generate(f.root()).into_string();
         fs::remove_file(&file).unwrap();
-        assert!(text.contains("landed 7"), "{path}: {text}");
+        assert!(text.contains("Merged, not closed 7"), "{path}: {text}");
         let rows = text.split("integration lines unavailable: ").nth(1);
         assert!(
             rows.is_some_and(|rows| rows.contains(refusal)),
@@ -907,7 +907,7 @@ fn a_session_start_reads_each_commit_and_record_once() {
     let (before, text_before) = as_before(|| count(f.root()));
     let (now, text) = count(f.root());
     assert_eq!(text, text_before);
-    assert!(text.contains("active 147"), "{text}");
+    assert!(text.contains("In progress 147"), "{text}");
 
     // Every commit once for the verdicts, and once more for the line rows,
     // which hold no task branches.
