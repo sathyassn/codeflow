@@ -2003,6 +2003,62 @@ fn an_error_in_the_question_fails_the_step_with_its_text() {
     }
 }
 
+/// The pull request that raises the pin from 4.2 runs the 4.2 codeflow its
+/// target pins, which does not know the question. That codeflow runs the
+/// full test without being asked. From 4.3.0 on, an error of the question
+/// still fails the step.
+#[test]
+fn a_pinned_codeflow_older_than_4_3_runs_the_full_test_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    for (pinned, asked) in [
+        ("4.2.3", false),
+        ("3.9.0", false),
+        ("4.3.0", true),
+        ("5.0.1", true),
+    ] {
+        std::fs::write(
+            work.join(".codeflow/project.toml"),
+            format!("scaffold_version = \"{pinned}\"\n"),
+        )
+        .unwrap();
+        git(&work, &["add", "-A"]);
+        git(
+            &work,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.test",
+                "commit",
+                "-q",
+                "-m",
+                pinned,
+            ],
+        );
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        let env = [
+            ("WOULD_RUN", "2"),
+            ("WOULD_SAY", "unexpected argument '--would-run'"),
+            ("PIN_REF", head.trim()),
+        ];
+        let (out, log) = run_test_step_on(&work, Some("pull_request"), &env);
+        if asked {
+            assert!(!out.status.success(), "{pinned}: {out:?}");
+            assert_eq!(log, "", "{pinned}");
+        } else {
+            assert!(out.status.success(), "{pinned}: {out:?}");
+            assert!(
+                log.starts_with("codeflow test --strict --mode full "),
+                "{pinned}: {log}"
+            );
+        }
+    }
+}
+
 /// The question is asked after the project setup hook, in the environment
 /// that the gate gets, so what the hook exports changes the answer.
 #[test]

@@ -185,6 +185,7 @@ jobs:
       - name: codeflow test
         env:
           EVENT: ${{ github.event_name }}
+          PIN_REF: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
           set -eu
           # The hook runs with the gate's authority, like this file, so it is
@@ -238,8 +239,25 @@ jobs:
           # instead. Any other exit fails the step with the text of the error;
           # exit 2 is also what a codeflow that does not know the question
           # ends with.
+          # The install step verified the version the target pins. A codeflow
+          # older than 4.3.0 does not know the question, so it runs the full
+          # test without being asked. This happens on the pull request that
+          # raises the pin from 4.2.
           codeflow_mode=full
-          if { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && [ -f .codeflow/test-config.json ]; then
+          codeflow_asks=yes
+          codeflow_pin=
+          if [ -n "${PIN_REF:-}" ]; then
+            codeflow_pin=$(git show "${PIN_REF}:.codeflow/project.toml" 2>/dev/null | sed -n 's/^scaffold_version[[:space:]]*=[[:space:]]*"\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.[0-9].*/\1 \2/p' | head -n 1) || codeflow_pin=
+          fi
+          if [ -n "$codeflow_pin" ]; then
+            codeflow_major=${codeflow_pin% *}
+            codeflow_minor=${codeflow_pin#* }
+            if [ "$codeflow_major" -lt 4 ] || { [ "$codeflow_major" -eq 4 ] && [ "$codeflow_minor" -lt 3 ]; }; then
+              codeflow_asks=no
+              echo "codeflow: the pinned codeflow ${codeflow_major}.${codeflow_minor} is older than 4.3.0 and cannot say which short tests would run; running the full test"
+            fi
+          fi
+          if [ "$codeflow_asks" = yes ] && { [ "${EVENT:-}" = pull_request ] || [ "${EVENT:-}" = push ]; } && [ -f .codeflow/test-config.json ]; then
             codeflow_answer=0
             codeflow_text=$(codeflow_run test --mode essential --would-run 2>&1) || codeflow_answer=$?
             case "$codeflow_answer" in
