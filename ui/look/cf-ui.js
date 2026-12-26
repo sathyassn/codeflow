@@ -1,19 +1,30 @@
 /* cf-ui behaviour: folds that remember, views, filters, groups, sorting, answers. Load it with defer. The page reads well without it. */
 (() => {
   const $ = (s, e = document) => [...e.querySelectorAll(s)], keep = 'cf.folds:' + location.pathname;
-  let mem = {}; try { mem = JSON.parse(localStorage.getItem(keep) || '{}'); } catch { /* start fresh */ }
-  const note = () => { try { localStorage.setItem(keep, JSON.stringify(mem)); } catch { /* holds for this visit */ } };
-  // Fold groups. An id makes a group remember its state.
-  $('.cfc-fold[id]').forEach(d => { if (d.id in mem) d.open = mem[d.id]; d.addEventListener('toggle', () => { if ('auto' in d.dataset) return; mem[d.id] = d.open; note(); label(d.closest('.cfc-folds')); }); });
+  // What a person chose, kept in the browser. Right after a reload a browser can hand out an empty storage for a moment. So nothing is written on opening,
+  // a missing name is read again for one second, and a choice made in that second waits and is then added to what was stored. The same lines stand in settings.js and cf-ui.js.
+  const kept = (key, fix, got) => {
+    const read = () => { try { const j = JSON.parse(localStorage.getItem(key)); return j && typeof j === 'object' ? fix(j) : null; } catch { return null; } };
+    let own = [], sure = read() !== null; const born = Date.now();
+    const all = () => own.reduce((j, f) => ({ ...j, ...f(j) }), read() || {});
+    const write = () => { if (own.length) try { localStorage.setItem(key, JSON.stringify(all())); own = []; } catch { /* storage is closed: the choice holds for this visit */ } };
+    const look = end => { if (sure) return; const came = read() !== null; if (!came && end !== true) return; sure = true; write(); if (came) got(); };
+    if (!sure) { setTimeout(look, 60); setTimeout(look, 300); setTimeout(look, 1000, true); addEventListener('pagehide', () => look(Date.now() - born > 500)); }
+    return { all, put: f => { own.push(f); look(); if (sure) write(); } };
+  };
+  const store = kept(keep, j => j, () => { recall(); reach(false); }), note = part => store.put(() => part);
+  // Fold groups. An id makes a group remember its state, once a person pressed its header. A group that starts open, or that an address or a filter opened, is not written.
+  $('.cfc-fold[id]').forEach(d => d.addEventListener('toggle', () => { if (!('auto' in d.dataset)) label(d.closest('.cfc-folds')); }));
+  addEventListener('click', e => { const s = e.target.closest?.('summary'), d = s?.parentElement; if (e.defaultPrevented || !d?.matches('.cfc-fold[id]') || 'auto' in d.dataset || e.target.closest('a, button, input, select, textarea, label')) return; note({ [d.id]: !d.open }); });
   const label = g => { const b = g?.querySelector(':scope > .cfc-row [data-cf-foldall]'); if (b) b.textContent = $(':scope > .cfc-fold', g).some(d => d.open) ? 'Collapse all' : 'Expand all'; };
   $('.cfc-folds').forEach(label);
   // An address that points into a closed fold opens it.
-  const reach = () => { const e = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); for (let x = e; x; x = x.parentElement) if (x.tagName === 'DETAILS') x.open = true; if (e) e.scrollIntoView(); };
-  addEventListener('hashchange', reach); if (location.hash) reach();
+  const reach = go => { const e = location.hash.length > 1 && document.getElementById(decodeURIComponent(location.hash.slice(1))); for (let x = e; x; x = x.parentElement) if (x.tagName === 'DETAILS') x.open = true; if (e && go !== false) e.scrollIntoView(); };
   // The menu: open or a rail of icons. The choice is remembered.
   const navKey = s => '#nav' + (s.id ? ':' + s.id : '');
-  const nav = (s, b) => { const f = navKey(s) in mem ? mem[navKey(s)] : s.dataset.nav === 'folded'; s.dataset.nav = f ? 'folded' : 'open'; b.setAttribute('aria-expanded', String(!f)); b.setAttribute('aria-label', f ? 'Expand sidebar' : 'Collapse sidebar'); b.dataset.tip = (f ? 'Expand sidebar' : 'Collapse sidebar') + '  ['; };
-  $('[data-cf-nav]').forEach(b => nav(b.closest('.cfc-shell'), b));
+  const nav = (s, b) => { const mem = store.all(), f = navKey(s) in mem ? mem[navKey(s)] : s.dataset.nav === 'folded'; s.dataset.nav = f ? 'folded' : 'open'; b.setAttribute('aria-expanded', String(!f)); b.setAttribute('aria-label', f ? 'Expand sidebar' : 'Collapse sidebar'); b.dataset.tip = (f ? 'Expand sidebar' : 'Collapse sidebar') + '  ['; };
+  function recall() { const mem = store.all(); $('.cfc-fold[id]').forEach(d => { if (d.id in mem && !('auto' in d.dataset)) d.open = mem[d.id]; }); $('[data-cf-nav]').forEach(b => nav(b.closest('.cfc-shell'), b)); }
+  recall(); addEventListener('hashchange', reach); if (location.hash) reach();
   // ---- filters. A row is judged by itself, a group by its rows. Never judge a row by its group: a hidden group would then stay hidden for good.
   const rowsOf = e => $('[data-cf-row]', e), GROUP = '.cfc-fold, .cfc-column, [data-cf-part]', headOf = g => g.querySelector(':scope > :is(summary, h2, h3, h4)');
   const first = new WeakMap(); // what a header said before any filter: the count and the facts beside it
@@ -62,14 +73,14 @@
   addEventListener('input', e => { const f = e.target.closest?.('[data-cf-find]'); if (f) filter(f.dataset.cfFind); });
   addEventListener('click', e => {
     const t = s => e.target.closest?.(s); let b;
-    if (b = t('[data-cf-foldall]')) { const g = b.closest('.cfc-folds'), l = $(':scope > .cfc-fold', g), open = !l.some(d => d.open); l.forEach(d => { d.open = open; if (d.id) mem[d.id] = open; }); note(); label(g); return; }
+    if (b = t('[data-cf-foldall]')) { const g = b.closest('.cfc-folds'), l = $(':scope > .cfc-fold', g), open = !l.some(d => d.open); l.forEach(d => { d.open = open; }); note(Object.fromEntries(l.filter(d => d.id).map(d => [d.id, open]))); label(g); return; }
     // One choice of several: <span class="cfc-seg" data-cf-view="id"><button data-v="a">. Parts of #id say data-in="a b".
     if ((b = t('[data-cf-view] > button'))) { const g = b.parentNode; $('button', g).forEach(x => x.setAttribute('aria-pressed', String(x === b))); const r = document.getElementById(g.dataset.cfView); if (r) { const k = g.dataset.set || ''; $(`[data-in${k ? '-' + k : ''}]`, r).forEach(x => x.hidden = !x.getAttribute('data-in' + (k ? '-' + k : '')).split(' ').includes(b.dataset.v)); r.setAttribute('data-view' + (k ? '-' + k : ''), b.dataset.v); } const m = b.closest('.cfc-pop'), w = m?.querySelector('[data-cf-name]'); if (w) { w.textContent = b.textContent; m.open = false; m.querySelector('summary').focus(); } return; }
     if (b = t('[data-cf-filter]')) { const on = b.getAttribute('aria-pressed') !== 'true'; $(`[data-cf-filter="${b.dataset.cfFilter}"][data-by="${b.dataset.by}"]`).forEach(x => { if (x.dataset.v === b.dataset.v) x.setAttribute('aria-pressed', String(on)); }); filter(b.dataset.cfFilter); return; }
     if (b = t('[data-cf-clear]')) { const id = b.dataset.cfClear, f = document.querySelector(`[data-cf-find="${id}"]`); $(`[data-cf-filter="${id}"]`).forEach(x => x.setAttribute('aria-pressed', 'false')); if (f) f.value = ''; filter(id); (f || document.querySelector(`[data-cf-filter="${id}"]`))?.focus(); return; }
     if (b = t('[data-cf-group]')) { const p = b.closest('.cfc-pop'), w = p?.querySelector('[data-cf-name]'); $(`[data-cf-group="${b.dataset.cfGroup}"]`).forEach(x => x.setAttribute('aria-pressed', String(x === b))); if (w) w.textContent = b.textContent; group(b.dataset.cfGroup, b.dataset.v, JSON.parse(b.dataset.names || '{}')); if (p) { p.open = false; p.querySelector('summary').focus(); } return; }
     if (b = t('[data-cf-sort]')) { sort(b.closest('.cfc-rows'), b.dataset.cfSort, b.getAttribute('aria-sort') !== 'ascending'); return; }
-    if (b = t('[data-cf-nav]')) { const s = b.closest('.cfc-shell'); mem[navKey(s)] = s.dataset.nav !== 'folded'; nav(s, b); note(); return; }
+    if (b = t('[data-cf-nav]')) { const s = b.closest('.cfc-shell'); note({ [navKey(s)]: s.dataset.nav !== 'folded' }); nav(s, b); return; }
     // An answer on a sample page: it is saved and says that nothing is sent. A real page sends "cf:answer" on to its own service and sets the steps.
     if (b = t('[data-cf-answer]')) { const q = b.closest('.cfc-ask'); q.querySelectorAll('[data-when]').forEach(x => x.hidden = x.dataset.when !== 'saved'); const w = q.querySelector('[data-cf-said]'); if (w) w.textContent = b.dataset.cfAnswer; q.dispatchEvent(new CustomEvent('cf:answer', { bubbles: true, detail: { id: q.id, value: b.dataset.cfAnswer } })); q.dataset.said = b.dataset.cfAnswer; q.querySelector('[data-cf-undo]')?.focus(); return; }
     if (b = t('[data-cf-undo]')) { const q = b.closest('.cfc-ask'); q.querySelectorAll('[data-when]').forEach(x => x.hidden = x.dataset.when !== 'open'); $('[data-cf-answer]', q).find(x => x.dataset.cfAnswer === q.dataset.said)?.focus(); return; }

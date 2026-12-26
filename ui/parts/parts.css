@@ -27,9 +27,6 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 .cfc-place[data-none] { font-weight: 400; color: var(--cf-text-muted); }
 
 /* ---------- text that an agent wrote ---------- */
-/* The source mark as of 25 December, 22:17 ET: a long source moves to its own line on a phone. */
-.cfc-basis { flex-wrap: wrap; gap: 0 6px; vertical-align: -3px; }
-.cfc-basis[data-basis="unknown"] { vertical-align: baseline; }
 .cfc-reported { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
 .cfc-reported > p { margin: 0; }
 

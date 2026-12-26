@@ -1,9 +1,9 @@
 {
  "module": "cf-ui",
- "version": "8.0.0-draft.2",
+ "version": "8.0.0-draft.3",
  "files": {
   "cf-ui.css": "d885997446c10153253cf4772a711ea6bbde506164da05f6cef1cdfe1716613f",
-  "cf-ui.js": "62298ae6d73df59c56c2d9b0275eb483d3ebbfecb33002e0948388def86c4da4",
+  "cf-ui.js": "70f4d49fd9ec1bb2ceb0b51a63870c1b35faa52492ce6194a7db911b40129513",
   "data/work.example.json": "9bff727c65023f1bcc19efa234ceac4d4bedf4cdd6df285ece49782678eeb882",
   "depth.css": "390ff2306b326101937acb4fd25a3b73c4263f849a7f63b3bcdd9a242bde2e54",
   "fonts/geist-latin-wght-normal.woff2": "19f9c92546aa300c312235e3125af1b81394d8db9a4bc4a425cd5b641d2d54e1",
@@ -21,9 +21,9 @@
   "licences/lucide-icons.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
   "licences/source-serif-4.txt": "18aabf190848725e2576eefb5c29ba06aac1029d02132252a7f312eac2e50cf3",
   "marks.json": "d617da9765109fb7641595028b0bc7ccbdf3ab8b77b060682e4b9470617c4185",
-  "parts.css": "120af862fb876074f39fe524bb0a8def5a0871fbd0d1de8cda7fc767d13e238c",
+  "parts.css": "e5bc87fb098a6df6f19a6968bd8e5c9fcbf10b99c60d5550cd08a51691643947",
   "radius.json": "774160dbe3eb8adc1592df964e808fa64ccef93c632bd16b5eb75304452251d0",
-  "settings.js": "086babc3c47d60a32e9112c26c3857269687d6bec9e16832eddeca13656be856",
+  "settings.js": "45483319b420be30d8e4a753de297054d2874a0dc9c106d5f3c2d9958da42285",
   "terminal.json": "c420b7d59b3d6c798d2993d8c3003d508309c16623854ad0fbd55b48ab604035",
   "themes/almanac.json": "0ab4d9837cbfe61bb64b89082338da03e267750e0bd22e41b412a4a7e81d43b5",
   "themes/clear.json": "1ec2cd33caf0db29e7a1c11940851ae4831d2ac7ccf9705ac71c545001c75242",
