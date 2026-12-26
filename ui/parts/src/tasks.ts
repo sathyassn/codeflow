@@ -32,8 +32,9 @@ export interface TaskGroup {
 }
 
 const PRIORITY_ORDER: PriorityValue[] = ['critical', 'high', 'normal', 'low', 'none', 'unknown'];
-/** Columns of a board from left to right. */
-const BOARD_ORDER: StateKey[] = ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'merged', 'done', 'done-merge-not-recorded', 'unknown', 'cancelled'];
+/** Columns of a board from left to right. A key that is not named here follows in the order of states.json. */
+const WORK_ORDER: StateKey[] = ['to-do', 'on-hold', 'in-progress', 'needs-review', 'ready-to-merge', 'merged', 'done', 'done-merge-not-recorded', 'unknown', 'cancelled'];
+const BOARD_ORDER: StateKey[] = [...WORK_ORDER, ...STATE_ORDER.filter((k) => !WORK_ORDER.includes(k))];
 /** A board always shows these columns, also when they are empty. */
 const ALWAYS: StateKey[] = ['to-do', 'in-progress', 'needs-review', 'ready-to-merge', 'done'];
 

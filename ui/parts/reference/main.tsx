@@ -2,7 +2,8 @@
 import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from './sample-board.json' with { type: 'json' };
-import { boardSource, countStates, deliveryViews, isOnMain, readBoard, STATE_ORDER, taskViews } from '../../board/index.js';
+import sampleFleet from './sample-fleet.json' with { type: 'json' };
+import { boardSource, conditionViews, countStates, deliveryViews, isOnMain, readBoard, readFleetStates, STATE_ORDER, taskViews } from '../../board/index.js';
 import type { ShownState, Source, TaskView } from '../../board/index.js';
 import {
   applyFilters,
@@ -33,6 +34,11 @@ const board = readBoard(sample);
 const asOf = board.repository.as_of;
 const tasks = taskViews(board);
 const deliveries = deliveryViews(board);
+const conditions = conditionViews(board);
+/** The states that the sample board holds, in the order of states.json. */
+const boardKeys = STATE_ORDER.filter((k) => tasks.some((t) => t.state.key === k));
+const fleet = readFleetStates(sampleFleet);
+const fleetObjects = [...sampleFleet.entries, ...sampleFleet.requests, ...sampleFleet.requests.flatMap((r) => r.answers), ...sampleFleet.capabilities].map((x) => x.state);
 const source = boardSource(board);
 /** The board holds no queue. A tool that has one gives the places. */
 const places: Record<string, number> = { 'TSK-103': 1, 'TSK-101': 2, 'TSK-104': 3 };
@@ -104,9 +110,15 @@ function Page() {
         </header>
 
         <Section title="State sign">
-          <div className="cfc-row">{STATE_ORDER.map((k) => <StateSign key={k} state={firstOf(k).state} />)}</div>
-          <div className="cfc-row">{STATE_ORDER.map((k) => <StateSign key={k} state={firstOf(k).state} form="chip" />)}</div>
+          <div className="cfc-row">{boardKeys.map((k) => <StateSign key={k} state={firstOf(k).state} />)}</div>
+          <div className="cfc-row">{boardKeys.map((k) => <StateSign key={k} state={firstOf(k).state} form="chip" />)}</div>
           <div className="cfc-row"><StateSign state={firstOf('on-hold').state} showReason /></div>
+          <p className="cfc-quiet">The conditions of the goal, from the same board:</p>
+          <ul className="cfc-list">
+            {conditions.map((c) => <li className="cfc-item" key={c.id}><span className="cfc-grow">{c.text}</span><StateSign state={c.state} /></li>)}
+          </ul>
+          <p className="cfc-quiet">States of a queue entry, a request, an answer and a capability, from a document of Agent Fleet:</p>
+          <div className="cfc-row">{fleetObjects.map((s, i) => <StateSign key={i} state={fleet.of(s)} showReason />)}</div>
           <p className="cfc-quiet">A state that was typed and not read from a board is drawn as Unknown:</p>
           <div className="cfc-row"><StateSign state={typed} showReason /></div>
         </Section>

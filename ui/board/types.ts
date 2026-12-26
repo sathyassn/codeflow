@@ -151,15 +151,26 @@ export type StateKey =
   | 'merged'
   | 'done-merge-not-recorded'
   | 'cancelled'
-  | 'unknown';
+  | 'unknown'
+  | 'received'
+  | 'reported'
+  | 'saved'
+  | 'applied'
+  | 'expired'
+  | 'deprecated';
 
 export type SourceKind = 'verified' | 'reported' | 'unknown';
 
-/** Where a statement comes from. A state is verified or unknown, never reported. */
+/**
+ * Where a statement comes from. A state of a board is verified or unknown, never reported.
+ * A document of Agent Fleet can mark a stored value as reported, with who wrote it and when.
+ */
 export interface Source {
   kind: SourceKind;
   /** Such as "Git", for verified and unknown. */
   source: string | null;
+  /** The teammate or the person who wrote it, for reported. */
+  by?: string | null;
   /** The run that wrote the text, for reported. */
   run: string | null;
   /** ISO time of the read, or of the note. */
@@ -170,7 +181,28 @@ export interface Source {
   thisMachineOnly: boolean;
 }
 
-/** A state as a part draws it. Only `taskState`, `epicState` and `deliveryViews` make one. */
+/** One condition of the goal, from `finished_when`. */
+export interface ConditionView {
+  id: string;
+  text: string;
+  state: ShownState;
+  /** Each proof with its own state, in the order of the record. */
+  provenBy: { proof: string; state: ShownState }[];
+  stillMissing: string[];
+}
+
+/** The states of one document of Agent Fleet, from `readFleetStates`. */
+export interface FleetStates {
+  schema: string;
+  /** `evaluated_at` of the document. */
+  evaluatedAt: string | null;
+  /** How many state objects the document holds. */
+  count: number;
+  /** The state for one state object of this document. Any other value gives Unknown. */
+  of(state: unknown): ShownState;
+}
+
+/** A state as a part draws it. Only the functions of `cf-ui/board` make one, from a board or from a document of Agent Fleet. */
 export interface ShownState {
   readonly key: StateKey;
   readonly label: string;

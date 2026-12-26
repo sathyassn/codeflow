@@ -7,9 +7,11 @@ import type {
   BoardEpic,
   BoardTask,
   Calculated,
+  ConditionView,
   DeliveryView,
   DueView,
   Fact,
+  FleetStates,
   PriorityValue,
   Reason,
   ShownState,
@@ -34,6 +36,12 @@ export const STATE_ORDER = statesFile.order as StateKey[];
 export const PRIORITIES = statesFile.priority as Record<PriorityValue, { label: string; rank: number }>;
 export const SOURCES = statesFile.source as Record<Source['kind'], { label: string; help: string }>;
 const FROM_BOARD = statesFile.board as Record<string, StateKey>;
+const FROM_FLEET = statesFile.fleet as unknown as Record<string, Record<string, string>>;
+/** The schema of a document that `readFleetStates` accepts. */
+export const FLEET_SCHEMA = 'agent-fleet-hub/v1';
+
+/** The entry of a map for a key that the map holds itself. A name such as "constructor" finds nothing. */
+const own = <T>(map: Record<string, T> | undefined, key: string): T | undefined => (map !== undefined && Object.hasOwn(map, key) ? map[key] : undefined);
 
 export class BoardError extends Error {
   override name = 'BoardError';
@@ -104,7 +112,7 @@ function fromResult(result: Calculated<string> | null, notProven: boolean, board
   const ok = boardSource(board);
   if (result === null) return shown('cancelled', [{ key: 'record_cancelled', detail: 'the record says cancelled' }], ok);
   if (notProven) return shown('done-merge-not-recorded', result.reasons, ok);
-  const key = FROM_BOARD[result.value];
+  const key = own(FROM_BOARD, result.value);
   if (!key) {
     const detail = `value not known to this version: ${result.value}`;
     return shown('unknown', [{ key: 'value_not_known', detail }, ...result.reasons], source('unknown', ok.source, ok.at, detail));
@@ -178,9 +186,79 @@ export function deliveryViews(board: Board): DeliveryView[] {
     due: dueOfDelivery(d.due, board),
     state: fromResult(d.state, false, board),
     scope: d.scope,
-    stillMissing: d.state.reasons.filter((r) => r.key === 'proof_not_done' || r.key === 'proof_unknown').map((r) => r.detail),
+    stillMissing: stillMissing(d.state.reasons),
     next: d.id === next,
   }));
+}
+
+const stillMissing = (reasons: readonly Reason[]): string[] => reasons.filter((r) => r.key === 'proof_not_done' || r.key === 'proof_unknown').map((r) => r.detail);
+
+/** The conditions of the goal (`finished_when`), in the order of the record. Empty when the board has no goal. */
+export function conditionViews(board: Board): ConditionView[] {
+  const goal = board.goal.value;
+  if (!goal) return [];
+  return goal.finished_when.map((c) => ({
+    id: c.id,
+    text: c.text,
+    state: fromResult(c.state, false, board),
+    provenBy: c.proven_by.map((p) => ({ proof: p.proof, state: fromResult(p.state, false, board) })),
+    stillMissing: stillMissing(c.state.reasons),
+  }));
+}
+
+// ---------- a document of Agent Fleet
+
+const text = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
+
+/** A state object as the Rust program writes it: kind, value, name, basis, reasons, reported and source. */
+const isFleetState = (v: Record<string, unknown>): boolean =>
+  typeof v.kind === 'string' && typeof v.basis === 'string' && typeof v.name === 'string' && 'value' in v && Array.isArray(v.reasons) && isObject(v.source);
+
+function fleetState(s: Record<string, unknown>): ShownState {
+  const ref = s.source as Record<string, unknown>, from = text(ref.id), at = text(ref.as_of), last = text(ref.last_good);
+  const problem = isObject(ref.problem) ? (text(ref.problem.detail) ?? text(ref.problem.code) ?? 'the source has a problem') : null;
+  const reasons: Reason[] = (s.reasons as unknown[]).filter(isObject).map((r) => ({ key: String(r.key), detail: String(r.detail) }));
+  const unknown = (key: string, detail: string): ShownState => shown('unknown', [{ key, detail }, ...reasons], source('unknown', from, last ?? at, detail));
+  // A source with a problem never backs a state, whatever the object says beside it.
+  if (problem !== null) return shown('unknown', reasons.length > 0 ? reasons : [{ key: 'source_problem', detail: problem }], source('unknown', from, last ?? at, problem));
+  if (s.basis === 'unknown') return shown('unknown', reasons, source('unknown', from, last ?? at, reasons[0]?.detail ?? 'the document gives no reason'));
+  const kind = s.kind as string, value = text(s.value);
+  if (value === null) return unknown('no_value', 'the document gives no value');
+  const key = own(own(FROM_FLEET, kind), value) as StateKey | undefined;
+  if (key === undefined || !Object.hasOwn(STATES, key)) return unknown('value_not_known', `value not known to this version: ${kind} ${value}`);
+  const detail = own(own(FROM_FLEET.detail as unknown as Record<string, Record<string, string>>, kind), value);
+  const all = detail ? [{ key: 'stored_value', detail }, ...reasons] : reasons;
+  if (s.basis === 'reported') {
+    const who = isObject(s.reported) ? s.reported : {};
+    return shown(key, all, { kind: 'reported', source: from, by: text(who.by), run: text(who.run), at: text(who.at), missing: null, thisMachineOnly: false });
+  }
+  if (s.basis !== 'verified') return unknown('basis_not_known', `basis not known to this version: ${String(s.basis)}`);
+  if (key === 'unknown') return shown('unknown', all, source('unknown', from, at, all[0]?.detail ?? 'the document gives no reason'));
+  return shown(key, all, source('verified', from, at));
+}
+
+/**
+ * Reads the states of one document of Agent Fleet. The Rust program calculated them; this function only gives each one its words.
+ * It refuses a document of another schema. `of` knows the state objects of this document only: a copy or a typed object gives Unknown.
+ */
+export function readFleetStates(json: unknown): FleetStates {
+  if (!isObject(json)) throw new BoardError('not a document of Agent Fleet: the value is no object');
+  if (json.schema !== FLEET_SCHEMA) throw new BoardError(`not a ${FLEET_SCHEMA} document: schema is ${JSON.stringify(json.schema)}`);
+  const states = new WeakMap<object, ShownState>();
+  let count = 0;
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) { v.forEach(walk); return; }
+    if (!isObject(v)) return;
+    if (isFleetState(v)) { states.set(v, fleetState(v)); count += 1; return; }
+    Object.values(v).forEach(walk);
+  };
+  walk(json);
+  return {
+    schema: FLEET_SCHEMA,
+    evaluatedAt: text(json.evaluated_at),
+    count,
+    of: (state) => (typeof state === 'object' && state !== null ? states.get(state) : undefined) ?? unreadState(),
+  };
 }
 
 /** One number for each state key. The caller decides which keys count as work: see `counted` in STATES. */

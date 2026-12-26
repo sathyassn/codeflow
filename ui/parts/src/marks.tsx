@@ -35,7 +35,7 @@ export function StateSign({ state, form = 'sign', showReason = false, className,
 /** The words after the mark: the source and its time, or the run and its time. */
 export function sourceWords(source: Source): string {
   const at = source.at ? timeWord(source.at) : null;
-  if (source.kind === 'reported') return [source.run, at].filter(Boolean).join(', ');
+  if (source.kind === 'reported') return [source.by, source.run, at].filter(Boolean).join(', ');
   if (source.kind === 'unknown') return [source.source, at ? `last read ${at}` : null].filter(Boolean).join(', ');
   return [source.source, at].filter(Boolean).join(', ');
 }

@@ -48,8 +48,11 @@ test('Merged: the work is proved on main and the record is still open', () => {
 
 test('the sample holds every state key, and the map holds words for each', () => {
   const seen = new Set(tasks.map((t) => t.state.key));
+  // A board never gives these six. They come from a document of Agent Fleet: see fleet.test.mjs.
+  const fleetOnly = ['received', 'reported', 'saved', 'applied', 'expired', 'deprecated'];
   for (const key of STATE_ORDER) {
-    assert.ok(seen.has(key), `the sample has no task with the state ${key}`);
+    if (fleetOnly.includes(key)) assert.ok(!seen.has(key), `a board gave the state ${key}`);
+    else assert.ok(seen.has(key), `the sample has no task with the state ${key}`);
     assert.ok(STATES[key].label.length > 0 && STATES[key].help.length > 0, key);
   }
   assert.equal(STATE_ORDER.length, Object.keys(STATES).length);
