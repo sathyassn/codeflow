@@ -57,7 +57,7 @@ a change of the format.
 | `tasks` | Task objects, sorted by id |
 | `damaged_records` | Records that did not parse: `path` and `error` |
 | `main_test` | Fact. Online: the newest hosted check result of the `main` commit read (`commit`, `result`, `url`). Offline: `null` with `host_not_read` |
-| `pull_requests` | Fact. Online: the open pull requests (`number`, `head_branch`, `head_commit`, `draft`, `task`). Offline: `null` with `host_not_read` |
+| `pull_requests` | Fact. Online: the open pull requests (`number`, `head_branch`, `head_commit`, `draft`, `task`, `last_fix_at`). Offline: `null` with `host_not_read` |
 | `counts` | `tasks`, `done`, `not_proven` and `unknown`, counted from `tasks` |
 | `digest` | `sha256:` and the hex SHA-256 of the canonical form without this field |
 
@@ -68,7 +68,7 @@ a change of the format.
 | `commit` | The commit read (full SHA): the checkout, or the commit `--at` names |
 | `branch` | The branch checked out, or `null` when detached. With `--at`, the name of the ref read for `main`, such as `origin/main` |
 | `commit_time` | Committer time of `commit`, UTC |
-| `as_of` | The time staleness is judged against: `--as-of`, else `commit_time` offline |
+| `as_of` | The time staleness is judged against: `--as-of`, else `commit_time` offline. `--as-of` takes UTC in the form `YYYY-MM-DDTHH:MM:SSZ`, such as `2026-12-26T14:00:00Z`; any other form is refused |
 | `uncommitted_changes` | `true` or `false`. Always `false` with `--at`, which does not read the working tree |
 | `main` | Fact: `ref`, `commit` and `fetched_at` of the ref read for `main`. With `--at`, `commit` is the named commit, not the ref's tip |
 | `shallow` | `true` when the clone is shallow |
@@ -89,7 +89,9 @@ The goal record is `project-management/goal.md`, read from the commit of
 | `approval` | Fact from Git: the commit on `main` that brought this version in force, with `time`, `kind` (`merge`, `squash`, `direct`), `pr`, `account` and `record_blob`. `account` is `null` until the people setting of TSK-1792 exists, because the board holds no person's name before a project allows names |
 | `proposal` | One line naming what the working tree changes against `main`, or `null` |
 | `finished_when` | Conditions: `id`, `text`, `proven_by` (each with `proof` and `state`) and `state` |
-| `deliveries` | `id`, `outcome`, `priority`, `due` (`first`, `current`, `moves`, or `null`), `scope`, `proven_by` and `state` |
+| `deliveries` | `id`, `outcome`, `priority`, `due` (`first`, `current`, `moves`, or `null`), `scope`, `proven_by`, `standing`, `counts` and `state` |
+| `deliveries[].standing` | Boolean, always written. `true`: the delivery is ongoing, `due` is `null`, and `state` is `in_progress` with the reason `standing`; it is never `done` and never the next delivery |
+| `deliveries[].counts` | The counts the delivery names, each with `name`, `wanted`, `file`, `max_age_hours` (24 when the record gives none), `trust` (`measured`, `reported` or `unknown`) and `now`. `now` is a fact with `value`, `at`, `by_command` and `by_file`, or `null` with a reason when `trust` is `unknown`. A count read more than `max_age_hours` before `as_of` is `unknown` with `source_old`. A count never makes a state |
 | `next_delivery` | Result: the id of the first delivery not `done`, by priority, then dated before undated, then due date, then id; `null` when all are done |
 
 ## Epics and tasks
@@ -118,14 +120,30 @@ The goal record is `project-management/goal.md`, read from the commit of
 |---|---|---|---|
 | `branch_head` | `ref`, `commit` | local and remote-tracking branches named `<prefix>/TSK-NNN-...` | same |
 | `merge_on_main` | `commit`, `time`, `found_by`, `pr`, `witness` | the history of `main` | adds merged pull requests |
-| `approved_commit` | `commit`, `by` (`record` or `host_review`) | `reviewed` in the acceptance block, at the branch head when there is one | adds approving reviews on the pull request |
-| `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run` | full runs under the CodeFlow home | adds check runs on the pull request head |
+| `approved_commit` | `commit`, `by` (`record` or `host_review`), `time` | `reviewed` in the acceptance block, at the branch head when there is one | adds approving reviews on the pull request |
+| `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run`, `time` | full runs under the CodeFlow home | adds check runs on the pull request head |
 
 A review or a full test run covers the branch head when it names the head,
 or a commit from which the head differs only by commits that change nothing
 but the task's own record, such as the closeout that records the review.
 `ready_to_merge` is `yes` only when both an approval and a passed full test
 run cover the head.
+
+### Times of reviews, test runs and fixes
+
+Each time is a fact in UTC, or `null` with the reason `no_time`. A time is
+never put in place of another one.
+
+| Time | Where it comes from |
+|---|---|
+| `approved_commit.time`, host review | The time the host gives for the review's submission |
+| `approved_commit.time`, record | The committer time of the oldest commit on the task branch whose record names the reviewed commit, which is the commit that wrote the review. A review that only `main`'s record names has no time |
+| `last_full_test.time`, hosted checks | The newest completion time of the head's checks, when every check has one |
+| `last_full_test.time`, local run | Always `null`: `run.json` holds no time |
+| `pull_requests[].last_fix_at` | The time of the oldest push to the head branch whose new tip is the newest commit of the pull request that is not a merge, or a later one. The time comes from the host's list of pushes, because a commit's own time can be older than its push. It is never before the pull request was opened. A pull request from a fork has no time, because the host lists pushes only for branches of this repository |
+
+When a review or a test covers the head through records-only commits, its
+own time stays.
 
 `found_by` is one of `branch_tip`, `merge_subject`, `squash_subject`,
 `line_merge`, `reviewed_commit` or `host_pr`; ADR-NNNN defines each rule.
@@ -176,6 +194,31 @@ checkout is the named commit with no changes. Otherwise each open task's
 `readiness` is `null` with the reason `source_old`, and an open task
 without a branch is `unknown`, because `on_hold` and `to_do` cannot be told
 apart without readiness. Without `--at` the export describes the checkout.
+
+## Adding fields after the first release
+
+The `schema` value names the version of the format as `board/v<major>` or
+`board/v<major>.<minor>`. `board/v1` is version 1.0. Nothing in a released
+version changes.
+
+- A minor version only adds. It may add a field, an enum value or a reason
+  key. It never removes a field, renames one, changes a field's type or
+  changes what an existing value means.
+- A major version is needed for any other change.
+- The export writes the newest version it knows. `codeflow board check`
+  checks a document exactly against the version it declares, and refuses a
+  version newer than the CodeFlow that runs it.
+
+A reader that knows version `N.m` does this with a document:
+
+| Document version | What the reader does |
+|---|---|
+| Major `N`, minor `m` or older | Reads it strictly: an unknown field is an error |
+| Major `N`, a newer minor | Reads the fields it knows and ignores fields it does not know. Shows an enum value it does not know as `unknown`, and a reason key it does not know by its `detail` text |
+| Another major | Refuses the document and names both versions |
+
+A reader never takes a state from a field it does not know. Agent Fleet
+follows the same rule.
 
 ## Order and bytes
 

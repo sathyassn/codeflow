@@ -6,7 +6,7 @@
     "unknown": 0
   },
   "damaged_records": [],
-  "digest": "sha256:48da62539e9b68290a4131d43882a1a333775b3e7976792d5cba848b6c434c07",
+  "digest": "sha256:0fcd4f36ed840fe708fbf3bfa8f67bfe7fed9b47f3c5a731fb4bca1ff57e0950",
   "epics": [
     {
       "blockers": {
@@ -188,7 +188,16 @@
           "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
           "value": {
             "by": "record",
-            "commit": "fa50a8d306c993de6bb17620dc0233ba19368fb7"
+            "commit": "fa50a8d306c993de6bb17620dc0233ba19368fb7",
+            "time": {
+              "missing": {
+                "detail": "no commit on the task branch records this review",
+                "key": "no_time"
+              },
+              "source": "git",
+              "value": null,
+              "visibility": "repository"
+            }
           },
           "visibility": "repository"
         },
@@ -862,7 +871,16 @@
           "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
           "value": {
             "by": "record",
-            "commit": "01ac02498ecedc7e1dee8a9a0acb0f83c8a88dc3"
+            "commit": "01ac02498ecedc7e1dee8a9a0acb0f83c8a88dc3",
+            "time": {
+              "missing": {
+                "detail": "no commit on the task branch records this review",
+                "key": "no_time"
+              },
+              "source": "git",
+              "value": null,
+              "visibility": "repository"
+            }
           },
           "visibility": "repository"
         },

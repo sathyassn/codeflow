@@ -169,6 +169,14 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    commit, readiness is `null` with `source_old`, and an open task without
    a branch is `unknown`.
 
+   Times of reviews, full test runs and the last fix of a pull request are
+   facts in UTC, or `null` with `no_time`; no other time stands in for a
+   missing one. After the first release the format changes only by
+   version: a minor version (`board/v1.1`) only adds fields, enum values
+   or reason keys, and a reader of an older minor ignores what it does not
+   know; anything else needs a new major version, which an older reader
+   refuses. `docs/architecture/work-boards.md` holds the reader rules.
+
 10. **The export reuses the existing readers and adds no dependency.**
     Records load through `workgraph::store`; readiness comes from
     `workgraph::readiness`; history reads go through the guarded walks in
