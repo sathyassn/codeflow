@@ -106,7 +106,14 @@ pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldErro
         return Ok(report);
     };
     let mut policy: Value = serde_json::from_str(&text)?;
-    let rules = refusing(&policy);
+    let mut rules = refusing(&policy);
+    if rules.iter().any(|(key, _)| *key == "commit_body") && lowers_footers(&policy) {
+        rules.retain(|(key, _)| *key != "commit_body");
+        report.notes.push(shown!(
+            "left git.commit_body at \"block\": at \"warn\" a commit without a footer that git.commit_required_footers names would only warn; set git.commit_format to \"block\" to keep that refusal, then run `{}` again",
+            Shown::fixed(LIGHTER_RULES_COMMAND)
+        ));
+    }
     if rules.is_empty() {
         report.notes.push(shown!(
             "nothing to move: no rule of form is at \"block\" in {}",
@@ -144,6 +151,31 @@ pub fn lighten(root: &Path, binary_version: &str) -> Result<Report, ScaffoldErro
         Shown::path(POLICY)
     ));
     Ok(report)
+}
+
+/// Whether moving `commit_body` to `warn` would lower the level of a missing
+/// required footer, which follows `commit_body` (`GitPolicy::commit_footer_level`).
+/// A policy the hooks cannot read counts as lowering, so nothing is moved
+/// that cannot be judged.
+fn lowers_footers(policy: &Value) -> bool {
+    let required = policy
+        .pointer("/git/commit_required_footers")
+        .and_then(Value::as_array)
+        .is_some_and(|footers| !footers.is_empty());
+    if !required {
+        return false;
+    }
+    let level = |value: &Value| {
+        crate::hooks::Policy::parse(&value.to_string())
+            .ok()
+            .map(|parsed| parsed.git.commit_footer_level())
+    };
+    let mut lighter = policy.clone();
+    lighter["git"]["commit_body"] = Value::from("warn");
+    match (level(policy), level(&lighter)) {
+        (Some(before), Some(after)) => before != after,
+        _ => true,
+    }
 }
 
 fn edit_error(rules: &[Rule]) -> ScaffoldError {

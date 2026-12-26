@@ -1002,6 +1002,47 @@ fn the_lighter_rules_command_moves_only_the_named_keys_once() {
     assert_eq!(policy_text(dir.path()), own, "{all}");
 }
 
+/// A missing required footer refuses while `commit_body` is at `block`. Where
+/// `commit_format` would not keep that refusal, the command leaves
+/// `commit_body` as it is, says why, and moves the other rules. With
+/// `commit_format` at `block`, or with no required footer, it moves
+/// `commit_body` too.
+#[test]
+fn the_lighter_rules_command_never_lowers_a_required_footer() {
+    for (format, footers, kept) in [
+        ("warn", "[\"Signed-off-by\"]", true),
+        ("block", "[\"Signed-off-by\"]", false),
+        ("warn", "[]", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project_that_refuses(dir.path());
+        let mut policy = policy_value(dir.path());
+        policy["git"]["commit_format"] = format.into();
+        policy["git"]["commit_required_footers"] = serde_json::from_str(footers).unwrap();
+        let before = serde_json::to_string_pretty(&policy).unwrap();
+        std::fs::write(dir.path().join(".codeflow/policy.json"), &before).unwrap();
+
+        let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+        let all = text(&out);
+        let case = format!("{format}, {footers}");
+        assert!(out.status.success(), "{case}: {all}");
+        let after = policy_value(dir.path());
+        let body = if kept { "block" } else { "warn" };
+        assert_eq!(after["git"]["commit_body"], body, "{case}: {all}");
+        assert_eq!(after["git"]["branch_naming"], "warn", "{case}: {all}");
+        assert_eq!(
+            all.contains("left git.commit_body at \"block\""),
+            kept,
+            "{case}: {all}"
+        );
+        assert_eq!(
+            all.contains("moved git.commit_body to \"warn\""),
+            !kept,
+            "{case}: {all}"
+        );
+    }
+}
+
 /// The policy file is replaced as a whole, never written in place: a second
 /// name for the old file still reads the complete old text, so a run that is
 /// cut off leaves the one or the other. No temporary file stays behind, and

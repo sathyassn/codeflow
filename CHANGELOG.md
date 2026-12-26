@@ -30,7 +30,9 @@ erratum below, never an edit of the section.
 <!-- codeflow:release-impact minor -->
 - **`codeflow update --lighter-rules` moves the rules of form your project has
   at `block` to `warn`.** It prints a line for each key it moves and changes
-  nothing else. It says so when there is nothing to move. If somebody saves
+  nothing else. It says so when there is nothing to move. It leaves
+  `git.commit_body` at `block` when a commit without a footer that your project
+  requires would otherwise only warn, and says why. If somebody saves
   the policy file while it runs, it changes nothing and asks you to run it
   again. A person starts it;
   a plain `codeflow update` only names the rules and the command (TSK-1786).

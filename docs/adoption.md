@@ -456,6 +456,7 @@ In an existing project:
 | About `codeflow update --lighter-rules` | What happens |
 |---|---|
 | What it changes | These keys and nothing else. It prints each line as it is afterwards, and on a second run it says that there is nothing to move |
+| Your project requires a commit footer and `git.commit_format` is not `block` | It leaves `git.commit_body` at `block`, because at `warn` a commit without that footer would only warn. It says so and names the change that lets it move the key |
 | The run is interrupted | The policy file is either the old one or the new one. A hard stop can leave a temporary copy beside it, named `.codeflow/.policy.json.<id>.tmp`, which you can delete |
 | Somebody saves the policy file while the command runs | The command changes nothing and asks you to run it again. It looks a last time directly before it replaces the file, so only an edit saved in the instant after that look is lost |
 | When the change counts | It is a policy change, so it lands as your project lands those. `codeflow ci` judges a pull request by the policy of its target branch, and the hooks judge by the policy of the default branch |
