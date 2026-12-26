@@ -4,8 +4,8 @@
   "version": "8.0.0-alpha.1",
   "note": "SHA-256 of every file that a consumer copies: look/, board/, parts/src/, parts/parts.css, package.json and tsconfig.json. The version is the one of package.json. look/MANIFEST.json is the list that came with the look; its own version field counts the drafts of the look.",
   "files": {
-    "board/index.ts": "d7c4f5ea2bd89bb83432b4fe1d321be0d2cf63d2e20b350b07db959484c001f1",
-    "board/types.ts": "bdaa46f829790e8f129fb897ed35067d6d41a437737d8f4fe2113ec891a1019b",
+    "board/index.ts": "1d8f43c354c70ead0638a2770b59b0afa11e4cd84eaf7436775ed6f4eba58736",
+    "board/types.ts": "b07b680709d85d6cb4b5ff119b9cdb6afedb9bc40d512f943eecdc54a4b0ced6",
     "look/MANIFEST.json": "cea8616352983da8da7b1d84f46246b6a21a24c4cf58e8d65ec6acfe111062ab",
     "look/cf-ui.css": "d885997446c10153253cf4772a711ea6bbde506164da05f6cef1cdfe1716613f",
     "look/cf-ui.js": "70f4d49fd9ec1bb2ceb0b51a63870c1b35faa52492ce6194a7db911b40129513",

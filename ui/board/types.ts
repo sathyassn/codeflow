@@ -209,7 +209,7 @@ export interface ShownState {
   readonly help: string;
   readonly reasons: readonly Reason[];
   readonly source: Source;
-  /** Set on an old board only: what the board said, and the time of the board. The state itself is then Unknown. */
+  /** Set for an old source only: what the board said with the time of the board, or `last_known` of a state in a document of Agent Fleet. The state itself is then Unknown. */
   readonly lastKnown: { readonly key: StateKey; readonly label: string; readonly at: string } | null;
 }
 

@@ -71,6 +71,7 @@ const tasks = taskViews(board);
 The Rust program calculated these states. The function gives each state object its words from `look/states.json`.
 A value with the basis `reported` keeps the name of who wrote it and the time.
 A source with a problem, and a value, kind or basis that this version does not know, gives Unknown with the reason.
+When the state object of an old source holds `last_known`, the sign adds "last known" with that state and its time.
 
 ```tsx
 import { readFleetStates } from 'cf-ui/board';

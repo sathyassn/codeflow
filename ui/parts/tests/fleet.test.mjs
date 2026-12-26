@@ -90,6 +90,25 @@ test('readFleetStates: a source with a problem gives Unknown with its reason and
   assert.equal(readFleetStates(lying).of(lying.entries[0].state).key, 'unknown');
 });
 
+test('readFleetStates: last_known of an old source stands beside Unknown, as for a board', () => {
+  const doc = fleetDoc();
+  doc.entries[3].state.last_known = { name: 'In progress', at: '2027-01-05T11:00:00Z' };
+  const old = readFleetStates(doc).of(doc.entries[3].state);
+  assert.equal(old.key, 'unknown');
+  assert.deepEqual(old.lastKnown, { key: 'in-progress', label: 'In progress', at: '2027-01-05T11:00:00Z' });
+  assert.match(html(StateSign, { state: old }), /Unknown<small class="cfc-quiet" data-last="">last known: In progress, 5 Jan, 11:00 UTC<\/small>/);
+  // A state that is not Unknown shows no last known state, and a name that is no word of states.json is not shown.
+  const others = fleetDoc();
+  others.entries[0].state.last_known = { name: 'To do', at: '2027-01-05T11:00:00Z' };
+  others.entries[3].state.last_known = { name: 'Almost done', at: '2027-01-05T11:00:00Z' };
+  const states = readFleetStates(others);
+  assert.equal(states.of(others.entries[0].state).lastKnown, null);
+  assert.equal(states.of(others.entries[3].state).lastKnown, null);
+  const noTime = fleetDoc();
+  noTime.entries[3].state.last_known = { name: 'In progress', at: null };
+  assert.equal(readFleetStates(noTime).of(noTime.entries[3].state).lastKnown, null);
+});
+
 test('readFleetStates: a value, a kind or a basis that this version does not know gives Unknown', () => {
   const doc = fleetDoc();
   doc.entries[0].state.value = 'parked';

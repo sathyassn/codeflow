@@ -258,8 +258,11 @@ function fleetState(s: Record<string, unknown>): ShownState {
   const reasons: Reason[] = (s.reasons as unknown[]).filter(isObject).map((r) => ({ key: String(r.key), detail: String(r.detail) }));
   const unknown = (key: string, detail: string): ShownState => shown('unknown', [{ key, detail }, ...reasons], source('unknown', from, last ?? at, detail));
   // A source with a problem never backs a state, whatever the object says beside it.
-  if (problem !== null) return shown('unknown', reasons.length > 0 ? reasons : [{ key: 'source_problem', detail: problem }], source('unknown', from, last ?? at, problem));
-  if (s.basis === 'unknown') return shown('unknown', reasons, source('unknown', from, last ?? at, reasons[0]?.detail ?? 'the document gives no reason'));
+  // `last_known` holds the name of the state and its time. It is shown only when the name is a word of states.json and the time is given.
+  const then = isObject(s.last_known) ? s.last_known : {}, thenAt = text(then.at), thenKey = STATE_ORDER.find((k) => STATES[k].label === then.name);
+  const lastKnown = thenKey !== undefined && thenAt !== null ? { key: thenKey, label: STATES[thenKey].label, at: thenAt } : null;
+  if (problem !== null) return shown('unknown', reasons.length > 0 ? reasons : [{ key: 'source_problem', detail: problem }], source('unknown', from, last ?? at, problem), lastKnown);
+  if (s.basis === 'unknown') return shown('unknown', reasons, source('unknown', from, last ?? at, reasons[0]?.detail ?? 'the document gives no reason'), lastKnown);
   const kind = s.kind as string, value = text(s.value);
   if (value === null) return unknown('no_value', 'the document gives no value');
   const key = own(own(FROM_FLEET, kind), value) as StateKey | undefined;
