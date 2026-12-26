@@ -48,6 +48,27 @@ erratum below, never an edit of the section.
 
 ### Changed
 
+<!-- codeflow:release-impact minor -->
+- **Claude sessions compact at 50 percent of the 1M window.** The three
+  settings presets set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to 50, beside
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at 1000000, so a session on a 1M-window
+  model compacts near 500K tokens. `codeflow update` moves a shared value
+  still equal to the last shipped default to 50. A value your project set
+  stays.
+
+<!-- codeflow:release-impact patch -->
+- **A target date in a plan is an estimate of when work ends.** The
+  `cf-method`, `cf-plan` and `cf-estimate` skills and the epic and task
+  templates say that ready work starts as soon as a place is free and goes
+  to main when it is ready. Only another task, a taken machine or a
+  person's step holds it.
+
+<!-- codeflow:release-impact patch -->
+- **`cf-plan` gives size rules for epics and tasks.** An epic is one outcome
+  a user or operator can use, usually 5 to 12 tasks. A task is one result
+  that can be shown and tested alone, usually 3 to 8 criteria. The skill
+  lists the reasons to split a task and the order to plan tasks in.
+
 <!-- codeflow:release-impact patch -->
 - **`codeflow update` stops with an error when `.codeflow/policy.json` is a
   symbolic link and the update would add keys to it, where it used to replace
@@ -286,7 +307,7 @@ erratum below, never an edit of the section.
 ### Security
 
 <!-- codeflow:release-impact patch -->
-- Use Node 24.24.0 and 26.15.1, which repair known security flaws.
+- The pinned Node versions are raised to 24.24.0 and 26.15.1.
 
 ## [4.2.0]
 
