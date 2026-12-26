@@ -4,8 +4,8 @@
 //! argument list or the method that joins it to something. Known pieces are
 //! put together in order, a format's fields filled first. A piece that
 //! follows a value the text does not give is shown behind the substitution
-//! placeholder, so the caller judges it by its names. What a function does
-//! with its arguments is not known; their order is read as the join.
+//! placeholder, so the caller judges it by its names. The arguments
+//! of one call are read as joined in their order.
 //!
 //! A guard does not replace reading a command.
 
@@ -49,7 +49,7 @@ struct Program {
 }
 
 /// The texts `code` puts together, in Python's and in JavaScript's reading.
-/// The first also reads Perl and Ruby, as far as their forms are the same.
+/// The first also reads Perl and Ruby.
 pub(crate) fn joined_texts(code: &str) -> Vec<String> {
     let mut texts = Vec::new();
     for lang in [NonShellLang::Python, NonShellLang::JavaScript] {

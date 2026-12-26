@@ -2262,21 +2262,16 @@ operands.
   Where an interpreter runs, the guard also reads the paths its program puts
   together from text it spells (TSK-1766): pieces that are joined or appended,
   pieces given together to one function or method, and the fields of a format.
-  It does not know what a function does with them, so it reads them as joined
-  in their order, and a protected name after a value it cannot read refuses.
-  When the readable part of a path names a protected file or folder by itself,
-  the command refuses even when the program computes the rest. A guard does not
-  replace reading a command.
+  It reads them as joined in their order, and a protected name after a value it
+  cannot read refuses. When the readable part of a path names a protected file
+  or folder by itself, the command refuses even when the program computes the
+  rest. A guard does not replace reading a command.
 
   A harmless line can refuse too, for example a web route that has a protected
-  name and directly follows a variable in an argument list. An ordinary path
-  outside the checkout passes this check when it is one absolute literal and
-  the first argument of a plain function such as `open`, except in rare cases
-  where a folder name in it holds punctuation. A Python command that only opens one file, and at most
-  prints what it reads or writes one literal, is read to its end: its path has
-  the verdict of the same path as one literal, whether it is joined from
-  literals or holds punctuation. The OS sandbox and permission preset provide
-  the backstop.
+  name and directly follows a variable in an argument list. The refusal then
+  says how to write an ordinary path. A Python command that only opens one
+  file has the verdict of the same path as one literal. The OS sandbox and
+  permission preset provide the backstop.
 - A checkout named by an earlier `git worktree add`, including `-b`, `-B`
   and `--detach` and bundled flags such as `-fb`, stays protected for the rest
   of the line. Both paths of `git worktree move` receive that protection,
