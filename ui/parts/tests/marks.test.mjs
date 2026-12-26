@@ -42,7 +42,7 @@ test('StateSign: a state typed by hand is drawn as Unknown, never as its typed w
 });
 
 test('StateSign: the two states that share the unknown mark keep their own words', () => {
-  assert.match(html(StateSign, { state: task('TSK-107').state }), /data-state="unknown"[^>]*><\/i>Done, merge not recorded/);
+  assert.match(html(StateSign, { state: task('TSK-107').state }), /data-state="unknown"[^>]*><\/i>Not proven/);
   assert.match(html(StateSign, { state: task('TSK-108').state }), /data-state="inactive"[^>]*><\/i>Cancelled/);
 });
 

@@ -50,7 +50,7 @@
       "counted": true
     },
     "done-merge-not-recorded": {
-      "label": "Done, merge not recorded",
+      "label": "Not proven",
       "help": "The record says complete. No merge on main was found",
       "mark": "unknown",
       "counted": false

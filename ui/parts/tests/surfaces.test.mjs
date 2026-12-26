@@ -119,7 +119,7 @@ test('ProjectRow: counts as a bar with a name, the next delivery, and the age of
   assert.match(out, /role="img" aria-label="Ferry app: 2 Done, 1 Ready to merge, 1 Needs review, 1 In progress, 1 To do, 1 On hold"/);
   assert.match(out, /<i data-k="done" style="--v:2" title="2 Done"><\/i>/);
   assert.match(out, /2 of 7 done/);
-  assert.match(out, /1 Done, merge not recorded, 1 Unknown, 1 Cancelled/);
+  assert.match(out, /1 Not proven, 1 Unknown, 1 Cancelled/);
   assert.match(out, /Next delivery: A traveller pays with a saved card/);
   assert.match(out, /<b>Verified<\/b>/);
 });
