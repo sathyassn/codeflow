@@ -15,8 +15,9 @@ export async function checkUnsentReview(browser, origin) {
   const failures = [];
   const run = async (name, work) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    let page;
     try {
-      const page = await context.newPage();
+      page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const sent = await openFixture(page, origin);
@@ -27,6 +28,10 @@ export async function checkUnsentReview(browser, origin) {
       failures.push(name);
       process.stdout.write(`FAIL unsent review: ${name}: ${error.message}\n`);
     } finally {
+      // The page keeps asking for its threads, so a route handler can be
+      // between its fetch and its read when the case ends. Closing disposes
+      // that answer; the handler's error after this point is no finding.
+      await page?.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   };
