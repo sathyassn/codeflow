@@ -59,7 +59,9 @@
       "scripts/test_coverage_merge.py",
       "scripts/fixtures/coverage-merge/**",
       "scripts/test_gate_portal_windows.py",
-      "scripts/test_design_v72.py"
+      "scripts/test_design_v72.py",
+      "scripts/record-links.py",
+      "scripts/test_record_links.py"
     ],
     "worker_budget": 9
   },
@@ -275,10 +277,10 @@
       "runner": "custom",
       "modes": {
         "essential": {
-          "command": "python3 -B scripts/test_release.py"
+          "command": "python3 -B scripts/test_release.py && python3 -B scripts/test_release_archive.py"
         },
         "full": {
-          "command": "python3 -B scripts/test_release.py"
+          "command": "python3 -B scripts/test_release.py && python3 -B scripts/test_release_archive.py"
         }
       },
       "timeout_seconds": 1800,
@@ -289,6 +291,8 @@
       "narrow": [
         "scripts/release.py",
         "scripts/test_release.py",
+        "scripts/test_release_archive.py",
+        "scripts/release_fixture.py",
         "scripts/changelog_split.py",
         "scripts/fixtures/**",
         ".release/**",
@@ -302,13 +306,13 @@
       "runner": "custom",
       "modes": {
         "quick": {
-          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py"
+          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py && python3 -B scripts/test_record_links.py"
         },
         "essential": {
-          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py"
+          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py && python3 -B scripts/test_record_links.py"
         },
         "full": {
-          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py"
+          "command": "python3 -B scripts/gate-parity.py && python3 -B scripts/test_gate_parity.py && python3 -B scripts/test_with_node.py && python3 -B scripts/test_gate_contracts.py && python3 -B scripts/test_partition_check.py && python3 -B scripts/test_windows_tier.py && python3 -B scripts/test_coverage_merge.py && python3 -B scripts/test_ci_reuse.py && python3 -B scripts/test_windows_daily.py && python3 -B scripts/test_workflow_refs.py && python3 -B scripts/test_contract_scans.py && python3 -B scripts/test_ci_placement.py && python3 -B scripts/test_design_v72.py && python3 -B scripts/test_record_links.py"
         }
       }
     },
@@ -499,7 +503,7 @@
           "command": "python3 -B scripts/with-node.py docs-portal/.node-version \"(cd docs-portal && node scripts/workflow.mjs verify)\""
         },
         "full": {
-          "command": "python3 -B scripts/with-node.py docs-portal/.node-version \"node --test docs-portal/tests/adapter.test.mjs scripts/test_portal_workflow.mjs scripts/test_gate_schema.mjs && (cd docs-portal && node scripts/workflow.mjs verify) && $CODEFLOW_BIN validate --portal docs-portal\""
+          "command": "python3 -B scripts/with-node.py docs-portal/.node-version \"node --test docs-portal/tests/adapter.test.mjs docs-portal/tests/folder-name.test.mjs scripts/test_portal_workflow.mjs scripts/test_gate_schema.mjs && (cd docs-portal && node scripts/workflow.mjs verify) && $CODEFLOW_BIN validate --portal docs-portal\""
         }
       },
       "timeout_seconds": 900,

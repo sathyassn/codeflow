@@ -18,7 +18,7 @@ Four rules hold everywhere:
 - Planning happens only when a brief or spec is broken into an epic and its
   tasks.
 - Review runs at the four stages "Review verdicts" in the discipline rules
-  states, and no round count or other hard number decides anything. "When a
+  states: one review, one repair and one check of the repair. "When a
   check fails or an issue turns up" there decides every failure and finding.
 - Only the operator adds process (section 8).
 
@@ -65,8 +65,7 @@ Four rules hold everywhere:
 The smallest unit of work is a standalone task: it has no epic, its record is
 allocated on its own branch with `codeflow task new --standalone-reason`, and
 its record and code land in the same reviewed PR. That PR is its own
-candidate: it lands on the integration line it targets, or, when it targets
-`main`, it is the PR the operator merges.
+candidate and goes to `main`, where the operator merges it.
 
 ## 2. From a spec to an epic and tasks
 
@@ -178,13 +177,13 @@ reviewer; another task's criteria are never changed from this PR.
 
 ```text
  PER TASK
- worktree and work start (from the line tip, or a predecessor's reviewed head)
+ worktree and work start (worktree rules, "Where a branch starts")
        |
        v
  build, with the tests in the same change
        |
        v
- merge the current line in; resolve conflicts in the task
+ merge the declared target in; resolve conflicts on the task branch
        |
        v
  ONE PR, the whole task change --> review: one holistic pass, other lineage
@@ -193,18 +192,19 @@ reviewer; another task's criteria are never changed from this PR.
                                  <material findings?> --no--> reviewed head;
                                           | yes                nits recorded
                                           v
-                                 fix in the same PR; the finder confirms
-                                 (a small fix with a failing probe: rerun
-                                 that probe and the affected tests)
+                                 one repair in the same PR; the finder
+                                 checks it once (a small fix with a failing
+                                 probe: rerun that probe and the affected
+                                 tests)
                                           |
                                           v
-                                 <repairs producing relevant evidence?>
-                                   | yes              | no
+                                 <material fault left?>
+                                   | no               | yes
                                    v                  v
-                                 back to review    diagnose the stalled mechanism,
-                                                   the invalid assumption or the
-                                                   changed scope; split, redesign
-                                                   or ask the operator
+                                 reviewed head     cut the work smaller, or let it
+                                                   go out with an owner and a date
+                                                   for the repair; privacy, security
+                                                   and data loss hold the merge
 
  PER BATCH
  reviewed heads (small, in dependency order)
@@ -245,9 +245,9 @@ reviewer; another task's criteria are never changed from this PR.
   speed".
   The primary runs the full gate once per batch candidate and links it. A
   standalone PR is its own candidate and runs its own gate.
-- Before asking for review, the builder merges the current integration line
-  into the task branch and resolves any conflicts there, so conflicts surface
-  in the task, not in the batch gate.
+- Before review, merge the latest head of the task's declared target into its
+  branch and resolve conflicts on the task branch
+  (`.codeflow/rules/worktrees.md` "Where a branch starts").
 - Batch landing (candidate order, the red-gate diagnosis, which merges
   reopen review) is stated once in the `cf-method` skill, "Managing a body
   of work".
@@ -258,12 +258,11 @@ reviewer; another task's criteria are never changed from this PR.
   primary reads hosted results once at batch assembly. A bounded wait applies
   only where an adopted policy requires hosted checks green before landing.
 - The PR stays a draft until its required evidence exists.
-- The review stages, the finder's delta confirmation, the final holistic
-  pass and when review ends are stated once in the discipline rules,
-  "Review verdicts".
-- A later task may build on a predecessor's exact reviewed head before that
-  predecessor lands, named with `--on TSK-A@<sha>`. The predecessor still
-  lands first; a change to it after review means rebase and recheck.
+- The review stages, the one check of the repair and when review ends are
+  stated once in the discipline rules, "Review verdicts".
+- A task never builds on a predecessor that has not landed.
+  `.codeflow/rules/worktrees.md` "Where a branch starts" says what it does
+  instead.
 - Landing has priority: a new build starts only while no landing can proceed.
 
 ### Task states
@@ -299,7 +298,7 @@ reviewer; another task's criteria are never changed from this PR.
 
 | Other situation | What happens |
 |---|---|
-| A predecessor you built on changes after review | Rebase on its new reviewed head and recheck what it touches |
+| A predecessor changes after you started from its landed work | Once the change lands, merge the target's latest head into the task branch and recheck what it touches |
 | An approved spec needs a change | Before it ships: amended in place, reviewed. After: frozen, a new record carries the change |
 | One decision changes several epics | One planning amendment names each epic on its `Task:` line and carries its docs and the `AGENTS.md` project section; it lands on `main` once and each integration line merges `main` (ADR-0078) |
 | A reviewer seat is unavailable | Bounded recovery first; then another model family's seat takes the review (any other family counts as cross-family); only when none is available, recorded as reduced assurance naming the review that is missing; never faked, never silently waived, never turned into a finding |

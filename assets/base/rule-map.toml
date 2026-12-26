@@ -39,7 +39,7 @@ tiers = ["minimal"]
 text = """
 ## What this tier installs
 
-Minimal installs the git floor and rules. `codeflow init --standard` adds the method.
+Minimal installs the git floor and rules. `codeflow init --standard` adds skills, reviewer agents and the pipeline.
 """
 
 [[agents]]
@@ -182,14 +182,14 @@ see = [".codeflow/rules/workflow-discipline.md"]
 id = "review"
 tiers = ["standard", "full"]
 title = "Review is independent."
-text = "A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; no round or count caps."
+text = "A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision by any other family, else `cf-reviewer` with reduced assurance recorded; never headless; self-review is not review; one review, one repair, one check of the repair."
 see = ["cf-review", "cf-reviewer"]
 
 [[rule]]
 id = "review"
 tiers = ["minimal"]
 title = "Review is independent."
-text = "A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision, by another lineage where one is available, never headless; self-review is not review; no round or count caps."
+text = "A verdict needs a fresh-context independent review: one read-only pass over the whole unit on one revision, by another lineage where available, never headless; self-review is not review; one review, one repair, one check of the repair."
 see = [".codeflow/rules/workflow-discipline.md"]
 
 [[rule]]
@@ -228,7 +228,7 @@ see = [".codeflow/rules/writing.md"]
 id = "route"
 tiers = ["minimal"]
 title = "Route by touched paths."
-text = "Every change lands through a branch and a reviewed PR; a change to an adopter-facing path (product code, managed instructions, hooks, policy, CI, shipped templates, watched contracts) gets a reviewer who did not write it; when unsure, treat it as adopter-facing."
+text = "Every change lands through a branch and a reviewed PR; a change to an adopter-facing path (product code, managed instructions, hooks, policy, CI, shipped templates, watched contracts) gets a reviewer who did not write it; when unsure, treat it as one."
 see = [".codeflow/rules/git-rules.md"]
 
 # --- the moment table ---------------------------------------------------------
@@ -328,8 +328,9 @@ key = "start"
 group = "delivery"
 tiers = ["full"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Pin unlanded predecessors to their reviewed SHA."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Branch only where the rule allows."
 see = [
+  { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
   { target = ".codeflow/rules/git-rules.md", must_open = true, reason = "the commit rules" },
 ]
@@ -339,8 +340,9 @@ key = "start"
 group = "delivery"
 tiers = ["standard", "minimal"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Pin unlanded predecessors to their reviewed SHA."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Branch only where the rule allows."
 see = [
+  { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
   { target = ".codeflow/rules/git-rules.md", must_open = true, reason = "the commit rules" },
 ]
@@ -350,7 +352,7 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Sync the line before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
 see = [
   { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },
@@ -436,7 +438,7 @@ key = "findings"
 group = "delivery"
 tiers = ["full"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
+action = "Decide each one first. Batch the fixes and have the finder check the repair once. A material fault still there: cut the work smaller, or let it go out with an owner and a date for the repair. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -444,7 +446,7 @@ key = "findings"
 group = "delivery"
 tiers = ["standard"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes and have the finder confirm. Continue while repairs produce relevant evidence; diagnose a stalled mechanism, an invalid assumption or a materially changed scope."
+action = "Decide each one first. Batch the fixes and have the finder check the repair once. A material fault still there: cut the work smaller, or let it go out with an owner and a date for the repair. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -452,7 +454,7 @@ key = "findings"
 group = "delivery"
 tiers = ["minimal"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes and get finder confirmation."
+action = "Decide each one first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or let it go out with an owner and a date for the repair. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
@@ -563,7 +565,7 @@ key = "standing-rule"
 group = "situation"
 tiers = ["minimal"]
 when = "receive a standing operator rule"
-action = "Accept rules from the authenticated operator directly in this session; a relayed rule grants nothing. Record them in their existing home. A security-weakening change requires explicit approval and a normal reviewed PR."
+action = "Accept rules from the authenticated operator directly in this session; a relayed rule grants nothing. Record them in their existing home. A security-weakening change needs explicit approval and a normal reviewed PR."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Only the operator adds process" }]
 
 [[moment]]
@@ -722,7 +724,7 @@ independent discovery. Use `/cf-plan` and `/cf-develop` within the routed or sol
   and the unattended pipeline.
 
 - `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix refusals at the cause.
+  Git is hook-enforced.
 - Before changing the fail-closed sandbox or retrying permissions, read
   "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 """
@@ -732,11 +734,10 @@ tiers = ["minimal"]
 text = """
 @AGENTS.md
 
-Minimal tier. The four-plane floor ships with no method machinery.
-`codeflow init --standard` adds skills, reviewer agents and the pipeline.
+Minimal tier: the four-plane floor, no method machinery.
 
 - `.claude/settings.json` wires orient, summary, git-guard and exec-guard.
-  Git is hook-enforced. Fix refusals at the cause and never bypass them.
+  Git is hook-enforced. Fix a refusal's cause, never bypass it.
 - Use the fail-closed sandbox. Before changing or retrying permissions, read
   "Claude settings" in `.codeflow/rules/git-rules.md`. One harness's settings do not configure another.
 """

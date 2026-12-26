@@ -188,7 +188,8 @@ asks for just that.
   the cross-family seat approve one version, with any open reversible item settled under the plan contract's
   `SETTLED_DISSENT` rule, or the host stops for the operator. When review
   findings are acted on, they are batched per
-  [findings](resources/quality/findings.md); a repeat without a new
+  [findings](resources/quality/findings.md), in one repair with one check of
+  the repair; a repeat without a new
   hypothesis or changed evidence is not progress. A red
   gate is decided by the discipline rules' "When a check fails or an issue
   turns up", never bypassed.

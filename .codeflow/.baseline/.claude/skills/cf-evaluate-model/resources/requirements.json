@@ -877,7 +877,7 @@
         {
           "path": ".agents/skills/cf-develop/SKILL.md",
           "markers": [
-            "diagnose a stalled mechanism, an invalid assumption or a materially changed scope",
+            "one review, one repair and one check of the repair",
             "operator-owned decision"
           ]
         }
@@ -1641,7 +1641,7 @@
           "path": ".agents/skills/cf-method/references/project-organization.md",
           "markers": [
             "The work lifecycle",
-            "implement -> verify -> merge the line in -> cross-lineage review ->",
+            "implement -> verify -> merge the target in -> cross-lineage review ->",
             "Implementation discoveries follow one boundary"
           ]
         },
@@ -1666,7 +1666,7 @@
     {
       "id": "CF-PM-007",
       "level": "hard",
-      "statement": "A supplied task set is first partitioned by coherent durable outcome and direct dependencies rather than treated as one automatic epic boundary. Once outcome, acceptance boundaries, and the dependency graph establish one coherent multi-task epic, the orchestrating agent selects one shared non-protected integration branch from the intended protected target before allocation without asking the operator to choose a routine landing mechanism; an explicit operator request is respected only within the same clarity, safety, review, and protected-branch boundaries, never as a holding branch for unrelated work; every epic task declares that target and branches from it, a dependent task starts only once its predecessors' accepted change is in its execution base or on a named reviewed pin, work-start preflight follows branching, and each task completes producer verification, responsible-primary acceptance, and cross-lineage review before it joins a batch; reviewed heads land in dependency-ordered batch candidates, each gated once in full on the exact candidate with its integration seams inspected and unit reviews not repeated, and only one final human-reviewed PR reaches the protected target; a different landing shape requires a recorded rationale in the approved plan before allocation, never mere convenience.",
+      "statement": "A supplied task set is first partitioned by coherent durable outcome and direct dependencies rather than treated as one automatic epic boundary. Once outcome, acceptance boundaries, and the dependency graph establish one coherent multi-task epic, the orchestrating agent selects one shared non-protected integration branch from the intended protected target before allocation without asking the operator to choose a routine landing mechanism; an explicit operator request is respected only within the same clarity, safety, review, and protected-branch boundaries, never as a holding branch for unrelated work; every epic task declares that target and branches from it, except one the worktree rules send straight to the protected target, a dependent task starts only once its predecessors' accepted change is in its execution base, work-start preflight follows branching, and each task completes producer verification, responsible-primary acceptance, and cross-lineage review before it joins a batch; reviewed heads land in dependency-ordered batch candidates, each gated once in full on the exact candidate with its integration seams inspected and unit reviews not repeated, and only one final human-reviewed PR reaches the protected target; a different landing shape requires a recorded rationale in the approved plan before allocation, never mere convenience.",
       "sources": [
         {
           "path": ".agents/skills/cf-plan/SKILL.md",

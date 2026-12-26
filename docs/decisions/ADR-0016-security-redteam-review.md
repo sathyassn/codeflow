@@ -163,3 +163,29 @@ unavailable on this repo, described the private, Free-plan repository at the
 time. The repository is public and `main` now requires a pull request, the CI
 checks and an up-to-date branch, so ADR-0081 is the current rule. (Append-only
 note; the paragraph above is unchanged.)
+
+## Note (2026-12-23)
+
+The owner decided for this stage that a passed review date of a dependency
+exception leads to a task with a date and no longer stops a merge.
+
+- In the managed GitHub workflow an `[[IgnoredVulns]]` entry whose
+  `ignoreUntil` has passed still applies. The step prints a warning with the
+  `codeflow task new` line, due 14 days after the date. A person runs that
+  line: the job holds a read-only token and runs on code from pull requests,
+  so it opens nothing itself.
+- The step reads the file as TOML. It changes nothing in a file, or in an
+  entry, that it cannot read that way, and leaves it to osv-scanner.
+- Unchanged: a new advisory, and a scan that failed or is incomplete, fail the
+  job only where `git.dep_audit` or `git.security_review` is `block`. Both
+  ship as `warn`, which reports them. A `[[PackageOverrides]]` entry still
+  ends at its `effectiveUntil`, because it covers a whole package and would
+  hide new advisories. Entries are read from the trusted commit only.
+- A project that keeps its own register judges its dates in its own
+  `.codeflow/audit-exceptions.sh`; the example in the CI guide shows the new
+  form.
+
+What this gives up: an accepted advisory can stay after its date for as long
+as nobody works on the task, also when an exploit or a fixed version has
+appeared since. The rule comes up again before the first new developers
+merge. The way back is to revert the commit that added this note.

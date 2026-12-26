@@ -17,6 +17,13 @@ use super::repo::RepoInfo;
 /// Base digest guideline from the charter; line and epic inventories are complete.
 pub const MAX_LINES: usize = 30;
 
+#[cfg(test)]
+thread_local! {
+    /// Test only: runs once between the tasks line and the line rows.
+    pub(crate) static BEFORE_LINES: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Generate the orient digest for the project at `root`.
 ///
 /// Returns an empty string when orient is disabled in `project.toml`.
@@ -28,12 +35,16 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         return crate::git::TextBlock::new();
     }
 
+    // The tasks line and the line rows open each work record once. Each
+    // still takes its own snapshot of the history facts, so an overlay that
+    // appears in between is seen.
+    let _records = crate::workgraph::work_start::records_once();
     // Orient is a read command (SPC-013 R-103): it never fetches, so line
     // rows show the remote-tracking refs as last fetched.
     let remote = line_remote(root);
     // One backlog read serves the tasks line and the open-epic counts.
     let backlog = match crate::workgraph::durable_work_tracking_enabled(root) {
-        Ok(true) => crate::workgraph::readiness::backlog(root).map(Some),
+        Ok(true) => crate::workgraph::readiness::backlog_to_show(root).map(Some),
         Ok(false) => Ok(None),
         Err(error) => Err(error.to_string()),
     };
@@ -103,6 +114,10 @@ pub fn generate(root: &Path) -> crate::git::TextBlock {
         let _ = writeln!(out, "read: {}", pointers.join(" · "));
     }
 
+    #[cfg(test)]
+    if let Some(step) = BEFORE_LINES.with(std::cell::RefCell::take) {
+        step();
+    }
     append_line_drift(
         root,
         remote,

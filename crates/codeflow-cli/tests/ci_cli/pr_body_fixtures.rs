@@ -301,6 +301,7 @@ fn updates_preserve_explicit_release_defaults_off_warn_and_pre_one_mapping() {
 fn pr_events_require_a_body_but_push_and_local_runs_can_omit_it() {
     let dir = tempfile::tempdir().unwrap();
     repo_with_range(dir.path(), "docs");
+    land_block(dir.path(), "pr_sections");
     for (key, value) in [
         ("GITHUB_EVENT_NAME", "pull_request"),
         ("GITHUB_EVENT_NAME", "pull_request_target"),
@@ -444,6 +445,8 @@ fn presentation_keeps_defect_warnings_without_size_budgets() {
     );
     assert_eq!(epic.status.code(), Some(0));
     assert!(!String::from_utf8_lossy(&epic.stderr).contains("rendered rows"));
+    // The third body keeps its list, so its fault is the Summary's shape.
+    land_blocks(dir.path(), &["pr_sections", "pr_summary"]);
     for replacement in [
         "```\n## Summary\nexample\n```",
         "<!--\n## Summary\nexample\n-->",
@@ -498,8 +501,9 @@ fn fill_installed_template(template: &str) -> String {
         )
 }
 
-/// The approved format blocks only missing or empty always-present sections;
-/// template remnants and release contradictions warn. An unfilled template
+/// With `git.pr_sections` at `block` the approved format blocks only missing
+/// or empty always-present sections; template remnants and release
+/// contradictions warn. An unfilled template
 /// therefore blocks for Summary and Changes alone, and the unfilled Reviews
 /// row and Release impact choices surface as warnings.
 #[test]
@@ -508,6 +512,7 @@ fn unfilled_installed_templates_block_empty_summary_and_changes_and_warn_on_remn
         let dir = tempfile::tempdir().unwrap();
         repo_with_range(dir.path(), "code");
         install(dir.path(), tier, &source());
+        land_block(dir.path(), "pr_sections");
         let template =
             std::fs::read_to_string(dir.path().join(".github/pull_request_template.md")).unwrap();
         let output = ci_with_body(dir.path(), &template);
@@ -607,6 +612,7 @@ fn inline_html_and_unclosed_blocks_keep_every_section() {
 fn bitbucket_missing_channel_warns_but_explicit_empty_bodies_fail() {
     let dir = tempfile::tempdir().unwrap();
     repo_with_range(dir.path(), "code");
+    land_block(dir.path(), "pr_sections");
     let run = |env_body: Option<&str>, flags: &[&str]| {
         let mut command = codeflow();
         command

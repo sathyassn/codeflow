@@ -36,13 +36,14 @@ let the change choose the binary that judges it.
 
 ## PR body checks
 
-On recognized GitHub PR and GitLab MR events, a missing or empty body fails
-under the default `git.pr_sections: block` policy. Local and push runs can omit
+On recognized GitHub PR and GitLab MR events, a missing or empty body draws a
+warning under the default `git.pr_sections: warn` policy, as a missing section
+does; a project that sets `block` refuses both. Local and push runs can omit
 it. Bitbucket's [default variables](https://support.atlassian.com/bitbucket-cloud/docs/variables-and-secrets/)
 include a PR ID but no description channel. Without `CODEFLOW_PR_BODY`, its
 copy-in wrapper warns that body checks were skipped and explains how to supply
 one. A project-owned retrieval step can export that variable or pass
-`--pr-body-file`. An explicitly empty body still fails the default policy.
+`--pr-body-file`. An explicitly empty body is judged like a missing one.
 
 The parser recognizes unindented ATX headings outside closed HTML block
 containers, keeps nested evidence, and rejects duplicate required sections at
@@ -52,8 +53,9 @@ still count, and a warning names the unclosed tag. Depth two takes precedence
 over same-name depth-three subsections; setext underlines do not end a section.
 Fresh installs require Summary, Changes, Reviews and Release impact, plus
 Testing for ranges that touch code. Without an explicit list, the built-in
-default stays Summary and Changes. Existing section lists and enforcement
-levels stay unchanged on update. The PR template
+default stays Summary and Changes. An update keeps your section lists and
+every level you set to `block`. It names each rule of form that could be
+lighter now, and `codeflow update --lighter-rules` moves them. The PR template
 ships at minimal, standard and full tiers through the usual managed-file merge.
 
 Presentation warnings cover an HTML block that never closes, a Testing
@@ -66,14 +68,14 @@ advisory and follow `pr_sections`; off/allow disables them. The length
 warning has no policy key of its own and never blocks, at any `pr_sections`
 level.
 
-`git.pr_summary` defaults to block independently. It checks the shape of the
+`git.pr_summary` defaults to warn independently. It checks the shape of the
 one Summary section: one prose paragraph, then a list or a table, then at
 most one closing paragraph. Only visible blocks count, so text in an HTML
 comment never supplies the lead or the list, and a heading, code block,
-quote or HTML block in the Summary fails. It judges shape, never a word or
-sentence count. It runs at warn while a kept PR template is diagnosed, a
-trusted automation profile skips it, and a project lowers it in its policy
-file. The shipped policy file does not list the key, so an older binary never
+quote or HTML block in the Summary is a finding. It judges shape, never a
+word or sentence count. It runs at warn at most while a kept PR template is
+diagnosed, a trusted automation profile skips it, and a project raises it to
+block in its policy file. The shipped policy file does not list the key, so an older binary never
 meets it; a project that sets it runs codeflow 3.1.0 or later locally and in
 CI.
 
@@ -351,15 +353,18 @@ the GitLab, Bitbucket and generic wrappers source it after installing
 codeflow and just before `codeflow test --strict`, so the managed file stays
 managed and the gate runs once, on the project's toolchain:
 
-- It is sourced (`. ./.codeflow/ci-setup.sh`) under `set -eu` by the shell
-  that runs the gate, so write POSIX sh. Variables it exports and `PATH`
-  changes reach `codeflow test`; on GitHub it may also write `GITHUB_PATH`
+- It is sourced (`. ./.codeflow/ci-setup.sh`) under `set -eu`, so write POSIX
+  sh. On GitHub it runs in a shell of its own, which hands only its exported
+  variables to the gate; in the other scripts it runs in the gate's shell.
+  Variables it exports and `PATH` changes reach `codeflow test`, but on GitHub
+  a `umask` or `ulimit` does not; there it may also write `GITHUB_PATH`
   or `GITHUB_ENV`. A `cd` in it does not move the gate.
 - A failing command fails the job before the gate runs. An `exit` in it,
-  even `exit 0`, fails the job too, since the gate never ran, but only
-  while the hook leaves the script's `EXIT` trap in place; a hook that
-  replaces that trap and then exits can end the job green, because it
-  shares the gate's shell (below).
+  even `exit 0`, fails the job too, since the gate never ran. In the GitLab,
+  Bitbucket and generic scripts that holds only while the hook leaves the
+  script's `EXIT` trap in place; a hook that replaces that trap and then
+  exits can end the job green there, because it shares the gate's shell
+  (below).
 - It cannot skip the gate by accident: the gate runs the `codeflow` binary
   found before the hook, from the folder the hook started in, and `set -eu`
   holds again once the hook returns, so a `codeflow` function, a `PATH`
@@ -367,8 +372,11 @@ managed and the gate runs once, on the project's toolchain:
   Bitbucket and generic scripts the exit trap is set again once the hook
   returns too, so an `EXIT` trap the hook sets does not run; remove the
   hook's own temporary files before it returns.
-- It is not a security boundary. It shares the gate's shell and runs with
-  the gate's authority, as the CI file does, which a change can also edit,
+  On GitHub an `EXIT` trap of the hook runs before the gate, so it must not
+  stop a service or remove a file that the tests need.
+- It is not a security boundary. In the GitLab, Bitbucket and generic
+  scripts it shares the gate's shell, and everywhere it runs with the
+  gate's authority, as the CI file does, which a change can also edit,
   so a hook written to defeat the gate can. Review it as you would the CI
   file: `codeflow ci` in the enforcing policy job names a change that adds,
   edits or removes it, and you can protect `.codeflow/` and the CI file with
@@ -409,10 +417,42 @@ from before 3.0.0 and does not restore a key a later policy deleted. A first Cod
 review fails until the policy lands; merge that pull request over the
 failing check, or land the policy alone first.
 
+### When the date of an exception has passed
+
+A passed review date does not stop the job. The job prints a warning with the
+line that opens a task to review the exception, and a person runs that line.
+
+What stops the job depends on your own levels. A new advisory, and a scan that
+failed or is incomplete, fail it only where `git.dep_audit` or
+`git.security_review` is `block`. Both ship as `warn`, which reports them and
+lets the job pass.
+
+| Where the date is | Who judges it | What happens when it has passed |
+|---|---|---|
+| `ignoreUntil` of an `[[IgnoredVulns]]` entry in `osv-scanner.toml` | the managed GitHub `security review` step | The entry still applies. The step prints a warning with the `codeflow task new` line, due 14 days after the date |
+| `effectiveUntil` of a `[[PackageOverrides]]` entry | osv-scanner | The entry ends and its advisories fail the job at `block`, as before: it covers a whole package, so it would also hide new advisories |
+| a date column in your own register | your `.codeflow/audit-exceptions.sh` | What your hook does; the example below keeps the row and prints the line |
+
+- The step prints the line and opens nothing itself: the job holds a
+  read-only token and runs on code from pull requests. Every pull request
+  and push shows the warning until the date is renewed or the entry removed,
+  and so does the scheduled run, weekly in the shipped workflow.
+- The step reads the file as TOML. It carries an entry on only when the
+  entry's `ignoreUntil` is a TOML date on a line of its own, with or without
+  quotes around the key, and its `id`
+  starts with a letter or digit and holds only letters, digits, `.`, `_`, `:`
+  and `-`. It changes nothing in
+  any other entry, or in a file that is not valid TOML: osv-scanner judges
+  those. It finds the key `ignoreUntil` only when it is written in plain
+  letters, with or without quotes, not with a Unicode escape.
+- The GitLab, Bitbucket and generic wrappers run osv-scanner only as an
+  add-on you run yourself, so a passed `ignoreUntil` still ends an entry
+  there.
+
 ## Project exception hook
 
 A project that records dependency-audit exceptions in its own reviewed
-register, with an owner, an expiry and a reason per row, commits
+register, with an owner, a review date and a reason per row, commits
 `.codeflow/audit-exceptions.sh` instead of editing the managed step. The
 hook is optional, project-owned, and never written by `codeflow update`. It
 runs in the GitHub `security review` job after the managed audit, only when
@@ -452,18 +492,64 @@ records.
   the `osv-scanner.toml` suppressions still come from the trusted commit.
 - **Match on the advisory, not the path.** The lockfile path is chosen by
   the change under test. Key a register row on the advisory id, package and
-  version, and check its expiry in the hook.
+  version, and compare its review date in the hook.
 
-Example: accept the advisories whose id is the first column of a register
-row that has not expired (`docs/dependency-register.tsv`, columns id, owner,
-expiry as `YYYY-MM-DD`, reason):
+Example: accept the advisories that a register row names by id, package and
+version together (`docs/dependency-register.tsv`, tab separated, columns id,
+package, version, owner, review date as `YYYY-MM-DD`, reason).
+
+- A row whose review date has passed still accepts its advisory, and the
+  hook prints the line that opens the task to review it. A person runs that
+  line.
+- A row accepts nothing when its review date is missing or is no day of the
+  calendar. The same holds when its id does not start with a letter or digit,
+  or holds anything but letters, digits, `.`, `_`, `:` and `-`. Two rows for
+  the same finding accept nothing. The hook names the rows when a finding
+  meets them.
 
 ```sh
 today=$(date -u +%Y-%m-%d)
-awk -F'\t' -v today="$today" \
-  'NR == FNR { if ($3 >= today) ok[$1] = 1; next } ($1 in ok)' \
-  docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
+LC_ALL=C awk -F'\t' -v today="$today" '
+  function on_calendar(text,  part, days) {
+    if (text !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0
+    split(text, part, "-")
+    if (part[2] < 1 || part[2] > 12) return 0
+    days = substr("312831303130313130313031", part[2] * 2 - 1, 2) + 0
+    if (part[2] == 2 && (part[1] % 4 == 0 && part[1] % 100 != 0 || part[1] % 400 == 0)) days = 29
+    return part[3] >= 1 && part[3] <= days
+  }
+  { key = $1 FS $2 FS $3 }
+  NR == FNR {
+    row[key] = count[key]++ ? row[key] " and " FNR : FNR
+    due[key] = $5
+    next
+  }
+  !(key in count) { next }
+  count[key] > 1 {
+    note[key] = "rows " row[key] " of " ARGV[1] " name the same finding; none of them counts"
+    next
+  }
+  $1 !~ /^[A-Za-z0-9][A-Za-z0-9._:-]*$/ {
+    note[key] = "row " row[key] " of " ARGV[1] " holds an id with other characters; it accepts nothing"
+    next
+  }
+  !on_calendar(due[key]) {
+    note[key] = "row " row[key] " of " ARGV[1] " has no review date of the calendar (YYYY-MM-DD); it accepts nothing"
+    next
+  }
+  {
+    print
+    if (due[key] < today)
+      note[key] = "the review date " due[key] " of the exception for " $1 " has passed; the exception still applies. A person runs this line to open the task that reviews it: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for " $1 ", due since " due[key] "\""
+  }
+  END { for (key in note) print "::warning::" note[key] > "/dev/stderr" }
+' docs/dependency-register.tsv "$CODEFLOW_AUDIT_FINDINGS"
 ```
+
+The hook's standard output holds only accepted findings, so a note goes to
+standard error, which the job log shows. A hook you wrote yourself keeps its
+own rule: where it drops a row at its date, the advisory is judged at your
+level again from that day, until you change the hook on your default branch.
 
 Only the GitHub workflow runs the hook. The GitLab, Bitbucket and generic
 wrappers carry the audit only as an optional add-on you run yourself.

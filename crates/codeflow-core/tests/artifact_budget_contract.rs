@@ -1319,10 +1319,12 @@ fn finish_line_corrections_keep_their_rules() {
 
 /// The orchestrator's "Loops end on evidence" invariant and the reference's
 /// settled-dissent section must mean the same thing: a repeat counts only when
-/// it moves evidence, and no round count ends the work (ADR-0076, which
-/// superseded the two-round bound of the operator direction of 2026-09-24).
-const LOOP_BOUND_CLAUSES: &[&str] =
-    &["without a new hypothesis or changed evidence is not progress"];
+/// it moves evidence, and a unit gets one repair with one check of it
+/// (ADR-0076, note of 2026-12-23).
+const LOOP_BOUND_CLAUSES: &[&str] = &[
+    "without a new hypothesis or changed evidence is not progress",
+    "one check of the repair",
+];
 
 fn loop_bound_problems(label: &str, text: &str) -> Vec<String> {
     let content = normalized(text);
@@ -1332,7 +1334,12 @@ fn loop_bound_problems(label: &str, text: &str) -> Vec<String> {
         .map(|clause| format!("{label}: loop bound lost `{clause}`"))
         .collect();
     if content.contains("two rounds") || content.contains("two evidence-moving rounds") {
-        problems.push(format!("{label}: states a round cap ADR-0076 removed"));
+        problems.push(format!(
+            "{label}: states a two-round bound ADR-0076 removed"
+        ));
+    }
+    if content.contains("no round cap") {
+        problems.push(format!("{label}: says there is no round cap"));
     }
     problems
 }
@@ -1359,8 +1366,8 @@ fn loop_bound_means_the_same_in_the_orchestrator_and_the_reference() {
 
     let mut problems = loop_bound_problems("orchestrator", invariant);
     problems.extend(loop_bound_problems("autonomy.md", section));
-    if !normalized(section).contains("with no round cap") {
-        problems.push("autonomy.md: the section no longer says there is no round cap".to_string());
+    if !normalized(section).contains("privacy, security and loss of data still hold the merge") {
+        problems.push("autonomy.md: the section lost what still holds a merge".to_string());
     }
     if !normalized(section).contains("it stays open until it is fixed") {
         problems.push("autonomy.md: a material finding no longer stays open".to_string());
@@ -1371,8 +1378,78 @@ fn loop_bound_means_the_same_in_the_orchestrator_and_the_reference() {
          two seats still disagree after that on a reversible choice, the primary settles it.";
     assert!(
         !loop_bound_problems("fixture", old_reference).is_empty(),
-        "a bare round cap must fail"
+        "a bare two-round bound must fail"
     );
+    let unlimited = "Plan settlement and review end on evidence, with no round cap. A repeated \
+         attempt without a new hypothesis or changed evidence is not progress.";
+    assert!(
+        !loop_bound_problems("fixture", unlimited).is_empty(),
+        "an unlimited review must fail"
+    );
+}
+
+/// Sentences that say a push runs a test target. A push runs `codeflow ci`
+/// and, where a project uses it, the release check, and no test target.
+fn push_test_claims(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    [
+        "pre-push hook runs exactly",
+        "pre-push run counts",
+        "pre-push hook's quick run",
+    ]
+    .into_iter()
+    .filter(|claim| lower.contains(claim))
+    .map(str::to_string)
+    .collect()
+}
+
+#[test]
+fn no_shipped_text_says_that_a_push_runs_the_quick_tests() {
+    let root = repo_root();
+    let base = root.join("assets/base");
+    let mut texts = BTreeMap::new();
+    shipped_texts(&base, &base, &mut texts);
+    for page in ["AGENTS.md", "docs/test-gate.md"] {
+        texts.insert(page.to_string(), read_text(&root.join(page)));
+    }
+    let problems: Vec<String> = texts
+        .iter()
+        .flat_map(|(path, text)| {
+            push_test_claims(text)
+                .into_iter()
+                .map(move |claim| format!("{path}: `{claim}`"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(!push_test_claims("The pre-push hook's\nquick run counts.").is_empty());
+}
+
+/// The three common rules for tests stand in the rules every tier gets, and
+/// the test and review skills point to them.
+#[test]
+fn the_common_rules_for_tests_are_shipped() {
+    let base = repo_root().join("assets/base");
+    assert_contains_all(
+        &base.join("rules/workflow-discipline.md"),
+        &[
+            ("section", "## Tests and time"),
+            ("long tests at night", "**Long tests run at night.**"),
+            (
+                "generous limits",
+                "**A time limit is at least twice the longest measured time.**",
+            ),
+            ("no stopwatch", "**No test judges by the stopwatch.**"),
+        ],
+    );
+    for skill in ["cf-test", "cf-review"] {
+        assert_contains_all(
+            &base.join(format!("agents/skills/{skill}/SKILL.md")),
+            &[(
+                "pointer",
+                "`.codeflow/rules/workflow-discipline.md` \"Tests and time\"",
+            )],
+        );
+    }
 }
 
 /// Unconditional no-merge wording that TSK-076 made target-aware. Any of these
@@ -2396,9 +2473,12 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("durable class check", "Add one durable check for the class where one can be written"),
             (
                 "re-diagnosis trigger",
-                "A round that finds a new instance of the same class, rather than a regression of the fix",
+                "When the one check of the repair finds a new instance of the same class, rather than a regression of the fix, the mechanism is wrong",
             ),
-            ("not a round count", "it is not a round count"),
+            (
+                "restart after re-diagnosis",
+                "the repair that follows starts at step 3 with a new sweep and step 4 with a design",
+            ),
             ("release target", "names the release that carries the fix"),
             ("closure note", "the sites deferred with their issues"),
             ("critical: adopters", "blocks adopters"),

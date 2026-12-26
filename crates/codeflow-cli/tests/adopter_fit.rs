@@ -119,9 +119,13 @@ const RELEASE_IMPACT: &str =
 /// The shipped policy plus a Dependabot and a Changesets profile, each
 /// naming the unit its pull requests are. The Dependabot profile supplies
 /// every section except Reviews when `omit_reviews` is set, so its body
-/// misses that required section.
+/// misses that required section. Branch names and sections refuse here (both
+/// only warn as shipped), so a verdict shows what a profile exempts.
 fn policy_with_profiles(omit_reviews: bool) -> String {
     let mut policy = shipped_policy();
+    for rule in ["branch_naming", "pr_sections"] {
+        policy["git"][rule] = "block".into();
+    }
     let mut dependabot = serde_json::json!({
         "Summary": "Automated dependency update opened by Dependabot.",
         "Changes": "- the dependency bump named in the title",
@@ -433,12 +437,14 @@ fn a_bot_body_missing_a_section_fails_for_every_actor() {
     assert!(all.contains("1 blocking"), "{all}");
 }
 
-/// A profile that names no unit supplies no `Task:` line, so the bot's pull
-/// request is refused like any other body without one (TSK-184).
+/// A profile that names no unit supplies no `Task:` line, so where the
+/// project blocks on `git.pr_one_task` the bot's pull request is refused like
+/// any other body without one (TSK-184).
 #[test]
 fn a_profile_without_a_unit_name_leaves_the_bot_pr_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut policy: serde_json::Value = serde_json::from_str(&policy_with_profiles(false)).unwrap();
+    policy["git"]["pr_one_task"] = "block".into();
     policy["git"]["automation_profiles"][0]
         .as_object_mut()
         .unwrap()
@@ -847,10 +853,14 @@ fn r23_update_refuses_a_dangling_policy_beside_a_kept_template() {
     );
 }
 
+/// A project that set `block` keeps it, although `block` was once the shipped
+/// default and the shipped level is `warn` now.
 #[test]
 fn upgrade_keeps_an_explicit_block_equal_to_the_default() {
     let dir = tempfile::tempdir().unwrap();
-    let prior = serde_json::to_string_pretty(&shipped_policy()).unwrap();
+    let mut prior = shipped_policy();
+    prior["git"]["pr_sections"] = "block".into();
+    let prior = serde_json::to_string_pretty(&prior).unwrap();
     brownfield(dir.path(), Some(&prior));
     let out = codeflow(dir.path(), &["init", "--minimal", "--yes"]);
     let all = text(&out);
@@ -877,6 +887,209 @@ fn upgrade_keeps_an_explicit_block_equal_to_the_default() {
         all.contains("level pr_sections = block (configured)"),
         "{all}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The rules of form in an existing project
+// ---------------------------------------------------------------------------
+
+/// The rules of form the policy file ships, which refused until 4.3.0.
+const SHIPPED_RULES_OF_FORM: [&str; 4] = [
+    "commit_body",
+    "branch_naming",
+    "pr_sections",
+    "work_planning",
+];
+
+/// A project from before 4.3.0: its policy and the recorded baseline hold
+/// `block` for the shipped rules of form. Returns the policy's exact text,
+/// which carries the project's own spacing.
+fn project_that_refuses(dir: &Path) -> String {
+    git(dir, &["init", "-b", "main"]);
+    git(dir, &["config", "user.email", "t@example.com"]);
+    git(dir, &["config", "user.name", "t"]);
+    let out = codeflow(dir, &["init", "--minimal", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out));
+    let mut old = policy_value(dir);
+    for key in SHIPPED_RULES_OF_FORM {
+        old["git"][key] = "block".into();
+    }
+    let old = serde_json::to_string_pretty(&old).unwrap();
+    std::fs::write(dir.join(".codeflow/.baseline/.codeflow/policy.json"), &old).unwrap();
+    let own = format!("{}\n\n", old.replace("\"git\": {", "\"git\":   {"));
+    std::fs::write(dir.join(".codeflow/policy.json"), &own).unwrap();
+    own
+}
+
+fn policy_text(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(".codeflow/policy.json")).unwrap()
+}
+
+/// The owner's decision of 2026-12-24: an update moves no `block` by itself.
+/// It names each rule that could warn and the one command that moves them,
+/// and each rule the file has no key for with the line that refuses again.
+#[test]
+fn update_leaves_every_block_and_names_the_command_that_moves_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = project_that_refuses(dir.path());
+    for run in ["first", "second"] {
+        let out = codeflow(dir.path(), &["update"]);
+        let all = text(&out);
+        assert!(out.status.success(), "{run}: {all}");
+        assert_eq!(policy_text(dir.path()), before, "{run}: {all}");
+        assert!(all.contains("`codeflow update --lighter-rules`"), "{all}");
+        for key in SHIPPED_RULES_OF_FORM {
+            assert!(all.contains(&format!("git.{key}")), "{run}, {key}: {all}");
+        }
+        for key in ["commit_length", "pr_summary", "pr_one_task"] {
+            let line = format!("\"{key}\": \"block\"");
+            assert!(all.contains(&line), "{run}, {key}: {all}");
+        }
+        assert!(!all.contains("moved git."), "{run}: {all}");
+    }
+}
+
+/// The command changes the named keys and no other byte, says what it moved,
+/// and finds nothing to do on a second run. A later update keeps the result,
+/// and keeps a `block` the project sets again.
+#[test]
+fn the_lighter_rules_command_moves_only_the_named_keys_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = project_that_refuses(dir.path());
+    // A level that is no rule of form, and one the project lists itself.
+    before = before.replacen(
+        "\"commit_body\": \"block\"",
+        "\"pr_summary\": \"block\",\n    \"commit_body\": \"block\"",
+        1,
+    );
+    std::fs::write(dir.path().join(".codeflow/policy.json"), &before).unwrap();
+    let mut expected = before.clone();
+    for key in SHIPPED_RULES_OF_FORM.into_iter().chain(["pr_summary"]) {
+        let line = format!("\"{key}\": \"block\"");
+        assert!(expected.contains(&line), "{key}: {expected}");
+        expected = expected.replace(&line, &format!("\"{key}\": \"warn\""));
+    }
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert_eq!(policy_text(dir.path()), expected, "{all}");
+    for key in SHIPPED_RULES_OF_FORM.into_iter().chain(["pr_summary"]) {
+        assert!(
+            all.contains(&format!("moved git.{key} to \"warn\"")),
+            "{key}: {all}"
+        );
+    }
+    assert!(expected.contains("\"commit_format\": \"block\""));
+    // Which policy judges: a pull request may target another branch.
+    assert!(
+        all.contains("judges a pull request by the policy of its target branch"),
+        "{all}"
+    );
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(all.contains("nothing to move"), "{all}");
+    assert!(!all.contains("moved git."), "{all}");
+    assert_eq!(policy_text(dir.path()), expected, "{all}");
+
+    let own = expected.replace("\"commit_body\": \"warn\"", "\"commit_body\": \"block\"");
+    std::fs::write(dir.path().join(".codeflow/policy.json"), &own).unwrap();
+    let out = codeflow(dir.path(), &["update"]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert_eq!(policy_text(dir.path()), own, "{all}");
+}
+
+/// The policy file is replaced as a whole, never written in place: a second
+/// name for the old file still reads the complete old text, so a run that is
+/// cut off leaves the one or the other. No temporary file stays behind, and
+/// the file keeps its permissions.
+#[cfg(unix)]
+#[test]
+fn the_lighter_rules_command_replaces_the_policy_file_as_a_whole() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let before = project_that_refuses(dir.path());
+    let policy = dir.path().join(".codeflow/policy.json");
+    std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let old = dir.path().join("old-policy.json");
+    std::fs::hard_link(&policy, &old).unwrap();
+    let names = |dir: &Path| {
+        let mut names: Vec<_> = std::fs::read_dir(dir.join(".codeflow"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let listed = names(dir.path());
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), before);
+    assert_ne!(policy_text(dir.path()), before);
+    assert_eq!(names(dir.path()), listed);
+    let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// A file the command cannot edit with certainty stays as it is, and so does
+/// one behind a link; both refuse instead of guessing.
+#[cfg(unix)]
+#[test]
+fn the_lighter_rules_command_refuses_a_file_it_cannot_edit_safely() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    let policy = dir.path().join(".codeflow/policy.json");
+    // The key stands twice: JSON readers take the last, a splice the first.
+    let twice = "{\"git\": {\"commit_body\": \"warn\", \"commit_body\": \"block\"}}\n";
+    std::fs::write(&policy, twice).unwrap();
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("git.commit_body"), "{all}");
+    assert_eq!(policy_text(dir.path()), twice);
+
+    let outside = dir.path().join("elsewhere.json");
+    let block = "{\"git\": {\"commit_body\": \"block\"}}\n";
+    std::fs::write(&outside, block).unwrap();
+    std::fs::remove_file(&policy).unwrap();
+    std::os::unix::fs::symlink("../elsewhere.json", &policy).unwrap();
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("symlink"), "{all}");
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), block);
+}
+
+/// A refusal of a rule of form names the command; the note at `warn` and a
+/// refusal of another rule do not.
+#[test]
+fn a_refusal_of_a_rule_of_form_names_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    git(dir.path(), &["checkout", "-b", "feat/widget"]);
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-m", "chore: adopt codeflow"]);
+    land_policy(dir.path());
+    let command = "codeflow update --lighter-rules";
+    let body = "## Summary\n\nOnly a summary.\n";
+    let out = ci_pr(dir.path(), body);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains("git.pr_sections (block)"), "{all}");
+    assert!(all.contains(command), "{all}");
+
+    let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+    assert!(out.status.success(), "{}", text(&out));
+    land_policy(dir.path());
+    let out = ci_pr(dir.path(), body);
+    let all = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(all.contains("git.pr_sections (warn)"), "{all}");
+    assert!(!all.contains(command), "{all}");
 }
 
 /// Decide interactively at `init` and return the repository.
@@ -952,7 +1165,7 @@ fn a_sparse_prior_policy_gains_a_git_object_for_the_mapping() {
         for (key, value) in before.as_object().unwrap() {
             assert_eq!(&after[key], value, "{prior}: {all}");
         }
-        assert_eq!(after["git"]["pr_sections"], "block", "{prior}: {all}");
+        assert_eq!(after["git"]["pr_sections"], "warn", "{prior}: {all}");
         assert_eq!(
             after["git"]["pr_section_mapping"]["state"], "diagnosed",
             "{prior}: {all}"
@@ -1035,6 +1248,16 @@ fn decided(answer: &str) -> tempfile::TempDir {
     assert!(all.contains("PR template decision recorded"), "{all}");
     let policy = policy_value(dir.path());
     assert_ne!(policy["git"]["pr_section_mapping"]["decided"], "none");
+    // The project also chooses to refuse a body without its sections, which
+    // only warns as shipped.
+    let path = dir.path().join(".codeflow/policy.json");
+    let edited = std::fs::read_to_string(&path).unwrap().replacen(
+        "\"pr_section_mapping\"",
+        "\"pr_sections\": \"block\", \"pr_section_mapping\"",
+        1,
+    );
+    std::fs::write(&path, edited).unwrap();
+    assert_eq!(policy_value(dir.path())["git"]["pr_sections"], "block");
     first_pr(dir.path());
     land_policy(dir.path());
     dir
@@ -1051,7 +1274,7 @@ fn accepted_mapping_checks_the_template_headings_at_block() {
     let all = text(&out);
     assert_eq!(out.status.code(), Some(0), "{all}");
     assert!(
-        all.contains("level pr_sections = block (shipped default)"),
+        all.contains("level pr_sections = block (configured)"),
         "{all}"
     );
     let out = ci_pr(dir.path(), "## Description\n\nOnly this.\n");

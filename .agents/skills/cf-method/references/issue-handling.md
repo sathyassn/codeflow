@@ -41,11 +41,12 @@ report -> intake -> cause and class -> sibling sweep -> group by cause
    every site, a lint, a doctor check or one rule line. Where none can be
    written, the closure note says why.
 6. **Review.** The independent review also checks that the fix covers the
-   class, not one site, and that the sweep is recorded. A round that finds a
-   new instance of the same class, rather than a regression of the fix, means
-   the mechanism is wrong: the rounds stop, the unit returns to step 3 for
-   a new sweep and to step 4 for a design, and the PR body records the withdrawn approach. This event is what
-   "diagnose a stalled mechanism" means here; it is not a round count.
+   class, not one site, and that the sweep is recorded. When the one check of
+   the repair finds a new instance of the same class, rather than a
+   regression of the fix, the mechanism is wrong. "Review verdicts" in the
+   discipline rules says how this unit goes on; the repair that follows
+   starts at step 3 with a new sweep and step 4 with a design, and the PR
+   body records the withdrawn approach.
 7. **Release target.** The PR's release impact names the release that
    carries the fix, and an adopter-visible change carries its `Migration`
    line.

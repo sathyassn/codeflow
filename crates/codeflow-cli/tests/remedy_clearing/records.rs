@@ -704,6 +704,108 @@ fn clears_work_start_unblock() {
     );
 }
 
+/// TSK-001 on its branch, in EPC-001, which lists SPC-001 as an input. The
+/// records on the target are as `plan` leaves them.
+fn work_on_an_epic(plan: impl FnOnce(&Path)) -> Hosted {
+    let hosted = Hosted::new();
+    let root = &hosted.root;
+    hosted.plan_task("plan/work");
+    hosted.seed();
+    for (args, id) in [
+        (vec!["epic", "new", "an outcome"], "EPC-001"),
+        (
+            vec!["spec", "new", "--for", "EPC-001", "a contract"],
+            "SPC-001",
+        ),
+    ] {
+        let out = codeflow(root, &args);
+        assert!(out.contains(id), "{out}");
+    }
+    state_outcome(root, EPIC);
+    set_field(root, TASK, "epic_id", "EPC-001");
+    set_field(root, TASK, "standalone_reason", "null");
+    plan(root);
+    commit_all(root, "docs: plan the epic");
+    hosted.land("plan/work");
+    hosted.branch("task/TSK-001-work");
+    commit(root, "x.txt", "feat: add x");
+    hosted
+}
+
+/// Bring what `change` does to the records to the target in a planning
+/// change, and merge the target into the task's branch.
+fn replan(hosted: &Hosted, change: impl FnOnce(&Path)) {
+    let root = &hosted.root;
+    hosted.branch("plan/again");
+    change(root);
+    commit_all(root, "docs: plan the epic again");
+    hosted.land("plan/again");
+    git(root, &["switch", "-q", "task/TSK-001-work"]);
+    git(root, &["merge", "-q", "--no-edit", &hosted.upstream()]);
+}
+
+#[test]
+fn clears_work_start_draft_spec() {
+    let hosted = work_on_an_epic(|_| {});
+    let root = &hosted.root;
+    prove(
+        "WORK_START_DRAFT_SPEC",
+        "requires spec SPC-001",
+        || hosted.ci("task/TSK-001-work", &[]),
+        |printed| {
+            let step = printed_command(printed, "WORK_START_DRAFT_SPEC", None);
+            replan(&hosted, |root| {
+                run_printed(root, &step, &[], &[]);
+            });
+            run_printed(root, "codeflow work start TSK-001", &[], &[]);
+        },
+    );
+}
+
+#[test]
+fn clears_work_start_retired_spec() {
+    let hosted = work_on_an_epic(|root| set_field(root, SPEC, "status", "superseded"));
+    let root = &hosted.root;
+    prove(
+        "WORK_START_RETIRED_SPEC",
+        "requires spec SPC-001",
+        || hosted.ci("task/TSK-001-work", &[]),
+        |printed| {
+            assert!(
+                printed.contains("in EPC-001, list under `specs`"),
+                "{printed}"
+            );
+            replan(&hosted, |root| set_field(root, EPIC, "specs", "[]"));
+            let step = printed_command(printed, "WORK_START_RETIRED_SPEC", None);
+            run_printed(root, &step, &[], &[]);
+        },
+    );
+}
+
+#[test]
+fn clears_work_start_closed_epic() {
+    let hosted = work_on_an_epic(|root| {
+        set_field(root, EPIC, "specs", "[]");
+        set_field(root, EPIC, "status", "cancelled");
+    });
+    let root = &hosted.root;
+    prove(
+        "WORK_START_CLOSED_EPIC",
+        "belongs to epic EPC-001, which is cancelled",
+        || hosted.ci("task/TSK-001-work", &[]),
+        |printed| {
+            replan(&hosted, |root| {
+                let out = codeflow(root, &["epic", "new", "another outcome"]);
+                assert!(out.contains("EPC-002"), "{out}");
+                state_outcome(root, "project-management/epics/EPC-002.md");
+                set_field(root, TASK, "epic_id", "EPC-002");
+            });
+            let step = printed_command(printed, "WORK_START_CLOSED_EPIC", None);
+            run_printed(root, &step, &[], &[]);
+        },
+    );
+}
+
 /// A standalone task waiting on an open predecessor. Committing its record
 /// again cannot help, since the target already holds it; the printed route
 /// that removes the edge is a pull request changing only that record, which

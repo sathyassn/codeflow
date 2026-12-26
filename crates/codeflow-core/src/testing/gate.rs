@@ -227,33 +227,15 @@ fn run_gate_resolved(
             other => other,
         });
     }
-    let config_path = project_dir.join(TEST_CONFIG_PATH);
-
-    let has_config = !crate::absence::proven_absent(&config_path)?;
-    let (targets, execution, effective_mode) = if has_config {
-        let config = load_test_config(&config_path)?;
-        if config.targets.is_empty() {
-            return Ok(GateOutcome::NoTargets {
-                reason: format!("{TEST_CONFIG_PATH} defines no targets"),
-            });
-        }
-        let effective = resolve(&config.targets);
-        (config.targets, config.execution, effective)
-    } else {
-        let detected = detect_stacks(project_dir)?;
-        if detected.is_empty() {
-            return Ok(GateOutcome::NoTargets {
-                reason: format!("no {TEST_CONFIG_PATH} and no test stack detected"),
-            });
-        }
-        let targets: Vec<TargetConfig> = detected.into_iter().map(|d| d.config).collect();
-        let effective = resolve(&targets);
-        (targets, ExecutionConfig::default(), effective)
+    let (targets, execution, has_config) = match load_targets(project_dir)? {
+        Ok(loaded) => loaded,
+        Err(reason) => return Ok(GateOutcome::NoTargets { reason }),
     };
+    let effective_mode = resolve(&targets);
 
     let config_digest = if has_config {
         // Bind evidence to the complete configured input, including defaults.
-        delivery::digest(&std::fs::read(&config_path)?)
+        delivery::digest(&std::fs::read(project_dir.join(TEST_CONFIG_PATH))?)
     } else {
         delivery::digest(&serde_json::to_vec(&(&targets, &execution))?)
     };
@@ -264,6 +246,74 @@ fn run_gate_resolved(
         (targets, execution, effective_mode),
         &config_digest,
     )
+}
+
+/// Targets, execution settings, and whether they come from the test config
+/// (else from stack detection).
+type LoadedTargets = (Vec<TargetConfig>, ExecutionConfig, bool);
+
+/// Load the project's test config, or detect its stacks when it has none.
+/// The inner error says why there is no target at all.
+fn load_targets(project_dir: &Path) -> Result<Result<LoadedTargets, String>, TestingError> {
+    let config_path = project_dir.join(TEST_CONFIG_PATH);
+    if !crate::absence::proven_absent(&config_path)? {
+        let config = load_test_config(&config_path)?;
+        if config.targets.is_empty() {
+            return Ok(Err(format!("{TEST_CONFIG_PATH} defines no targets")));
+        }
+        return Ok(Ok((config.targets, config.execution, true)));
+    }
+    let detected = detect_stacks(project_dir)?;
+    if detected.is_empty() {
+        return Ok(Err(format!(
+            "no {TEST_CONFIG_PATH} and no test stack detected"
+        )));
+    }
+    let targets = detected.into_iter().map(|d| d.config).collect();
+    Ok(Ok((targets, ExecutionConfig::default(), false)))
+}
+
+/// The names of the targets a gate run in `mode` would execute here, by the
+/// rules the run itself uses. Runs no target and writes nothing.
+///
+/// # Errors
+/// Returns `TestingError` when the config cannot be loaded or the run would
+/// refuse a prerequisite that CI skips.
+pub fn runnable_targets(project_dir: &Path, mode: &str) -> Result<Vec<String>, TestingError> {
+    let Ok((mut targets, ..)) = load_targets(project_dir)? else {
+        return Ok(Vec::new());
+    };
+    let mode = resolve_mode(mode, &targets);
+    let selected = delivery::select(&targets, &mode, &GateOptions::default()).selected;
+    targets.retain(|t| selected.contains(&t.name));
+    let ci_skipped = ci_skipped_targets(project_dir, &targets)?;
+    targets.retain(|t| !ci_skipped.contains(&t.name));
+    Ok(targets.into_iter().map(|t| t.name).collect())
+}
+
+/// The names of the `targets` that do not run in this environment, because
+/// it is CI and they declare `ci_skip`. Refuses a target that would run and
+/// requires one.
+fn ci_skipped_targets(
+    project_dir: &Path,
+    targets: &[TargetConfig],
+) -> Result<Vec<String>, TestingError> {
+    let in_ci = crate::testing::runner::is_ci_environment();
+    let skipped: Vec<String> = targets
+        .iter()
+        .filter(|t| in_ci && t.ci_skip == Some(true))
+        .map(|t| t.name.clone())
+        .collect();
+    let run = targets.iter().filter(|t| !skipped.contains(&t.name));
+    for required in run.flat_map(|t| &t.requires) {
+        if skipped.contains(required) {
+            return Err(delivery::invalid(
+                project_dir,
+                format!("prerequisite '{required}' is skipped in CI"),
+            ));
+        }
+    }
+    Ok(skipped)
 }
 
 /// Select and run `targets` from a loaded config whose evidence binds to
@@ -306,29 +356,9 @@ fn run_configured(
             reason: format!("no enabled target defines mode \"{effective_mode}\""),
         });
     }
-    for target in &targets {
-        for required in &target.requires {
-            if targets
-                .iter()
-                .find(|t| &t.name == required)
-                .is_some_and(|t| {
-                    crate::testing::runner::is_ci_environment() && t.ci_skip == Some(true)
-                })
-            {
-                return Err(delivery::invalid(
-                    project_dir,
-                    format!("prerequisite '{required}' is skipped in CI"),
-                ));
-            }
-        }
-    }
     // A target CI skips is still owed locally: a run without it is not
     // complete evidence (TSK-184 AC-5).
-    let ci_skipped: Vec<String> = targets
-        .iter()
-        .filter(|t| crate::testing::runner::is_ci_environment() && t.ci_skip == Some(true))
-        .map(|t| t.name.clone())
-        .collect();
+    let ci_skipped = ci_skipped_targets(project_dir, &targets)?;
     targets.retain(|t| !ci_skipped.contains(&t.name));
     let mut tools =
         delivery::preflight(project_dir, &targets, &effective_mode).map_err(|error| {
@@ -448,6 +478,20 @@ fn run_configured(
             },
         })
         .collect();
+    // Only a warning: it changes neither the verdict nor the exit code.
+    for result in &results {
+        let warning = result.supervision.as_ref().and_then(|info| {
+            super::runner::deadline::short_limit(
+                &crate::git::display_text(&result.name),
+                result.status,
+                result.duration_ms,
+                info,
+            )
+        });
+        if let Some(warning) = warning {
+            progress!("[codeflow test] {warning}");
+        }
+    }
 
     let mut failure_reasons = Vec::new();
     if !generation_unchanged {

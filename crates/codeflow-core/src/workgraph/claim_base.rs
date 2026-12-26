@@ -234,6 +234,77 @@ pub(crate) fn record(
     Ok(())
 }
 
+/// The one local branch with a recorded claim of `task`, or none when there
+/// is no such branch or more than one.
+///
+/// # Errors
+/// Returns the reason the claim refs or branches cannot be read.
+pub(crate) fn claimed_branch(repo: &Repository, task: &str) -> Result<Option<String>, String> {
+    let prefix = claim_ref("");
+    let mut found = Vec::new();
+    let claims = repo
+        .references_glob(&claim_ref(&format!("task/{task}-*")))
+        .map_err(|e| e.to_string())?;
+    for reference in claims {
+        let reference = reference.map_err(|e| e.to_string())?;
+        // A name that is not UTF-8 is no name a claim writes.
+        let Some(branch) = std::str::from_utf8(reference.name_bytes())
+            .ok()
+            .and_then(|name| name.strip_prefix(&prefix))
+        else {
+            continue;
+        };
+        match repo.find_reference(&format!("refs/heads/{branch}")) {
+            Ok(_) => found.push(branch.to_string()),
+            Err(e) if e.code() == git2::ErrorCode::NotFound => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(if found.len() == 1 { found.pop() } else { None })
+}
+
+/// The local mark of a claim that is not yet published: it names the commit
+/// to push. Only a claim with this mark may repeat its push. It goes when the
+/// push succeeds and when the claim is released, while the claim ref, whose
+/// format older versions read, can stay for `work release --remote`.
+fn unpushed_ref(branch: &str) -> String {
+    format!("refs/codeflow/claims-unpushed/{branch}")
+}
+
+/// Mark the claim of `branch` as not yet published at `head`, or remove its
+/// mark.
+///
+/// # Errors
+/// Returns the reason the mark cannot be read, written or removed.
+pub(crate) fn set_unpushed(root: &Path, branch: &str, head: Option<Oid>) -> Result<(), String> {
+    let repo = Repository::discover(root).map_err(|e| e.to_string())?;
+    let name = unpushed_ref(branch);
+    if let Some(head) = head {
+        repo.reference(&name, head, true, "mark unpushed claim")
+            .map_err(|e| format!("cannot write the unpushed mark: {e}"))?;
+    } else if unpushed(&repo, branch)?.is_some() {
+        repo.find_reference(&name)
+            .and_then(|mut mark| mark.delete())
+            .map_err(|e| format!("cannot remove the unpushed mark: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The commit [`set_unpushed`] noted for `branch`, or none.
+///
+/// # Errors
+/// Refuses a non-direct ref and a Git error other than an absent ref.
+pub(crate) fn unpushed(repo: &Repository, branch: &str) -> Result<Option<Oid>, String> {
+    match repo.find_reference(&unpushed_ref(branch)) {
+        Ok(reference) => reference
+            .target()
+            .map(Some)
+            .ok_or_else(|| "cannot read the unpushed mark: not a direct reference".into()),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read the unpushed mark: {e}")),
+    }
+}
+
 /// Remove local claim evidence for `branch` when releasing a claim.
 ///
 /// # Errors
@@ -535,6 +606,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(read.revision, oid.to_string());
+        let repo = Repository::open(root).unwrap();
+        let mark = || unpushed(&repo, "task/TSK-001-direct").unwrap();
+        assert_eq!(mark(), None);
+        set_unpushed(root, "task/TSK-001-direct", Some(oid)).unwrap();
+        assert_eq!(mark(), Some(oid));
+        for _ in 0..2 {
+            set_unpushed(root, "task/TSK-001-direct", None).unwrap();
+            assert_eq!(mark(), None);
+        }
         assert!(delete(root, "task/TSK-001-direct").unwrap());
         assert!(!delete(root, "task/TSK-001-direct").unwrap());
         assert!(recorded(root, "TSK-001", "task/TSK-001-direct", "main")

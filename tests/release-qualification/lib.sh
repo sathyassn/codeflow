@@ -1278,12 +1278,23 @@ qualify_records() {
   record "$SAMPLE" "$TIER" "validate --docs" "the freshly allocated graph is clean" \
     "$(status_for_match 0 'doc graph clean')" "exit 0, doc graph clean" "$(observed_exit)"
 
-  # The refusal: the planning record is not yet at the merge base.
+  # The planning record is not yet at the merge base. As shipped the start
+  # says so and goes on; a project that sets git.work_planning to block is
+  # refused.
   git -C "$DIR" checkout -q -B task/TSK-001-sample-task
   cf work start TSK-001 --into main
-  record "$SAMPLE" "$TIER" "work start" "rejecting: planning record not anchored" \
+  record "$SAMPLE" "$TIER" "work start" "warning: planning record not anchored" \
+    "$(status_for_match 0 'not present at the merge-base')" \
+    "exit 0 naming that TSK-001 is not at the merge base" "$(observed_exit)"
+
+  cp "$DIR/.codeflow/policy.json" "$WORK/policy.shipped"
+  sed -e 's/"work_planning": "warn"/"work_planning": "block"/' "$WORK/policy.shipped" \
+    >"$DIR/.codeflow/policy.json"
+  cf work start TSK-001 --into main
+  record "$SAMPLE" "$TIER" "work start" "rejecting: planning record not anchored, at block" \
     "$(status_for_match 1 'not present at the merge-base')" \
     "exit 1 because TSK-001 is not at the merge base" "$(observed_exit)"
+  cp "$WORK/policy.shipped" "$DIR/.codeflow/policy.json"
 
   # Land the planning records, with the spec approved, then start again.
   git -C "$DIR" checkout -q chore/qualification-records

@@ -23,6 +23,9 @@
 use super::shown;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::Arc;
 
 use clap::{ArgGroup, Args};
 use codeflow_core::hooks::{
@@ -99,15 +102,19 @@ pub fn run(args: &HookArgs) -> i32 {
         HookName::EditGuard => Some("edit-guard"),
         _ => None,
     };
-    if let Some(guard) = guard {
-        if let Err(error) = arm_guard_deadline(guard) {
-            eprintln!(
-                "codeflow {guard}: cannot start the guard's deadline ({error}); refusing",
-                error = shown(&error)
-            );
-            return 2;
-        }
-    }
+    let deadline = match guard {
+        Some(guard) => match arm_guard_deadline(guard) {
+            Ok(deadline) => Some(deadline),
+            Err(error) => {
+                eprintln!(
+                    "codeflow {guard}: cannot start the guard's deadline ({error}); refusing",
+                    error = shown(&error)
+                );
+                return 2;
+            }
+        },
+        None => None,
+    };
     let stdin = if matches!(args.name, HookName::DelegateTurn) && args.state_dir.is_some() {
         match read_bounded_utf8(std::io::stdin(), MAX_SCHEMA_HOOK_INPUT_BYTES) {
             Ok(stdin) => stdin,
@@ -131,7 +138,7 @@ pub fn run(args: &HookArgs) -> i32 {
         stdin
     };
 
-    match args.name {
+    let code = match args.name {
         HookName::GitGuard => git_guard(&stdin),
         HookName::ExecGuard => exec_guard(&stdin),
         HookName::EditGuard => edit_guard(&stdin),
@@ -139,7 +146,8 @@ pub fn run(args: &HookArgs) -> i32 {
         HookName::PromptReminder => prompt_reminder(&stdin),
         HookName::SessionSummary => session_summary(&stdin),
         HookName::DelegateTurn => delegate_turn(args, &stdin),
-    }
+    };
+    deadline.map_or(code, |deadline| deadline.exit_code(code))
 }
 
 /// Refuse on the guard's own clock (TSK-1082). A harness that times a
@@ -150,37 +158,95 @@ pub fn run(args: &HookArgs) -> i32 {
 /// reason on stderr, which every harness reads as a block. The thread
 /// starts before the payload is read, so a stalled stdin counts too; a
 /// guard that decides in time exits first and the thread dies with it.
-fn arm_guard_deadline(guard: &'static str) -> std::io::Result<()> {
+fn arm_guard_deadline(guard: &'static str) -> std::io::Result<GuardDeadline> {
     use codeflow_core::hooks::guard_deadline::GUARD_DEADLINE_SECS;
-    std::thread::Builder::new()
+    let answer = FinalAnswer::default();
+    let deadline = answer.clone();
+    let refusing = std::thread::Builder::new()
         .name("guard-deadline".into())
         .spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(GUARD_DEADLINE_SECS));
-            let finding = codeflow_core::remedy::Finding::new(
-                format!(
-                    "BLOCKED: the guard reached no decision within {GUARD_DEADLINE_SECS} seconds, so it cannot show the call is allowed; refusing"
-                ),
-                codeflow_core::remedy::GUARD_DEADLINE.remedy(),
-            );
-            let line = format!("{}\n", finding.line(&format!("codeflow {guard}"), "error"));
-            // The reason goes out without std's stderr lock, which the main
-            // thread may hold, and the exit never waits on it for longer than
-            // REFUSAL_WRITE_WAIT: a stderr pipe nobody reads blocks a raw
-            // write too, and the exit has to come first.
-            write_within(
-                line.into_bytes(),
-                REFUSAL_WRITE_WAIT,
-                |bytes| {
-                    let _ = write_stderr_unlocked(bytes);
-                },
-                finished_within,
-            );
-            // A Git child the guard waits for would outlive it. Kept to the
-            // exit, so no thread takes the killed child for an answer.
-            let _ended = codeflow_core::git::running::end_all();
-            std::process::exit(2);
+            deadline.refuse(|| refuse_at_the_deadline(guard));
+        })?;
+    Ok(GuardDeadline { answer, refusing })
+}
+
+/// Write why the guard refuses and end the process with exit 2.
+fn refuse_at_the_deadline(guard: &str) {
+    use codeflow_core::hooks::guard_deadline::GUARD_DEADLINE_SECS;
+    let finding = codeflow_core::remedy::Finding::new(
+        format!(
+            "BLOCKED: the guard reached no decision within {GUARD_DEADLINE_SECS} seconds, so it cannot show the call is allowed; refusing"
+        ),
+        codeflow_core::remedy::GUARD_DEADLINE.remedy(),
+    );
+    let line = format!("{}\n", finding.line(&format!("codeflow {guard}"), "error"));
+    // The reason goes out without std's stderr lock, which the main
+    // thread may hold, and the exit never waits on it for longer than
+    // REFUSAL_WRITE_WAIT: a stderr pipe nobody reads blocks a raw
+    // write too, and the exit has to come first.
+    write_within(
+        line.into_bytes(),
+        REFUSAL_WRITE_WAIT,
+        |bytes| {
+            let _ = write_stderr_unlocked(bytes);
+        },
+        Receiver::recv_timeout,
+    );
+    // A Git child the guard waits for would outlive it. Kept to the
+    // exit, so no thread takes the killed child for an answer.
+    let _ended = codeflow_core::git::running::end_all();
+    std::process::exit(2);
+}
+
+/// The armed deadline of a guard: its thread, and the answer it shares with
+/// the evaluation.
+struct GuardDeadline {
+    answer: FinalAnswer,
+    refusing: std::thread::JoinHandle<()>,
+}
+
+impl GuardDeadline {
+    /// The guard's exit code, once its evaluation came to `code`. After the
+    /// deadline this waits for its thread, which writes the reason and ends
+    /// the process. That wait is bounded: the thread gives its writing
+    /// [`REFUSAL_WRITE_WAIT`] and the Git children a tenth of a second.
+    fn exit_code(self, code: i32) -> i32 {
+        self.answer.evaluated(code, || {
+            let _ = self.refusing.join();
         })
-        .map(drop)
+    }
+}
+
+/// The one answer of a guard. The evaluation and the deadline both ask for
+/// it, and only the first gets it: a guard that has begun to refuse never
+/// ends with an answer that lets the call through.
+#[derive(Clone, Default)]
+struct FinalAnswer(Arc<AtomicBool>);
+
+impl FinalAnswer {
+    /// Whether the caller is the first to answer.
+    fn claim(&self) -> bool {
+        !self.0.swap(true, Ordering::AcqRel)
+    }
+
+    /// The deadline's side: `refuse`, unless the evaluation has answered.
+    fn refuse(&self, refuse: impl FnOnce()) {
+        if self.claim() {
+            refuse();
+        }
+    }
+
+    /// The evaluation's side: its own `code`, or the refusal's 2 when the
+    /// deadline was first. `refused` then waits for the end of the refusal,
+    /// and the 2 stands even if the refusing thread stopped before it.
+    fn evaluated(&self, code: i32, refused: impl FnOnce()) -> i32 {
+        if self.claim() {
+            return code;
+        }
+        refused();
+        2
+    }
 }
 
 /// How long the deadline's refusal waits for its reason to be written
@@ -190,13 +256,13 @@ const REFUSAL_WRITE_WAIT: std::time::Duration =
 
 /// Run `write` on its own thread and wait at most `wait` for it to finish;
 /// whether it finished in time. A write that blocks keeps its thread, which
-/// the process exit ends. `hold` does the waiting ([`finished_within`]);
-/// a test gives its own and sees the wait it is asked for.
+/// the process exit ends. `receive` does the waiting: the channel's own
+/// `recv_timeout`, or a test's, which sees the wait it is asked for.
 fn write_within(
     bytes: Vec<u8>,
     wait: std::time::Duration,
     write: impl FnOnce(&[u8]) + Send + 'static,
-    hold: impl FnOnce(&std::sync::mpsc::Receiver<()>, std::time::Duration) -> bool,
+    receive: impl FnOnce(&Receiver<()>, std::time::Duration) -> Result<(), RecvTimeoutError>,
 ) -> bool {
     let (done, finished) = std::sync::mpsc::channel();
     let started = std::thread::Builder::new()
@@ -205,11 +271,7 @@ fn write_within(
             write(&bytes);
             let _ = done.send(());
         });
-    started.is_ok() && hold(&finished, wait)
-}
-
-fn finished_within(finished: &std::sync::mpsc::Receiver<()>, wait: std::time::Duration) -> bool {
-    finished.recv_timeout(wait).is_ok()
+    started.is_ok() && receive(&finished, wait).is_ok()
 }
 
 /// Write to the process's stderr through a duplicate of its descriptor or
@@ -497,7 +559,8 @@ fn git_guard(stdin: &str) -> i32 {
         discard_lookup: Some(&discard),
         root_checkout: root_checkout.as_ref(),
     };
-    let report = git_guard::evaluate_report_at(command, &ctx, &cwd);
+    let mut report = git_guard::evaluate_report_at(command, &ctx, &cwd);
+    codeflow_core::hooks::copied_run::name_separate_calls(command, &cwd, &mut report.violations);
     if !report.violations.is_empty() {
         eprintln!("policy source: {}", authority.source);
     }
@@ -743,7 +806,7 @@ fn exec_guard_to(stdin: &str, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         payload.tool_input.sandbox_retry(),
         &policy_reasons,
     );
-    let violations = exec_guard::evaluate_ruled(
+    let violations = exec_guard::evaluate_call(
         command,
         exec_guard::shell_is_posix(&payload.tool_name, shell.as_deref(), cfg!(unix)),
         &policy.security,
@@ -946,7 +1009,13 @@ fn session_summary(stdin: &str) -> i32 {
 }
 
 #[cfg(test)]
+mod work_tests;
+
+#[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::time::Duration;
+
     /// TSK-1082 review nit 3: the deadline's reason is written without the
     /// lock `std::io::stderr()` holds, so a main thread holding that lock
     /// cannot keep the refusal from being written.
@@ -965,51 +1034,106 @@ mod tests {
         assert_eq!(result, Ok(true));
     }
 
+    /// Longer than any test run, so nothing but the end of the writer ends it.
+    const HOUR: Duration = Duration::from_secs(3_600);
+
     /// TSK-1082 review nit 3: a write that never finishes, such as one to a
     /// stderr pipe nobody reads, holds the exit back by at most the wait. The
-    /// wait is read as a value, so no clock judges it.
+    /// receiving call is asked for that wait and for no other, read as a
+    /// value, so no clock judges it.
     #[test]
     fn a_write_that_never_finishes_holds_the_exit_back_only_for_the_wait() {
-        let (_never, blocked) = std::sync::mpsc::channel::<()>();
-        let mut waits = Vec::new();
-        let finished = super::write_within(
-            b"x".to_vec(),
-            super::REFUSAL_WRITE_WAIT,
-            move |_| {
-                let _ = blocked.recv();
-            },
-            |finished, wait| {
-                waits.push(wait);
-                super::finished_within(finished, wait)
-            },
-        );
-        assert!(!finished);
         let declared = codeflow_core::hooks::limits::GUARD_REFUSAL_WRITE_WAIT.default;
-        assert_eq!(waits, [std::time::Duration::from_secs(declared)]);
-        let hang = std::time::Duration::from_secs(60);
-        assert!(super::write_within(
-            b"x".to_vec(),
-            hang,
-            |_| {},
-            super::finished_within
-        ));
+        assert_eq!(super::REFUSAL_WRITE_WAIT, Duration::from_secs(declared));
+        for wait in [super::REFUSAL_WRITE_WAIT, Duration::from_millis(10), HOUR] {
+            let (_never, blocked) = std::sync::mpsc::channel::<()>();
+            let mut asked = Vec::new();
+            let finished = super::write_within(
+                b"x".to_vec(),
+                wait,
+                move |_| {
+                    let _ = blocked.recv();
+                },
+                |_, wait| {
+                    asked.push(wait);
+                    Err(RecvTimeoutError::Timeout)
+                },
+            );
+            assert!(!finished, "a write that never finished counts as finished");
+            assert_eq!(asked, [wait]);
+        }
     }
 
-    /// The waiter keeps to the wait it is given: 10 ms, for a writer that
-    /// never finishes. The limit only catches a hang. It is the time between
-    /// the guard's own refusal and the end of its hook, and far more than
-    /// twice the longest time measured.
+    /// The end of the writer ends the wait: with the message as finished, and
+    /// without one as unfinished. A wait that slept out its hour would run
+    /// into the time limit of the test run.
     #[test]
-    fn the_waiter_gives_up_after_the_wait_it_is_given() {
-        let (_never, blocked) = std::sync::mpsc::channel::<()>();
-        let (answer, answered) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let wait = std::time::Duration::from_millis(10);
-            let _ = answer.send(super::finished_within(&blocked, wait));
+    fn the_end_of_the_writer_ends_the_wait() {
+        let written = super::write_within(b"x".to_vec(), HOUR, |_| {}, Receiver::recv_timeout);
+        assert!(written);
+        let stopped = super::write_within(
+            b"x".to_vec(),
+            HOUR,
+            |_| std::panic::resume_unwind(Box::new("the writer stopped")),
+            Receiver::recv_timeout,
+        );
+        assert!(!stopped);
+    }
+
+    /// An evaluation that allows the call while the refusal is being written
+    /// comes too late. The writing is held until the evaluation has seen
+    /// that, so the order is fixed without a clock.
+    #[test]
+    fn an_evaluation_that_ends_while_the_guard_refuses_does_not_allow_the_call() {
+        let answer = super::FinalAnswer::default();
+        let deadline = answer.clone();
+        let (writing, started) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let refusing = std::thread::spawn(move || {
+            deadline.refuse(|| {
+                writing.send(()).unwrap();
+                let _ = held.recv();
+            });
         });
-        let hang = std::time::Duration::from_secs(5);
-        let finished = answered.recv_timeout(hang);
-        assert_eq!(finished, Ok(false), "the waiter ignored its wait");
+        started.recv().unwrap();
+        let mut waited = false;
+        let code = answer.evaluated(0, || {
+            release.send(()).unwrap();
+            refusing.join().unwrap();
+            waited = true;
+        });
+        assert_eq!(code, 2, "the guard refused the call and then allowed it");
+        assert!(waited, "the refusal was cut short");
+    }
+
+    /// The other order: the evaluation's own answer stands, and the deadline
+    /// writes no refusal beside it.
+    #[test]
+    fn an_evaluation_that_ends_before_the_deadline_is_the_answer() {
+        for code in [0, 2] {
+            let answer = super::FinalAnswer::default();
+            let evaluated = answer.evaluated(code, || panic!("no refusal to wait for"));
+            assert_eq!(evaluated, code);
+            answer.refuse(|| panic!("a refusal after the answer"));
+        }
+    }
+
+    /// The real wait of a late evaluation ends with the refusing thread, also
+    /// when that thread stopped before it could end the process.
+    #[test]
+    fn a_refusal_that_breaks_off_still_refuses() {
+        let answer = super::FinalAnswer::default();
+        let deadline = answer.clone();
+        let (writing, started) = std::sync::mpsc::channel();
+        let refusing = std::thread::spawn(move || {
+            deadline.refuse(|| {
+                writing.send(()).unwrap();
+                std::panic::resume_unwind(Box::new("the refusing thread stopped"));
+            });
+        });
+        started.recv().unwrap();
+        let guard = super::GuardDeadline { answer, refusing };
+        assert_eq!(guard.exit_code(0), 2);
     }
 
     #[test]

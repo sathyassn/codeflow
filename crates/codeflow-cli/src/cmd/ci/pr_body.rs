@@ -1480,6 +1480,21 @@ pub(super) fn declares_no_break(body: &str) -> bool {
         && field("rationale").is_some_and(|value| !value.is_empty() && !placeholder(value))
 }
 
+/// What the body's one Release impact section says about users: whether the
+/// change is breaking, and whether its impact is none.
+pub(super) fn effect_on_users(body: &str) -> (bool, bool) {
+    let fields = release_fields(body).unwrap_or_default();
+    let says = |name: &str, meaning: &str| {
+        fields
+            .iter()
+            .any(|(key, value)| key == name && value.eq_ignore_ascii_case(meaning))
+    };
+    (
+        says("breaking", "yes") || says("contract", "breaking"),
+        says("impact", "none"),
+    )
+}
+
 pub(super) fn release_heading(git: &GitPolicy) -> String {
     codeflow_core::hooks::adoption::mapped_sections(git, &["Release impact".into()]).remove(0)
 }
@@ -1701,13 +1716,13 @@ mod tests {
         }
     }
 
-    /// `summary` draws exactly one blocking `git.pr_summary` finding that
-    /// says `said` and names the expected shape.
+    /// `summary` draws exactly one `git.pr_summary` finding, at the shipped
+    /// `warn`, that says `said` and names the expected shape.
     fn assert_refused(case: &str, summary: &str, said: &str) {
         let found = shape(summary);
         assert_eq!(found.len(), 1, "{case}: {found:?}");
         assert_eq!(found[0].rule, "git.pr_summary", "{case}");
-        assert_eq!(found[0].level, PolicyLevel::Block, "{case}");
+        assert_eq!(found[0].level, PolicyLevel::Warn, "{case}");
         assert!(
             found[0].message.contains(said),
             "{case}: {}",

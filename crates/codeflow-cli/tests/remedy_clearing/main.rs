@@ -106,6 +106,9 @@ const ROWS: &[(&str, Proof)] = &[
     ("WORK_TARGET_TIP", Runs),
     ("WORK_TARGET_UNVERIFIED", Runs),
     ("WORK_START_DEPENDENCY", Runs),
+    ("WORK_START_DRAFT_SPEC", Runs),
+    ("WORK_START_RETIRED_SPEC", Runs),
+    ("WORK_START_CLOSED_EPIC", Runs),
     ("WORK_START_MERGE_PLANNING", Runs),
     ("WORK_START_UNBLOCK", Runs),
     ("WORK_CLASSIFICATION", Runs),
@@ -145,6 +148,13 @@ const ROWS: &[(&str, Proof)] = &[
     ("ROOT_CHECKOUT_COMMIT", Runs),
     ("HOOK_INTEGRITY", Runs),
     ("INTERPRETER_ARGUMENT", Runs),
+    // The step is an edit with the harness's tool: the test sends that edit
+    // to `edit-guard` and then makes it.
+    ("SOURCE_FILE_EDIT", Runs),
+    // The same, for a file the refused line names and writes.
+    ("TEXT_FILE_WRITE", Runs),
+    // The step is the refused line's own commands, one call each.
+    ("COPY_THEN_RUN", Runs),
     ("WORKTREE_DELETE", Runs),
     ("JUDGE_SOURCE_DRIFT", Excluded(HumanAuthority)),
     ("COMMIT_TYPE", Runs),
@@ -159,6 +169,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("COMMIT_POLICY_CHARACTER", Runs),
     ("FILE_POLICY_CHARACTER", Runs),
     ("CONFLICT_MARKER", Runs),
+    ("CHANGELOG_NOTE", Runs),
     ("GIT_ATTR_SOURCE_UNSUPPORTED", Excluded(Network)),
     ("BREAKING_WATCH_PATH", Runs),
     ("PR_POLICY_CHARACTER", Runs),
@@ -617,8 +628,23 @@ fn project(dir: &tempfile::TempDir) -> PathBuf {
 }
 
 /// A work branch in a scaffolded project, with its protected branch seeded
-/// into a bare destination by fetching (no client hook runs on it).
+/// into a bare destination by fetching (no client hook runs on it). The
+/// default branch sets `git.commit_body` to `block`, which only warns as
+/// shipped: the push tests tell whose policy judged a push by that refusal.
 fn with_destination(root: &Path) -> PathBuf {
+    push::set_policy(root, &[("commit_body", "block".into())]);
+    git(
+        root,
+        &[
+            "-c",
+            "core.hooksPath=/dev/null",
+            "commit",
+            "-q",
+            "-m",
+            "chore: refuse a free-form commit body",
+            ".codeflow/policy.json",
+        ],
+    );
     let target = String::from_utf8(run("git", root, &["branch", "--show-current"]).stdout)
         .unwrap()
         .trim()
@@ -701,7 +727,7 @@ fn clears_commit_length() {
         DEFAULTS,
         "feat: add a thing whose description runs well past the fifty character budget",
         "feat: add x",
-        "git.commit_format",
+        "git.commit_length",
     );
 }
 
@@ -745,7 +771,23 @@ fn clears_commit_required_footers() {
         r#"{"git": {"commit_required_footers": ["Signed-off-by"], "commit_footer_tokens": ["Signed-off-by"]}}"#,
         "feat: add x",
         "feat: add x\n\nSigned-off-by: Proof <proof@example.test>",
-        "git.commit_body",
+        "git.commit_required_footers",
+    );
+}
+
+/// A project that refuses a body and only warns about the title keeps the
+/// refusal of a missing sign-off through the real program.
+#[test]
+fn a_required_footer_refuses_where_only_the_body_is_at_block() {
+    let dir = ci_repo(
+        r#"{"git": {"commit_body": "block", "commit_format": "warn", "commit_required_footers": ["Signed-off-by"]}}"#,
+    );
+    let root = dir.path();
+    commit(root, "x.txt", "feat: add x");
+    let printed = ci(root, &[]);
+    assert!(
+        printed.contains("git.commit_required_footers (block)"),
+        "{printed}"
     );
 }
 
@@ -860,6 +902,36 @@ fn clears_conflict_marker() {
         |printed| {
             assert!(printed.contains("edit notes.md"), "{printed}");
             write(&root, "notes.md", "ours\n");
+        },
+    );
+}
+
+#[test]
+fn clears_changelog_note() {
+    let dir = ci_repo(r#"{"schema_version":1,"git":{"changelog_standard":"block"}}"#);
+    let root = dir.path();
+    let version =
+        "# Changelog\n\n## [1.0.0]\n\nOne.\nTwo.\n\n[1.0.0]: https://example.com/v1.0.0\n";
+    write(root, "CHANGELOG.md", version);
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "docs: add the changelog"]);
+    prove(
+        "CHANGELOG_NOTE",
+        "CHANGELOG.md:3: version 1.0.0 has no date",
+        || ci(root, &[]),
+        |printed| {
+            // The step gives the heading as an example, ready to copy.
+            let heading = "## [1.0.0] - 2026-12-23";
+            assert!(
+                printed.contains(&format!("such as `{heading}`")),
+                "{printed}"
+            );
+            write(
+                root,
+                "CHANGELOG.md",
+                &version.replace("## [1.0.0]", heading),
+            );
+            git(root, &["commit", "-q", "-am", "docs: date the version"]);
         },
     );
 }

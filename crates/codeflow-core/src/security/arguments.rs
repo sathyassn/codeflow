@@ -63,12 +63,10 @@
 //! A part filled in at run time may be empty, so a word holding one is
 //! also judged with it removed, the spelled pieces joined (review round
 //! 15). A word is also
-//! judged with one surrounding `{}` pair removed, as Tcl runs it. Code in a
-//! file the guard does not read stays past the guard; the OS sandbox is the
-//! backstop. The guard stops at shell grammar: a path the interpreter's own
-//! code builds at run time, such as Python adjacent string literals or a
-//! node `+` concatenation, is the same residual (operator decision,
-//! 2026-10-15).
+//! judged with one surrounding `{}` pair removed, as Tcl runs it. In the
+//! interpreter's own code, a path put together from literals the code spells
+//! is read by the order they are joined in (TSK-1766). A guard does not
+//! replace reading a command; the OS sandbox is the backstop.
 //! Only string literals in code are read as file names, never identifiers
 //! or numbers.
 use super::{actions, composed, outward};
@@ -76,9 +74,16 @@ use crate::hooks::{edit_guard, git_guard, PolicyLevel, Violation};
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-/// The sanctioned route of an authority refusal, as the code check gives it.
-const AUTHORITY_ROUTE: &str =
-    "the operator manages remote-tracking authority; use the configured remote's ordinary fetch";
+/// The sanctioned route of an authority refusal, which the code check gives
+/// too. A script refused because a value could reach that metadata may be
+/// meant for ordinary files only, so the edit tool comes first (TSK-1621).
+pub(super) fn authority_route() -> crate::remedy::Remedy {
+    crate::remedy::SOURCE_FILE_EDIT
+        .remedy()
+        .and(&crate::remedy::Remedy::sanctioned(
+            "the operator manages remote-tracking authority; use the configured remote's ordinary fetch",
+        ))
+}
 
 /// What an argument reaches: authority metadata, which always refuses, or
 /// an enforcement path, which refuses at the integrity level.
@@ -96,7 +101,7 @@ impl Reach {
             Self::Authority(message) => Some(Violation::always_blocking(
                 "git.hook_integrity",
                 message.clone(),
-                AUTHORITY_ROUTE,
+                &authority_route(),
             )),
             Self::Enforcement(message) => integrity.is_active().then(|| {
                 Violation::new(
@@ -118,7 +123,7 @@ impl Reach {
             ),
         };
         let route = match self {
-            Self::Authority(_) => crate::remedy::Remedy::sanctioned(AUTHORITY_ROUTE),
+            Self::Authority(_) => authority_route(),
             Self::Enforcement(_) if grep_line => crate::remedy::GREP_SEARCH.remedy(),
             Self::Enforcement(_) => crate::remedy::INTERPRETER_ARGUMENT.remedy(),
         };
@@ -327,10 +332,53 @@ fn evaluate_rule(
                 }
             }
         }
-        for text in outward::quoted_texts(line) {
-            for word in possible_code_words(&text) {
-                reaches.extend(opaque_line_word(&word, QUOTED));
-            }
+        reaches.extend(quoted_reaches(
+            line,
+            !calls.is_empty(),
+            &code_dirs,
+            &mut facts,
+        ));
+    }
+    reaches
+}
+
+/// What the quoted strings of a line reach where a shell or interpreter runs,
+/// as spelled and, where an interpreter runs, as its program joins them.
+fn quoted_reaches(
+    line: &str,
+    interpreter: bool,
+    code_dirs: &[Option<PathBuf>],
+    facts: &mut Facts<'_>,
+) -> Vec<Reach> {
+    let mut reaches = Vec::new();
+    // A program that only opens one file is known to the end: its path
+    // is judged as one literal, whatever it is joined from (TSK-1766).
+    let whole = outward::single_file_call(line);
+    let texts = match &whole {
+        Some(call) => call.texts.clone(),
+        None => outward::quoted_texts(line),
+    };
+    for text in &texts {
+        for word in possible_code_words(text) {
+            reaches.extend(opaque_line_word(&word, QUOTED));
+        }
+    }
+    // Where an interpreter runs, a text it can put together from its
+    // literals is judged like one it spells (TSK-1766).
+    let mut joined: Vec<String> = Vec::new();
+    if let Some(call) = whole {
+        joined.push(call.path);
+    } else if interpreter {
+        let bodies = outward::interpreter_bodies(line);
+        let mut codes: Vec<String> = texts.into_iter().chain(bodies).collect();
+        codes.sort();
+        codes.dedup();
+        joined.extend(codes.iter().flat_map(|code| outward::joined_words(code)));
+    }
+    for word in joined {
+        reaches.extend(opaque_line_word(&word, JOINED));
+        for dir in code_dirs {
+            reaches.extend(code_reach(&word, dir.as_deref(), facts));
         }
     }
     reaches
@@ -1139,6 +1187,9 @@ const PRINTF: &str =
 /// Why a quoted string is judged: a shell or interpreter runs on the line.
 /// It says how to write a harmless path, since this reading refuses some.
 const QUOTED: &str = "a quoted string on a line where a shell or interpreter runs may be its code; an ordinary path outside the checkout passes this check when it is one absolute literal, neither split by quotes nor joined or appended to anything";
+
+/// Why a text is judged that a program puts together from its literals.
+const JOINED: &str = "a program on this line puts this path together while it runs, and the guard reads its pieces, and a value in front of them, as joined in this order; an ordinary path outside the checkout passes this check when it is one absolute literal and the first argument of a plain function such as `open`";
 
 /// The words of a text that may be code: each word as spelled, and each
 /// path recognized as joined to a directory the text leaves open

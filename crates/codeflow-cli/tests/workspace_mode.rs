@@ -794,13 +794,23 @@ const UNVERIFIED_LINE: &str = "not a verified epic line or the workspace root br
 /// TSK-190 AC-3 (journey): at the minimal tier, where durable tracking is
 /// off and every other pull request names its unit, a range on the root
 /// branch passes `codeflow ci` with no `Task:` line; another `integration/`
-/// name with the same body is refused.
+/// name with the same body is refused where the project blocks on
+/// `git.pr_one_task`.
 #[test]
 fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     let dir = tempfile::tempdir().unwrap();
     let root = umbrella(dir.path());
     let init = codeflow(&root, &["init", "--yes", "--minimal", "--workspace"]);
     assert!(init.status.success(), "{}", both(&init));
+    let policy = root.join(".codeflow/policy.json");
+    let shipped = std::fs::read_to_string(&policy).unwrap();
+    let strict = shipped.replacen(
+        "\"pr_sections\":",
+        "\"pr_one_task\": \"block\",\n    \"pr_sections\":",
+        1,
+    );
+    assert_ne!(strict, shipped);
+    std::fs::write(&policy, strict).unwrap();
     git(&root, &["add", "-A"]);
     let adopted = git_as(&root, None, &["commit", "-m", "chore: adopt codeflow"]);
     assert!(adopted.status.success(), "{}", both(&adopted));
@@ -823,6 +833,7 @@ fn journey_ci_accepts_the_root_branch_at_the_minimal_tier() {
     let said = both(&on_root);
     assert!(on_root.status.success(), "{said}");
     assert!(!said.contains("work.classification"), "{said}");
+    assert!(!said.contains("work.one_task"), "{said}");
 
     git(&root, &["branch", "integration/other", "HEAD"]);
     let other = ci(&root, "integration/other", Some(body));

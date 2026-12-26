@@ -430,7 +430,7 @@
         [
           "todo",
           "in progress",
-          "`codeflow work claim` and `codeflow work start`, after the record is anchored and predecessors are complete or pinned"
+          "`codeflow work claim` and `codeflow work start`, after the record is anchored and predecessors are complete"
         ],
         [
           "in progress",

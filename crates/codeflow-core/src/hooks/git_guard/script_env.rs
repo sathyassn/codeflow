@@ -30,6 +30,8 @@
 
 mod analysis;
 
+pub(crate) use analysis::joined::joined_texts;
+
 use std::collections::HashSet;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

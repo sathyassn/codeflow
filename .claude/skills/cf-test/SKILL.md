@@ -60,8 +60,11 @@ is unavailable.
 | Where | Checks |
 |---|---|
 | Local | Capture the fail-before and pass-after receipt, run targeted tests and probes, inspect the surface report and run `codeflow test --mode quick` before review. |
-| Hosted CI | Run the full configured matrix and multi-OS checks on the candidate. Check the results for that revision. |
+| Hosted CI | Run the short tests on a pull request and after a merge. Run long tests, the full matrix and multi-OS checks at night, unless the project requires them on the candidate. Check the results for that revision. |
 | Both | Run applicable lint, schema and contract checks locally and in CI. |
+
+When tests run long, set a time limit or work on a slow machine, follow
+`.codeflow/rules/workflow-discipline.md` "Tests and time".
 
 Keep local proof even when CI is green. Leave matrix replication to CI and
 honor the project's separate landing and release checks. Report failures,

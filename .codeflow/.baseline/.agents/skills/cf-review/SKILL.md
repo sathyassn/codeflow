@@ -145,6 +145,9 @@ stacked batch review cannot satisfy this requirement.
   reordered, would the test fake/callback still let the test pass?
   Check that tests fail for a material regression. Reject tautologies, copied
   oracles, mock-only wiring, weakened assertions, and test-only production paths.
+  Reject a test that passes or fails by the stopwatch, and a time limit below
+  twice the longest measured time
+  (`.codeflow/rules/workflow-discipline.md` "Tests and time").
   Compare the affected topology with the executed end-to-end evidence.
   Require one faithful vertical run through every applicable affected
   in-project and runtime boundary. A mocked changed boundary or uncontrolled

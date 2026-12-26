@@ -6,6 +6,9 @@ use std::path::Path;
 use std::process::Output;
 
 const POLICY: &str = ".codeflow/policy.json";
+/// The commit body rule at `block` with the shipped limits: as shipped it
+/// only warns, and these tests need a verdict that fails.
+const STRICT: &str = r#"{"git": {"commit_body": "block"}}"#;
 const LOOSER: &str =
     r#"{"git": {"commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100}}"#;
 const FOUR_BULLETS: &str = "feat: add y\n\n- one\n- two\n- three\n- a fourth bullet\n";
@@ -56,7 +59,7 @@ fn said(out: &Output) -> String {
 
 #[test]
 fn a_head_that_loosens_its_own_policy_gets_the_base_verdict() {
-    let dir = fixture(Some("{}"));
+    let dir = fixture(Some(STRICT));
     let root = dir.path();
     write(root, POLICY, LOOSER);
     commit(root, "chore: loosen the commit body rules");
@@ -285,7 +288,7 @@ fn a_workflow_edit_in_invalid_utf8_bytes_is_still_warned() {
 fn the_base_policy_also_lets_through_what_it_allows() {
     let dir = fixture(Some(LOOSER));
     let root = dir.path();
-    write(root, POLICY, "{}");
+    write(root, POLICY, STRICT);
     commit(root, "chore: tighten the commit body rules");
     write(root, "y.txt", "y\n");
     commit(root, FOUR_BULLETS);
@@ -302,14 +305,22 @@ fn the_base_policy_also_lets_through_what_it_allows() {
 fn a_base_without_a_policy_is_judged_by_the_shipped_defaults() {
     let dir = fixture(None);
     let root = dir.path();
-    write(root, POLICY, LOOSER);
+    write(
+        root,
+        POLICY,
+        r#"{"git": {"commit_format": "warn", "commit_body_max_bullets": 10, "commit_body_bullet_max_len": 100}}"#,
+    );
     commit(root, "chore: adopt codeflow");
     write(root, "y.txt", "y\n");
     commit(root, FOUR_BULLETS);
+    write(root, "z.txt", "z\n");
+    commit(root, "add z without a type");
     let out = ci(root);
     let said = said(&out);
+    // The type still blocks as shipped; the body limits only warn.
     assert_eq!(out.status.code(), Some(1), "{said}");
-    assert!(said.contains("git.commit_body"), "{said}");
+    assert!(said.contains("git.commit_format (block)"), "{said}");
+    assert!(said.contains("git.commit_body (warn)"), "{said}");
     assert!(
         said.contains(
             "codeflow ci: verifying against the shipped defaults, since .codeflow/policy.json is absent at base "
@@ -397,7 +408,7 @@ fn policy_from_judges_with_the_target_tip_not_the_fork_point() {
     let dir = fixture(Some(LOOSER));
     let root = dir.path();
     git(root, &["switch", "-q", "main"]);
-    write(root, POLICY, "{}");
+    write(root, POLICY, STRICT);
     commit(root, "chore: tighten the commit body rules");
     git(root, &["switch", "-q", "feat/x"]);
     write(root, "y.txt", "y\n");

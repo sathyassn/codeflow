@@ -19,6 +19,7 @@ in CodeFlow reads one to decide what runs.
 | `--only <targets>` | Executes named targets and their prerequisites; never creates complete gate evidence |
 | `--config <path>` | Reads the targets from that file instead of `.codeflow/test-config.json`, with no fallback to it or to stack detection; evidence binds to that file's bytes. A missing path, a symbolic link, or a file that is not regular or readable is refused before any target starts. CI can use it to run a trusted copy of the config against a candidate checkout (TSK-1020) |
 | No selection flags | Executes every eligible target of the mode |
+| `--would-run` | Names the targets a run in this mode would execute here and runs none, with exit code 3 when there is none. A disabled target never counts, and one with `ci_skip` counts only outside CI. The managed GitHub workflow asks this after the setup hook and before it chooses the short tests; an error in the answer fails the check |
 
 The pre-push hook runs no quick target (TSK-449), so cite
 `codeflow test --mode quick` when the pull request is made ready. A run
@@ -155,6 +156,12 @@ existence alone does not. Repeating logs and computing loops cannot extend
 the absolute ceiling. Every five minutes an unfinished heavy target prints
 tests done (or unknown) and CPU state; these gate-generated lines do not
 refresh its activity deadline.
+
+A limit has to be at least twice the longest measured time. When a target ends
+by itself and used more than half its limit, the run prints
+`warning: target '<name>' ran for N s and its limit is M s` with the
+`timeout_seconds` that clears it. The run judges the time it has just measured
+and reads no earlier record. The verdict and the exit code do not change.
 
 Windows uses its target job's cumulative CPU accounting. Linux creates a
 fresh per-target cgroup only within existing writable cgroup v2 delegation,

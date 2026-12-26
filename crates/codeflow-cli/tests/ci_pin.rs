@@ -946,23 +946,32 @@ fn without_a_pinned_digest_the_install_warns_and_checks_sha256_sum() {
 /// Run the gates job's `codeflow test` step in `repo` with a logging
 /// `codeflow` first on PATH. Returns the output and the log.
 fn run_test_step(repo: &Path) -> (Output, String) {
-    run_test_step_on(repo, None)
+    run_test_step_on(repo, None, &[])
 }
 
-fn run_test_step_on(repo: &Path, event: Option<&str>) -> (Output, String) {
+/// The logging `codeflow` ends a gate run with `GATE_EXIT` and answers the
+/// question whether a mode would run a target with `WOULD_RUN`, both 0 when
+/// unset, and with the text `WOULD_SAY` on stderr. It logs gate runs only.
+fn run_test_step_on(repo: &Path, event: Option<&str>, env: &[(&str, &str)]) -> (Output, String) {
+    let program = "case \"$*\" in *--would-run*) echo \"${WOULD_SAY:-}\" >&2; exit \"${WOULD_RUN:-0}\" ;; esac\n\
+                   echo \"codeflow $* HOOK_VALUE=${HOOK_VALUE:-unset} PWD=$(pwd)\" >> \"$LOG\"\n\
+                   exit \"${GATE_EXIT:-0}\"\n";
+    run_test_step_with(repo, event, env, program)
+}
+
+/// Run the step with `program`, the lines of a shell script, as `codeflow`.
+fn run_test_step_with(
+    repo: &Path,
+    event: Option<&str>,
+    env: &[(&str, &str)],
+    program: &str,
+) -> (Output, String) {
     let script = run_blocks(CI, "codeflow test").remove(0);
     let bin = repo.parent().unwrap().join("fake-bin");
     std::fs::create_dir_all(&bin).unwrap();
     let log = repo.parent().unwrap().join("calls.log");
     let _ = std::fs::remove_file(&log);
-    std::fs::write(
-        bin.join("codeflow"),
-        format!(
-            "#!/bin/sh\necho \"codeflow $* HOOK_VALUE=${{HOOK_VALUE:-unset}} PWD=$(pwd)\" >> '{}'\n",
-            log.display()
-        ),
-    )
-    .unwrap();
+    std::fs::write(bin.join("codeflow"), format!("#!/bin/sh\n{program}")).unwrap();
     Command::new("chmod")
         .arg("755")
         .arg(bin.join("codeflow"))
@@ -977,9 +986,46 @@ fn run_test_step_on(repo: &Path, event: Option<&str>) -> (Output, String) {
         )
         .env("LOG", &log)
         .env("EVENT", event.unwrap_or_default())
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     (out, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+/// The step passes only when `codeflow test` ran to its end and passed,
+/// whatever the setup hook does at its own end: a hook that exits 0, that
+/// replaces the shell, or that writes the word of a passed run into a file of
+/// the step fails it. The exit code of the step is the gate's own, also when
+/// the hook set a trap that exits 0.
+#[test]
+fn the_step_passes_only_after_the_test_gate_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    // Every file name the step keeps in a variable of its own.
+    let forged = "for name in $(compgen -v codeflow_); do\n\
+                  [ -f \"${!name}\" ] && [ \"${!name}\" != \"$codeflow_bin\" ] && echo passed >>\"${!name}\"\n\
+                  done\nexit 0\n";
+    for (hook, gate, code, runs) in [
+        (forged, "0", 1, 0),
+        (forged, "3", 1, 0),
+        ("true\n", "0", 0, 1),
+        ("true\n", "3", 3, 1),
+        ("trap 'true' EXIT\n", "0", 0, 1),
+        ("trap 'true' EXIT\n", "3", 3, 1),
+        ("trap 'true' EXIT\nexit 0\n", "0", 1, 0),
+        ("exec true\n", "0", 1, 0),
+        ("trap 'exit 0' EXIT\n", "0", 0, 1),
+        ("trap 'exit 0' EXIT\n", "3", 3, 1),
+    ] {
+        std::fs::write(work.join(".codeflow/ci-setup.sh"), hook).unwrap();
+        let (out, log) = run_test_step_on(&work, Some("push"), &[("GATE_EXIT", gate)]);
+        assert_eq!(out.status.code(), Some(code), "{hook:?}, {gate}: {out:?}");
+        assert_eq!(log.lines().count(), runs, "{hook:?}, {gate}: {log}");
+        let ended = String::from_utf8_lossy(&out.stdout)
+            .contains("so codeflow test did not start; a project setup hook must not exit");
+        assert_eq!(ended, code == 1, "{hook:?}, {gate}: {out:?}");
+    }
 }
 
 /// sathyassn/codeflow#46: the gates job sources a project-owned setup hook
@@ -1081,7 +1127,7 @@ fn the_gates_job_sources_the_project_setup_hook_before_the_test_gate() {
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(log.trim(), "");
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("the run ended before codeflow test ran"),
+        String::from_utf8_lossy(&out.stdout).contains("so codeflow test did not start"),
         "{out:?}"
     );
 }
@@ -1133,7 +1179,9 @@ fn audit_repo(
 
 /// The fake osv-scanner: it reports an advisory unless an `osv-scanner.toml`
 /// sits beside the lockfile and, as osv-scanner does, skips a lockfile the
-/// `.gitignore` names unless it runs with `--no-ignore`. `OSV_FAKE` is
+/// `.gitignore` names unless it runs with `--no-ignore`. An `osv-scanner.toml`
+/// with an `id` covers only that advisory, and one that still carries a date
+/// of this century is read as expired. `OSV_FAKE` is
 /// `empty` or `broken` (both exit 128) and `OSV_FAKE_SOURCE` is the path the
 /// advisory names. With `--format json` it prints a report on stdout, one
 /// vulnerability per id in `OSV_FAKE_IDS` (default `GHSA-test`), and its
@@ -1144,7 +1192,15 @@ case ${OSV_FAKE:-} in
   empty) echo 'No package sources found, --help for usage information.'; exit 128 ;;
   broken) echo 'Error during extraction: Cargo.lock: could not extract'; echo 'No package sources found, --help for usage information.'; exit 128 ;;
 esac
-if [ -f osv-scanner.toml ]; then echo suppressed; exit 0; fi
+ids=${OSV_FAKE_IDS:-GHSA-test}
+left=
+if [ -f osv-scanner.toml ] && ! grep -Eq '^(ignoreUntil|effectiveUntil) = 20' osv-scanner.toml; then
+  if grep -q '^id = ' osv-scanner.toml; then
+    for id in $ids; do grep -q "^id = .$id.$" osv-scanner.toml || left="$left $id"; done
+  fi
+  if [ -z "$left" ]; then echo suppressed; exit 0; fi
+  ids=$left
+fi
 case " $* " in
   *' --format json '*)
     # as osv-scanner does with a JSON format: every log level goes to stderr
@@ -1153,14 +1209,14 @@ case " $* " in
     if [ -n "${OSV_FAKE_LOG:-}" ]; then echo "$OSV_FAKE_LOG" >&2; fi
     printf '{"results":[{"source":{"path":"%s/%s","type":"lockfile"},"packages":[{"package":{"name":"demo","version":"1.0.0","ecosystem":"crates.io"},"vulnerabilities":[' "$PWD" "${OSV_FAKE_SOURCE:-Cargo.lock}"
     sep=
-    for id in ${OSV_FAKE_IDS:-GHSA-test}; do
+    for id in $ids; do
       printf '%s{"id":"%s","aliases":["CVE-%s"]}' "$sep" "$id" "$id"
       sep=,
     done
     printf ']}]}]}\n'
     exit 1 ;;
 esac
-echo "GHSA-test advisory in ${OSV_FAKE_SOURCE:-Cargo.lock}"; exit 1
+echo "${left:-GHSA-test} advisory in ${OSV_FAKE_SOURCE:-Cargo.lock}"; exit 1
 "#;
 
 /// Run the security-review job's dependency audit step in `repo` with
@@ -1587,6 +1643,268 @@ fn the_audit_failure_advice_names_the_hook_only_when_it_exists() {
     );
 }
 
+/// A passed `ignoreUntil` does not stop the job: the entry still covers its
+/// one advisory, and the step prints the line a person runs to open the task.
+/// In a project that has the audit at `block`, as here, a new advisory, a
+/// failed scan, a passed `effectiveUntil` of a whole package and an entry the
+/// step cannot read surely still stop.
+#[test]
+fn a_passed_review_date_warns_and_a_new_advisory_still_stops_at_block() {
+    let run = run_exception_step;
+    let entry = |date: &str| format!("[[IgnoredVulns]]\nid = \"GHSA-a\"\n{date}\nreason = \"r\"\n");
+    let opens = "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed; the exception still applies. This job opens no task; a person runs this line to open the one to review it by 2020-02-14: codeflow task new --standalone-reason \"dependency exception past its review date\" \"Review the exception for GHSA-a by 2020-02-14\"";
+
+    for date in [
+        "ignoreUntil = 2020-01-31",
+        "ignoreUntil = 2020-01-31 # triage again",
+        "ignoreUntil = 2020-01-31T00:00:00Z",
+    ] {
+        let toml = entry(date);
+        let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &ONE);
+        assert!(ok, "{date}: {text}");
+        assert!(text.contains(opens), "{date}: {text}");
+    }
+
+    // A date that has not passed prints nothing.
+    let toml = entry("ignoreUntil = 2999-01-31");
+    let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &ONE);
+    assert!(ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+
+    // The passed entry covers its own advisory only: a new one still stops.
+    let toml = entry("ignoreUntil = 2020-01-31");
+    let (ok, text) = run(&[("osv-scanner.toml", &toml)], &[], &TWO);
+    assert!(!ok, "{text}");
+    assert!(text.contains("GHSA-c advisory in"), "{text}");
+    // ... and a scan that failed still stops.
+    let (ok, text) = run(
+        &[("osv-scanner.toml", &toml)],
+        &[],
+        &[("OSV_FAKE", "broken")],
+    );
+    assert!(!ok, "{text}");
+
+    // The head cannot bring its own passed entry: the trusted commit has none.
+    let (ok, text) = run(&[], &[("osv-scanner.toml", &toml)], &ONE);
+    assert!(!ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+
+    // Left to osv-scanner, which ends them: a whole package's date, and an
+    // entry whose id or date the step cannot read surely.
+    for toml in [
+        "[[PackageOverrides]]\nname = \"demo\"\nignore = true\neffectiveUntil = 2020-01-31\n",
+        "[[IgnoredVulns]]\nid = \"GHSA-a b\"\nignoreUntil = 2020-01-31\n",
+        "[[IgnoredVulns]]\nignoreUntil = 2020-01-31\n[[IgnoredVulns]]\nid = \"GHSA-a\"\n",
+        "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-13-31\n",
+    ] {
+        let (ok, text) = run(&[("osv-scanner.toml", toml)], &[], &ONE);
+        assert!(!ok, "{toml}: {text}");
+        assert!(!text.contains("still applies"), "{toml}: {text}");
+    }
+}
+
+/// The `osv-scanner.toml` the audit step leaves for the scanner when the
+/// trusted commit holds `toml`, and the step's output.
+fn suppressions_after_the_step(toml: &str) -> (String, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(&work).unwrap();
+    let base = [("osv-scanner.toml", toml)];
+    let trusted = exception_repo(&work, &levels("warn", "block"), &base, &[]);
+    let out = run_audit_step(&work, &trusted, &ONE);
+    let left = std::fs::read_to_string(work.join("osv-scanner.toml")).unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (left, text)
+}
+
+/// TOML allows the key in quotes, so the step reads it there too: the date
+/// leaves the scanner's copy, the entry stays, and the warning is printed.
+#[test]
+fn the_step_reads_a_review_date_whose_key_is_in_quotes() {
+    for date in [
+        "\"ignoreUntil\" = 2020-01-31",
+        "'ignoreUntil' = 2020-01-31",
+        "  \"ignoreUntil\"=2020-01-31",
+    ] {
+        let toml = format!("[[IgnoredVulns]]\nid = \"GHSA-a\"\n{date}\nreason = \"r\"\n");
+        let (left, text) = suppressions_after_the_step(&toml);
+        assert!(
+            text.contains("the review date 2020-01-31 of the exception for GHSA-a has passed"),
+            "{date}: {text}"
+        );
+        let left: toml::Table = toml::from_str(&left).unwrap();
+        let kept: toml::Table =
+            toml::from_str("[[IgnoredVulns]]\nid = \"GHSA-a\"\nreason = \"r\"\n").unwrap();
+        assert_eq!(left, kept, "{date}");
+    }
+}
+
+/// The step reads the entries as TOML. A file no TOML reader accepts, and an
+/// entry whose date is not a date there, reach the scanner byte for byte,
+/// and no warning says that they still apply.
+#[test]
+fn the_step_leaves_an_unreadable_suppression_file_to_the_scanner() {
+    for (what, toml, readable) in [
+        (
+            "two dates in one entry",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2999-01-31\nignoreUntil = 2020-01-31\n",
+            false,
+        ),
+        (
+            "an error elsewhere in the file",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\n[[IgnoredVulns]]\nid = GHSA-b\n",
+            false,
+        ),
+        (
+            "a date in quotes",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = \"2020-01-31\"\n",
+            true,
+        ),
+        (
+            "a time of day only",
+            "[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 10:00:00\n",
+            true,
+        ),
+        (
+            "an entry inside a text",
+            "note = \"\"\"\n[[IgnoredVulns]]\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\"\"\"\n",
+            true,
+        ),
+        (
+            "an id and a date inside a reason",
+            "[[IgnoredVulns]]\nid = \"GHSA-b\"\nreason = \"\"\"\nid = \"GHSA-a\"\nignoreUntil = 2020-01-31\n\"\"\"\n",
+            true,
+        ),
+    ] {
+        assert_eq!(toml::from_str::<toml::Table>(toml).is_ok(), readable, "{what}");
+        let (left, text) = suppressions_after_the_step(toml);
+        assert_eq!(left, toml, "{what}: {text}");
+        assert!(!text.contains("still applies"), "{what}: {text}");
+    }
+}
+
+/// Only the passed date of an entry leaves the scanner's copy. Read as TOML,
+/// the rest is what the trusted commit holds: every other entry, a text of
+/// several lines that looks like an entry, and a date that lies ahead.
+#[test]
+fn the_step_takes_out_only_the_passed_date_it_read() {
+    let toml = "[[IgnoredVulns]]\nid = \"GHSA-b\"\nignoreUntil = 2999-01-31\nreason = \"\"\"\nid = \"GHSA-c\"\nignoreUntil = 2020-01-31\n\"\"\"\n\n[[IgnoredVulns]]\nreason = '''\n[[IgnoredVulns]]\nid = \"GHSA-d\"\n'''\nignoreUntil = 2020-01-31T10:00:00+02:00 # look again\nid = \"GHSA-a\"\n\n[[PackageOverrides]]\nname = \"demo\"\neffectiveUntil = 2020-01-31\n";
+    let mut expected: toml::Table = toml::from_str(toml).unwrap();
+    let entry = expected["IgnoredVulns"][1].as_table_mut().unwrap();
+    assert!(entry.remove("ignoreUntil").unwrap().is_datetime());
+
+    let (left, text) = suppressions_after_the_step(toml);
+    let left: toml::Table = toml::from_str(&left).unwrap();
+    assert_eq!(left, expected, "{text}");
+    assert_eq!(text.matches("still applies").count(), 1, "{text}");
+    assert!(
+        text.contains("the review date 2020-01-31 of the exception for GHSA-a has passed"),
+        "{text}"
+    );
+}
+
+/// The hook example in the shipped CI guide accepts a finding by its id,
+/// package and version together. A row whose review date has passed still
+/// counts and draws the line that opens the task; a row without a date of
+/// the calendar, two rows for one finding and an id with other characters
+/// accept nothing.
+#[test]
+fn the_documented_hook_example_warns_on_a_passed_review_date() {
+    let guide = include_str!("../../../assets/base/ci/README.md");
+    let hook = guide
+        .split_once("Example: accept the advisories")
+        .and_then(|(_, rest)| rest.split_once("```sh\n"))
+        .and_then(|(_, rest)| rest.split_once("```"))
+        .map(|(hook, _)| hook)
+        .expect("the hook example of the CI guide");
+    let register = |date: &str| format!("GHSA-a\tdemo\t1.0.0\tteam\t{date}\taccepted\n");
+    let step = |rows: &str, fake: &[(&str, &str)]| {
+        run_exception_step(
+            &[(HOOK, hook), ("docs/dependency-register.tsv", rows)],
+            &[],
+            fake,
+        )
+    };
+
+    let (ok, text) = step(&register("2020-01-31"), &ONE);
+    assert!(ok, "{text}");
+    assert!(
+        text.contains(
+            "::warning::the review date 2020-01-31 of the exception for GHSA-a has passed"
+        ) && text.contains("codeflow task new --standalone-reason"),
+        "{text}"
+    );
+    let (ok, text) = step(&register("2999-01-31"), &ONE);
+    assert!(ok, "{text}");
+    assert!(!text.contains("review date"), "{text}");
+    let (ok, text) = step(&register("2020-01-31"), &TWO);
+    assert!(!ok, "{text}");
+    assert!(text.contains("not accepted: GHSA-c\t"), "{text}");
+    // The form of a date is not enough: it stands in the calendar.
+    for date in [
+        "",
+        "soon",
+        "2020-1-1",
+        "2999-02-30",
+        "2999-02-29",
+        "2100-02-29",
+        "2999-04-31",
+        "2999-13-01",
+        "2999-00-10",
+        "2999-01-00",
+    ] {
+        let (ok, text) = step(&register(date), &ONE);
+        assert!(!ok, "{date:?}: {text}");
+        assert!(
+            text.contains("row 1 of docs/dependency-register.tsv"),
+            "{text}"
+        );
+    }
+    let (ok, text) = step(&register("2996-02-29"), &ONE);
+    assert!(ok, "a leap day: {text}");
+
+    // The package and the version count, not the id alone.
+    for row in [
+        "GHSA-a\tother\t1.0.0\tteam\t2999-01-31\taccepted\n",
+        "GHSA-a\tdemo\t2.0.0\tteam\t2999-01-31\taccepted\n",
+        "GHSA-a\t\t\tteam\t2999-01-31\taccepted\n",
+    ] {
+        let (ok, text) = step(row, &ONE);
+        assert!(!ok, "{row}: {text}");
+        assert!(text.contains("not accepted: GHSA-a\tdemo\t1.0.0"), "{text}");
+    }
+
+    // Two rows for the same finding: neither counts, and both are named.
+    let twice = format!(
+        "GHSA-b\tdemo\t1.0.0\tteam\t2999-01-31\taccepted\n{}{}",
+        register("2020-01-31"),
+        register("2999-01-31")
+    );
+    let (ok, text) = step(&twice, &ONE);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("rows 2 and 3 of docs/dependency-register.tsv"),
+        "{text}"
+    );
+    assert!(!text.contains("still applies"), "{text}");
+
+    // An id with other characters never reaches a command line.
+    for id in ["GHSA-a$(touch$IFS'x')", "GHSA-a\"", "GHSA-a`x`", "-a"] {
+        let row = format!("{id}\tdemo\t1.0.0\tteam\t2020-01-31\taccepted\n");
+        let (ok, text) = step(&row, &[("OSV_FAKE_IDS", &id.replace('"', "\\\""))]);
+        assert!(!ok, "{id}: {text}");
+        assert!(!text.contains("codeflow task new"), "{id}: {text}");
+        assert!(
+            text.contains("row 1 of docs/dependency-register.tsv"),
+            "{id}: {text}"
+        );
+    }
+}
+
 /// At the warn level the hook still lists what it accepts, and findings it
 /// does not accept are reported without failing the step.
 #[test]
@@ -1611,11 +1929,12 @@ fn the_project_exception_hook_reports_at_the_warn_level() {
     assert!(text.contains("::warning::dependency advisories"), "{text}");
 }
 
-/// TSK-449 AC-7: the shipped gate runs essential on pull requests and full
-/// on pushes, the schedule and manual runs, and an adopter config with no
-/// essential target (or none at all) keeps running full on pull requests.
+/// The shipped gate runs the short tests (`essential`) on pull requests and
+/// on pushes to the protected branch, and the full test on the nightly
+/// schedule and manual runs. Without a config, and when no short target would
+/// run, it runs full on every event.
 #[test]
-fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
+fn the_shipped_gate_runs_the_full_test_only_at_night_and_by_hand() {
     let dir = tempfile::tempdir().unwrap();
     let work = dir.path().join("repo");
     std::fs::create_dir_all(work.join(".codeflow")).unwrap();
@@ -1627,16 +1946,19 @@ fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
         )
     };
     let config = work.join(".codeflow/test-config.json");
-    let full_only = r#"{"targets":[{"name":"t","modes":{"full":{"command":"true"}}}]}"#;
     let both = r#"{"targets":[{"name":"t","modes":{"essential":{"command":"true"},"full":{"command":"true"}}}]}"#;
-    for (body, event, mode) in [
-        (None, Some("pull_request"), "full"),
-        (Some(full_only), Some("pull_request"), "full"),
-        (Some(both), Some("pull_request"), "essential"),
-        (Some(both), Some("push"), "full"),
-        (Some(both), Some("schedule"), "full"),
-        (Some(both), Some("workflow_dispatch"), "full"),
-        (Some("{ not json"), Some("pull_request"), "full"),
+    // The gate's answer: 0 a target would run, 3 none would.
+    for (body, answer, event, mode) in [
+        (None, "0", Some("pull_request"), "full"),
+        (None, "0", Some("push"), "full"),
+        (Some(both), "0", Some("pull_request"), "essential"),
+        (Some(both), "0", Some("push"), "essential"),
+        (Some(both), "3", Some("pull_request"), "full"),
+        (Some(both), "3", Some("push"), "full"),
+        (Some(both), "0", Some("schedule"), "full"),
+        (Some(both), "0", Some("workflow_dispatch"), "full"),
+        (Some(both), "0", Some("an_event_added_later"), "full"),
+        (Some(both), "0", None, "full"),
     ] {
         match body {
             Some(body) => std::fs::write(&config, body).unwrap(),
@@ -1644,9 +1966,9 @@ fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
                 let _ = std::fs::remove_file(&config);
             }
         }
-        let (out, log) = run_test_step_on(&work, event);
+        let (out, log) = run_test_step_on(&work, event, &[("WOULD_RUN", answer)]);
         assert!(out.status.success(), "{event:?}: {out:?}");
-        assert_eq!(log.trim(), line(mode), "{body:?} on {event:?}");
+        assert_eq!(log.trim(), line(mode), "answer {answer} on {event:?}");
     }
     assert!(
         !job(CI, "gates").contains("\n    if:"),
@@ -1654,8 +1976,162 @@ fn the_shipped_gate_runs_essential_on_pull_requests_and_full_elsewhere() {
     );
 }
 
+/// The question which tests would run can end with an error, 2 being the one
+/// of a codeflow that does not know the question. The step then fails with
+/// the text of that error and runs no test; the full test is not a way around
+/// it.
+#[test]
+fn an_error_in_the_question_fails_the_step_with_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
+    for event in ["pull_request", "push"] {
+        for answer in ["1", "2", "101"] {
+            let env = [("WOULD_RUN", answer), ("WOULD_SAY", "helper is skipped")];
+            let (out, log) = run_test_step_on(&work, Some(event), &env);
+            assert!(!out.status.success(), "{event}, {answer}: {out:?}");
+            assert_eq!(log, "", "{event}, {answer}");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(text.contains("helper is skipped"), "{text}");
+            assert!(
+                text.contains("::error::codeflow could not tell which short tests would run")
+                    && text.contains("older than 4.3.0 does not know the question"),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// The question is asked after the project setup hook, in the environment
+/// that the gate gets, so what the hook exports changes the answer.
+#[test]
+fn the_question_is_asked_after_the_setup_in_the_gate_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    std::fs::write(work.join(".codeflow/test-config.json"), "{}").unwrap();
+    for (before, after, mode) in [("3", "0", "essential"), ("0", "3", "full")] {
+        std::fs::write(
+            work.join(".codeflow/ci-setup.sh"),
+            format!("export WOULD_RUN={after} HOOK_VALUE=set\n"),
+        )
+        .unwrap();
+        let (out, log) = run_test_step_on(&work, Some("push"), &[("WOULD_RUN", before)]);
+        assert!(out.status.success(), "{out:?}");
+        assert!(
+            log.starts_with(&format!(
+                "codeflow test --strict --mode {mode} HOOK_VALUE=set "
+            )),
+            "{before} before the hook, {after} after it: {log}"
+        );
+    }
+}
+
+/// The step with the real `codeflow`: a short target that is switched off, or
+/// that does not run in CI, is no reason to choose the short tests, so the
+/// full ones run. A config that leaves nothing to run, that cannot be read,
+/// or whose short target needs one that CI skips, fails; no choice ends green
+/// without a test.
+#[test]
+fn the_shipped_gate_chooses_the_short_tests_only_when_one_would_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("repo");
+    std::fs::create_dir_all(work.join(".codeflow")).unwrap();
+    git(&work, &["init", "-q", "-b", "main"]);
+    let home = dir.path().join("home");
+    let program = format!(
+        "unset CODEFLOW_REQUIRE_GATE_GRANT CODEFLOW_GATE_GRANT_FILE CARGO_TARGET_DIR\n\
+         export CI=true CODEFLOW_HOME='{}'\nexec '{}' \"$@\"\n",
+        home.display(),
+        env!("CARGO_BIN_EXE_codeflow")
+    );
+    let log = dir.path().join("calls.log");
+    let target = |name: &str, extra: &str, modes: &[&str]| {
+        let modes: Vec<String> = modes
+            .iter()
+            .map(|mode| {
+                format!(
+                    r#""{mode}":{{"command":"echo {name} {mode} >> '{}'"}}"#,
+                    log.display()
+                )
+            })
+            .collect();
+        format!(
+            r#"{{"name":"{name}","runner":"custom"{extra},"modes":{{{}}}}}"#,
+            modes.join(",")
+        )
+    };
+    let both = ["essential", "full"];
+    let config = |targets: &[String]| {
+        format!(
+            r#"{{"schema_version":"1.0","targets":[{}]}}"#,
+            targets.join(",")
+        )
+    };
+    let nightly = target("long", "", &["full"]);
+    let off = target("short", r#","enabled":false"#, &both);
+    let not_in_ci = target("short", r#","ci_skip":true"#, &both);
+    for (body, event, ran) in [
+        (
+            config(&[target("short", "", &both), nightly.clone()]),
+            "push",
+            Some("short essential"),
+        ),
+        (
+            config(&[target("short", "", &["essential"]), nightly.clone()]),
+            "schedule",
+            Some("long full"),
+        ),
+        (
+            config(&[off.clone(), nightly.clone()]),
+            "push",
+            Some("long full"),
+        ),
+        (
+            config(&[off.clone(), nightly.clone()]),
+            "pull_request",
+            Some("long full"),
+        ),
+        (
+            config(&[not_in_ci.clone(), nightly.clone()]),
+            "push",
+            Some("long full"),
+        ),
+        (
+            config(&[
+                target("short", r#","requires":["helper"]"#, &["essential"]),
+                target("helper", r#","ci_skip":true"#, &["essential"]),
+                nightly.clone(),
+            ]),
+            "push",
+            None,
+        ),
+        // Both are skipped in CI, so neither asks for the other there.
+        (
+            config(&[
+                target("lint", r#","ci_skip":true,"requires":["tools"]"#, &both),
+                target("tools", r#","ci_skip":true"#, &both),
+                nightly.clone(),
+            ]),
+            "push",
+            Some("long full"),
+        ),
+        (config(&[nightly]), "push", Some("long full")),
+        (config(&[off]), "push", None),
+        (config(&[not_in_ci]), "push", None),
+        ("{ not json".to_string(), "push", None),
+    ] {
+        std::fs::write(work.join(".codeflow/test-config.json"), &body).unwrap();
+        let (out, log) = run_test_step_with(&work, Some(event), &[], &program);
+        assert_eq!(out.status.success(), ran.is_some(), "{body}: {out:?}");
+        assert_eq!(log.trim(), ran.unwrap_or_default(), "{body} on {event}");
+    }
+}
+
 /// sathyassn/codeflow#48: the full-history secret scan runs on a schedule
-/// and on demand; TSK-449 puts the full gate on the schedule too.
+/// and on demand; TSK-449 puts the full gate on the schedule too. The
+/// schedule is one run every night: fixed minute and hour, every day.
 #[test]
 fn the_ci_workflow_schedules_the_full_scan_and_the_full_gate() {
     let on = CI
@@ -1666,6 +2142,18 @@ fn the_ci_workflow_schedules_the_full_scan_and_the_full_gate() {
     for event in ["pull_request:", "push:", "schedule:", "workflow_dispatch:"] {
         assert!(on.contains(event), "{event}: {on}");
     }
+    let crons: Vec<Vec<&str>> = on
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("- cron: "))
+        .map(|cron| cron.trim_matches('"').split(' ').collect())
+        .collect();
+    assert_eq!(crons.len(), 1, "one schedule: {on}");
+    let [minute, hour, day, month, weekday] = crons[0][..] else {
+        panic!("a cron line has five fields: {on}");
+    };
+    assert!(minute.parse::<u8>().is_ok_and(|m| m < 60), "{on}");
+    assert!(hour.parse::<u8>().is_ok_and(|h| h < 24), "{on}");
+    assert_eq!([day, month, weekday], ["*"; 3], "every night: {on}");
     assert!(!job(CI, "gates").contains("\n    if:"));
     assert!(!job(CI, "secret-scan").contains("\n    if:"));
 }
@@ -2147,8 +2635,8 @@ fn judge_a_forged_head(head_pin: &str) {
 
 /// A repository whose default branch `main` pins 1.2.3 and allows a
 /// 50-character description, an `integration/check` target pinning 1.2.4
-/// with a 10-character limit, and `feat/longer` on it with a 24-character
-/// description. Returns the target's commit and the head's; `main` is left
+/// that refuses more than 10 characters, and `feat/longer` on it with a
+/// 24-character description. Returns the target's commit and the head's; `main` is left
 /// checked out.
 fn default_and_integration_targets(origin: &Path) -> (String, String) {
     std::fs::create_dir_all(origin).unwrap();
@@ -2164,7 +2652,7 @@ fn default_and_integration_targets(origin: &Path) -> (String, String) {
         origin.join(".codeflow/policy.json"),
         policy.replace(
             "\"commit_desc_max_len\": 50,",
-            "\"commit_desc_max_len\": 10,",
+            "\"commit_desc_max_len\": 10,\n    \"commit_length\": \"block\",",
         ),
     )
     .unwrap();

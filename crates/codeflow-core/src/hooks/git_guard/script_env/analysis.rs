@@ -12,6 +12,8 @@
 //!    directory with no parent traversal) and that the override is bound to an
 //!    isolated temporary-repository `git` operation.
 
+pub(crate) mod joined;
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -45,6 +47,8 @@ pub(super) enum NsToken {
     Cmp,
     PipeEq,
     ColonEq,
+    /// `<<`, which appends in Ruby.
+    Append,
     Newline,
 }
 
@@ -214,6 +218,10 @@ pub(super) fn tokenize_non_shell(body: &str, lang: NonShellLang) -> Vec<NsToken>
             }
             b'<' | b'>' if bytes.get(at + 1) == Some(&b'=') => {
                 tokens.push(NsToken::Cmp);
+                at += 2;
+            }
+            b'<' if bytes.get(at + 1) == Some(&b'<') => {
+                tokens.push(NsToken::Append);
                 at += 2;
             }
             b'|' if bytes.get(at + 1) == Some(&b'=') => {

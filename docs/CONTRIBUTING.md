@@ -94,9 +94,11 @@ impact markers:
 ### Fixed
 
 <!-- codeflow:release-impact patch -->
-- **Label of the entry.** What changed, for a user, in the
-  `CHANGELOG.md` style.
+- **What a user can do or notice now.** One more plain sentence, if needed.
 ```
+
+The [changelog standard](changelog-standard.md) says how to word an entry, with
+an example.
 
 The fragment rules, `assemble` and publication are in the
 [releasing](releasing.md#pending-entries-local-checks-and-repairs) table.

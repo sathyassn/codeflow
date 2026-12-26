@@ -48,8 +48,14 @@ impl Drop for Judgment {
         if self.owner {
             JUDGMENT.with(|memo| *memo.borrow_mut() = None);
             super::acceptance::clear_import_cache();
+            super::work_start::clear_parsed_records();
         }
     }
+}
+
+/// Whether this thread is inside a [`judgment`], where reads may be shared.
+pub(super) fn in_judgment() -> bool {
+    JUDGMENT.with(|memo| memo.borrow().is_some())
 }
 
 /// Discard a snapshot after an object fetch may have updated shallow metadata.
@@ -77,6 +83,14 @@ fn snapshot(repo: &Repository) -> Snapshot {
 
 #[cfg(test)]
 thread_local! { static SNAPSHOT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+thread_local! {
+    /// Commits this thread has read in walks and for landing verdicts.
+    pub(super) static HISTORY_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Searches for one commit in the history of another on this thread.
+    pub(super) static SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Test only: restart this thread's count of snapshot reads.
 #[cfg(test)]
@@ -128,6 +142,15 @@ fn boundary(repo: &Repository) -> Result<Rc<HashSet<Oid>>, Error> {
     // Graph-based ancestry calls and Walk check its identity separately.
     let metadata = snapshot(repo).map_err(unverified)?;
     Ok(Rc::clone(&metadata.boundary))
+}
+
+/// Whether this clone is shallow anywhere. A read that may stop before a
+/// boundary cannot vouch for the range beyond it.
+///
+/// # Errors
+/// Refuses overlays or an unreadable shallow boundary.
+pub(super) fn is_shallow(repo: &Repository) -> Result<bool, Error> {
+    Ok(!boundary(repo)?.is_empty())
 }
 
 fn complete(boundary: &HashSet<Oid>, oid: Oid) -> Result<(), Error> {
@@ -229,6 +252,8 @@ impl Walk<'_> {
 impl Iterator for Walk<'_> {
     type Item = Result<Oid, Error>;
     fn next(&mut self) -> Option<Self::Item> {
+        #[cfg(test)]
+        HISTORY_STEPS.with(|steps| steps.set(steps.get() + 1));
         if let Err(error) = self.graph.check() {
             return Some(Err(unverified(error)));
         }
@@ -316,6 +341,8 @@ pub fn merge_bases(repo: &Repository, left: Oid, right: Oid) -> Result<Vec<Oid>,
 /// Refuses overlays, incomplete ancestry or a reachable shallow boundary
 /// before the named ancestor.
 pub fn descendant_of(repo: &Repository, descendant: Oid, ancestor: Oid) -> Result<bool, Error> {
+    #[cfg(test)]
+    SEARCHES.with(|searches| searches.set(searches.get() + 1));
     check(repo)?;
     let result = repo.graph_descendant_of(descendant, ancestor)?;
     verify_range(repo, &[descendant], result.then_some(ancestor))?;

@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use git2::{BranchType, Repository};
 
+use super::landings::Landings;
 use super::work_start::record_kind_for_tree_path;
 use super::work_start::{
     carried_task_id_name, parse_record, records_from_tree, validate_anchored_task, work_prefixes,
@@ -44,7 +45,7 @@ pub enum State {
 }
 
 impl State {
-    /// The word used in output.
+    /// The key programs read: the `state` in `work next --json`.
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -55,6 +56,12 @@ impl State {
             Self::Blocked => "blocked",
             Self::Invalid => "invalid",
         }
+    }
+
+    /// The label people read in text output, from [`crate::state_words`].
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        crate::state_words::label(self.as_str())
     }
 }
 
@@ -146,7 +153,7 @@ impl Backlog {
         // `landed` is shown only when a task is in it, so a repository with
         // no finished-but-open task reads as it always did.
         .filter(|state| *state != State::Landed || self.in_state(*state).next().is_some())
-        .map(|state| format!("{} {}", state.as_str(), self.in_state(state).count()))
+        .map(|state| format!("{} {}", state.label(), self.in_state(state).count()))
         .collect::<Vec<_>>()
         .join(" · ")
     }
@@ -460,7 +467,12 @@ fn scope_scan<'a>(
 /// first-parent line added nothing: that is a claim not yet started, not a
 /// landing. Work lands with a merge commit, so a landed tip is off that line.
 /// Anything unproven is not landed.
-fn landed(repo: &Repository, repo_root: &Path, tip: git2::Oid, target: git2::Oid) -> bool {
+pub(super) fn landed(
+    repo: &Repository,
+    repo_root: &Path,
+    tip: git2::Oid,
+    target: git2::Oid,
+) -> bool {
     if tip == target || history::descendant_of(repo, target, tip).unwrap_or(false) {
         return on_first_parent_line(repo, target, tip) == Some(false);
     }
@@ -507,7 +519,7 @@ fn cherry_landed_in(
     }
 }
 
-fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
+pub(super) fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
     if history::check_command(repo_root).is_err() {
         return false;
     }
@@ -522,7 +534,7 @@ fn spawned_cherry_landed(repo_root: &Path, target: &str, tip: &str) -> bool {
     cherry_all_equivalent(repo_root, target, tip)
 }
 
-fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -> bool {
+pub(super) fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -> bool {
     if history::check_command(repo_root).is_err() {
         return false;
     }
@@ -584,7 +596,6 @@ thread_local! {
 /// pair count, as both enter the patch id. `None` when the commit changes
 /// nothing or cannot be read.
 fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
-    use std::hash::{Hash, Hasher};
     history::parents(repo, commit).ok()?;
     if let Some(known) = CHANGED_PATHS.with(|memo| memo.borrow().get(&commit.id()).copied()) {
         return known;
@@ -598,20 +609,13 @@ fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
         let diff = repo
             .diff_tree_to_tree(parent.as_ref(), Some(&tree), None)
             .ok()?;
-        let mut paths: Vec<Vec<u8>> = diff
-            .deltas()
-            .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
-            .flatten()
-            .map(patch_id_path)
-            .collect();
-        if paths.is_empty() {
-            return None;
-        }
-        paths.sort_unstable();
-        paths.dedup();
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        paths.hash(&mut hasher);
-        Some(hasher.finish())
+        paths_digest(
+            diff.deltas()
+                .flat_map(|delta| [delta.old_file().path_bytes(), delta.new_file().path_bytes()])
+                .flatten()
+                .map(patch_id_path)
+                .collect(),
+        )
     })();
     CHANGED_PATHS.with(|memo| {
         let mut memo = memo.borrow_mut();
@@ -623,9 +627,23 @@ fn changed_paths(repo: &Repository, commit: &git2::Commit<'_>) -> Option<u64> {
     digest
 }
 
+/// One digest of the paths a commit changes, each as [`patch_id_path`] gives
+/// it; `None` when there are none.
+pub(super) fn paths_digest(mut paths: Vec<Vec<u8>>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    if paths.is_empty() {
+        return None;
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    paths.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
 /// A path as a patch id hashes it: without the bytes C's `isspace` matches
 /// (git's `remove_space`).
-fn patch_id_path(path: &[u8]) -> Vec<u8> {
+pub(super) fn patch_id_path(path: &[u8]) -> Vec<u8> {
     path.iter()
         .copied()
         .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r'))
@@ -653,15 +671,13 @@ fn on_first_parent_line(repo: &Repository, target: git2::Oid, tip: git2::Oid) ->
 /// branches, by name (a local branch and its `origin/` copy are one name,
 /// open when any of its tips has not landed).
 fn split_landed(
-    repo: &Repository,
-    repo_root: &Path,
     branches: &[(GitName, git2::Oid)],
-    target: git2::Oid,
+    mut landed: impl FnMut(git2::Oid) -> bool,
 ) -> (Vec<GitName>, Vec<GitName>) {
     let mut open = BTreeSet::new();
     let mut done = BTreeSet::new();
     for (name, tip) in branches {
-        if landed(repo, repo_root, *tip, target) {
+        if landed(*tip) {
             done.insert(name.clone());
         } else {
             open.insert(name.clone());
@@ -710,7 +726,7 @@ fn landed_work_branches(
 
 /// The commits on the first-parent line of `target`, by parent links alone.
 /// `None` when the walk cannot be completed.
-fn first_parent_line(
+pub(super) fn first_parent_line(
     repo: &Repository,
     target: git2::Oid,
 ) -> Option<std::collections::HashSet<git2::Oid>> {
@@ -725,6 +741,35 @@ fn first_parent_line(
     }
 }
 
+/// Whether `commit`, against its first parent, changes no path other than
+/// `task_id`'s own task record.
+fn changes_only_record(
+    repo: &Repository,
+    commit: &git2::Commit<'_>,
+    task_id: &str,
+) -> Result<bool, git2::Error> {
+    let own_record = format!("{task_id}.md");
+    let is_own_record = |bytes: &[u8]| {
+        std::str::from_utf8(bytes).is_ok_and(|path| {
+            record_kind_for_tree_path(path) == Some(RecordKind::Task)
+                && path.rsplit('/').next() == Some(own_record.as_str())
+        })
+    };
+    let parent_tree = if history::parents(repo, commit)?.is_empty() {
+        None
+    } else {
+        Some(history::parent(repo, commit, 0)?.tree()?)
+    };
+    let diff = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&commit.tree()?), None)?;
+    let only = diff.deltas().all(|delta| {
+        [delta.old_file().path_bytes(), delta.new_file().path_bytes()]
+            .into_iter()
+            .flatten()
+            .all(is_own_record)
+    });
+    Ok(only)
+}
+
 /// Whether a landed `tip` changed any path other than `task_id`'s own task
 /// record. The branch's own commits are the first-parent chain from `tip`
 /// down to the commit where it left the target's first-parent `line`; a
@@ -736,13 +781,6 @@ fn adds_work_beyond_record(
     tip: git2::Oid,
     task_id: &str,
 ) -> bool {
-    let own_record = format!("{task_id}.md");
-    let is_own_record = |bytes: &[u8]| {
-        std::str::from_utf8(bytes).is_ok_and(|path| {
-            record_kind_for_tree_path(path) == Some(RecordKind::Task)
-                && path.rsplit('/').next() == Some(own_record.as_str())
-        })
-    };
     let Ok(mut current) = repo.find_commit(tip) else {
         return false;
     };
@@ -754,27 +792,10 @@ fn adds_work_beyond_record(
             return false;
         };
         if parents.len() < 2 {
-            let Ok(tree) = current.tree() else {
-                return false;
-            };
-            let parent_tree = match parents.len() {
-                0 => None,
-                _ => match history::parent(repo, &current, 0).and_then(|parent| parent.tree()) {
-                    Ok(tree) => Some(tree),
-                    Err(_) => return false,
-                },
-            };
-            let Ok(diff) = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None) else {
-                return false;
-            };
-            let other = diff.deltas().any(|delta| {
-                [delta.old_file().path_bytes(), delta.new_file().path_bytes()]
-                    .into_iter()
-                    .flatten()
-                    .any(|path| !is_own_record(path))
-            });
-            if other {
-                return true;
+            match changes_only_record(repo, &current, task_id) {
+                Ok(true) => {}
+                Ok(false) => return true,
+                Err(_) => return false,
             }
         }
         // The chain ends at a root that never met the line: unproven.
@@ -965,7 +986,71 @@ fn derive_state(
     }
 }
 
+/// The task records that belong to one tip, each with its declared target,
+/// without those an earlier tip has `judged`. A record belongs to the tip its
+/// own declared target resolves to, whatever spelling it uses.
+/// The claim remotes of one tip and the tasks it judges, with their targets.
+type Planned<'a> = (BTreeSet<String>, Vec<(&'a Record, String)>);
+
+/// Each tip with the claim tips of the tasks it judges, for one shared read
+/// of every target.
+fn tip_claims(
+    tips: &[Tip],
+    planned: &[Planned<'_>],
+    scans: &BTreeMap<BTreeSet<String>, WorkBranches>,
+) -> Vec<(git2::Oid, Vec<git2::Oid>)> {
+    tips.iter()
+        .zip(planned)
+        .map(|((_, _, tip, _), (remotes, here))| {
+            let carried = &scans[remotes];
+            let claims = here
+                .iter()
+                .filter_map(|(record, _)| carried.claims.get(&record.id))
+                .flatten()
+                .map(|(_, claim)| *claim)
+                .collect();
+            (*tip, claims)
+        })
+        .collect()
+}
+
+fn tasks_of_tip<'a>(
+    records: &'a BTreeMap<String, Record>,
+    default: Option<&String>,
+    judged: &mut BTreeSet<String>,
+    mut resolves_here: impl FnMut(&str) -> bool,
+) -> Vec<(&'a Record, String)> {
+    let mut here = Vec::new();
+    for record in records
+        .values()
+        .filter(|record| record.kind == RecordKind::Task)
+    {
+        let Some(declared) = record.integration_target.as_ref().or(default) else {
+            continue;
+        };
+        if resolves_here(declared) && judged.insert(record.id.clone()) {
+            here.push((record, declared.clone()));
+        }
+    }
+    here
+}
+
+/// The [`backlog`] for a caller that only shows it (`orient`, `work next` and
+/// `status`): the targets and the dependencies on other lines hold mostly the
+/// same records, so each blob is opened once for this one view. A caller that
+/// writes anything from the answer uses [`backlog`].
+///
+/// # Errors
+///
+/// Returns the reason when the repository or a target tip cannot be read.
+pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
+    let _view = super::work_start::records_once();
+    backlog(repo_root)
+}
+
 /// Compute the backlog from the last-fetched refs. Makes no network call.
+/// Every read of a record opens and checks its blob, unless the caller has
+/// opened a view of its own ([`backlog_to_show`]).
 ///
 /// # Errors
 ///
@@ -995,27 +1080,27 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
         .collect();
     let mut scans = BTreeMap::new();
     let mut judged = BTreeSet::new();
+    // The tasks and claims of every tip first, so that the branches of all
+    // tips are read together, with one process however many lines there are.
+    let mut planned = Vec::with_capacity(tips.len());
     for (target, reference, tip, records) in &tips {
         let remotes = claim_remotes(&repo, repo_root, Some(target))?;
-        let carried = scope_scan(&mut scans, &repo, &prefixes, &ids, remotes)?;
+        scope_scan(&mut scans, &repo, &prefixes, &ids, remotes.clone())?;
+        let here = tasks_of_tip(
+            records,
+            default.as_ref(),
+            &mut judged,
+            |declared| matches!(resolve(declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip),
+        );
+        planned.push((remotes, here));
+    }
+    let mut landings = Landings::new(&repo, repo_root);
+    landings.prepare_all(tip_claims(&tips, &planned, &scans));
+    // Then each tip's tasks are judged one by one.
+    for ((_, reference, tip, records), (remotes, here)) in tips.iter().zip(planned) {
+        let carried = &scans[&remotes];
         let land_line = LandLine::new();
-        for record in records
-            .values()
-            .filter(|record| record.kind == RecordKind::Task)
-        {
-            // A record belongs to this tip when its own declared target
-            // resolves to this ref, whatever spelling it uses.
-            let Some(declared) = record
-                .integration_target
-                .clone()
-                .or_else(|| default.clone())
-            else {
-                continue;
-            };
-            let here = matches!(resolve(&declared), Ok(Some((seen, oid))) if seen == *reference && oid == *tip);
-            if !here || !judged.insert(record.id.clone()) {
-                continue;
-            }
+        for (record, declared) in here {
             if let Some(epic) = &record.epic_id {
                 let progress = out.epics.entry(epic.clone()).or_default();
                 progress.total += 1;
@@ -1027,7 +1112,7 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                 .get(&record.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let (names, done) = split_landed(&repo, repo_root, claims, *tip);
+            let (names, done) = split_landed(claims, |claim| landings.landed(claim, *tip));
             // The report shows names; the decisions above used exact bytes.
             out.landed
                 .extend(done.iter().map(|name| name.display().to_string()));
@@ -1450,13 +1535,15 @@ fn completion_bound(
 /// than judged by the first name. The remote is chosen by this reader's own
 /// rule (see `tracking` below), which differs from `work start`'s. Makes no
 /// network call and writes nothing. The coordination ledger calls this only
-/// within its bounded record observer.
+/// within its bounded record observer, and saves what it observes: so this
+/// reads every record itself, also inside a view that is open around it.
 ///
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
 #[allow(clippy::too_many_lines)]
 pub fn target_tasks(repo_root: &Path) -> Result<BTreeMap<String, TargetTask>, String> {
+    let _own_reads = super::work_start::records_anew();
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
@@ -1602,7 +1689,15 @@ fn git_bytes(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many Git processes landing verdicts have started on this thread.
+    pub(super) static SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
+    #[cfg(test)]
+    SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
     let out = history::command()
         .arg("-C")
         .arg(repo_root)
@@ -1957,25 +2052,97 @@ fn standalone_claim_base(
     {
         return Err("a protected branch cannot be renamed into a task claim".into());
     }
-    if head.id() != target
-        && !history::descendant_of(repo, head.id(), target).map_err(|error| error.to_string())?
-    {
-        return Err("the standalone branch must contain its current target".into());
+    // The branch of an earlier claim is judged against the base recorded for
+    // it, so a target that moved on does not block the repeat of its push.
+    let claimed = super::claim_base::claimed_branch(repo, task_id)?
+        .is_some_and(|branch| GitName::from_text(&branch) == current);
+    if !claimed {
+        require_target(repo, head.id(), target)?;
     }
     Ok(Some((head.id(), task.clone(), current)))
 }
 
+/// Refuse a standalone branch at `head` that lacks its current `target`.
+fn require_target(repo: &Repository, head: git2::Oid, target: git2::Oid) -> Result<(), String> {
+    if head == target
+        || history::descendant_of(repo, head, target).map_err(|error| error.to_string())?
+    {
+        return Ok(());
+    }
+    Err("the standalone branch must contain its current target".into())
+}
+
+/// What this clone already holds of the branch a claim would create.
+enum EarlierClaim {
+    /// No local branch of that name with a recorded claim on the same
+    /// reviewed pins.
+    None,
+    /// The unpushed branch as its recorded claim left it: its tip and base.
+    Untouched(git2::Oid, super::claim_base::Base),
+    /// The branch is not what an unpushed claim left: it has changed, or the
+    /// claim was published or released since.
+    Changed,
+}
+
+/// Read what an earlier claim of `task_id` left on `branch` here. A claim
+/// whose push failed keeps its mark at the commit to push. That is the
+/// recorded base, or for a standalone claim the commit that adds the task's
+/// record, and nothing else, on that base.
+fn earlier_claim(
+    repo: &Repository,
+    repo_root: &Path,
+    task_id: &str,
+    branch: &str,
+    declared: &str,
+    pins: &[String],
+) -> Result<EarlierClaim, String> {
+    let tip = match repo.find_reference(&format!("refs/heads/{branch}")) {
+        Ok(reference) => reference
+            .peel_to_commit()
+            .map_err(|error| error.to_string())?,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(EarlierClaim::None),
+        Err(error) => return Err(error.to_string()),
+    };
+    let Some(base) = super::claim_base::recorded(repo_root, task_id, branch, declared)? else {
+        return Ok(EarlierClaim::None);
+    };
+    if base.pins != pins {
+        return Ok(EarlierClaim::None);
+    }
+    let start = git2::Oid::from_str(&base.revision).map_err(|error| error.to_string())?;
+    let marked = super::claim_base::unpushed(repo, branch)? == Some(tip.id());
+    let only_claim = tip.id() == start
+        || (history::parents(repo, &tip).map_err(|error| error.to_string())? == [start]
+            && changes_only_record(repo, &tip, task_id).map_err(|error| error.to_string())?);
+    Ok(if marked && only_claim {
+        EarlierClaim::Untouched(tip.id(), base)
+    } else {
+        EarlierClaim::Changed
+    })
+}
+
+/// The branch a claim is about, as the refusal of a claimed task sees it.
+struct OwnBranch<'a> {
+    /// The standalone branch the claim renames, which never counts against
+    /// itself.
+    renamed: Option<&'a GitName>,
+    /// The name of the branch the claim creates or publishes.
+    branch: &'a str,
+    /// What this clone holds of it. An untouched earlier claim does not
+    /// count against its own repeat; any remote's branch still does.
+    earlier: &'a EarlierClaim,
+}
+
 /// Refuse a claim on `task_id` that a visible branch already holds, or whose
 /// work has already landed on `reference`, and return the informational
-/// branches a claim reports. `renamed` is the standalone branch the claim
-/// renames, which never counts against itself.
+/// branches a claim reports.
 fn refuse_claimed_or_landed(
     repo: &Repository,
     repo_root: &Path,
     task_id: &str,
     reference: &str,
     remotes: &BTreeSet<String>,
-    renamed: Option<&GitName>,
+    own: &OwnBranch,
     target_tip: git2::Oid,
 ) -> Result<Vec<String>, String> {
     let ids = BTreeSet::from([task_id.to_string()]);
@@ -1983,17 +2150,38 @@ fn refuse_claimed_or_landed(
     let mut visible = visible_work_branches(repo, &prefixes, &ids, remotes)?;
     let information = visible.information(task_id, reference);
     let mut carried = visible.claims.remove(task_id).unwrap_or_default();
-    for remote in remotes {
-        carried.extend(remote_claims(repo, repo_root, &prefixes, task_id, remote)?);
+    let branch = GitName::from_text(own.branch);
+    if matches!(own.earlier, EarlierClaim::Untouched(..)) {
+        carried.retain(|(name, _)| *name != branch);
     }
-    if let Some(current) = renamed {
+    let mut listed = Vec::new();
+    for remote in remotes {
+        listed.extend(remote_claims(repo, repo_root, &prefixes, task_id, remote)?);
+    }
+    let unpublished = listed.is_empty();
+    carried.extend(listed);
+    if let Some(current) = own.renamed {
         carried.retain(|(name, _)| name != current);
     }
-    let (open, done) = split_landed(repo, repo_root, &carried, target_tip);
+    let (open, done) = split_landed(&carried, |tip| landed(repo, repo_root, tip, target_tip));
     if !open.is_empty() {
         let shown: Vec<String> = open.iter().map(|name| name.display().to_string()).collect();
+        // Only the person can decide about such a branch. The text names no
+        // push: a plain one could move a branch somebody else made meanwhile.
+        let next = if matches!(own.earlier, EarlierClaim::Changed)
+            && unpublished
+            && open.iter().all(|name| *name == branch)
+            && remotes.contains("origin")
+        {
+            format!(
+                "; this command pushes a branch only as a failed claim left it, and this one is different; look first whether {} is on origin; if it is, stop and choose with the other person who keeps the task",
+                own.branch
+            )
+        } else {
+            String::new()
+        };
         return Err(format!(
-            "{task_id} is already claimed by a visible branch: {}",
+            "{task_id} is already claimed by a visible branch: {}{next}",
             shown.join(", ")
         ));
     }
@@ -2015,6 +2203,86 @@ fn refuse_claimed_or_landed(
     Ok(information)
 }
 
+/// The exact command that repeats a claim of `task_id` on `pins`.
+fn claim_command(task_id: &str, pins: &[super::work_start::ReviewedPin]) -> String {
+    let pins = pins
+        .iter()
+        .map(|pin| format!(" --on {}@{}", pin.task_id(), pin.revision()));
+    std::iter::once(format!("codeflow work claim {task_id}"))
+        .chain(pins)
+        .collect()
+}
+
+/// Publish the commit `tip` as `branch` to `origin`, through the hooks and
+/// create-only: an existing remote branch of that name is never moved. The
+/// commit is named, not the local branch, which another worktree can move
+/// after `tip` was judged. Git also reports success when the remote already
+/// has this commit under that name. That is somebody else's push, unless
+/// `published` says that the person may have pushed the branch by hand.
+/// `repeat` is the command a failure names. A published claim loses its
+/// unpushed mark.
+fn push_claim(
+    repo_root: &Path,
+    branch: &str,
+    tip: git2::Oid,
+    published: bool,
+    repeat: &str,
+) -> Result<(), String> {
+    let destination = format!("refs/heads/{branch}");
+    let refspec = format!("{tip}:{destination}");
+    let failed = |reason: &str| {
+        format!(
+            "created {branch} locally; push to origin failed; once the cause is gone, run `{repeat}` to push it again: {}",
+            crate::git::remote_query::display_urls(reason.trim())
+        )
+    };
+    let out = history::command()
+        .arg("-C")
+        .arg(repo_root)
+        .args(["push", "--porcelain"])
+        .arg(format!("--force-with-lease={destination}:"))
+        .arg("origin")
+        .arg(&refspec)
+        .output()
+        .map_err(|error| failed(&error.to_string()))?;
+    // One line a ref: a flag, a tab, `<from>:<to>`, a tab and the summary.
+    let text = String::from_utf8_lossy(&out.stdout);
+    let status = text
+        .lines()
+        .find(|line| line.split('\t').nth(1).is_some_and(|refs| refs == refspec));
+    if out.status.success() {
+        return match status.map(|line| line.as_bytes()[0]) {
+            Some(b'=') if !published => Err(format!(
+                "{branch} was pushed to origin by somebody else first; this claim did not take the task"
+            )),
+            Some(b'*' | b'=') => super::claim_base::set_unpushed(repo_root, branch, None)
+                .map_err(|error| format!("{branch} is pushed to origin and claimed, but {error}")),
+            _ => Err(failed("git did not report the new branch")),
+        };
+    }
+    // `--porcelain` moves the reason of a rejected ref to standard output.
+    let rejected = status.map_or(String::new(), |line| format!("{line}\n"));
+    Err(failed(&format!(
+        "{rejected}{}",
+        String::from_utf8_lossy(&out.stderr)
+    )))
+}
+
+/// Record the base of the new claim `branch`, and mark it unpushed at the
+/// commit `unpushed` until its push to origin succeeds.
+fn record_claim(
+    repo_root: &Path,
+    task_id: &str,
+    branch: &str,
+    declared: &str,
+    base: &super::claim_base::Base,
+    unpushed: Option<git2::Oid>,
+) -> Result<(), String> {
+    super::claim_base::record(repo_root, task_id, branch, declared, base)
+        .and_then(|()| super::claim_base::set_unpushed(repo_root, branch, unpushed))
+        .map_err(|error| format!("created {branch} locally; recording its base failed: {error}"))
+}
+
 /// Claim from reviewed predecessors, or rename the branch holding a new standalone record.
 ///
 /// # Errors
@@ -2024,6 +2292,7 @@ pub fn claim_on(
     task_id: &str,
     pins: &[super::work_start::ReviewedPin],
 ) -> Result<Claim, String> {
+    let _own_reads = super::work_start::records_anew();
     refresh_claim(repo_root, task_id)?;
     let declared = claim_target(repo_root, task_id)?
         .ok_or_else(|| format!("{task_id} has no visible record with an integration_target"))?;
@@ -2033,7 +2302,7 @@ pub fn claim_on(
     let (reference, target_tip) = resolve_target(repo_root, &repo, &declared)?
         .ok_or_else(|| format!("target '{declared}' does not resolve here"))?;
     let stack = super::work_start::stack_base(repo_root, pins)?;
-    let selected = super::claim_base::select(repo_root, task_id, &declared, pins)?;
+    let mut selected = super::claim_base::select(repo_root, task_id, &declared, pins)?;
     let mut tip = git2::Oid::from_str(&selected.revision).map_err(|e| e.to_string())?;
     let tree = repo
         .find_commit(if stack.is_some() { tip } else { target_tip })
@@ -2056,42 +2325,68 @@ pub fn claim_on(
     super::claim_base::project_dependencies(&repo, &mut records, task_id, target_tip, tip, pins)?;
     super::work_start::validate_anchored_task_on(&repo, &records, task_id, &reference, pins)
         .map_err(|error| format!("not ready on {reference_shown}: {error}"))?;
+    let title = records
+        .get(task_id)
+        .map_or("", |record| record.title.as_str());
+    let policy = crate::hooks::policy::Policy::load(repo_root)?;
+    let named = super::light_paths::branch_slug(title, &policy.git.branch_name_omit_words);
+    // A title edited since an earlier claim does not give it a second branch.
+    let branch = super::claim_base::claimed_branch(&repo, task_id)?
+        .unwrap_or_else(|| format!("task/{task_id}-{}", named.slug));
+    // A standalone branch that already has its claim name was named by hand,
+    // unless a claim is recorded for it.
+    let same_name = renamed.as_ref() == Some(&GitName::from_text(&branch));
+    // Without an origin there is no push to repeat, and a record on another
+    // branch than the claimed one is not that claim.
+    let earlier = if has_origin && (same_name || renamed.is_none()) {
+        earlier_claim(
+            &repo,
+            repo_root,
+            task_id,
+            &branch,
+            &declared,
+            &selected.pins,
+        )?
+    } else {
+        EarlierClaim::None
+    };
+    if same_name && !matches!(earlier, EarlierClaim::None) {
+        renamed = None;
+    }
     let information = refuse_claimed_or_landed(
         &repo,
         repo_root,
         task_id,
         &reference,
         &remotes,
-        renamed.as_ref(),
+        &OwnBranch {
+            renamed: renamed.as_ref(),
+            branch: &branch,
+            earlier: &earlier,
+        },
         target_tip,
     )?;
-    let title = records
-        .get(task_id)
-        .map_or("", |record| record.title.as_str());
-    let policy = crate::hooks::policy::Policy::load(repo_root)?;
-    let named = super::light_paths::branch_slug(title, &policy.git.branch_name_omit_words);
-    let branch = format!("task/{task_id}-{}", named.slug);
-    if let Some(current) = &renamed {
-        rename_standalone_branch(repo_root, current, &branch, tip)?;
+    if let EarlierClaim::Untouched(claimed, base) = earlier {
+        tip = claimed;
+        selected = base;
     } else {
-        git(repo_root, &["branch", &branch, &tip.to_string()])?;
+        if let Some(current) = &renamed {
+            require_target(&repo, tip, target_tip)?;
+            rename_standalone_branch(repo_root, current, &branch, tip)?;
+        } else {
+            git(repo_root, &["branch", &branch, &tip.to_string()])?;
+        }
+        let unpushed = has_origin.then_some(tip);
+        record_claim(repo_root, task_id, &branch, &declared, &selected, unpushed)?;
     }
-    super::claim_base::record(repo_root, task_id, &branch, &declared, &selected)
-        .map_err(|error| format!("created {branch} locally; recording its base failed: {error}"))?;
     if has_origin {
-        // Create only: an existing remote branch of that name is never moved.
-        let destination = format!("refs/heads/{branch}");
-        git(
+        push_claim(
             repo_root,
-            &[
-                "push",
-                "--quiet",
-                &format!("--force-with-lease={destination}:"),
-                "origin",
-                &format!("{branch}:{destination}"),
-            ],
-        )
-        .map_err(|error| format!("created {branch} locally; push to origin failed: {error}"))?;
+            &branch,
+            tip,
+            same_name && renamed.is_some(),
+            &claim_command(task_id, pins),
+        )?;
     }
     Ok(Claim {
         branch,
@@ -2259,7 +2554,7 @@ pub fn other_branches(repo_root: &Path, task_id: &str, own: &str) -> Result<Vec<
         .and_then(|target| resolve_target(repo_root, &repo, &target).ok().flatten())
         .map(|(_, oid)| oid);
     let open = match target_tip {
-        Some(tip) => split_landed(&repo, repo_root, &carried, tip).0,
+        Some(target) => split_landed(&carried, |tip| landed(&repo, repo_root, tip, target)).0,
         None => carried.into_iter().map(|(name, _)| name).collect(),
     };
     // Compared with `own` byte for byte; the answer is shown as text.
@@ -3095,7 +3390,7 @@ mod tests {
         assert_eq!(entry(&backlog, "TSK-002").state, State::Ready);
         assert_eq!(
             backlog.counts_line(),
-            "ready 1 · active 0 · landed 1 · waiting 0 · blocked 0 · invalid 0"
+            "Ready 1 · In progress 0 · Merged, not closed 1 · Waiting 0 · Blocked 0 · Record error 0"
         );
         let refused = claim(root, "TSK-001").unwrap_err();
         assert!(refused.contains("already landed"), "{refused}");
@@ -3262,7 +3557,7 @@ mod tests {
         assert!(line.contains("fetched never"), "{line}");
         assert_eq!(
             backlog.counts_line(),
-            "ready 2 · active 2 · waiting 1 · blocked 1 · invalid 0"
+            "Ready 2 · In progress 2 · Waiting 1 · Blocked 1 · Record error 0"
         );
     }
 
@@ -4222,7 +4517,7 @@ mod tests {
                 .any(|line| line.contains(&claimed.branch) && line.contains("removable")),
             "{rendered:?}"
         );
-        assert!(rendered.contains("active"), "{rendered:?}");
+        assert!(rendered.contains("In progress: TSK-001"), "{rendered:?}");
     }
 
     /// TSK-110 AC-2: the in-process read decides no landing by itself. On
@@ -4296,6 +4591,47 @@ mod tests {
                 "{name}: in-process read"
             );
         }
+    }
+
+    /// A claim decides, so it reads for itself: what a backlog has read a
+    /// moment ago in the same judgment does not count. The claim parses every
+    /// record again, and each of its own reads opens the blobs.
+    #[test]
+    fn a_claim_reads_and_parses_the_records_itself() {
+        use super::super::work_start::{OPENED_BLOBS, RECORD_PARSES};
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-002", "todo", "[]", "");
+        commit(root, "plan");
+        let spec = "HEAD:project-management/tasks/TSK-002.md";
+        let blob = run(root, &["rev-parse", spec]).trim().to_string();
+        let object = root.join(".git/objects").join(&blob[..2]).join(&blob[2..]);
+        let aside = root.join(".git/aside");
+
+        let _judgment = history::judgment();
+        assert_eq!(
+            entry(&backlog_to_show(root).unwrap(), "TSK-001").state,
+            State::Ready
+        );
+        std::fs::rename(&object, &aside).unwrap();
+        let refused = claim(root, "TSK-001").unwrap_err();
+        assert!(refused.contains("tasks/TSK-002.md"), "{refused}");
+        std::fs::rename(&aside, &object).unwrap();
+
+        // The claim comes straight after a backlog that has read every record.
+        assert!(backlog(root).is_ok());
+        OPENED_BLOBS.with(|opened| opened.borrow_mut().clear());
+        RECORD_PARSES.with(|parses| parses.set(0));
+        claim(root, "TSK-001").unwrap();
+        let opened = OPENED_BLOBS.with(|opened| opened.borrow().clone());
+        let parses = RECORD_PARSES.with(std::cell::Cell::get);
+        let distinct: BTreeSet<_> = opened.iter().collect();
+        assert!(distinct.len() >= 3, "two tasks and their epic");
+        assert!(parses >= distinct.len(), "{parses} of {}", distinct.len());
+        let blob = git2::Oid::from_str(&blob).unwrap();
+        let times = opened.iter().filter(|oid| **oid == blob).count();
+        assert!(times >= 2, "base selection and validation: {times}");
     }
 
     /// Lines cut at one tree, as one commit or as commits that differ only

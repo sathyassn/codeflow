@@ -18,6 +18,15 @@ pushes, force-pushes and deletes, and
 **pre-merge-commit** and **reference-transaction** are the protected-branch
 merge and ref backstops.
 
+**Rules of form warn by default.** A title or commit body that is too long
+or of another shape, a branch name outside the pattern, a missing pull
+request section, a Summary of another shape, work out of its planning order
+and more than one task in a pull request each print a note, and the work goes
+on. Fix the form when it costs nothing; never hold work for it. The commit
+type, AI attribution, emoji, secrets, protected branches and the test gate
+still refuse. A project that sets one of these keys to `block` in
+`.codeflow/policy.json` refuses it again.
+
 Installed files do not prove active enforcement: verify hook execution,
 harness trust and event support (interactive Codex needs the one-time
 `/hooks` trust), CI results and the actual remote rules, and report a
@@ -76,7 +85,7 @@ enforce the floor if the host ignores those settings.
   each a single line of at most 72 chars, optionally followed by a
   `BREAKING CHANGE:` footer; no prose paragraphs. One logical change per
   commit. Other git-trailer footers (`Refs:`, `Signed-off-by:` and the like)
-  are blocked unless the project opts them in: a team can allow specific
+  are reported unless the project opts them in: a team can allow specific
   trailers, require a ticket reference, or require `Signed-off-by` (DCO) via
   `policy.json`.
 - **Breaking changes require compatibility judgment, every commit.** Assess
@@ -142,9 +151,11 @@ gated tree. Reviewed work that becomes ready later joins the next candidate.
 reviewed task head ready when the line lands goes on one candidate, gated
 once, one candidate per line at a time (see `worktrees.md`, "Parallel work
 and integration"). When a candidate is red, a member and its dependents leave
-it only when evidence attributes the failure to it. Only the finished body
-reaches `main`, via one human-reviewed PR that the operator merges. See
-cf-method, "Managing a body of work" (standard and full tiers).
+it only when evidence attributes the failure to it. The finished body
+reaches `main` via one human-reviewed PR that the operator merges. A single
+task goes to `main` before it only in the two cases `worktrees.md` "Where a
+branch starts" names. See cf-method, "Managing a body of work" (standard and
+full tiers).
 
 Direct commits on an epic line are refused at push. `codeflow ci` refuses
 them on a landing candidate before its gate when run with `--line-tip
@@ -177,9 +188,11 @@ names its work on one `Task:` line. Under durable tracking (work records in
 `project-management/`), it names the task, `Task: TSK-NNN`, or, for the
 breakdown PR and the PR to `main`, the epic, `Task: EPC-NNN`; a planning
 amendment names every epic it changes, `Task: EPC-001, EPC-002`. Elsewhere
-it names the harness's tracked unit, any non-empty name. A missing, empty,
-malformed, repeated or mismatched `Task:` line is refused; there is no
-unrecorded form.
+it names the harness's tracked unit, any non-empty name. A repeated or
+mismatched `Task:` line is noted, and the checks judge the PR by the task its
+branch carries, else by the first one named (`git.pr_one_task`). Under
+durable tracking a PR that names no task or epic, on a branch that carries
+none, is refused; there is no unrecorded form.
 
 The Summary anchors a reader with no context in a few lines: the result, why
 it matters and where it stands; a key file name or number belongs there when

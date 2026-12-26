@@ -19,6 +19,8 @@ mod base_policy;
 mod cancelled_standalone;
 #[path = "ci_cli/change_class_probes.rs"]
 mod change_class_probes;
+#[path = "ci_cli/changelog.rs"]
+mod changelog;
 #[cfg(unix)]
 #[path = "ci_cli/destination.rs"]
 mod destination;
@@ -182,6 +184,28 @@ fn land_policy(dir: &Path) {
     land_policy_on(dir, "main");
 }
 
+/// Land a policy on `main` that sets `rule` to `block`, for the rules of
+/// form that only warn as shipped.
+fn land_block(dir: &Path, rule: &str) {
+    land_blocks(dir, &[rule]);
+}
+
+/// [`land_block`] for several rules in one policy.
+fn land_blocks(dir: &Path, rules: &[&str]) {
+    let cf = dir.join(".codeflow");
+    std::fs::create_dir_all(&cf).unwrap();
+    let levels: Vec<String> = rules
+        .iter()
+        .map(|rule| format!(r#""{rule}":"block""#))
+        .collect();
+    std::fs::write(
+        cf.join("policy.json"),
+        format!(r#"{{"schema_version":1,"git":{{{}}}}}"#, levels.join(",")),
+    )
+    .unwrap();
+    land_policy(dir);
+}
+
 /// A repo with a `main` base commit and a `feat/x` branch carrying one commit
 /// that touches `kind` — `"code"` (a .rs file) or `"docs"` (a .md file).
 fn repo_with_range(dir: &Path, kind: &str) {
@@ -241,23 +265,35 @@ fn ci_blocks_task_whose_planning_record_is_not_on_target() {
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-m", "feat: add unanchored work"]);
 
-    let output = run_in(
-        dir.path(),
-        &[
-            "ci",
-            "--base",
-            "main",
-            "--head",
-            "HEAD",
-            "--branch",
-            "task/TSK-001-unanchored",
-            "--pr-body",
-            "## Summary\nUnanchored work.\n\n- one change\n\n## Reviews\nNone: pending review.\n## Release impact\n- Impact: patch\n- Breaking: no\n- Rationale: Preserve public behavior.\n- Migration: none\n## Changes\n- add work\n\n## Testing\n```text\nnot run\n```",
-        ],
-    );
-    assert_eq!(output.status.code(), Some(1));
+    let run = || {
+        run_in(
+            dir.path(),
+            &[
+                "ci",
+                "--base",
+                "main",
+                "--head",
+                "HEAD",
+                "--branch",
+                "task/TSK-001-unanchored",
+                "--pr-body",
+                "## Summary\nUnanchored work.\n\n- one change\n\n## Reviews\nNone: pending review.\n## Release impact\n- Impact: patch\n- Breaking: no\n- Rationale: Preserve public behavior.\n- Migration: none\n## Changes\n- add work\n\n## Testing\n```text\nnot run\n```",
+            ],
+        )
+    };
+    // As shipped the planning order is only reported. This range still fails,
+    // on the one rule that holds a new record without the id registry.
+    let output = run();
     let err = String::from_utf8_lossy(&output.stderr);
-    assert!(err.contains("work.stable_planning_anchor"), "{err}");
+    assert!(err.contains("work.stable_planning_anchor (warn)"), "{err}");
+    assert!(err.contains("work.id_registry (block)"), "{err}");
+    assert!(err.contains("FAILED — 1 blocking"), "{err}");
+
+    land_block(dir.path(), "work_planning");
+    let output = run();
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(err.contains("work.stable_planning_anchor (block)"), "{err}");
 }
 
 #[test]
@@ -287,6 +323,7 @@ fn ci_blocks_an_invalid_visible_workgraph_on_a_task_branch() {
     std::fs::write(dir.path().join("thing.rs"), "fn work() {}\n").unwrap();
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-m", "fix: repair work"]);
+    land_block(dir.path(), "work_planning");
 
     let output = run_in(
         dir.path(),
@@ -380,6 +417,7 @@ fn ci_recognizes_nested_only_historical_task() {
         "---\nid: TSK-001-001\nepic_id: null\nstandalone_reason: historical task\nintegration_target: main\ntitle: historical\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\ncreated: 2026-07-29\n---\n\n## Description\nNested historical task.\n\n## Acceptance Criteria\n- AC-1 anchored first\n",
     )
     .unwrap();
+    land_block(dir.path(), "work_planning");
 
     let output = run_in(
         dir.path(),
@@ -431,20 +469,31 @@ fn ci_absent_pr_body_skips_structure_check() {
 fn ci_blocks_lazy_pr_body_naming_the_section() {
     let dir = tempfile::tempdir().unwrap();
     repo_with_range(dir.path(), "code");
-    // No Summary, and Testing missing while the range touches code.
-    let out = ci_with_body(dir.path(), "## Reviews\nNone: pending review.\n## Release impact\n- Impact: patch\n- Breaking: no\n- Rationale: Preserve public behavior.\n- Migration: none\n## Changes\n\n- one change\n");
-    assert_eq!(out.status.code(), Some(1), "a lazy body must fail CI");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("git.pr_sections"), "{stderr}");
-    assert!(stderr.contains("'## Summary'"), "{stderr}");
-    assert!(stderr.contains("'## Testing'"), "{stderr}");
-    assert!(stderr.contains("touches code"), "{stderr}");
+    // No Summary, and Testing missing while the range touches code. As
+    // shipped the run names both and passes; at `block` it fails.
+    let lazy = "## Reviews\nNone: pending review.\n## Release impact\n- Impact: patch\n- Breaking: no\n- Rationale: Preserve public behavior.\n- Migration: none\n## Changes\n\n- one change\n";
+    for (level, code) in [("warn", 0), ("block", 1)] {
+        if level == "block" {
+            land_block(dir.path(), "pr_sections");
+        }
+        let out = ci_with_body(dir.path(), lazy);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{level}: {stderr}");
+        assert!(
+            stderr.contains(&format!("git.pr_sections ({level})")),
+            "{stderr}"
+        );
+        assert!(stderr.contains("'## Summary'"), "{stderr}");
+        assert!(stderr.contains("'## Testing'"), "{stderr}");
+        assert!(stderr.contains("touches code"), "{stderr}");
+    }
 }
 
 #[test]
 fn ci_empty_section_reported_as_present_but_empty() {
     let dir = tempfile::tempdir().unwrap();
     repo_with_range(dir.path(), "code");
+    land_block(dir.path(), "pr_sections");
     let body = "## Summary\n\n<!-- template comment -->\n\n-\n\n## Reviews\nNone: pending review.\n## Release impact\n- Impact: patch\n- Breaking: no\n- Rationale: Preserve public behavior.\n- Migration: none\n## Changes\n\n- one change\n\n\
                 ## Testing\n\n- ran the tests\n";
     let out = ci_with_body(dir.path(), body);
@@ -557,6 +606,7 @@ fn ci_executable_documentation_requires_testing_for_the_entire_range() {
     std::fs::write(dir.path().join("guide.md"), "# Updated guide\n").unwrap();
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-m", "docs: clarify guide"]);
+    land_block(dir.path(), "pr_sections");
 
     let missing = ci_with_body(
         dir.path(),
@@ -627,11 +677,11 @@ fn ci_full_body_on_code_range_is_clean() {
     );
 }
 
-/// The Summary shape (`git.pr_summary`, ADR-0071 note of 2026-10-03) blocks
+/// The Summary shape (`git.pr_summary`, ADR-0071 note of 2026-10-03) warns
 /// by default through the real binary, names what it found and clears once
-/// the Summary is a lead then bullets; a project lowers it to warn or off.
+/// the Summary is a lead then bullets; a project sets it to block or off.
 #[test]
-fn ci_summary_shape_blocks_prose_only_and_follows_its_level() {
+fn ci_summary_shape_reports_prose_only_and_follows_its_level() {
     let dir = tempfile::tempdir().unwrap();
     repo_with_range(dir.path(), "code");
     let prose = FULL_BODY.replacen(
@@ -642,13 +692,13 @@ fn ci_summary_shape_blocks_prose_only_and_follows_its_level() {
     assert_ne!(prose, FULL_BODY, "the fixture names its Summary list");
     let out = ci_with_body(dir.path(), &prose);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("git.pr_summary (block)"), "{stderr}");
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("git.pr_summary (warn)"), "{stderr}");
     assert!(stderr.contains("(found: paragraph, paragraph)"), "{stderr}");
     assert!(stderr.contains("writing.md` \"Summaries\""), "{stderr}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        stdout.contains("level pr_summary = block (shipped default)"),
+        stdout.contains("level pr_summary = warn (shipped default)"),
         "{stdout}"
     );
 
@@ -662,7 +712,7 @@ fn ci_summary_shape_blocks_prose_only_and_follows_its_level() {
 
     let cf = dir.path().join(".codeflow");
     std::fs::create_dir_all(&cf).unwrap();
-    for (level, code) in [("warn", 0), ("off", 0)] {
+    for (level, code) in [("block", 1), ("warn", 0), ("off", 0)] {
         std::fs::write(
             cf.join("policy.json"),
             format!(r#"{{"schema_version":1,"git":{{"pr_summary":"{level}"}}}}"#),
@@ -674,7 +724,7 @@ fn ci_summary_shape_blocks_prose_only_and_follows_its_level() {
         assert_eq!(out.status.code(), Some(code), "{level}: {stderr}");
         assert_eq!(
             stderr.contains("git.pr_summary"),
-            level == "warn",
+            level != "off",
             "{level}: {stderr}"
         );
         assert!(

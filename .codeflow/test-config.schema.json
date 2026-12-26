@@ -142,7 +142,7 @@
         "modes": {
           "type": "object",
           "minProperties": 1,
-          "description": "Mode-specific commands. The public modes are full (CLI default), essential (explicit lighter run), and quick (the push set). The pre-push hook runs exactly the targets that define quick, so keep it to fast format and lint checks and leave the test suite to full. A manual `codeflow test --mode quick` aliases quick to essential only when no target defines quick. At least one mode must be defined.",
+          "description": "Mode-specific commands. The public modes are full (CLI default), essential (explicit lighter run), and quick (fast format and lint checks, run by hand). The pre-push hook runs no target. The shipped GitHub check runs essential on pull requests and pushes to main, and full at night, so give the short tests an essential mode and leave long tests to full. A manual `codeflow test --mode quick` aliases quick to essential only when no target defines quick. At least one mode must be defined.",
           "properties": {
             "quick": {
               "$ref": "#/$defs/mode_command"
@@ -192,7 +192,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 600,
-          "description": "Base deadline in seconds (default 600). Heavy targets have a ceiling four times this base and a five-second bounded cleanup grace. Light targets retain a fixed deadline. A late-observed exit never passes.",
+          "description": "Base deadline in seconds (default 600). Set it so that the limit is at least twice the longest measured time. Heavy targets have a ceiling four times this base and a five-second bounded cleanup grace. Light targets retain a fixed deadline. A late-observed exit never passes.",
           "maximum": 4611686018427386
         },
         "shell": {

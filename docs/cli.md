@@ -90,6 +90,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--force` | Replace user-modified managed files instead of merging. |
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
 | | `--portal-only` | Refresh only the adopted documentation portal. |
+| | `--lighter-rules` | Only let the rules of form warn: every one .codeflow/policy.json sets to `block` moves to `warn`, with one line for each. These are the commit title length, the commit body, the branch name, the sections and Summary of a pull request, one task for each pull request and the planning order. Nothing else changes, and a second run finds nothing to move. It counts for a pull request once the policy file is on its target branch, and for the hooks once it is on the default branch. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
 | | `<TITLE>` | Epic title. |
@@ -215,6 +216,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--mode <MODE>` | Full (default) and essential take a heavy-run slot for the run; quick takes one when its first heavy target starts. Heavy runs in any worktree or project run at once; past the host's job budget a run uses fewer jobs. Undeclared quick targets use `execution.quick_default_class` (light by default). Only a `host_exclusive` target runs alone; while one holds the host, heavy work waits up to `--wait-seconds` (default zero), then refuses. Under `codeflow reserve` quick uses its slot (Unix). With no quick targets, quick uses essential targets, heavy unless declared light. One of `full`, `quick`, `essential`. Default `full`. |
 | | `--wait-seconds <SECONDS>` | Seconds heavy work waits for a host-exclusive target, or a host-exclusive target for other heavy runs. Default zero. |
 | | `--lock-status` | Read recorded lock holders and their start times without running targets. Records are snapshots; admission still checks the OS lock and live target groups. |
+| | `--would-run` | Name the targets a run in this mode would execute here, without running any. Exits 0 when there is at least one, 3 when there is none, and 1 when the repository or its test config cannot be used. |
 | | `--strict` | Exit non-zero when no targets executed or a requested target was skipped. Explicit --only and mode exclusions are not skips. Use for scripted callers that require execution evidence. |
 | | `--since <SINCE>` | Accepted and narrows nothing: no local run record earns selection credit (ADR-0089), so every eligible target runs. |
 | | `--all` | Run every target, including the binary determinism check at epic close. With `--only`, the named targets keep that full-strength check. |
@@ -228,6 +230,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow test surface` | | Report missing test classes for changed paths as JSON without running the gate |
 | | `--strict` | Exit 1 for missing classes. Shadow mode reports gaps and exits 0. |
 | `codeflow reserve <COMMAND>...` | | Run a direct heavy command in a heavy-run slot, beside other heavy runs |
+| | `--jobs <JOBS>` | Number of jobs handed to the command's programs through their environment. Without it, a quarter of the processors, at least one. A number above what a heavy run gets here is lowered to that. A program's own option and the settings of `codeflow test` go before it. |
 | | `--wait-seconds <WAIT_SECONDS>` | Maximum seconds to wait while a host-exclusive target holds the host. Zero refuses immediately. Other heavy runs never make a reserve wait. Default `0`. |
 | | `--timeout-seconds <TIMEOUT_SECONDS>` | Stop the command and its descendants after this many seconds. Default `3600`. |
 | | `<COMMAND>...` | Executable and exact arguments, following --. |
@@ -250,10 +253,10 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--preflight` | Print the seat, sandbox and tool evidence the orchestrator preflight reads, each value marked configured, observed or unavailable; exit 1 when Codex refuses the builder launch or a builder write is refused; when the builder write probe gives no result, the line says builder readiness is not established and the exit stays 0. |
 | | `--builder-write-probe` | Print whether this process can write each folder a Codex builder seat writes outside its worktree, then whether it can open the shared git config file for writing (one line each, never changing it), and exit 1 when a folder is denied. The preflight runs it inside `codex sandbox` under the builder launch. |
 | | `--profile <PROFILE>` | With `--check remote-perimeter`: compare the rulesets `codeflow remote protect` owns with this profile (solo-administrator or independent-review). A non-empty bypass list on the authority or line checks fails with or without it. One of `solo-administrator`, `independent-review`. |
-| `codeflow work next` | | List ready tasks first, then landed (work merged), waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
+| `codeflow work next` | | List ready tasks first, then merged but not closed, waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
 | | `--epic <EPC-NNN>` | Only tasks of this epic. |
 | | `--json` | Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`. |
-| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see |
+| `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |
 | `codeflow work start <TASK_ID>` | | Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base |
@@ -441,6 +444,8 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
+| `update --lighter-rules` on an initialized project | Checks `scaffold_version` and moves each rule of form that `.codeflow/policy.json` sets to `block` to `warn`, with one line for each; says so when there is nothing to move; conflicts with `--pin`, `--force`, `--diff` and `--portal-only`. [Adoption](adoption.md) lists the rules |
+| `update --lighter-rules` when the policy file is behind a symbolic link or a key stands twice | Refuses and changes nothing |
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 
@@ -655,16 +660,19 @@ is in
 
 | Claim or start case | Base and admission behavior |
 |---|---|
-| Predecessor complete on another line | `codeflow work claim TSK-NNN` selects that line's live tip without changing the target. Create a linked worktree on the reported branch, then run `codeflow work start TSK-NNN`. |
+| Predecessor complete only on another line | Wait until its accepted change is on the branch this task must start from, which the worktree rules name in "Where a branch starts"; then claim. Old behaviour kept for compatibility, not for new work: `codeflow work claim TSK-NNN` still selects the other line's live tip without changing the target. |
 | Two unmerged sources, or missing shared planning | Claim refuses and names the line-sync route. |
+| Push of a claim failed | The claim keeps its local branch and names the command to repeat once the cause is gone. The repeat pushes exactly the claimed commit. It refuses when a remote has a branch for the task, when the local branch has no recorded claim or is not as that claim left it, when the claim was released by version 4.3.0 or newer, or when the remote does not answer. A claim released with an older version leaves its mark; do not make that branch again. |
+| Title of a task changed | Two clones can claim the task at the same moment under two branch names, because the names differ. |
 | Fixed claim evidence | Local annotated Git object at `refs/codeflow/claims/<task branch>`, shared by linked worktrees; records the base, source and reviewed pins independently of the ledger and shared Git configuration. |
 | Source advances after claim | Start retains the recorded base and reports the new tip. |
 | Metadata absent or corrupt | Absent metadata uses the current selected base, including in a fresh clone; corrupt metadata refuses admission. |
-| Unlanded reviewed stack | Supply current reviewed `--on TSK@SHA` pins. After rebasing, explicit replacement pins renew only a reviewed claim once current review, ancestry and planning checks pass and Git records the new base. Once the predecessor lands, ordinary completion checks replace the pin requirement. |
+| Predecessor reviewed but not landed | Wait until its accepted change is on the branch this task must start from, as in the first row. Old behaviour kept for compatibility, not for new work: claim and start still accept current reviewed `--on TSK@SHA` pins. After rebasing, explicit replacement pins renew only a reviewed claim once current review, ancestry and planning checks pass and Git records the new base. Once the predecessor lands, ordinary completion checks replace the pin requirement. |
 | Source fetch fails | Claim and start refuse, naming the remote and last fetch time, or unknown; missing live evidence blocks even at `git.work_planning: warn`. |
-| Head lacks the current target | Before review, merge the target into the task branch. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
+| Head lacks the current target | Before review, merge the latest head of the task's declared target into its branch and resolve conflicts on the task branch. CI's `work.target_tip` warns, or reports an unreadable tip as unverified; existing planning and record checks still apply. |
 
-A `work start --on` pin names the predecessor branch tip. Its Reviews section
+For a branch claimed the old way, a `work start --on` pin names the
+predecessor branch tip. Its Reviews section
 must approve that tip or an ancestor whose later commits touch only the
 predecessor's own task record, and in it only its status and Closeout.
 Every intervening commit is checked, so a

@@ -271,7 +271,7 @@ and its tasks (ADR-0076). The flow from there to `main` is on
 | `validate --docs` | checks canonical identities and filenames, references, relationship shape, parent-or-standalone ownership, spec readiness, stable integration targets, completed acceptance criteria, and malformed, dangling, self-referential, duplicate, or cyclic topology |
 | `codeflow work start` | checks the planning anchor of the task the branch carries on any work prefix (`task/`, `fix/`, `feat/`, `spike/` and the rest; not `plan/` or `integration/`). The anchor is the epic's planning change for an epic task, or the record at head for a standalone task whose record arrives in its own pull request. The check covers the parent or standalone rationale, approved specs and completed predecessors, and does not mutate repository state |
 | CI, once per pull request | applies the same read-only merge-base check when full-tier or recognizable historical task tracking is active, proving validated planning is present on the declared stable target. The per-commit hook does not. CI shares the structural core of the check and not the start gate, so it admits a standalone task's own record that arrives complete with a valid acceptance block |
-| Planning level | both report at the `git.work_planning` level: `block` by default, or `warn`, which reports the finding and lets the work continue. A declared target whose local branch is strictly behind its configured upstream anchors on that upstream, with a note, and a diverged pair is refused |
+| Planning level | both report at the `git.work_planning` level: `warn` by default, which reports the finding and lets the work continue, or `block`. A declared target whose local branch is strictly behind its configured upstream anchors on that upstream, with a note, and a diverged pair is refused |
 | Acceptance | the acceptance block rides in the task's own pull request as its last commit. A closeout cannot retroactively approve a material change |
 
 #### Pull request classes
@@ -360,10 +360,33 @@ A pin left out keeps the edge unmet.
   reasons from the refs as last fetched. A task whose branch has landed with
   work beyond its own record while the record is open is `landed`, never
   `ready` (TSK-1038).
+- Each state has one key for programs and one label for people, both in
+  `crates/codeflow-core/src/state_words.json`. Text output of `work next`,
+  `status`, `orient` and `estimate outcomes` prints the label; `--json`, record
+  files and command arguments keep the key. The labels were settled on
+  2026-12-23:
+
+  | Key | Label |
+  |---|---|
+  | `ready` | Ready |
+  | `active`, in a record `in_progress` | In progress |
+  | `waiting` | Waiting |
+  | `blocked` | Blocked |
+  | `landed` | Merged, not closed |
+  | `complete` | Done |
+  | `cancelled` | Cancelled |
+  | `invalid` | Record error |
+
+  The file also holds the labels for boards and agent sessions, which no
+  command prints yet. `status` counts what the records say on its `work (as
+  recorded)` line and the derived states on its `tasks` line, so one word can
+  show two numbers there.
 - `work claim` fetches, refuses a task a visible branch already carries, and
   pushes `task/TSK-NNN-<slug>` as an advisory claim.
-- Claim selects the live target tip or one line holding a completed code
-  predecessor and records its base in Git independently of the ledger.
+- Claim selects the live target tip and records its base in Git
+  independently of the ledger. Old behaviour kept for compatibility, not for
+  new work: when a completed code predecessor is only on one other line, claim
+  selects that line's tip.
   Start fetches and checks containment while preserving the planning anchor.
   Missing shared planning or two unmerged sources require line sync.
   Source advancement keeps a recorded base valid. Explicit replacement pins
@@ -371,8 +394,9 @@ A pin left out keeps the edge unmet.
   checks and a successful Git write.
   CI warns until the head contains its target's current tip and names the
   verified commit to merge. See [the command details](../cli.md#verify-notes).
-- `work claim` and `work start` accept a code predecessor that is reviewed but
-  not complete only through `--on TSK-NNN@<sha>`. The pin must equal the
+- Old behaviour kept for compatibility, not for new work: `work claim` and
+  `work start` accept a code predecessor that is reviewed but not complete,
+  only through `--on TSK-NNN@<sha>`. The pin must equal the
   predecessor branch's tip. The Reviews section must approve that tip or an
   ancestor whose later commits change only the predecessor's own record path,
   read from the pinned work graph, and in that record only its status and

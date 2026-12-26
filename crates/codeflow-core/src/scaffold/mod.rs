@@ -25,6 +25,7 @@ pub mod detect;
 pub mod diff_redact;
 pub mod init;
 pub mod json_edit;
+pub mod lighter_rules;
 pub mod manifest;
 pub mod portal;
 pub mod pr_template;
@@ -39,6 +40,7 @@ pub mod state;
 pub mod template;
 pub mod update;
 
+mod changelog;
 mod gitutil;
 mod hash;
 pub(crate) mod version;
@@ -177,6 +179,10 @@ pub enum ScaffoldError {
     NotInitialized,
     #[error("invalid {what}: {detail}")]
     InvalidState { what: Shown, detail: Shown },
+    /// A file somebody saved after the command read it. The command wrote
+    /// nothing, and `again` is the command to repeat.
+    #[error("{file} changed while the command ran, so nothing was changed; run `{again}` again")]
+    ChangedMeanwhile { file: Shown, again: Shown },
     #[error("git: {0}")]
     Git(Shown),
     /// A JSON file the project writes did not parse. Only the place is

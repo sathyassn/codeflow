@@ -24,6 +24,7 @@ mod acceptance;
 mod adopter;
 mod authority_line;
 mod change_class;
+mod changelog;
 mod classification;
 mod conflict_markers;
 mod context;
@@ -956,6 +957,32 @@ fn run_checks(args: &CiArgs) -> i32 {
         return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
     }
 
+    // Like the workflow check below, this judges base..head: a version the
+    // target already carries is not this change's. The step exists only where
+    // the project turned the check on and the range resolved; the commit row
+    // has already reported a range that did not.
+    if let (true, Some(base)) = (git.changelog_standard.is_active(), base_sha.as_deref()) {
+        let step = StepGuard::start(
+            "changelog",
+            step_timeout,
+            arm_watchdog,
+            Duration::ZERO,
+            args.blocking_rules_out.as_deref(),
+        );
+        changelog::dispatch(
+            &root,
+            git.changelog_standard,
+            base,
+            &head,
+            changelog::Declared::read(pr_body.as_deref(), range.breaking_commit),
+            &mut tagged,
+            &mut ran,
+        );
+        if let Err(violation) = step.finish(None) {
+            return fail_on_timeout(&mut tagged, &ran, &skipped, violation);
+        }
+    }
+
     // What this change does to the workflows is base..head; the wider
     // commit range `--commits-from` selects (pre-push) also holds commits
     // the target already carries, whose workflow edits are not this one's.
@@ -1464,8 +1491,14 @@ fn run_under(
     for t in tagged {
         let level = t.violation.level_under(running, raw);
         if level != t.violation.level {
+            // Only the footer's own rule lowers a finding below both levels.
+            let why = if level == running {
+                format!("the running plane's rule is {running}")
+            } else {
+                "before a push this rule keeps its earlier level".to_string()
+            };
             t.violation.message = format!(
-                "{} (printed at {level}: the running plane's rule is {running}; CI applies {})",
+                "{} (printed at {level}: {why}; CI applies {})",
                 t.violation.message, t.violation.level
             );
             t.violation.level = level;
@@ -4719,18 +4752,21 @@ mod tests {
     }
 
     #[test]
-    fn story_body_and_long_description_block() {
-        // ADR-0020: the CI commit-range path inherits the restored standard
-        // because it reuses git_hook::commit_msg — a story body blocks at
-        // commit_body, an over-long description at commit_format.
+    fn story_body_and_long_description_warn() {
+        // ADR-0020, note of 2026-12-23: the CI commit-range path reuses
+        // git_hook::commit_msg, so a story body is noted at commit_body and
+        // an over-long description at commit_length, and neither blocks.
         let story = "feat: add a thing\n\nA prose paragraph explaining the whole story here.";
-        let v = evaluate_commits(&git(), &[commit("eeee7777", story)]);
-        assert!(v.iter().any(|t| t.violation.rule == "git.commit_body"));
-
         let long = format!("fix: {}", "y".repeat(60));
-        let v = evaluate_commits(&git(), &[commit("ffff8888", &long)]);
-        assert!(v.iter().any(|t| t.violation.rule == "git.commit_format"
-            && t.violation.message.contains("description")));
+        for (message, rule) in [
+            (story, "git.commit_body"),
+            (long.as_str(), "git.commit_length"),
+        ] {
+            let v = evaluate_commits(&git(), &[commit("eeee7777", message)]);
+            assert_eq!(v.len(), 1, "{message}");
+            assert_eq!(v[0].violation.rule, rule);
+            assert_eq!(v[0].violation.level, PolicyLevel::Warn);
+        }
     }
 
     #[test]
@@ -4828,10 +4864,17 @@ mod tests {
     // -- branch-naming ----------------------------------------------------
 
     #[test]
-    fn bad_branch_name_blocks() {
-        let t = evaluate_branch(&git(), "my-cool-branch").expect("violation");
-        assert_eq!(t.violation.rule, "git.branch_naming");
-        assert_eq!(t.violation.level, PolicyLevel::Block);
+    fn bad_branch_name_warns_unless_the_project_sets_block() {
+        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+            let g = GitPolicy {
+                branch_naming: level,
+                ..git()
+            };
+            let t = evaluate_branch(&g, "my-cool-branch").expect("violation");
+            assert_eq!(t.violation.rule, "git.branch_naming");
+            assert_eq!(t.violation.level, level);
+        }
+        assert_eq!(git().branch_naming, PolicyLevel::Warn);
     }
 
     #[test]
@@ -5220,9 +5263,13 @@ mod tests {
     }
 
     #[test]
-    fn pr_structure_missing_summary_blocks() {
+    fn pr_structure_missing_summary_blocks_where_the_project_sets_block() {
+        let g = GitPolicy {
+            pr_sections: PolicyLevel::Block,
+            ..git()
+        };
         let body = "## Changes\n\n- one change\n\n## Testing\n\n- ran the tests\n";
-        let v = evaluate_pr_structure(&git(), body, class_of(Some(&code_files())), true);
+        let v = evaluate_pr_structure(&g, body, class_of(Some(&code_files())), true);
         assert_eq!(v.len(), 1, "{v:?}");
         assert_eq!(v[0].rule, "git.pr_sections");
         assert_eq!(v[0].level, PolicyLevel::Block);
@@ -5232,12 +5279,9 @@ mod tests {
 
     #[test]
     fn pr_structure_warn_level_warns_not_blocks() {
-        let g = GitPolicy {
-            pr_sections: PolicyLevel::Warn,
-            ..git()
-        };
+        // Warn is the default (operator decision of 2026-12-23).
         let v = evaluate_pr_structure(
-            &g,
+            &git(),
             "## Changes\n\n- x\n\n## Testing\n\n- y\n",
             class_of(Some(&code_files())),
             true,

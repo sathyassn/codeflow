@@ -63,9 +63,10 @@ assurance.
       verify predecessor and decision evidence against the approved graph;
       stop for Plan vN+1 on a material graph mutation, and log only a
       material dependency or decision change in the task.
-   b. **Review**: first merge the current integration line into the task
-      branch and resolve conflicts there; for a class fix, sweep for
-      siblings first. Then get the independent review of the whole unit at
+   b. **Review**: before review, merge the latest head of the task's declared
+      target into its branch and resolve conflicts on the task branch
+      (`.codeflow/rules/worktrees.md` "Where a branch starts"). For a class
+      fix, sweep for siblings first. Then get the independent review of the whole unit at
       this head that `.codeflow/rules/workflow-discipline.md` "Review
       verdicts" defines, by the other lineage, with `cf-reviewer` only as the
       fallback it names. When that fallback runs, for lifecycle-tracked
@@ -78,18 +79,18 @@ assurance.
    c. On `changes_requested`, act on the findings as
       `cf-model-orchestrator/resources/quality/findings.md` sets out: one
       batch, fixed in this PR, each material fix confirmed by its finder on
-      the delta. No
-      cycle count decides: continue while repairs produce relevant evidence;
-      diagnose a stalled mechanism, an invalid assumption or a materially
-      changed scope (split, redesign, or surface the operator-owned
-      decision). If the workspace has the `hill-climbing` skill installed,
-      follow its producer contract to fix defects across rounds and keep
-      earlier fixes covered by regression tests.
+      the delta. That is one review, one repair and one check of the repair.
+      If the check still finds a material fault, cut the work smaller or let
+      it go out with an owner and a date for the repair; privacy, security
+      and loss of data still hold the merge. Surface an operator-owned
+      decision. If the workspace has the `hill-climbing` skill installed,
+      follow its producer contract inside that one repair and keep earlier
+      fixes covered by regression tests.
    d. **Verify**: targeted tests, the checks that read what changed as
       "Prove it at every surface" says (for example `cargo test -p <crate>`,
       `codeflow test --mode essential --only <target>`),
-      `codeflow test --mode quick` once before ready (the pre-push run
-      counts for the same tree) and `codeflow validate --docs`, each cited with revision and
+      `codeflow test --mode quick` once before ready (a push runs
+      no test) and `codeflow validate --docs`, each cited with revision and
       command. The full gate runs once on the landing candidate. Run a
       property, mutation or fitness check only where verification-selection
       earns it.

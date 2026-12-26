@@ -4,23 +4,36 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Iterator
+import contextlib
+from dataclasses import dataclass, replace
+import datetime
+import errno
 import fnmatch
 import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 from typing import Any, NoReturn
+from urllib.parse import unquote
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ".release/config.json"
 DEFAULT_CONFIG = ROOT / CONFIG_PATH
+CHANGELOG_PATH = "CHANGELOG.md"
+# The old changelog, unchanged (TSK-1772). A tree has one exactly when its own
+# release configuration names it under `changelog`.
+ARCHIVE_PATH = "CHANGELOG-ARCHIVE.md"
 # The one path-set table (SPC-013 R-114): the adopter-facing set, the
 # direct-change floor and the behaviour paths of the local preflight (R-93).
 PATH_SETS = "crates/codeflow-core/src/workgraph/path_sets.toml"
@@ -98,6 +111,59 @@ def write_source(path: Path, text: str) -> None:
     path.write_bytes(text.encode("utf-8"))
 
 
+def replace_source(path: Path, text: str) -> None:
+    """Replace `path` in one step, so a run stopped at any moment leaves the
+    old file or the new one, never a part of it. Each call writes a temporary
+    file of its own and removes no other: see `partial_files`."""
+    path = path.resolve(strict=True)
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".partial", dir=path.parent)
+    partial = Path(name)
+    try:
+        with os.fdopen(handle, "wb") as output:
+            output.write(text.encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+        shutil.copymode(path, partial)
+        os.replace(partial, path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+
+
+def partial_files(root: Path) -> dict[str, list[str]]:
+    """What `sync` and `assemble` add to their answer when files with the name
+    of a temporary file lie in `root`. A killed run may have left them, or a
+    person made them, so they are named and never removed."""
+    names = [CHANGELOG_PATH, "Cargo.toml"]
+    found = sorted(path.name for name in names for path in root.glob(f".{name}.*.partial"))
+    return {"left_in_place": found} if found else {}
+
+
+@contextlib.contextmanager
+def one_run(root: Path) -> Iterator[None]:
+    """Hold the one lock `sync` and `assemble` share in the work folder `root`,
+    or refuse. It is a lock of the operating system on a file in the folder's
+    own Git directory, so it ends with the process, also when that is killed,
+    and another worktree has another one. The file stays and holds nothing."""
+    path = Path(git("rev-parse", "--absolute-git-dir", cwd=root)) / "codeflow-release.lock"
+    with path.open("ab") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}:
+                fail(f"another `sync` or `assemble` is running in {root}; run this one again when it has ended")
+            fail(f"cannot lock {path}, so nothing keeps a second `sync` or `assemble` out: {error}")
+        yield
+
+
 def load_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -130,7 +196,49 @@ def validate_config(value: Any) -> dict[str, Any]:
             fail(f"release config is missing {key}")
     if not isinstance(value["bootstrap"], dict):
         fail("release bootstrap must be an object")
+    archive_setting(value)
     return value
+
+
+def archive_setting(config: dict[str, Any]) -> dict[str, str] | None:
+    """What `config` says about the archive of the old changelog: its name,
+    the SHA-256 of its bytes and the address the comparison links start with.
+    None when it names no archive. The digest is the archive's identity for a
+    check that has no target and no release to compare the archive with."""
+    if "changelog" not in config:
+        return None
+    value = config["changelog"]
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"archive", "archive_sha256", "repository"}
+        or value["archive"] != ARCHIVE_PATH
+        or not isinstance(value["archive_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", value["archive_sha256"])
+        or not isinstance(value["repository"], str)
+        or not re.fullmatch(r"https://[^\s/]+/[^\s/]+/[^\s/]+", value["repository"])
+    ):
+        fail(
+            f"release config `changelog` must hold exactly `archive`, which is {ARCHIVE_PATH}, "
+            "`archive_sha256`, the SHA-256 of its bytes in 64 lowercase hex characters, "
+            "and `repository`, an address such as https://github.com/owner/project"
+        )
+    return value
+
+
+def archive_setting_at(ref: str, *, cwd: Path) -> dict[str, str] | None:
+    """`archive_setting` as the tree at `ref` states it. The tree decides,
+    not the configuration this run was started with: the job `trusted: release
+    impact` judges a pull request with the default branch's configuration, and
+    one pull request may compare a tree from before the archive with one that
+    has it."""
+    data = file_at_optional(ref, CONFIG_PATH, cwd=cwd)
+    if data is None:
+        return None
+    try:
+        value = json.loads(data)
+    except ValueError as error:
+        fail(f"cannot read {CONFIG_PATH} at {ref}: {error}")
+    return archive_setting(value) if isinstance(value, dict) else None
 
 
 def is_placeholder(value: str) -> bool:
@@ -486,6 +594,7 @@ class Baseline:
     tag: str
     source: str
     comparison_commit: str
+    public: frozenset[str] = frozenset()  # The bootstrap and every verified release above it.
 
 
 def bootstrap_shape(config: dict[str, Any]) -> None:
@@ -588,7 +697,10 @@ def resolve_baseline(
         ):
             fail(f"public {tag} has an asset without SHA-256 identity")
         public.append(Baseline(version, tag, source, source))
-    baseline = max(public, key=lambda item: semver(item.version))
+    baseline = replace(
+        max(public, key=lambda item: semver(item.version)),
+        public=frozenset(item.version for item in public),
+    )
     allowed_tag, allowed_source = allow_attempt or ("", "")
     for tag, target in tags.items():
         if (
@@ -630,15 +742,15 @@ class ChangelogSection:
 
 
 def changelog_sections(
-    text: str, *, allow_legacy_unreleased: bool = False
+    text: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
 ) -> list[ChangelogSection]:
     if not allow_legacy_unreleased and re.search(r"(?m)^## \[Unreleased\]\s*$", text):
-        fail("CHANGELOG.md uses [Unreleased]; use one undated pending version")
+        fail(f"{name} uses [Unreleased]; use one undated pending version")
     headings = list(
         re.finditer(r"(?m)^## \[(\d+\.\d+\.\d+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$", text)
     )
     if not headings:
-        fail("CHANGELOG.md has no stable version sections")
+        fail(f"{name} has no stable version sections")
     sections = []
     for index, heading in enumerate(headings):
         end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
@@ -654,7 +766,7 @@ def changelog_sections(
         )
     versions = [semver(section.version) for section in sections]
     if versions != sorted(versions, reverse=True) or len(set(versions)) != len(versions):
-        fail("CHANGELOG.md sections must be unique and newest-first")
+        fail(f"{name} sections must be unique and newest-first")
     return sections
 
 
@@ -802,10 +914,23 @@ def lenient_target(section: ChangelogSection, baseline: Baseline) -> str | None:
 
 
 def expected_pending(
-    text: str, baseline: Baseline, config: dict[str, Any], *, strict: bool = True
+    text: str,
+    baseline: Baseline,
+    config: dict[str, Any],
+    *,
+    strict: bool = True,
+    archive: str | None = None,
 ) -> tuple[str, ChangelogSection | None, list[str]]:
+    """The version `text` leads to, its pending section and the impacts.
+    Without an `archive` a written pending section has no date. With one it
+    has its date, which `validate_changelogs` checks, and only a section
+    composed from fragments has none yet."""
     sections = changelog_sections(text)
-    if baseline.version not in {section.version for section in sections}:
+    released = {section.version for section in sections}
+    if archive is not None:
+        released |= {section.version for section in changelog_sections(archive, name=ARCHIVE_PATH)}
+        refuse_version_links(text)  # Here also for the entries of fragments.
+    if baseline.version not in released:
         fail(f"CHANGELOG.md lacks published baseline {baseline.version}")
     pending = [
         section for section in sections if semver(section.version) > semver(baseline.version)
@@ -815,7 +940,7 @@ def expected_pending(
     if not pending:
         return baseline.version, None, []
     section = pending[0]
-    if section.date is not None:
+    if archive is None and section.date is not None:
         fail("pending version heading must be undated")
     impacts = section_markers(section, config)
     pending_items(section, config)
@@ -833,6 +958,8 @@ def expected_pending(
 # reviewed `assemble` writes them into CHANGELOG.md before publication.
 FRAGMENT_DIR = "changelog.d"
 FRAGMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+# Git keeps no empty folder, so `codeflow init` holds this one with an empty file.
+FRAGMENT_KEEP = f"{FRAGMENT_DIR}/.gitkeep"
 CHANGE_KINDS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
 KIND_HEADING = re.compile(r"### (\S.*?)[ \t]*")
 LEGACY_MARKER = re.compile(r"<!--\s*codeflow:release-impact\b[^>]*legacy-group=")
@@ -847,7 +974,8 @@ def read_fragments(source: str | Path, *, cwd: Path) -> list[tuple[str, str]]:
     """Every file under `changelog.d/` as (path, text), in byte order of the
     path. `source` is a commit or tree for committed readers, or a worktree
     path for `sync` and `assemble`. A path that is not a regular
-    `changelog.d/<name>.md` file is refused by name."""
+    `changelog.d/<name>.md` file is refused by name; only `FRAGMENT_KEEP` is
+    passed over, and only as a regular file with nothing in it."""
     found: list[tuple[str, bytes]] = []
     if isinstance(source, Path):
         directory = source / FRAGMENT_DIR
@@ -889,6 +1017,8 @@ def read_fragments(source: str | Path, *, cwd: Path) -> list[tuple[str, str]]:
             found.append((relative, file_at_ref(source, relative, cwd=cwd)))
     fragments = []
     for relative, data in sorted(found, key=lambda item: os.fsencode(item[0])):
+        if relative == FRAGMENT_KEEP and not data:
+            continue
         if not is_fragment_path(relative):
             fail(
                 f"changelog fragment {relative} is misnamed; a fragment is "
@@ -967,8 +1097,10 @@ def fragment_entries(path: str, text: str) -> list[FragmentEntry]:
 
 def compose_fragments(fragments: list[tuple[str, str]]) -> tuple[str, list[str]]:
     """The pending section's body composed from `fragments`: the kinds in
-    their fixed order, empty kinds left out, and under each the entries by
-    fragment name, then in file order. Returns the body and the impacts."""
+    their fixed order, empty kinds left out, and under each the breaking
+    entries first, by a `major` impact or a label that starts with
+    `Breaking:`, then the others, both by fragment name and then in file
+    order. Returns the body and the impacts."""
     entries = [entry for path, text in fragments for entry in fragment_entries(path, text)]
     seen: dict[str, FragmentEntry] = {}
     for entry in entries:
@@ -978,6 +1110,8 @@ def compose_fragments(fragments: list[tuple[str, str]]) -> tuple[str, list[str]]
                 f"pending entry label '{entry.label}' is not unique: {other.path} and {entry.path} "
                 "both carry it; each pending entry needs its own label"
             )
+    # The sort is stable, so the order stays the same otherwise.
+    entries.sort(key=lambda entry: entry.impact != "major" and not label_key(entry.label).startswith("breaking:"))
     blocks = []
     for kind in CHANGE_KINDS:
         items = [f"{entry.marker}\n{entry.text}" for entry in entries if entry.kind == kind]
@@ -985,6 +1119,27 @@ def compose_fragments(fragments: list[tuple[str, str]]) -> tuple[str, list[str]]
             blocks.append(f"### {kind}\n\n" + "\n\n".join(items))
     impacts = [entry.impact for kind in CHANGE_KINDS for entry in entries if entry.kind == kind]
     return "\n\n".join(blocks), impacts
+
+
+def holds_entries(section: ChangelogSection, fragments: list[tuple[str, str]]) -> bool:
+    """Whether `section` holds every entry of `fragments` under the same kind
+    heading, with the same impact marker and the same bytes."""
+    _, *parts = re.split(r"(?m)^### (\S.*?)[ \t]*$", section.body)
+    kinds = {kind: f"\n\n{text.strip()}\n\n" for kind, text in zip(parts[::2], parts[1::2], strict=True)}
+    return all(
+        f"\n\n{entry.marker}\n{entry.text}\n\n" in kinds.get(entry.kind, "")
+        for path, text in fragments
+        for entry in fragment_entries(path, text)
+    )
+
+
+@dataclass(frozen=True)
+class VersionHead:
+    """What `assemble` writes around the entries of a new version."""
+
+    date: str
+    summary: str
+    repository: str
 
 
 @dataclass(frozen=True)
@@ -1006,23 +1161,30 @@ def pending_text(
     cwd: Path,
     lenient: bool = False,
     assembling: bool = False,
+    archived: bool = False,
+    head: VersionHead | None = None,
+    fragments: list[tuple[str, str]] | None = None,
 ) -> Pending:
     """The one reader of pending entries (ADR-0082). `source` is a commit or
     tree, or a worktree path for `sync` and `assemble`. Without fragments it
     returns CHANGELOG.md unchanged. With them it composes the pending section
     under the baseline bumped once by the highest impact and inserts it
-    where `assemble` writes it, above the newest published section.
+    where `assemble` writes it, above the newest published section. `head`,
+    which `assemble` gives, adds the date, the summary and the link. It also
+    gives the `fragments` it has read, so they are not read a second time.
 
     A tree holds pending entries in one carrier. Fragments beside a written
     pending section are refused, except while `assembling`, where the
-    section must equal the composed one. `lenient` reads a broken tree as
+    section must equal the composed one or, once the changelog is `archived`,
+    hold every fragment's entries unchanged. `lenient` reads a broken tree as
     far as it can, for judging a typed repair or a warning."""
     if isinstance(source, Path):
         written = read_source(source / "CHANGELOG.md")
     else:
         written = file_at_ref(source, "CHANGELOG.md", cwd=cwd).decode()
     try:
-        fragments = read_fragments(source, cwd=cwd)
+        if fragments is None:
+            fragments = read_fragments(source, cwd=cwd)
     except ReleaseError:
         if not lenient:
             raise
@@ -1032,6 +1194,35 @@ def pending_text(
     names = ", ".join(path for path, _ in fragments)
     try:
         body, impacts = compose_fragments(fragments)
+        labels = {
+            path: [entry.label for entry in fragment_entries(path, text)] for path, text in fragments
+        }
+        sections = changelog_sections(written)
+        current = next(
+            (item for item in sections if semver(item.version) > semver(baseline)), None
+        )
+        differs = "" if current is None else (
+            f"CHANGELOG.md holds the pending section {current.version}, which differs from "
+            f"the section the fragments compose ({names}); finish `release.py assemble`, "
+            f"or move the section's entries into fragments, before `sync`"
+        )
+        if assembling and archived and current is not None:
+            # A stopped `assemble` left the written section and some of its
+            # fragments. The section is the truth when it holds each of them
+            # unchanged, so the next run only has to remove them. This comes
+            # before the rules for a new section: what is left may be only
+            # `none` entries, which could not make one.
+            if not holds_entries(current, fragments):
+                fail(differs)
+            if head is not None and (head.date, head.summary) != (
+                current.date, section_summary(current.body)
+            ):
+                fail(
+                    f"CHANGELOG.md already holds {current.version} from a stopped `assemble` with "
+                    "another date or summary; finish with the same --date and --summary-file, "
+                    "then edit the section in its reviewed pull request"
+                )
+            return Pending(written, None, current.version, impacts, labels)
         highest = max(impacts, key=lambda item: IMPACT_ORDER[item])
         if highest == "none":
             fail(
@@ -1040,13 +1231,11 @@ def pending_text(
             )
         version = bump(baseline, highest)
         section = f"## [{version}]\n\n{body}"
-        labels = {
-            path: [entry.label for entry in fragment_entries(path, text)] for path, text in fragments
-        }
-        sections = changelog_sections(written)
-        current = next(
-            (item for item in sections if semver(item.version) > semver(baseline)), None
-        )
+        if head is not None:
+            section = (
+                f"## [{version}] - {head.date}\n\n{head.summary}\n\n{body}\n\n"
+                f"[{version}]: {comparison_link(head.repository, version, baseline)}"
+            )
         if current is not None:
             if not assembling:
                 fail(
@@ -1056,11 +1245,7 @@ def pending_text(
                     f"the section's entries into fragments"
                 )
             if current.body != body:
-                fail(
-                    f"CHANGELOG.md holds the pending section {current.version}, which differs from "
-                    f"the section the fragments compose ({names}); finish `release.py assemble`, "
-                    f"or move the section's entries into fragments, before `sync`"
-                )
+                fail(differs)
             return Pending(written, section, version, impacts, labels)
         first = re.search(r"(?m)^## \[", written)
         at = first.start() if first else len(written)
@@ -1154,11 +1339,14 @@ def validate_release_tree(
     baseline = resolve_baseline(config, state, cwd=cwd, allow_attempt=allow_attempt)
     # Published sections and errata are read from the file; the pending
     # target from the one reader of pending entries (ADR-0082).
-    changelog = file_at_ref(ref, "CHANGELOG.md", cwd=cwd).decode()
-    validate_published_sections(changelog, baseline, config, cwd=cwd)
-    validate_errata(changelog)
+    logs = read_changelogs(ref, cwd=cwd)
+    validate_changelogs(logs, baseline, config, cwd=cwd)
+    if logs.archive is not None:
+        validate_archive_links(ref, logs.archive, cwd=cwd)
     composed = pending_text(ref, baseline.version, cwd=cwd)
-    version, pending, impacts = expected_pending(composed.text, baseline, config)
+    version, pending, impacts = expected_pending(
+        composed.text, baseline, config, archive=logs.archive
+    )
     stamped = validate_version_stamps(
         {path: file_at_ref(ref, path, cwd=cwd) for path in VERSION_STAMP_PATHS}
     )
@@ -1193,28 +1381,115 @@ def section_bytes(text: str, version: str) -> str:
     return text[section.start : section.end].rstrip()
 
 
-def published_snapshot(
-    text: str, through: str, *, allow_legacy_unreleased: bool = False
-) -> str:
-    sections = []
+def published_texts(
+    text: str,
+    through: str,
+    *,
+    allow_legacy_unreleased: bool = False,
+    name: str = CHANGELOG_PATH,
+    own_links: bool = False,
+) -> dict[str, str]:
+    """The text of each version up to `through`, without the comparison links
+    at its end. The old changelog keeps those of every version together, under
+    the oldest one. With `own_links`, as the standard has it, only the link of
+    the version itself is left out."""
+    texts = {}
     for section in changelog_sections(
-        text, allow_legacy_unreleased=allow_legacy_unreleased
+        text, allow_legacy_unreleased=allow_legacy_unreleased, name=name
     ):
         if semver(section.version) <= semver(through):
-            raw = text[section.start : section.end].rstrip()
-            raw = re.sub(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z", "", raw).rstrip()
-            sections.append(raw)
-    return "\n\n".join(sections)
+            names = re.escape(section.version) if own_links else ANY_VERSION
+            texts[section.version] = without_links(text[section.start : section.end], names)
+    return texts
 
 
-ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t]*$")
+ANY_VERSION = r"\d+\.\d+\.\d+|Unreleased"
+LABEL = r"\[((?:\\.|[^\[\]\\])+)\]"
+# A definition may stand in a quote or a list, and its target on the next line.
+DEFINITION = re.compile(rf"(?m)^(?:[ \t>]|[-+*][ \t]|\d+[.)][ \t])*{LABEL}:[\s>]*(<(?:\\.|[^>\n\\])*>|\S+)")
+
+
+def link_key(label: str) -> str:
+    """How Markdown compares the names of links: without case and line form."""
+    return " ".join(re.split(r"[\s>]+", label.strip())).casefold()
+
+
+def redirected(before: str, after: str, frozen: set[str]) -> str | None:
+    """Why a reference in a `frozen` version of the changelog `after` leads
+    elsewhere than in `before`, or None. The definition may stand anywhere in
+    the file. The comparison links are left out: the standard fixes them."""
+    targets: list[dict[str, set[str]]] = [{}, {}]
+    for text, found in zip([before, after], targets, strict=True):
+        for label, target in DEFINITION.findall(text):
+            found.setdefault(link_key(label), set()).add(target)
+    old, new = targets
+    sections = changelog_sections(after)
+    changed = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
+    changed -= {section.version for section in sections}
+    for section in sections:
+        used = {link_key(label) for label in re.findall(LABEL, after[section.start : section.end])}
+        if section.version in frozen and used & changed:
+            return (
+                f"{section.version} in {CHANGELOG_PATH} is frozen and uses the link [{min(used & changed)}], "
+                "which would lead elsewhere; keep its definition, and give a new link another name"
+            )
+    return None
+
+
+def without_links(section: str, names: str) -> str:
+    """`section` without the link lines at its end whose name matches `names`.
+    Every other link line belongs to the text: it says where a link leads."""
+    lines = section.rstrip().split("\n")
+    end = len(lines)
+    while end > 1 and re.match(r"\[[^\]]+\]: .", lines[end - 1]):
+        end -= 1
+    kept = [line for line in lines[end:] if not re.match(rf"\[(?:{names})\]: ", line)]
+    return "\n".join(lines[:end] + kept).rstrip()
+
+
+# The name of a version, as Markdown compares names, with a colon behind it. What
+# stands before it does not matter: quotes, lists, footnotes and line endings
+# give a definition more places than a list of them would name.
+VERSION_DEFINED = re.compile(r"\[[\s>]*(\d+\.\d+\.\d+)[\s>]*\]:")
+
+
+def refuse_version_links(text: str) -> None:
+    """The heading of a version is a link by its name, and a reader follows the
+    first definition of it. So in a changelog with an archive the comparison
+    line at the end of the version's own section is the only one, for every
+    version: a name no section has yet could be the next release."""
+    sections = changelog_sections(text)
+    parts = [text[: sections[0].start] if sections else text]
+    parts += [without_links(text[item.start : item.end], re.escape(item.version)) for item in sections]
+    for part in parts:
+        if match := VERSION_DEFINED.search(part):
+            start = part.rfind("\n", 0, match.start()) + 1
+            start = start if match.start() - start <= 60 else match.start()  # Show the name in a long line too.
+            line = part[start : match.end()] + part[match.end() :].partition("\n")[0]
+            fail(
+                f"the changelog defines the link [{match[1]}] in the line '{' '.join(line.split())[:120]}'; only "
+                "the comparison line at the end of its own section may do that, because the heading of the version "
+                f"follows it. Remove the line or give its link another name, such as [version {match[1]}]; "
+                "in a sentence, leave out the colon after the bracket"
+            )
+
+
+def published_snapshot(
+    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+) -> str:
+    return "\n\n".join(
+        published_texts(text, through, allow_legacy_unreleased=allow_legacy_unreleased, name=name).values()
+    )
+
+
+ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t\r]*$")  # `\r` in a checkout with CRLF.
 ERRATUM = re.compile(r"- (\d{4}-\d{2}-\d{2}), (\d+\.\d+\.\d+): \S")
 
 
-def validate_errata(text: str) -> None:
+def validate_errata(text: str, published: set[str]) -> None:
     """R-96: an erratum is a dated note in the `## Errata` block before the
-    first version section, outside every frozen byte. It names the published
-    version it corrects."""
+    first version section, outside every frozen byte. It names the version it
+    corrects, one of `published`."""
     headings = list(ERRATA_HEADING.finditer(text))
     if not headings:
         return
@@ -1222,9 +1497,6 @@ def validate_errata(text: str) -> None:
     if len(headings) > 1 or first is None or headings[0].start() > first.start():
         fail("CHANGELOG.md errata live in one `## Errata` block before the first version section")
     block = text[headings[0].end() : first.start()]
-    published = {
-        section.version for section in changelog_sections(text) if section.date is not None
-    }
     for line in block.splitlines():
         if not line.startswith("- "):
             continue
@@ -1236,21 +1508,348 @@ def validate_errata(text: str) -> None:
 
 
 def validate_published_sections(
-    text: str, baseline: Baseline, config: dict[str, Any], *, cwd: Path
+    text: str, baseline: Baseline, config: dict[str, Any], *, cwd: Path, name: str = CHANGELOG_PATH
 ) -> None:
     bootstrap_version = str(config["bootstrap"]["published"].get("version", ""))
-    current = published_snapshot(text, baseline.version)
+    current = published_snapshot(text, baseline.version, name=name)
     if baseline.version == bootstrap_version:
         expected = config["bootstrap"]["published"].get("changelog_sha256")
         if not isinstance(expected, str) or hashlib.sha256(current.encode()).hexdigest() != expected:
-            fail("published changelog sections differ from the bounded historical bootstrap")
+            fail(f"published changelog sections differ from the bounded historical bootstrap ({name})")
         return
     source_text = file_at_ref(baseline.source, "CHANGELOG.md", cwd=cwd).decode()
     source = published_snapshot(
         source_text, baseline.version, allow_legacy_unreleased=True
     )
     if not source or current != source:
-        fail("published changelog sections differ from their exact public source")
+        fail(f"published changelog sections differ from their exact public source ({name})")
+
+
+@dataclass(frozen=True)
+class Changelogs:
+    """The changelog of one tree. Before the move to an archive there is one
+    file, and the other fields are None. `archive_sha256` is the digest the
+    configuration names, which the file must have."""
+
+    text: str
+    archive: str | None = None
+    repository: str | None = None
+    archive_sha256: str | None = None
+
+
+PLAIN = "a plain file"
+GIT_KINDS = {
+    "100644": PLAIN,
+    "100755": "an executable file",
+    "120000": "a link",
+    "160000": "a submodule",
+    "040000": "a folder",
+}
+
+
+def top_level(source: str | Path, *, cwd: Path) -> dict[str, str]:
+    """What each name in the top folder is. `source` is a commit or tree, or
+    a worktree path, where a file is what git would commit it as."""
+    if isinstance(source, Path):
+        # Without `core.fileMode`, as on Windows, git ignores the executable
+        # bit in the folder and keeps the one in its index.
+        setting = run(["git", "config", "--type=bool", "core.fileMode"], cwd=source, check=False).stdout.strip()
+        indexed = set()
+        if setting == "false":
+            listed = git("ls-files", "-s", "--", CHANGELOG_PATH, ARCHIVE_PATH, cwd=source).splitlines()
+            indexed = {line.partition("\t")[2] for line in listed if line.startswith("100755 ")}
+        kinds = {}
+        for name in os.listdir(source):
+            mode = (source / name).lstat().st_mode
+            if stat.S_ISREG(mode):
+                executable = name in indexed if setting == "false" else mode & stat.S_IXUSR
+                kinds[name] = GIT_KINDS["100755"] if executable else PLAIN
+            elif stat.S_ISLNK(mode):
+                kinds[name] = "a link"
+            else:
+                kinds[name] = "a folder" if stat.S_ISDIR(mode) else "a special file"
+        return kinds
+    return tree_kinds(source, cwd=cwd)
+
+
+def tree_kinds(source: str, *options: str, cwd: Path) -> dict[str, str]:
+    """What git holds under each path of a commit or tree: of its top folder,
+    or with `-r` of every folder."""
+    result = subprocess.run(
+        ["git", "ls-tree", *options, "-z", "--full-tree", source],
+        cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        fail(f"cannot list {source}: {result.stderr.decode(errors='replace').strip() or 'no output'}")
+    kinds = {}
+    for record in filter(None, result.stdout.split(b"\0")):
+        meta, _, name = record.partition(b"\t")
+        kinds[os.fsdecode(name)] = GIT_KINDS.get(meta.split()[0].decode("ascii"), "an unknown entry")
+    return kinds
+
+
+def plain_text(source: str | Path, name: str, kinds: dict[str, str], *, cwd: Path) -> str:
+    """The text of the ordinary file `name` in the top folder, or a refusal."""
+    for other in kinds:
+        if other != name and other.casefold() == name.casefold():
+            fail(f"{other} must be named {name} exactly, as git reads it")
+    if name not in kinds:
+        fail(
+            f"{name} is missing; {CONFIG_PATH} names an archive, so a tree holds both "
+            f"{CHANGELOG_PATH} and {ARCHIVE_PATH}"
+        )
+    if kinds[name] != PLAIN:
+        fail(f"{name} must be a plain file; it is {kinds[name]}")
+    data = (source / name).read_bytes() if isinstance(source, Path) else file_at_ref(source, name, cwd=cwd)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        fail(f"{name} is not UTF-8 text")
+    if "\0" in text:
+        fail(f"{name} is not a text file: it holds a NUL byte")
+    if not text.strip():
+        fail(f"{name} is empty")
+    return text
+
+
+def read_changelogs(
+    source: str | Path, *, cwd: Path, config: dict[str, Any] | None = None
+) -> Changelogs:
+    """Both changelog files of a commit or tree, whose own configuration says
+    whether it has an archive, or of a worktree path with its `config`."""
+    if isinstance(source, Path):
+        setting = archive_setting(config or {})
+    else:
+        setting = archive_setting_at(source, cwd=cwd)
+    kinds = top_level(source, cwd=cwd)
+    if setting is None:
+        stray = next((name for name in kinds if name.casefold() == ARCHIVE_PATH.casefold()), None)
+        if stray is not None:
+            fail(f"{stray} exists, but {CONFIG_PATH} names no archive under `changelog`")
+        if isinstance(source, Path):
+            return Changelogs(read_source(source / CHANGELOG_PATH))
+        return Changelogs(file_at_ref(source, CHANGELOG_PATH, cwd=cwd).decode())
+    return Changelogs(
+        plain_text(source, CHANGELOG_PATH, kinds, cwd=cwd),
+        plain_text(source, ARCHIVE_PATH, kinds, cwd=cwd),
+        setting["repository"],
+        setting["archive_sha256"],
+    )
+
+
+def released_archive(baseline: Baseline, config: dict[str, Any], *, cwd: Path) -> bytes | None:
+    """The archive the last release holds; None when the release is older."""
+    if baseline.version == str(config["bootstrap"]["published"].get("version", "")):
+        return None
+    if archive_setting_at(baseline.source, cwd=cwd) is None:
+        return None
+    return file_at_ref(baseline.source, ARCHIVE_PATH, cwd=cwd)
+
+
+def without_release(versions: set[str], baseline: Baseline, config: dict[str, Any]) -> set[str]:
+    """The `versions` without a verified public release: the pending one, and
+    each withdrawn one, also when its tag is still there. The versions up to
+    the bootstrap are all public."""
+    first = semver(str(config["bootstrap"]["published"]["version"]))
+    return {
+        version for version in versions
+        if semver(version) > first and version != baseline.version and version not in baseline.public
+    }
+
+
+def validate_changelogs(
+    logs: Changelogs, baseline: Baseline, config: dict[str, Any], *, cwd: Path
+) -> None:
+    """Released text is what the last release published.
+
+    Before the archive, that is the text of CHANGELOG.md. A release older than
+    the archive has its text in the archive. A release that has an archive
+    fixes both files: the archive byte for byte, and each released version
+    CHANGELOG.md held. A released version CHANGELOG.md holds besides those is
+    a rewrite, and needs its original in the archive. The digest in the
+    configuration shows a change of the archive alone, also in what no release
+    holds yet. When both are changed together there, only `check-pr` sees it,
+    in `archive_change`."""
+    released = released_archive(baseline, config, cwd=cwd)
+    if logs.archive is None:
+        if released is not None:
+            fail(f"release {baseline.version} has {ARCHIVE_PATH}, and this tree has none")
+        validate_published_sections(logs.text, baseline, config, cwd=cwd)
+        versions = {section.version for section in changelog_sections(logs.text)}
+        validate_errata(logs.text, versions - without_release(versions, baseline, config))
+        return
+    written = {section.version for section in changelog_sections(logs.text)}
+    originals = {section.version for section in changelog_sections(logs.archive, name=ARCHIVE_PATH)}
+    kept: set[str] = set()
+    if released is None:
+        if baseline.version not in originals:
+            fail(f"{ARCHIVE_PATH} lacks {baseline.version}, the last release before the archive")
+        validate_published_sections(logs.archive, baseline, config, cwd=cwd, name=ARCHIVE_PATH)
+    else:
+        if logs.archive.encode("utf-8") != released:
+            fail(f"{ARCHIVE_PATH} differs from the archive of release {baseline.version}")
+        source = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
+        published = published_texts(source, baseline.version, own_links=True)
+        present = published_texts(logs.text, baseline.version, own_links=True)
+        for version, text in published.items():
+            if present.get(version) != text:
+                fail(
+                    f"{version} in {CHANGELOG_PATH} differs from its exact public source, "
+                    f"release {baseline.version}, or is missing"
+                )
+        kept = set(published)
+        if why := redirected(source, logs.text, kept):
+            fail(why)
+    if hashlib.sha256(logs.archive.encode("utf-8")).hexdigest() != logs.archive_sha256:
+        fail(f"{ARCHIVE_PATH} does not have the `archive_sha256` {CONFIG_PATH} names; the archive never changes")
+    released_versions = {
+        version for version in written | originals if semver(version) <= semver(baseline.version)
+    }
+    for version in sorted((written & released_versions) - kept - originals, key=semver, reverse=True):
+        fail(f"{CHANGELOG_PATH} rewrites {version}, but {ARCHIVE_PATH} does not hold its original")
+    # No erratum names a withdrawn version, and no link compares with it.
+    unpublished = without_release(written | originals, baseline, config)
+    validate_errata(logs.text, released_versions - unpublished)
+    validate_standard(logs, originals, unpublished)
+
+
+VERSION_LINE = re.compile(r"## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}\s*")
+LINK_LINE = re.compile(r"(?m)^ {0,3}\[(\d+\.\d+\.\d+)\]:[ \t]*(.*?)\s*$")
+
+
+def comparison_link(repository: str, version: str, previous: str | None) -> str:
+    """Where a reader sees all changes of `version`: the comparison with the
+    published version before it, or the tag of the first version. For the
+    pending version that is the published baseline, which `assemble` and
+    `sync` write; `validate_standard` finds it for every version."""
+    if previous is None:
+        return f"{repository}/releases/tag/v{version}"
+    return f"{repository}/compare/v{previous}...v{version}"
+
+
+def section_summary(body: str) -> str:
+    """The text between a version heading and its first group."""
+    head = re.split(r"(?m)^###", body, maxsplit=1)[0]
+    return LINK_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", head)).strip()
+
+
+def is_summary(text: str) -> bool:
+    return bool(text) and BLOCK_START.match(text) is None
+
+
+def real_date(value: str) -> bool:
+    try:
+        return datetime.date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def heading_anchors(text: str) -> set[str]:
+    """The anchors GitHub gives the headings of `text`: lower case, without
+    punctuation, spaces as hyphens, and a number after a repeated one."""
+    anchors: set[str] = set()
+    for title in re.findall(r"(?m)^#{1,6}[ \t]+(.*?)[ \t]*$", text):
+        anchor = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+        name, count = anchor, 0
+        while name in anchors:
+            count += 1
+            name = f"{anchor}-{count}"
+        anchors.add(name)
+    return anchors
+
+
+def validate_standard(
+    logs: Changelogs, originals: set[str], unpublished: set[str] | frozenset[str] = frozenset()
+) -> None:
+    """What docs/changelog-standard.md asks of CHANGELOG.md and the files
+    themselves can show: the link to the archive, and for each version its
+    date, its summary and its one comparison link, never with a version that
+    is `unpublished`."""
+    assert logs.repository is not None and logs.archive is not None
+    text = logs.text
+    anchors = heading_anchors(logs.archive)
+    for anchor in re.findall(rf"\]\({re.escape(ARCHIVE_PATH)}#([^)\s]*)\)", text):
+        if anchor not in anchors:
+            fail(f"{CHANGELOG_PATH} links to {ARCHIVE_PATH}#{anchor}, and no heading there has that anchor")
+    for line in text.split("\n"):
+        if re.match(r"##(?!#)", line) and not VERSION_LINE.fullmatch(line) and not ERRATA_HEADING.fullmatch(line):
+            fail(f"{CHANGELOG_PATH} has the heading '{line[:60].strip()}'; a version reads `## [X.Y.Z] - YYYY-MM-DD`")
+    sections = changelog_sections(text)
+    if f"]({ARCHIVE_PATH})" not in text[: sections[0].start]:
+        fail(f"{CHANGELOG_PATH} must link to {ARCHIVE_PATH} before its first version")
+    refuse_version_links(text)
+    published = sorted(({section.version for section in sections} | originals) - unpublished, key=semver)
+    links: dict[str, list[str]] = {}
+    for version, target in LINK_LINE.findall(text):
+        links.setdefault(version, []).append(target)
+    for section in sections:
+        if section.date is None or not real_date(section.date):
+            fail(f"{section.version} in {CHANGELOG_PATH} has no real date: {section.date}")
+        if not is_summary(section_summary(section.body)):
+            fail(f"{section.version} in {CHANGELOG_PATH} needs a summary before its first group")
+        before = [version for version in published if semver(version) < semver(section.version)]
+        link = comparison_link(logs.repository, section.version, before[-1] if before else None)
+        if links.get(section.version) != [link]:
+            fail(f"{section.version} in {CHANGELOG_PATH} needs exactly one link line: [{section.version}]: {link}")
+    # Markdown follows the first definition of a name and ignores its case, so
+    # a second one could redirect a link in released text.
+    names = Counter(" ".join(name.split()).casefold() for name in LINK_NAME.findall(text))
+    for name, count in names.items():
+        if count > 1:
+            fail(f"{CHANGELOG_PATH} defines the link [{name}] more than once; a reader follows only the first")
+
+
+LINK_NAME = re.compile(r"(?m)^ {0,3}\[([^\]\n]+)\]:")
+ARCHIVE_LINK = re.compile(r"\]\(<?([^)>\s]+)|(?m:^ {0,3}\[[^\]]+\]:[ \t]*<?([^>\s]+))")
+
+
+def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> None:
+    """Every relative link in the archive leads to a file, since the archive
+    itself can no longer be corrected. A symbolic link is no file here, nor is
+    a page behind one, because it can lead to nothing."""
+    committed = {} if isinstance(source, Path) else tree_kinds(source, "-r", cwd=cwd)
+    for inline, defined in ARCHIVE_LINK.findall(archive):
+        target = inline or defined
+        path = unquote(target.split("#", 1)[0])
+        if not path or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//", target):
+            continue
+        path = posixpath.normpath(path)
+        if path.startswith(("/", "../")) or path == "..":
+            found = False
+        elif isinstance(source, Path):
+            parts = path.split("/")
+            steps = [source.joinpath(*parts[:count]) for count in range(1, len(parts) + 1)]
+            found = steps[-1].is_file() and not any(step.is_symlink() for step in steps)
+        else:
+            found = committed.get(path) in {GIT_KINDS["100644"], GIT_KINDS["100755"]}
+        if not found:
+            fail(
+                f"{ARCHIVE_PATH} links to {target}, which leads to no file or to a symbolic link; the "
+                "archive stays as it is, so keep that file or leave a page there that says where it went"
+            )
+
+
+def archive_change(base: str, proposed: str, *, cwd: Path) -> str | None:
+    """Why the archive in `proposed` is not the one `base` leads to, or None.
+    A new archive is the base's CHANGELOG.md byte for byte. An existing one
+    never changes, and neither does any part of its setting."""
+    after = file_at_optional(proposed, ARCHIVE_PATH, cwd=cwd)
+    kept, setting = archive_setting_at(base, cwd=cwd), archive_setting_at(proposed, cwd=cwd)
+    if kept is None:
+        if setting is None or after is None:
+            return None  # No archive, or a missing file the tree check names.
+        if after == file_at_optional(base, CHANGELOG_PATH, cwd=cwd):
+            return None
+        return f"a new {ARCHIVE_PATH} must equal the target's {CHANGELOG_PATH} byte for byte"
+    if setting is None:
+        return f"{CONFIG_PATH} must keep naming the archive under `changelog`"
+    if after is None:
+        return f"{ARCHIVE_PATH} cannot be removed"
+    if after != file_at_optional(base, ARCHIVE_PATH, cwd=cwd):
+        return f"{ARCHIVE_PATH} stays byte for byte as it is on the target; it is never replaced"
+    if setting != kept:
+        return f"`changelog` in {CONFIG_PATH} stays as it is on the target, with its digest and its address"
+    return None
 
 
 STALE = "PR base is stale relative to current target; refresh and recompute"
@@ -1265,7 +1864,7 @@ def current_base(event_base: str, target: str, head: str, *, cwd: Path) -> str:
     `changed_paths` read only the head's own commits and paths against it.
     It refuses, as stale, a base the target no longer contains (rewritten
     history or a retarget) and a target whose release record moved since the
-    head's fork point: the written changelog or the release configuration.
+    head's fork point: a changelog file or the release configuration.
     An unclean merge is refused where the merge tree is built."""
     contained = run(["git", "merge-base", "--is-ancestor", event_base, target], cwd=cwd, check=False)
     if contained.returncode != 0:
@@ -1274,7 +1873,7 @@ def current_base(event_base: str, target: str, head: str, *, cwd: Path) -> str:
     if fork != target:
         moved = [
             path
-            for path in ["CHANGELOG.md", CONFIG_PATH]
+            for path in [CHANGELOG_PATH, ARCHIVE_PATH, CONFIG_PATH]
             if file_at_optional(fork, path, cwd=cwd) != file_at_optional(target, path, cwd=cwd)
         ]
         if moved:
@@ -1306,7 +1905,7 @@ def pr_verdict(
     floor = commit_impact(base, head, cwd=args.root)
     if IMPACT_ORDER[fields["impact"]] < IMPACT_ORDER[floor]:
         changed = set(changed_paths(base, head, cwd=args.root))
-        metadata = set(VERSION_STAMP_PATHS) | {"CHANGELOG.md", CONFIG_PATH}
+        metadata = set(VERSION_STAMP_PATHS) | {CHANGELOG_PATH, CONFIG_PATH}
         other = {path for path in changed - metadata if not matches_any(path, [f"{FRAGMENT_DIR}/**"])}
         if fields["impact"] != "none" or other:
             fail(f"declared impact {fields['impact']} is below marker floor {floor}")
@@ -1322,12 +1921,8 @@ def pr_verdict(
     written_after = file_at_ref(proposed, "CHANGELOG.md", cwd=args.root).decode()
     adopting = bool(re.search(r"(?m)^## \[Unreleased\]\s*$", written_before)) and "legacy-group=" in written_after
     repair: str | None = None
-    if adopting:
-        after = validate_release_tree(proposed, config, state, cwd=args.root)
-        before_version: str | None = after["version"]
-        comparable_before = re.sub(r"(?m)^## \[Unreleased\]\s*$", "", written_before)
-        pending_before, pending_after = comparable_before, written_after
-    else:
+    before_version: str | None = None
+    if not adopting:
         try:
             before_version = validate_release_tree(base, base_config, state, cwd=args.root)["version"]
         except ReleaseError as error:
@@ -1335,8 +1930,22 @@ def pr_verdict(
             # by a typed repair, judged with the base's configuration.
             config = base_config
             repair = typed_repair(base, head, proposed, paths, config, str(error), cwd=args.root)
-            before_version = None
-        after = validate_release_tree(proposed, config, state, cwd=args.root)
+    moved = archive_change(base, proposed, cwd=args.root)
+    if moved is not None and repair is None:
+        fail(moved)
+    if moved is not None:
+        # The one archive a repair may put back is the one the base's
+        # configuration names, and a repair cannot change that configuration.
+        setting = archive_setting(config)
+        restored = file_at_optional(proposed, ARCHIVE_PATH, cwd=args.root)
+        if setting is None or hashlib.sha256(restored or b"").hexdigest() != setting["archive_sha256"]:
+            fail(f"base release state is invalid ({repair}); {moved}")
+    after = validate_release_tree(proposed, config, state, cwd=args.root)
+    if adopting:
+        before_version = after["version"]
+        comparable_before = re.sub(r"(?m)^## \[Unreleased\]\s*$", "", written_before)
+        pending_before, pending_after = comparable_before, written_after
+    else:
         if repair is not None:
             repair_baselines(base, proposed, paths, after["version"], repair, cwd=args.root)
         comparable_before = written_before
@@ -1348,10 +1957,15 @@ def pr_verdict(
             base, after["baseline"], cwd=args.root, lenient=repair is not None
         ).text
         pending_after = pending_text(proposed, after["baseline"], cwd=args.root).text
-    after_text = written_after
     check_publishable(args.root, proposed, after)
     baseline = resolve_baseline(config, state, cwd=args.root)
-    if repair is None:
+    after_text = written_after
+    if archive_setting_at(base, cwd=args.root) is None and archive_setting_at(proposed, cwd=args.root):
+        # The pull request that starts the archive: the released text moved there.
+        after_text = file_at_ref(proposed, ARCHIVE_PATH, cwd=args.root).decode()
+    if repair is not None:
+        rewrites_unchanged(base, proposed, baseline, config, repair, cwd=args.root)
+    else:
         for section in changelog_sections(comparable_before):
             if (
                 semver(section.version) <= semver(baseline.version)
@@ -1359,6 +1973,9 @@ def pr_verdict(
                 != section_bytes(after_text, section.version)
             ):
                 fail("published changelog sections are frozen; label a true erratum outside them")
+        if archive_setting_at(base, cwd=args.root) is not None:
+            if why := redirected(pending_before, pending_after, set(published_texts(pending_before, baseline.version))):
+                fail(why)
     # A repair's published sections are held to their exact public source by
     # the proposed tree's own validation above, which lets a repair restore
     # frozen bytes and never change them.
@@ -1541,7 +2158,9 @@ def typed_repair(
         fail(f"base release state is invalid ({invariant}); the head's release configuration differs")
     # Path rules (ADR-0082): the changelog, its fragments, the coupled stamps
     # and the repair baselines. Entry text is held by `entry_change` instead.
-    allowed = {"CHANGELOG.md", *VERSION_STAMP_PATHS, *REPAIR_BASELINES}
+    allowed = {CHANGELOG_PATH, *VERSION_STAMP_PATHS, *REPAIR_BASELINES}
+    if archive_setting(config) is not None:
+        allowed.add(ARCHIVE_PATH)  # Held to the configuration's digest by `pr_verdict`.
     other = sorted(path for path in paths if path not in allowed and not is_fragment_path(path))
     if other:
         fail(
@@ -1549,7 +2168,8 @@ def typed_repair(
             f"{FRAGMENT_DIR} fragments and coupled version stamps, and this PR also changes: "
             f"{', '.join(other[:5])}"
         )
-    for path in sorted(path for path in set(paths) - {"CHANGELOG.md"} if not is_fragment_path(path)):
+    changelogs = {CHANGELOG_PATH, ARCHIVE_PATH}
+    for path in sorted(path for path in set(paths) - changelogs if not is_fragment_path(path)):
         before = stamp_neutral(path, file_at_optional(base, path, cwd=cwd))
         after = stamp_neutral(path, file_at_optional(proposed, path, cwd=cwd))
         if before != after:
@@ -1558,6 +2178,96 @@ def typed_repair(
                 f"version stamp of {path}"
             )
     return invariant
+
+
+def rewrites_unchanged(
+    base: str, proposed: str, baseline: Baseline, config: dict[str, Any], invariant: str, *, cwd: Path
+) -> None:
+    """A repair keeps the words of each rewritten version and where its links
+    lead. The tree check compares released text with the last release, and a
+    rewrite added after that release is not in it. Only its heading and its own
+    comparison link may be repaired.
+
+    The base may be too broken to parse, so it is read heading by heading, and
+    what cannot be shown to stay the same is refused: each text that stood
+    under a rewritten version, or under a heading that names no version, still
+    stands in a released version, and each rewritten version has a text that
+    stood under its own heading or, when no heading named it, under another."""
+    if archive_setting_at(base, cwd=cwd) is None:
+        return
+
+    def refuse(why: str) -> NoReturn:
+        fail(f"base release state is invalid ({invariant}); {why}")
+
+    kept: set[str] = set()
+    if released_archive(baseline, config, cwd=cwd) is not None:
+        source = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
+        kept = set(published_texts(source, baseline.version))
+    archive = file_at_ref(proposed, ARCHIVE_PATH, cwd=cwd).decode()
+    originals = {section.version for section in changelog_sections(archive, name=ARCHIVE_PATH)}
+    rewritten = {version for version in originals - kept if semver(version) <= semver(baseline.version)}
+    # The tree check has read the proposed file; it may not read the base's.
+    broken = (file_at_optional(base, CHANGELOG_PATH, cwd=cwd) or b"").decode(errors="replace")
+    repaired = file_at_ref(proposed, CHANGELOG_PATH, cwd=cwd).decode()
+    after = {
+        version: text.partition("\n")[2].strip()
+        for version, text in published_texts(repaired, baseline.version, own_links=True).items()
+    }
+
+    def words(section: str, version: str) -> str:
+        """What `section` says as `version`: without its heading and the
+        comparison link of that version."""
+        return without_links(section, re.escape(version)).partition("\n")[2].strip()
+
+    def stands(section: str) -> bool:
+        return any(words(section, version) == text for version, text in after.items())
+
+    before: dict[str, list[str]] = {}
+    unnamed: list[tuple[str, str]] = []
+    others: list[str] = []
+    for heading, section in heading_sections(broken):
+        version = named_version(heading)
+        if version in rewritten:
+            before.setdefault(version, []).append(section)
+            continue
+        others.append(section)
+        said = without_links(section, ANY_VERSION).partition("\n")[2].strip()
+        if version is None and said and not re.fullmatch(r"##[ \t]*\[?Unreleased\]?\s*", heading):
+            unnamed.append((heading, section))
+    for version in sorted(before, key=semver):
+        same = after.get(version) in [words(section, version) for section in before[version]]
+        if not same or not all(stands(section) for section in before[version]):
+            refuse(f"a repair cannot change the rewritten {version}")
+    for heading, section in unnamed:
+        if not stands(section):
+            refuse(f"no released version of the repair holds the text that stood under '{heading.strip()[:60]}'")
+    for version in sorted((set(after) & rewritten) - set(before), key=semver):
+        if after[version] not in [words(section, version) for section in others]:
+            refuse(f"no section of the base holds the rewritten {version} with this text")
+    linked = [{version for version, _ in LINK_LINE.findall(text)} for text in [broken, repaired]]
+    for version in sorted((linked[0] - linked[1]) & rewritten - set(before), key=semver):
+        refuse(f"the base links to {version} under no heading of its own, and the repair drops it")
+    if why := redirected(broken, repaired, rewritten):
+        refuse(why)
+
+
+def heading_sections(text: str) -> list[tuple[str, str]]:
+    """Each second-level heading of a changelog, valid or not, with the section
+    it starts, the heading included. The errata are not a section."""
+    headings = list(re.finditer(r"(?m)^##(?!#).*$", text))
+    ends = [match.start() for match in headings[1:]] + [len(text)]
+    return [
+        (heading.group(0), text[heading.start() : end])
+        for heading, end in zip(headings, ends, strict=True)
+        if not ERRATA_HEADING.fullmatch(heading.group(0).rstrip())
+    ]
+
+
+def named_version(heading: str) -> str | None:
+    """The one version a heading names in any form, or None."""
+    number = r"(?:0|[1-9]\d*)"
+    found = set(re.findall(rf"(?<![\w.])v?({number}\.{number}\.{number})(?![\w.+-])", heading))
+    return found.pop() if len(found) == 1 else None
 
 
 MANAGED_STAMP = re.compile(rb"<!-- codeflow:managed:begin scaffold=(\d+\.\d+\.\d+) -->")
@@ -1604,6 +2314,9 @@ def file_at_optional(ref: str, path: str, *, cwd: Path) -> bytes | None:
 
 
 STAMP = "<stamp>"
+# The version line of `[workspace.package]`: the key as written, then the value.
+# What follows the value stays, a line ending of either kind included.
+WORKSPACE_VERSION = re.compile(r'(?m)^(version[ \t]*=[ \t]*)"[^"\n]*"(?=[ \t]*\r?$)')
 
 
 def stamp_neutral(path: str, data: bytes | None) -> Any:
@@ -1618,7 +2331,7 @@ def stamp_neutral(path: str, data: bytes | None) -> Any:
     if path == "Cargo.toml":
         section = re.search(r"(?ms)^\[workspace\.package\]\s*$.*?(?=^\[|\Z)", text)
         if section:
-            neutral = re.sub(r'(?m)^version\s*=\s*"[^"]*"\s*$', f'version = "{STAMP}"', section.group(0))
+            neutral = WORKSPACE_VERSION.sub(rf'\g<1>"{STAMP}"', section.group(0))
             text = text[: section.start()] + neutral + text[section.end() :]
         return text
     if path == "Cargo.lock":
@@ -1651,17 +2364,25 @@ def stamp_neutral(path: str, data: bytes | None) -> Any:
     )
 
 
-def replace_workspace_version(path: Path, version: str) -> None:
+def workspace_manifest(path: Path, version: str) -> str:
+    """The text of the workspace's Cargo.toml with `version` as its version, or
+    a refusal: the new text is read again, and nothing else may differ in it."""
     text = read_source(path)
     section = re.search(r"(?ms)^\[workspace\.package\]\s*$.*?(?=^\[|\Z)", text)
     if not section:
         fail("Cargo.toml lacks [workspace.package]")
-    replacement, count = re.subn(
-        r'(?m)^version\s*=\s*"[^"]+"\s*$', f'version = "{version}"', section.group(0)
-    )
+    replacement, count = WORKSPACE_VERSION.subn(rf'\g<1>"{version}"', section.group(0))
     if count != 1:
         fail("workspace package must contain exactly one version")
-    write_source(path, text[: section.start()] + replacement + text[section.end() :])
+    stamped = text[: section.start()] + replacement + text[section.end() :]
+    try:
+        expected, found = tomllib.loads(text), tomllib.loads(stamped)
+    except tomllib.TOMLDecodeError as error:
+        fail(f"Cargo.toml would not be valid TOML with version {version}: {error}")
+    expected["workspace"]["package"]["version"] = version
+    if found != expected:
+        fail(f"Cargo.toml would not hold version {version} with everything else unchanged")
+    return stamped
 
 
 def validate_metadata_paths(root: Path) -> None:
@@ -1689,37 +2410,76 @@ def updater_reports_version(output: str, version: str) -> bool:
 
 
 def sync(args: argparse.Namespace) -> None:
-    print(json.dumps(synchronize(args), sort_keys=True))
+    with one_run(args.root):
+        print(json.dumps({**synchronize(args), **partial_files(args.root)}, sort_keys=True))
 
 
-def synchronize(args: argparse.Namespace) -> dict[str, str]:
-    # Resolve and validate every metadata input before the first write.
-    config, state = load_config(args.config), get_host_state(args)
-    baseline = resolve_baseline(config, state, cwd=args.root)
-    validate_metadata_paths(args.root)
-    changelog = args.root / "CHANGELOG.md"
-    text = read_source(changelog)
-    validate_published_sections(text, baseline, config, cwd=args.root)
-    # The target comes from the worktree's fragments and any written section
-    # through the one reader; a section is never written here (ADR-0082).
-    composed = pending_text(args.root, baseline.version, cwd=args.root, assembling=True)
-    version, _, _ = expected_pending(composed.text, baseline, config, strict=False)
+def synced_changelog(
+    logs: Changelogs, version: str, baseline: Baseline, config: dict[str, Any], *, cwd: Path
+) -> str:
+    """CHANGELOG.md as `sync` leaves it: the heading and the link of its
+    pending section name `version`. Refused when the result breaks a rule or
+    its release could not carry the section, so callers ask before they write."""
+    text = logs.text
     pending = pending_section(text, baseline, repair=False)
-    files = {path: (args.root / path).read_bytes() for path in VERSION_STAMP_PATHS}
-    values = version_stamp_values(files)
-    current = version if set(values.values()) == {version} else None
-    synced_text = text
-    if pending is not None and pending.version != version:
+    if pending is None:
+        return text
+    if pending.version != version:
         heading = text[pending.start : pending.body_start]
-        synced_text = (
+        text = (
             text[: pending.start]
             + heading.replace(f"[{pending.version}]", f"[{version}]", 1)
             + text[pending.body_start :]
         )
+        if logs.repository is not None:
+            # The link names the version too, so it moves with the heading.
+            links = [
+                f"[{name}]: {comparison_link(logs.repository, name, baseline.version)}"
+                for name in [pending.version, version]
+            ]
+            text = text.replace(links[0], links[1], 1)
+            validate_changelogs(replace(logs, text=text), baseline, config, cwd=cwd)
+    refuse_unpublishable(text, version)
+    return text
+
+
+def synchronize(args: argparse.Namespace, fragments: list[tuple[str, str]] | None = None) -> dict[str, str]:
+    """What `sync` does, and `assemble` as its last step, when none of the
+    `fragments` it read is left. The caller holds the lock of `one_run`."""
+    # Resolve and validate every metadata input before the first write.
+    config, state = load_config(args.config), get_host_state(args)
+    baseline = resolve_baseline(config, state, cwd=args.root)
+    validate_metadata_paths(args.root)
+    changelog = args.root / CHANGELOG_PATH
+    logs = read_changelogs(args.root, cwd=args.root, config=config)
+    text = logs.text
+    archived = logs.archive is not None
+    validate_changelogs(logs, baseline, config, cwd=args.root)
+    if logs.archive is not None:
+        validate_archive_links(args.root, logs.archive, cwd=args.root)
+    # The target comes from the worktree's fragments and any written section
+    # through the one reader; a section is never written here (ADR-0082).
+    composed = pending_text(
+        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, fragments=fragments
+    )
+    version, _, _ = expected_pending(
+        composed.text, baseline, config, strict=False, archive=logs.archive
+    )
+    files = {path: (args.root / path).read_bytes() for path in VERSION_STAMP_PATHS}
+    values = version_stamp_values(files)
+    current = version if set(values.values()) == {version} else None
+    # Fragments are checked as the section they compose, which is not written.
+    synced_text = synced_changelog(
+        replace(logs, text=composed.text), version, baseline, config, cwd=args.root
+    )
+    if pending_section(text, baseline, repair=False) is None:
+        synced_text = text
+    manifest = args.root / "Cargo.toml"
+    stamped_manifest = None if current == version else workspace_manifest(manifest, version)
     if synced_text != text:
-        write_source(changelog, synced_text)
-    if current != version:
-        replace_workspace_version(args.root / "Cargo.toml", version)
+        replace_source(changelog, synced_text)
+    if stamped_manifest is not None:
+        replace_source(manifest, stamped_manifest)
         run([args.cargo, "check", "--workspace"], cwd=args.root)
         run([args.cargo, "build", "--locked", "-p", "codeflow-cli"], cwd=args.root)
         binary = args.root / "target/debug" / ("codeflow.exe" if os.name == "nt" else "codeflow")
@@ -1734,27 +2494,135 @@ def synchronize(args: argparse.Namespace) -> dict[str, str]:
     return {"status": "synchronized", "baseline": baseline.version, "version": version}
 
 
+def version_head(args: argparse.Namespace, repository: str | None) -> VersionHead | None:
+    """The date and the summary `assemble` was given, or a refusal. The date
+    is the day the release was prepared; nothing compares it with the clock.
+    Before the archive a version is written without either."""
+    date, path = getattr(args, "date", None), getattr(args, "summary_file", None)
+    if repository is None:
+        if date or path:
+            fail(f"{CONFIG_PATH} names no archive under `changelog`, so assemble takes no --date or --summary-file")
+        return None
+    if not date or not path:
+        fail("assemble needs --date YYYY-MM-DD, the day the release is prepared, and --summary-file")
+    if not real_date(date):
+        fail(f"--date must be a real date written YYYY-MM-DD, not {date}")
+    summary = read_source(path).replace("\r\n", "\n").strip()
+    lines = summary.split("\n")
+    if not summary:
+        fail(f"the summary file {path} is empty")
+    if any(not line.strip() or BLOCK_START.match(line) or LINK_LINE.match(line) or "<!--" in line for line in lines):
+        fail(f"the summary in {path} must be one paragraph of plain sentences, without a heading, list or comment")
+    return VersionHead(date, "\n".join(line.rstrip() for line in lines), repository)
+
+
 def assemble(args: argparse.Namespace) -> None:
     """The one writer of the pending section (ADR-0082): compose the
     worktree's fragments, write the section above the newest published one,
     delete the fragments and run `sync`. Its pull request declares `Impact:
-    none`, since every entry keeps its label, impact and bytes. Without
-    fragments it changes nothing."""
+    none`, since every entry keeps its label, impact and bytes. Once the
+    changelog has an archive, it also writes the date, the summary and the
+    comparison link. Without fragments it writes no section, and runs `sync`
+    only when the version stamps or the heading are not those of its entries.
+
+    Everything is checked before the first write. A run stopped between two
+    writes is finished by running the same command again. It reads the fragments
+    once; what lies there at the end came later, and the answer names it."""
+    with one_run(args.root):
+        result = {**assemble_version(args), **partial_files(args.root)}
+        keep = args.root / FRAGMENT_KEEP
+        files = [
+            path
+            for path in (args.root / FRAGMENT_DIR).rglob("*")
+            if not path.is_dir()
+            and not (path == keep and not path.is_symlink() and path.is_file() and path.stat().st_size == 0)
+        ]
+        if files:
+            result["added_later"] = sorted(path.relative_to(args.root).as_posix() for path in files)
+        print(json.dumps(result, sort_keys=True))
+
+
+def remove_fragment(path: Path, text: str) -> None:
+    """Remove the fragment `path` if it still holds `text`, the one that went
+    into CHANGELOG.md. It first moves to a name only this run knows, so nothing
+    saved under its own name is removed. What cannot be removed goes back."""
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".removing", dir=path.parent)
+    os.close(handle)
+    private = Path(name)
+    try:
+        os.replace(path, private)
+    except BaseException:
+        private.unlink()  # Still the empty file made above.
+        raise
+    try:
+        if private.read_bytes() != text.encode("utf-8"):
+            fail(
+                f"{FRAGMENT_DIR}/{path.name} changed while `assemble` ran, so it stays; {CHANGELOG_PATH} holds "
+                "its earlier text. Write the new text there too, remove the fragment and run `assemble` again"
+            )
+        private.unlink()
+    except BaseException as error:
+        try:
+            os.link(private, path)  # Unlike a rename, it never replaces a newer file.
+        except OSError as blocked:
+            fail(f"{error}. The fragment is now {FRAGMENT_DIR}/{private.name}, since its own name is not free: {blocked}")
+        os.unlink(private)
+        raise
+
+
+def remove_fragments(root: Path, read: dict[str, str], baseline: Baseline) -> None:
+    """Remove the fragments in `read`, each with the text the run read, once
+    CHANGELOG.md and each of them, read again from the disk, show that the
+    file holds their exact entries."""
+    section = pending_section(read_source(root / CHANGELOG_PATH), baseline, repair=False)
+    for path in read:
+        if section is None or not holds_entries(section, [(path, read_source(root / path))]):
+            fail(
+                f"{CHANGELOG_PATH} as written does not hold the entries of {path}, so no fragment was "
+                "removed; one of the two changed while `assemble` ran"
+            )
+    for path, text in read.items():
+        remove_fragment(root / path, text)
+
+
+def assemble_version(args: argparse.Namespace) -> dict[str, Any]:
+    """What `assemble` does while it holds the lock of `one_run`."""
     config, state = load_config(args.config), get_host_state(args)
     baseline = resolve_baseline(config, state, cwd=args.root)
     validate_metadata_paths(args.root)
-    composed = pending_text(args.root, baseline.version, cwd=args.root, assembling=True)
+    logs = read_changelogs(args.root, cwd=args.root, config=config)
+    archived = logs.archive is not None
+    head = version_head(args, logs.repository)
+    # Read once, for the text and for the removal. A later change is seen when
+    # they go, and a fragment added later is left alone.
+    read = read_fragments(args.root, cwd=args.root)
+    composed = pending_text(
+        args.root, baseline.version, cwd=args.root, assembling=True, archived=archived, head=head, fragments=read
+    )
+    validate_changelogs(replace(logs, text=composed.text), baseline, config, cwd=args.root)
+    if logs.archive is not None:
+        validate_archive_links(args.root, logs.archive, cwd=args.root)
+    version, _, _ = expected_pending(
+        composed.text, baseline, config, strict=False, archive=logs.archive
+    )
+    stamps = version_stamp_values({path: (args.root / path).read_bytes() for path in VERSION_STAMP_PATHS})
+    # What `sync` would refuse is refused here, before the fragments go and
+    # before any answer that reports success.
+    synced_text = synced_changelog(
+        replace(logs, text=composed.text), version, baseline, config, cwd=args.root
+    )
     if not composed.fragments:
-        print(json.dumps({"status": "nothing to assemble", "fragments": []}, sort_keys=True))
-        return
-    write_source(args.root / "CHANGELOG.md", composed.text)
-    for path in composed.fragments:
-        (args.root / path).unlink()
-    directory = args.root / FRAGMENT_DIR
-    if directory.is_dir() and not any(directory.iterdir()):
-        directory.rmdir()
-    result = synchronize(args)
-    print(json.dumps({**result, "status": "assembled", "fragments": sorted(composed.fragments)}, sort_keys=True))
+        if set(stamps.values()) == {version} and synced_text == composed.text:
+            return {"status": "nothing to assemble", "fragments": []}
+        # Stopped after the last fragment was removed: only `sync` is left.
+        return {**synchronize(args, []), "status": "assembled", "fragments": []}
+    if set(stamps.values()) != {version}:
+        workspace_manifest(args.root / "Cargo.toml", version)
+    replace_source(args.root / CHANGELOG_PATH, composed.text)
+    remove_fragments(args.root, dict(read), baseline)
+    with contextlib.suppress(OSError):
+        (args.root / FRAGMENT_DIR).rmdir()  # Refused by the system unless it is empty.
+    return {**synchronize(args, []), "status": "assembled", "fragments": sorted(composed.fragments)}
 
 
 def check_state(args: argparse.Namespace) -> None:
@@ -1777,7 +2645,11 @@ def check_publishable(root: Path, ref: str, release: dict[str, Any]) -> None:
         return
     version = release["version"]
     # The section the release will carry: written, or composed from fragments.
-    text = pending_text(ref, release["baseline"], cwd=root).text
+    refuse_unpublishable(pending_text(ref, release["baseline"], cwd=root).text, version)
+
+
+def refuse_unpublishable(text: str, version: str) -> None:
+    """Refuse the section `version` of `text` when its release could not carry it."""
     size = plan_output_size(section_bytes(text, version))
     if size > GITHUB_JOB_OUTPUT_LIMIT:
         fail(
@@ -1871,8 +2743,9 @@ def resolve_pr_base(args: argparse.Namespace, head: str, config: dict[str, Any])
 
 
 def tree_error(ref: str, config: dict[str, Any], state: dict[str, Any], *, cwd: Path) -> str | None:
+    """Why `check-state` would refuse the tree at `ref`, or None."""
     try:
-        validate_release_tree(ref, config, state, cwd=cwd)
+        check_publishable(cwd, ref, validate_release_tree(ref, config, state, cwd=cwd))
     except ReleaseError as error:
         return str(error)
     return None
@@ -1972,7 +2845,7 @@ def release_notes(root: Path, ref: str, tag: str, source: str, repository: str) 
             f"publish only a source whose pending entries a reviewed `release.py assemble` "
             f"wrote into CHANGELOG.md"
         )
-    text = file_at_ref(ref, "CHANGELOG.md", cwd=root).decode()
+    text = read_changelogs(ref, cwd=root).text
     section = next(
         (item for item in changelog_sections(text) if item.version == tag.removeprefix("v")),
         None,
@@ -2420,6 +3293,7 @@ def verify_publication(args: argparse.Namespace) -> None:
     )
     if not result["pending"] or args.tag != result["tag"]:
         fail("requested tag does not match selected main pending state")
+    check_publishable(args.root, source, result)
     print(json.dumps({"status": "authorized", "source": source, "tag": args.tag}, sort_keys=True))
 
 
@@ -2663,6 +3537,8 @@ def parser() -> argparse.ArgumentParser:
         "assemble", help=f"write the {FRAGMENT_DIR} fragments into CHANGELOG.md, then sync"
     )
     gather.add_argument("--cargo", default="cargo")
+    gather.add_argument("--date", help="the day the release is prepared, YYYY-MM-DD")
+    gather.add_argument("--summary-file", type=Path, help="what a user notices, in 2 to 5 lines")
     add_host_args(gather)
     gather.set_defaults(func=assemble)
 

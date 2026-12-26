@@ -1771,7 +1771,7 @@ fn fresh_runner(
     env: &crate::security::git_config::Environment,
     landings: &[Landing],
 ) -> Result<(), String> {
-    const STALE: &str = "an earlier command may rewrite Git runner configuration or saved instructions; run the commands separately";
+    const STALE: &str = crate::hooks::copied_run::RUNNER_STALE;
     if landings.is_empty() {
         return Ok(());
     }
@@ -2912,7 +2912,7 @@ fn collect_segments(
             || (changed_aliases
                 && git_subcommand(&args).is_none_or(|(verb, _)| !known_program(verb)))
         {
-            return Err("an earlier command may rewrite Git runner configuration or saved instructions; run the commands separately".into());
+            return Err(crate::hooks::copied_run::RUNNER_STALE.into());
         }
         let original = args;
         let args: Vec<String> = inputs.globals.iter().chain(&original).cloned().collect();

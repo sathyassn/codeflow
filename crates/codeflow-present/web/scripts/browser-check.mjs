@@ -13,6 +13,7 @@ import { checkIframeComments } from "./iframe-comment-browser-check.mjs";
 import { assertNoPolicyViolations, recordPolicyViolations } from "./csp-violations.mjs";
 import { cleanUpAfter, engineOptions, launchOrExplain } from "./browser-start.mjs";
 import { storedNotes } from "./stored-notes.mjs";
+import { checkUnsentReview, holdPictures, startAreaNote } from "./unsent-review-browser-check.mjs";
 import { renderFigure } from "../src/figure-grammar.mjs";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -42,7 +43,8 @@ const server = createServer(async (request, response) => {
       const fixture = url.searchParams.get("case");
       // The submit race needs room for four short notes and a body limit a
       // crop does not fit in, so fitting re-encodes it.
-      const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 } : {};
+      const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 }
+        : fixture === "unsent" ? { max_text_utf16: 200 } : {};
       response.end(fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits));
       return;
     }
@@ -167,6 +169,7 @@ try {
   await checkProseLazyPath(browser, origin);
   await checkSelectionLifecycle(browser, origin);
   await checkIframeComments(browser, origin);
+  await checkUnsentReview(browser, origin);
   await checkSubmitRace(browser, origin, reviewPosts);
   await checkInteractiveSurface(browser, origin, reviewPosts);
   await checkPhoneSurface(browser, origin);
@@ -236,46 +239,14 @@ async function assertPrimary(button) {
 /**
  * C071-1: a review is fixed from its first step. While its crops are fitted
  * (held open here), Submit, the notes, the instruction and the verdict take
- * no edit and a second press sends nothing; a note whose save was already
- * under way is not in the review, and it stays pending after the review is
- * received, with its draft, until the next submit sends it.
+ * no edit and a second press sends nothing. A note whose save was already
+ * under way joins the review first, so the review waits for it.
  */
 async function checkSubmitRace(browser, origin, reviewPosts) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const page = await context.newPage();
-    // The page loads an image to make a drawing's crop (a blob URL) and to
-    // re-encode a crop (decode); each waits while its gate is held.
-    await page.addInitScript(() => {
-      const gate = () => {
-        const state = { held: false, waiting: 0 };
-        state.open = new Promise((done) => { state.release = () => { state.held = false; done(); }; });
-        return state;
-      };
-      const gates = { blob: gate(), decode: gate() };
-      window.__gates = gates;
-      const decode = HTMLImageElement.prototype.decode;
-      HTMLImageElement.prototype.decode = async function held() {
-        if (gates.decode.held) {
-          gates.decode.waiting += 1;
-          await gates.decode.open;
-        }
-        return decode.call(this);
-      };
-      const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
-      Object.defineProperty(HTMLImageElement.prototype, "src", {
-        configurable: true,
-        get() { return source.get.call(this); },
-        set(value) {
-          if (gates.blob.held && String(value).startsWith("blob:")) {
-            gates.blob.waiting += 1;
-            void gates.blob.open.then(() => source.set.call(this, value));
-            return;
-          }
-          source.set.call(this, value);
-        },
-      });
-    });
+    await holdPictures(page);
     // This session stays open, so its draft must survive: end the poll
     // quietly instead of taking the fixture's session_closed reply.
     await page.route("**/app/api/events/poll", (route) =>
@@ -294,40 +265,29 @@ async function checkSubmitRace(browser, origin, reviewPosts) {
     await page.getByTestId("composer").waitFor({ state: "detached" });
     await page.locator("#cf-feedback-panel textarea").fill("Sent instruction.");
 
-    // The second note: an area on the stage drawing, whose crop loads an
-    // image, so its save is still under way when Submit is pressed.
-    await page.evaluate(() => { window.__gates.blob.held = true; window.__gates.decode.held = true; });
-    const stage = page.locator("figure[aria-label='Stage fixture'] svg");
-    await stage.scrollIntoViewIfNeeded();
-    const box = await stage.boundingBox();
-    await page.keyboard.down("Shift");
-    await page.mouse.move(box.x + 10, box.y + 6);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 200, box.y + 30, { steps: 10 });
-    await page.mouse.up();
-    await page.keyboard.up("Shift");
-    await page.getByTestId("float-comment").click();
-    await page.getByTestId("composer-text").fill("Held note.");
-    await page.getByTestId("composer-save").click();
-    await page.waitForFunction(() => window.__gates.blob.waiting === 1);
-    assert.equal(await page.getByTestId("composer").count(), 1, "the held save finished early");
+    // The second note is still being saved when Submit is pressed.
+    await page.evaluate(() => { window.__gates.decode.held = true; });
+    await startAreaNote(page, "Held note.");
 
     reviewPosts.length = 0;
     await page.getByLabel("Verdict").selectOption("approve_with_notes");
     await page.getByTestId("submit-all").evaluate((button) => button.click());
-    await page.waitForFunction(() => window.__gates.decode.waiting === 1);
-    // Fitting is under way: nothing that goes into the review takes an edit.
-    for (const [name, locator] of [
-      ["Submit", page.getByTestId("submit-all")],
-      ["the instruction", page.locator("#cf-feedback-panel textarea")],
-      ["the verdict", page.locator("#cf-review-verdict")],
-      ["Remove", page.getByTestId("note-remove").first()],
-      ["Save", page.getByTestId("composer-save")],
-    ]) assert.equal(await locator.isDisabled(), true, `${name} took input while the review was prepared`);
-    await page.getByTestId("submit-all").evaluate((button) => button.click());
-    await page.getByTestId("note-remove").first().evaluate((button) => button.click());
+    // Nothing that goes into the review takes an edit, neither while the page
+    // waits for the note nor while the crops are fitted.
+    const assertHeld = async (when) => {
+      for (const [name, locator] of [
+        ["Submit", page.getByTestId("submit-all")],
+        ["the instruction", page.locator("#cf-feedback-panel textarea")],
+        ["the verdict", page.locator("#cf-review-verdict")],
+        ["Remove", page.getByTestId("note-remove").first()],
+      ]) assert.equal(await locator.isDisabled(), true, `${name} took input while ${when}`);
+      await page.getByTestId("submit-all").evaluate((button) => button.click());
+      await page.getByTestId("note-remove").first().evaluate((button) => button.click());
+    };
+    await assertHeld("the note was being saved");
+    assert.equal(await page.getByTestId("composer-save").isDisabled(), true, "Save took input while the note was being saved");
     await page.getByTestId("note-row").first().evaluate((row) => row.click());
-    assert.equal(await page.getByTestId("composer-text").inputValue(), "Held note.", "an edit opened while the review was prepared");
+    assert.equal(await page.getByTestId("composer-text").inputValue(), "Held note.", "an edit opened while the note was being saved");
     // From here on, every change of the notes on the page is compared with the
     // stored draft in the same step: a reload in between would bring back a
     // note that was already sent.
@@ -341,28 +301,26 @@ async function checkSubmitRace(browser, origin, reviewPosts) {
         if (JSON.stringify(shown) !== JSON.stringify(stored)) window.__draftsBehind.push({ shown, stored });
       }).observe(document.querySelector("[data-testid=notes-list]"), { childList: true });
     }, "cf-present-draft:019f9b53-a341-7fa7-84c2-5f198ceea001");
-    // The save begun before Submit lands while the review is prepared.
+    // The save begun before Submit lands, and only then are the crops fitted.
+    assert.equal(await page.evaluate(() => window.__gates.decode.waiting), 0, "the crops were fitted before the note was saved");
     await page.evaluate(() => window.__gates.blob.release());
-    await page.waitForFunction(() => document.querySelectorAll("[data-testid=note-row]").length === 2);
+    await page.waitForFunction(() => window.__gates.decode.waiting === 1);
+    assert.equal(await page.getByTestId("note-row").count(), 2, "the saved note is not in the list");
+    await assertHeld("the review was prepared");
+    await page.getByTestId("note-row").first().evaluate((row) => row.click());
+    assert.equal(await page.getByTestId("composer").count(), 0, "an edit opened while the review was prepared");
     await page.evaluate(() => window.__gates.decode.release());
-    await page.locator("#cf-feedback-panel .cf-status").getByText(/Review received.* 1 note saved while it was sent is still in Draft notes\./u).waitFor({ timeout: 10_000 });
+    await page.getByTestId("review-sent").waitFor();
     assert.equal(reviewPosts.length, 1, "a second press sent the review again");
-    assert.deepEqual(reviewPosts[0].notes.map((note) => note.body), ["Sent note."]);
+    assert.deepEqual(reviewPosts[0].notes.map((note) => note.body), ["Sent note.", "Held note."]);
     assert.equal(reviewPosts[0].instruction, "Sent instruction.");
-    assert.deepEqual(await page.getByTestId("note-row").locator(".b").allInnerTexts(), ["Held note."], "the held note did not stay pending");
+    assert.equal(await page.getByTestId("note-row").count(), 0, "a sent note is still pending");
     assert.equal(await page.locator("#cf-feedback-panel textarea").inputValue(), "", "the sent instruction was kept");
-    await storedNotes(page, "019f9b53-a341-7fa7-84c2-5f198ceea001", ["Held note."], "the held note left the draft");
-
-    // The verdict resets after each send, so the second review chooses again.
-    await page.getByLabel("Verdict").selectOption("approve_with_notes");
-    await page.getByTestId("submit-all").click();
-    await page.waitForFunction(() => document.querySelectorAll("[data-testid=note-row]").length === 0);
-    assert.equal(reviewPosts.length, 2);
-    assert.deepEqual(reviewPosts[1].notes.map((note) => note.body), ["Held note."]);
+    await storedNotes(page, "019f9b53-a341-7fa7-84c2-5f198ceea001", null, "the sent review left a draft");
     const drafts = await page.evaluate(() => ({ compared: window.__draftsCompared, behind: window.__draftsBehind }));
-    assert.ok(drafts.compared >= 3, `the notes changed three times on the page, compared ${drafts.compared}`);
+    assert.ok(drafts.compared >= 2, `the notes changed twice on the page, compared ${drafts.compared}`);
     assert.deepEqual(drafts.behind, [], "the stored draft changed later than the notes on the page");
-    process.stdout.write("submit race passed: fitting holds the review fixed, a second press sends nothing, and a note saved meanwhile stays pending until it is sent\n");
+    process.stdout.write("submit race passed: fitting holds the review fixed, a second press sends nothing, and a note being saved joins the review first\n");
   } finally {
     await context.close();
   }
