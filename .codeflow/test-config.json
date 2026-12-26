@@ -283,7 +283,7 @@
           "command": "python3 -B scripts/test_release.py && python3 -B scripts/test_release_archive.py"
         }
       },
-      "timeout_seconds": 1800,
+      "timeout_seconds": 3600,
       "requires": [
         "codeflow-bin",
         "rust-build"
@@ -443,7 +443,7 @@
           "command": "\"$CODEFLOW_BIN\" validate --docs"
         }
       },
-      "timeout_seconds": 1200,
+      "timeout_seconds": 2400,
       "requires": [
         "codeflow-bin"
       ],

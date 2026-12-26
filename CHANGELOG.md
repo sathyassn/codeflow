@@ -263,8 +263,8 @@ erratum below, never an edit of the section.
   slow as before.
 
 <!-- codeflow:release-impact patch -->
-- **The docs portal test of an interrupted workflow no longer fails on a slow
-  machine.** In `tests/adapter.test.mjs`, the stand-in child program wrote its
+- **Fixes a race in the interrupted-workflow test of the docs portal.** In
+  `tests/adapter.test.mjs`, the stand-in child program wrote its
   ready file before it set its handler for the stop signal. When the signal
   came between the two, the child ended without its handler and the test
   failed. The child now sets the handler first. A portal you adopted gets the
