@@ -87,6 +87,7 @@ The goal record is `project-management/goal.md`, read from the commit of
 |---|---|
 | `statement` | The goal, one sentence |
 | `approval` | Fact from Git: the commit on `main` that brought this version in force, with `time`, `kind` (`merge`, `squash`, `direct`), `pr`, `account` and `record_blob`. `account` is `null` until the people setting of TSK-1792 exists, because the board holds no person's name before a project allows names |
+| `decision` | Fact from the record: `question_event` and `answer_event`, each `<source>:<item>/<event>`, and `answered_at` in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `null` with `not_checked` when the record names no question and answer. CodeFlow does not read the events; a reader such as Agent Fleet checks them. No device is named, because the repository can be public |
 | `proposal` | One line naming what the working tree changes against `main`, or `null` |
 | `finished_when` | Conditions: `id`, `text`, `proven_by` (each with `proof` and `state`) and `state` |
 | `deliveries` | `id`, `outcome`, `priority`, `due` (`first`, `current`, `moves`, or `null`), `scope`, `proven_by`, `standing`, `counts` and `state` |
