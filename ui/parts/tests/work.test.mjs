@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { asOf, boardModule, html, parts, read, sampleJson, task, tasks } from './helpers.mjs';
+import { asOf, boardModule, html, NOW, parts, read, sampleJson, task, tasks } from './helpers.mjs';
 
 const { TaskBoard, TaskList, FilterBar, SidePanel, applyFilters, filterGroupsOf, groupTasks, shownTotal, sortTasks } = parts;
 const ids = (list) => list.map((t) => t.id);
@@ -75,7 +75,7 @@ const twoProjects = () => {
   const { readBoard, taskViews } = boardModule;
   const later = sampleJson();
   later.repository.as_of = '2026-12-26T17:54:00Z';
-  return [...taskViews(readBoard(sampleJson(), { project: 'Ferry app' })), ...taskViews(readBoard(later, { project: 'Ticket desk' }))];
+  return [...taskViews(readBoard(sampleJson(), { now: NOW, project: 'Ferry app' })), ...taskViews(readBoard(later, { now: '2026-12-26T18:00:00Z', project: 'Ticket desk' }))];
 };
 
 test('a task carries its project and the time of its board, and its key holds both', () => {
@@ -132,12 +132,22 @@ test('QueueRow: an entry with a task of a board shows place, title, project, sta
 });
 
 test('QueueRow: an entry without a task takes its state from the document of Agent Fleet', () => {
-  const doc = JSON.parse(read('parts/reference/sample-fleet.json')), states = boardModule.readFleetStates(doc);
+  const doc = JSON.parse(read('parts/reference/sample-fleet.json')), states = boardModule.readFleetStates(doc, { age: { current: true, asOf: doc.evaluated_at } });
   const [first, second] = doc.entries;
   const out = html(parts.QueueRow, { place: second.place, title: second.title, project: second.project, state: states.of(second.state), asOf });
   assert.match(out, /<small>No project<\/small>/);
-  assert.match(out, /Reported<small class="cfc-quiet">completed<\/small>/);
-  assert.doesNotMatch(out, /cfc-pri|cfc-date/);
+  assert.match(out, /^<div class="cfc-item cfc-entry" data-state="reported">/);
+  // What was reported stands under Reported with who wrote it and the time, and the stored value after it. The word stands once.
+  assert.match(out, /<b>Reported<\/b> <time dateTime="2026-12-24T15:00:00Z">pier-ops, 24 Dec, 15:00 UTC<\/time><\/span><small class="cfc-quiet">completed<\/small>/i);
+  assert.equal(out.match(/Reported/g).length, 1);
+  assert.doesNotMatch(out, /cfc-pri|cfc-date|cfc-st/);
+  // A value "done" that a run reported: the row shows the run and the time, and no Done.
+  const said = structuredClone(doc);
+  said.entries[1].state = { ...said.entries[1].state, kind: 'request', value: 'done', name: 'Done', reported: { by: 'quay-dev', run: 'run 12', at: '2026-12-25T11:20:00Z' } };
+  const reported = boardModule.readFleetStates(said, { age: { current: true, asOf: said.evaluated_at } }).of(said.entries[1].state);
+  const row = html(parts.QueueRow, { place: 2, title: second.title, state: reported, due: null, asOf });
+  assert.match(row, /<b>Reported<\/b> <time[^>]*>quay-dev, run 12, 25 Dec, 11:20 UTC<\/time><\/span><small class="cfc-quiet">done<\/small>/);
+  assert.doesNotMatch(row, /Done|data-state="done"/);
   // A state that was typed beside the document is not drawn.
   assert.match(html(parts.QueueRow, { place: null, title: first.title, state: { ...first.state }, asOf }), /data-state="unknown"><span class="cfc-place" data-none="">Not in the queue<\/span>/);
   assert.match(html(parts.QueueRow, { place: 1, title: first.title, state: states.of(first.state), asOf, onOpen: () => {} }), /<b><button type="button" class="cfc-open">Order the new ticket printer<\/button><\/b>/);

@@ -114,7 +114,6 @@ test('DeliveryCard: a delivery with a typed state is Unknown', () => {
 
 test('a count that comes with the data is shown as it is, and the part does not count again', () => {
   const counts = boardModule.countStates(tasks);
-  // The board counts every task that is not cancelled; the row alone leaves Not proven and Unknown out.
   const given = html(ProjectRow, { name: 'Ferry app', counts, done: board.counts.done, total: board.counts.tasks, source, asOf });
   assert.match(given, new RegExp(`${board.counts.done} of ${board.counts.tasks} done`));
   assert.match(html(ProjectRow, { name: 'Ferry app', counts, done: 40, total: 41, source, asOf }), /40 of 41 done/);
@@ -129,9 +128,11 @@ test('ProjectRow: counts as a bar with a name, the next delivery, and the age of
   const counts = boardModule.countStates(tasks);
   const out = html(ProjectRow, { name: 'Ferry app', counts, next: deliveries[0], source, asOf });
   assert.match(out, /^<div class="cfc-item cfc-project">/);
-  assert.match(out, /role="img" aria-label="Ferry app: 1 Done, 1 Merged, 1 Ready to merge, 1 Needs review, 1 In progress, 1 To do, 1 On hold"/);
+  assert.match(out, /role="img" aria-label="Ferry app: 1 Done, 1 Merged, 1 Ready to merge, 1 Needs review, 1 In progress, 1 To do, 1 On hold, 1 Not proven, 1 Unknown"/);
   assert.match(out, /<i data-k="done" style="--v:1" title="1 Done"><\/i><i data-k="merged" style="--v:1" title="1 Merged"><\/i>/);
-  assert.match(out, /2 of 7 done/);
+  // Not proven and Unknown are tasks: they stand in the bar in the neutral colour and count in the total. A cancelled task does not.
+  assert.match(out, /<i data-k="neutral" style="--v:1" title="1 Not proven"><\/i><i data-k="neutral" style="--v:1" title="1 Unknown"><\/i><\/span>/);
+  assert.match(out, /<span class="cfc-num">2 of 9 done<\/span>/);
   assert.match(out, /1 Not proven, 1 Unknown, 1 Cancelled/);
   assert.match(out, /Next delivery: A traveller pays with a saved card/);
   assert.match(out, /<b>Verified<\/b>/);
@@ -141,6 +142,82 @@ test('ProjectRow: no task and no next delivery are said in words', () => {
   const out = html(ProjectRow, { name: 'Ferry site', counts: boardModule.countStates([]), source: oldHost, asOf });
   assert.match(out, /No next delivery/);
   assert.match(out, /No tasks/);
-  assert.match(out, /0 of 0 done/);
+  assert.doesNotMatch(out, /of 0 done/);
   assert.match(out, /<b>Unknown<\/b>/);
+});
+
+test('ProjectRow: a project with only Unknown tasks names them as Unknown, and old totals are not shown as current', () => {
+  const { readBoard, taskViews, countStates, boardSource } = boardModule;
+  // Read without a time and without a verdict: nobody judged the age, so every task is Unknown.
+  const bare = readBoard(JSON.parse(JSON.stringify(board))), counts = countStates(taskViews(bare)), from = boardSource(bare);
+  assert.equal(counts.unknown, 10);
+  const out = html(ProjectRow, { name: 'Ferry app', counts, source: from, asOf });
+  assert.doesNotMatch(out, /No tasks|of 0 done|\d+ of \d+ done/);
+  assert.match(out, /role="img" aria-label="Ferry app: 10 Unknown"><i data-k="neutral" style="--v:10" title="10 Unknown"><\/i><\/span>/);
+  assert.match(out, /<span class="cfc-num">10 tasks<\/span><span class="cfc-quiet">10 Unknown<\/span>/);
+  assert.match(out, /<b>Unknown<\/b>/);
+  // The numbers that came with the old data are the last known ones, with the time of the board.
+  const given = html(ProjectRow, { name: 'Ferry app', counts, done: board.counts.done, total: board.counts.tasks, source: from, asOf });
+  assert.match(given, /<span class="cfc-num">last known: 2 of 10 done, 25 Dec, 17:54 UTC<\/span>/);
+  // With a current source, one task that is Unknown is one task, and none is done.
+  const one = html(ProjectRow, { name: 'Ferry app', counts: countStates(tasks.filter((t) => t.id === 'TSK-109')), source, asOf });
+  assert.doesNotMatch(one, /No tasks|0 of 0/);
+  assert.match(one, /<span class="cfc-num">0 of 1 done<\/span><span class="cfc-quiet">1 Unknown<\/span>/);
+  // Only a cancelled task: no bar, and the row still names it.
+  const cancelled = html(ProjectRow, { name: 'Ferry app', counts: countStates(tasks.filter((t) => t.id === 'TSK-108')), source, asOf });
+  assert.doesNotMatch(cancelled, /No tasks|cfc-stackbar|of 0 done/);
+  assert.match(cancelled, /<span class="cfc-quiet">1 Cancelled<\/span>/);
+});
+
+test('OpenTitle: an address from a record is a link only to an https address or to a place of the program itself', () => {
+  const { allowedHref } = parts;
+  for (const ok of ['https://example.invalid/runs/7', '/board/ferry-app', './goal', '../list?state=done', '#d-2', '?view=list']) assert.equal(allowedHref(ok), ok, ok);
+  for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', ' javascript:alert(1)', 'java\tscript:alert(1)', 'data:text/html,x', 'http://example.invalid/', '//example.invalid/x', '/\\example.invalid', 'vbscript:x', 'file:///etc/hosts', 'mailto:a@example.invalid', 'https:', 'board', '', null, undefined, 7]) {
+    assert.equal(allowedHref(bad), null, String(bad));
+  }
+  // A refused address leaves the title as text, or as the button when the part has one.
+  assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, href: 'javascript:alert(1)' }), /<h3>The winter timetable is in the app<\/h3>/);
+  assert.match(html(DeliveryCard, { delivery: deliveries[1], asOf, href: 'javascript:alert(1)', onOpen: () => {} }), /<h3><button type="button" class="cfc-open">/);
+  assert.doesNotMatch(html(ProjectRow, { name: 'Ferry app', counts: boardModule.countStates(tasks), source, asOf, href: 'data:text/html,x' }), /<a /);
+  assert.match(html(parts.QueueRow, { place: 1, title: 'Refund', state: tasks[0].state, asOf, href: 'https://example.invalid/q/1' }), /<a class="cfc-open" href="https:\/\/example.invalid\/q\/1">Refund<\/a>/);
+});
+
+test('LeftOutNote: one line for each row that is not on the page, and nothing for a whole board', () => {
+  const { LeftOutNote } = parts;
+  assert.equal(html(LeftOutNote, { items: [] }), '');
+  const out = html(LeftOutNote, { items: [{ kind: 'task', id: 'TSK-101', detail: 'record_status is missing or has another form' }, { kind: 'task', id: null, detail: 'row 12: the id is missing' }] });
+  assert.match(out, /^<div class="cfc-notice" role="status" data-left-out="">/);
+  assert.match(out, /<b>Left out of this board<\/b>/);
+  assert.match(out, /<li class="cfc-item">Task TSK-101: record_status is missing or has another form<\/li><li class="cfc-item">Task: row 12: the id is missing<\/li>/);
+});
+
+test('after "Clear filters" the focus goes to the first filter that stays', () => {
+  const { focusFirstFilter } = parts;
+  let asked = null, focused = 0;
+  const bar = { querySelector: (selector) => { asked = selector; return { focus: () => { focused += 1; } }; } };
+  assert.equal(focusFirstFilter(bar), true);
+  assert.equal(asked, 'button[data-filter]');
+  assert.equal(focused, 1);
+  assert.equal(focusFirstFilter({ querySelector: () => null }), false);
+  assert.equal(focusFirstFilter(null), false);
+  // The button of each filter carries the mark that the function looks for.
+  const out = html(parts.FilterBar, { groups: parts.filterGroupsOf(tasks), chosen: { state: ['done'] }, onChange: () => {}, shown: 1, total: 9 });
+  assert.match(out, /<button[^>]*data-filter="state"/);
+});
+
+test('a mark of the address with a broken percent sign is taken out before the script of the look runs', () => {
+  const { markIsWhole, repairAddressMark } = parts;
+  assert.equal(markIsWhole('#d-2'), true);
+  assert.equal(markIsWhole(''), true);
+  assert.equal(markIsWhole('#caf%C3%A9'), true);
+  assert.equal(markIsWhole('#50%'), false);
+  assert.equal(markIsWhole('#%E0%A4%A'), false);
+  const calls = [];
+  const win = (hash) => ({ location: { hash, pathname: '/board', search: '?state=done' }, history: { replaceState: (...args) => calls.push(args) } });
+  assert.equal(repairAddressMark(win('#d-2')), false);
+  assert.deepEqual(calls, []);
+  assert.equal(repairAddressMark(win('#50%')), true);
+  assert.deepEqual(calls, [[null, '', '/board?state=done']]);
+  // On a server there is no window, and nothing happens.
+  assert.equal(repairAddressMark(), false);
 });

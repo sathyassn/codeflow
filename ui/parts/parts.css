@@ -41,8 +41,12 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 .cfc-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .cfc-command > .cfc-term { flex: 1 1 240px; min-width: 0; padding: 8px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); }
 .cfc-command > [role="status"]:empty { display: none; }
-.cfc-reported { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
-.cfc-reported > p { margin: 0; }
+.cfc-reported { display: grid; gap: 4px; min-width: 0; padding: 10px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
+/* The text is not ours: a word longer than the line breaks inside, here and in the reason beside a state. */
+.cfc-reported > p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+:is(.cfc-st, .cfc-chip, .cfc-entry) > small, .cfc-left-out > .cfc-item { min-width: 0; overflow-wrap: anywhere; }
+.cfc-left-out { margin: 4px 0 0; }
+.cfc-left-out > .cfc-item { min-height: 0; padding-inline: 0; }
 
 /* ---------- delivery card and project row ---------- */
 .cfc-delivery { gap: 10px; padding-bottom: var(--cf-pad); }

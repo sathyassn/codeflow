@@ -17,8 +17,24 @@ export interface FilterBarProps extends PartProps {
   noun?: string;
 }
 
+/**
+ * Moves the focus to the first control of the filter bar that stays: the button of the first filter.
+ * "Clear filters" takes itself away, and without this the focus would fall back to the page. Gives `false` when the bar has no such control.
+ */
+export function focusFirstFilter(bar: { querySelector(selector: string): unknown } | null | undefined): boolean {
+  const first = (bar?.querySelector('button[data-filter]') ?? null) as { focus?: () => void } | null;
+  if (first === null || typeof first.focus !== 'function') return false;
+  first.focus();
+  return true;
+}
+
 export function FilterBar({ groups, chosen, onChange, shown, total, noun = 'tasks', className, id }: FilterBarProps) {
   const picked = Object.values(chosen).reduce((n, values) => n + values.length, 0);
+  const clear = (bar: Element | null) => {
+    // First the focus, then the change: the button that was pressed is gone after the change.
+    focusFirstFilter(bar);
+    onChange({});
+  };
   const toggle = (group: string, value: string, on: boolean) => {
     const before = chosen[group] ?? [];
     onChange({ ...chosen, [group]: on ? [...before.filter((v) => v !== value), value] : before.filter((v) => v !== value) });
@@ -50,7 +66,7 @@ export function FilterBar({ groups, chosen, onChange, shown, total, noun = 'task
         );
       })}
       <span className="cfc-quiet cfc-num" role="status">{picked > 0 ? `${shown} of ${total} ${noun}` : `${total} ${noun}`}</span>
-      {picked > 0 ? <button type="button" className="cfc-btn" data-variant="quiet" data-size="s" onClick={() => onChange({})}>Clear filters</button> : null}
+      {picked > 0 ? <button type="button" className="cfc-btn" data-variant="quiet" data-size="s" onClick={(event) => clear(event.currentTarget.closest('.cfc-filters'))}>Clear filters</button> : null}
     </div>
   );
 }

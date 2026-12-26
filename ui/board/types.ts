@@ -163,7 +163,7 @@ export type SourceKind = 'verified' | 'reported' | 'unknown';
 
 /**
  * Where a statement comes from. A state of a board is verified or unknown, never reported.
- * A document of Agent Fleet can mark a stored value as reported, with who wrote it and when.
+ * A document of Agent Fleet can mark a stored value as reported, with who wrote it and when. Such a value has the state key `reported` and no other.
  */
 export interface Source {
   kind: SourceKind;
@@ -181,6 +181,21 @@ export interface Source {
   thisMachineOnly: boolean;
 }
 
+/** A row that the reader left out of a board, or a record that the export could not read. */
+export interface LeftOut {
+  kind: 'task' | 'epic' | 'delivery' | 'condition' | 'goal' | 'record';
+  /** The id of the row, or the path of the record. `null` when the row has none. */
+  id: string | null;
+  /** What is wrong with it. */
+  detail: string;
+}
+
+/** The verdict of the caller about the age of a document: whether it is current, and the time that its age counts from. */
+export interface AgeVerdict {
+  current: boolean;
+  asOf: string;
+}
+
 /** One condition of the goal, from `finished_when`. */
 export interface ConditionView {
   id: string;
@@ -194,6 +209,8 @@ export interface ConditionView {
 /** The states of one document of Agent Fleet, from `readFleetStates`. */
 export interface FleetStates {
   schema: string;
+  /** The verdict of the caller about the age of the document, or `null` when the caller gave none. */
+  age: AgeVerdict | null;
   /** `evaluated_at` of the document. */
   evaluatedAt: string | null;
   /** How many state objects the document holds. */

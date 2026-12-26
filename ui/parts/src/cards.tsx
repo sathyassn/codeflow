@@ -1,6 +1,7 @@
 // Delivery card and project row: what Home and the goal show.
 import { STATE_ORDER, STATES } from '../../board/index.js';
-import type { DeliveryView, Source, StateCounts } from '../../board/index.js';
+import type { DeliveryView, Source, StateCounts, StateKey } from '../../board/index.js';
+import { timeWord } from './dates.js';
 import { cx, Priority, safeState, SourceMark, StateSign, type PartProps } from './marks.js';
 import { DueDate } from './surfaces.js';
 
@@ -10,9 +11,25 @@ interface OpenTitleProps {
   onOpen?: () => void;
 }
 
-/** A title that opens something: a link with `href`, a button with `onOpen`, else plain text. */
+/**
+ * An address from a record is a link only when it leads to an allowed place: an `https:` address, or a place of the program itself
+ * (a path that starts with one `/`, with `./` or `../`, a `#` mark or a `?` query). Every other address gives `null`:
+ * `javascript:`, `data:`, `http:`, an address with another scheme, `//host`, a backslash or a control character.
+ */
+export function allowedHref(href: string | null | undefined): string | null {
+  if (typeof href !== 'string') return null;
+  const address = href.trim();
+  // A browser drops tab and line break inside an address and reads a backslash as a slash, so "java\tscript:" and "/\host" are refused as a whole.
+  if (address === '' || /[\u0000-\u001f\u007f\\]/.test(address)) return null;
+  if (/^https:\/\/[^/?#\s]/i.test(address)) return address;
+  if (/^(\/(?!\/)|\.\.?\/|#|\?)/.test(address)) return address;
+  return null;
+}
+
+/** A title that opens something: a link with an allowed `href`, a button with `onOpen`, else plain text. */
 export function OpenTitle({ label, href, onOpen }: OpenTitleProps) {
-  if (href) return <a className="cfc-open" href={href}>{label}</a>;
+  const to = allowedHref(href);
+  if (to !== null) return <a className="cfc-open" href={to}>{label}</a>;
   if (onOpen) return <button type="button" className="cfc-open" onClick={onOpen}>{label}</button>;
   return <>{label}</>;
 }
@@ -66,7 +83,8 @@ export interface ProjectRowProps extends PartProps {
   counts: StateCounts;
   /**
    * The numbers that came with the data, such as `counts.done` and `counts.tasks` of the board. The row then shows these and does not count again.
-   * Without them it counts Done and Merged among the states that count as work.
+   * Without them it counts Done and Merged among all tasks that are not cancelled. A task that is Unknown or Not proven is a task: it is counted and named.
+   * When the source is not verified, the numbers of the data are old. They are shown as last known, with the time of the source.
    */
   done?: number;
   total?: number;
@@ -81,10 +99,17 @@ export interface ProjectRowProps extends PartProps {
 
 /** One repository in a list of repositories: its tasks by state, its next delivery, and the age of its data. */
 export function ProjectRow({ name, counts, done, total, next = null, source, asOf, href, onOpen, className, id }: ProjectRowProps) {
-  const counted = STATE_ORDER.filter((k) => STATES[k].counted), aside = STATE_ORDER.filter((k) => !STATES[k].counted && counts[k] > 0);
-  const all = counted.reduce((sum, k) => sum + counts[k], 0);
-  const bar = counted.filter((k) => counts[k] > 0);
-  const words = bar.map((k) => `${counts[k]} ${STATES[k].label}`).join(', ');
+  const n = (k: StateKey): number => counts[k] ?? 0;
+  // The bar holds every task that is not cancelled. Not proven and Unknown have no colour of their own and take the neutral one.
+  const inBar = (k: StateKey): boolean => STATES[k].counted || k === 'unknown' || k === 'done-merge-not-recorded';
+  const bar = STATE_ORDER.filter((k) => inBar(k) && n(k) > 0), aside = STATE_ORDER.filter((k) => !STATES[k].counted && n(k) > 0);
+  const all = bar.reduce((sum, k) => sum + n(k), 0), any = STATE_ORDER.some((k) => n(k) > 0);
+  const words = bar.map((k) => `${n(k)} ${STATES[k].label}`).join(', ');
+  const current = source.kind === 'verified', given = done !== undefined && total !== undefined;
+  let numbers: string;
+  if (current) numbers = `${done ?? n('done') + n('merged')} of ${total ?? all} done`;
+  else if (given) numbers = `last known: ${done} of ${total} done${source.at ? `, ${timeWord(source.at)}` : ''}`;
+  else numbers = all === 1 ? '1 task' : `${all} tasks`;
   return (
     <div id={id} className={cx('cfc-item', 'cfc-project', className)}>
       <span className="cfc-grow">
@@ -95,13 +120,13 @@ export function ProjectRow({ name, counts, done, total, next = null, source, asO
       </span>
       {all > 0 ? (
         <span className="cfc-stackbar" role="img" aria-label={`${name}: ${words}`}>
-          {bar.map((k) => <i key={k} data-k={STATES[k].mark} style={{ ['--v' as string]: counts[k] }} title={`${counts[k]} ${STATES[k].label}`} />)}
+          {bar.map((k) => <i key={k} data-k={STATES[k].counted ? STATES[k].mark : 'neutral'} style={{ ['--v' as string]: n(k) }} title={`${n(k)} ${STATES[k].label}`} />)}
         </span>
-      ) : (
+      ) : !any ? (
         <span className="cfc-quiet">No tasks</span>
-      )}
-      <span className="cfc-num">{`${done ?? counts.done + counts.merged} of ${total ?? all} done`}</span>
-      {aside.length > 0 ? <span className="cfc-quiet">{aside.map((k) => `${counts[k]} ${STATES[k].label}`).join(', ')}</span> : null}
+      ) : null}
+      {all > 0 || given ? <span className="cfc-num">{numbers}</span> : null}
+      {aside.length > 0 ? <span className="cfc-quiet">{aside.map((k) => `${n(k)} ${STATES[k].label}`).join(', ')}</span> : null}
       <SourceMark source={source} short />
     </div>
   );

@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import sample from './sample-board.json' with { type: 'json' };
 import sampleFleet from './sample-fleet.json' with { type: 'json' };
-import { boardSource, conditionViews, countStates, deliveryViews, isOnMain, readBoard, readFleetStates, STATE_ORDER, taskViews } from '../../board/index.js';
+import { boardLeftOut, boardSource, conditionViews, countStates, deliveryViews, isOnMain, readBoard, readFleetStates, STATE_ORDER, taskViews } from '../../board/index.js';
 import type { ShownState, Source, TaskView } from '../../board/index.js';
 import {
   applyFilters,
@@ -13,6 +13,7 @@ import {
   EmptyState,
   FilterBar,
   filterGroupsOf,
+  LeftOutNote,
   OldData,
   Priority,
   ProjectRow,
@@ -32,7 +33,9 @@ import {
   type SortDirection,
 } from '../src/index.js';
 
-const board = readBoard(sample);
+/** The time of the read, six minutes after the board was written. Without it, or without a verdict about the age, every state is Unknown. */
+const READ_AT = '2026-12-25T18:00:00Z';
+const board = readBoard(sample, { now: READ_AT });
 const asOf = board.repository.as_of;
 const tasks = taskViews(board);
 const deliveries = deliveryViews(board);
@@ -41,7 +44,13 @@ const conditions = conditionViews(board);
 const boardKeys = STATE_ORDER.filter((k) => tasks.some((t) => t.state.key === k));
 /** The same board, read two days later: older than 24 hours. */
 const oldTasks = taskViews(readBoard(structuredClone(sample), { now: '2026-12-27T17:54:00Z' }));
-const fleet = readFleetStates(sampleFleet);
+/** The caller of a page says whether the document of Agent Fleet is current. */
+const fleet = readFleetStates(sampleFleet, { age: { current: true, asOf: sampleFleet.evaluated_at } });
+/** The same board with one task that lacks its record status and one id that stands twice. Both are left out and named. */
+const damagedJson = structuredClone(sample) as unknown as { tasks: Record<string, unknown>[] };
+delete damagedJson.tasks[0]!.record_status;
+damagedJson.tasks.push(structuredClone(damagedJson.tasks[1]!));
+const damaged = readBoard(damagedJson, { now: READ_AT });
 const fleetObjects = [...sampleFleet.entries, ...sampleFleet.requests, ...sampleFleet.requests.flatMap((r) => r.answers), ...sampleFleet.capabilities].map((x) => x.state);
 const source = boardSource(board);
 /** The board holds no queue. A tool that has one gives the places. */
@@ -212,6 +221,8 @@ function Page() {
         <Section title="Empty, old and unknown">
           <EmptyState title="No goal" text="This repository has no goal record on main." />
           <EmptyState title="No tasks" text="No task matches the filters." actionLabel="Clear filters" onAction={() => setChosen({})} />
+          <LeftOutNote items={boardLeftOut(damaged)} />
+          <p className="cfc-quiet">{`The rest of that board stays: ${taskViews(damaged).length} of ${tasks.length} tasks.`}</p>
           <OldData source={oldHost} limit="1 hour" />
           <div className="cfc-row"><OldData source={oldHost} form="inline" /><UnknownValue reason="The host did not answer." source={oldHost} /><UnknownValue reason="This version of the export has no source for the names of people." /></div>
         </Section>

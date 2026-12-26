@@ -31,6 +31,21 @@ test('the list of the package covers every file that a consumer copies, and name
   for (const [path, sum] of Object.entries(list.files)) assert.equal(sha(path), sum, path);
 });
 
+test('the list of the package covers states.json, which the list of the look leaves out', () => {
+  const outer = JSON.parse(read('MANIFEST.json')).files, inner = JSON.parse(read('look/MANIFEST.json')).files;
+  assert.equal(outer['look/states.json'], sha('look/states.json'));
+  // When the look lists the file itself, this line fails and the entry in look-faults can go.
+  assert.equal('states.json' in inner, false);
+});
+
+test('text that is not ours breaks inside a long word', () => {
+  const rules = read('parts/parts.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  const ruleOf = (selector) => rules.split('}').find((r) => r.split('{')[0].trim() === selector) ?? '';
+  assert.match(ruleOf('.cfc-reported > p'), /overflow-wrap: anywhere/);
+  assert.match(ruleOf('.cfc-reported'), /min-width: 0/);
+  assert.match(ruleOf(':is(.cfc-st, .cfc-chip, .cfc-entry) > small, .cfc-left-out > .cfc-item'), /overflow-wrap: anywhere/);
+});
+
 test('the look holds exactly the five public themes', () => {
   const keys = readdirSync(new URL('look/themes/', ui)).map((f) => f.replace(/\.json$/, '')).sort();
   assert.deepEqual(keys, ['almanac', 'clear', 'console', 'ember', 'mulberry']);

@@ -1,5 +1,5 @@
 // Due date, and the three states of missing content: empty, old, unknown.
-import type { DueView, Source } from '../../board/index.js';
+import type { DueView, LeftOut, Source } from '../../board/index.js';
 import { dayWord, dueWords, historyWords, timeWord } from './dates.js';
 import { cx, sourceWords, type PartProps } from './marks.js';
 
@@ -83,6 +83,29 @@ export function OldData({ source, limit, form = 'notice', className, id }: OldDa
         <b>Old data</b>
         {at ? `${name} was last read ${at}.` : `${name} has no time of its last read.`}
         {limit ? ` The limit is ${limit}.` : ''}
+      </div>
+    </div>
+  );
+}
+
+export interface LeftOutNoteProps extends PartProps {
+  /** From `boardLeftOut`: the rows that the reader left out, and the records that the export could not read. */
+  items: readonly LeftOut[];
+}
+
+const KIND_WORDS: Record<LeftOut['kind'], string> = { task: 'Task', epic: 'Epic', delivery: 'Delivery', condition: 'Condition', goal: 'Goal', record: 'Record' };
+
+/** Names each row that is not on the page, with what is wrong with it. The rest of the board stays beside it. Nothing for a whole board. */
+export function LeftOutNote({ items, className, id }: LeftOutNoteProps) {
+  if (items.length === 0) return null;
+  return (
+    <div id={id} className={cx('cfc-notice', className)} role="status" data-left-out="">
+      <i className="cfc-mark" data-state="at-risk" aria-hidden="true" />
+      <div className="cfc-grow">
+        <b>Left out of this board</b>
+        <ul className="cfc-list cfc-left-out">
+          {items.map((item, i) => <li className="cfc-item" key={`${item.kind}-${item.id ?? ''}-${i}`}>{`${KIND_WORDS[item.kind]}${item.id ? ` ${item.id}` : ''}: ${item.detail}`}</li>)}
+        </ul>
       </div>
     </div>
   );

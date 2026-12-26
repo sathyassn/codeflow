@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { isOnMain, PRIORITIES, taskKey } from '../../board/index.js';
 import type { DueView, PriorityValue, ShownState, TaskView } from '../../board/index.js';
 import { OpenTitle } from './cards.js';
-import { cx, Priority, QueuePlace, safeState, StateSign, type PartProps } from './marks.js';
+import { cx, Priority, QueuePlace, safeState, SourceMark, StateSign, type PartProps } from './marks.js';
 import { DueDate, EmptyState } from './surfaces.js';
 import { groupTasks, hasProjects, sortTasks, type GroupBy, type SortBy, type SortDirection } from './tasks.js';
 
@@ -120,7 +120,15 @@ export function QueueRow({ place, title, entryId, project, state, priority, due,
         <b><OpenTitle label={title} href={href} onOpen={onOpen} /></b>
         {where ? <small>{where}</small> : null}
       </span>
-      <StateSign state={safe} showReason />
+      {/* What somebody wrote is no state. It stands under the word Reported with who wrote it, the run and the time, and the stored value after it. */}
+      {safe.source.kind === 'reported' ? (
+        <>
+          <SourceMark source={safe.source} />
+          {safe.reasons[0] ? <small className="cfc-quiet">{safe.reasons[0].detail}</small> : null}
+        </>
+      ) : (
+        <StateSign state={safe} showReason />
+      )}
       {priority !== undefined ? <Priority value={priority} /> : null}
       {due !== undefined ? <DueDate due={due} asOf={asOf} done={isOnMain(safe.key)} /> : null}
       <People people={people} />

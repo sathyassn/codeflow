@@ -39,6 +39,7 @@ A change of one of these files needs a new checksum in the list.
 | `SidePanel` | The details of one item beside the page. |
 | `EmptyState` | A view that has no items. |
 | `OldData` | Data that is older than the page allows. |
+| `LeftOutNote` | The rows that the reader left out of a board, each with what is wrong. |
 | `UnknownValue` | A value that the board does not hold. |
 
 ## States
@@ -61,27 +62,40 @@ const tasks = taskViews(board);
 
 | Case | What the reader does |
 |---|---|
-| The work is on `main` and the record does not say `complete` | The state is Merged. |
+| The state says `done`, and the board holds the merge on `main`: `on_main` is `proven`, and `facts.merge_on_main` has a commit and a source | The state is Done. When the record does not say `complete`, it is Merged. |
+| The state says `done`, and the merge is not in the board | The state is Not proven. Its first reason names what is missing. |
+| A delivery, a condition or an epic says `done`, and a task that it names is not on `main` in the same board | The state is Not proven. Each such task is named. |
 | The record says `complete` and no merge on `main` was found | The state is Not proven. |
+| The board lists no source `git` with `read: true` | Each state is Unknown, with the reason. |
+| A row has a fault, or its id stands twice | The row is left out, and the rest of the board is read. `boardLeftOut` names each such row, and `LeftOutNote` shows the list. For a doubled id none of its rows is shown. |
 | `now` is more than 24 hours after `repository.as_of` | Each state is Unknown, and the sign adds "last known" with the state and the time of the board. Priority, dates and people stay. |
 | `age` is given: `{ current, asOf }` | The reader takes this verdict of its caller and calculates no age of its own. `now` is not used. With `current: false` each state is Unknown, and "last known" carries `asOf`. |
-| Neither `now` nor `age` is given | No age is checked. The reader never uses the clock of the browser. |
+| Neither `now` nor `age` is given | Nobody judged the age. Each state is Unknown with the reason "the age of the board is not known", and `boardSource` is Unknown. The reader never uses the clock of the browser. |
 | A `project` is given | Each task carries it. `taskKey` gives "Ferry app/TSK-102", so the tasks of two boards can stand in one list. The places of the queue use the same key. |
 
 `readFleetStates` reads the states of a document of Agent Fleet with the schema `agent-fleet-hub/v1`.
 The Rust program calculated these states. The function gives each state object its words from `look/states.json`.
-A value with the basis `reported` keeps the name of who wrote it and the time.
+The caller gives its verdict about the age of the document in `age`: `{ current, asOf }`.
+Without that verdict, or with `current: false`, each verified state is Unknown with the reason, and "last known" carries what the document said.
+A verified state needs a source with a name and a time of its read. Without them it is Unknown.
+A value with the basis `reported` is never a state such as Done. Its state is Reported, with who wrote it, the run and the time, and the stored value stands beside it. Reported is not counted.
+`QueueRow` shows such an entry under the word Reported with the run and the time.
 A source with a problem, and a value, kind or basis that this version does not know, gives Unknown with the reason.
 When the state object of an old source holds `last_known` (`value`, `name`, `at`), the sign adds "last known" with that state and its time. The value decides which state it was.
 
 ```tsx
 import { readFleetStates } from 'cf-ui/board';
 
-const states = readFleetStates(viewDocument);
+const states = readFleetStates(viewDocument, { age: { current: isCurrent, asOf: readAt } });
 <StateSign state={states.of(entry.state)} showReason />;
 ```
 
 Where a count comes with the data, the part takes it: `done` and `total` of `ProjectRow`, `tasks` of `DeliveryCard`, `counts` of `TaskBoard`, and `shown`, `total` and the option counts of `FilterBar`.
+`ProjectRow` counts a task that is Unknown or Not proven as a task and names it. When its source is not verified, it shows the numbers of the data as "last known" with the time of the source.
+
+A title is a link only when its address starts with `https://` or leads to a place of the program itself: `/path`, `./path`, `../path`, `#mark` or `?query`. `allowedHref` makes this check. Any other address leaves the title as text.
+
+A page that loads `look/cf-ui.js` calls `repairAddressMark()` before the script runs. The script stops on an address mark with a broken percent sign, such as `#50%`, and this function takes such a mark out of the address.
 
 A page that uses the parts loads `cf-ui/look/cf-ui.css` and `cf-ui/parts/parts.css`.
 `parts/src/index.ts` lists every part and the type of its properties.
@@ -119,6 +133,7 @@ The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
 
 - No test runs in a browser yet. The tests render each part to markup on the server.
 - `look/MANIFEST.json` names the draft of the look, `8.0.0-draft.3`. The version of the package stands in `MANIFEST.json` and `package.json`.
-- `look/settings.js` and `look/cf-ui.js` are not final. Their browser test has not run.
+- `look/cf-ui.js` and the sheets of the look are copies and are not changed here. Four faults of the look are written down for its owner; `parts/parts.css` and `repairAddressMark` hold a repair for two of them.
+- The reader checks a state word against the same document only. It cannot see whether the export itself read Git correctly.
 - The states Archived and Replaced are not part of this version.
 - The package is private and is not published to a registry.

@@ -1,7 +1,7 @@
 // The conditions of a goal, and the states of a document of Agent Fleet. All names are made up.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { board, boardModule, html, parts, read, sampleJson } from './helpers.mjs';
+import { board, boardModule, CURRENT, html, parts, read, sampleJson } from './helpers.mjs';
 
 const { BoardError, FLEET_SCHEMA, STATES, conditionViews, isReadState, readBoard, readFleetStates } = boardModule;
 const { StateSign, SourceMark } = parts;
@@ -50,7 +50,7 @@ test('readFleetStates refuses a document of another schema', () => {
 });
 
 test('readFleetStates: every state object of the document gets the words of states.json', () => {
-  const doc = fleetDoc(), states = readFleetStates(doc);
+  const doc = fleetDoc(), states = readFleetStates(doc, CURRENT);
   assert.equal(states.count, 9);
   assert.equal(states.evaluatedAt, '2027-01-07T09:10:00Z');
   const of = (s) => states.of(s);
@@ -59,12 +59,75 @@ test('readFleetStates: every state object of the document gets the words of stat
   assert.equal(of(doc.entries[2].state).label, 'Not proven');
   assert.equal(of(doc.requests[0].state).label, 'Received');
   assert.equal(of(doc.requests[1].state).label, 'Done');
-  assert.equal(of(doc.capabilities[0].state).label, 'Deprecated');
+  // The capability was reported, so it is Reported and not Deprecated: see the test of Reported below.
+  assert.equal(of(doc.capabilities[0].state).label, 'Reported');
   for (const s of [doc.entries[0].state, doc.requests[0].state]) assert.equal(isReadState(of(s)), true);
 });
 
+test('readFleetStates: a reported value is never a state such as Done, and it is not counted', () => {
+  const doc = fleetDoc();
+  // A teammate wrote "done" for a request and "shipped" for a capability. Both values have a word in the map.
+  doc.requests[1].state = state('request', 'done', 'Done', 'reported', { reported: { by: 'tm-quay', run: 'run 9', at: '2027-01-07T07:30:00Z' } });
+  doc.capabilities[0].state = state('capability', 'shipped', 'Done', 'reported', { reported: { by: 'tm-pier', run: 'run 3', at: '2027-01-06T10:00:00Z' } });
+  doc.entries[2].state = state('task', 'merged', 'Merged', 'reported', { reported: { by: 'tm-quay', run: 'run 9', at: '2027-01-07T07:31:00Z' } });
+  const states = readFleetStates(doc, CURRENT);
+  for (const [s, said, run] of [[doc.requests[1].state, 'done', 'run 9'], [doc.capabilities[0].state, 'done', 'run 3'], [doc.entries[2].state, 'merged', 'run 9']]) {
+    const shown = states.of(s);
+    assert.equal(shown.key, 'reported');
+    assert.equal(shown.label, 'Reported');
+    assert.deepEqual(shown.reasons[0], { key: 'stored_value', detail: said });
+    assert.equal(shown.source.kind, 'reported');
+    assert.equal(shown.source.run, run);
+    assert.ok(shown.source.at);
+    assert.equal(boardModule.isOnMain(shown.key), false);
+    assert.equal(STATES[shown.key].counted, false);
+    assert.doesNotMatch(html(StateSign, { state: shown }), /Done|Merged/);
+  }
+  // In a count of states it stands under Reported, never under Done.
+  const counts = boardModule.countStates([{ state: states.of(doc.requests[1].state) }]);
+  assert.equal(counts.done, 0);
+  assert.equal(counts.reported, 1);
+  // The last known state of a reported value is Reported too.
+  const old = fleetDoc();
+  old.entries[3].state.reported = { by: 'tm-quay', run: 'run 2', at: '2027-01-05T10:00:00Z' };
+  old.entries[3].state.last_known = { value: 'done', name: 'Done', at: '2027-01-05T11:00:00Z' };
+  assert.deepEqual(readFleetStates(old, CURRENT).of(old.entries[3].state).lastKnown, { key: 'reported', label: 'Reported', at: '2027-01-05T11:00:00Z' });
+});
+
+test('readFleetStates: Verified needs a source with a name and a time, and the verdict of the caller about the age', () => {
+  const doc = fleetDoc();
+  doc.entries[0].state.source = {};
+  doc.requests[0].state.source = ref('', { as_of: '2027-01-07T09:10:00Z' });
+  doc.requests[1].state.source = ref('requests', { as_of: null });
+  doc.entries[2].state.source = ref('board:ferry-app', { as_of: 'this morning' });
+  const states = readFleetStates(doc, CURRENT);
+  for (const [s, key] of [[doc.entries[0].state, 'no_source'], [doc.requests[0].state, 'no_source'], [doc.requests[1].state, 'no_source_time'], [doc.entries[2].state, 'no_source_time']]) {
+    const shown = states.of(s);
+    assert.equal(shown.key, 'unknown', key);
+    assert.equal(shown.reasons[0].key, key);
+    assert.equal(shown.source.kind, 'unknown', key);
+  }
+  // Without a verdict nobody judged the age: Unknown, with what the document said as the last known state.
+  const bare = fleetDoc(), unjudged = readFleetStates(bare);
+  assert.equal(unjudged.age, null);
+  const first = unjudged.of(bare.entries[0].state);
+  assert.equal(first.key, 'unknown');
+  assert.deepEqual(first.reasons, [{ key: 'age_not_known', detail: 'the age of the document is not known' }]);
+  assert.deepEqual(first.lastKnown, { key: 'in-progress', label: 'In progress', at: '2027-01-07T09:10:00Z' });
+  assert.equal(unjudged.of(bare.requests[1].state).key, 'unknown');
+  // What was reported stays Reported: it never was a state.
+  assert.equal(unjudged.of(bare.entries[1].state).key, 'reported');
+  // A verdict "not current" gives Unknown with the time of the verdict.
+  const stale = fleetDoc(), late = readFleetStates(stale, { age: { current: false, asOf: '2027-01-06T09:00:00Z' } });
+  const second = late.of(stale.requests[1].state);
+  assert.equal(second.key, 'unknown');
+  assert.deepEqual(second.reasons, [{ key: 'document_old', detail: 'the document is not current' }]);
+  assert.deepEqual(second.lastKnown, { key: 'done', label: 'Done', at: '2027-01-06T09:00:00Z' });
+  for (const bad of [{ current: 'yes', asOf: '2027-01-07T09:10:00Z' }, { current: true }, 'current']) assert.throws(() => readFleetStates(fleetDoc(), { age: bad }), BoardError);
+});
+
 test('readFleetStates: what a teammate wrote is Reported, with who and when', () => {
-  const doc = fleetDoc(), states = readFleetStates(doc);
+  const doc = fleetDoc(), states = readFleetStates(doc, CURRENT);
   const entry = states.of(doc.entries[1].state), answer = states.of(doc.requests[0].answer.state);
   assert.equal(entry.label, 'Reported');
   assert.deepEqual(entry.reasons[0], { key: 'stored_value', detail: 'completed' });
@@ -80,7 +143,7 @@ test('readFleetStates: what a teammate wrote is Reported, with who and when', ()
 });
 
 test('readFleetStates: a source with a problem gives Unknown with its reason and its last time', () => {
-  const doc = fleetDoc(), old = readFleetStates(doc).of(doc.entries[3].state);
+  const doc = fleetDoc(), old = readFleetStates(doc, CURRENT).of(doc.entries[3].state);
   assert.equal(old.key, 'unknown');
   assert.equal(old.reasons[0].detail, 'the board is older than 24 hours');
   assert.equal(old.source.kind, 'unknown');
@@ -94,7 +157,7 @@ test('readFleetStates: last_known of an old source stands beside Unknown, as for
   const doc = fleetDoc();
   // The value decides. A name that says something else is not used.
   doc.entries[3].state.last_known = { value: 'in_progress', name: 'Done', at: '2027-01-05T11:00:00Z' };
-  const old = readFleetStates(doc).of(doc.entries[3].state);
+  const old = readFleetStates(doc, CURRENT).of(doc.entries[3].state);
   assert.equal(old.key, 'unknown');
   assert.deepEqual(old.lastKnown, { key: 'in-progress', label: 'In progress', at: '2027-01-05T11:00:00Z' });
   assert.match(html(StateSign, { state: old }), /Unknown<small class="cfc-quiet" data-last="">last known: In progress, 5 Jan, 11:00 UTC<\/small>/);
@@ -102,7 +165,7 @@ test('readFleetStates: last_known of an old source stands beside Unknown, as for
   const others = fleetDoc();
   others.entries[0].state.last_known = { value: 'queued', name: 'To do', at: '2027-01-05T11:00:00Z' };
   others.entries[3].state.last_known = { value: 'almost_done', name: 'In progress', at: '2027-01-05T11:00:00Z' };
-  const states = readFleetStates(others);
+  const states = readFleetStates(others, CURRENT);
   assert.equal(states.of(others.entries[0].state).lastKnown, null);
   assert.equal(states.of(others.entries[3].state).lastKnown, null);
   const noValue = fleetDoc();
@@ -119,7 +182,7 @@ test('readFleetStates: a value, a kind or a basis that this version does not kno
   doc.entries[2].state.kind = 'constructor';
   doc.requests[0].state.basis = 'guessed';
   doc.requests[1].state.value = null;
-  const states = readFleetStates(doc);
+  const states = readFleetStates(doc, CURRENT);
   assert.equal(states.of(doc.entries[0].state).reasons[0].key, 'value_not_known');
   assert.equal(states.of(doc.entries[2].state).key, 'unknown');
   assert.equal(states.of(doc.requests[0].state).reasons[0].key, 'basis_not_known');
@@ -127,7 +190,7 @@ test('readFleetStates: a value, a kind or a basis that this version does not kno
 });
 
 test('readFleetStates: a state that is not part of the document is drawn as Unknown', () => {
-  const doc = fleetDoc(), states = readFleetStates(doc);
+  const doc = fleetDoc(), states = readFleetStates(doc, CURRENT);
   const copy = { ...doc.entries[0].state };
   assert.equal(states.of(copy).key, 'unknown');
   assert.equal(states.of(state('request', 'done', 'Done', 'verified')).key, 'unknown');
