@@ -419,6 +419,10 @@
       "ownership": "managed"
     },
     {
+      "path": "tests/search-check.test.mjs",
+      "ownership": "managed"
+    },
+    {
       "path": "tsconfig.json",
       "ownership": "managed"
     },

@@ -1087,7 +1087,13 @@ async function searchablePages(root, artifacts, language, refuse) {
       content = JSON.parse(bytes.subarray(PAGEFIND_SIGNATURE.length).toString("utf8")).content;
     } catch { refuse(`fragment/${id}.pf_fragment`, "is not a readable page of the index"); }
     // Pagefind separates the words of a language without spaces by U+200B.
-    const words = [...new Set(String(content ?? "").split(/[\s\u200B]+/u))].filter((word) => /^[\p{L}\p{M}\p{N}]+$/u.test(word));
+    const pieces = [...new Set(String(content ?? "").split(/[\s\u200B]+/u))];
+    const isWord = (word) => /^[\p{L}\p{M}\p{N}]+$/u.test(word);
+    let words = pieces.filter(isWord);
+    // A page whose words all touch punctuation, such as `Ready.`, gives them
+    // without it. A word with punctuation inside, such as `read-only`, is
+    // left out.
+    if (words.length === 0) words = [...new Set(pieces.map((piece) => piece.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, "")))].filter(isWord);
     words.sort((left, right) => right.length - left.length);
     if (words.length) pages.push({ id, words: words.slice(0, SEARCH_TRIAL.words) });
   }
