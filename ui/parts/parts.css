@@ -1,0 +1,71 @@
+/* cf-ui parts: rules for the React parts that the sheet of the look does not have yet. Load it after cf-ui.css.
+   Roles only, no literal colour. Lengths that follow the density use --cf-pad and --cf-gap. */
+
+/* ---------- a title that opens something ---------- */
+.cfc-open { display: inline; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.cfc-open:hover { text-decoration: underline; }
+.cfc-tr .cfc-open.cfc-t { min-height: 24px; }
+
+/* ---------- board: a card that is a button ---------- */
+button.cfc-task { width: 100%; border: 0; font-family: inherit; text-align: left; cursor: pointer; }
+button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(var(--cf-lift)); }
+.cfc-task > small { color: var(--cf-text-muted); font-size: var(--cf-fs-1); }
+.cfc-column-e { padding: 4px 8px 8px; font-size: var(--cf-fs-1); }
+
+/* ---------- list ---------- */
+.cfc-rows-l { list-style: none; margin: 0; padding: 0; }
+.cfc-hd > button[data-sort] { color: var(--cf-text); font-weight: 600; }
+.cfc-hd > button[data-sort="ascending"]::after { content: "\2191"; }
+.cfc-hd > button[data-sort="descending"]::after { content: "\2193"; }
+
+/* ---------- due date with its history ---------- */
+.cfc-due { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cfc-due > small { font-size: var(--cf-fs-1); white-space: nowrap; }
+
+/* ---------- priority that the source does not hold ---------- */
+.cfc-pri[data-v="unknown"] { color: var(--cf-text-muted); }
+.cfc-place[data-none] { font-weight: 400; color: var(--cf-text-muted); }
+
+/* ---------- text that an agent wrote ---------- */
+.cfc-reported { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); font-size: var(--cf-fs-2); }
+.cfc-reported > p { margin: 0; }
+
+/* ---------- delivery card and project row ---------- */
+.cfc-delivery { gap: 10px; padding-bottom: var(--cf-pad); }
+.cfc-delivery > :not(.cfc-card-h) { padding-inline: var(--in); }
+.cfc-delivery > .cfc-card-h { padding-bottom: 0; }
+.cfc-delivery-m { display: grid; gap: 2px; }
+.cfc-delivery-m > .cfc-list { margin: 0; }
+.cfc-delivery-m > .cfc-list > .cfc-item { min-height: 0; padding-inline: 0; }
+.cfc-delivery-m > p { margin: 0; }
+.cfc-project { flex-wrap: wrap; gap: 8px var(--cf-gap); }
+.cfc-project > .cfc-grow { flex: 1 1 220px; min-width: 0; }
+.cfc-project > .cfc-stackbar { flex: 1 1 160px; min-width: 120px; }
+
+/* ---------- menu of a filter, opened by Base UI ---------- */
+.cfc-float { z-index: 40; }
+.cfc-float > .cfc-menu { min-width: 230px; max-width: calc(100vw - 24px); max-height: var(--available-height, 70vh); overflow: auto; }
+.cfc-menu > [role="menuitemcheckbox"] { cursor: pointer; }
+.cfc-menu > [role="menuitemcheckbox"]::after { content: ""; width: 5px; height: 9px; margin: 0 4px 3px 6px; border: solid transparent; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.cfc-menu > [role="menuitemcheckbox"][aria-checked="true"] { font-weight: 600; }
+.cfc-menu > [role="menuitemcheckbox"][aria-checked="true"]::after { border-color: currentColor; }
+.cfc-menu > [data-highlighted] { background: var(--cf-tone-in); }
+.cfc-menu > :focus-visible { outline: 2px solid var(--cf-focus); outline-offset: -2px; }
+
+/* ---------- side panel ---------- */
+.cfc-side-back { position: fixed; inset: 0; z-index: 40; background: color-mix(in srgb, var(--cf-text) 28%, transparent); }
+.cfc-side { position: fixed; z-index: 41; inset: 12px 12px 12px auto; width: min(440px, calc(100vw - 24px)); overflow: auto; color: var(--cf-text); transition: transform var(--cf-dur-2) var(--cf-ease), opacity var(--cf-dur-2) var(--cf-ease); }
+.cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: translateX(24px); opacity: 0; }
+.cfc-side-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cfc-side-h > :first-child { margin: 0; }
+@media (max-width: 520px) {
+  .cfc-side { inset: auto 0 0 0; width: 100%; max-height: 85vh; border-end-start-radius: 0; border-end-end-radius: 0; }
+  .cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: translateY(24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cfc-side, .cfc-side-back, button.cfc-task { transition: none !important; }
+  .cfc-side[data-starting-style], .cfc-side[data-ending-style] { transform: none; }
+  button.cfc-task:hover { transform: none; }
+}
+:root[data-cf-motion="off"] .cfc-side[data-starting-style], :root[data-cf-motion="off"] .cfc-side[data-ending-style] { transform: none; }
+@media (forced-colors: active) { .cfc-side, .cfc-reported { outline: 1px solid CanvasText; outline-offset: -1px; } }
