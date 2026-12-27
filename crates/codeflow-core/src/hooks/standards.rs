@@ -23,6 +23,15 @@ fn conventional_re() -> &'static Regex {
     })
 }
 
+/// The prefix accepted by `commit_impact` in `scripts/release.py`.
+fn release_subject_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^(?P<type>[a-z][a-z0-9-]*)(?:\([^\n)]*\))?(?P<bang>!)?:")
+            .expect("valid regex")
+    })
+}
+
 /// AI attribution trailers and lines (charter §6.4: `Co-Authored-By` AI
 /// trailers, "Generated with …" lines, robot emoji).
 fn attribution_res() -> &'static [(Regex, &'static str)] {
@@ -70,6 +79,22 @@ const FORMAT_EXEMPT_PREFIXES: &[&str] = &["Revert ", "Reapply ", "fixup!", "squa
 /// subject), otherwise the reason it fails.
 #[must_use]
 pub fn check_commit_format(subject: &str, allowed_types: &[String]) -> Option<String> {
+    check_release_type(subject, allowed_types).or_else(|| check_subject_shape(subject))
+}
+
+/// Report a conventional type that is absent from the policy whitelist.
+pub(super) fn check_release_type(subject: &str, allowed_types: &[String]) -> Option<String> {
+    let caps = release_subject_re().captures(subject)?;
+    let ctype = &caps["type"];
+    (!allowed_types.iter().any(|t| t == ctype)).then(|| {
+        format!(
+            "commit type {ctype:?} is not in the policy whitelist ({})",
+            allowed_types.join(", ")
+        )
+    })
+}
+
+pub(super) fn check_subject_shape(subject: &str) -> Option<String> {
     if FORMAT_EXEMPT_PREFIXES
         .iter()
         .any(|p| subject.starts_with(p))
@@ -81,13 +106,6 @@ pub fn check_commit_format(subject: &str, allowed_types: &[String]) -> Option<St
             "subject does not match `type(scope): description` — got {subject:?}"
         ));
     };
-    let ctype = &caps["type"];
-    if !allowed_types.iter().any(|t| t == ctype) {
-        return Some(format!(
-            "commit type {ctype:?} is not in the policy whitelist ({})",
-            allowed_types.join(", ")
-        ));
-    }
     if caps["desc"].trim_end().ends_with('.') {
         return Some("subject must not end with a trailing period".to_string());
     }
@@ -124,13 +142,20 @@ pub fn check_subject_separator(message: &str) -> Option<String> {
 /// clean, otherwise the reason.
 #[must_use]
 pub fn check_breaking_footer(subject: &str, message: &str) -> Option<String> {
-    if conventional_re()
+    if release_subject_re()
         .captures(subject)
         .is_some_and(|c| c.name("bang").is_some())
     {
         return None;
     }
-    for line in message.lines() {
+    let mut in_body = false;
+    let mut lines = message.trim_start_matches(['\r', '\n']).lines();
+    lines.next();
+    while let Some(line) = lines.next() {
+        if line.trim().is_empty() {
+            in_body = true;
+            continue;
+        }
         // A footer sits at column 0 (no indentation) — matching what versioning
         // tooling (git-cliff and similar) actually recognizes; an indented line
         // is not a footer, so it is neither a breaking signal nor a mis-case.
@@ -147,15 +172,36 @@ pub fn check_breaking_footer(subject: &str, message: &str) -> Option<String> {
             continue;
         }
         let token = &line[..token_len];
-        if token != "BREAKING CHANGE" && token != "BREAKING-CHANGE" {
+        let text = line[token_len..].strip_prefix(':');
+        if !in_body
+            || !matches!(token, "BREAKING CHANGE" | "BREAKING-CHANGE")
+            || text.is_none_or(|text| {
+                text.trim().is_empty() && !lines.clone().any(|line| !line.trim().is_empty())
+            })
+        {
             return Some(format!(
-                "breaking-change footer {token:?} must be exactly `BREAKING CHANGE:` or \
-                 `BREAKING-CHANGE:` (uppercase) to register as a breaking change — \
-                 otherwise it is silently treated as non-breaking"
+                "breaking-change footer {token:?} must use `BREAKING CHANGE:` or \
+                 `BREAKING-CHANGE:` with a description after the subject's blank line"
             ));
         }
     }
     None
+}
+
+/// Report a subject with a breaking marker that the release parser cannot read.
+pub(super) fn check_breaking_subject(subject: &str) -> Option<String> {
+    if release_subject_re().is_match(subject) {
+        return None;
+    }
+    let prefix = subject.split_once(':').map_or_else(
+        || subject.split_ascii_whitespace().next().unwrap_or_default(),
+        |(prefix, _)| prefix,
+    );
+    // Exempt ordinary prose and exclamation marks inside a scope.
+    let marker = prefix.rsplit_once(')').map_or(prefix, |(_, suffix)| suffix);
+    (marker.trim_end().ends_with('!') || marker.contains("!(")).then(|| {
+        "breaking-change subject must use `type!: description` or `type(scope)!: description`".into()
+    })
 }
 
 /// Check the subject-line length budget (ADR-0020, the restored v1 standard):
@@ -463,7 +509,7 @@ fn over_bullet_budget(bullets: u32, max_bullets: u32) -> Option<String> {
 /// declared surface without any marker earns a warn.
 #[must_use]
 pub fn breaking_marker_present(subject: &str, message: &str) -> bool {
-    if conventional_re()
+    if release_subject_re()
         .captures(subject)
         .is_some_and(|c| c.name("bang").is_some())
     {

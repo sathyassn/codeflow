@@ -528,7 +528,10 @@ fn the_guard_refuses_each_commit_creating_command_at_a_root_off_its_branch() {
     let dir = tempfile::tempdir().unwrap();
     let root = repo_with_commit(&dir.path().join("r"));
     git(&root, &["switch", "--quiet", "-c", "feat/x"]);
-    let policy = GitPolicy::default();
+    let policy = GitPolicy {
+        root_checkout_commits: PolicyLevel::Block,
+        ..GitPolicy::default()
+    };
     // git-guard reads the mailbox `git am` applies (TSK-1390); this one
     // changes an ordinary file.
     let mailbox = dir.path().join("patch.mbox");
@@ -568,6 +571,17 @@ fn the_guard_refuses_each_commit_creating_command_at_a_root_off_its_branch() {
             root.display()
         )
     );
+}
+
+#[test]
+fn the_guard_warns_by_default_for_a_commit_off_the_root_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = repo_with_commit(&dir.path().join("r"));
+    git(&root, &["switch", "--quiet", "-c", "feat/x"]);
+    let violations = guard(&root, &GitPolicy::default(), "git commit -m x");
+    let hits = rule_hits(&violations);
+    assert_eq!(hits.len(), 1, "{violations:?}");
+    assert_eq!(hits[0].level, PolicyLevel::Warn);
 }
 
 #[test]
@@ -738,7 +752,10 @@ fn the_hook_blocks_each_marker_and_warns_without_one_or_with_the_override() {
     let dir = tempfile::tempdir().unwrap();
     let root = repo_with_commit(&dir.path().join("r"));
     git(&root, &["switch", "--quiet", "-c", "feat/x"]);
-    let policy = GitPolicy::default();
+    let policy = GitPolicy {
+        root_checkout_commits: PolicyLevel::Block,
+        ..GitPolicy::default()
+    };
     let head = format!(
         "a commit at the root checkout of {} on 'feat/x'; its root branch is 'main' (the \
          default branch, from git.protected_branches); ",
@@ -821,7 +838,7 @@ fn the_pre_commit_and_pre_merge_commit_hooks_judge_the_root_checkout() {
     let root = repo_with_commit(&dir.path().join("r"));
     git(&root, &["switch", "--quiet", "-c", "feat/x"]);
     let policy = GitPolicy::default();
-    let expected = hook_level(PolicyLevel::Block, actor(&process_env));
+    let expected = PolicyLevel::Warn;
     for report in [
         crate::hooks::git_hook::pre_commit(&root, &policy, false, false).unwrap(),
         crate::hooks::git_hook::pre_merge_commit(&root, &policy, false, false).unwrap(),
@@ -1869,7 +1886,7 @@ fn r16_repository_reports_do_not_hide_malformed_head() {
 fn the_policy_defaults_leave_a_single_repository_on_its_default_branch() {
     let p = GitPolicy::default();
     assert_eq!(p.root_branch, "");
-    assert_eq!(p.root_checkout_commits, PolicyLevel::Block);
+    assert_eq!(p.root_checkout_commits, PolicyLevel::Warn);
     assert_eq!(
         p.worktree_locations,
         DEFAULT_WORKTREE_LOCATIONS.map(String::from).to_vec()

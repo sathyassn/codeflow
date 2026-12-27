@@ -619,11 +619,41 @@ fn required_criteria_cannot_close_with_a_waiver_or_unshown_journey() {
     );
 }
 
+#[test]
+fn record_form_warns_but_an_illegal_transition_blocks_in_ci() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let branch = "feat/record-shape";
+    let reviewed = code_change(root, branch, "pub fn work() {}\n");
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "blocked", OWN_JOURNEY, "Pending."),
+    );
+    commit(root, "docs(records): mark the task blocked");
+    let result = ci_push(root, branch);
+    assert_passes(&result, "blocked task without Blocker prose");
+    assert!(result.1.contains("needs a `## Blocker`"), "{}", result.1);
+
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    assert_blocks(
+        &ci_push(root, branch),
+        "closing a blocked task directly",
+        &["blocked -> complete"],
+    );
+}
+
 /// AC-1, AC-6: `task status complete` applies the same binding before it
 /// writes; `warn` completes with a warning.
 #[test]
 fn task_status_complete_binds_the_block() {
-    for (policy, blocks) in [("", true), (", \"work_records\": \"warn\"", false)] {
+    for policy in ["", ", \"work_records\": \"warn\""] {
         let dir = repo(&[("TSK-001", OWN_JOURNEY)], policy);
         let root = dir.path();
         let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
@@ -653,14 +683,9 @@ fn task_status_complete_binds_the_block() {
             result.1
         );
         let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
-        if blocks {
-            assert_ne!(result.0, 0, "block level refuses: {}", result.1);
-            assert!(result.1.contains(SCOPE), "scope note: {}", result.1);
-            assert!(record.contains("status: in_progress"), "{record}");
-        } else {
-            assert_eq!(result.0, 0, "warn level completes: {}", result.1);
-            assert!(record.contains("status: complete"), "{record}");
-        }
+        assert_ne!(result.0, 0, "stale review refuses: {}", result.1);
+        assert!(result.1.contains(SCOPE), "scope note: {}", result.1);
+        assert!(record.contains("status: in_progress"), "{record}");
     }
 }
 

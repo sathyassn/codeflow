@@ -458,6 +458,9 @@ catalog! {
     /// An older record that breaks a rule its baseline exempts.
     RECORD_BASELINE_EXEMPT = Step::Edit("{path}"),
         "an older record keeps its baseline exemption, so this only warns; fix it in {path}, since its next status change applies the rules in full";
+    /// A work record with a presentation issue.
+    RECORD_SHAPE = Step::Edit("{path}"),
+        "edit {path} to include the details named in the warning";
 
     /// A range that introduces or edits the work-records baseline list.
     BASELINE_REVIEW = Step::Edit(".codeflow/project.toml"),
@@ -601,6 +604,9 @@ catalog! {
     /// Emoji in a PR body.
     PR_EMOJI = Step::Codeflow("codeflow ci"),
         "remove emoji from the pull request body (charter §6.4); `codeflow ci --pr-body-file <body.md>` checks the new text";
+    /// A pull request citing identifiers that only resolve in a local ledger.
+    COORD_LEDGER_CITATION = Step::Codeflow("codeflow ci"),
+        "name the task, pull request or commit; `codeflow ci --pr-body-file <body.md>` checks the new text";
     /// A missing or empty PR body.
     PR_BODY_MISSING = Step::Codeflow("codeflow ci"),
         "write the pull request body from the PR template, then check it with `codeflow ci --pr-body-file <body.md>`";

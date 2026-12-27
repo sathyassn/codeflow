@@ -1373,7 +1373,11 @@ fn run_checks(args: &CiArgs) -> i32 {
             args.blocking_rules_out.as_deref(),
         );
         let body = adopter::supply_sections(adoption.profile.as_ref(), body);
-        let class = change.unwrap_or(ChangeClass::CODE);
+        let class = if matches!(work_class, Some(classification::Class::Code)) {
+            ChangeClass::CODE
+        } else {
+            change.unwrap_or(ChangeClass::CODE)
+        };
         // The hosted workflows pass the base as a commit id, so the branch
         // the pull request merges into (`--into`, or the host's PR-target
         // environment) decides protection as much as a named base does.
@@ -1727,7 +1731,7 @@ fn review_row_check(
         Err(error) => {
             return Some(Violation::new(
                 codeflow_core::workgraph::acceptance::BINDING_RULE,
-                git.work_records_level(),
+                PolicyLevel::Block,
                 format!("cannot read {task_id}'s record to check its review row: {error}"),
                 codeflow_core::remedy::REVIEW_ROW_BINDING.with(&[("sha", head)]),
             ))
@@ -2928,10 +2932,11 @@ fn evaluate_pr_body(git: &GitPolicy, body: &str) -> Vec<Violation> {
     }
     out.extend(standards::pr_body_policy_character(git, body));
     if codeflow_core::validate::docs::ledger_citation(body).is_some() {
-        out.push(Violation::always_blocking(
+        out.push(Violation::new(
             "coord.ledger_citation",
+            PolicyLevel::Warn,
             "PR body cites a coordination ledger id (an FU, LN or WS id)".to_string(),
-            "name the task, pull request or commit instead; FU, LN and WS ids are local to one clone's coordination ledger (ADR-0086)",
+            codeflow_core::remedy::COORD_LEDGER_CITATION.remedy(),
         ));
     }
     out
@@ -4691,29 +4696,36 @@ mod tests {
     }
 
     #[test]
-    fn malformed_subject_blocks() {
+    fn malformed_subject_warns() {
         let commits = vec![commit("aaaa1111", "Added some stuff")];
         let v = evaluate_commits(&git(), &commits);
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].violation.rule, "git.commit_format");
-        assert_eq!(v[0].violation.level, PolicyLevel::Block);
+        assert_eq!(v[0].violation.level, PolicyLevel::Warn);
         assert_eq!(v[0].sha.as_deref(), Some("aaaa1111"));
     }
 
     #[test]
-    fn ai_attribution_trailer_blocks() {
+    fn ai_attribution_trailer_warns_unless_configured_to_block() {
         let msg = "feat: add thing\n\nCo-Authored-By: Claude Fable 5 <noreply@anthropic.com>";
-        let v = evaluate_commits(&git(), &[commit("cccc3333", msg)]);
-        assert!(v.iter().any(|t| t.violation.rule == "git.ai_attribution"));
-        assert!(any_blocking(
-            &v.iter().map(|t| t.violation.clone()).collect::<Vec<_>>()
-        ));
+        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+            let g = GitPolicy {
+                ai_attribution: level,
+                ..git()
+            };
+            let v = evaluate_commits(&g, &[commit("cccc3333", msg)]);
+            assert!(v.iter().any(|t| {
+                t.violation.rule == "git.ai_attribution" && t.violation.level == level
+            }));
+        }
     }
 
     #[test]
-    fn emoji_in_subject_blocks() {
+    fn emoji_in_subject_warns() {
         let v = evaluate_commits(&git(), &[commit("dddd4444", "feat: ship it \u{1F680}")]);
-        assert!(v.iter().any(|t| t.violation.rule == "git.commit_emoji"));
+        assert!(v.iter().any(|t| {
+            t.violation.rule == "git.commit_emoji" && t.violation.level == PolicyLevel::Warn
+        }));
     }
 
     #[test]
@@ -4900,13 +4912,14 @@ mod tests {
     // -- PR body ----------------------------------------------------------
 
     #[test]
-    fn pr_body_attribution_and_emoji_block() {
+    fn pr_body_attribution_and_emoji_warn_by_default() {
         let v = evaluate_pr_body(
             &git(),
             "Summary\n\nGenerated with [Claude Code](x) \u{2728}",
         );
-        assert!(v.iter().any(|x| x.rule == "git.ai_attribution"));
-        assert!(v.iter().any(|x| x.rule == "git.commit_emoji"));
+        for rule in ["git.ai_attribution", "git.commit_emoji"] {
+            assert!(v.iter().any(|x| x.rule == rule && x.level == PolicyLevel::Warn));
+        }
     }
 
     #[test]
@@ -4915,14 +4928,14 @@ mod tests {
     }
 
     /// TSK-422 AC-8: a pull request body that cites a coordination ledger
-    /// id is refused; CI reads only the body text, never the ledger.
+    /// id warns; CI reads the body text.
     #[test]
-    fn pr_body_citing_a_ledger_id_blocks() {
+    fn pr_body_citing_a_ledger_id_warns() {
         for planted in ["FU-001", "LN-002", "WS-003"] {
             let found = evaluate_pr_body(&git(), &format!("Closes the ask in {planted}."));
             assert!(
                 found.iter().any(|v| v.rule == "coord.ledger_citation"
-                    && v.level == PolicyLevel::Block
+                    && v.level == PolicyLevel::Warn
                     && !v.message.contains(planted)),
                 "{planted}: {found:?}"
             );

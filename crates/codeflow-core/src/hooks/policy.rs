@@ -372,6 +372,12 @@ pub struct GitPolicy {
     /// keeps the stricter level there.
     #[serde(skip)]
     pub commit_body_set: bool,
+    /// Whether the file explicitly sets the subject format level.
+    #[serde(skip)]
+    pub commit_format_set: bool,
+    /// Whether the file explicitly sets the length level.
+    #[serde(skip)]
+    pub commit_length_set: bool,
     /// Any local update of a protected branch ref that did not come from the
     /// remote — the harness-agnostic backstop enforced by git's
     /// `reference-transaction` hook (ADR-0007). Catches what classic client
@@ -448,7 +454,7 @@ pub struct GitPolicy {
     /// `commit_subject_max_len` (ADR-0020, note of 2026-12-23). Level
     /// (off/warn/allow/block); default `warn`: a long title is noted and the
     /// commit goes on, while the type stays under `commit_format`. It is
-    /// never stricter than `commit_format`; read it through
+    /// independent when configured; read it through
     /// [`GitPolicy::commit_length_level`]. The shipped policy file does not
     /// list it, so an older binary never meets the key.
     pub commit_length: PolicyLevel,
@@ -774,10 +780,12 @@ impl Default for GitPolicy {
             agent_remote_urls: Vec::new(),
             landed_default_branch: None,
             commit_body_set: false,
+            commit_format_set: false,
+            commit_length_set: false,
             local_ref_protection: PolicyLevel::Block,
             hook_integrity: PolicyLevel::Block,
             root_branch: String::new(),
-            root_checkout_commits: PolicyLevel::Block,
+            root_checkout_commits: PolicyLevel::Warn,
             worktree_locations: crate::root_checkout::DEFAULT_WORKTREE_LOCATIONS
                 .iter()
                 .map(ToString::to_string)
@@ -795,7 +803,7 @@ impl Default for GitPolicy {
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
-            commit_format: PolicyLevel::Block,
+            commit_format: PolicyLevel::Warn,
             commit_length: PolicyLevel::Warn,
             commit_types: [
                 "feat", "fix", "docs", "refactor", "test", "chore", "ci", "perf", "build", "revert",
@@ -820,8 +828,8 @@ impl Default for GitPolicy {
             commit_ticket_pattern: String::new(),
             // Empty by default: consumers declare their own contract surfaces.
             breaking_watch_paths: Vec::new(),
-            ai_attribution: PolicyLevel::Block,
-            commit_emoji: PolicyLevel::Block,
+            ai_attribution: PolicyLevel::Warn,
+            commit_emoji: PolicyLevel::Warn,
             policy_characters: PolicyLevel::Warn,
             pr_sections: PolicyLevel::Warn,
             pr_release_impact: PolicyLevel::Warn,
@@ -877,23 +885,21 @@ impl GitPolicy {
         }
     }
 
-    /// The level of the title lengths: `commit_length`, never stricter than
-    /// `commit_format`, so a project that lowered or switched off the format
-    /// check does not meet its lengths at a higher level.
+    /// An explicit length setting takes precedence. Without one, turning off
+    /// subject formatting also disables the default length warning.
     #[must_use]
     pub fn commit_length_level(&self) -> PolicyLevel {
-        self.commit_length.lower(self.commit_format)
+        if self.commit_length_set || self.commit_length != PolicyLevel::Warn {
+            self.commit_length
+        } else {
+            self.commit_length.lower(self.commit_format)
+        }
     }
 
-    /// The effective `pr_one_task` level: `warn` when the policy says so,
-    /// `block` otherwise, so no value switches the check off.
+    /// Task line form warns. Existing configurations may still spell `block`.
     #[must_use]
     pub fn pr_one_task_level(&self) -> PolicyLevel {
-        if self.pr_one_task == PolicyLevel::Warn {
-            PolicyLevel::Warn
-        } else {
-            PolicyLevel::Block
-        }
+        PolicyLevel::Warn
     }
 
     /// The effective `work_planning` level: `warn` when the policy says so,
@@ -1048,6 +1054,7 @@ impl GitPolicy {
             return self.commit_body;
         }
         if !self.commit_body_set
+            || !self.commit_format_set
             || self.commit_body == PolicyLevel::Block
             || self.commit_format == PolicyLevel::Block
         {
@@ -1230,6 +1237,8 @@ impl Policy {
         let mut policy: Self = serde_json::from_str(text)?;
         let raw: serde_json::Value = serde_json::from_str(text)?;
         policy.git.commit_body_set = super::adoption::git_key_present(&raw, "commit_body");
+        policy.git.commit_format_set = super::adoption::git_key_present(&raw, "commit_format");
+        policy.git.commit_length_set = super::adoption::git_key_present(&raw, "commit_length");
         Ok(policy)
     }
 
@@ -1493,7 +1502,7 @@ mod tests {
         assert_eq!(g.merge_to_protected, PolicyLevel::Block);
         assert_eq!(g.pr_merge_to_protected, PolicyLevel::Block);
         assert_eq!(g.local_ref_protection, PolicyLevel::Block);
-        assert_eq!(g.commit_format, PolicyLevel::Block);
+        assert_eq!(g.commit_format, PolicyLevel::Warn);
         assert_eq!(g.commit_types.len(), 10);
         // The rules of form warn (operator decision of 2026-12-23): title
         // lengths, body, branch name, PR sections and Summary, planning order
@@ -1519,8 +1528,8 @@ mod tests {
         assert!(g.allowed_footer_tokens().is_empty());
         // The contract-surface tripwire ships empty — consumers declare their own.
         assert!(g.breaking_watch_paths.is_empty());
-        assert_eq!(g.ai_attribution, PolicyLevel::Block);
-        assert_eq!(g.commit_emoji, PolicyLevel::Block);
+        assert_eq!(g.ai_attribution, PolicyLevel::Warn);
+        assert_eq!(g.commit_emoji, PolicyLevel::Warn);
         // A writing guideline: it reports, and only a project that opts in
         // (CodeFlow itself) blocks on it.
         assert_eq!(g.policy_characters, PolicyLevel::Warn);

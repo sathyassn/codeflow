@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::lifecycle::{judge_change, working_context, Baseline, ChangeContext, Graph, RecordView};
+use super::lifecycle::{
+    judge_change, working_context, Baseline, ChangeContext, Graph, LifecycleProblem, RecordView,
+};
 use super::record_text::{scan_record, section_span, LineKind};
 use super::work_start::RecordKind;
 
@@ -179,15 +181,26 @@ pub fn set_status(
             shipped: None,
         },
     );
-    if !verdict.is_clean() {
-        return Err(VerbError::Refused(verdict.errors));
+    let mut warnings = Vec::new();
+    let mut errors = Vec::new();
+    for finding in verdict.problems() {
+        match &finding.problem {
+            LifecycleProblem::Shape(_) => warnings.push(crate::remedy::Finding::new(
+                finding.to_string(),
+                crate::remedy::RECORD_SHAPE.with(&[("path", &after.path)]),
+            )),
+            LifecycleProblem::State(_) => errors.push(finding.to_string()),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(VerbError::Refused(errors));
     }
     if !written {
         return Err(vocabulary_error());
     }
-    let mut warnings = verdict.warnings;
+    warnings.extend(verdict.warnings);
     if change.target == "complete" {
-        bind_completion_of(repo_root, kind, &graph, &after, change, &mut warnings)?;
+        bind_completion_of(repo_root, kind, &graph, &after, change)?;
     }
     replace_if_unchanged(repo_root, &record.path, digest.as_slice(), &proposed)?;
     Ok(VerbOutcome {
@@ -266,7 +279,6 @@ fn bind_completion_of(
     graph: &Graph,
     after: &RecordView,
     change: &StatusChange,
-    warnings: &mut Vec<crate::remedy::Finding>,
 ) -> Result<(), VerbError> {
     if kind == RecordKind::Task {
         let repo = git2::Repository::discover(repo_root)
@@ -298,15 +310,7 @@ fn bind_completion_of(
             );
             return Err(VerbError::Refused(refused));
         }
-        let remedy =
-            crate::remedy::ACCEPTANCE_BINDING.with(&[("note", super::acceptance::SCOPE_NOTE)]);
-        gate_binding(
-            repo_root,
-            findings,
-            super::acceptance::SCOPE_NOTE,
-            &remedy,
-            warnings,
-        )?;
+        require_binding(findings, super::acceptance::SCOPE_NOTE)?;
     }
     if kind == RecordKind::Epic {
         // An epic is never reopened: its route corrects the block.
@@ -315,42 +319,18 @@ fn bind_completion_of(
             ("note", super::acceptance::SCOPE_NOTE),
         ]);
         let tail = format!("clear it: {}", &*remedy);
-        gate_binding(
-            repo_root,
-            epic_binding(repo_root, after),
-            &tail,
-            &remedy,
-            warnings,
-        )?;
+        require_binding(epic_binding(repo_root, after), &tail)?;
     }
     Ok(())
 }
 
-/// Refuse binding findings, closed by `tail`, where `git.work_records`
-/// blocks, and carry them with `remedy` as warnings where it warns.
-fn gate_binding(
-    repo_root: &Path,
-    findings: Vec<String>,
-    tail: &str,
-    remedy: &crate::remedy::Remedy,
-    warnings: &mut Vec<crate::remedy::Finding>,
-) -> Result<(), VerbError> {
+/// Refuse a completion whose reviewed result cannot be bound.
+fn require_binding(mut findings: Vec<String>, tail: &str) -> Result<(), VerbError> {
     if findings.is_empty() {
         return Ok(());
     }
-    let (policy, _) = crate::hooks::policy::Policy::load_effective(repo_root)
-        .map_err(|error| VerbError::Refused(vec![error]))?;
-    if policy.git.work_records_level() == crate::hooks::PolicyLevel::Block {
-        let mut refused = findings;
-        refused.push(tail.to_string());
-        return Err(VerbError::Refused(refused));
-    }
-    warnings.extend(
-        findings
-            .into_iter()
-            .map(|finding| crate::remedy::Finding::new(finding, remedy.clone())),
-    );
-    Ok(())
+    findings.push(tail.to_string());
+    Err(VerbError::Refused(findings))
 }
 
 /// The binding of an epic's own acceptance block (R-33, R-60), with the

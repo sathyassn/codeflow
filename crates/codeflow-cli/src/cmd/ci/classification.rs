@@ -126,6 +126,8 @@ fn epic_list(value: &str) -> Option<TaskLine> {
 /// The class a pull request resolved to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Class {
+    /// Ordinary code with no work record selected by the request.
+    Code,
     /// Tracked work for the task named in the body.
     Tracked { task_id: String },
     /// Only the scanner's ignore file; dependency readiness does not block
@@ -303,18 +305,6 @@ fn first_listed_task(value: &str) -> Option<String> {
 /// through is tied to exactly the work its body names.
 fn one_task_refuses(input: &Input<'_>) -> bool {
     input.one_task == PolicyLevel::Block || is_secret_scan_exemption(input.files)
-}
-
-impl<'a> Input<'a> {
-    /// The same pull request with `git.pr_one_task` at `warn`.
-    fn at_warn(&self) -> Input<'a> {
-        Input {
-            branch_task: self.branch_task.clone(),
-            epic_line: self.epic_line.clone(),
-            one_task: PolicyLevel::Warn,
-            ..*self
-        }
-    }
 }
 
 /// The fault of form [`one_task`] found, as `codeflow ci` prints it when
@@ -673,7 +663,6 @@ fn names_its_unit(
 /// unreadable tracking state or invalid unit name before dispatch can return.
 fn classification_applies(
     root: &Path,
-    git: &GitPolicy,
     body: &str,
     branch: &str,
     range: Option<&Range<'_>>,
@@ -686,7 +675,7 @@ fn classification_applies(
                 Ok(true) => {},
                 Ok(false) => push_one_task(
                     tagged,
-                    git.pr_one_task_level(),
+                    PolicyLevel::Warn,
                     "the PR must have exactly one non-empty, non-placeholder Task: unit name matching its branch".into(),
                 ),
                 Err(error) => push(tagged, RULE, error, HINT),
@@ -721,7 +710,7 @@ pub(super) fn dispatch(
     ran: &mut Vec<&str>,
 ) -> Option<Class> {
     ran.push("classification");
-    if !classification_applies(root, git, body, branch, range, tagged) {
+    if !classification_applies(root, body, branch, range, tagged) {
         return None;
     }
     let Some(range) = range else {
@@ -780,22 +769,39 @@ pub(super) fn dispatch(
     if let Some(note) = one_task_note(&input) {
         push_one_task(tagged, input.one_task, note);
     }
-    let judge = |input: &Input<'_>| judged_class(input, (root, range), &changes, release);
-    let class = match judge(&input) {
+    let class = match judged_class(&input, (root, range), &changes, release) {
         Ok(class) => class,
+        Err(reason)
+            if release.is_none()
+                && !is_secret_scan_exemption(&files)
+                && !branch.starts_with("integration/")
+                && matches!(reason.as_str(), NO_LINE | NOT_AN_ID | SEVERAL_TASKS) =>
+        {
+            push_one_task(
+                tagged,
+                PolicyLevel::Warn,
+                format!("unclassified pull request: {reason}; applying the code checks"),
+            );
+            Class::Code
+        }
         Err(reason) => {
-            let message = format!("unclassified pull request: {reason}");
-            // The command helps only where `warn` really gives a class.
-            if input.one_task == PolicyLevel::Block && judge(&input.at_warn()).is_ok() {
-                push_one_task(tagged, input.one_task, message);
-            } else {
-                push(tagged, RULE, message, HINT);
-            }
+            push(
+                tagged,
+                RULE,
+                format!("unclassified pull request: {reason}"),
+                HINT,
+            );
             return None;
         }
     };
     announce(&class, epic_line.as_ref(), &task_shown(root, range, &input));
     match &class {
+        Class::Code => {
+            if branch.starts_with("spike/") {
+                spike_paths("", &files, tagged);
+            }
+            range_journey(root, git, "", range, tagged);
+        }
         Class::Tracked { task_id } | Class::SecretScanExemption(ExemptionWork::Task(task_id)) => {
             let anchor = Anchor {
                 own_branch: input.branch_task.as_deref() == Some(task_id.as_str()),
@@ -999,6 +1005,7 @@ fn announce(class: &Class, line: Option<&EpicLineResult>, shown: &dyn Fn(&str) -
         .and_then(|result| result.as_ref().ok())
         .map(|(_, report)| report);
     match class {
+        Class::Code => println!("codeflow ci: pull request class: code"),
         // The task is the body's own text unless a record vouches for it, so
         // only the epic, which `epic_problem` has checked, is named.
         Class::SecretScanExemption(ExemptionWork::Task(_)) => println!(
@@ -1363,6 +1370,15 @@ fn journey(
     }) else {
         return;
     };
+    if task_id.is_empty() {
+        push(
+            tagged,
+            JOURNEY_RULE,
+            format!("{path} is {member}; the change needs a task with a journey criterion"),
+            "name a task with a `(journey)` criterion on the `Task:` line",
+        );
+        return;
+    }
     let message = match journey_requirement_at(root, head, task_id) {
         Ok(problem) => problem.map(|problem| format!("{problem} ({path} is {member})")),
         Err(error) => Some(format!("cannot read the task at the head: {error}")),

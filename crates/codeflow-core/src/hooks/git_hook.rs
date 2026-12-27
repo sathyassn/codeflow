@@ -380,20 +380,26 @@ fn scan_staged(
 // commit-msg
 // ---------------------------------------------------------------------------
 
-/// The `commit_format` sub-checks: conventional shape, the blank line after
-/// the subject and the breaking-footer casing at the `commit_format` level,
-/// and the title lengths (ADR-0020) at the `commit_length` level. Split out to
-/// keep [`commit_msg`] readable; only called when `commit_format` is active.
+/// Check release markers, then apply the configured levels for message shape.
 fn push_format_violations(
     policy: &GitPolicy,
     subject: &str,
     cleaned: &str,
     report: &mut StageReport,
 ) {
-    if let Some(reason) = standards::check_commit_format(subject, &policy.commit_types) {
+    let unknown_type = standards::check_release_type(subject, &policy.commit_types);
+    let format = if unknown_type.is_some() {
+        PolicyLevel::Block
+    } else {
+        policy.commit_format
+    };
+    if let Some(reason) = unknown_type
+        .or_else(|| standards::check_subject_shape(subject))
+        .filter(|_| format.is_active())
+    {
         report.violations.push(Violation::new(
             "git.commit_format",
-            policy.commit_format,
+            format,
             reason,
             crate::remedy::COMMIT_TYPE.with(&[("types", &policy.commit_types.join(", "))]),
         ));
@@ -416,7 +422,9 @@ fn push_format_violations(
             ]),
         ));
     }
-    if let Some(reason) = standards::check_subject_separator(cleaned) {
+    if let Some(reason) =
+        standards::check_subject_separator(cleaned).filter(|_| policy.commit_format.is_active())
+    {
         report.violations.push(Violation::new(
             "git.commit_format",
             policy.commit_format,
@@ -424,10 +432,12 @@ fn push_format_violations(
             crate::remedy::COMMIT_BLANK_LINE.remedy(),
         ));
     }
-    if let Some(reason) = standards::check_breaking_footer(subject, cleaned) {
+    if let Some(reason) = standards::check_breaking_subject(subject)
+        .or_else(|| standards::check_breaking_footer(subject, cleaned))
+    {
         report.violations.push(Violation::new(
             "git.commit_format",
-            policy.commit_format,
+            PolicyLevel::Block,
             reason,
             crate::remedy::COMMIT_BREAKING_FOOTER.remedy(),
         ));
@@ -599,9 +609,7 @@ pub fn commit_msg_from(
         return report;
     }
 
-    if policy.commit_format.is_active() {
-        push_format_violations(policy, subject, &cleaned, &mut report);
-    }
+    push_format_violations(policy, subject, &cleaned, &mut report);
 
     let body_exempt = source
         .committed_sha()
@@ -2279,30 +2287,40 @@ mod tests {
     }
 
     #[test]
-    fn test_commit_msg_malformed_subject_blocked() {
+    fn test_commit_msg_malformed_subject_warns() {
         let report = commit_msg(&GitPolicy::default(), "Added stuff\n", false);
         assert_eq!(report.violations[0].rule, "git.commit_format");
-        assert_eq!(report.violations[0].level, PolicyLevel::Block);
+        assert_eq!(report.violations[0].level, PolicyLevel::Warn);
     }
 
     #[test]
-    fn test_commit_msg_attribution_blocked() {
-        // AC #13: attribution trailer blocked at commit-msg.
+    fn test_commit_msg_attribution_warns_unless_configured_to_block() {
         let msg = "feat: x\n\nCo-Authored-By: Claude Fable 5 <noreply@anthropic.com>\n";
-        let report = commit_msg(&GitPolicy::default(), msg, false);
-        assert!(report
-            .violations
-            .iter()
-            .any(|v| v.rule == "git.ai_attribution"));
+        assert_commit_hygiene_levels(msg, "git.ai_attribution");
     }
 
     #[test]
-    fn test_commit_msg_emoji_blocked() {
-        let report = commit_msg(&GitPolicy::default(), "feat: ship \u{1F680}\n", false);
-        assert!(report
-            .violations
-            .iter()
-            .any(|v| v.rule == "git.commit_emoji"));
+    fn test_commit_msg_emoji_warns_unless_configured_to_block() {
+        assert_commit_hygiene_levels("feat: ship \u{1F680}\n", "git.commit_emoji");
+    }
+
+    fn assert_commit_hygiene_levels(message: &str, rule: &str) {
+        let levels = |policy: &GitPolicy| {
+            commit_msg(policy, message, false)
+                .violations
+                .into_iter()
+                .find(|v| v.rule == rule)
+                .map(|v| v.level)
+        };
+        assert_eq!(levels(&GitPolicy::default()), Some(PolicyLevel::Warn));
+        assert_eq!(
+            levels(&GitPolicy {
+                ai_attribution: PolicyLevel::Block,
+                commit_emoji: PolicyLevel::Block,
+                ..GitPolicy::default()
+            }),
+            Some(PolicyLevel::Block)
+        );
     }
 
     #[test]
@@ -2552,14 +2570,14 @@ mod tests {
         assert_eq!(found[0].0, "git.commit_length");
         assert_eq!(found[0].1, PolicyLevel::Warn);
         assert!(found[0].2.contains("description"), "{found:?}");
-        let typed = commit_msg(&GitPolicy::default(), "Added stuff\n", false);
+        let typed = commit_msg(&GitPolicy::default(), "unknown: add stuff\n", false);
         assert_eq!(typed.violations[0].level, PolicyLevel::Block);
 
-        // A project that sets block refuses the length again; the length is
-        // never stricter than the format level.
+        // A project can select the length level independently of the format.
         for (format, length, expected) in [
             (PolicyLevel::Block, PolicyLevel::Block, PolicyLevel::Block),
-            (PolicyLevel::Warn, PolicyLevel::Block, PolicyLevel::Warn),
+            (PolicyLevel::Warn, PolicyLevel::Block, PolicyLevel::Block),
+            (PolicyLevel::Off, PolicyLevel::Block, PolicyLevel::Block),
         ] {
             let policy = GitPolicy {
                 commit_format: format,
@@ -2569,7 +2587,7 @@ mod tests {
             assert_eq!(long(&policy)[0].1, expected);
         }
         for (format, length) in [
-            (PolicyLevel::Off, PolicyLevel::Block),
+            (PolicyLevel::Off, PolicyLevel::Warn),
             (PolicyLevel::Block, PolicyLevel::Off),
         ] {
             let policy = GitPolicy {
@@ -2579,6 +2597,29 @@ mod tests {
             };
             assert!(long(&policy).is_empty(), "{:?}", long(&policy));
         }
+    }
+
+    #[test]
+    fn commit_shape_warns_and_release_markers_block() {
+        for (message, level) in [
+            ("feat:missing space", PolicyLevel::Warn),
+            ("feat: end with a period.", PolicyLevel::Warn),
+            ("feat: no separator\n- body", PolicyLevel::Warn),
+            ("unknown-type: missing from whitelist", PolicyLevel::Block),
+            ("feat !: malformed marker", PolicyLevel::Block),
+            ("feat: title\n\nbreaking change: renamed API", PolicyLevel::Block),
+            ("feat: title\n\nBREAKING CHANGE : renamed API", PolicyLevel::Block),
+            ("feat: title\n\nBREAKING CHANGE:", PolicyLevel::Block),
+        ] {
+            let report = commit_msg(&GitPolicy::default(), message, false);
+            assert!(report.violations.iter().any(|v| {
+                v.rule == "git.commit_format" && v.level == level
+            }), "{message}: {:?}", report.violations);
+        }
+        assert!(commit_msg(&GitPolicy::default(), "feat!:no space", false)
+            .violations
+            .iter()
+            .all(|v| v.level != PolicyLevel::Block));
     }
 
     #[test]
@@ -2739,6 +2780,7 @@ mod tests {
         // AI value STILL blocks via ai_attribution (orthogonal checks).
         let policy = GitPolicy {
             commit_footer_tokens: vec!["Co-authored-by".into()],
+            ai_attribution: PolicyLevel::Block,
             ..GitPolicy::default()
         };
         let msg = "feat: x\n\nCo-authored-by: Claude Fable 5 <noreply@anthropic.com>\n";

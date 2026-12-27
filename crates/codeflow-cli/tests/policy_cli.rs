@@ -99,7 +99,7 @@ fn policy_show_absent_file_is_all_defaults_exit_zero() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("no .codeflow/policy.json"), "{stdout}");
     assert!(
-        stdout.contains("default  git.commit_format               block"),
+        stdout.contains("default  git.commit_format               warn"),
         "{stdout}"
     );
     assert!(

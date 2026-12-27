@@ -136,6 +136,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("RELEASE_LEGACY_RECORD", Excluded(HumanAuthority)),
     ("JOURNEY_CRITERION", Runs),
     ("RECORD_BASELINE_EXEMPT", Runs),
+    ("RECORD_SHAPE", Runs),
     ("BASELINE_REVIEW", Runs),
     ("POLICY_DEPRECATED", Runs),
     ("POLICY_UNSUPPORTED", Runs),
@@ -176,6 +177,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("PR_POLICY_CHARACTER", Runs),
     ("PR_AI_ATTRIBUTION", Runs),
     ("PR_EMOJI", Runs),
+    ("COORD_LEDGER_CITATION", Runs),
     ("PR_BODY_MISSING", Runs),
     ("PR_SECTION_DUPLICATE", Runs),
     ("PR_SECTION_EMPTY", Runs),
@@ -1019,6 +1021,17 @@ fn clears_pr_emoji() {
         &BODY.replace("Adds a thing.", "Adds a thing \u{1F680}"),
         BODY,
         "git.commit_emoji",
+    );
+}
+
+#[test]
+fn clears_pr_ledger_citation() {
+    prove_body(
+        "COORD_LEDGER_CITATION",
+        DEFAULTS,
+        &BODY.replace("Adds a thing.", "Closes FU-001."),
+        BODY,
+        "coord.ledger_citation",
     );
 }
 
