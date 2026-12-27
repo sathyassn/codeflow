@@ -16,3 +16,4 @@
   it had not saved in a block "Not saved from this window" with a Copy
   button. A stored review is taken out of the draft in the same step, so it
   is never sent twice.
+  The raw service bundle limit is 1,150,000 bytes to accommodate draft recovery.

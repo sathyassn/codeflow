@@ -16,11 +16,13 @@ const expectedNpm = "11.17.0";
 // Node version while changing gzip bytes; the full tree check remains the proof.
 const expectedCompression = Object.freeze({ zlib: "1.4-02826db", brotli: "1.2.1" });
 
-// Each budget is the measurement taken when TSK-087 removed the diagram
+// The original budgets use the measurement taken when TSK-087 removed the diagram
 // renderer, plus 10% and rounded up to the next 5,000 B, so the room it freed
 // cannot return without a reviewed budget change.
 export const budgets = Object.freeze({
-  raw_corpus_bytes: 1_105_000, // measured 1,001,817 B
+  // The draft store, recovery block and send IDs protect unsent review text.
+  // Measured 1,121,747 B on 27 December 2026.
+  raw_corpus_bytes: 1_150_000,
   largest_raw_chunk_bytes: 205_000, // measured 186,275 B
   brotli_corpus_bytes: 295_000, // measured 263,687 B
   largest_brotli_chunk_bytes: 145_000, // measured 131,206 B
