@@ -2933,7 +2933,7 @@
     ".codeflow/rules/git-rules.md": {
       "src": "rules/git-rules.md",
       "ownership": "managed",
-      "sha256": "c1c5f35d6a96a22e24c9796b345734b818a94208eef47186f8aa5abc95306237",
+      "sha256": "3463dcabd7445fe7a4a607ecfb53da35dd735d8cae005a1167bd8b22e61ce2fa",
       "exec": false
     },
     ".codeflow/rules/workflow-discipline.md": {
@@ -3053,7 +3053,7 @@
     "AGENTS.md": {
       "src": "AGENTS.full.md.tmpl",
       "ownership": "managed-region",
-      "sha256": "60c67a2342b962961169f6c49874c44913224f75ad505ec36ec529dfe4a36b02",
+      "sha256": "9d58dccb2a02fca08e2d73a1bcc52c4eacfa0849f98569525714fddbaa83fbe7",
       "exec": false
     },
     "CLAUDE.md": {

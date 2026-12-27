@@ -152,7 +152,9 @@ reviewed task head ready when the line lands goes on one candidate, gated
 once, one candidate per line at a time (see `worktrees.md`, "Parallel work
 and integration"). When a candidate is red, a member and its dependents leave
 it only when evidence attributes the failure to it. The finished body
-reaches `main` via one human-reviewed PR that the operator merges. A single
+reaches `main` via one human-reviewed PR that the operator merges. An open
+upkeep epic sends each ready batch from its line in a separate PR to
+`main` for the operator to merge. A single
 task goes to `main` before it only in the two cases `worktrees.md` "Where a
 branch starts" names. See cf-method, "Managing a body of work" (standard and
 full tiers).
