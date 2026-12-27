@@ -46,18 +46,28 @@ pub struct Crossing {
     pub other: PathBuf,
     /// The session's own checkout.
     pub own: PathBuf,
+    /// The same file in the session's own checkout, named only when an edit
+    /// of it would stay there; a link on its way can lead elsewhere.
+    pub same: Option<PathBuf>,
 }
 
 impl Crossing {
     /// The same file in the session's own checkout: the target's place in
-    /// the other checkout, under the own one.
+    /// the other checkout, under the own one, before any check of where
+    /// that path leads.
     #[must_use]
-    pub fn same_file(&self) -> Option<PathBuf> {
+    pub fn proposed(&self) -> Option<PathBuf> {
         self.target
             .strip_prefix(&self.other)
             .ok()
             .filter(|relative| !relative.as_os_str().is_empty())
             .map(|relative| self.own.join(relative))
+    }
+
+    /// The same file this finding names, when an edit of it would pass.
+    #[must_use]
+    pub fn same_file(&self) -> Option<&Path> {
+        self.same.as_deref()
     }
 
     /// The finding, at the level the shared repository's policy sets.
@@ -386,11 +396,16 @@ fn find(
             };
             for place in &places {
                 if let Some(other) = family.holding(&place.within)?.filter(|other| other != own) {
-                    crossing = Some(Crossing {
+                    let mut found = Crossing {
                         target: place.named.clone(),
                         other: other.root,
                         own: own.root.clone(),
-                    });
+                        same: None,
+                    };
+                    found.same = found
+                        .proposed()
+                        .filter(|proposed| stays_in(family, own, proposed));
+                    crossing = Some(found);
                     break;
                 }
             }
@@ -403,6 +418,20 @@ fn find(
     Ok(found)
 }
 
+/// Whether an edit of `proposed` would land in the session's own checkout,
+/// judged as the rule judges an edit: where the path leads and, for a link,
+/// where it lies. A path that leads elsewhere, or that cannot be read, is
+/// never offered as the place for the edit.
+fn stays_in(family: &Family, own: &Held, proposed: &Path) -> bool {
+    places(proposed).is_ok_and(|places| {
+        places.iter().all(|place| {
+            family
+                .holding(&place.within)
+                .is_ok_and(|held| held.as_ref() == Some(own))
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -412,20 +441,28 @@ mod tests {
             target: PathBuf::from(target),
             other: PathBuf::from("/repo"),
             own: PathBuf::from("/repo/.worktrees/w"),
+            same: None,
         }
     }
 
     #[test]
-    fn the_same_file_is_named_under_the_own_checkout() {
+    fn the_same_file_is_proposed_under_the_own_checkout() {
         assert_eq!(
-            crossing("/repo/src/a/new.rs").same_file(),
+            crossing("/repo/src/a/new.rs").proposed(),
             Some(PathBuf::from("/repo/.worktrees/w/src/a/new.rs"))
         );
         // The other checkout itself has no file to name.
-        assert_eq!(crossing("/repo").same_file(), None);
-        let message = crossing("/repo/README.md")
-            .violation(PolicyLevel::Block)
-            .message;
+        assert_eq!(crossing("/repo").proposed(), None);
+    }
+
+    #[test]
+    fn the_message_names_the_same_file_only_once_it_is_vetted() {
+        let mut found = crossing("/repo/README.md");
+        let unvetted = found.violation(PolicyLevel::Block).message;
+        assert!(!unvetted.contains("the same file"), "{unvetted}");
+        assert!(unvetted.contains("`/repo/.worktrees/w`"), "{unvetted}");
+        found.same = found.proposed();
+        let message = found.violation(PolicyLevel::Block).message;
         assert!(
             message.contains("the same file there is `/repo/.worktrees/w/README.md`"),
             "{message}"

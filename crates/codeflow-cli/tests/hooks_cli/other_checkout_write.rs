@@ -476,12 +476,79 @@ fn the_refusal_names_the_same_file_in_the_own_folder() {
     ] {
         let out = f.write(own, &target);
         let err = String::from_utf8_lossy(&out.stderr);
-        let named = format!("the same file there is `{}`", same.display());
-        if out.status.code() != Some(2) || !err.contains(&named) {
-            missing.push(format!("{}: {named} missing: {err}", target.display()));
+        let other = if target.starts_with(&f.x) {
+            &f.x
+        } else if target.starts_with(&f.w) {
+            &f.w
+        } else {
+            &f.root
+        };
+        let parts = [
+            format!(
+                "the file edit of `{}` lands in `{}`",
+                target.display(),
+                other.display()
+            ),
+            format!("the same file there is `{}`", same.display()),
+        ];
+        if out.status.code() != Some(2) {
+            missing.push(format!("{}: not refused: {err}", target.display()));
+        }
+        for part in parts {
+            if !err.contains(&part) {
+                missing.push(format!("{}: {part} missing: {err}", target.display()));
+            }
         }
     }
     assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// When the same path in the session's own folder leads through a link into
+/// another checkout, an edit there would be refused too, so the refusal names
+/// only the own folder and no file (TSK-1836 review).
+#[cfg(unix)]
+#[test]
+fn the_refusal_names_no_file_that_a_link_leads_away() {
+    use std::os::unix::fs::symlink;
+    let f = Fixture::new();
+    // `w/linked` leads into `x`; `w/file.md` is a link to a file in `x`.
+    symlink(&f.x, f.w.join("linked")).unwrap();
+    std::fs::write(f.x.join("file.md"), "x").unwrap();
+    symlink(f.x.join("file.md"), f.w.join("file.md")).unwrap();
+    let mut wrong = Vec::new();
+    for (target, proposed) in [
+        (f.root.join("linked/new.rs"), f.w.join("linked/new.rs")),
+        (f.root.join("file.md"), f.w.join("file.md")),
+    ] {
+        // The proposed path itself is refused.
+        let direct = f.write(&f.w, &proposed);
+        if direct.status.code() != Some(2) {
+            wrong.push(format!("{}: not refused: {direct:?}", proposed.display()));
+        }
+        let out = f.write(&f.w, &target);
+        let err = String::from_utf8_lossy(&out.stderr);
+        if out.status.code() != Some(2) {
+            wrong.push(format!("{}: not refused: {err}", target.display()));
+        }
+        if err.contains("the same file there") {
+            wrong.push(format!("{}: names a refused file: {err}", target.display()));
+        }
+        let own = format!("instead of `{}`, where this session works", f.w.display());
+        if !err.contains(&own) {
+            wrong.push(format!("{}: {own} missing: {err}", target.display()));
+        }
+    }
+    // A folder of the main checkout that `w` does not link away still gets
+    // its same file named.
+    let out = f.write(&f.w, &f.root.join("src/kept.rs"));
+    let named = format!(
+        "the same file there is `{}`",
+        f.w.join("src/kept.rs").display()
+    );
+    if !String::from_utf8_lossy(&out.stderr).contains(&named) {
+        wrong.push(format!("{named} missing: {out:?}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A hook input the guard cannot read refuses the edit, also in a worktree

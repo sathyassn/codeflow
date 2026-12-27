@@ -2235,7 +2235,10 @@ The change belongs to a session started in that folder.
 - **Message:** one sentence names the edited path, the checkout it lands
   in and the session's own folder, then the same file in that folder, such
   as `.worktrees/w/src/new.rs` for an edit of `src/new.rs` in the main
-  checkout. The remedy names the session that may make the change.
+  checkout. The same file is named only when an edit of it would stay in
+  the session's folder; where a link on its way leads elsewhere, the
+  message names the folder alone. The remedy names the session that may
+  make the change.
 - **Tools:** the presets send Claude Code's `Write`, `Edit`, `MultiEdit` and
   `NotebookEdit`, Codex's `apply_patch`, `Edit` and `Write`, and Grok's
   `write` and `search_replace` to edit-guard.
