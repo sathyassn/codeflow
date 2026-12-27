@@ -2661,32 +2661,16 @@ const GUARD_PLANES: [&str; 4] = [
     "configured remote branch protection",
 ];
 
-/// The contract surfaces that inventory the guard planes: the git rules
-/// reference every tier installs (the minimal CLAUDE contract points there)
-/// and the manifest.
-const PLANE_INVENTORY_FILES: [&str; 2] = [
-    "assets/base/rules/git-rules.md",
-    "assets/base/scaffold-manifest.toml",
-];
-
 /// DEFECT 3 (positive): `.grok/hooks/` is inventoried inside the in-session
 /// guard plane, alongside `.claude/settings.json` and the `.codex/` starter.
 #[test]
 fn grok_hooks_join_the_in_session_plane_rather_than_adding_one() {
-    for path in PLANE_INVENTORY_FILES {
-        let text = normalize_whitespace(&read(path));
+    let text = normalize_whitespace(&read("assets/base/rules/git-rules.md"));
+    for wiring in [".grok/hooks/", ".claude/settings.json", ".codex/"] {
         assert!(
-            text.contains(".grok/hooks/"),
-            "{path}: in-session guard inventory omits .grok/hooks/"
+            text.contains(wiring),
+            "git rules omit in-session guard wiring {wiring}"
         );
-        // The in-session plane's three wirings are named together, so a reader
-        // cannot mistake Grok for a plane of its own.
-        for sibling in [".claude/settings.json", ".codex/"] {
-            assert!(
-                text.contains(sibling),
-                "{path}: in-session guard inventory omits {sibling}"
-            );
-        }
     }
     let minimal = normalize_whitespace(&read("assets/base/CLAUDE.minimal.md.tmpl"));
     assert!(

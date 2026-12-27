@@ -866,23 +866,15 @@ mod tests {
         std::fs::write(root.join(".claude/settings.json"), "{}").unwrap();
         std::fs::write(root.join(".codex/config.toml"), "").unwrap();
         let missing = missing_rules(root);
-        // Edit denies, denyWrite and cf-guard entries of each class (the
-        // shell startup files, the saved shell state and the default git
-        // configuration files), no profile selected, the workspace root
-        // `.envrc`.
-        assert_eq!(missing.len(), 11, "{missing:?}");
-        assert!(
-            missing
-                .iter()
-                .any(|m| m.contains("saved shell state `Edit` denies")),
-            "{missing:?}"
-        );
-        assert!(
-            missing
-                .iter()
-                .any(|m| m.contains("git configuration `Edit` denies")),
-            "{missing:?}"
-        );
+        for (label, _) in classes() {
+            for gap in ["`Edit` denies", "sandbox `denyWrite` entries", "paths writable"] {
+                let diagnostic = format!("{label} {gap}");
+                assert!(missing.iter().any(|m| m.contains(&diagnostic)), "{missing:?}");
+            }
+        }
+        for diagnostic in ["selects `no profile`", "workspace root's `.envrc` writable"] {
+            assert!(missing.iter().any(|m| m.contains(diagnostic)), "{missing:?}");
+        }
         let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base");
         std::fs::copy(
             shipped.join("settings/default.json"),

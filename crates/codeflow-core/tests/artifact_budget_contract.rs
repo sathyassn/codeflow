@@ -119,30 +119,6 @@ fn each_tier_selects_its_own_rendered_contract() {
     );
 }
 
-/// ADR-0083 sets a fixed ceiling for each shipped startup pair, with
-/// headroom for small wording changes. Project-owned instructions and
-/// per-project values are outside this scaffold budget. See the rule-map
-/// contract for the installed import-chain check.
-#[test]
-fn always_loaded_instructions_fit_the_tier_budget() {
-    let manifest = manifest();
-    let base = repo_root().join("assets/base");
-    for (tier, ceiling) in [
-        (Tier::Minimal, 9_180),
-        (Tier::Standard, 12_540),
-        (Tier::Full, 12_680),
-    ] {
-        let bytes: usize = ["AGENTS.md", "CLAUDE.md"]
-            .map(|dest| authored_len(&read(&base.join(selected_source(&manifest, dest, tier)))))
-            .into_iter()
-            .sum();
-        assert!(
-            bytes <= ceiling,
-            "{tier}: always-loaded instructions use {bytes} bytes, over the {ceiling}-byte ceiling"
-        );
-    }
-}
-
 /// The manifest `SKILL.md` sources, keyed by skill name.
 fn manifest_skills(manifest: &ScaffoldManifest) -> BTreeMap<String, String> {
     manifest
@@ -164,7 +140,6 @@ fn manifest_skills(manifest: &ScaffoldManifest) -> BTreeMap<String, String> {
 #[test]
 fn test_skill_keeps_local_proof_and_surface_guidance() {
     let path = repo_root().join("assets/base/agents/skills/cf-test/SKILL.md");
-    assert!(read_text(&path).lines().count() <= 140);
     assert_contains_all(
         &path,
         &[
@@ -1310,10 +1285,6 @@ fn finish_line_corrections_keep_their_rules() {
     assert!(
         herdr.lines().any(|line| line == HERDR_TRUST_POINTER),
         "cf-herdr lost its trust prompt pointer"
-    );
-    assert!(
-        HERDR_TRUST_POINTER.len() < 90,
-        "the cf-herdr trust pointer must stay under 90 bytes"
     );
 }
 

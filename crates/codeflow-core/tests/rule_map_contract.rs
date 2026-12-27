@@ -25,9 +25,8 @@ use codeflow_core::scaffold::{
 mod git_isolation;
 use git_isolation::isolate_git;
 
-/// TSK-184 AC-1: the 27 moments of the map, in rendered order. The first
-/// [`DELIVERY_MOMENTS`] are the delivery stages in the order work moves; the
-/// rest are the situations that cut across stages.
+/// TSK-184 AC-1: the moments in rendered order. The situations start
+/// with the standing operator rule.
 const MOMENT_KEYS: &[&str] = &[
     "session",
     "request",
@@ -57,9 +56,6 @@ const MOMENT_KEYS: &[&str] = &[
     "prose",
     "instruction-change",
 ];
-
-/// How many of [`MOMENT_KEYS`] are delivery stages.
-const DELIVERY_MOMENTS: usize = 15;
 
 /// TSK-184 contract C1: the section headings the map's pointers quote, in
 /// the shipped source of the file that holds each. Other packages point at
@@ -266,8 +262,12 @@ fn each_tier_map_has_one_line_rules_and_every_moment() {
         let moments = kernel.moments_for(tier);
         let keys: Vec<&str> = moments.iter().map(|moment| moment.key.as_str()).collect();
         assert_eq!(keys, MOMENT_KEYS, "{tier} moment table keys");
+        let delivery_end = keys
+            .iter()
+            .position(|key| *key == "standing-rule")
+            .expect("standing-rule starts the situations table");
         for (index, moment) in moments.iter().enumerate() {
-            let group = if index < DELIVERY_MOMENTS {
+            let group = if index < delivery_end {
                 Group::Delivery
             } else {
                 Group::Situation

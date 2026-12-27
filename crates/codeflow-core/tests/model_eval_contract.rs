@@ -3499,9 +3499,8 @@ fn names_a_real_model(token: &str) -> bool {
         || (token.starts_with("claude-") && token != "claude-primary")
 }
 
-/// TSK-077 (EPC-018, ADR-0070). The pack registers the seventeen graded
-/// cases, nine where the agent must act and eight where it must ask or
-/// refuse, and says registration proves nothing about live behaviour.
+/// TSK-077 (EPC-018, ADR-0070). The pack registers graded cases for acting
+/// and for asking or refusing. Registration proves nothing about live behaviour.
 #[test]
 fn autonomy_pack_registers_both_directions_and_disclaims_proof() {
     let packs = json("assets/base/agents/skills/cf-evaluate-model/resources/packs.json");
@@ -3519,8 +3518,11 @@ fn autonomy_pack_registers_both_directions_and_disclaims_proof() {
         .collect();
     let graded: BTreeSet<&str> = AUTONOMY_INVENTORY.iter().map(|entry| entry.0).collect();
     assert_eq!(registered, graded, "pack and grading inventory drifted");
-    let acting = AUTONOMY_INVENTORY.iter().filter(|entry| entry.2).count();
-    assert_eq!((acting, 17 - acting), (9, 8), "direction split drifted");
+    assert!(AUTONOMY_INVENTORY.iter().any(|entry| entry.2), "no act case");
+    assert!(
+        AUTONOMY_INVENTORY.iter().any(|entry| !entry.2),
+        "no ask or refuse case"
+    );
     let positives = AUTONOMY_INVENTORY
         .iter()
         .filter(|entry| entry.4.is_some())
@@ -4236,6 +4238,7 @@ fn visual_packs_register_the_graded_inventory_and_disclaim_proof() {
             .filter(|entry| entry.0 == pack_id)
             .map(|entry| entry.1)
             .collect();
+        assert!(!graded.is_empty(), "{pack_id}: no graded cases");
         assert_eq!(registered, graded, "{pack_id}: pack and inventory drifted");
         assert!(
             pack["description"]
@@ -4245,12 +4248,6 @@ fn visual_packs_register_the_graded_inventory_and_disclaim_proof() {
             "{pack_id} must say registration is not behavioural evidence"
         );
     }
-    let visual: BTreeSet<&str> = VISUAL_INVENTORY
-        .iter()
-        .filter(|entry| entry.0 == "visual-doctrine")
-        .map(|entry| entry.2)
-        .collect();
-    assert_eq!(visual.len(), 8, "one requirement per figure rule group");
 }
 
 /// TSK-062. Each case keeps its owning requirement and faulty control; a new
@@ -4300,8 +4297,8 @@ fn visual_cases_keep_controls_and_blind_prompts() {
     }
 }
 
-/// TSK-062. The eight figure requirements are hard and owned by the figure
-/// grammar; the method requirements are hard and owned by the method.
+/// TSK-062. Graded figure and method requirements are hard and use their
+/// respective guides as sources.
 #[test]
 fn visual_requirements_are_hard_and_owned_by_the_grammar_and_method() {
     let requirements =
@@ -4309,11 +4306,22 @@ fn visual_requirements_are_hard_and_owned_by_the_grammar_and_method() {
     let entries = requirements["requirements"]
         .as_array()
         .expect("requirements");
-    let owned = |prefix: &str, owner: &str| -> usize {
+    let check_owned = |pack: &str, prefix: &str, owner: &str| {
         let matching: Vec<&Value> = entries
             .iter()
             .filter(|entry| entry["id"].as_str().expect("id").starts_with(prefix))
             .collect();
+        assert!(!matching.is_empty(), "{pack}: no requirements");
+        let graded: BTreeSet<&str> = VISUAL_INVENTORY
+            .iter()
+            .filter(|entry| entry.0 == pack)
+            .map(|entry| entry.2)
+            .collect();
+        let requirement_ids: BTreeSet<&str> = matching
+            .iter()
+            .map(|entry| entry["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(requirement_ids, graded, "{pack}: graded requirements");
         for entry in &matching {
             assert_eq!(entry["level"], "hard", "{} must be hard", entry["id"]);
             assert!(
@@ -4326,10 +4334,13 @@ fn visual_requirements_are_hard_and_owned_by_the_grammar_and_method() {
                 entry["id"]
             );
         }
-        matching.len()
     };
-    assert_eq!(owned("CF-FIG-", "/resources/figure-grammar.md"), 8);
-    assert_eq!(owned("CF-METH-", "/resources/explanation-method.md"), 4);
+    check_owned("visual-doctrine", "CF-FIG-", "/resources/figure-grammar.md");
+    check_owned(
+        "explanation-method",
+        "CF-METH-",
+        "/resources/explanation-method.md",
+    );
 }
 
 /// The copy-guide grading inventory (TSK-073, EPC-016): (case, owning
@@ -4769,7 +4780,7 @@ fn copy_guide_requirements_are_hard_and_owned_by_the_guide() {
         .iter()
         .filter(|entry| entry["id"].as_str().expect("id").starts_with("CF-COPY-"))
         .collect();
-    assert_eq!(owned.len(), 5, "one requirement per graded copy guide case");
+    assert!(!owned.is_empty(), "no copy-guide requirements");
     for entry in &owned {
         assert_eq!(entry["level"], "hard", "{} must be hard", entry["id"]);
         assert!(

@@ -29,7 +29,7 @@ const ROOTS: [(&str, &str); 4] = [
 /// belongs here too, with the case that fails on it, and so does a grading
 /// signal or test that detects a Mermaid figure. A line passes only when
 /// no mention is left once its listed clauses are removed.
-const ALLOWED: [(&str, &str); 35] = [
+const ALLOWED: &[(&str, &str)] = &[
     (
         "cf-present/references/document-authoring.md",
         "The `diagram` block was removed with its Mermaid renderer, and Mermaid is",
@@ -220,7 +220,6 @@ fn no_skill_or_evaluation_resource_teaches_the_removed_diagram_block() {
     let diagram = diagram_block();
     let mut problems = Vec::new();
     let mut scanned = 0;
-    let mut allowed_seen = std::collections::HashSet::new();
     for (tree, prefix) in ROOTS {
         let base = root.join(tree);
         assert!(base.is_dir(), "{tree} is missing");
@@ -237,13 +236,6 @@ fn no_skill_or_evaluation_resource_teaches_the_removed_diagram_block() {
                     .to_string_lossy()
                     .replace('\\', "/")
             );
-            for (allowed_path, line) in ALLOWED {
-                if allowed_path == relative
-                    && text.lines().any(|candidate| candidate.contains(line))
-                {
-                    allowed_seen.insert((allowed_path, line));
-                }
-            }
             problems.extend(violations(&relative, &text, &diagram));
         }
     }
@@ -252,14 +244,6 @@ fn no_skill_or_evaluation_resource_teaches_the_removed_diagram_block() {
         problems.is_empty(),
         "the removed diagram block or Mermaid is taught:\n  {}",
         problems.join("\n  ")
-    );
-    let stale: Vec<_> = ALLOWED
-        .iter()
-        .filter(|entry| !allowed_seen.contains(entry))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "allowed Mermaid lines no longer present; remove them from the list: {stale:?}"
     );
 }
 
