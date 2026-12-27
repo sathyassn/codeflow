@@ -1589,6 +1589,7 @@ def entry_problems(text: str) -> list[str]:
             problems.append(f"{where}: the groups {names} are repeated or out of order")
         for name, body in zip(names, parts[2::2]):
             body = release.LINK_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", body))
+            body = re.sub(r"(?m)^ {0,3}\[[^\]\n]+\]:.*$", "", body)
             lead, *entries = re.split(r"(?m)^- ", body)
             if lead.strip():
                 problems.append(f"{where} {name}: text before the first entry: {lead.strip()[:60]}")
@@ -1601,7 +1602,10 @@ def entry_problems(text: str) -> list[str]:
                 if label is None:
                     problems.append(f"{where} {name}: an entry without a bold first sentence: {flat[:60]}")
                     continue
-                if RECORD_NUMBER.search(re.sub(r"`[^`]*`", "", flat)):
+                # Code and the address of a link are no visible text; the
+                # text of a link is.
+                visible = re.sub(r"\]\([^)]*\)", "]", re.sub(r"`[^`]*`", "", flat))
+                if RECORD_NUMBER.search(visible):
                     problems.append(f"{where} {name}: an entry names a record or pull request: {flat[:60]}")
                 breaking = label.group(1).startswith("Breaking:")
                 if breaking and plain_seen:
@@ -1630,7 +1634,14 @@ class ThisRepositoryTests(unittest.TestCase):
                 section.version
                 for section in release.changelog_sections(logs.archive, name=release.ARCHIVE_PATH)
             }
-            written = {section.version for section in release.changelog_sections(logs.text)}
+            # The archive never changes, so only a version up to its newest
+            # one is a rewrite that needs its original there.
+            newest = max(originals, key=release.semver)
+            written = {
+                section.version
+                for section in release.changelog_sections(logs.text)
+                if release.semver(section.version) <= release.semver(newest)
+            }
             self.assertEqual(written - originals, set(), "a version without its original in the archive")
             release.validate_standard(logs, originals)
         except release.ReleaseError as error:

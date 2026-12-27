@@ -27,11 +27,13 @@ setup script, scripts that read status words, and your own audit date checks.
 
 <!-- codeflow:release-impact minor -->
 - **`codeflow update --lighter-rules` moves the rules of form your policy sets
-  to `block` down to `warn`, except one it must keep.** It prints one line for
-  each rule it moves, leaves `git.commit_body` at `block` when a commit
-  without a footer your project requires would otherwise only warn, and
-  changes nothing else; a plain `codeflow update` only names the rules and the
-  command.
+  to `block` down to `warn`, except one it must keep, and changes nothing
+  else; a plain `codeflow update` only names the rules and the command.** It
+  prints one line for each rule it moves and leaves `git.commit_body` at
+  `block` when a commit without a footer your project requires would otherwise
+  only warn; commit the changed `.codeflow/policy.json` and bring it to
+  `main`, because CI reads the policy from a pull request's target branch and
+  the hooks from the default branch.
 
 <!-- codeflow:release-impact minor -->
 - **A new project starts with a changelog.** The first `codeflow init` writes an
@@ -56,6 +58,10 @@ setup script, scripts that read status words, and your own audit date checks.
   branches and the test gate still refuse. Two keys are new,
   `git.commit_length` and `git.pr_one_task`: add them to your policy file only
   when every binary you run and pin is 4.3.0 or later.
+
+<!-- codeflow:release-impact patch -->
+- **A warning or refusal about the planning order names the record behind it.**
+  It gives the record's state, the record that lists it and what to do next.
 
 <!-- codeflow:release-impact minor -->
 - **A missing required commit footer now takes the stricter level of
@@ -150,6 +156,11 @@ setup script, scripts that read status words, and your own audit date checks.
   revision is newer or you withdrew a note of that review; then the draft is
   sent as a new review.** A lost answer is no longer called "Review was not
   submitted", and the page keeps your draft.
+
+<!-- codeflow:release-impact patch -->
+- **Withdrawing a note no longer takes your unsent draft with it.** A
+  withdrawal, Submit review and End review now each wait until the one before
+  them is answered.
 
 <!-- codeflow:release-impact patch -->
 - **End review and Submit review no longer leave out a note that is still being
@@ -306,6 +317,11 @@ steps under Security to replace packages with known vulnerabilities.
 - **`codeflow update` no longer removes the last line break of
   `.codeflow/docs-portal.json`.**
 
+<!-- codeflow:release-impact patch -->
+- **The docs portal build now fails when its search index is missing, empty or
+  incomplete.** If your portal sets `pagefind: false` in `astro.config.mjs`,
+  also set `SITE_SEARCH = false` in its `scripts/lib.mjs`, or its build stops.
+
 ### Security
 
 <!-- codeflow:release-impact patch -->
@@ -383,7 +399,8 @@ with a message instead of hanging. One entry is marked Breaking: the agent
 - **Syntax checks such as `bash -n script.sh`, and text that only mentions a
   `GIT_CONFIG` variable, are no longer refused.** A test file under 256 KiB may
   also set `GIT_CONFIG_GLOBAL`, if the guard can see that the path lies in a
-  temporary folder which the test creates.
+  temporary folder which the test creates and that its Git commands work only
+  in a temporary repository there.
 
 - **`git grep` accepts a search text that starts with `:(`.** The guard used to
   read it as a special file pattern.
@@ -449,14 +466,16 @@ push their own branches. This is a selection; the
 
 - **Breaking: the guard refuses many commands that contain a variable, such as
   `echo "$HOME"`.** Write the value itself, or land `"text_guard": "relaxed"`
-  under `security` in the policy on your default branch.
+  under `security` in the policy on your default branch and fetch it; a sandbox
+  retry and native Windows stay strict.
 
 - **Breaking: a command whose program name is a variable, such as `$TOOL run`,
   can be refused even if you relaxed the guards.** Write the program name
   itself.
 
 - **Breaking: agents can no longer start commands through `parallel`, `watch`,
-  `flock` and similar programs, or Git through `xargs`.** Run the command
+  `flock` and similar programs, nor Git, `sed -i`, `rg` or `sort` through
+  `xargs`, nor `sed`, `rg` or Git through `find -exec`.** Run the command
   directly, with its files on the line.
 
 - **Breaking: a Git command can be refused when a variable or program in front
@@ -596,11 +615,24 @@ push their own branches. This is a selection; the
 - **Every test run now runs all tests of its mode, and `--since` no longer
   shortens it.** Records of earlier runs no longer let CodeFlow skip a test.
 
-- **A guard that finds no answer within 20 seconds now blocks the command.**
-  Codex treats the changed hooks as new, so approve them again in `/hooks`.
+- **A guard that finds no answer within 20 seconds now blocks the command; in
+  Codex and Grok, a guard that does not start or is ended first still lets it
+  through.** Codex treats the changed hooks as new, so approve them again in
+  `/hooks`.
 
 - **The guards close several ways to change protected files or read secrets.**
-  They also protect the files in which an agent program keeps its shell state.
+  They also protect the files in which an agent program keeps its shell state,
+  temporary writes refuse planted links, base branches are read by their exact
+  ref, and remote branch names are printed escaped.
+
+- **An `except_under` entry of `git.blocked_names` and an `allow` entry of
+  `git.protected_paths` now match only their exact spelling, case included.**
+  Correct an entry that relied on another case or form.
+
+- **Only a GitHub App keeps a forged verdict check out of a pull request.** Set
+  up the App and run `codeflow remote protect --check-app <id>`; with GitHub
+  Actions alone, a workflow that runs later can still satisfy a `trusted:`
+  check.
 
 - **The guard also protects files such as `id_rsa` in the main folder of a
   repository, and the secret scan also reads merges that Git concludes by
@@ -832,7 +864,9 @@ of the new policy keys, because an older version refuses the whole policy file.
 - **Breaking: the security review in CI fails when `git.security_review` or
   `git.dep_audit` is missing on the target branch.** Add both keys yourself
   (`block`, `warn` or `off`) and land them before the 3.1.0 workflow; a pull
-  request can no longer lower its own check.
+  request can no longer lower its own check, the exceptions in
+  `osv-scanner.toml` count once they have landed, and a `.gitignore` change
+  cannot hide a lockfile.
 
 - **Breaking: an exception for the secret scan counts only after it has landed
   on the target branch.** Land `.gitleaksignore` changes first, and move your
@@ -921,7 +955,8 @@ every change.
 ### Changed
 
 - **Breaking: an older `codeflow` program refuses the new settings file and
-  blocks every commit.** Install 3.0.0 first, land a pull request that only
+  blocks every commit.** First land the repairs the entries below name, then
+  install 3.0.0, land a pull request that only
   raises `scaffold_version` in `.codeflow/project.toml`, and then run `codeflow
   update` on a new branch.
 
@@ -1037,8 +1072,9 @@ every change.
   own runners.** Update the runner before you take over the new workflow.
 
 - **Breaking: a portal from a test version of 3.0.0 is no longer updated when
-  you changed its program files.** Restore them, or keep them with `codeflow
-  portal transfer --confirm`.
+  you changed its program files.** Before its next update, read the
+  [ownership table](docs/releasing.md#portal-ownership-migration), then restore
+  them or keep them with `codeflow portal transfer --confirm`.
 
 - **The CodeFlow part of `AGENTS.md` is now a short map, and the details are in
   `.codeflow/rules/`.** If your own text names an old section such as "Git
@@ -1075,7 +1111,8 @@ every change.
   project, and the secret scan could miss a password next to a comment.
 
 - **The secret scan before a commit now also sees files added by `git commit
-  -a`.**
+  -a` or `git commit <path>`, and refuses the commit when it cannot read
+  them.**
 
 - **A commit whose message only begins with `Merge` is now checked like every
   other commit.**
@@ -1096,7 +1133,8 @@ every change.
 
 Codex can now use the same CodeFlow skills as Claude Code. `codeflow update` no
 longer loses your changes to its files, and it cleans up files that CodeFlow no
-longer ships.
+longer ships. The `v2.1.0` tag and the published source differ; the
+[erratum in the archive](CHANGELOG-ARCHIVE.md#errata) says which one counts.
 
 ### Added
 
