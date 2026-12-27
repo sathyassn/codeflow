@@ -2317,7 +2317,10 @@ mod tests {
             .to_string();
 
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         assert!(
             error.contains("`codeflow update --lighter-rules` again"),
             "{error}"
@@ -2386,7 +2389,10 @@ mod tests {
             .to_string();
 
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -2418,7 +2424,10 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
@@ -2451,7 +2460,10 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
