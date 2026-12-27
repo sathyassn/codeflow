@@ -941,7 +941,7 @@
     ".agents/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "8ca497c9414d007530675185538aae1817ec94564ace291fbc8287a7d852d234",
+      "sha256": "063a9235f5ca460af7bd7c77d411d47792e806025ec5d8011ccd7b9ae1df05e8",
       "exec": false
     },
     ".agents/skills/cf-present/SKILL.md": {
@@ -2387,7 +2387,7 @@
     ".claude/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "8ca497c9414d007530675185538aae1817ec94564ace291fbc8287a7d852d234",
+      "sha256": "063a9235f5ca460af7bd7c77d411d47792e806025ec5d8011ccd7b9ae1df05e8",
       "exec": false
     },
     ".claude/skills/cf-present/SKILL.md": {

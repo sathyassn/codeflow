@@ -21,21 +21,21 @@ happens once: a brief or spec becomes an epic and its tasks, or one standalone t
    `cf-method/references/project-organization.md`. Identify each item's
    authority and the actual installed CodeFlow tracking state before records.
 3. Apply the input clarity checklist in `cf-method` ("Planning an epic")
-   before drafting durable records; it says what must be clear and when to
-   ask. Ask the operator only what `cf-method/references/autonomy.md` reserves
-   to them. Once the seats have settled the plan, **synthesize that settled
-   ground**: no second interview on boundaries, landing shape or approved
-   reversible choices, but every *live* operator-owned question the brief and
-   plan leave open, all unblocked ones in one round. Check the request
-   against `product.md` non-goals and surface conflicts. Before materializing,
-   check the value line under `## Outcome` of every epic and task (checklist
-   item 2), each task's deliverables and homes (item 6) against the project's
-   structure authority where one exists, and the epic's own `## Deliverables`
-   and the homes its tasks write. State each record's observable outcome for
-   its user; if the brief names only a command or passing gate, ask for the
-   user result first. `## Failure boundaries` says when work must stop, what
-   the caller sees and what must stay intact. Pair each edge case with its
-   expected result. Verifiable criteria name the trigger, expected result and
+   before drafting durable records; it is the one statement of what must be
+   clear and when to ask. Ask the operator only what
+   `cf-method/references/autonomy.md` reserves to them. Once the seats settle
+   the plan, **synthesize that settled ground**: no second interview on
+   boundaries, landing shape or approved reversible choices, but every *live*
+   operator-owned question the brief and plan leave open, all unblocked ones in
+   one round. Raise a conflict with a `product.md` non-goal instead of planning
+   around it. Before materializing, check each epic's and task's value line
+   under `## Outcome` and each task's deliverables and homes (checklist items 2
+   and 6, against the structure authority where one exists), and the epic's
+   own `## Deliverables` and its tasks' homes. State each record's observable
+   outcome for its user; if the brief names only a command or passing gate, ask
+   for the user result first. `## Failure boundaries` says when work must stop,
+   what the caller sees and what must stay intact. Pair each edge case with its
+   expected result. Verifiable criteria name trigger, expected result and
    evidence for success and relevant failures; steps alone are insufficient.
 4. Use the exact approved plan; never add scope or design silently. A
    recorded solo degradation does the same clarity and evidence work and names
@@ -68,13 +68,13 @@ happens once: a brief or spec becomes an epic and its tasks, or one standalone t
      walk that shows it.
    - Numbers stay a guide, never a reason to split.
 
-   Siblings that share a cause, a code path or a proof merge, keeping every
-   criterion; a helper-only task folds into the task it helps; a misfiled
-   task moves to the epic that owns its outcome; each merge, fold or split is
-   a stated judgement. Most tasks grade Medium or Hard; an Easy one usually
-   joins such a sibling, and a Very Hard one is split before claim. Every task
-   carries its own outcome and proof. A target date says when we expect to be
-   finished, never when to start: ready work starts once a place is free and
+   Siblings sharing a cause, code path or proof merge, keeping every criterion;
+   a helper-only task folds into the task it helps; a misfiled task moves to
+   the epic owning its outcome; each merge, fold or split is a stated
+   judgement. Grade tasks by judgement: most are Medium or Hard, an Easy one
+   usually joins such a sibling, a Very Hard one is split before claim. Each
+   task carries its own outcome and proof. A target date says when we expect
+   to finish, never when to start: ready work starts once a place is free and
    goes to main when ready, however early (a task of an epic, onto its line).
    Only a named real dependency holds work: another task it needs, a machine
    that is taken, or a person's step. When a work item is planned, started,
@@ -129,17 +129,17 @@ happens once: a brief or spec becomes an epic and its tasks, or one standalone t
    only after the read-only `codeflow work start TSK-NNN` passes; this skill
    creates no implementation branch or worktree, changes no status, builds no code.
 
-Failure paths are explicit: repair allocation collisions and links on the
-planning branch; resolve cycles, missing parents, draft specs and incomplete
-predecessors instead of bypassing validation; return a material discovery to
-the plan under the task-graph mutation rules; give a proved unavailable seat's
-challenge to another model family's seat, and only when none is available
-record reduced assurance, never approval. A cancelled CodeFlow task stops
-product work, keeps its evidence and is cancelled as the work lifecycle states,
-never labelled complete or shipped; other work closes at its declared authority.
+On failure: repair allocation collisions and links on the planning branch;
+resolve cycles, missing parents, draft specs and incomplete predecessors
+rather than bypass validation; return a material discovery to the plan under
+the task-graph mutation rules; give a proved unavailable seat's challenge to
+another family's seat, and only when none is available record that seat as
+reduced assurance, never as approval. A cancelled CodeFlow task stops work,
+keeps its evidence and is cancelled as the work lifecycle states, never marked
+complete or shipped; close or cancel other work at its declared authority.
 
 **Project review notes.** Keep CodeFlow core generic. Projects own
 `.codeflow/review-notes.md` (aim for 30 lines, cap at 50), which `codeflow
-update` never overwrites: project invariants, common pitfalls, and paths or
-commands for custom checks. When planning, read it and link its checks to the
-criteria they verify.
+update` never overwrites. Record project invariants, common pitfalls and paths
+or commands for custom checks. When planning, read it if present and link the
+relevant checks to the criteria they verify.
