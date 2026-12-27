@@ -1041,6 +1041,23 @@ enum Mode {
     Strict,
 }
 
+/// A lifecycle finding classified where the check produces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LifecycleProblem {
+    /// The record omits presentation or uses the wrong form.
+    Shape(String),
+    /// The record or history fails a lifecycle requirement.
+    State(String),
+}
+
+impl LifecycleProblem {
+    fn into_message(self) -> String {
+        match self {
+            Self::Shape(message) | Self::State(message) => message,
+        }
+    }
+}
+
 /// The findings of one judgement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
@@ -1058,10 +1075,20 @@ impl Verdict {
         self.errors.is_empty()
     }
 
-    fn apply(&mut self, mode: Mode, path: &str, problems: Vec<String>) {
-        let problems = problems
-            .into_iter()
-            .map(|problem| format!("{path}: {problem}"));
+    fn apply_state(&mut self, mode: Mode, path: &str, problems: Vec<String>) {
+        self.apply(mode, path, problems.into_iter().map(LifecycleProblem::State));
+    }
+
+    fn apply(
+        &mut self,
+        mode: Mode,
+        path: &str,
+        problems: impl IntoIterator<Item = LifecycleProblem>,
+    ) {
+        let problems = problems.into_iter().map(|problem| {
+            let message = problem.into_message();
+            format!("{path}: {message}")
+        });
         match mode {
             Mode::Exempt => {}
             Mode::Lenient => self.warnings.extend(problems.map(|problem| {
@@ -1425,19 +1452,26 @@ fn same_completion(made: &AcceptanceBlock, new: &FencedAcceptance) -> bool {
 ///
 /// `historical` says the record was already complete at the migration
 /// baseline and has had no transition or criteria change since (R-83).
-fn state_problems(
+pub(crate) fn state_problems(
     record: &RecordView,
     graph: &Graph,
     is_new: bool,
     historical: bool,
-) -> Vec<String> {
+) -> Vec<LifecycleProblem> {
     let mut problems = Vec::new();
     if !record.is_legacy() && record.kind != RecordKind::Spec {
-        problems.extend(record.criteria.errors.iter().cloned());
+        problems.extend(
+            record
+                .criteria
+                .errors
+                .iter()
+                .cloned()
+                .map(LifecycleProblem::State),
+        );
         if is_new && record.criteria.uses_checkboxes() {
-            problems.push(
+            problems.push(LifecycleProblem::Shape(
                 "new records list criteria as `- AC-n <criterion>` without a checkbox".into(),
-            );
+            ));
         }
     }
     match record.kind {
@@ -1445,67 +1479,77 @@ fn state_problems(
         RecordKind::Epic => problems.extend(epic_state_problems(record, graph)),
         RecordKind::Spec => {
             match &record.open_questions {
-                Err(message) => problems.push(message.clone()),
+                Err(message) => problems.push(LifecycleProblem::State(message.clone())),
                 Ok(Some(open)) if record.status == "approved" && !open.is_empty() => {
-                    problems.push(format!(
+                    problems.push(LifecycleProblem::State(format!(
                         "an approved spec leaves no open question; still open: {}",
                         open.join("; ")
-                    ));
+                    )));
                 }
                 Ok(_) => {}
             }
             if record.status == "implemented" && is_new {
-                problems.push(
+                problems.push(LifecycleProblem::State(
                     "`implemented` is derived and is refused as a written value on a spec created after the migration baseline"
                         .into(),
-                );
+                ));
             }
         }
     }
     problems
 }
 
-fn task_state_problems(task: &RecordView, graph: &Graph, historical: bool) -> Vec<String> {
+fn task_state_problems(task: &RecordView, graph: &Graph, historical: bool) -> Vec<LifecycleProblem> {
     let mut problems = Vec::new();
     match task.status.as_str() {
         "blocked" => match parse_blocker(&task.body) {
-            None => problems
-                .push("a blocked task needs a `## Blocker` with reason, owner and revisit".into()),
+            None => problems.push(LifecycleProblem::Shape(
+                "a blocked task needs a `## Blocker` with reason, owner and revisit".into(),
+            )),
             Some(blocker) => {
                 let missing = blocker.missing();
                 if !missing.is_empty() {
-                    problems.push(format!("the Blocker is missing {}", missing.join(", ")));
+                    problems.push(LifecycleProblem::Shape(format!(
+                        "the Blocker is missing {}",
+                        missing.join(", ")
+                    )));
                 }
             }
         },
         "cancelled" => problems.extend(cancellation_problems(task)),
         "complete" if !task.is_legacy() => {
-            problems.extend(completion_problems(task, historical));
+            problems.extend(
+                completion_problems(task, historical)
+                    .into_iter()
+                    .map(LifecycleProblem::State),
+            );
             for (spec, successor) in superseded_specs(task, graph) {
-                problems.push(format!(
+                problems.push(LifecycleProblem::State(format!(
                     "acceptance cannot cite superseded spec {spec}; move the task to {successor}"
-                ));
+                )));
             }
         }
         _ => {}
     }
     for block in task.superseded_blocks() {
         if let Err(error) = &block.parsed {
-            problems.push(format!("superseded acceptance block: {error}"));
+            problems.push(LifecycleProblem::State(format!(
+                "superseded acceptance block: {error}"
+            )));
         }
     }
     problems
 }
 
-fn cancellation_problems(record: &RecordView) -> Vec<String> {
+fn cancellation_problems(record: &RecordView) -> Vec<LifecycleProblem> {
     let missing = parse_cancellation(&record.body).missing();
     if missing.is_empty() {
         Vec::new()
     } else {
-        vec![format!(
+        vec![LifecycleProblem::Shape(format!(
             "a cancelled record needs Closeout lines `- cancelled: <reason>` and `- scope: <where the scope went>` (missing {})",
             missing.join(", ")
-        )]
+        ))]
     }
 }
 
@@ -1564,9 +1608,12 @@ fn superseded_specs(task: &RecordView, graph: &Graph) -> Vec<(String, String)> {
         .collect()
 }
 
-fn epic_state_problems(epic: &RecordView, graph: &Graph) -> Vec<String> {
+fn epic_state_problems(epic: &RecordView, graph: &Graph) -> Vec<LifecycleProblem> {
     match epic.status.as_str() {
-        "complete" => epic_close_problems(epic, graph),
+        "complete" => epic_close_problems(epic, graph)
+            .into_iter()
+            .map(LifecycleProblem::State)
+            .collect(),
         "cancelled" => cancellation_problems(epic),
         _ => Vec::new(),
     }
@@ -2316,12 +2363,12 @@ pub fn judge_change(
     context: ChangeContext<'_>,
 ) -> Verdict {
     let mut verdict = Verdict::default();
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         transition_problems(before, after),
     );
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         context_problems(before, after, context),
@@ -2335,10 +2382,10 @@ pub fn judge_change(
                 || is_recompletion(Some(old), after)
                 || context.reopened.is_some_and(|ids| ids.contains(&after.id)))
         {
-            verdict.apply(Mode::Strict, &after.path, reopen_problems(Some(old), after));
+            verdict.apply_state(Mode::Strict, &after.path, reopen_problems(Some(old), after));
         }
     }
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         frozen_spec_problems(before, after, context),
@@ -2364,7 +2411,9 @@ pub fn judge_change(
         .is_some_and(|brought| brought.legacy.contains_key(&after.id))
     {
         // Listed as information instead (SPC-013 R-120, TSK-140 AC-13).
-        state.retain(|problem| !problem.starts_with(NO_BLOCK));
+        state.retain(|problem| {
+            !matches!(problem, LifecycleProblem::State(message) if message.starts_with(NO_BLOCK))
+        });
     }
     verdict.apply(mode, &after.path, state);
     if after.status == "complete" {
@@ -2381,7 +2430,7 @@ pub fn judge_change(
             );
         }
     }
-    verdict.apply(
+    verdict.apply_state(
         Mode::Strict,
         &after.path,
         relationship_problems(after, graph),
@@ -2483,7 +2532,7 @@ fn judge_range_against(
         );
     }
     for (path, problem) in history_problems {
-        verdict.apply(Mode::Strict, &path, vec![problem]);
+        verdict.apply_state(Mode::Strict, &path, vec![problem]);
     }
     verdict.warnings.extend(baseline.warning());
     verdict.errors.extend(baseline.errors());
@@ -2608,7 +2657,7 @@ fn add_steps(
     at_base: Option<&RecordView>,
 ) {
     if let Some(steps) = steps {
-        verdict.apply(Mode::Strict, &record.path, steps.problems);
+        verdict.apply_state(Mode::Strict, &record.path, steps.problems);
     }
     if let Some(notice) = at_base.and_then(|old| unblock_notice(old, record)) {
         verdict.notices.push(notice);
@@ -3280,7 +3329,7 @@ pub fn validate_lifecycle(repo_root: &Path) -> Verdict {
                 mode != Mode::Strict && baseline.completed_before(record),
             ),
         );
-        verdict.apply(
+        verdict.apply_state(
             Mode::Strict,
             &record.path,
             relationship_problems(record, &graph),
