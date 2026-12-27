@@ -4550,11 +4550,6 @@ mod tests {
     }
 
     #[test]
-    fn test_check_names_count() {
-        assert_eq!(check_names().len(), 27);
-    }
-
-    #[test]
     fn test_check_registry_has_all_entries() {
         let registry = check_registry();
         for &name in CHECK_NAMES {

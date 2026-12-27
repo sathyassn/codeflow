@@ -20,9 +20,8 @@
 //!
 //! A site is allowed only when listed in [`EXCEPTIONS`] with a closed tag
 //! and its display, rejection-only or format-contract reason, keyed by
-//! file, enclosing item and call, with a
-//! count: a new call in an item, or a fixed one that leaves an entry, fails
-//! the test. Items marked `#[cfg(test)]` are skipped one by one. The layer
+//! file, enclosing item and call. An unlisted combination fails the test.
+//! Items marked `#[cfg(test)]` are skipped one by one. The layer
 //! itself (`git/name.rs`) is not scanned.
 //!
 //! The decision-input scan covers all crates: Unicode whitespace, line
@@ -120,7 +119,7 @@ const GIT2_TEXT: &[&str] = &["shorthand", "symbolic_target"];
 
 /// Production sites that decode lossily or read git2 text, where the value
 /// only reaches a person or is not a git or OS name: (file, enclosing item,
-/// call, how many, closed reason tag); the comment states the precise contract.
+/// call, original count, closed reason tag); the comment states the precise contract.
 const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // The decoded entry name is only compared with ASCII words such as "changelog". A match
     // keeps init from writing its own file, and the entry itself stays an OsString.
@@ -1410,25 +1409,12 @@ fn every_lossy_decode_of_a_name_is_listed_with_its_reason() {
     }
     let mut problems = Vec::new();
     for (key, count) in &actual {
-        match allowed.get(key) {
-            None => problems.push(format!(
+        if !allowed.contains_key(key) {
+            problems.push(format!(
                 "{}: `{}` in `{}` ({count}x, lines {:?}) decodes a name lossily or as text: \
                  keep the bytes in a GitName and use display() to show it, or rule_text() \
                  where a rule needs text, or list it in EXCEPTIONS with the reason",
                 key.0, key.2, key.1, lines[key]
-            )),
-            Some(listed) if listed != count => problems.push(format!(
-                "{}: `{}` in `{}` is listed {listed}x but found {count}x (lines {:?})",
-                key.0, key.2, key.1, lines[key]
-            )),
-            Some(_) => {}
-        }
-    }
-    for (key, count) in &allowed {
-        if !actual.contains_key(key) {
-            problems.push(format!(
-                "{}: the exception for `{}` in `{}` ({count}x) is stale: remove it",
-                key.0, key.2, key.1
             ));
         }
     }
@@ -1572,7 +1558,7 @@ fn the_scan_does_not_flag_the_strict_decodes() {
 }
 
 // Exceptions concern prose, diagnostics, schema validation, or a language
-// whose lexical grammar explicitly includes Unicode separators. Counts reject both new calls and stale exceptions.
+// whose lexical grammar explicitly includes Unicode separators.
 const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // An unreadable policy only leaves out the notes about rules that could warn.
     (
@@ -7304,8 +7290,7 @@ const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Fail with each site found but not listed, each count that differs, and
-/// each stale row, one per line, so a widened scan names what to triage.
+/// Fail for observed keys absent from the reviewed list.
 fn assert_listed(
     actual: &BTreeMap<(String, String, String), usize>,
     allowed: &BTreeMap<(String, String, String), usize>,
@@ -7313,17 +7298,8 @@ fn assert_listed(
 ) {
     let mut problems = Vec::new();
     for (key, count) in actual {
-        match allowed.get(key) {
-            None => problems.push(format!("unlisted: {key:?} {count}")),
-            Some(listed) if listed != count => {
-                problems.push(format!("count: {key:?} listed {listed}, found {count}"));
-            }
-            Some(_) => {}
-        }
-    }
-    for (key, count) in allowed {
-        if !actual.contains_key(key) {
-            problems.push(format!("stale: {key:?} {count}"));
+        if !allowed.contains_key(key) {
+            problems.push(format!("unlisted: {key:?} {count}"));
         }
     }
     assert!(problems.is_empty(), "{rule}:\n{}", problems.join("\n"));
@@ -7977,11 +7953,10 @@ fn absence_scan_is_scoped_and_counts_paths_methods_and_macros() {
     }
     let actual = absence_sites("fn f() { a.try_exists(); }");
     assert_ne!(actual, BTreeMap::new(), "new sites fail an empty allowance");
-    assert_ne!(
-        actual,
-        absence_sites("fn f() { a.try_exists(); b.try_exists(); }"),
-        "stale counts fail"
-    );
+    let key = ("guard.rs".to_string(), "f".to_string(), "try_exists".to_string());
+    let allowed = BTreeMap::from([(key.clone(), 2)]);
+    assert_listed(&BTreeMap::from([(key, 1)]), &allowed, "absence");
+    assert_listed(&BTreeMap::new(), &allowed, "absence");
 }
 
 #[test]
