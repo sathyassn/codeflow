@@ -4662,6 +4662,7 @@ fn completions_received(
         criteria,
         run,
         line_and_sync,
+        None,
         default_commit,
         stacked,
     )
@@ -4679,6 +4680,7 @@ fn completions_received_with(
     criteria: &Criteria,
     run: &RunBases,
     (line, receiving, sync_tip): (Option<&str>, Option<&str>, Option<LineSyncTip>),
+    into: Option<&str>,
     default_commit: Option<Oid>,
     stacked: &[StackedHead],
 ) -> Result<Vec<Finding>, String> {
@@ -4782,11 +4784,13 @@ fn completions_received_with(
                 Some(block) => introduced_at(repo, task, block, head_oid)?,
                 None => head_oid,
             };
-            // The judged base can predate a published completion the request
-            // already holds. Unreadable proof keeps the normal binding check.
-            if imports::published_completion_prose_repair(repo, task, head_oid, introduced)
-                .unwrap_or(false)
-            {
+            // The judged base can predate a completion both the receiving
+            // branch and the request already hold. Keep the normal binding
+            // check if that proof cannot be read.
+            if into.is_some_and(|target| {
+                imports::published_completion_preserved(repo, task, head_oid, introduced, target)
+                    .unwrap_or(false)
+            }) {
                 continue;
             }
             // A merge carries a completion from one of its parents. One
@@ -5569,6 +5573,7 @@ pub fn pull_request_findings_into(
         criteria,
         &run,
         (branch, receiving_line(branch, into), sync_tip),
+        into,
         candidate,
         &stacked,
     )?);

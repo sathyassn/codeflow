@@ -505,35 +505,49 @@ fn published_prose_repair(
         || record_at(repo, anchor, record)?.is_some_and(|before| same_completion(&before, record)))
 }
 
-/// Leave the old binding alone when the request only edits the prose of
-/// a completion it shares with the published default branch.
-pub(super) fn published_completion_prose_repair(
+/// Preserve an existing binding when the receiving branch and the request
+/// share the published completion and the request preserves its results.
+pub(super) fn published_completion_preserved(
     repo: &Repository,
     record: &RecordView,
     head: Oid,
     introduced: Oid,
+    target: &str,
 ) -> Result<bool, String> {
     if repo.remotes().map_err(|error| error.to_string())?.is_empty() {
         return Ok(false);
     }
     let default = default_target_name(repo)?;
-    let Some(tip) = home_tip(repo, &default.name)? else {
+    let Some(default_tip) = home_tip(repo, &default.name)? else {
         return Ok(false);
     };
-    if !is_ancestor_or_same(repo, introduced, tip)? {
+    if !is_ancestor_or_same(repo, introduced, default_tip)? {
         return Ok(false);
     }
-    let shared = history::merge_base(repo, tip, head).map_err(|error| error.to_string())?;
+    let target = super::super::work_start::logical_target(target);
+    let target_tip = if target == default.name {
+        default_tip
+    } else if let Some(tip) = home_tip(repo, target)? {
+        tip
+    } else {
+        return Ok(false);
+    };
+    let shared = history::merge_base(repo, target_tip, head).map_err(|error| error.to_string())?;
+    if !is_ancestor_or_same(repo, introduced, shared)? {
+        return Ok(false);
+    }
     let Some(before) = record_at(repo, shared, record)? else {
         return Ok(false);
     };
-    if before.content == record.content || !same_completion(&before, record) {
+    if !same_completion(&before, record) {
         return Ok(false);
     }
-    if shared != tip
-        && !record_at(repo, tip, record)?.is_some_and(|current| same_completion(&current, record))
-    {
-        return Ok(false);
+    for tip in BTreeSet::from([default_tip, target_tip]) {
+        if tip != shared
+            && !record_at(repo, tip, record)?.is_some_and(|current| same_completion(&current, record))
+        {
+            return Ok(false);
+        }
     }
     let candidates = Graph {
         records: BTreeMap::from([(record.id.clone(), record.clone())]),
