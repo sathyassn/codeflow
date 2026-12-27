@@ -1623,7 +1623,7 @@ impl SessionStore {
                 continue;
             }
             if let Some(reason) = self.unfetched_work(session.id)? {
-                kept.push((session, reason));
+                kept.push((session.id, reason));
                 continue;
             }
             if matches!(
@@ -4313,13 +4313,14 @@ pub(crate) fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
 }
 
 /// The notice when the retention limits are passed and the reviews that
-/// would go hold unfetched work (A4): it names each review and why it stays.
-fn retention_kept_notice(total_bytes: u64, max_bytes: u64, kept: &[(SessionRecord, &str)]) -> String {
+/// would go hold unfetched work (A4): it names each review by its id and why
+/// it stays. A title is the author's text and never goes to a log (R9).
+fn retention_kept_notice(total_bytes: u64, max_bytes: u64, kept: &[(Uuid, &str)]) -> String {
     let mut notice = format!(
         "present: the limit for closed reviews is reached ({total_bytes} of {max_bytes} bytes); these reviews are kept and nothing of them was deleted:"
     );
-    for (session, reason) in kept {
-        let _ = write!(notice, "\n  {} \"{}\": {reason}", session.id, session.title);
+    for (id, reason) in kept {
+        let _ = write!(notice, "\n  {id}: {reason}");
     }
     notice.push_str(
         "\nFetch their feedback with `codeflow present feedback <id>`, or raise the limits under [retention] in .codeflow/present/config.toml.",
@@ -5950,9 +5951,10 @@ mod tests {
     }
 
     /// A4: with only unfetched work left over the size limit, retention
-    /// names the reviews it keeps, deletes none of them and does not fail.
+    /// deletes none of it and does not fail. What it prints is tested on
+    /// the command (`present_cli`, R10).
     #[test]
-    fn retention_over_size_names_the_reviews_it_keeps() {
+    fn retention_over_size_keeps_unfetched_reviews() {
         let (_temp, mut store) = store();
         let session = store.create(parsed()).unwrap();
         store
@@ -5964,14 +5966,6 @@ mod tests {
 
         assert_eq!(store.enforce_retention().unwrap(), Vec::<Uuid>::new());
         assert_eq!(store.load(session.id).unwrap().status, SessionStatus::Closed);
-        let notice = retention_kept_notice(
-            current,
-            current.saturating_sub(1),
-            &[(store.load(session.id).unwrap(), "it holds a review nobody fetched")],
-        );
-        assert!(notice.contains(&session.id.to_string()), "{notice}");
-        assert!(notice.contains("\"Review\": it holds a review nobody fetched"), "{notice}");
-        assert!(notice.contains("nothing of them was deleted"), "{notice}");
     }
 
     #[cfg(unix)]
