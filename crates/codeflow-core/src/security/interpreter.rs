@@ -26,6 +26,29 @@ pub(crate) fn evaluate(
 /// Judge interpreter code and arguments. `strict` is `Some(trigger)` in
 /// the tightened outcome of TSK-397 design D, which adds the strict
 /// branch's argument rule to the baseline's.
+/// The raw-text findings of the launch rules on an inline program: a
+/// headless peer run, and a kill by name or pattern (TSK-1830).
+fn launch_text_violations(code: &str, levels: &SecuritySection) -> Vec<Violation> {
+    let mut found = Vec::new();
+    if levels.headless_peer_runs.is_active() {
+        if let Some(run) = super::headless::raw_run(code) {
+            found.push(crate::hooks::exec_guard::headless_violation(
+                levels.headless_peer_runs,
+                &run,
+            ));
+        }
+    }
+    if levels.process_kill.is_active() {
+        if let Some(kill) = super::process_kill::raw_kill(code) {
+            found.push(crate::hooks::exec_guard::process_kill_violation(
+                levels.process_kill,
+                &kill,
+            ));
+        }
+    }
+    found
+}
+
 pub(crate) fn evaluate_ruled(
     command: &str,
     levels: &SecuritySection,
@@ -80,14 +103,7 @@ pub(crate) fn evaluate_ruled(
             ));
             continue;
         }
-        if levels.headless_peer_runs.is_active() {
-            if let Some(run) = super::headless::raw_run(&code) {
-                violations.push(crate::hooks::exec_guard::headless_violation(
-                    levels.headless_peer_runs,
-                    &run,
-                ));
-            }
-        }
+        violations.extend(launch_text_violations(&code, levels));
         for word in outward::literal_words(&code) {
             if levels.secret_reads.is_active() {
                 // An error is a check that could not finish: it refuses and

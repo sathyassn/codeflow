@@ -317,10 +317,8 @@ pub fn evaluate_ruled(
             violations.push(privilege_violation(levels.privilege_escalation, &verdict));
         }
     }
-    if !prose && levels.headless_peer_runs.is_active() {
-        if let Some(run) = headless_peer_run(command) {
-            violations.push(headless_violation(levels.headless_peer_runs, &run));
-        }
+    if !prose {
+        violations.extend(launch_violations(command, levels));
     }
 
     for violation in crate::security::outward::evaluate_at(command, levels, Some(cwd)) {
@@ -688,6 +686,52 @@ pub(crate) fn headless_violation(level: PolicyLevel, run: &HeadlessRun) -> Viola
     )
 }
 
+/// The findings of the rules on what a line launches: a headless peer run
+/// and a command that ends programs by name or pattern (TSK-1830).
+fn launch_violations(command: &str, levels: &SecuritySection) -> Vec<Violation> {
+    let mut found = Vec::new();
+    if levels.headless_peer_runs.is_active() {
+        if let Some(run) = headless_peer_run(command) {
+            found.push(headless_violation(levels.headless_peer_runs, &run));
+        }
+    }
+    if levels.process_kill.is_active() {
+        if let Some(kill) = crate::security::process_kill::process_kill(command) {
+            found.push(process_kill_violation(levels.process_kill, &kill));
+        }
+    }
+    found
+}
+
+/// The one refusal of a command that ends programs by name or pattern
+/// (TSK-1830 AC-3): the rule, the setting and the way.
+pub(crate) fn process_kill_violation(
+    level: PolicyLevel,
+    kill: &crate::security::process_kill::ProcessKill,
+) -> Violation {
+    let enforcement = if level == PolicyLevel::Block {
+        "the configured policy refuses it"
+    } else {
+        "the configured warn level lets it run"
+    };
+    Violation::new(
+        "security.process_kill",
+        level,
+        format!(
+            "`{}`: {}, so it can end the programs of every other session of the same \
+             account, such as their builds, test runs and harness sessions{}",
+            kill.form,
+            kill.why,
+            if kill.parsed {
+                ""
+            } else {
+                " (the line could not be fully read; its text names the command)"
+            }
+        ),
+        crate::remedy::PROCESS_KILL.with(&[("enforcement", enforcement)]),
+    )
+}
+
 fn dangerous_violation(verdict: &Verdict) -> Violation {
     Violation::always_blocking(
         "security.dangerous_commands",
@@ -790,6 +834,97 @@ mod tests {
         };
         assert!(evaluate("grok -p x", &off).is_empty());
         assert!(evaluate("codex --version", &block).is_empty());
+    }
+
+    /// The `security.process_kill` findings of `command` in a scratch
+    /// directory at `level`.
+    fn process_kill_findings(command: &str, level: PolicyLevel) -> Vec<Violation> {
+        let dir = tempfile::tempdir().unwrap();
+        let section = SecuritySection {
+            process_kill: level,
+            ..SecuritySection::default()
+        };
+        evaluate_at(
+            command,
+            &section,
+            PolicyLevel::Block,
+            dir.path(),
+            dir.path(),
+        )
+        .into_iter()
+        .filter(|v| v.rule == "security.process_kill")
+        .collect()
+    }
+
+    /// TSK-1830 AC-1: at the default `block` each name or pattern form is
+    /// refused, at `warn` it is reported and runs, at `off` nothing is
+    /// reported. The default policy is `block`.
+    #[test]
+    fn a_kill_by_name_or_pattern_follows_the_process_kill_level() {
+        assert_eq!(SecuritySection::default().process_kill, PolicyLevel::Block);
+        for form in crate::security::process_kill::REFUSED_FORMS {
+            let block = process_kill_findings(form, PolicyLevel::Block);
+            assert_eq!(block.len(), 1, "block: {form}: {block:?}");
+            assert!(any_blocking(&block), "block: {form}");
+            let warn = process_kill_findings(form, PolicyLevel::Warn);
+            assert_eq!(warn.len(), 1, "warn: {form}: {warn:?}");
+            assert_eq!(warn[0].level, PolicyLevel::Warn, "warn: {form}");
+            assert!(!any_blocking(&warn), "warn: {form}");
+            assert!(
+                process_kill_findings(form, PolicyLevel::Off).is_empty(),
+                "off: {form}"
+            );
+        }
+    }
+
+    /// TSK-1830 AC-2: `kill` with literal numbers and `pkill -P <pid>` are
+    /// allowed at every level.
+    #[test]
+    fn a_kill_by_literal_number_is_allowed_at_every_level() {
+        for level in [
+            PolicyLevel::Block,
+            PolicyLevel::Warn,
+            PolicyLevel::Allow,
+            PolicyLevel::Off,
+        ] {
+            for form in crate::security::process_kill::ALLOWED_FORMS {
+                let found = process_kill_findings(form, level);
+                assert!(found.is_empty(), "{level:?}: {form}: {found:?}");
+            }
+        }
+    }
+
+    /// TSK-1830 AC-3: the refusal is one message naming the rule, the
+    /// setting and the way: end only a process that you started, by its
+    /// number.
+    #[test]
+    fn the_process_kill_refusal_names_the_rule_the_setting_and_the_way() {
+        let found = process_kill_findings("pkill -f cargo", PolicyLevel::Block);
+        assert_eq!(found.len(), 1, "{found:?}");
+        let v = &found[0];
+        assert_eq!(v.rule, "security.process_kill");
+        assert!(
+            v.message
+                .contains("`pkill -f cargo`: it selects processes by name or pattern"),
+            "{}",
+            v.message
+        );
+        assert!(
+            v.remedy
+                .contains("end only a process that you started, by its number"),
+            "{}",
+            v.remedy
+        );
+        assert!(v.remedy.contains("security.process_kill"), "{}", v.remedy);
+        assert!(v.remedy.contains("pkill -P <pid>"), "{}", v.remedy);
+        let shown = v.render("exec-guard");
+        assert!(
+            shown.starts_with(
+                "codeflow exec-guard: BLOCKED — policy rule security.process_kill (block)"
+            ),
+            "{shown}"
+        );
+        assert_eq!(shown.matches("BLOCKED").count(), 1, "{shown}");
     }
 
     /// A help or version invocation raises nothing at `warn` or `block`; the

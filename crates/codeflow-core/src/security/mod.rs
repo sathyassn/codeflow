@@ -46,6 +46,7 @@ pub(crate) mod outward;
 pub mod pattern;
 pub mod policy;
 pub mod privilege;
+pub(crate) mod process_kill;
 pub mod prose;
 pub(crate) mod readonly_probes;
 pub(crate) mod search_pattern;
