@@ -638,7 +638,7 @@ key = "estimate"
 group = "situation"
 tiers = ["standard", "full"]
 when = "give an estimate"
-action = "Agent hours left; a day only if the user or an outsider sets it; never human weeks, sprints or person-days or AI multipliers."
+action = "Hours left; a day only if the user or outsider sets it, say who; never human weeks, sprints or person-days or AI multipliers."
 see = ["cf-estimate"]
 
 [[moment]]
@@ -646,7 +646,7 @@ key = "estimate"
 group = "situation"
 tiers = ["minimal"]
 when = "give an estimate"
-action = "Agent hours left; a day only if the user or an outsider sets it; never human weeks, sprints or person-days or AI multipliers."
+action = "Hours left; a day only if the user or outsider sets it, say who; never human weeks, sprints or person-days or AI multipliers."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Durations" }]
 
 [[moment]]

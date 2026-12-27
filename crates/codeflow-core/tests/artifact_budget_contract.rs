@@ -1431,7 +1431,7 @@ const OWN_DAY_PHRASES: &[&str] = &[
     "a target date says",
     "milestone scenario:",
     "within a few days",
-    "a named date",
+    "fix by a named date",
     "merge windows",
     "a milestone date comes",
 ];
@@ -1446,24 +1446,27 @@ fn own_day_phrases(text: &str) -> Vec<String> {
 }
 
 /// The phrases and the instructions that start, plan, hold or sort work by a
-/// clock time or a weekday ("start this task on Friday", "at 09:00"). A
-/// time reported after a past check ("last probed at 14:05") and a day with
-/// who set it ("set by the release owner") pass, as does a named outside day
-/// with no time or weekday ("a named date for the public release").
+/// clock time or a weekday: "start this task on Friday", "starts at 09:00",
+/// "at 9 AM", "until Monday". Two forms pass: a time in a report of a past
+/// check ("last probed at 14:05", where "last" and one word stand right
+/// before the time) and a day with who set it ("set by the release owner").
+/// Known limits: a day written another way ("Friday" alone, "tomorrow", "the
+/// 3rd", "noon") is not found.
 fn own_day_claims(text: &str) -> Vec<String> {
     let lower = normalized(text).to_lowercase();
     let mut claims = own_day_phrases(text);
     let by_day = regex::Regex::new(
-        r"\b(?:at|from|until|by|on|every|next|this)\s+(?:(?:[01]?\d|2[0-3]):[0-5]\d\b|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
+        r"\b(?:at|from|until|by|on|every|next|this)\s+(?:(?:[01]?\d|2[0-3]):[0-5]\d\b|(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\b|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
     )
     .expect("pattern");
+    let past_check = regex::Regex::new(r"\blast \w+ $").expect("pattern");
     for found in by_day.find_iter(&lower) {
         let before = &lower[lower[..found.start()]
             .char_indices()
             .rev()
             .nth(40)
             .map_or(0, |(at, _)| at)..found.start()];
-        if !before.contains("last ") && !before.contains("set by") {
+        if !past_check.is_match(before) && !before.contains("set by") {
             claims.push(found.as_str().to_string());
         }
     }
@@ -1482,7 +1485,7 @@ fn shipped_text_plans_by_order_not_by_a_day() {
         .flat_map(|(path, text)| {
             // Scenario data in the eval fixtures states times as facts; only
             // instruction texts are read for a planned day.
-            let instructions = [".md", ".tmpl", ".toml"]
+            let instructions = [".md", ".tmpl", ".toml", ".yaml", ".yml"]
                 .iter()
                 .any(|end| path.ends_with(end));
             let claims = if instructions {
@@ -1500,7 +1503,12 @@ fn shipped_text_plans_by_order_not_by_a_day() {
     for planned in [
         "Start this task on Friday.",
         "Begin the allocation at 09:00.",
+        "The review starts at 09:00.",
+        "Begin at 9 AM.",
+        "Merge by 9 pm.",
         "Hold the merge until Monday.",
+        "The last task starts at 09:00.",
+        "We ship [4.3.0] and fix by a named date.",
     ] {
         assert!(!own_day_claims(planned).is_empty(), "{planned}");
     }
@@ -1564,7 +1572,7 @@ fn the_estimate_rule_is_agent_hours_left() {
             &base.join(template),
             &[(
                 "estimate row",
-                "| give an estimate | Agent hours left; a day only if the user or an outsider sets it;",
+                "| give an estimate | Hours left; a day only if the user or outsider sets it, say who;",
             )],
         );
     }

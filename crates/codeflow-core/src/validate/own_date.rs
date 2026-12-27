@@ -9,8 +9,9 @@
 //! Known limits: only a `YYYY-MM-DD` day and a `Milestone scenario` line are
 //! found. A weekday or a word such as "Friday" without a date is not found,
 //! nor a day written another way. A day inside an HTML comment, in a heading
-//! or in a dated release note (a line naming a version as `[X.Y.Z]`) is not
-//! a plan and gives no warning.
+//! or in a release note ("released in [X.Y.Z]") is not a plan and gives no
+//! warning. HTML comments are taken out first, so a heading inside one
+//! neither starts nor ends the section.
 
 use std::collections::HashMap;
 
@@ -26,8 +27,10 @@ const ESTIMATE_HEADING: &str = "## Estimate";
 /// The line that may name a day set by the user or an outside party.
 const OUTSIDE_DATES: &str = "- Outside dates:";
 
-/// Words on an outside-dates line that name who set its day.
-const SET_BY: &[&str] = &["set by", "the user"];
+/// The valid forms of who set an outside day: `set by <who>`, with at least
+/// one word after it, or `the user`.
+const SET_BY: &str = "set by";
+const THE_USER: &str = "the user";
 
 /// In-work notes that record what happened rather than plan.
 const DATED_NOTES: &[&str] = &["- Half-top:", "- Cause:"];
@@ -49,7 +52,7 @@ pub(super) fn own_date_warning(
     Some(ValidationWarning {
         field: "estimate".into(),
         message: format!(
-            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left, and a day only under `- Outside dates:` with who set it, the user or an outside party"
+            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left, and a day only under `- Outside dates:` with who set it, as `set by <who>` or `the user`"
         ),
         clearing: &crate::remedy::RECORD_OWN_DATE,
     })
@@ -68,19 +71,20 @@ fn planned_day(body: &str) -> Option<&str> {
     let mut inside = false;
     let mut comment = false;
     for line in body.lines() {
-        if line.starts_with("## ") || line.starts_with("# ") {
-            inside = line.trim_end() == ESTIMATE_HEADING;
-            comment = false;
+        let (kept, in_comment) = outside_comments(line, &mut comment);
+        if in_comment {
             continue;
         }
-        let (text, in_comment) = outside_comments(line, &mut comment);
-        let text = text.trim();
-        if !inside || in_comment || text.is_empty() || not_a_plan(text) {
+        if kept.starts_with("## ") || kept.starts_with("# ") {
+            inside = kept.trim_end() == ESTIMATE_HEADING;
+            continue;
+        }
+        let text = kept.trim();
+        if !inside || text.is_empty() || not_a_plan(text) {
             continue;
         }
         if let Some(rest) = text.strip_prefix(OUTSIDE_DATES) {
-            let lower = rest.to_lowercase();
-            if holds_iso_day(rest) && !SET_BY.iter().any(|words| lower.contains(words)) {
+            if holds_iso_day(rest) && !names_who_set_it(rest) {
                 return Some(line.trim());
             }
             continue;
@@ -92,24 +96,40 @@ fn planned_day(body: &str) -> Option<&str> {
     None
 }
 
-/// A heading, a dated release note or an in-work note is no plan.
+/// A heading, a release note or an in-work note is no plan.
 fn not_a_plan(text: &str) -> bool {
     text.starts_with('#')
         || DATED_NOTES.iter().any(|start| text.starts_with(start))
-        || names_a_version(text)
+        || released_in_a_version(text)
 }
 
-/// Whether `text` names a release as `[X.Y.Z]`, as a release note does.
-fn names_a_version(text: &str) -> bool {
-    text.split('[').skip(1).any(|rest| {
-        rest.split_once(']').is_some_and(|(inside, _)| {
-            let parts: Vec<&str> = inside.split('.').collect();
-            parts.len() == 3
-                && parts
-                    .iter()
-                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        })
+/// Whether `text` says "released in [X.Y.Z]", as a release note does.
+fn released_in_a_version(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.match_indices("released in [").any(|(at, found)| {
+        lower[at + found.len()..]
+            .split_once(']')
+            .is_some_and(|(inside, _)| {
+                let parts: Vec<&str> = inside.split('.').collect();
+                parts.len() == 3
+                    && parts
+                        .iter()
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+            })
     })
+}
+
+/// Whether an outside-dates line names who set its day: `set by <who>` with
+/// at least one word after it, or `the user`.
+fn names_who_set_it(rest: &str) -> bool {
+    let lower = rest.to_lowercase();
+    lower.contains(THE_USER)
+        || lower.match_indices(SET_BY).any(|(at, found)| {
+            lower[at + found.len()..]
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.chars().any(char::is_alphanumeric))
+        })
 }
 
 /// The text of `line` outside HTML comments, and whether the whole line sat
@@ -266,6 +286,37 @@ mod tests {
     fn a_dated_release_note_gives_no_warning() {
         let estimate = "### [4.3.0] - 2026-12-29\n- Released in [4.3.0] on 2026-12-29\n- Remaining: 4 agent hours";
         assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_none());
+    }
+
+    #[test]
+    fn a_heading_inside_a_comment_neither_starts_nor_ends_the_section() {
+        let ends = "## Estimate\n<!--\n## Notes\n-->\n- Milestone scenario: 2027-01-07\n";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), ends).is_some());
+        let starts = "## Description\n<!--\n## Estimate\n-->\n- Milestone scenario: 2027-01-07\n";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), starts).is_none());
+    }
+
+    #[test]
+    fn an_outside_date_needs_set_by_and_a_word_or_the_user() {
+        for line in [
+            "- Outside dates: 2027-01-15, set by",
+            "- Outside dates: 2027-01-15, set by -",
+            "- Outside dates: 2027-01-15, required by the regulator",
+        ] {
+            let warned = own_date_warning(&record("todo", "2027-01-02"), &body(line));
+            let warning = warned.unwrap_or_else(|| panic!("no warning for {line}"));
+            assert!(
+                warning.message.contains("`set by <who>`"),
+                "{}",
+                warning.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_version_named_in_a_plan_is_no_release_note() {
+        let estimate = "- Ship [4.3.0] by 2027-01-07";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_some());
     }
 
     /// A known limit: a weekday without a date is not found.
