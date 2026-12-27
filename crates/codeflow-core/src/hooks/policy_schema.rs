@@ -757,7 +757,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of CI's evidence check for tasks serving an epic journey.",
-        notes: "Stale review, missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns.",
+        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. TSK-1822 adds off, which skips acceptance binding and records `binding: not checked`.",
     },
     KeySpec {
         path: "git.work_planning",

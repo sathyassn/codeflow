@@ -809,11 +809,14 @@ fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
     );
 }
 
-/// AC-1, AC-6: `task status complete` applies the same binding before it
-/// writes; `warn` completes with a warning.
+/// AC-1, AC-6: a stale review leaves the task open at every active level.
 #[test]
-fn task_status_complete_binds_the_block() {
-    for policy in ["", ", \"work_records\": \"warn\""] {
+fn task_status_complete_refuses_a_stale_review_at_each_active_level() {
+    for policy in [
+        "",
+        ", \"work_records\": \"warn\"",
+        ", \"work_records\": \"block\"",
+    ] {
         let dir = repo(&[("TSK-001", OWN_JOURNEY)], policy);
         let root = dir.path();
         let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
@@ -843,9 +846,9 @@ fn task_status_complete_binds_the_block() {
             result.1
         );
         let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
-        assert_ne!(result.0, 0, "stale review refuses: {}", result.1);
-        assert!(result.1.contains(SCOPE), "scope note: {}", result.1);
-        assert!(record.contains("status: in_progress"), "{record}");
+        assert_ne!(result.0, 0, "{policy}: stale review must refuse: {}", result.1);
+        assert!(result.1.contains(SCOPE), "{policy}: scope note: {}", result.1);
+        assert!(record.contains("status: in_progress"), "{policy}: {record}");
     }
 }
 
