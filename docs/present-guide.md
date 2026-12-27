@@ -161,6 +161,12 @@ review is over.
 4. To reclaim space later, preview with `codeflow present clear --dry-run`,
    then run `codeflow present clear`.
 
+CodeFlow also removes old closed sessions by itself, by the limits under
+`[retention]` in `.codeflow/present/config.toml`. It never removes a closed
+review that holds a review or an answer the agent has not fetched, or a draft
+you have not sent. When the limits are passed all the same, it names each
+review it keeps and why.
+
 Each command reports its result:
 
 - Export prints `exported <file>`.
