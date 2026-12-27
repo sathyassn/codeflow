@@ -110,6 +110,22 @@ pub fn run(args: &WorkArgs) -> i32 {
     }
 }
 
+/// For `work start --json` run where the working directory cannot be
+/// resolved: print the error document and return its exit code. `None` for
+/// every other command, which keeps its own error.
+#[must_use]
+pub fn answer_without_folder(args: &WorkArgs, error: &std::io::Error) -> Option<i32> {
+    match &args.command {
+        WorkCommand::Start {
+            task_id,
+            no_fetch,
+            json: true,
+            ..
+        } => Some(question::folder_gone(task_id, *no_fetch, error)),
+        _ => None,
+    }
+}
+
 fn status() -> i32 {
     let cwd = match std::env::current_dir() {
         Ok(cwd) => cwd,

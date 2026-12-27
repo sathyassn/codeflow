@@ -395,11 +395,7 @@ pub(super) fn start(
 ) -> i32 {
     let judged = judge(task_id, target, on, no_fetch);
     if json_out {
-        let (doc, code) = judged.document();
-        // JSON keeps each value exact; its bytes hold no hidden character
-        // (`display_json`, TSK-388).
-        println_block!(codeflow_core::git::TextBlock::json(&doc.to_string()));
-        code
+        print_json(&judged)
     } else {
         let (lines, code) = judged.text();
         for line in &lines {
@@ -407,6 +403,30 @@ pub(super) fn start(
         }
         code
     }
+}
+
+/// Print the one document and return its exit code.
+fn print_json(judged: &Judged) -> i32 {
+    let (doc, code) = judged.document();
+    // JSON keeps each value exact; its bytes hold no hidden character
+    // (`display_json`, TSK-388).
+    println_block!(codeflow_core::git::TextBlock::json(&doc.to_string()));
+    code
+}
+
+/// `work start --json` where the working directory cannot be resolved:
+/// the error document, exit [`EXIT_ERROR`].
+pub(super) fn folder_gone(task_id: &str, no_fetch: bool, error: &std::io::Error) -> i32 {
+    let judged = Judged {
+        task_id: task_id.to_string(),
+        no_fetch,
+        error: Some(format!("cannot resolve the current directory: {error}")),
+        ..Judged::default()
+    };
+    print_json(&not_judged_all(
+        judged,
+        "the current directory cannot be read",
+    ))
 }
 
 #[allow(clippy::too_many_lines)] // the questions in the order the plain form judges them

@@ -596,7 +596,19 @@ fn run() -> anyhow::Result<()> {
         codeflow_core::git::designate_calling_binary(binary);
     }
     let cli = Cli::parse();
-    let cwd = std::env::current_dir()?;
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            // `work start --json` answers in its document on every path,
+            // a working directory that is gone included (TSK-1796).
+            if let Command::Work(args) = &cli.command {
+                if let Some(code) = cmd::work::answer_without_folder(args, &error) {
+                    std::process::exit(code);
+                }
+            }
+            return Err(error.into());
+        }
+    };
     let assets = embedded::EmbeddedAssets;
     if let Some(result) = update_without_registry(&cli.command, &assets, &cwd) {
         return result;

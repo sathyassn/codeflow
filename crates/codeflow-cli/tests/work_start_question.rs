@@ -513,6 +513,30 @@ fn no_repository_at_all_is_answered_in_json() {
     assert_eq!(answer(&doc, "delivery").0, "unknown");
 }
 
+/// The working directory is removed before CodeFlow starts in it: the
+/// document still comes, with exit 2.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_gone_is_answered_in_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let binary = std::env::var_os("CODEFLOW_TEST_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_codeflow").into());
+    let out = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("cd \"$1\" && rmdir \"$1\" && exec \"$2\" work start TSK-001 --no-fetch --json")
+        .arg("sh")
+        .arg(&gone)
+        .arg(&binary)
+        .output()
+        .unwrap();
+    let doc = document(&out);
+    assert_eq!(out.status.code(), Some(2), "{doc:#}");
+    assert_eq!(doc["verdict"], "error");
+    assert_eq!(doc["ok"], false);
+}
+
 #[test]
 fn on_with_no_fetch_is_a_usage_error_in_json() {
     let fx = Fixture::new();
