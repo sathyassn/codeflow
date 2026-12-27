@@ -95,10 +95,12 @@ when you submit them.
      before the window closes only while something is not saved yet, and the
      notes rail says "Your draft is not saved yet." when a save fails, and
      "Pictures and form answers are not saved yet." while the page has not
-     reached the service. Two windows of the same review keep both sets of
-     notes. Where both changed the same note, the summary or a form answer,
-     both versions stay: the other window's note is marked "From another
-     window", and its summary or answer is shown beside yours.
+     reached the service. When one review is open in two windows, the window
+     opened last saves the draft. The other window turns read-only at its
+     next change or when you click into it, and says "This review is open in
+     another window. You can go on here with Edit here." What it shows stays
+     there to read and copy, and nothing of it is saved or sent. **Edit here**
+     loads the saved draft into that window and makes it the one that saves.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
      queued notes, the summary and the verdict first, then ends the session
