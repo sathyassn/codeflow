@@ -922,6 +922,9 @@ mod tests {
         for line in [
             "node -e \"// never pkill -f cargo here\nconsole.log('ok')\"",
             "node -e \"require('child_process').execSync('git status')\"",
+            // Signal 0 to the own group only asks whether it exists.
+            "node -e \"require('child_process').spawnSync('kill', ['-0', '0'])\"",
+            "deno eval \"require('node:child_process').spawnSync('kill', ['-0', '0'])\"",
         ] {
             let found = process_kill_findings(line, PolicyLevel::Block);
             assert!(found.is_empty(), "{line}: {found:?}");
@@ -932,6 +935,9 @@ mod tests {
             "node -e \"const r = /a\\/\\//; require('child_process').execSync('pkill -f cargo')\"",
             "node -e \"const q = /'/; require('child_process').execSync('pkill -f cargo')\"",
             "node -e \"require('child_process').execSync('ls'); // execSync('pkill -f cargo')\"",
+            // The target 0, the caller's whole group, in a literal list.
+            "node -e \"require('child_process').spawnSync('kill', ['-9', '0'])\"",
+            "deno eval \"require('node:child_process').spawnSync('kill', ['-TERM', '0'])\"",
         ] {
             let found = process_kill_findings(line, PolicyLevel::Block);
             assert_eq!(found.len(), 1, "{line}: {found:?}");

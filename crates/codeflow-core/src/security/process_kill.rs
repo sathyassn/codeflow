@@ -312,21 +312,24 @@ fn call_line(argument: &str) -> Option<String> {
     let items = top_level_items(argument)?;
     let (first, rest) = items.split_first()?;
     let first = first.trim();
-    let (elements, rest) = if let Some(inner) = first
-        .strip_prefix(['[', '('])
-        .and_then(|inner| inner.strip_suffix([']', ')']))
-    {
-        let elements = top_level_items(inner)?
-            .iter()
-            .map(|item| string_literal(item.trim()))
-            .collect::<Option<Vec<_>>>()?;
-        (elements, rest)
+    let mut literals_listed = false;
+    let (elements, rest) = if first.starts_with(['[', '(']) {
+        (literal_list(first)?, rest)
     } else {
-        let literals: Vec<String> = items
+        let mut literals: Vec<String> = items
             .iter()
             .map_while(|item| string_literal(item.trim()))
             .collect();
-        let count = literals.len();
+        let mut count = literals.len();
+        // A program and a list of its arguments, as JavaScript's
+        // `spawnSync("kill", ["-9", "0"])` and `execFile` write it.
+        if count == 1 {
+            if let Some(listed) = items.get(1).and_then(|item| literal_list(item.trim())) {
+                literals.extend(listed);
+                literals_listed = true;
+                count = 2;
+            }
+        }
         (literals, &items[count.max(1)..])
     };
     if elements.is_empty() || !rest.iter().all(|item| literal_keyword(item.trim())) {
@@ -341,12 +344,24 @@ fn call_line(argument: &str) -> Option<String> {
     if shell {
         return elements.first().cloned();
     }
-    let listed = first.starts_with(['[', '(']) || elements.len() > 1;
+    let listed = first.starts_with(['[', '(']) || literals_listed || elements.len() > 1;
     Some(if listed {
         quoted(&elements)
     } else {
         elements.concat()
     })
+}
+
+/// The texts of a list or tuple of plain string literals (`['-9', '0']`),
+/// or `None` for anything else.
+fn literal_list(item: &str) -> Option<Vec<String>> {
+    let inner = item
+        .strip_prefix(['[', '('])
+        .and_then(|inner| inner.strip_suffix([']', ')']))?;
+    top_level_items(inner)?
+        .iter()
+        .map(|item| string_literal(item.trim()))
+        .collect()
 }
 
 /// The items of a text split at top-level commas, outside quotes and
@@ -983,7 +998,12 @@ fn kill_literal(args: &[String]) -> Result<(), &'static str> {
     if signal_zero(args)
         && !operands.is_empty()
         && operands.iter().all(|word| {
-            literal_number(word, true) || job_spec(word) || (ended && stored_number(word))
+            // Signal 0 to the target `0`, the caller's own group, only
+            // asks whether it exists.
+            word == "0"
+                || literal_number(word, true)
+                || job_spec(word)
+                || (ended && stored_number(word))
         })
     {
         return Ok(());
@@ -1467,6 +1487,11 @@ mod tests {
             "require('child_process').execSync('kill -TERM $(cat pids.txt)')",
             // A literal list of arguments with a group number (sixth read).
             "require('child_process').spawnSync(\"kill\", [\"-9\", \"-1234\"])",
+            // The target 0, the caller's whole group, and a low group
+            // number in a literal list (seventh read).
+            "require('child_process').spawnSync('kill', ['-9', '0'])",
+            "require('child_process').execFileSync('kill', ['-TERM', '0'])",
+            "require('child_process').spawnSync('kill', ['-9', '-5'])",
             "require('child_process').execFileSync('kill', ['-TERM', '-1'])",
         ] {
             assert!(inline_kill(code, true).is_some(), "not found: {code}");
@@ -1482,6 +1507,8 @@ mod tests {
             "process.kill(12345, 'SIGTERM')",
             "require('child_process').execSync('kill 12345')",
             "require('child_process').spawnSync('kill', ['-15', '12345'])",
+            "require('child_process').spawnSync('kill', ['-0', '0'])",
+            "require('child_process').spawnSync('kill', ['-0', '12345'])",
             "require('child_process').spawnSync('kill', ['-9', '12345'])",
         ] {
             assert_eq!(inline_kill(code, true), None, "found: {code}");
