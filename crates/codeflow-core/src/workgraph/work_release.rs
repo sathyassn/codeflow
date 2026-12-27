@@ -1889,16 +1889,16 @@ fn move_aside(
     Ok(aside)
 }
 
-/// Move `from` to `to` without ever replacing `to`: a hard link fails when
-/// `to` exists, and only then is the old name removed. A link is linked as
-/// itself, not its target.
-fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::hard_link(from, to)?;
-    std::fs::remove_file(from)
+/// Give `from` the second name `to` without ever replacing `to`: a hard link
+/// fails when `to` exists. A link is linked as itself, not its target. The
+/// recovery copy keeps its name: this command never unlinks one.
+fn link_back(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)
 }
 
 /// Put each moved copy back where its path is still free, never over a
-/// file that appeared there. Returns the paths that could not go back; on a
+/// file that appeared there, and keep the copy in the recovery folder,
+/// named in the list. Returns the paths that could not go back; on a
 /// collision both the new file and the copy stay, and both are named.
 fn move_back(worktree: &Path, aside: &MovedAside) -> Vec<String> {
     let mut not_back = Vec::new();
@@ -1909,7 +1909,7 @@ fn move_back(worktree: &Path, aside: &MovedAside) -> Vec<String> {
             not_back.push(format!("{} (its copy is at {copy_shown})", name.display()));
             continue;
         };
-        match move_no_replace(copy, &worktree.join(rel)) {
+        match link_back(copy, &worktree.join(rel)) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 not_back.push(format!(
@@ -3801,6 +3801,11 @@ mod tests {
         assert!(not_back[0].contains(&crate::git::display_path(&copy)), "{not_back:?}");
         assert_eq!(
             std::fs::read_to_string(wt.join("notes/other.txt")).unwrap(),
+            "back\n"
+        );
+        // The way back keeps the recovery copy too.
+        assert_eq!(
+            std::fs::read_to_string(copy_of(&aside, "notes/other.txt")).unwrap(),
             "back\n"
         );
     }
