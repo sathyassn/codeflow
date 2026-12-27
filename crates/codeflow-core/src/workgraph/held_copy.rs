@@ -58,18 +58,7 @@ impl HeldCopy {
 pub fn held_copy(repo: &Repository, name: &str) -> Result<HeldCopy, String> {
     let reference = full_ref(repo, name)?;
     let commit = ref_commit(repo, &reference)?;
-    let updated_at = match repo.reflog(&reference) {
-        Ok(log) => log
-            .get(0)
-            .map(|entry| entry.committer().when().seconds())
-            .and_then(|seconds| u64::try_from(seconds).ok()),
-        Err(error) => {
-            return Err(format!(
-                "the reflog of {reference} cannot be read: {}",
-                error.message()
-            ))
-        }
-    };
+    let updated_at = newest_reflog_time(repo, &reference)?;
     let (fetched_at, fetch_named_it) = last_fetch(
         repo,
         super::work_start::logical_target(name),
@@ -83,6 +72,145 @@ pub fn held_copy(repo: &Repository, name: &str) -> Result<HeldCopy, String> {
         fetched_at,
         fetch_named_it,
     })
+}
+
+/// The part of a reflog read: its newest entry is its last line.
+const REFLOG_TAIL: u64 = 64 * 1024;
+
+/// The time of the newest entry of the reflog of `reference`, read as a
+/// file without libgit2: libgit2 creates a missing reflog and its folders
+/// when asked to read one, and this read must write nothing (TSK-1796).
+/// `None` when there is no reflog file. A ref of one worktree (`HEAD`,
+/// `refs/bisect/`, `refs/worktree/`, `refs/rewritten/`) keeps its reflog in
+/// that worktree's git folder; every other ref in the common one.
+///
+/// # Errors
+///
+/// Returns why a reflog that is there cannot be read, or that it is no
+/// regular file.
+pub fn newest_reflog_time(repo: &Repository, reference: &str) -> Result<Option<u64>, String> {
+    let per_worktree = reference == "HEAD"
+        || ["refs/bisect/", "refs/worktree/", "refs/rewritten/"]
+            .iter()
+            .any(|prefix| reference.starts_with(prefix));
+    let dir = if per_worktree {
+        repo.path()
+    } else {
+        repo.commondir()
+    };
+    let path = dir.join("logs").join(reference);
+    let Some(read) = read_regular(&path, Part::Tail(REFLOG_TAIL))? else {
+        return Ok(None);
+    };
+    Ok(last_entry_time(&read.bytes))
+}
+
+/// The time of the last entry of a reflog text. Each entry is
+/// `<old> <new> <name> <<email>> <seconds> <zone> TAB <message>`, the format
+/// git writes; a last line of another shape gives no time.
+fn last_entry_time(bytes: &[u8]) -> Option<u64> {
+    let line = bytes
+        .rsplit(|byte| *byte == b'\n')
+        .find(|line| !line.is_empty())?;
+    let head = line.split(|byte| *byte == b'\t').next()?;
+    let after = head.rsplit(|byte| *byte == b'>').next()?;
+    let seconds = after
+        .split(|byte| *byte == b' ')
+        .find(|field| !field.is_empty())?;
+    if !seconds.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    seconds.iter().try_fold(0u64, |total, digit| {
+        total
+            .checked_mul(10)
+            .and_then(|total| total.checked_add(u64::from(digit - b'0')))
+    })
+}
+
+/// Which part of a file [`read_regular`] reads.
+#[derive(Debug, Clone, Copy)]
+pub enum Part {
+    /// At most this many bytes from the start.
+    Head(u64),
+    /// At most this many bytes before the end.
+    Tail(u64),
+}
+
+/// A regular file as read, with the time the opened file was last written.
+#[derive(Debug)]
+pub struct Read {
+    pub bytes: Vec<u8>,
+    /// Seconds since the Unix epoch; `None` when the system gives no time.
+    pub modified: Option<u64>,
+}
+
+/// Read part of the regular file at `path`; `None` only when it is proven
+/// absent. A link is never followed and a FIFO or device never blocks: the
+/// entry is checked without following it, opened without following a link
+/// and without blocking, and the opened file is checked again before any
+/// byte is read.
+///
+/// # Errors
+///
+/// Returns why the file cannot be read, or that it is no regular file.
+pub fn read_regular(path: &Path, part: Part) -> Result<Option<Read>, String> {
+    use std::io::{Seek as _, SeekFrom};
+    let shown = path.display();
+    let Some(entry) = crate::absence::symlink_metadata_optional(path)
+        .map_err(|error| format!("{shown} cannot be read: {error}"))?
+    else {
+        return Ok(None);
+    };
+    if !entry.is_file() {
+        return Err(format!("{shown} is not a regular file"));
+    }
+    let mut file = open_without_following(path)
+        .map_err(|error| format!("{shown} cannot be opened: {error}"))?;
+    let opened = file
+        .metadata()
+        .map_err(|error| format!("{shown} cannot be read: {error}"))?;
+    if !opened.is_file() {
+        return Err(format!("{shown} is not a regular file"));
+    }
+    let modified = match opened.modified() {
+        Ok(time) => time
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|since| since.as_secs()),
+        Err(error) => return Err(format!("{shown} has no time: {error}")),
+    };
+    let limit = match part {
+        Part::Head(limit) => limit,
+        Part::Tail(limit) => {
+            if opened.len() > limit {
+                let back = i64::try_from(limit).map_err(|error| format!("{shown}: {error}"))?;
+                file.seek(SeekFrom::End(-back))
+                    .map_err(|error| format!("{shown} cannot be read: {error}"))?;
+            }
+            limit
+        }
+    };
+    let mut bytes = Vec::new();
+    file.take(limit)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("{shown} cannot be read: {error}"))?;
+    Ok(Some(Read { bytes, modified }))
+}
+
+#[cfg(unix)]
+fn open_without_following(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+}
+
+/// Windows has no FIFO in the file system; the entry was checked without
+/// following a link, and the opened file is checked again.
+#[cfg(not(unix))]
+fn open_without_following(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 /// The commit `reference` names; `None` only when the ref is absent.
@@ -202,6 +330,23 @@ mod tests {
         assert!(names_branch(text, "other", "def"));
         assert!(!names_branch(text, "main", "def"));
         assert!(!names_branch(text, "mai", "abc"));
+    }
+
+    #[test]
+    fn the_last_reflog_entry_gives_the_time() {
+        let log =
+            b"0000 1111 t <t@x> 100 +0000\tcommit: one\n1111 2222 t <t@x> 250 -0500\tcommit: two\n";
+        assert_eq!(last_entry_time(log), Some(250));
+        assert_eq!(last_entry_time(b""), None);
+        assert_eq!(last_entry_time(b"garbage without a time\n"), None);
+    }
+
+    #[test]
+    fn a_missing_reflog_is_none_and_creates_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        assert_eq!(newest_reflog_time(&repo, "refs/heads/none").unwrap(), None);
+        assert!(!dir.path().join(".git/logs/refs/heads/none").exists());
     }
 
     #[test]

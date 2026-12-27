@@ -51,6 +51,11 @@ impl Fixture {
     }
 
     fn on(branch: &str, target: &str) -> Self {
+        Self::configured(branch, target, &[])
+    }
+
+    /// [`Fixture::on`] with these settings made before the first commit.
+    fn configured(branch: &str, target: &str, settings: &[(&str, &str)]) -> Self {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().join("repo");
         std::fs::create_dir(&root).unwrap();
@@ -58,6 +63,9 @@ impl Fixture {
         git(&root, &["config", "user.name", "t"]);
         git(&root, &["config", "user.email", "t@example.test"]);
         git(&root, &["config", "core.autocrlf", "false"]);
+        for (key, value) in settings {
+            git(&root, &["config", key, value]);
+        }
         write(
             &root,
             ".codeflow/policy.json",
@@ -414,6 +422,32 @@ fn assert_same(before: &Snapshot, after: &Snapshot, what: &str) {
         .filter(|path| before.get(*path) != after.get(*path))
         .collect();
     assert!(changed.is_empty(), "{what}: changed {changed:?}");
+}
+
+/// A repository that keeps no reflogs: the copies have no reflog age, and
+/// no reflog or folder for one is created (libgit2 creates a missing reflog
+/// when asked to read it).
+#[test]
+fn a_repository_without_reflogs_gets_none_and_nothing_is_written() {
+    let fx = Fixture::configured("main", "main", &[("core.logAllRefUpdates", "false")]);
+    let root = fx.root();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    for logs in [root.join(".git/logs"), root.join(".git/worktrees/wt/logs")] {
+        if logs.exists() {
+            std::fs::remove_dir_all(&logs).unwrap();
+        }
+    }
+    let before = snapshot(fx.parent.path());
+    let (doc, code) = ask(&wt, "TSK-001");
+    assert_same(
+        &before,
+        &snapshot(fx.parent.path()),
+        "repository without reflogs",
+    );
+    assert_eq!(code, 0, "{doc:#}");
+    assert!(doc["main"]["updated_at"].is_null(), "{doc:#}");
+    assert!(doc["main"]["age_basis"].is_null(), "{doc:#}");
+    assert!(!root.join(".git/logs").exists());
 }
 
 #[test]
