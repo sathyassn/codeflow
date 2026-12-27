@@ -1171,6 +1171,68 @@ fn write_done(root: &Path, id: &str, status: &str, reviewed: &str) {
     );
 }
 
+fn edit_record_after_its_line_is_removed(change: Option<(&str, &str)>) -> (i32, String) {
+    let dir = line_repo(&["TSK-001"]);
+    let root = dir.path();
+    let branch = "task/TSK-001-work";
+    let reviewed = build(root, branch, "src/one.rs");
+    write_done(root, "TSK-001", "complete", &reviewed);
+    commit(root, "docs(records): complete the task");
+    land(root, branch);
+    git(root, &["switch", "main"]);
+    git(
+        root,
+        &["merge", "--no-ff", "-m", "chore: deliver the epic", LINE],
+    );
+    let _remote = with_origin(root, "main");
+    git(root, &["branch", "-d", LINE]);
+
+    let path = record_path("TSK-001");
+    let landed = std::fs::read_to_string(root.join(&path)).unwrap();
+    let mut edited = landed.replace("Work.\n", "Work in the repository.\n");
+    assert_ne!(edited, landed);
+    if let Some((from, to)) = change {
+        assert!(edited.contains(from), "missing fixture text: {from}");
+        edited = edited.replace(from, to);
+    }
+    git(root, &["switch", "-c", "plan/edit-record", "main"]);
+    write(root, &path, &edited);
+    commit(root, "docs(records): edit the old record");
+    let view = "plan/repair-record";
+    git(root, &["switch", "-c", view, "main"]);
+    git(
+        root,
+        &[
+            "merge",
+            "--no-ff",
+            "-m",
+            "docs(records): repair the old record",
+            "plan/edit-record",
+        ],
+    );
+    ci_on(root, "main", view, "")
+}
+
+#[test]
+fn prose_edit_to_a_completed_record_passes_after_its_line_is_removed() {
+    let result = edit_record_after_its_line_is_removed(None);
+    assert_passes(&result, "prose repair of the published record");
+}
+
+#[test]
+fn criteria_and_results_still_need_authority_after_the_line_is_removed() {
+    for (from, to) in [
+        ("the system shall work.", "the system shall work on Linux."),
+        ("verdict: approved", "verdict: changes_requested"),
+    ] {
+        assert_blocks(
+            &edit_record_after_its_line_is_removed(Some((from, to))),
+            to,
+            &["work.import_authority", "TSK-001", "is unavailable"],
+        );
+    }
+}
+
 /// The binding findings of a result, as its needle list sees them.
 fn binding_lines(result: &(i32, String)) -> Vec<&str> {
     result
