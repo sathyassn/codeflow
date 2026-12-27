@@ -4618,8 +4618,9 @@ fn completions_received_with(
 ) -> Result<Vec<Finding>, String> {
     let _judgment = history::judgment();
     let amendable = criteria.amends();
-    // The task a task pull request is for may waive a criterion by a
-    // planning amendment in its own range (TSK-184); no other record may.
+    // A planning request can carry both the amendment and the completion.
+    // The waiver still binds to the amendment seen by that task's review.
+    let planning_request = matches!(criteria, Criteria::Amendment(_));
     let own_task = match criteria {
         Criteria::OwnTask(id) => Some(id.as_str()),
         _ => None,
@@ -4759,7 +4760,7 @@ fn completions_received_with(
                 default_target,
                 Transport::TaskLanding,
                 Some(source_base.unwrap_or(anchor)),
-                (own_task == Some(task.id.as_str())).then_some(anchor),
+                (planning_request || own_task == Some(task.id.as_str())).then_some(anchor),
                 &with_own_line(run.stacking(), line, task, amendable.then_some(head_oid)),
                 &judged_line(
                     repo,
