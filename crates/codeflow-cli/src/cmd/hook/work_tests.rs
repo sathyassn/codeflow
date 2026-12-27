@@ -11,7 +11,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Read as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -127,6 +127,20 @@ fn work(root: &Path, guard: &str, line: &str) -> u64 {
     bytes.parse().unwrap()
 }
 
+fn guard_work_repo() -> (tempfile::TempDir, PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    git2::Repository::init(&root).unwrap();
+    std::fs::create_dir(root.join(".codeflow")).unwrap();
+    std::fs::write(
+        root.join(".codeflow/policy.json"),
+        r#"{"git":{"protected_branches":["main"],"root_checkout_commits":"off"}}"#,
+    )
+    .unwrap();
+    (temp, root)
+}
+
 /// The chains that `shell_expansion_chains_have_bounded_guard_time` runs
 /// through the command line. From one length to its double, and from there to the double
 /// of that, a guard whose work follows the length does twice as much more; one
@@ -150,16 +164,7 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     if let Ok(guard) = std::env::var(GUARD) {
         return measure(&guard);
     }
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().canonicalize().unwrap().join("repo");
-    std::fs::create_dir(&root).unwrap();
-    git2::Repository::init(&root).unwrap();
-    std::fs::create_dir(root.join(".codeflow")).unwrap();
-    std::fs::write(
-        root.join(".codeflow/policy.json"),
-        r#"{"git":{"protected_branches":["main"],"root_checkout_commits":"off"}}"#,
-    )
-    .unwrap();
+    let (_temp, root) = guard_work_repo();
     let mut failures = Vec::new();
     // As the guard spells the root: without a verbatim prefix, and with `/`
     // so the single-quoted word reads the same on every shell grammar.

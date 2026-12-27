@@ -3,6 +3,7 @@
 //! real repository and reads the one `work-start/v1` document on stdout.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -429,7 +430,7 @@ fn rows_of_two_remotes_leave_the_age_unknown() {
     let sha = git(&root, &["rev-parse", "origin/main"]);
     let fetch_head = root.join(".git/FETCH_HEAD");
     let mut text = std::fs::read_to_string(&fetch_head).unwrap();
-    text.push_str(&format!("{sha}\t\tbranch 'main' of /elsewhere/other\n"));
+    writeln!(text, "{sha}\t\tbranch 'main' of /elsewhere/other").unwrap();
     std::fs::write(&fetch_head, text).unwrap();
     let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
     let (doc, _) = ask(&wt, "TSK-001");
@@ -623,8 +624,8 @@ fn a_named_pipe_as_the_project_state_ends_in_a_document() {
     assert_eq!(doc["ok"], false, "{doc:#}");
 }
 
-/// The working directory is removed before CodeFlow starts in it: the
-/// document still comes, with exit 2.
+/// When the working directory is gone, `codeflow` writes the document
+/// and exits with code 2.
 #[cfg(unix)]
 #[test]
 fn a_folder_that_is_gone_is_answered_in_json() {
