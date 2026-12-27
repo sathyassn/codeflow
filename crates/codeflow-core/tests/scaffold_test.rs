@@ -235,6 +235,69 @@ fn update_opts(version: &str) -> UpdateOptions {
     }
 }
 
+/// `scaffold::update`, with the plan made right before it checked: the plan
+/// writes nothing, it calls add, change and delete exactly the paths that
+/// differ after the update, and it is refused exactly when the update is.
+/// The plan does not cover `--force`.
+fn checked_update(
+    source: &dyn scaffold::AssetSource,
+    root: &Path,
+    opts: &UpdateOptions,
+) -> Result<Report, scaffold::ScaffoldError> {
+    use scaffold::update::plan::{plan, PlanAction};
+    if opts.force {
+        return scaffold::update(source, root, opts);
+    }
+    let before = snapshot_files(root);
+    let planned = plan(source, root, &opts.binary_version);
+    assert_eq!(snapshot_files(root), before, "the plan wrote a file");
+    let result = scaffold::update(source, root, opts);
+    let (plan, report) = match (planned, &result) {
+        (Ok(plan), Ok(report)) => (plan, report),
+        (Err(plan), Err(update)) => {
+            let plan = plan.to_string().replace("update --plan", "update");
+            assert_eq!(plan, update.to_string());
+            return result;
+        }
+        (Ok(_), Err(error)) => panic!("planned an update that is refused: {error}"),
+        (Err(error), Ok(_)) => panic!("refused the plan of an update that runs: {error}"),
+    };
+    let after = snapshot_files(root);
+    let changed: Vec<(String, PlanAction)> = before
+        .keys()
+        .chain(after.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter(|path| opts.diff_out.as_ref() != Some(&root.join(path)))
+        .filter_map(|path| {
+            let action = match (before.get(path), after.get(path)) {
+                (None, _) => PlanAction::Add,
+                (_, None) => PlanAction::Delete,
+                (old, new) if old != new => PlanAction::Change,
+                _ => return None,
+            };
+            Some((path.to_str().unwrap().replace('\\', "/"), action))
+        })
+        .collect();
+    let (kept, mut listed): (Vec<_>, Vec<_>) = plan
+        .paths
+        .iter()
+        .map(|path| (path.path.clone(), path.action))
+        .partition(|(_, action)| *action == PlanAction::Kept);
+    listed.sort_by(|a, b| Path::new(&a.0).cmp(Path::new(&b.0)));
+    assert_eq!(listed, changed, "the plan and the update differ");
+    for file in &report.files {
+        if matches!(file.action, Action::KeptUserModified | Action::Conflicted) {
+            assert!(
+                kept.iter().any(|(path, _)| file.dest == path.as_str()),
+                "{} is kept, and the plan does not say so",
+                file.dest
+            );
+        }
+    }
+    result
+}
+
 fn git_output(root: &Path, args: &[&str]) -> std::process::Output {
     Command::new("git")
         .arg("-C")
@@ -478,7 +541,7 @@ fn brownfield_init_and_update_do_not_add_a_second_adr_0001() {
     let installed = read(&root, ".codeflow/manifest.json");
     assert!(!installed.contains("ADR-0001-stack-choice.md"));
 
-    let update = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let update = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(
         action_of(&update, "docs/decisions/ADR-0001-stack-choice.md"),
         Action::Skipped
@@ -913,11 +976,11 @@ fn an_existing_project_never_gets_a_changelog() {
     std::fs::remove_file(root.join(".codeflow/project.toml")).unwrap();
     scaffold::init(&assets, &root, &opts(Some(Tier::Standard), "2.0.0")).unwrap();
     assert_none("init without project.toml");
-    scaffold::update(&newer, &root, &update_opts("2.1.0")).unwrap();
+    checked_update(&newer, &root, &update_opts("2.1.0")).unwrap();
     assert_none("update");
     let mut forced_update = update_opts("2.1.0");
     forced_update.force = true;
-    scaffold::update(&newer, &root, &forced_update).unwrap();
+    checked_update(&newer, &root, &forced_update).unwrap();
     assert_none("update --force");
     scaffold::init(&newer, &root, &opts(None, "2.1.0")).unwrap();
     assert_none("init");
@@ -946,7 +1009,7 @@ fn a_second_init_and_an_update_leave_written_notes_alone() {
     scaffold::init(&assets, &root, &forced).unwrap();
     forced.force = true;
     scaffold::init(&assets, &root, &forced).unwrap();
-    scaffold::update(&newer, &root, &update_opts("2.1.0")).unwrap();
+    checked_update(&newer, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(read(&root, "CHANGELOG.md"), notes);
     assert_eq!(read(&root, "changelog.d/one.md"), "### Fixed\n");
@@ -1218,7 +1281,7 @@ fn update_refuses_an_older_binary_without_writing_any_file() {
         options.force = force;
         options.diff_out = Some(root.join("update.diff"));
         let before = tree_bytes(&root);
-        let result = scaffold::update(&assets_v2, &root, &options);
+        let result = checked_update(&assets_v2, &root, &options);
         assert_eq!(
             tree_bytes(&root),
             before,
@@ -1254,7 +1317,7 @@ fn update_refuses_an_unparsable_pin_without_writing_any_file() {
         std::fs::write(path, state).unwrap();
         let (_a2, assets_v2) = fixture_assets(true);
         let before = tree_bytes(&root);
-        let result = scaffold::update(&assets_v2, &root, &update_opts("2.1.0"));
+        let result = checked_update(&assets_v2, &root, &update_opts("2.1.0"));
         assert_eq!(tree_bytes(&root), before, "invalid pin {pin:?}");
         let message = result.unwrap_err().to_string();
         // TSK-1029: the refusal names the file, never the value it holds.
@@ -1272,7 +1335,7 @@ fn update_with_an_equal_binary_still_refreshes_managed_files() {
     let (_p, root) = project_dir();
     let _v1 = init_v1(&root);
     let (_a2, assets_v2) = fixture_assets(true);
-    scaffold::update(&assets_v2, &root, &update_opts("2.0.0")).unwrap();
+    checked_update(&assets_v2, &root, &update_opts("2.0.0")).unwrap();
     assert_eq!(read(&root, ".claude/workflows/develop.md"), DEVELOP_V2);
     assert!(read(&root, ".codeflow/project.toml").contains("scaffold_version = \"2.0.0\""));
 }
@@ -1293,7 +1356,7 @@ fn update_compares_prereleases_and_ignores_build_metadata() {
         scaffold::init(&assets_v1, &root, &opts(None, pin)).unwrap();
         let (_a2, assets_v2) = fixture_assets(true);
         let before = tree_bytes(&root);
-        let result = scaffold::update(&assets_v2, &root, &update_opts(binary));
+        let result = checked_update(&assets_v2, &root, &update_opts(binary));
         assert_eq!(result.is_ok(), allowed, "{pin} -> {binary}: {result:?}");
         if !allowed {
             assert_eq!(tree_bytes(&root), before);
@@ -1308,7 +1371,7 @@ fn update_replaces_unmodified_managed_files() {
     let _v1 = init_v1(&root);
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1347,7 +1410,7 @@ fn update_keeps_existing_user_owned_baseline_stable_after_root_rename() {
     let renamed_root = project.path().join("linked-worktree-name");
     std::fs::rename(&root, &renamed_root).unwrap();
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &renamed_root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &renamed_root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(action_of(&report, "docs/product.md"), Action::Skipped);
     assert_eq!(read(&renamed_root, "docs/product.md"), live_before);
@@ -1376,7 +1439,7 @@ fn update_restores_a_missing_user_owned_baseline_without_touching_the_live_file(
     std::fs::remove_file(root.join(".codeflow/.baseline/docs/product.md")).unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(action_of(&report, "docs/product.md"), Action::Skipped);
     assert_eq!(read(&root, "docs/product.md"), live_before);
@@ -1406,7 +1469,7 @@ fn update_three_way_merges_user_modified_file() {
     std::fs::write(root.join(".claude/workflows/develop.md"), &mine).unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1437,7 +1500,7 @@ fn update_twice_preserves_merged_user_edits() {
 
     let (_a2, assets_v2) = fixture_assets(true);
     // First update: clean 3-way merge (upstream head change + user tail edit).
-    let r1 = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let r1 = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(
         action_of(&r1, ".claude/workflows/develop.md"),
         Action::Merged
@@ -1447,7 +1510,7 @@ fn update_twice_preserves_merged_user_edits() {
 
     // Second update against the SAME assets (no new upstream change): the merged
     // user edit must survive.
-    let _r2 = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let _r2 = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     let after2 = read(&root, ".claude/workflows/develop.md");
     assert!(
         after2.contains("step eight (mine)"),
@@ -1465,14 +1528,14 @@ fn update_resolved_conflict_stays_resolved() {
     let mine = DEVELOP_V1.replace("step one", "step one (project)");
     std::fs::write(root.join(dest), &mine).unwrap();
     let (_a2, assets_v2) = fixture_assets(true);
-    let first = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let first = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&first, dest), Action::Conflicted);
     assert_shipped_baseline(&root, dest, DEVELOP_V1);
 
     let resolved = DEVELOP_V2.replace("step one (improved)", "step one (project)");
     std::fs::write(root.join(format!("{dest}.new")), &resolved).unwrap();
     std::fs::rename(root.join(format!("{dest}.new")), root.join(dest)).unwrap();
-    let second = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let second = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&second, dest), Action::KeptUserModified);
     assert!(!second.has_conflicts());
     assert_eq!(read(&root, dest), resolved);
@@ -1494,7 +1557,7 @@ fn update_preview_reports_an_open_proposal_as_a_conflict() {
     )
     .unwrap();
     let (_a2, source) = fixture_assets(true);
-    let first = scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap();
+    let first = checked_update(&source, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&first, dest), Action::Conflicted);
     assert!(root
         .join(format!(".codeflow/.pending-update/{dest}.json"))
@@ -1508,7 +1571,7 @@ fn update_preview_reports_an_open_proposal_as_a_conflict() {
         ),
         "{decision:?}"
     );
-    let error = scaffold::update(&source, &root, &update_opts("2.1.0"))
+    let error = checked_update(&source, &root, &update_opts("2.1.0"))
         .unwrap_err()
         .to_string();
     assert!(error.contains("update changed nothing"), "{error}");
@@ -1537,7 +1600,7 @@ fn resolved_update_fixture() -> (tempfile::TempDir, PathBuf, tempfile::TempDir, 
     )
     .unwrap();
     let (assets, source) = fixture_assets(true);
-    let report = scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&source, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, dest), Action::Conflicted);
     assert_shipped_baseline(&root, dest, DEVELOP_V1);
     std::fs::write(
@@ -1556,7 +1619,7 @@ fn update_resolved_conflict_merges_later_release_against_accepted_base() {
             let (_p, root, assets, source) = resolved_update_fixture();
             let dest = ".claude/workflows/develop.md";
             if accept_on_same_release {
-                scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap();
+                checked_update(&source, &root, &update_opts("2.1.0")).unwrap();
                 assert_shipped_baseline(&root, dest, DEVELOP_V2);
             }
             let third = if overlaps {
@@ -1569,7 +1632,7 @@ fn update_resolved_conflict_merges_later_release_against_accepted_base() {
                 &third,
             )
             .unwrap();
-            let report = scaffold::update(&source, &root, &update_opts("2.2.0")).unwrap();
+            let report = checked_update(&source, &root, &update_opts("2.2.0")).unwrap();
             let live = read(&root, dest);
             assert!(live.contains("step one (project)"));
             if overlaps {
@@ -1671,7 +1734,7 @@ fn update_pending_resolution_refuses_invalid_state_without_writes() {
             let mut opts = update_opts("2.1.0");
             opts.force = force;
             opts.diff_out = Some(root.join("update.diff"));
-            let error = scaffold::update(&source, &root, &opts)
+            let error = checked_update(&source, &root, &opts)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("update changed nothing"), "{case}: {error}");
@@ -1713,7 +1776,7 @@ fn update_resolution_recovers_partial_baseline_writes_and_keeps_ours() {
                 decision,
                 Some(scaffold::update::Decision::KeptUserModification)
             );
-            let report = scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap();
+            let report = checked_update(&source, &root, &update_opts("2.1.0")).unwrap();
             assert_eq!(action_of(&report, dest), Action::KeptUserModified);
             assert_eq!(read(&root, dest), mine);
             assert_shipped_baseline(&root, dest, DEVELOP_V2);
@@ -1741,7 +1804,7 @@ fn update_pending_resolution_refuses_linked_metadata_without_writes() {
         std::fs::remove_file(root.join(&rel)).unwrap();
         std::os::unix::fs::symlink(&sentinel, root.join(&rel)).unwrap();
         let before = snapshot_files(&root);
-        let error = scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap_err();
+        let error = checked_update(&source, &root, &update_opts("2.1.0")).unwrap_err();
         assert!(error.to_string().contains("symlink"), "{error}");
         assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), content);
         assert_eq!(snapshot_files(&root), before);
@@ -1756,7 +1819,7 @@ fn update_pending_resolution_honors_ignored_paths() {
     let before = read(&root, &pending);
     std::fs::write(root.join(format!("{dest}.new")), "unresolved").unwrap();
     add_scaffold_ignore(&root, &[".claude/**"]);
-    let report = scaffold::update(&source, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&source, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, dest), Action::Skipped);
     assert_eq!(read(&root, &pending), before);
     assert_eq!(read(&root, &format!("{dest}.new")), "unresolved");
@@ -1774,7 +1837,7 @@ fn update_conflict_writes_dot_new_and_never_clobbers() {
     std::fs::write(root.join(".claude/workflows/develop.md"), &mine).unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1819,8 +1882,7 @@ fn update_prunes_orphaned_unmodified_managed_file() {
 
     let (a2, _) = fixture_assets(true);
     drop_manifest_entry(a2.path(), ".claude/workflows/develop.md");
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1857,8 +1919,7 @@ fn update_prunes_already_deleted_managed_orphan() {
 
     let (a2, _) = fixture_assets(true);
     drop_manifest_entry(a2.path(), ".claude/workflows/develop.md");
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1891,8 +1952,7 @@ fn update_keeps_user_modified_managed_orphan_unmanaged() {
 
     let (a2, _) = fixture_assets(true);
     drop_manifest_entry(a2.path(), ".claude/workflows/develop.md");
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -1920,8 +1980,7 @@ fn update_never_deletes_user_owned_orphan() {
 
     let (a2, _) = fixture_assets(true);
     drop_manifest_entry(a2.path(), "docs/product.md");
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(action_of(&report, "docs/product.md"), Action::Skipped);
     assert!(
@@ -1944,7 +2003,7 @@ fn update_keeps_user_modified_file_when_upstream_unchanged() {
     std::fs::write(root.join(".claude/workflows/develop.md"), &mine).unwrap();
 
     // Same assets, same version: nothing upstream changed.
-    let report = scaffold::update(
+    let report = checked_update(
         &DirSource::new(assets_v1_dir.path()),
         &root,
         &update_opts("2.0.0"),
@@ -1972,7 +2031,7 @@ fn update_regenerates_agents_region_round_trip() {
     .unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, "AGENTS.md"), Action::Changed);
 
     let updated = read(&root, "AGENTS.md");
@@ -1984,7 +2043,7 @@ fn update_regenerates_agents_region_round_trip() {
     assert!(updated.contains("scaffold=2.1.0"));
 
     // Round-trip: a second identical update is a no-op.
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, "AGENTS.md"), Action::Unchanged);
     assert_eq!(read(&root, "AGENTS.md"), updated);
 }
@@ -2014,7 +2073,7 @@ fn update_settings_merge_preserves_foreign_keys() {
     .unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, ".claude/settings.json"), Action::Merged);
 
     let after: serde_json::Value =
@@ -2067,7 +2126,7 @@ fn update_adds_new_policy_keys_without_mutating_user_values() {
     .unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(
         action_of(&report, ".codeflow/policy.json"),
         Action::KeysAdded
@@ -2131,7 +2190,7 @@ fn update_moves_test_gate_on_push_at_the_old_default_and_recommends_block() {
         .unwrap();
 
         let (_a2, assets_v2) = fixture_assets(true);
-        let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+        let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
         let after: serde_json::Value =
             serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
@@ -2172,7 +2231,7 @@ fn update_removes_the_deprecated_human_authorization_key() {
     .unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     let after: serde_json::Value =
         serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
@@ -2211,7 +2270,7 @@ fn update_reinstalls_missing_managed_file() {
     let assets_dir = init_v1(&root);
 
     std::fs::remove_file(root.join(".claude/workflows/develop.md")).unwrap();
-    let report = scaffold::update(
+    let report = checked_update(
         &DirSource::new(assets_dir.path()),
         &root,
         &update_opts("2.0.0"),
@@ -2251,7 +2310,7 @@ fn update_ignore_glob_keeps_deleted_managed_file_deleted() {
     std::fs::remove_file(root.join(".claude/workflows/develop.md")).unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -2284,7 +2343,7 @@ fn update_ignore_glob_past_the_matcher_bound_still_opts_out() {
     std::fs::remove_file(root.join(".claude/workflows/develop.md")).unwrap();
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -2307,7 +2366,7 @@ fn update_ignore_glob_leaves_non_matching_files_managed() {
     add_scaffold_ignore(&root, &[".codex/**"]);
 
     let (_a2, assets_v2) = fixture_assets(true);
-    let report = scaffold::update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets_v2, &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         action_of(&report, ".claude/workflows/develop.md"),
@@ -2328,8 +2387,7 @@ fn update_ignore_glob_does_not_prune_ignored_orphan() {
 
     let (a2, _) = fixture_assets(true);
     drop_manifest_entry(a2.path(), ".claude/workflows/develop.md");
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
 
     assert_eq!(
         report.count(Action::Removed),
@@ -2354,7 +2412,7 @@ fn update_requires_initialized_project() {
     isolate_git();
     let (_a, assets) = fixture_assets(false);
     let (_p, root) = project_dir();
-    let err = scaffold::update(&assets, &root, &update_opts("2.0.0")).unwrap_err();
+    let err = checked_update(&assets, &root, &update_opts("2.0.0")).unwrap_err();
     assert!(err.to_string().contains("codeflow init"));
 }
 
@@ -2373,7 +2431,7 @@ fn update_diff_output_ignores_planted_temporary_link() {
     let mut options = update_opts("2.1.0");
     options.diff_out = Some(root.join("update.diff"));
 
-    scaffold::update(&assets_v2, &root, &options).unwrap();
+    checked_update(&assets_v2, &root, &options).unwrap();
 
     assert_eq!(std::fs::read(&sentinel).unwrap(), b"unchanged");
     assert!(std::fs::symlink_metadata(planted).unwrap().is_symlink());
@@ -2392,7 +2450,7 @@ fn update_writes_diff_file() {
     let diff_path = root.join("update.diff");
     let mut options = update_opts("2.1.0");
     options.diff_out = Some(diff_path.clone());
-    scaffold::update(&assets_v2, &root, &options).unwrap();
+    checked_update(&assets_v2, &root, &options).unwrap();
 
     let diff = std::fs::read_to_string(&diff_path).unwrap();
     assert!(diff.contains("=== .claude/workflows/develop.md"));
@@ -2452,7 +2510,7 @@ fn update_preserves_every_work_records_value_including_the_default() {
         set_policy_key(&root, "work_records", value);
         set_policy_key(&root, "commit_format", "block");
         let (_a2, assets) = assets_shipping_work_records();
-        let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+        let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
         let after: serde_json::Value =
             serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
         assert_eq!(after["git"]["work_records"], expected, "from {value}");
@@ -2497,7 +2555,7 @@ fn update_adds_work_planning_and_keeps_an_explicit_level() {
         shipped["git"]["work_planning"] = "warn".into();
         std::fs::write(&path, serde_json::to_string_pretty(&shipped).unwrap()).unwrap();
         let assets = DirSource::new(dir.path());
-        scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+        checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
         let after: serde_json::Value =
             serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
         assert_eq!(after["git"]["work_planning"], expected, "from {value:?}");
@@ -2526,7 +2584,7 @@ fn update_adds_conflict_markers_and_reports_it() {
         shipped["git"]["conflict_markers"] = real["git"]["conflict_markers"].clone();
         std::fs::write(&path, serde_json::to_string_pretty(&shipped).unwrap()).unwrap();
         let assets = DirSource::new(dir.path());
-        let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+        let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
         let after: serde_json::Value =
             serde_json::from_str(&read(&root, ".codeflow/policy.json")).unwrap();
         assert_eq!(after["git"]["conflict_markers"], expected, "from {value:?}");
@@ -2552,7 +2610,7 @@ fn update_records_the_work_records_baseline_once_for_existing_records() {
     let (_p, root) = project_dir();
     let _v1 = init_v1(&root);
     let (_a2, assets) = fixture_assets(true);
-    scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert!(
         !read(&root, ".codeflow/project.toml").contains("work_records_baseline"),
         "a project without records gets no baseline"
@@ -2569,7 +2627,7 @@ fn update_records_the_work_records_baseline_once_for_existing_records() {
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "chore: add a record"]);
     let head = git(&root, &["rev-parse", "HEAD"]);
-    let report = scaffold::update(&assets, &root, &update_opts("2.2.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.2.0")).unwrap();
     let state = read(&root, ".codeflow/project.toml");
     assert!(
         state.contains(&format!("work_records_baseline = \"{head}\"")),
@@ -2584,7 +2642,7 @@ fn update_records_the_work_records_baseline_once_for_existing_records() {
         &root,
         &["commit", "-q", "--allow-empty", "-m", "chore: later"],
     );
-    scaffold::update(&assets, &root, &update_opts("2.3.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.3.0")).unwrap();
     assert!(
         read(&root, ".codeflow/project.toml").contains(&head),
         "a recorded baseline is never moved"
@@ -2655,7 +2713,7 @@ fn update_writes_the_outcome_marker_once_listing_present_records() {
     record("project-management/tasks", "TSK-002", morning, "todo");
 
     let (_a2, assets) = fixture_assets(true);
-    let report = scaffold::update(&assets, &root, &update_opts("2.2.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.2.0")).unwrap();
     let (commit, mut uids) = outcome_marker(&root).expect("update writes the marker");
     uids.sort();
     assert_eq!(commit.as_deref(), Some(head.as_str()));
@@ -2675,7 +2733,7 @@ fn update_writes_the_outcome_marker_once_listing_present_records() {
         "44444444-4444-4444-8444-444444444444",
         "todo",
     );
-    scaffold::update(&assets, &root, &update_opts("2.3.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.3.0")).unwrap();
     let (again, mut kept) = outcome_marker(&root).unwrap();
     kept.sort();
     assert_eq!(
@@ -2740,7 +2798,7 @@ fn update_adds_product_paths_once_and_keeps_a_project_value() {
     drop_product_paths(&root);
 
     let (_a2, assets) = fixture_assets(true);
-    let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(
         product_paths(&root),
         serde_json::json!(["src/**", "crates/**", "build.rs"])
@@ -2764,7 +2822,7 @@ fn update_adds_product_paths_once_and_keeps_a_project_value() {
         serde_json::to_string_pretty(&policy).unwrap(),
     )
     .unwrap();
-    scaffold::update(&assets, &root, &update_opts("2.2.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.2.0")).unwrap();
     assert_eq!(product_paths(&root), serde_json::json!(["engine/**"]));
 }
 
@@ -2791,7 +2849,7 @@ fn update_adds_headless_peer_runs_at_warn_and_keeps_an_explicit_level() {
     policy["security"] = serde_json::json!({"headless_peer_runs": "warn"});
     std::fs::write(&shipped, serde_json::to_string_pretty(&policy).unwrap()).unwrap();
 
-    scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(headless_level(&root), "warn");
 
     for (version, level) in [("2.2.0", "block"), ("2.3.0", "off")] {
@@ -2803,7 +2861,7 @@ fn update_adds_headless_peer_runs_at_warn_and_keeps_an_explicit_level() {
             serde_json::to_string_pretty(&policy).unwrap(),
         )
         .unwrap();
-        scaffold::update(&assets, &root, &update_opts(version)).unwrap();
+        checked_update(&assets, &root, &update_opts(version)).unwrap();
         assert_eq!(headless_level(&root), level, "{version}");
     }
 }
@@ -2827,7 +2885,7 @@ fn init_and_update_write_the_adoption_marker_and_never_a_table() {
     let without = state.replace("release_rules = 1\n", "");
     std::fs::write(root.join(".codeflow/project.toml"), &without).unwrap();
     let (_a2, assets) = fixture_assets(true);
-    scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     let state = read(&root, ".codeflow/project.toml");
     assert!(state.contains("release_rules = 1"), "update: {state}");
     for table in tables {
@@ -2840,7 +2898,7 @@ fn init_and_update_write_the_adoption_marker_and_never_a_table() {
         state.replace("release_rules = 1", "release_rules = 2"),
     )
     .unwrap();
-    scaffold::update(&assets, &root, &update_opts("2.2.0")).unwrap();
+    checked_update(&assets, &root, &update_opts("2.2.0")).unwrap();
     let state = read(&root, ".codeflow/project.toml");
     assert!(state.contains("release_rules = 2"), "kept: {state}");
 }
@@ -2863,7 +2921,7 @@ fn init_marks_a_new_scaffold_for_the_size_rule_and_update_never_does() {
     let without = state.replace("file_size_rule = \"refuse\"\n", "");
     std::fs::write(root.join(".codeflow/project.toml"), &without).unwrap();
     let (_a2, assets) = fixture_assets(true);
-    let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     let state = read(&root, ".codeflow/project.toml");
     assert!(!state.contains("file_size_rule"), "update: {state}");
     let shown = report.shown().to_string();
@@ -2878,7 +2936,7 @@ fn init_marks_a_new_scaffold_for_the_size_rule_and_update_never_does() {
         format!("{state}file_size_rule = \"refuse\"\n"),
     )
     .unwrap();
-    let report = scaffold::update(&assets, &root, &update_opts("2.2.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.2.0")).unwrap();
     assert!(read(&root, ".codeflow/project.toml").contains("file_size_rule = \"refuse\""));
     assert!(!report.shown().to_string().contains("file size rule"));
 }
@@ -2924,8 +2982,7 @@ fn update_preserves_project_workflow_timeouts() {
 
     let (a2, _) = fixture_assets(true);
     std::fs::write(a2.path().join("base/ci/codeflow-ci.yml"), SHIPPED).unwrap();
-    let report =
-        scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, WORKFLOW), Action::Merged);
     let merged = read(&root, WORKFLOW);
     let workflow: serde_yaml::Value = serde_yaml::from_str(&merged).unwrap();
@@ -2934,7 +2991,7 @@ fn update_preserves_project_workflow_timeouts() {
     }
     assert!(merged.contains("GITLEAKS_VERSION=8.30.1"));
     assert!(!root.join(format!("{WORKFLOW}.new")).exists());
-    let again = scaffold::update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
+    let again = checked_update(&DirSource::new(a2.path()), &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&again, WORKFLOW), Action::KeptUserModified);
     assert_eq!(read(&root, WORKFLOW), merged);
 }
@@ -2962,7 +3019,7 @@ fn kept_steps_are_warned_about(steps: &str, named: &str) {
     let (a2, _) = fixture_assets(true);
     std::fs::write(a2.path().join("base/ci/codeflow-ci.yml"), SHIPPED).unwrap();
     let assets = DirSource::new(a2.path());
-    let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, workflow), Action::Merged);
     let merged = read(&root, workflow);
     assert!(
@@ -2980,7 +3037,7 @@ fn kept_steps_are_warned_about(steps: &str, named: &str) {
     assert!(warned(&report), "{named}: {report}");
 
     // The warning stands on a later update with nothing to merge.
-    let again = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let again = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&again, workflow), Action::KeptUserModified);
     assert!(warned(&again), "{named}: {again}");
 
@@ -2991,7 +3048,7 @@ fn kept_steps_are_warned_about(steps: &str, named: &str) {
         format!("{moved}\n  setup:\n    runs-on: ubuntu-24.04\n    steps:\n{steps}"),
     )
     .unwrap();
-    let after = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let after = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert!(
         after
             .warnings
@@ -3039,7 +3096,7 @@ fn update_says_a_renamed_scan_step_needs_review() {
                 && warning.contains("review the job's step order by hand")
         })
     };
-    let report = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let report = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert_eq!(action_of(&report, workflow), Action::Merged);
     let merged = read(&root, workflow);
     assert!(
@@ -3047,7 +3104,7 @@ fn update_says_a_renamed_scan_step_needs_review() {
             && merged.contains("./scripts/setup.sh")
     );
     assert!(advised(&report), "{report}");
-    let again = scaffold::update(&assets, &root, &update_opts("2.1.0")).unwrap();
+    let again = checked_update(&assets, &root, &update_opts("2.1.0")).unwrap();
     assert!(advised(&again), "{again}");
 }
 

@@ -91,6 +91,9 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--pin <VERSION>` | Only pin this codeflow release for CI: download its archives, check them against its sha256.sum and write `scaffold_version` and their digests (`[scaffold_sha256]`) to .codeflow/project.toml. Nothing else changes. The version must read as MAJOR.MINOR.PATCH with an optional -prerelease and +build; any other is refused before a download. Upgrade step one; land it before the update. |
 | | `--portal-only` | Refresh only the adopted documentation portal. |
 | | `--lighter-rules` | Only let the rules of form warn: every one .codeflow/policy.json sets to `block` moves to `warn`, with one line for each. These are the commit title length, the commit body, the branch name, the sections and Summary of a pull request, one task for each pull request and the planning order. It leaves the commit body at `block` when a commit without a footer the project requires would otherwise only warn, and says why. Nothing else changes, and a second run finds nothing to move. It counts for a pull request once the policy file is on its target branch, and for the hooks once it is on the default branch. |
+| | `--plan` | List which files an update would add, change, delete or keep. The plan runs offline in a read-only session. It exits 0 when it can produce a plan, including when files conflict. It exits 1 when it cannot produce a plan. |
+| | `--to <VERSION>` | Plan an update to the version carried by the running binary. For a different version, the command names the binary to use and exits 1. |
+| | `--json` | Print the plan as one JSON document. |
 | `codeflow epic new <TITLE>` | | Allocate the next `EPC-NNN` and scaffold the epic from the template |
 | | `--integration` | Also cut `integration/EPC-NNN-<slug>` from main (or master) and push it to origin when that remote exists. |
 | | `<TITLE>` | Epic title. |
@@ -457,6 +460,10 @@ pin before writing files.
 | Either refusal, including with `--force` or `--diff` | No project files change |
 | Binary released before this safeguard | Can still lower the pin |
 | `update` scaffold or adopted portal report contains conflicts | Exits 2, distinguishing a clean refresh from one that left `.new` sidecars |
+| `update --plan` on an initialized project | Prints `add`, `change`, `delete` or `kept` for each path, the project's files first and CodeFlow's own records after them, then the counts; exits 0 also when files would change or conflict. It covers an adopted portal, and it does not list `.codeflow/.docs-portal.lock`, the lock a portal update creates and Git ignores |
+| `update --plan --json` | One JSON document: `schema_version` (1), `from`, `to`, `paths` (`path`, `action`, `group` as `project` or `codeflow`, and a `reason` where there is one) and `counts` |
+| `update --plan` when the update would be refused, or an earlier portal update was interrupted | Names the reason on standard error, prints no plan and exits 1 |
+| `update --plan --to <version>` for another version than the binary's | Downloads nothing, names the binary to use and exits 1 |
 | `update --lighter-rules` on an initialized project | Checks `scaffold_version` and moves each rule of form that `.codeflow/policy.json` sets to `block` to `warn`, with one line for each; says so when there is nothing to move; conflicts with `--pin`, `--force`, `--diff` and `--portal-only`. [Adoption](adoption.md) lists the rules |
 | `update --lighter-rules` when the policy file is behind a symbolic link or a key stands twice | Refuses and changes nothing |
 | `update` when `.codeflow/policy.json` is a symbolic link and the update would add keys to it | Stops with an error and leaves the link and its target as they are |

@@ -135,7 +135,7 @@ id: CAP-002
 name: scaffold-update
 area: scaffold
 status: shipped
-verified_by: ["cargo test scaffold::update", "cargo test scaffold::release_pin", "codeflow-core tests/scaffold_test.rs", "codeflow-cli tests/release_pin.rs", "cargo test scaffold::state::tests", "cargo test scaffold::settings_merge", "cargo test scaffold::region", "cargo test scaffold::manifest", "codeflow-cli tests/tier_floor_e2e.rs"]
+verified_by: ["cargo test scaffold::update", "cargo test scaffold::release_pin", "codeflow-core tests/scaffold_test.rs", "codeflow-cli tests/release_pin.rs", "codeflow-cli tests/update_plan.rs", "cargo test scaffold::state::tests", "cargo test scaffold::settings_merge", "cargo test scaffold::region", "cargo test scaffold::manifest", "codeflow-cli tests/tier_floor_e2e.rs"]
 epics: [EPC-001, EPC-005, EPC-012, EPC-018, EPC-020, EPC-022, EPC-023, EPC-024, EPC-063]
 adrs: [ADR-0011, ADR-0019]
 ```
@@ -150,6 +150,10 @@ adrs: [ADR-0011, ADR-0019]
 | User-owned schema-versioned file | Adds new keys with defaults |
 | Missing in-tier manifest entry | Installs it |
 | All classes | Never clobbers or silently skips |
+
+`codeflow update --plan` lists what the update would add, change, delete and
+keep, for people or as JSON, and writes nothing. A binary plans only its own
+version.
 
 | Version case | What update and a repeated init do |
 |---|---|
