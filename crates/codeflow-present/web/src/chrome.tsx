@@ -1737,7 +1737,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const sendingForms = sendingFormAnswers();
     // P2: a form on this page whose question changed counts as gone too.
     const goneForms = [...new Set([...Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label), ...changedFormAnswers()])];
-    if (!withoutBlock && !window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms, Boolean(notSaved)))) return;
+    // "End without this text" drops only the block it stands beside: when
+    // anything else is unsent by then, the usual question comes first.
+    const otherUnsent = sending || unsentForms.length > 0 || sendingForms.length > 0 || goneForms.length > 0;
+    if ((!withoutBlock || otherUnsent)
+      && !window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms, Boolean(notSaved) && !withoutBlock))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
@@ -2352,7 +2356,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
           );
         }}>Copy</button>
         <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => { setNotSaved(""); setEndBlocked(false); }}>Close</button>
-        {endBlocked ? <button type="button" data-testid="end-without-text" disabled={locked} onClick={() => { setEndBlocked(false); void endReview(true); }}>End without this text</button> : null}
+        {endBlocked ? <button type="button" data-testid="end-without-text" disabled={locked} onClick={() => { void endReview(true); }}>End without this text</button> : null}
       </div> : null}
       {readOnly ? <div class="cf-undo cf-other-window" data-testid="other-window">
         {staleCopy ? STALE_COPY_TEXT : OTHER_WINDOW_TEXT}
