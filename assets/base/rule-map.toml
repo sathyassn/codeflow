@@ -478,7 +478,7 @@ key = "close"
 group = "delivery"
 tiers = ["full"]
 when = "close the body of work"
-action = "Prove the final epic, qualify once, then run `codeflow epic status <id> complete`. One epic PR to main, merged by the operator."
+action = "For the final PR to main, prove the epic, qualify once and run `codeflow epic status <id> complete`. The operator merges it."
 see = [{ target = "cf-ship", note = "steps 5 to 9" }]
 
 [[moment]]
@@ -486,7 +486,7 @@ key = "close"
 group = "delivery"
 tiers = ["standard"]
 when = "close the body of work"
-action = "Prove final criteria and journeys from unit evidence. One PR to main, merged by the operator."
+action = "Prove final criteria and journeys from unit evidence. The operator merges the final PR to main."
 see = [{ target = "cf-ship", note = "steps 5 to 9" }]
 
 [[moment]]
@@ -494,7 +494,7 @@ key = "close"
 group = "delivery"
 tiers = ["minimal"]
 when = "close the body of work"
-action = "Prove the final candidate. The operator merges the one PR to main."
+action = "Prove the final candidate. The operator merges the final PR to main."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Protected branches" }]
 
 [[moment]]
