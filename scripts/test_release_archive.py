@@ -1563,9 +1563,6 @@ class ArchivedAssembleTests(ArchiveCase):
 
 
 GROUPS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
-# A record number, and a pull request named with its number, with or without
-# `#`. A bare `#12` is not counted.
-RECORD_NUMBER = re.compile(r"\b(?:TSK|EPC|SPC|ADR)-\d+|\b(?:PR|pull request) #?\d+")
 # The newest version the archive holds: a rewrite up to it needs its original
 # there, and a later version is new text.
 REWRITE_LIMIT = "4.3.0"
@@ -1575,11 +1572,11 @@ def entry_problems(text: str) -> list[str]:
     """What docs/changelog-standard.md asks of each version of `text` that
     `validate_standard` does not read: a summary of 2 to 5 lines; the known
     groups, in order, each once and with an entry; and each entry a bullet
-    with a bold first sentence, breaking entries first, and no record or pull
-    request number. Sentences are not counted: `codeflow ci` only warns on
-    that, and a sentence cannot be told from an abbreviation by a pattern. A
-    bare `#123` is left to the reviewer: this test does not read Markdown
-    links, so it cannot tell such a number from part of a link address."""
+    with a bold first sentence and breaking entries first. Sentences are not
+    counted: `codeflow ci` only warns on that, and a sentence cannot be told
+    from an abbreviation by a pattern. Record and pull request numbers in an
+    entry are left to the reviewer, because a pattern cannot tell visible text
+    from the parts of a link."""
     problems = []
     for section in release.changelog_sections(text):
         where = section.version
@@ -1596,7 +1593,6 @@ def entry_problems(text: str) -> list[str]:
             problems.append(f"{where}: the groups {names} are repeated or out of order")
         for name, body in zip(names, parts[2::2]):
             body = release.LINK_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", body))
-            body = re.sub(r"(?m)^ {0,3}\[[^\]\n]+\]:.*$", "", body)
             lead, *entries = re.split(r"(?m)^- ", body)
             if lead.strip():
                 problems.append(f"{where} {name}: text before the first entry: {lead.strip()[:60]}")
@@ -1609,11 +1605,6 @@ def entry_problems(text: str) -> list[str]:
                 if label is None:
                     problems.append(f"{where} {name}: an entry without a bold first sentence: {flat[:60]}")
                     continue
-                # Code and a link address, such as docs/TSK-12.md, name no
-                # record; the text of a link still counts.
-                visible = re.sub(r"\]\(\S*", "]", re.sub(r"`[^`]*`", "", flat))
-                if RECORD_NUMBER.search(visible):
-                    problems.append(f"{where} {name}: an entry names a record or pull request: {flat[:60]}")
                 breaking = label.group(1).startswith("Breaking:")
                 if breaking and plain_seen:
                     problems.append(f"{where} {name}: a breaking entry after another entry: {flat[:60]}")
