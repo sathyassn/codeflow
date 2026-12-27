@@ -9,7 +9,10 @@
   holds such a draft opens again, and the agent sees a `session_reopened`
   event in `codeflow present responses list`. The page asks before the window
   closes only while something is not saved yet, and says so when a save
-  fails. A review with a saved draft is not closed for being idle. When one
-  review is open in two windows, the window opened last saves the draft; the
-  other turns read-only, keeps what it shows and offers **Edit here**, which
-  loads the saved draft.
+  fails. A review with a saved draft is not closed for being idle. One window at
+  a time saves the draft and can send or end the review; a second window
+  opened only to look takes nothing. A read-only window keeps what it shows
+  and offers **Edit here**, which loads the saved draft and keeps the words
+  it had not saved in a block "Not saved from this window" with a Copy
+  button. A stored review is taken out of the draft in the same step, so it
+  is never sent twice.

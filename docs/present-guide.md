@@ -95,12 +95,18 @@ when you submit them.
      before the window closes only while something is not saved yet, and the
      notes rail says "Your draft is not saved yet." when a save fails, and
      "Pictures and form answers are not saved yet." while the page has not
-     reached the service. When one review is open in two windows, the window
-     opened last saves the draft. The other window turns read-only at its
-     next change or when you click into it, and says "This review is open in
-     another window. You can go on here with Edit here." What it shows stays
-     there to read and copy, and nothing of it is saved or sent. **Edit here**
-     loads the saved draft into that window and makes it the one that saves.
+     reached the service. One window at a time saves the draft and can send
+     or end the review. A second window opened while the first is still in
+     use only shows the review. A window that another window took over turns
+     read-only at its next change or when you click into it. Both say "This
+     review is open in another window. You can go on here with Edit here."
+     What a read-only window shows stays there to read and copy, and nothing
+     of it is saved or sent. **Edit here** makes that window the one that
+     saves and loads the saved draft. Anything it showed and had not saved
+     goes into a block "Not saved from this window", with a **Copy** button;
+     the block stays, also after a reload, until you close it. A review the
+     service stored is taken out of the draft in the same step, so it never
+     comes back to be sent twice.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
      queued notes, the summary and the verdict first, then ends the session
@@ -177,7 +183,11 @@ CodeFlow also removes old closed sessions by itself, by the limits under
 `[retention]` in `.codeflow/present/config.toml`. It never removes a closed
 review that holds a review or an answer the agent has not fetched, or a draft
 you have not sent. When the limits are passed all the same, it names each
-review it keeps and why.
+review it keeps and why. When the project's review folder is full to the
+last byte, opening a review again or delivering its feedback can fail, and a
+review can be printed twice; fetch the feedback of the reviews it names with
+`codeflow present feedback <session-id>`, then free space with
+`codeflow present clear` or raise the limits.
 
 Each command reports its result:
 
