@@ -1606,6 +1606,14 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         sync.schedule({ ...shownDraftRef.current, attempt: { fingerprint, eventId } });
         await sync.flush();
         if (sync.readOnly) return false;
+        // The send id did not reach the service: sending now could bring the
+        // words back to be sent twice. Nothing is sent and the words stay.
+        // A draft too large to save is sent all the same, as before: it can
+        // never be saved, and its event id still makes a resend a duplicate.
+        if (sync.state === "failed") {
+          announceNotice("The review could not be saved, so it was not sent. Your words are kept here. Press Submit review to try again.");
+          return false;
+        }
       }
       const request: ReviewRequest = { event_id: eventId, writer: currentWriter(), ...payload };
       const size = jsonBytes(request);
