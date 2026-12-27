@@ -4017,5 +4017,68 @@ class ArchivedFragmentTypedRepairTests(ArchivedTypedRepairTests):
     test_an_entry_moved_out_of_the_legacy_group_is_a_repair = None  # type: ignore[assignment]
 
 
+class BootstrapLinkLineTests(unittest.TestCase):
+    """Releases before 4.3.0 recorded the digest of the bootstrap without any
+    link line at the end of a section. An unchanged changelog keeps passing.
+    A link line that names no version is compared with the recorded source
+    commit."""
+
+    TEXT = (
+        "# Changelog\n\n## [2.0.0] - 2026-01-01\n\n- public, see [the guide][guide]\n\n"
+        "[guide]: https://example.com/guide\n[2.0.0]: https://example.com/v2.0.0\n"
+    )
+
+    def setUp(self) -> None:
+        self.repo = Repository()
+        self.addCleanup(self.repo.cleanup)
+        self.repo.write("CHANGELOG.md", self.TEXT)
+        source = self.repo.commit("docs: link the guide")
+        # The digest as release.py recorded it before 4.3.0.
+        section = self.TEXT[self.TEXT.index("## [2.0.0]") :].rstrip()
+        recorded = re.sub(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z", "", section).rstrip()
+        self.config = json.loads(self.repo.config.read_text())
+        published = self.config["bootstrap"]["published"]
+        published["changelog_sha256"] = release.hashlib.sha256(recorded.encode()).hexdigest()
+        published["source_commit"] = source
+        self.baseline = release.Baseline("2.0.0", "v2.0.0", source, self.repo.baseline)
+
+    def validate(self, text: str) -> None:
+        release.validate_published_sections(text, self.baseline, self.config, cwd=self.repo.root)
+
+    def test_an_unchanged_changelog_keeps_its_recorded_digest(self) -> None:
+        self.validate(self.TEXT)
+
+    def test_a_changed_link_line_differs_from_the_source_commit(self) -> None:
+        changed = self.TEXT.replace("example.com/guide", "example.com/other")
+        with self.assertRaisesRegex(release.ReleaseError, "link lines at the end of 2.0.0"):
+            self.validate(changed)
+
+    def test_a_changed_entry_still_fails_the_digest(self) -> None:
+        changed = self.TEXT.replace("- public", "- public, amended")
+        with self.assertRaisesRegex(release.ReleaseError, "bounded historical bootstrap"):
+            self.validate(changed)
+
+
+class TakeFragmentReadErrorTests(unittest.TestCase):
+    """A fragment whose read fails after its move gets its own name back."""
+
+    def test_a_read_error_after_the_move_puts_the_fragment_back(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fragment = Path(tmp) / "fix.md"
+            fragment.write_text("- A fix.\n", encoding="utf-8")
+            real_read = Path.read_bytes
+
+            def failing_read(path: Path) -> bytes:
+                if path.name.endswith(".removing"):
+                    raise OSError("disk read failed")
+                return real_read(path)
+
+            with mock.patch.object(Path, "read_bytes", failing_read):
+                with self.assertRaises(OSError):
+                    release.take_fragment(fragment, "- A fix.\n")
+            self.assertEqual(fragment.read_text(encoding="utf-8"), "- A fix.\n")
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["fix.md"])
+
+
 if __name__ == "__main__":
     unittest.main()

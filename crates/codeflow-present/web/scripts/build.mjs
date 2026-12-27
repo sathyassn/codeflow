@@ -10,11 +10,11 @@ import { execFileSync } from "node:child_process";
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const crateRoot = resolve(webRoot, "..");
 const defaultAssetsRoot = join(crateRoot, "assets");
-const expectedNode = "v26.4.0";
+const expectedNode = "v26.15.1";
 const expectedNpm = "11.17.0";
 // Official Node builds use these compressors. Distribution builds can keep the
 // Node version while changing gzip bytes; the full tree check remains the proof.
-const expectedCompression = Object.freeze({ zlib: "1.3.2.1-motley-3246f1b", brotli: "1.2.0" });
+const expectedCompression = Object.freeze({ zlib: "1.4-02826db", brotli: "1.2.1" });
 
 // Each budget is the measurement taken when TSK-087 removed the diagram
 // renderer, plus 10% and rounded up to the next 5,000 B, so the room it freed
@@ -307,7 +307,7 @@ export function assertToolchain(versions = process.versions, userAgent = process
   }
   const npmVersion = userAgent?.match(/npm\/([^ ]+)/u)?.[1];
   if (npmVersion && npmVersion !== expectedNpm) {
-    throw new Error(`npm ${expectedNpm} is required; found ${npmVersion}`);
+    throw new Error(`npm ${expectedNpm} is required; found ${npmVersion}. Node ${expectedNode.slice(1)} brings another npm: install the pinned one beside it with \`npm install --global npm@${expectedNpm}\`, as CI does`);
   }
   for (const [name, expected] of Object.entries(expectedCompression)) {
     if (versions[name] !== expected) {

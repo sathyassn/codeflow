@@ -146,17 +146,19 @@ fn run_target_with_workers(
             });
         }
     }
-    if target
-        .cleanup_grace_seconds
-        .is_some_and(|v| v == 0 || v > deadline::MAX_CLEANUP_GRACE_SECONDS)
-    {
-        return Err(TestingError::ConfigInvalid {
-            path: project_dir.join(".codeflow/test-config.json"),
-            message: format!(
-                "cleanup_grace_seconds must be in 1..={}",
-                deadline::MAX_CLEANUP_GRACE_SECONDS
-            ),
-        });
+    for (key, value) in [
+        ("cleanup_grace_seconds", target.cleanup_grace_seconds),
+        ("cleanup_records_seconds", target.cleanup_records_seconds),
+    ] {
+        if value.is_some_and(|v| v == 0 || v > deadline::MAX_CLEANUP_GRACE_SECONDS) {
+            return Err(TestingError::ConfigInvalid {
+                path: project_dir.join(".codeflow/test-config.json"),
+                message: format!(
+                    "{key} must be in 1..={}",
+                    deadline::MAX_CLEANUP_GRACE_SECONDS
+                ),
+            });
+        }
     }
     let mode_cmd = target
         .modes
@@ -210,6 +212,9 @@ fn run_target_with_workers(
     };
     for detail in &outcome.supervision.cleanup_details {
         let _ = writeln!(stderr, "[codeflow test] cleanup: {detail}");
+    }
+    for detail in &outcome.supervision.cleanup_not_complete {
+        let _ = writeln!(stderr, "[codeflow test] clean-up not complete: {detail}");
     }
     let exit_code = outcome.exit_code;
     Ok(TargetRunResult {
@@ -366,6 +371,15 @@ fn announce_start(target: &TargetConfig, mode: &str) {
     progress!("{}", start_line(&target.name, mode));
 }
 
+/// Sequential fail-fast stops on any target that did not pass by its
+/// supervised status, so a target that exits 0 and fails its cleanup check
+/// stops the run too; a target that could not run stops it as well.
+fn stops_fail_fast(result: &Result<TargetRunResult, TestingError>) -> bool {
+    result
+        .as_ref()
+        .map_or(true, |r| r.status() != TargetStatus::Passed)
+}
+
 fn run_sequential(
     targets: &[&TargetConfig],
     mode: &str,
@@ -376,7 +390,7 @@ fn run_sequential(
     for target in targets {
         announce_start(target, mode);
         let result = run_target(target, mode, project_dir);
-        let should_stop = fail_fast && result.as_ref().is_ok_and(|r| r.exit_code != 0);
+        let should_stop = fail_fast && stops_fail_fast(&result);
         results.push(result);
         if should_stop {
             break;
@@ -1197,6 +1211,13 @@ fn spawn_command(
             .cleanup_grace_seconds
             .unwrap_or(deadline::DEFAULT_CLEANUP_GRACE_SECONDS),
     );
+    limits.cleanup_records = Duration::from_secs(
+        target
+            .cleanup_records_seconds
+            .unwrap_or(deadline::DEFAULT_CLEANUP_RECORDS_SECONDS),
+    );
+    limits.cleanup_block =
+        target.cleanup_incomplete == Some(crate::testing::config::CleanupIncomplete::Block);
     spawn_prepared(
         cmd,
         &target.name,
@@ -1533,6 +1554,52 @@ mod tests {
     use crate::testing::config::{ModeCommand, RunnerType};
     use std::collections::BTreeMap;
 
+    /// Sequential fail-fast follows the supervised status: exit 0 with a
+    /// failed cleanup check stops the run; a pass, marked or not, does not.
+    #[test]
+    fn fail_fast_stops_on_a_cleanup_failure_with_exit_zero() {
+        let with_status = |status: TargetStatus, mark: bool| {
+            let mut info = deadline::Deadline::new(Duration::ZERO, false, 0, None).info;
+            info.status = status;
+            if mark {
+                info.cleanup_not_complete.push("late".into());
+            }
+            TargetRunResult {
+                supervision: Some(info),
+                termination_unconfirmed: false,
+                evidence: None,
+                target_name: "first".into(),
+                exit_code: 0,
+                error: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                stdout_truncated: false,
+                stderr_truncated: false,
+                duration_ms: 0,
+                report_path: None,
+                coverage_path: None,
+            }
+        };
+        for status in [
+            TargetStatus::CleanupIncomplete,
+            TargetStatus::NotConfirmed,
+            TargetStatus::TimedOut,
+        ] {
+            assert!(
+                stops_fail_fast(&Ok(with_status(status, false))),
+                "{status:?}"
+            );
+        }
+        assert!(!stops_fail_fast(&Ok(with_status(
+            TargetStatus::Passed,
+            false
+        ))));
+        assert!(!stops_fail_fast(&Ok(with_status(
+            TargetStatus::Passed,
+            true
+        ))));
+    }
+
     #[test]
     fn adoption_decision_stops_each_failed_child_and_names_the_target() {
         let mut stopped = 0;
@@ -1611,6 +1678,8 @@ mod tests {
             timeout_seconds: None,
             stall_timeout_seconds: None,
             cleanup_grace_seconds: None,
+            cleanup_records_seconds: None,
+            cleanup_incomplete: None,
             structural: None,
             tags: Vec::new(),
             test_files: Vec::new(),
@@ -2031,7 +2100,9 @@ else:
             result.termination_unconfirmed,
             "a closed pipe cannot prove termination"
         );
-        assert_ne!(result.exit_code, 0);
+        // The target's own exit code is reported, never replaced by -1
+        // (TSK-1812); the status alone carries the incomplete cleanup.
+        assert_eq!(result.exit_code, 0);
         assert_eq!(result.supervision.status, TargetStatus::CleanupIncomplete);
         assert!(result
             .supervision

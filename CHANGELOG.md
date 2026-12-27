@@ -12,6 +12,12 @@ erratum below, never an edit of the section.
 
 ## Errata
 
+- 2026-12-23, 4.2.0: two notes under "Fixed" promise more than the program
+  does. The guards wait 8 seconds only for the Git calls that carry a reading
+  deadline; every other Git call can run until the guard's own limit of 20
+  seconds ends it. In a presentation, a note you have just sent stays gone
+  after a reload only once the page has the answer to the submission and the
+  browser can store the draft.
 - 2026-09-27, 2.1.0: the `v2.1.0` tag and the published `source.tar.gz`
   identify different commits. The published archive is the release's source;
   the tag stays where it is. See "Public version baseline" in
@@ -24,7 +30,9 @@ erratum below, never an edit of the section.
 <!-- codeflow:release-impact minor -->
 - **`codeflow update --lighter-rules` moves the rules of form your project has
   at `block` to `warn`.** It prints a line for each key it moves and changes
-  nothing else. It says so when there is nothing to move. If somebody saves
+  nothing else. It says so when there is nothing to move. It leaves
+  `git.commit_body` at `block` when a commit without a footer that your project
+  requires would otherwise only warn, and says why. If somebody saves
   the policy file while it runs, it changes nothing and asks you to run it
   again. A person starts it;
   a plain `codeflow update` only names the rules and the command (TSK-1786).
@@ -33,15 +41,46 @@ erratum below, never an edit of the section.
 - **A new project starts with a changelog.** The first `codeflow init` writes an
   empty `CHANGELOG.md` and a `changelog.d/` folder for notes that wait for the
   next version; a project that already has release notes, or was set up earlier,
-  stays as it is. A repository still has one version and one changelog: a version
-  and a changelog for each of its parts are not in this release.
+  stays as it is. When an earlier `init` stopped while it wrote `CHANGELOG.md`,
+  the next one completes the file. A repository still has one version and one
+  changelog: a version and a changelog for each of its parts are not in this
+  release.
 
 ### Changed
+
+<!-- codeflow:release-impact minor -->
+- **Claude sessions compact at 50 percent of the 1M window.** The three
+  settings presets set `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` to 50, beside
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` at 1000000, so a session on a 1M-window
+  model compacts near 500K tokens. `codeflow update` moves a shared value
+  still equal to the last shipped default to 50. A value your project set
+  stays.
+
+<!-- codeflow:release-impact patch -->
+- **A target date in a plan is an estimate of when work ends.** The
+  `cf-method`, `cf-plan` and `cf-estimate` skills and the epic and task
+  templates say that ready work starts as soon as a place is free and goes
+  to main when it is ready. Only another task, a taken machine or a
+  person's step holds it.
+
+<!-- codeflow:release-impact patch -->
+- **`cf-plan` and the epic template give size rules for epics and tasks.**
+  An epic is one outcome a named person can walk from start to end on main,
+  usually 3 to 8 tasks. The first task is the thinnest path through all
+  layers, and each later task adds one thing a person notices. A task never
+  covers one layer only, except an interface that several tasks need first.
+
+<!-- codeflow:release-impact patch -->
+- **`codeflow update` stops with an error when `.codeflow/policy.json` is a
+  symbolic link and the update would add keys to it, where it used to replace
+  the link with a file.**
 
 <!-- codeflow:release-impact patch -->
 - **The guard also refuses a protected file whose path a program joins from
   several texts.** It reads joined and appended texts, the arguments of one call
-  and format fields. A guard does not replace reading a command.
+  and format fields. It does not join the pattern of a substitution method,
+  such as `replace`, `re.sub` or `gsub`, to its replacement. A guard does not
+  replace reading a command.
 
 <!-- codeflow:release-impact minor -->
 - **A unit of work gets one review, one repair and one check of the repair.** If
@@ -111,8 +150,10 @@ erratum below, never an edit of the section.
 - **The managed GitHub check runs the full test every night, and no longer
   after every merge.** A pull request and a push to `main` or `master` run the
   short tests, the `essential` mode of your test targets. When none of them
-  would run in CI, the full test still runs each time. When `codeflow` cannot
-  tell which would run, the check fails with the reason. The names of the checks
+  would run in CI, the full test still runs each time. While the pinned
+  `codeflow` is older than 4.3.0, as on the pull request that raises the pin,
+  the full test runs. When a newer `codeflow` cannot tell which would run, the
+  check fails with the reason. The names of the checks
   stay the same. Look at the nightly run in the Actions tab, because a fault
   that only the long tests find now shows up there.
 
@@ -255,6 +296,35 @@ erratum below, never an edit of the section.
   line. Nothing is kept between runs. A branch that landed as a squash or a
   rebase still takes one `git cherry` process each, and a shallow clone is as
   slow as before.
+
+<!-- codeflow:release-impact minor -->
+- **A target whose test passed is no longer failed because the run's lock
+  records were written slowly.** On a busy disk `codeflow test` reported
+  "cleanup incomplete (exit -1)" for such a target. The record update now has
+  its own limit, `cleanup_records_seconds`, 60 seconds by default, counted
+  from its own start. Past that limit the target stays passed and shows "ok,
+  clean-up not complete" with the process group that is left, in the summary
+  and in `result.json`. Set `cleanup_incomplete` to `block` to fail it
+  instead. The real exit code is reported, a failed test stays failed, and a
+  target whose exit status could not be read is "not confirmed" (TSK-1812).
+
+<!-- codeflow:release-impact patch -->
+- **With `fail_fast`, a run of targets one after another now stops at a
+  target that exited 0 but failed its clean-up check.** It used to look
+  only at the exit code and start the next target.
+
+<!-- codeflow:release-impact patch -->
+- **Fixes a race in the interrupted-workflow test of the docs portal.** In
+  `tests/adapter.test.mjs`, the stand-in child program wrote its
+  ready file before it set its handler for the stop signal. When the signal
+  came between the two, the child ended without its handler and the test
+  failed. The child now sets the handler first. A portal you adopted gets the
+  corrected test at its next `codeflow update`.
+
+### Security
+
+<!-- codeflow:release-impact patch -->
+- **The pinned Node versions are raised.** They are now 24.24.0 and 26.15.1.
 
 ## [4.2.0]
 

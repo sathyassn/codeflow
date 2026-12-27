@@ -1482,6 +1482,35 @@ def published_snapshot(
     )
 
 
+# A link line at the end of a section, as releases before 4.3.0 read it.
+LEGACY_END_LINKS = re.compile(r"\n(?:\[[^\]]+\]: [^\n]+\n?)+\Z")
+
+
+def legacy_texts(
+    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+) -> dict[str, str]:
+    """The text of each version up to `through` without every link line at its
+    end. Releases before 4.3.0 recorded the digest of the bootstrap from this
+    text, so it is read the same way here."""
+    texts = {}
+    for section in changelog_sections(text, allow_legacy_unreleased=allow_legacy_unreleased, name=name):
+        if semver(section.version) <= semver(through):
+            raw = text[section.start : section.end].rstrip()
+            texts[section.version] = LEGACY_END_LINKS.sub("", raw).rstrip()
+    return texts
+
+
+def end_links(
+    text: str, through: str, *, allow_legacy_unreleased: bool = False, name: str = CHANGELOG_PATH
+) -> dict[str, str]:
+    """The link lines at the end of each version up to `through` that name no
+    version: the text that `published_texts` holds and `legacy_texts` leaves
+    out."""
+    present = published_texts(text, through, allow_legacy_unreleased=allow_legacy_unreleased, name=name)
+    legacy = legacy_texts(text, through, allow_legacy_unreleased=allow_legacy_unreleased, name=name)
+    return {version: body[len(legacy[version]) :] for version, body in present.items()}
+
+
 ERRATA_HEADING = re.compile(r"(?m)^## Errata[ \t\r]*$")  # `\r` in a checkout with CRLF.
 ERRATUM = re.compile(r"- (\d{4}-\d{2}-\d{2}), (\d+\.\d+\.\d+): \S")
 
@@ -1513,9 +1542,24 @@ def validate_published_sections(
     bootstrap_version = str(config["bootstrap"]["published"].get("version", ""))
     current = published_snapshot(text, baseline.version, name=name)
     if baseline.version == bootstrap_version:
+        # The recorded digest leaves out every link line at the end of a
+        # section. The lines that name no version are text, and are compared
+        # with the recorded source commit.
         expected = config["bootstrap"]["published"].get("changelog_sha256")
-        if not isinstance(expected, str) or hashlib.sha256(current.encode()).hexdigest() != expected:
+        recorded = "\n\n".join(legacy_texts(text, baseline.version, name=name).values())
+        if not isinstance(expected, str) or hashlib.sha256(recorded.encode()).hexdigest() != expected:
             fail(f"published changelog sections differ from the bounded historical bootstrap ({name})")
+        links = end_links(text, baseline.version, name=name)
+        if not any(links.values()):
+            return
+        source_text = file_at_ref(baseline.source, CHANGELOG_PATH, cwd=cwd).decode()
+        source_links = end_links(source_text, baseline.version, allow_legacy_unreleased=True)
+        for version, own in links.items():
+            if source_links.get(version, "") != own:
+                fail(
+                    f"the link lines at the end of {version} in {name} differ from the recorded "
+                    f"source commit {baseline.source} of the bootstrap"
+                )
         return
     source_text = file_at_ref(baseline.source, "CHANGELOG.md", cwd=cwd).decode()
     source = published_snapshot(
@@ -1810,7 +1854,8 @@ def validate_archive_links(source: str | Path, archive: str, *, cwd: Path) -> No
     committed = {} if isinstance(source, Path) else tree_kinds(source, "-r", cwd=cwd)
     for inline, defined in ARCHIVE_LINK.findall(archive):
         target = inline or defined
-        path = unquote(target.split("#", 1)[0])
+        # The query and the fragment are no part of the file's name.
+        path = unquote(re.split(r"[?#]", target, maxsplit=1)[0])
         if not path or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|//", target):
             continue
         path = posixpath.normpath(path)
@@ -2542,10 +2587,11 @@ def assemble(args: argparse.Namespace) -> None:
         print(json.dumps(result, sort_keys=True))
 
 
-def remove_fragment(path: Path, text: str) -> None:
-    """Remove the fragment `path` if it still holds `text`, the one that went
-    into CHANGELOG.md. It first moves to a name only this run knows, so nothing
-    saved under its own name is removed. What cannot be removed goes back."""
+def take_fragment(path: Path, text: str) -> Path:
+    """Move the fragment `path` to a name only this run knows, if it still
+    holds `text`, the one that went into CHANGELOG.md, and return that name.
+    Nothing saved under its own name later is removed. A changed fragment goes
+    back."""
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".removing", dir=path.parent)
     os.close(handle)
     private = Path(name)
@@ -2554,26 +2600,49 @@ def remove_fragment(path: Path, text: str) -> None:
     except BaseException:
         private.unlink()  # Still the empty file made above.
         raise
+    # The caller learns of the move only from the return value, so a failed
+    # read gives the fragment its own name back before the error goes on.
     try:
-        if private.read_bytes() != text.encode("utf-8"):
-            fail(
-                f"{FRAGMENT_DIR}/{path.name} changed while `assemble` ran, so it stays; {CHANGELOG_PATH} holds "
-                "its earlier text. Write the new text there too, remove the fragment and run `assemble` again"
-            )
-        private.unlink()
+        moved = private.read_bytes()
     except BaseException as error:
+        kept = put_back({path: private})
+        if kept:
+            fail(" ".join([f"{FRAGMENT_DIR}/{path.name} could not be read after it was moved: {error}.", *kept]))
+        raise
+    if moved != text.encode("utf-8"):
+        error = (
+            f"{FRAGMENT_DIR}/{path.name} changed while `assemble` ran, so it stays; {CHANGELOG_PATH} holds "
+            "its earlier text. Write the new text there too, remove the fragment and run `assemble` again"
+        )
+        fail(" ".join([error, *put_back({path: private})]))
+    return private
+
+
+def put_back(taken: dict[Path, Path]) -> list[str]:
+    """Give each fragment in `taken` its own name again. Returns a sentence for
+    each one whose name is no longer free: it stays under the name it was
+    moved to."""
+    kept = []
+    for path, private in taken.items():
         try:
             os.link(private, path)  # Unlike a rename, it never replaces a newer file.
         except OSError as blocked:
-            fail(f"{error}. The fragment is now {FRAGMENT_DIR}/{private.name}, since its own name is not free: {blocked}")
+            kept.append(
+                f"The fragment {FRAGMENT_DIR}/{path.name} is now {FRAGMENT_DIR}/{private.name}, "
+                f"since its own name is not free: {blocked}."
+            )
+            continue
         os.unlink(private)
-        raise
+    return kept
 
 
 def remove_fragments(root: Path, read: dict[str, str], baseline: Baseline) -> None:
     """Remove the fragments in `read`, each with the text the run read, once
     CHANGELOG.md and each of them, read again from the disk, show that the
-    file holds their exact entries."""
+    file holds their exact entries. Each fragment first moves to a name only
+    this run knows. They are removed only after a last reading of CHANGELOG.md
+    shows that it still holds all their entries, so a change saved in an
+    editor meanwhile loses no fragment."""
     section = pending_section(read_source(root / CHANGELOG_PATH), baseline, repair=False)
     for path in read:
         if section is None or not holds_entries(section, [(path, read_source(root / path))]):
@@ -2581,8 +2650,42 @@ def remove_fragments(root: Path, read: dict[str, str], baseline: Baseline) -> No
                 f"{CHANGELOG_PATH} as written does not hold the entries of {path}, so no fragment was "
                 "removed; one of the two changed while `assemble` ran"
             )
-    for path, text in read.items():
-        remove_fragment(root / path, text)
+    # A fragment that changed stops the moves; the ones moved before it go
+    # once the last reading holds their entries.
+    taken: dict[Path, Path] = {}
+    changed: ReleaseError | None = None
+    try:
+        for path, text in read.items():
+            try:
+                taken[root / path] = take_fragment(root / path, text)
+            except ReleaseError as error:
+                changed = error
+                break
+        section = pending_section(read_source(root / CHANGELOG_PATH), baseline, repair=False)
+        moved = [(path, text) for path, text in read.items() if root / path in taken]
+        if section is None or not holds_entries(section, moved):
+            fail(
+                f"{CHANGELOG_PATH} changed while `assemble` removed the fragments and no longer holds all "
+                "their entries, so every fragment stays. Run `assemble` again"
+            )
+        # An editor that keeps a fragment open writes into the moved file.
+        for path, private in list(taken.items()):
+            if private.read_bytes() == read[path.relative_to(root).as_posix()].encode("utf-8"):
+                private.unlink()
+                del taken[path]
+        if taken:
+            fail(
+                f"{', '.join(f'{FRAGMENT_DIR}/{path.name}' for path in taken)} changed while `assemble` ran, "
+                f"so it stays; {CHANGELOG_PATH} holds its earlier text. Write the new text there too, remove "
+                "the fragment and run `assemble` again"
+            )
+    except BaseException as error:
+        kept = put_back(taken)
+        if kept or changed is not None:
+            fail(" ".join([str(error), *([str(changed)] if changed else []), *kept]))
+        raise
+    if changed is not None:
+        raise changed
 
 
 def assemble_version(args: argparse.Namespace) -> dict[str, Any]:

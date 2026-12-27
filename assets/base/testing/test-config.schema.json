@@ -327,6 +327,18 @@
           "maximum": 3600,
           "default": 5,
           "description": "Seconds allowed after a target stops for termination, reaping, watcher shutdown and pipe draining. On Unix a supervised process group still running at half this time is killed; on Windows the target's job is terminated when it stops. Cleanup that does not finish is a non-pass. Omitted: 5."
+        },
+        "cleanup_records_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "default": 60,
+          "description": "Seconds allowed for the update of the run's lock records after the target ended, counted from the start of that update. Omitted: 60."
+        },
+        "cleanup_incomplete": {
+          "enum": ["warn", "block"],
+          "default": "warn",
+          "description": "What happens when the record update does not finish in cleanup_records_seconds after the test passed: warn keeps the target passed with the mark \"clean-up not complete\"; block fails it. A failed test stays failed. Omitted: warn."
         }
       },
       "additionalProperties": false

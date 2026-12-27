@@ -194,14 +194,14 @@ jobs:
 
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
           # No cache: setup-node cannot restore without saving.
           package-manager-cache: false
 
       - name: docs portal JavaScript authority suite
         run: |
           npm run deps:install --prefix docs-portal
-          node --test docs-portal/tests/adapter.test.mjs docs-portal/tests/folder-name.test.mjs docs-portal/tests/composition.test.mjs docs-portal/tests/figure-grammar.test.mjs
+          node --test docs-portal/tests/adapter.test.mjs docs-portal/tests/folder-name.test.mjs docs-portal/tests/search-check.test.mjs docs-portal/tests/composition.test.mjs docs-portal/tests/figure-grammar.test.mjs
 
       # The docs-portal target ends by validating the portal with codeflow,
       # so the cmd.exe check needs a built binary.
@@ -319,7 +319,7 @@ jobs:
           save-if: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26.4.0
+          node-version: 26.15.1
           # No cache: setup-node cannot restore without saving.
           package-manager-cache: false
       - name: Install exact npm for the owned presentation renderer
@@ -492,11 +492,11 @@ jobs:
           save-if: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 24.18.0
+          node-version: 24.24.0
           package-manager-cache: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: 26.4.0
+          node-version: 26.15.1
           package-manager-cache: false
       - name: Install exact npm for the owned presentation renderer
         run: npm install --global npm@11.17.0

@@ -114,11 +114,17 @@ helper-only task folds into the task it helps; a misfiled task moves to the
 epic that owns its outcome. No number caps a task's size or a plan's task
 count, so each merge, fold or split is a stated judgement. An epic is one
 coherent outcome built from meaningful Medium-to-Hard tasks, small enough that
-its finished part reaches main within a few days through checkpoint PRs; about
-5 to 10 tasks is a reference point for that, not a rule. Grade tasks by
+its finished part reaches main within a few days through checkpoint PRs;
+`cf-plan` gives the size rules for epics and tasks. Grade tasks by
 judgement: most are Medium or Hard, an Easy task usually belongs with a
 sibling that shares its cause, code path or proof, and a Very Hard task is
 split before claim. Every task carries its own outcome and proof.
+
+A target date says when we expect to be finished. It never says when to
+start. Ready work starts at once when a place is free, and goes to main when
+it is ready, however early. Only a named real dependency holds work: another
+task it needs, a machine that is taken, or a person's step.
+
 For an explicit estimate, capacity or deadline request, use
 `cf-estimate`. For a durable repository guide, `cf-docs-portal` owns the
 opt-in lifecycle; Markdown stays authoritative.

@@ -218,7 +218,7 @@ deploys it to GitHub Pages once the repository owner enables Pages for the
 repository; the planned address, not live yet, is
 `https://sathyassn.github.io/codeflow/`. To build it locally, run these from a
 clean committed checkout with the Node version pinned in
-`docs-portal/.node-version` (24.18.0):
+`docs-portal/.node-version` (24.24.0):
 
 ```sh
 cd docs-portal

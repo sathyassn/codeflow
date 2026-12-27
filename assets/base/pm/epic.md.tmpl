@@ -32,6 +32,26 @@ created: {{DATE}}
      when the line is missing (`outcome_present_uids` in
      `.codeflow/project.toml`), and warns for an older open record. -->
 
+<!-- Size and cut the epic by these rules (`cf-plan`):
+     - Epic: one outcome a named person can walk from start to end on main.
+       It is as short as possible, and main is valid with the whole of it
+       and nothing else. Usually 3 to 8 tasks; above 12, look for the second
+       outcome. One task that is valid alone is a single task, not an epic.
+     - First task: the thinnest path that can be walked through all layers,
+       one normal case with its right and its record. Each further task adds
+       one thing a person notices: a further case, a refusal, a recovery,
+       another width, scale.
+     - Never a task for one layer only ("the tables", "the API", "the
+       screens"). The exception is an interface that several slices need
+       before they can start. It names those slices and is as small as they
+       need.
+     - Each epic states what becomes reachable, what stays inert and how,
+       and what every other line must do afterwards (expected: nothing).
+     - Each task states its step in the flow, all layers with "not
+       applicable" and the reason, success, refusal, failure and recovery,
+       its tests, and the walk that shows it.
+     - Numbers stay a guide, never a reason to split. -->
+
 ## Deliverables
 
 <!-- Each output this epic produces and its home, one line each as
@@ -94,9 +114,14 @@ created: {{DATE}}
      profile (`cf-estimate`); otherwise leave it out. An epic is one coherent
      outcome built from meaningful Medium-to-Hard tasks, small enough that its
      finished part reaches main within a few days through checkpoint PRs;
-     about 5 to 10 tasks is a reference point for that, not a rule.
+     `cf-plan` gives the size rules for epics and tasks.
      `cf-plan` writes this section at breakdown; the expected mix is frozen
-     then. Copy it out of this comment as a `## Estimate` section here:
+     then. A target date says when we expect to be finished. It never says
+     when to start. Ready work starts at once when a place is free, and goes
+     to main when it is ready, however early. Only a named real dependency
+     holds work: another task it needs, a machine that is taken, or a
+     person's step. Copy it out of this comment as a `## Estimate` section
+     here:
 
      ## Estimate
      - spec_pin: <SPC-NNN or source>@<commit>

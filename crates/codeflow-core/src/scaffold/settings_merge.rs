@@ -1395,7 +1395,8 @@ mod tests {
     }
 
     /// The compaction keys as releases before 3.2.0 shipped them; the
-    /// presets moved to 35 (`ENV_PRESET_35`) and now carry 40 (`ENV_PRESET_NEXT`).
+    /// presets moved to 35 (`ENV_PRESET_35`), then 40 (`ENV_PRESET_40`), and
+    /// now carry 50 again (`ENV_PRESET_NEXT`).
     const ENV_PRESET: &str = r#"{
         "env": {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
@@ -1525,11 +1526,19 @@ mod tests {
         }
     }"#;
 
-    /// The compaction keys after the shipped percentage moved to 40.
-    const ENV_PRESET_NEXT: &str = r#"{
+    /// The compaction keys as 4.0.0 shipped them.
+    const ENV_PRESET_40: &str = r#"{
         "env": {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
             "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+        }
+    }"#;
+
+    /// The compaction keys after the shipped percentage moved to 50 in 4.3.0.
+    const ENV_PRESET_NEXT: &str = r#"{
+        "env": {
+            "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
+            "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"
         }
     }"#;
 
@@ -1538,7 +1547,7 @@ mod tests {
     /// unchanged key and the project's own keys stay as they are.
     #[test]
     fn an_env_value_still_at_the_recorded_default_moves_to_the_new_one() {
-        for (earlier_val, earlier_preset) in [("50", ENV_PRESET), ("35", ENV_PRESET_35)] {
+        for (earlier_val, earlier_preset) in [("40", ENV_PRESET_40), ("35", ENV_PRESET_35)] {
             let user = format!(
                 r#"{{
                     "env": {{
@@ -1561,7 +1570,7 @@ mod tests {
                 serde_json::json!({
                     "KEEP_PROJECT_VALUE": "opaque-secret",
                     "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-                    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+                    "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"
                 }),
                 "from {earlier_val}"
             );
@@ -1597,7 +1606,7 @@ mod tests {
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"}}"#;
         let kept = "settings: kept the project's \"env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\"; \
                     the shipped default changed";
-        for earlier_preset in [ENV_PRESET, ENV_PRESET_35] {
+        for earlier_preset in [ENV_PRESET_40, ENV_PRESET_35] {
             let mut report = vec![];
             let merged = merge_settings_from_baseline(
                 chosen,

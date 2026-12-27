@@ -22,7 +22,7 @@ class WindowsPortalTarget(unittest.TestCase):
         run = subprocess.run(f'cmd.exe /D /S /C "{command}"', cwd=ROOT,
                              capture_output=True, text=True, check=False)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("with-node: Node 24.18.0", run.stderr)
+        self.assertIn("with-node: Node 24.24.0", run.stderr)
 
 
 if __name__ == "__main__":

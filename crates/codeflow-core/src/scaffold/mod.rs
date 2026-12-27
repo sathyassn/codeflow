@@ -179,9 +179,9 @@ pub enum ScaffoldError {
     NotInitialized,
     #[error("invalid {what}: {detail}")]
     InvalidState { what: Shown, detail: Shown },
-    /// A file somebody saved after the command read it. The command wrote
-    /// nothing, and `again` is the command to repeat.
-    #[error("{file} changed while the command ran, so nothing was changed; run `{again}` again")]
+    /// A file somebody saved after the command read it. The command did not
+    /// write it, and `again` is the command to repeat.
+    #[error("{file} changed while the command ran, so the command did not write it; run `{again}` again")]
     ChangedMeanwhile { file: Shown, again: Shown },
     #[error("git: {0}")]
     Git(Shown),

@@ -17,7 +17,7 @@
     ".agents/skills/cf-customize/references/claude-context-policy.md": {
       "src": "agents/skills/cf-customize/references/claude-context-policy.md",
       "ownership": "managed",
-      "sha256": "2fe69145e8cc9127408ac16c8860c608581f6511059b5e5d59bf0e344f36db65",
+      "sha256": "665e4aee156ed541799b7ef445600bdbcfe6cc8f31e99b1ae688ad53b9eea8d6",
       "exec": false
     },
     ".agents/skills/cf-customize/references/personal-settings.md": {
@@ -527,7 +527,7 @@
     ".agents/skills/cf-estimate/SKILL.md": {
       "src": "agents/skills/cf-estimate/SKILL.md",
       "ownership": "managed",
-      "sha256": "b8cd08a55a0559c5f4caee8bd6ed03dd94acfa2a5e11d253b7700d0b36ea56cd",
+      "sha256": "b07c74affd89dc64319f09a8e371fc50f8097f09f7449f7fa1ab689a2007fbdb",
       "exec": false
     },
     ".agents/skills/cf-estimate/examples/brief.md": {
@@ -695,7 +695,7 @@
     ".agents/skills/cf-method/SKILL.md": {
       "src": "claude/skills/cf-method/SKILL.md",
       "ownership": "managed",
-      "sha256": "0f3ebb9c6bf54ba1e086045e5e0fdddb504f53c1aa12db9f73c3deb9c9ddeab0",
+      "sha256": "6205fce05c2dc8b763647e597e904b469926015aa024944d4010619f66c528e3",
       "exec": false
     },
     ".agents/skills/cf-method/references/autonomy.md": {
@@ -941,7 +941,7 @@
     ".agents/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "449aed31904cd37abfb385a4a7d37a3cc1c6d0fb46df527a566f7d9f07c32eae",
+      "sha256": "3695ae7190f83a584d49ba4349fc6f59e6ed0a8c2dfc733d8249981c05a25296",
       "exec": false
     },
     ".agents/skills/cf-present/SKILL.md": {
@@ -1445,7 +1445,7 @@
     ".claude/settings.json": {
       "src": "settings/default.json",
       "ownership": "managed-region",
-      "sha256": "fe75849dbfffbe6f52343728a4c8afb159a1a35c4a2ec70848dc7b8b5305ac0d",
+      "sha256": "f76557260c3213d4bcd4f67d3fe0aad7950f6f266afa0fee8b0dee23f2bf9015",
       "exec": false
     },
     ".claude/skills/cf-consult/SKILL.md": {
@@ -1463,7 +1463,7 @@
     ".claude/skills/cf-customize/references/claude-context-policy.md": {
       "src": "agents/skills/cf-customize/references/claude-context-policy.md",
       "ownership": "managed",
-      "sha256": "2fe69145e8cc9127408ac16c8860c608581f6511059b5e5d59bf0e344f36db65",
+      "sha256": "665e4aee156ed541799b7ef445600bdbcfe6cc8f31e99b1ae688ad53b9eea8d6",
       "exec": false
     },
     ".claude/skills/cf-customize/references/personal-settings.md": {
@@ -1973,7 +1973,7 @@
     ".claude/skills/cf-estimate/SKILL.md": {
       "src": "agents/skills/cf-estimate/SKILL.md",
       "ownership": "managed",
-      "sha256": "b8cd08a55a0559c5f4caee8bd6ed03dd94acfa2a5e11d253b7700d0b36ea56cd",
+      "sha256": "b07c74affd89dc64319f09a8e371fc50f8097f09f7449f7fa1ab689a2007fbdb",
       "exec": false
     },
     ".claude/skills/cf-estimate/examples/brief.md": {
@@ -2141,7 +2141,7 @@
     ".claude/skills/cf-method/SKILL.md": {
       "src": "claude/skills/cf-method/SKILL.md",
       "ownership": "managed",
-      "sha256": "0f3ebb9c6bf54ba1e086045e5e0fdddb504f53c1aa12db9f73c3deb9c9ddeab0",
+      "sha256": "6205fce05c2dc8b763647e597e904b469926015aa024944d4010619f66c528e3",
       "exec": false
     },
     ".claude/skills/cf-method/references/autonomy.md": {
@@ -2387,7 +2387,7 @@
     ".claude/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "449aed31904cd37abfb385a4a7d37a3cc1c6d0fb46df527a566f7d9f07c32eae",
+      "sha256": "3695ae7190f83a584d49ba4349fc6f59e6ed0a8c2dfc733d8249981c05a25296",
       "exec": false
     },
     ".claude/skills/cf-present/SKILL.md": {
@@ -3095,7 +3095,7 @@
     "project-management/templates/epic.md": {
       "src": "pm/epic.md.tmpl",
       "ownership": "managed",
-      "sha256": "a37ce057f2f2d35b0eb5936bbca7ac5eccc9b190fb6ffc3188fae292d1fbb543",
+      "sha256": "d1dbf4af951d3814593d24470ac43db63fb8528842993b8cb2643cd4db230e7c",
       "exec": false
     },
     "project-management/templates/feedback.md": {
@@ -3113,7 +3113,7 @@
     "project-management/templates/task.md": {
       "src": "pm/task.md.tmpl",
       "ownership": "managed",
-      "sha256": "9c0d6df9d27cf5e3227e2ac687340fc5fc4f32f37178199123a3951130cc31b0",
+      "sha256": "a7aa73246fb7d1bd79a52465e631f0b6ba87f92972dd8e29b3997937edebfec7",
       "exec": false
     }
   }

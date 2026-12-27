@@ -136,7 +136,13 @@ fn setup_conflict(args: &TestArgs) -> Option<&'static str> {
 }
 
 fn print_target(r: &codeflow_core::testing::gate::GateTargetResult) {
-    let verdict = if r.passed() {
+    let left = r
+        .supervision
+        .as_ref()
+        .map_or(&[][..], |info| info.cleanup_not_complete.as_slice());
+    let verdict = if r.passed() && !left.is_empty() {
+        "ok, clean-up not complete".to_string()
+    } else if r.passed() {
         "ok".to_string()
     } else {
         r.supervision
@@ -155,6 +161,12 @@ fn print_target(r: &codeflow_core::testing::gate::GateTargetResult) {
         r.exit_code,
         r.duration_ms
     );
+    for detail in left {
+        println!(
+            "  clean-up not complete: {}",
+            codeflow_core::git::display_text(detail)
+        );
+    }
     if let Some(reason) = r
         .supervision
         .as_ref()

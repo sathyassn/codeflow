@@ -24,6 +24,12 @@ const MOST_FIELDS: usize = 16;
 /// Calls that only print what they are given.
 const PRINTS: &[&str] = &["print", "puts", "log"];
 
+/// Calls that replace a pattern in a text: Python's `str.replace`, `re.sub`
+/// and `re.subn`, JavaScript's `replace` and `replaceAll`, Ruby's `sub` and
+/// `gsub`. Their first argument is the pattern and their second the
+/// replacement.
+const SUBSTITUTES: &[&str] = &["replace", "replaceAll", "sub", "subn", "gsub"];
+
 /// What a literal is joined to.
 enum Before {
     /// Nothing: the literal stands on its own.
@@ -335,8 +341,11 @@ impl Program {
                 },
                 NsToken::Punct(',') => {
                     // The keys of a mapping are not joined to each other.
+                    // A substitution puts its replacement into the text it
+                    // is called on, never behind its pattern.
                     return match self.inside[prev] {
                         Some(open) if self.is(open, '{') || self.prints(open) => Before::Nothing,
+                        Some(open) if self.parts_a_substitution(open, prev) => Before::Handed,
                         _ => self.value(prev, true),
                     };
                 }
@@ -350,6 +359,25 @@ impl Program {
                 _ => return Before::Nothing,
             }
         }
+    }
+
+    /// Whether the comma at `comma` is the first one in the arguments of a
+    /// known substitution call that opens at `open`: it parts the pattern
+    /// from the replacement. The call is a method of that name that the
+    /// program does not define itself.
+    fn parts_a_substitution(&self, open: usize, comma: usize) -> bool {
+        if !self.is(open, '(') {
+            return false;
+        }
+        let Some(name) = prev_non_nl(&self.tokens, open) else {
+            return false;
+        };
+        let known = name > 0
+            && self.is(name - 1, '.')
+            && self.ident(name).is_some_and(|called| {
+                SUBSTITUTES.contains(&called) && !self.defined.contains(called)
+            });
+        known && !(open + 1..comma).any(|at| self.is(at, ',') && self.inside[at] == Some(open))
     }
 
     /// Whether the bracket at `open` holds more than one entry.
@@ -445,6 +473,51 @@ mod tests {
                 !texts.iter().any(|t| t.contains('\u{1}')),
                 "{code}: {texts:?}"
             );
+        }
+    }
+
+    /// A substitution method puts its replacement into the text it is called
+    /// on: the pattern and the replacement are not joined, and a replacement
+    /// that looks like a path is read behind an unknown value.
+    #[test]
+    fn a_substitution_keeps_its_pattern_and_replacement_apart() {
+        for code in [
+            "s.replace(\"pol\", \"icy.json\")",
+            "s.read().replace(\"pol\", \"icy.json\")",
+            "s.replaceAll(\"pol\", \"icy.json\")",
+            "re.sub(\"pol\", \"icy.json\", s)",
+            "re.subn(\"pol\", \"icy.json\", s)",
+            "s.gsub(\"pol\", \"icy.json\")",
+            "s.sub(\"pol\", \"icy.json\")",
+        ] {
+            let texts = joined_texts(code);
+            assert!(
+                !texts.iter().any(|t| t == "policy.json"),
+                "{code}: {texts:?}"
+            );
+            assert!(texts.iter().any(|t| t == "icy.json"), "{code}: {texts:?}");
+        }
+        for (code, text) in [
+            // The replacement goes into a text the program does not show.
+            ("s.replace(\"x\", \"/a/b\")", "\u{1}/a/b"),
+            ("re.sub(\"x\", \"/a/b\", s)", "\u{1}/a/b"),
+            // A literal receiver is still joined to the pattern.
+            ("\"pol\".replace(\"icy.json\", s)", "policy.json"),
+            // The argument after the replacement is joined as before.
+            ("re.sub(\"x\", \"pol\", \"icy.json\")", "policy.json"),
+            // Other calls, a bare function and a method the program defines
+            // join their arguments as before.
+            ("f(\"pol\", \"icy.json\")", "policy.json"),
+            ("s.f(\"pol\", \"icy.json\")", "policy.json"),
+            ("replace(\"pol\", \"icy.json\")", "policy.json"),
+            ("sub(\"pol\", \"icy.json\")", "policy.json"),
+            (
+                "def replace(a, b): open(a + b)\nx.replace(\"pol\", \"icy.json\")",
+                "policy.json",
+            ),
+        ] {
+            let texts = joined_texts(code);
+            assert!(texts.iter().any(|t| t == text), "{code}: {texts:?}");
         }
     }
 }

@@ -176,9 +176,9 @@ class NodePinControls(unittest.TestCase):
                 self.assert_problem(self.problems(mutated(unpin)), name, "without a Node pin")
 
     def test_a_ci_pin_that_differs_from_the_version_file_is_refused(self):
-        workflow = WORKFLOW.replace("node-version: 24.18.0", "node-version: 24.17.0")
+        workflow = WORKFLOW.replace("node-version: 24.24.0", "node-version: 24.17.0")
         self.assert_problem(self.problems(CONFIG, workflow), "24.17.0",
-                            "docs-portal/.node-version", "24.18.0")
+                            "docs-portal/.node-version", "24.24.0")
 
     def test_a_full_gate_job_without_the_pinned_node_is_refused(self):
         gates, rest = WORKFLOW.split("\n  windows:\n", 1)
@@ -187,14 +187,14 @@ class NodePinControls(unittest.TestCase):
         self.assertIn("docs-portal/package-lock.json", step)
         workflow = gates.replace(step, "") + "\n  windows:\n" + rest
         self.assert_problem(self.problems(CONFIG, workflow), "gates",
-                            "24.18.0", "docs-portal")
+                            "24.24.0", "docs-portal")
 
     def test_a_missing_or_malformed_version_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "docs-portal").mkdir()
             (root / "crates/codeflow-present/web").mkdir(parents=True)
-            (root / "crates/codeflow-present/web/.node-version").write_text("26.4.0\n")
+            (root / "crates/codeflow-present/web/.node-version").write_text("26.15.1\n")
             self.assert_problem(self.problems(CONFIG, WORKFLOW, root),
                                 "docs-portal/.node-version", "does not exist")
             (root / "docs-portal/.node-version").write_text("lts/*\n")
@@ -207,11 +207,11 @@ class NodePinControls(unittest.TestCase):
             web = root / "crates/codeflow-present/web"
             web.mkdir(parents=True)
             (root / "docs-portal").mkdir()
-            (root / "docs-portal/.node-version").write_text("24.18.0\n")
-            (web / ".node-version").write_text("26.4.0\n")
+            (root / "docs-portal/.node-version").write_text("24.24.0\n")
+            (web / ".node-version").write_text("26.15.1\n")
             (web / "package.json").write_text(json.dumps({"engines": {"node": "26.3.0"}}))
             self.assert_problem(self.problems(CONFIG, WORKFLOW, root),
-                                "engines", "26.3.0", "26.4.0")
+                                "engines", "26.3.0", "26.15.1")
 
 
 class GateBinaryControls(unittest.TestCase):
@@ -1432,11 +1432,11 @@ class JobHeaderControls(unittest.TestCase):
                 self.assertTrue(any("job 'windows-tests'" in p and "Playwright step" in p for p in found), found)
 
     def test_a_quoted_setup_node_value_is_still_a_setup_node_step(self):
-        job = '      - uses: "actions/setup-node@v4"\n        with:\n          node-version: 24.18.0\n'
-        self.assertEqual(parity.setup_node_steps("    steps:\n" + job), [("24.18.0", [])])
-        self.assertEqual(parity.setup_node_steps("    steps:\n" + job.replace('"', "'")), [("24.18.0", [])])
+        job = '      - uses: "actions/setup-node@v4"\n        with:\n          node-version: 24.24.0\n'
+        self.assertEqual(parity.setup_node_steps("    steps:\n" + job), [("24.24.0", [])])
+        self.assertEqual(parity.setup_node_steps("    steps:\n" + job.replace('"', "'")), [("24.24.0", [])])
         named = job.replace("- uses", "- name: n\n        uses")
-        self.assertEqual(parity.setup_node_steps("    steps:\n" + named), [("24.18.0", [])])
+        self.assertEqual(parity.setup_node_steps("    steps:\n" + named), [("24.24.0", [])])
 
     def test_a_template_with_a_quoted_jobs_key_is_still_a_workflow(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -45,6 +45,16 @@ pub struct TestConfig {
     pub targets: Vec<TargetConfig>,
 }
 
+/// A target's `cleanup_incomplete` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CleanupIncomplete {
+    /// The target stays passed and carries the mark "clean-up not complete".
+    Warn,
+    /// The target fails.
+    Block,
+}
+
 /// Default class for undeclared targets in a configured quick mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -251,6 +261,17 @@ pub struct TargetConfig {
     /// default 5s. A supervised group still running at half of it is killed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_grace_seconds: Option<u64>,
+
+    /// Bound on the update of the run's lock records after the target
+    /// ended, counted from the update's own start; default 60s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_records_seconds: Option<u64>,
+
+    /// What a record update that did not finish in its limit does to a
+    /// target whose test passed: `warn` (default) keeps it passed with the
+    /// mark "clean-up not complete"; `block` fails it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleanup_incomplete: Option<CleanupIncomplete>,
 
     /// Optional structural integrity configuration. When present, the
     /// structural integrity check validates bidirectional
@@ -549,6 +570,8 @@ fn validate_raw_fields(path: &Path, raw: &serde_json::Value) -> Result<(), Testi
         "timeout_seconds",
         "stall_timeout_seconds",
         "cleanup_grace_seconds",
+        "cleanup_records_seconds",
+        "cleanup_incomplete",
         "structural",
         "tags",
         "test_files",
@@ -616,17 +639,16 @@ fn validate_deadline(path: &Path, target: &TargetConfig) -> Result<(), TestingEr
         }
     }
     let max = super::runner::deadline::MAX_CLEANUP_GRACE_SECONDS;
-    if target
-        .cleanup_grace_seconds
-        .is_some_and(|v| v == 0 || v > max)
-    {
-        return Err(TestingError::ConfigInvalid {
-            path: path.to_path_buf(),
-            message: format!(
-                "target '{}': cleanup_grace_seconds must be in 1..={max}",
-                target.name
-            ),
-        });
+    for (key, value) in [
+        ("cleanup_grace_seconds", target.cleanup_grace_seconds),
+        ("cleanup_records_seconds", target.cleanup_records_seconds),
+    ] {
+        if value.is_some_and(|v| v == 0 || v > max) {
+            return Err(TestingError::ConfigInvalid {
+                path: path.to_path_buf(),
+                message: format!("target '{}': {key} must be in 1..={max}", target.name),
+            });
+        }
     }
     Ok(())
 }
@@ -996,6 +1018,57 @@ mod tests {
         }
     }
 
+    /// TSK-1812: the record limit and the warn-or-block choice are target
+    /// settings; a wrong value is refused with one plain line.
+    #[test]
+    fn cleanup_records_settings_accept_good_values_and_refuse_wrong_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test-config.json");
+        let schema: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../../assets/base/testing/test-config.schema.json"
+        ))
+        .unwrap();
+        let field = &schema["$defs"]["target"]["properties"]["cleanup_records_seconds"];
+        assert_eq!(
+            field["default"],
+            super::super::runner::deadline::DEFAULT_CLEANUP_RECORDS_SECONDS
+        );
+        let policy = &schema["$defs"]["target"]["properties"]["cleanup_incomplete"];
+        assert_eq!(policy["enum"], serde_json::json!(["warn", "block"]));
+        let max = super::super::runner::deadline::MAX_CLEANUP_GRACE_SECONDS;
+        for (key, value, accepted) in [
+            ("cleanup_records_seconds", serde_json::json!(60), true),
+            ("cleanup_records_seconds", serde_json::json!(max), true),
+            ("cleanup_records_seconds", serde_json::json!(0), false),
+            ("cleanup_records_seconds", serde_json::json!(max + 1), false),
+            ("cleanup_records_seconds", serde_json::json!("60"), false),
+            ("cleanup_incomplete", serde_json::json!("warn"), true),
+            ("cleanup_incomplete", serde_json::json!("block"), true),
+            ("cleanup_incomplete", serde_json::json!("fail"), false),
+            ("cleanup_incomplete", serde_json::json!(true), false),
+        ] {
+            let mut raw = serde_json::json!({"schema_version":"1.0", "targets":[
+                {"name":"sample", "runner":"custom", "modes":{"full":{"command":"exit 0"}}}
+            ]});
+            raw["targets"][0][key] = value.clone();
+            std::fs::write(&path, serde_json::to_vec(&raw).unwrap()).unwrap();
+            match load_test_config(&path) {
+                Ok(config) => {
+                    assert!(accepted, "{key}: {value} was accepted");
+                    let target = &config.targets[0];
+                    if key == "cleanup_incomplete" {
+                        assert!(target.cleanup_incomplete.is_some());
+                    }
+                }
+                Err(error) => {
+                    assert!(!accepted, "{key}: {value} was refused: {error}");
+                    let line = error.to_string();
+                    assert!(!line.contains('\n'), "{key}: {line}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn prerequisites_round_trip_and_reject_invalid_graphs() {
         let dir = tempfile::tempdir().unwrap();
@@ -1290,6 +1363,8 @@ mod tests {
                 timeout_seconds: None,
                 stall_timeout_seconds: None,
                 cleanup_grace_seconds: None,
+                cleanup_records_seconds: None,
+                cleanup_incomplete: None,
                 structural: None,
                 tags: Vec::new(),
                 test_files: Vec::new(),

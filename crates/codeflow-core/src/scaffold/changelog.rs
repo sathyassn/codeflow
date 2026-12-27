@@ -9,9 +9,13 @@
 use std::path::Path;
 
 use super::report::{Action, Report};
-use super::state::{create_file, guard_beneath_root, ProjectState, INSTALLED_MANIFEST};
+use super::state::{
+    create_file, guard_beneath_root, write_record_if_unchanged, ProjectState, INSTALLED_MANIFEST,
+};
 use super::{path_exists, ScaffoldError, Shown};
 
+/// The command a person repeats when the changelog changed while it ran.
+const INIT_COMMAND: &str = "codeflow init";
 const CHANGELOG: &str = "CHANGELOG.md";
 const FRAGMENTS: &str = "changelog.d";
 /// Git keeps no empty folder, so an empty file holds the place.
@@ -76,6 +80,18 @@ pub(super) fn seed(
         } else if holds(&path, content)? {
             // From a run that stopped, or from another one at the same time.
             report.file(dest, Action::Unchanged);
+        } else if let Some(cut) = cut_short(&path, content)? {
+            // A run that stopped while it wrote the file, on a file system
+            // without hard links. The whole text holds every byte of it, and
+            // it is replaced only while it still holds just those.
+            write_record_if_unchanged(root, dest, &cut, content.as_bytes(), INIT_COMMAND)?;
+            report.file_with_notes(
+                dest,
+                Action::Created,
+                vec![Shown::fixed(
+                    "completed: an earlier run stopped while it wrote this file",
+                )],
+            );
         } else {
             report.file_with_notes(
                 dest,
@@ -133,6 +149,23 @@ fn holds(path: &Path, content: &str) -> Result<bool, ScaffoldError> {
     }
 }
 
+/// The text of `path` when it is an ordinary file that holds the start of
+/// `content` and less than all of it: what a run that stopped while it wrote
+/// the file left there.
+fn cut_short(path: &Path, content: &str) -> Result<Option<String>, ScaffoldError> {
+    match entry_of(path)? {
+        Some(entry) if entry.is_file() && entry.len() < content.len() as u64 => {
+            let bytes = std::fs::read(path).map_err(|e| ScaffoldError::io(path, e))?;
+            if content.as_bytes().starts_with(&bytes) {
+                Ok(String::from_utf8(bytes).ok())
+            } else {
+                Ok(None)
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 /// The first entry in the top folder that holds release notes this module did
 /// not write. The names are compared without case, as some file systems do.
 fn existing_notes(root: &Path, seeded: &str) -> Result<Option<std::ffi::OsString>, ScaffoldError> {
@@ -159,11 +192,12 @@ fn is_notes_name(name: &str) -> bool {
 }
 
 /// Whether an entry is what [`seed`] itself writes, whole or in part: the
-/// untouched template, or a real folder with nothing in it but the empty file.
+/// untouched template or the start of it, or a real folder with nothing in
+/// it but the empty file.
 fn is_own(entry: &std::fs::DirEntry, seeded: &str) -> Result<bool, ScaffoldError> {
     let path = entry.path();
     if entry.file_name() == CHANGELOG {
-        return holds(&path, seeded);
+        return Ok(holds(&path, seeded)? || cut_short(&path, seeded)?.is_some());
     }
     // `file_type` does not follow a link, so a link is never our own.
     let kind = entry.file_type().map_err(|e| ScaffoldError::io(&path, e))?;
@@ -395,6 +429,59 @@ mod tests {
                 assert!(is_committed(&root, dest), "stop {stop}: {dest}");
             }
         }
+    }
+
+    /// On a file system without hard links, a run that stops while it writes
+    /// the changelog leaves the start of it. The next run completes it at
+    /// every point it could have stopped, and commits it.
+    #[test]
+    fn a_changelog_cut_short_is_completed_by_the_next_run() {
+        let whole = seeded_text("sample");
+        for cut in 0..whole.len() {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(CHANGELOG), &whole[..cut]).unwrap();
+            let (report, written) = seed_in(dir.path()).unwrap();
+            assert_seeded(dir.path());
+            assert_eq!(written, [CHANGELOG, KEEP], "cut at {cut}");
+            let line = report
+                .files
+                .iter()
+                .find(|file| file.dest == CHANGELOG)
+                .expect("the report names the changelog");
+            assert_eq!(line.action, Action::Created, "cut at {cut}");
+            assert!(line.notes[0].contains("completed"), "cut at {cut}");
+        }
+        let (_assets, source, options) = small_assets();
+        let dir = tempfile::tempdir().unwrap();
+        let root = project(dir.path(), "cut");
+        std::fs::write(root.join(CHANGELOG), &whole[..whole.len() / 2]).unwrap();
+        init(&source, &root, &options).unwrap();
+        assert_seeded(&root);
+        for dest in [CHANGELOG, KEEP] {
+            assert!(is_committed(&root, dest), "{dest}");
+        }
+    }
+
+    /// Notes saved into a cut-short changelog while the run completes it stay
+    /// as they are: the run stops and says to run it again.
+    #[test]
+    fn notes_saved_into_a_cut_changelog_meanwhile_stay() {
+        let whole = seeded_text("sample");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CHANGELOG), &whole[..10]).unwrap();
+        let notes = format!("{whole}\n## [1.0.0] - 2026-01-01\n\n- Own note.\n");
+        let saved = notes.clone();
+        interruption::arm(None);
+        interruption::before_write_of(CHANGELOG, move |path| {
+            std::fs::write(path, saved).unwrap();
+        });
+        let error = seed_in(dir.path()).unwrap_err();
+        assert!(
+            matches!(error, ScaffoldError::ChangedMeanwhile { .. }),
+            "{error}"
+        );
+        assert_eq!(read(dir.path(), CHANGELOG), notes);
+        assert!(own_files(dir.path(), "sample").unwrap().is_empty());
     }
 
     /// Something that takes one of the two names after `init` has looked, and

@@ -1002,6 +1002,142 @@ fn the_lighter_rules_command_moves_only_the_named_keys_once() {
     assert_eq!(policy_text(dir.path()), own, "{all}");
 }
 
+/// A missing required footer refuses while `commit_body` is at `block`. Where
+/// `commit_format` would not keep that refusal, the command leaves
+/// `commit_body` as it is, says why, and moves the other rules. With
+/// `commit_format` at `block`, or with no required footer, it moves
+/// `commit_body` too.
+#[test]
+fn the_lighter_rules_command_never_lowers_a_required_footer() {
+    for (format, footers, kept) in [
+        ("warn", "[\"Signed-off-by\"]", true),
+        ("block", "[\"Signed-off-by\"]", false),
+        ("warn", "[]", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        project_that_refuses(dir.path());
+        let mut policy = policy_value(dir.path());
+        policy["git"]["commit_format"] = format.into();
+        policy["git"]["commit_required_footers"] = serde_json::from_str(footers).unwrap();
+        let before = serde_json::to_string_pretty(&policy).unwrap();
+        std::fs::write(dir.path().join(".codeflow/policy.json"), &before).unwrap();
+
+        let out = codeflow(dir.path(), &["update", "--lighter-rules"]);
+        let all = text(&out);
+        let case = format!("{format}, {footers}");
+        assert!(out.status.success(), "{case}: {all}");
+        let after = policy_value(dir.path());
+        let body = if kept { "block" } else { "warn" };
+        assert_eq!(after["git"]["commit_body"], body, "{case}: {all}");
+        assert_eq!(after["git"]["branch_naming"], "warn", "{case}: {all}");
+        assert_eq!(
+            all.contains("left git.commit_body at \"block\""),
+            kept,
+            "{case}: {all}"
+        );
+        assert_eq!(
+            all.contains("moved git.commit_body to \"warn\""),
+            !kept,
+            "{case}: {all}"
+        );
+        if footers != "[]" {
+            assert_eq!(footer_level_after_landing(dir.path()), "block", "{case}");
+        }
+    }
+}
+
+/// Land the project with its policy on `main`, add a commit without a
+/// footer on a branch, and give the level `codeflow ci` judges the missing
+/// footer with. The hooks are off for these commits: `codeflow ci` judges
+/// them.
+fn footer_level_after_landing(dir: &Path) -> String {
+    let quiet = ["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m"];
+    git(dir, &["add", "."]);
+    git(dir, &[&quiet[..], &["chore: adopt codeflow"][..]].concat());
+    git(dir, &["switch", "-q", "-c", "feat/widget"]);
+    std::fs::write(dir.join("widget.rs"), "fn widget() {}\n").unwrap();
+    git(dir, &["add", "widget.rs"]);
+    git(dir, &[&quiet[..], &["feat: add the widget"][..]].concat());
+    let out = codeflow(
+        dir,
+        &[
+            "ci",
+            "--base",
+            "main",
+            "--head",
+            "HEAD",
+            "--branch",
+            "feat/widget",
+        ],
+    );
+    let all = text(&out);
+    ["block", "warn"]
+        .into_iter()
+        .find(|level| all.contains(&format!("git.commit_required_footers ({level})")))
+        .unwrap_or_else(|| panic!("no finding about the footer: {all}"))
+        .to_string()
+}
+
+/// Every file of the project outside `.git`, by its path, with its bytes.
+fn project_files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut open = vec![dir.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path == dir.join(".git") {
+                continue;
+            }
+            if path.is_dir() {
+                open.push(path);
+            } else {
+                files.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// The command writes the project's policy file and nothing else: no other
+/// file of the project, and nothing in the user's `CodeFlow` home, whose
+/// registry of projects stays as it is. Another command in the same project
+/// records it there.
+#[test]
+fn the_lighter_rules_command_leaves_the_user_registry_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    project_that_refuses(dir.path());
+    let policy = dir.path().join(".codeflow/policy.json");
+    let mut before = project_files(dir.path());
+    before.remove(&policy);
+    let home = tempfile::tempdir().unwrap();
+    let out = codeflow_cmd(dir.path())
+        .env("CODEFLOW_HOME", home.path())
+        .args(["update", "--lighter-rules"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("binary runs");
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(all.contains("moved git."), "{all}");
+    let names: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(names.is_empty(), "{names:?}: {all}");
+    let mut after = project_files(dir.path());
+    assert!(after.remove(&policy).is_some(), "{all}");
+    assert_eq!(after, before, "{all}");
+
+    let other = tempfile::tempdir().unwrap();
+    codeflow_cmd(dir.path())
+        .env("CODEFLOW_HOME", other.path())
+        .arg("orient")
+        .stdin(Stdio::null())
+        .output()
+        .expect("binary runs");
+    assert!(other.path().join("registry.json").is_file());
+}
+
 /// The policy file is replaced as a whole, never written in place: a second
 /// name for the old file still reads the complete old text, so a run that is
 /// cut off leaves the one or the other. No temporary file stays behind, and

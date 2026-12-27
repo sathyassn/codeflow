@@ -950,6 +950,23 @@ class StandardFormTests(ArchiveCase):
                 self.refused("CHANGELOG-ARCHIVE.md links to docs/.*leads to no file")
                 command(self.repo.root, "git", "reset", "-q", "--hard", self.base)
 
+    def test_a_link_with_a_query_leads_to_its_file(self) -> None:
+        # The query and the fragment are no part of the file's name, in the
+        # worktree and in a commit. A name with an encoded number sign is
+        # still read whole.
+        self.repo.write("docs/guide one.md", "guide\n")
+        self.repo.write("docs/a#b.md", "a\n")
+        head = self.repo.commit("docs: pages")
+        links = (
+            "[a](docs/guide%20one.md?plain=1#usage) [b](docs/releasing.md?plain=1)\n"
+            "[c](docs/a%23b.md?plain=1)\n\n[d]: docs/releasing.md?raw=true#top\n"
+        )
+        for source in [self.repo.root, head]:
+            with self.subTest(source=str(source)):
+                release.validate_archive_links(source, links, cwd=self.repo.root)
+        with self.assertRaisesRegex(release.ReleaseError, "leads to no file"):
+            release.validate_archive_links(self.repo.root, "[x](docs/missing.md?plain=1)\n", cwd=self.repo.root)
+
     def test_a_link_out_of_the_repository_leads_to_no_file(self) -> None:
         for target in ["../outside.md", "/etc/hosts", ".."]:
             with self.subTest(target=target), self.assertRaisesRegex(release.ReleaseError, "leads to no file"):
@@ -1349,6 +1366,54 @@ class ArchivedAssembleTests(ArchiveCase):
             with self.assertRaisesRegex(release.ReleaseError, r"now changelog.d/\.TSK-002\.md\..*\.removing"):
                 self.change_before_removal(lambda path: path.write_text("changed\n"))
         self.assertEqual(sorted(path.read_text() for path in fragment.parent.iterdir()), ["changed\n", "newer\n"])
+
+    def test_a_fragment_written_in_place_after_the_comparison_is_kept(self) -> None:
+        # An editor that keeps the fragment open writes into the moved file
+        # right after the run compared it.
+        fragment, real = self.repo.root / "changelog.d/TSK-002.md", Path.read_bytes
+        new = "### Fixed\n\n<!-- codeflow:release-impact patch -->\n- **Fix both parsers.**\n"
+        written = []
+
+        def compared(path: Path) -> bytes:
+            data = real(path)
+            if path.name.startswith(".TSK-002.md.") and path.name.endswith(".removing") and not written:
+                written.append(True)
+                with path.open("r+b") as handle:  # In place: the same file.
+                    handle.write(new.encode())
+                    handle.truncate()
+            return data
+
+        with mock.patch.object(Path, "read_bytes", compared):
+            with self.assertRaisesRegex(release.ReleaseError, "changelog.d/TSK-002.md changed while `assemble` ran"):
+                self.assemble()
+        self.assertTrue(written)
+        names = sorted(path.name for path in fragment.parent.iterdir())
+        self.assertEqual(names, ["TSK-002.md"])
+        self.assertEqual(fragment.read_text(), new)
+
+    def test_a_changelog_saved_again_while_the_fragments_go_keeps_them(self) -> None:
+        # An editor saves the changelog it opened before the run, after the
+        # first check and while the fragments move away: no fragment is lost.
+        changelog = self.repo.root / "CHANGELOG.md"
+        older = changelog.read_text()
+        fragments = {
+            path.name: path.read_text() for path in (self.repo.root / "changelog.d").iterdir() if path.suffix == ".md"
+        }
+        replace, saved = release.os.replace, []
+
+        def moving(source: Path, target: Path) -> None:
+            replace(source, target)
+            if Path(source).name == "TSK-001.md" and not saved:
+                saved.append(True)
+                changelog.write_text(older)
+
+        with mock.patch.object(release.os, "replace", moving):
+            with self.assertRaisesRegex(release.ReleaseError, "no longer holds all their entries"):
+                self.assemble()
+        self.assertEqual(changelog.read_text(), older)
+        found = {path.name: path.read_text() for path in (self.repo.root / "changelog.d").iterdir()}
+        self.assertEqual({name: found.get(name) for name in fragments}, fragments)
+        self.assertFalse([name for name in found if name.endswith(".removing")], found)
 
     def test_a_run_stopped_while_it_writes_the_manifest_is_finished_by_the_next(self) -> None:
         self.repo.write_stamps("2.0.0")

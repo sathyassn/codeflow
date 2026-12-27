@@ -12,6 +12,10 @@ pub const DEFAULT_CLEANUP_GRACE_SECONDS: u64 = 5;
 /// Largest `cleanup_grace_seconds`. Cleanup is bounded work, and an hour
 /// keeps every deadline sum far inside `Instant` and `Duration` arithmetic.
 pub const MAX_CLEANUP_GRACE_SECONDS: u64 = 3600;
+/// Default per-target `cleanup_records_seconds`: the bound on the update of
+/// the run's lock records after a target ended, counted from its own start.
+/// It shares `MAX_CLEANUP_GRACE_SECONDS` as its largest value.
+pub const DEFAULT_CLEANUP_RECORDS_SECONDS: u64 = 60;
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(300);
 pub const DEFAULT_STALL_SECONDS: u64 = 300;
 pub const MAX_TIMEOUT_SECONDS: u64 =
@@ -25,6 +29,9 @@ pub enum TargetStatus {
     Stalled,
     TimedOut,
     CleanupIncomplete,
+    /// The runner could not read the target's own end status, so a pass
+    /// is not confirmed. Never green.
+    NotConfirmed,
     NotRun,
 }
 
@@ -37,6 +44,7 @@ impl TargetStatus {
             Self::Stalled => "stalled",
             Self::TimedOut => "timed out",
             Self::CleanupIncomplete => "cleanup incomplete",
+            Self::NotConfirmed => "not confirmed: the end status of the target is not known",
             Self::NotRun => "not run",
         }
     }
@@ -47,6 +55,7 @@ impl TargetStatus {
             Self::Stalled => "not run: prerequisite stalled",
             Self::TimedOut => "not run: prerequisite timed out",
             Self::CleanupIncomplete => "not run: prerequisite cleanup incomplete",
+            Self::NotConfirmed => "not run: prerequisite not confirmed",
             _ => "not run: prerequisite failed",
         }
     }
@@ -83,6 +92,11 @@ pub struct Supervision {
     pub cgroup: Option<String>,
     pub cgroup_identity: Option<(u64, u64)>,
     pub cleanup_details: Vec<String>,
+    /// Set when the test passed with its end status known and 0, its
+    /// processes ended, and only the record update did not finish in its
+    /// limit (`cleanup_incomplete: warn`). Each entry names what was left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleanup_not_complete: Vec<String>,
 }
 
 impl Supervision {
@@ -171,6 +185,12 @@ pub(super) struct Deadline {
     pub ceiling: Duration,
     /// The target's `cleanup_grace_seconds`, default five seconds.
     pub cleanup_grace: Duration,
+    /// The target's `cleanup_records_seconds`: the record update after the
+    /// target ended has this long, counted from the update's own start.
+    pub cleanup_records: Duration,
+    /// The target's `cleanup_incomplete` is `block`: a slow record update
+    /// fails a target whose test passed.
+    pub cleanup_block: bool,
     last_activity: Duration,
     next_heartbeat: Duration,
 }
@@ -198,8 +218,11 @@ impl Deadline {
                 cgroup: None,
                 cgroup_identity: None,
                 cleanup_details: Vec::new(),
+                cleanup_not_complete: Vec::new(),
             },
             cleanup_grace: Duration::from_secs(DEFAULT_CLEANUP_GRACE_SECONDS),
+            cleanup_records: Duration::from_secs(DEFAULT_CLEANUP_RECORDS_SECONDS),
+            cleanup_block: false,
             last_activity: Duration::ZERO,
             next_heartbeat: HEARTBEAT_INTERVAL,
         }
