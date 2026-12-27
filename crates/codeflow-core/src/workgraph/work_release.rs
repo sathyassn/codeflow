@@ -1632,6 +1632,7 @@ fn remove_saved_untracked(
     snapshot: &WorktreeStateSnapshot,
 ) -> Result<Vec<String>, String> {
     let mut parents = BTreeSet::new();
+    let mut kept = Vec::new();
     for entry in &snapshot.untracked {
         let (UntrackedStateEntry::File { path_bytes, .. }
         | UntrackedStateEntry::Symlink { path_bytes, .. }) = entry;
@@ -1657,6 +1658,12 @@ fn remove_saved_untracked(
             }
             parents.insert(dir.clone());
         }
+        // Someone may have saved the file again since the check: remove it
+        // only while it still holds what the bundle holds.
+        if !still_as_saved(&worktree.join(&rel), entry) {
+            kept.push(name.bytes().to_vec());
+            continue;
+        }
         std::fs::remove_file(worktree.join(&rel)).map_err(|error| {
             format!("cannot remove saved file '{}': {error}", name.display())
         })?;
@@ -1671,11 +1678,41 @@ fn remove_saved_untracked(
         worktree,
         &["ls-files", "--others", "--exclude-standard", "--directory", "-z"],
     )?;
-    Ok(left
-        .split(|byte| *byte == 0)
-        .filter(|slice| !slice.is_empty())
-        .map(|slice| GitName::from_bytes(slice).display().to_string())
-        .collect())
+    let mut named: Vec<String> = kept
+        .iter()
+        .map(|name| {
+            format!(
+                "{} (changed after the recovery bundle was saved)",
+                GitName::from_bytes(name).display()
+            )
+        })
+        .collect();
+    named.extend(
+        left.split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty() && !kept.iter().any(|name| name == slice))
+            .map(|slice| GitName::from_bytes(slice).display().to_string()),
+    );
+    Ok(named)
+}
+
+/// Whether the untracked entry at `path` still holds what the bundle
+/// saved: the same bytes for a file, the same target for a link.
+fn still_as_saved(path: &Path, saved: &UntrackedStateEntry) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    match saved {
+        UntrackedStateEntry::File { sha256, bytes, .. } => {
+            meta.is_file()
+                && std::fs::read(path)
+                    .is_ok_and(|now| now.len() == *bytes && sha256_hex(&now) == *sha256)
+        }
+        UntrackedStateEntry::Symlink { target_bytes, .. } => {
+            meta.file_type().is_symlink()
+                && std::fs::read_link(path)
+                    .is_ok_and(|now| os_str_bytes(now.as_os_str()) == *target_bytes)
+        }
+    }
 }
 
 fn verify_worktree_still_clean(worktree: &Path) -> Result<(), String> {
@@ -3279,6 +3316,31 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[test]
+    fn a6_a_file_saved_again_after_the_check_is_kept_and_named() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "first\n");
+        write_file(&wt, "notes/other.txt", "unchanged\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        // Saved again between the check and the removal.
+        write_file(&wt, "notes/draft.txt", "second\n");
+
+        let left = remove_saved_untracked(&wt, &payload.snapshot).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/draft.txt")).unwrap(),
+            "second\n"
+        );
+        assert!(!wt.join("notes/other.txt").exists());
+        assert!(
+            left.iter()
+                .any(|entry| entry.contains("notes/draft.txt") && entry.contains("changed")),
+            "{left:?}"
+        );
     }
 
     #[test]
