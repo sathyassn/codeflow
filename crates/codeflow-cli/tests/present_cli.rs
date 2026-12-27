@@ -936,7 +936,8 @@ fn cleanup_names_a_kept_review_by_id_and_reason_only() {
     fs::create_dir_all(fixture.project.join(".codeflow/present")).unwrap();
     fs::write(
         fixture.project.join(".codeflow/present/config.toml"),
-        "schema_version = 1\n\n[retention]\nclosed_days = 30\nmax_closed_sessions = 0\nmax_project_bytes = 524288000\n",
+        // The smallest limit the settings accept, and two closed reviews.
+        "schema_version = 1\n\n[retention]\nclosed_days = 30\nmax_closed_sessions = 1\nmax_project_bytes = 524288000\n",
     )
     .unwrap();
     let document = fixture.project.join("migration.json");
@@ -945,45 +946,62 @@ fn cleanup_names_a_kept_review_by_id_and_reason_only() {
         .as_str()
         .unwrap()
         .to_string();
-    let (session_id, _) = open_no_launch(&fixture, &document);
-    fs::write(
-        session_dir(&fixture, &session_id).join("events.jsonl"),
-        read("events.jsonl").replace(CAPTURED_SESSION, &session_id),
-    )
-    .unwrap();
-
-    let closed = codeflow(
-        &fixture.project,
-        &fixture.home,
-        &["present", "close", &session_id],
-    );
-    require_success(&closed);
-    let printed = String::from_utf8(closed.stderr).unwrap();
+    let sessions: Vec<String> = (0..2)
+        .map(|_| {
+            let (session_id, _) = open_no_launch(&fixture, &document);
+            fs::write(
+                session_dir(&fixture, &session_id).join("events.jsonl"),
+                read("events.jsonl").replace(CAPTURED_SESSION, &session_id),
+            )
+            .unwrap();
+            session_id
+        })
+        .collect();
+    let close = |session_id: &str| {
+        let closed = codeflow(
+            &fixture.project,
+            &fixture.home,
+            &["present", "close", session_id],
+        );
+        require_success(&closed);
+        String::from_utf8(closed.stderr).unwrap()
+    };
+    // One closed review is within the limit: nothing to say.
+    let first = close(&sessions[0]);
+    assert!(!first.contains("nothing of them was deleted"), "{first}");
+    // The second passes it: both are kept and named, by id only.
+    let printed = close(&sessions[1]);
     assert!(printed.contains("nothing of them was deleted"), "{printed}");
-    assert!(
-        printed.contains(&format!("{session_id}: it holds a review nobody fetched")),
-        "{printed}"
-    );
+    for session_id in &sessions {
+        assert!(
+            printed.contains(&format!("{session_id}: it holds a review nobody fetched")),
+            "{printed}"
+        );
+    }
     assert!(!printed.contains(&title), "the notice printed the title: {printed}");
     let listed = require_success(&codeflow(
         &fixture.project,
         &fixture.home,
         &["present", "list"],
     ));
-    assert!(listed.contains(&session_id), "the kept review was deleted: {listed}");
+    for session_id in &sessions {
+        assert!(listed.contains(session_id.as_str()), "a kept review was deleted: {listed}");
+    }
 
-    // Once fetched, the review may go.
-    require_success(&codeflow(
-        &fixture.project,
-        &fixture.home,
-        &["present", "feedback", &session_id],
-    ));
-    let cleared = require_success(&codeflow(
-        &fixture.project,
-        &fixture.home,
-        &["present", "clear", &session_id, "--older-than", "0h"],
-    ));
-    assert!(cleared.contains(&format!("removed {session_id}")), "{cleared}");
+    // Once fetched, a review may go.
+    for session_id in &sessions {
+        require_success(&codeflow(
+            &fixture.project,
+            &fixture.home,
+            &["present", "feedback", session_id],
+        ));
+        let cleared = require_success(&codeflow(
+            &fixture.project,
+            &fixture.home,
+            &["present", "clear", session_id, "--older-than", "0h"],
+        ));
+        assert!(cleared.contains(&format!("removed {session_id}")), "{cleared}");
+    }
 }
 
 /// TSK-071 AC-4: `present open` launches the qualified browser itself, with
