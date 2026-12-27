@@ -317,6 +317,9 @@ catalog! {
     /// An open record with no filled Outcome section (TSK-435).
     RECORD_OUTCOME = Step::Edit("{path}"),
         "in {path}, add one line under `## Outcome`, between the Description (or Summary) and the Deliverables: after this merges, <who> can <do what>";
+    /// A document's presentation needs attention.
+    DOCS_PRESENTATION = Step::Edit("{path}"),
+        "edit {path} to address the warning";
     /// An epic created after adoption that names no deliverables (TSK-435).
     EPIC_DELIVERABLES = Step::Edit("{path}"),
         "in {path}, list each output and its home under `## Deliverables` as `- <output>: <path>`; a home not known yet is marked provisional with what decides it";

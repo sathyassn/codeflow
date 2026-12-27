@@ -1,9 +1,8 @@
 //! Records state their Outcome and epics their Deliverables (TSK-435),
 //! through the real binary: `task new` and `epic new` write the sections;
 //! `update` marks the records an older release made as present at
-//! adoption; `validate --docs` refuses a record created after that without
-//! an Outcome, warns for an open record present at adoption, and never
-//! reads a closed one.
+//! adoption. `validate --docs` warns about missing Outcomes on open
+//! records and skips the Outcome check on closed records.
 
 use std::path::Path;
 use std::process::{Command, Output};
@@ -370,16 +369,10 @@ fn worked_brief_negative_example_and_review_notes_journey() {
         ],
     );
     assert!(negative.status.success(), "{}", text(&negative));
-    let refused = codeflow(root, &["validate", "--docs"]);
-    let refused_out = text(&refused);
-    assert!(!refused.status.success(), "{refused_out}");
-    let errors = outcome_errors(&refused_out);
-    assert_eq!(errors.len(), 1, "{refused_out}");
-    assert!(
-        errors[0].contains("project-management/tasks/TSK-002.md")
-            && errors[0].contains("`## Outcome`"),
-        "{refused_out}"
-    );
+    let checked = codeflow(root, &["validate", "--docs"]);
+    let out = text(&checked);
+    assert!(checked.status.success(), "{out}");
+    assert_eq!(outcome_warnings(&out, "TSK-002"), 1, "{out}");
 
     // AC-3: `.codeflow/review-notes.md` with trigger, evidence and owner is
     // preserved byte-for-byte across `codeflow update`.
@@ -439,12 +432,9 @@ fn outcome_errors(out: &str) -> Vec<&str> {
 /// AC-2, AC-3, AC-6 (journey): an adopter holds three records the previous
 /// release made, one closed and one made the morning of the upgrade and
 /// not yet committed. `update` records exactly their uids and the `HEAD`
-/// it ran at, once. A record `task new` makes afterwards is refused until
-/// its author states its Outcome, validates once it does, and is refused
-/// again when the line is removed; each older open record warns once and
-/// the closed one says nothing.
+/// it ran at, once. Each open record warns until it states its Outcome.
 #[test]
-fn update_marks_previous_release_records_and_later_ones_need_an_outcome() {
+fn update_marks_previous_release_records_and_docs_warn_on_missing_outcomes() {
     let dir = repo();
     let root = dir.path();
     let init = codeflow(root, &["init", "--yes", "--full"]);
@@ -505,28 +495,21 @@ fn update_marks_previous_release_records_and_later_ones_need_an_outcome() {
         ],
     );
     assert!(later.status.success(), "{}", text(&later));
-    let warned_once = |out: &str| {
+    let check_warnings = |out: &str, later| {
         for (id, warnings) in [
             ("TSK-001", 1),
             ("TSK-002", 0),
             ("TSK-003", 1),
-            ("TSK-004", 0),
+            ("TSK-004", later),
         ] {
             assert_eq!(outcome_warnings(out, id), warnings, "{id}:\n{out}");
         }
     };
 
-    let refused = codeflow(root, &["validate", "--docs"]);
-    let out = text(&refused);
-    assert!(!refused.status.success(), "{out}");
-    let errors = outcome_errors(&out);
-    assert_eq!(errors.len(), 1, "{out}");
-    assert!(
-        errors[0].contains("project-management/tasks/TSK-004.md")
-            && errors[0].contains("`## Outcome`"),
-        "{out}"
-    );
-    warned_once(&out);
+    let checked = codeflow(root, &["validate", "--docs"]);
+    let out = text(&checked);
+    assert!(checked.status.success(), "{out}");
+    check_warnings(&out, 1);
 
     let record = read(root, "project-management/tasks/TSK-004.md");
     write(
@@ -538,21 +521,18 @@ fn update_marks_previous_release_records_and_later_ones_need_an_outcome() {
     let out = text(&clean);
     assert!(clean.status.success(), "{out}");
     assert!(outcome_errors(&out).is_empty(), "{out}");
-    warned_once(&out);
+    check_warnings(&out, 0);
 
     write(root, "project-management/tasks/TSK-004.md", &record);
     let removed = codeflow(root, &["validate", "--docs"]);
     let out = text(&removed);
-    assert!(!removed.status.success(), "{out}");
-    let errors = outcome_errors(&out);
-    assert_eq!(errors.len(), 1, "{out}");
-    assert!(errors[0].contains("TSK-004.md"), "{out}");
+    assert!(removed.status.success(), "{out}");
+    check_warnings(&out, 1);
 }
 
-/// AC-6: a fresh `init` project lists no record, so a record `task new`
-/// makes there is refused until it states its Outcome.
+/// AC-6: a fresh `init` project warns on a new record with no Outcome.
 #[test]
-fn a_fresh_init_project_refuses_a_record_without_an_outcome() {
+fn a_fresh_init_project_warns_about_a_record_without_an_outcome() {
     let dir = repo();
     let root = dir.path();
     let init = codeflow(root, &["init", "--yes", "--full"]);
@@ -575,14 +555,10 @@ fn a_fresh_init_project_refuses_a_record_without_an_outcome() {
         ],
     );
     assert!(made.status.success(), "{}", text(&made));
-    let refused = codeflow(root, &["validate", "--docs"]);
-    let out = text(&refused);
-    assert!(!refused.status.success(), "{out}");
-    assert!(
-        out.lines()
-            .any(|line| line.contains("TSK-001.md") && line.contains("`## Outcome`")),
-        "{out}"
-    );
+    let checked = codeflow(root, &["validate", "--docs"]);
+    let out = text(&checked);
+    assert!(checked.status.success(), "{out}");
+    assert_eq!(outcome_warnings(&out, "TSK-001"), 1, "{out}");
     let record = read(root, "project-management/tasks/TSK-001.md");
     write(
         root,

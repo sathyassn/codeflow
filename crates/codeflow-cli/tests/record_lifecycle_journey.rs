@@ -217,15 +217,19 @@ fn every_transition_runs_through_verbs_and_hand_edits_with_one_verdict() {
         "chore: unblock the first task",
     );
 
-    // Negative controls: the hand edit and the verb refuse the same change.
     let planned = git(&root, &["rev-parse", "HEAD"]);
     edit(&root, TASK, "status: todo ", "status: blocked ");
-    let (code, errors) = verdict(&root, &planned);
-    assert_eq!(code, Some(1));
+    let missing_blocker = codeflow(&root, &["validate", "--docs", "--since", &planned]);
+    let warnings = String::from_utf8_lossy(&missing_blocker.stderr);
+    assert_eq!(missing_blocker.status.code(), Some(0), "{warnings}");
     assert!(
-        errors.iter().any(|e| e.contains("needs a `## Blocker`")),
-        "{errors:?}"
+        warnings
+            .lines()
+            .any(|line| line.contains("warning:") && line.contains("needs a `## Blocker`")),
+        "{warnings}"
     );
+
+    // The hand edit and the verb both refuse an invalid completion.
     git(&root, &["checkout", "--", TASK]);
     edit(&root, TASK, "status: todo ", "status: complete ");
     let (code, hand) = verdict(&root, &planned);

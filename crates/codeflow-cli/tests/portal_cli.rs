@@ -580,7 +580,7 @@ fn portal_validation_cli_reports_missing_evidence_without_running_project_code()
     let validated = codeflow(
         &fixture.root,
         &fixture.home,
-        &["validate", "--portal", "guide"],
+        &["validate", "--portal", "guide", "--docs"],
     );
     assert!(!validated.status.success());
     assert!(
