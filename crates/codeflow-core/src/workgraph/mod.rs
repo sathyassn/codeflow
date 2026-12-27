@@ -12,6 +12,7 @@ pub mod allocate;
 pub mod amendment;
 pub mod claim_base;
 pub mod classify;
+pub mod closure_criteria;
 pub mod closure_history;
 pub mod deps;
 mod edge_narrowing;
