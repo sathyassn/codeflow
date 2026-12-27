@@ -1450,10 +1450,11 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         worktree,
         &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
     )?;
+    refuse_ignored_in_the_way(worktree)?;
     // Capture index vs HEAD and working tree vs index independently so staged
     // content is never lost when a file has different or cancelling edits.
-    let staged_diff = git_bytes(worktree, &["diff", "--cached", "--binary"])?;
-    let unstaged_diff = git_bytes(worktree, &["diff", "--binary"])?;
+    let staged_diff = neutral_patch(worktree, true)?;
+    let unstaged_diff = neutral_patch(worktree, false)?;
     let untracked_raw = git_bytes(
         worktree,
         &["ls-files", "--others", "--exclude-standard", "-z"],
@@ -1576,6 +1577,9 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
             }
         }
     }
+
+    refuse_unsaved_attributes(worktree, &untracked_paths)?;
+    verify_patches_restore(worktree, &staged_diff, &unstaged_diff)?;
 
     let snapshot = WorktreeStateSnapshot {
         status_porcelain_sha256: sha256_hex(&status_porcelain),
@@ -2376,16 +2380,77 @@ fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// `git apply` at restore, with the same neutral settings the patches were
+/// made and checked with.
 fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
+    run_neutral(dir, None, args).map(drop)
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    git_bytes(dir, args).map(drop)
+}
+
+/// Settings of the person or the repository that change what `git diff`
+/// writes or what `git apply` accepts. The recovery patches are made and
+/// applied with these set to Git's defaults, so a prefix, colour or
+/// whitespace rule never makes a patch that cannot be applied (loss list A6).
+const NEUTRAL_CONFIG: [&str; 14] = [
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "diff.relative=false",
+    "-c",
+    "color.diff=false",
+    "-c",
+    "color.ui=false",
+    "-c",
+    "apply.whitespace=nowarn",
+];
+
+/// Options that make `git diff` write a plain patch Git can apply: no
+/// external diff program, no text conversion (which can leave out the real
+/// bytes), no colour, fixed prefixes and full object names for binary
+/// content.
+const PATCH_OPTIONS: [&str; 10] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--full-index",
+    "--binary",
+    "--submodule=short",
+];
+
+/// macOS sets this attribute itself on a file that a tracked process writes,
+/// and sets it again on the file Git writes back, so a reset loses nothing
+/// the person set.
+const SYSTEM_SET_ATTRIBUTES: [&str; 1] = ["com.apple.provenance"];
+
+fn run_neutral(dir: &Path, index: Option<&Path>, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let dir = crate::portable_path::without_verbatim(dir.to_path_buf());
-    let out = history::command()
+    let mut command = history::command();
+    command
         .arg("-C")
         .arg(&dir)
+        .args(NEUTRAL_CONFIG)
         .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_DIFF_OPTS");
+    if let Some(index) = index {
+        command.env("GIT_INDEX_FILE", index);
+    }
+    let out = command
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     if out.status.success() {
-        Ok(())
+        Ok(out.stdout)
     } else {
         let stderr = GitName::from_bytes(&out.stderr).display().to_string();
         let message = stderr.strip_suffix('\n').unwrap_or(&stderr);
@@ -2393,8 +2458,217 @@ fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    git_bytes(dir, args).map(drop)
+fn run_neutral_str(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    run_neutral(dir, index, &args)
+}
+
+/// The staged (`cached`) or unstaged changes of `worktree` as a patch that
+/// does not depend on anyone's Git settings.
+fn neutral_patch(worktree: &Path, cached: bool) -> Result<Vec<u8>, String> {
+    let mut args = vec!["diff"];
+    if cached {
+        args.push("--cached");
+    }
+    args.extend(PATCH_OPTIONS);
+    run_neutral_str(worktree, None, &args)
+}
+
+fn tree_id(worktree: &Path, index: Option<&Path>) -> Result<String, String> {
+    let out = run_neutral_str(worktree, index, &["write-tree"])?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// Try both patches before anything is reset: apply them with
+/// `git apply --check` and then for real to a scratch index built from
+/// HEAD, and compare the result with the real index and with the tracked
+/// working files. A patch that does not apply, or that gives back other
+/// bytes, stops the release while the work is still in place.
+fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let refuse = |what: &str| {
+        format!(
+            "refusing to clean worktree '{shown}': {what}; nothing was reset. Commit the \
+             changes or copy them out of the worktree, then rerun `codeflow work release`"
+        )
+    };
+    let scratch =
+        tempfile::tempdir().map_err(|error| format!("cannot make a scratch folder: {error}"))?;
+    let index = scratch.path().join("index");
+    let staged_file = scratch.path().join("staged.patch");
+    let unstaged_file = scratch.path().join("unstaged.patch");
+    std::fs::write(&staged_file, staged)
+        .and_then(|()| std::fs::write(&unstaged_file, unstaged))
+        .map_err(|error| format!("cannot write a scratch patch: {error}"))?;
+
+    let real_index_tree = tree_id(worktree, None)?;
+    run_neutral_str(worktree, Some(&index), &["read-tree", "HEAD"])?;
+    let apply = |patch: &[u8], file: &Path, name: &str| -> Result<(), String> {
+        if patch.is_empty() {
+            return Ok(());
+        }
+        for check in [true, false] {
+            let mut args = vec![OsStr::new("apply"), OsStr::new("--cached")];
+            if check {
+                args.push(OsStr::new("--check"));
+            }
+            args.push(file.as_os_str());
+            run_neutral(worktree, Some(&index), &args).map_err(|error| {
+                refuse(&format!("the saved {name} patch does not apply ({error})"))
+            })?;
+        }
+        Ok(())
+    };
+    apply(staged, &staged_file, "staged")?;
+    if tree_id(worktree, Some(&index))? != real_index_tree {
+        return Err(refuse(
+            "the saved staged patch does not give back the staged content exactly",
+        ));
+    }
+    apply(unstaged, &unstaged_file, "unstaged")?;
+    let restored = tree_id(worktree, Some(&index))?;
+
+    // The tracked working files as Git would store them: a copy of the real
+    // index with every tracked change added.
+    let real_index = run_neutral_str(
+        worktree,
+        None,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?;
+    let real_index = GitName::from_bytes(real_index.strip_suffix(b"\n").unwrap_or(&real_index))
+        .os_path()
+        .map_err(|error| format!("cannot represent the index path of '{shown}': {error}"))?;
+    let work_index = scratch.path().join("work-index");
+    std::fs::copy(&real_index, &work_index)
+        .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
+    run_neutral_str(worktree, Some(&work_index), &["add", "-u"])?;
+    if tree_id(worktree, Some(&work_index))? != restored {
+        return Err(refuse(
+            "the saved patches do not give back the tracked working files exactly",
+        ));
+    }
+    Ok(())
+}
+
+/// `reset --hard HEAD` writes HEAD's tree. Ignored content where that tree
+/// has an entry is deleted, and the bundle leaves ignored files out.
+fn refuse_ignored_in_the_way(worktree: &Path) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let planned = crate::git::ignored::Planned {
+        trees: vec!["HEAD".to_string()],
+        ranges: Vec::new(),
+    };
+    let found = crate::git::ignored::in_the_way(worktree, &planned)
+        .map_err(|error| format!("cannot check the ignored files of worktree '{shown}': {error}"))?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to clean worktree '{shown}': {}",
+        crate::git::ignored::stop_text(&found, "the reset of this worktree")
+    ))
+}
+
+/// The bundle saves bytes and modes, not extended attributes (on macOS also
+/// resource forks). Name every file the reset or clean would rewrite or
+/// delete that carries one, before anything is reset.
+fn refuse_unsaved_attributes(worktree: &Path, untracked: &[GitName]) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let changed = run_neutral_str(
+        worktree,
+        None,
+        &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "HEAD"],
+    )?;
+    let changed: Vec<GitName> = changed
+        .split(|byte| *byte == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(GitName::from_bytes)
+        .collect();
+    let mut found = Vec::new();
+    for name in changed.iter().chain(untracked) {
+        let rel = name
+            .os_path()
+            .map_err(|error| format!("cannot represent path '{}': {error}", name.display()))?;
+        let full = worktree.join(rel);
+        if std::fs::symlink_metadata(&full).is_err() {
+            continue;
+        }
+        let attributes: Vec<String> = extended_attribute_names(&full)?
+            .into_iter()
+            .filter(|attribute| !SYSTEM_SET_ATTRIBUTES.contains(&attribute.as_str()))
+            .collect();
+        if !attributes.is_empty() {
+            found.push(format!("{} ({})", name.display(), attributes.join(", ")));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to clean worktree '{shown}': the recovery bundle cannot save extended \
+         attributes, and the reset would drop them from: {}; nothing was reset. Copy these \
+         files out of the worktree with their attributes, or remove the attributes, then rerun \
+         `codeflow work release`",
+        found.join("; ")
+    ))
+}
+
+/// The names of the extended attributes of `path`, without following a
+/// symbolic link. A file system without attributes has none.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[allow(clippy::let_and_return)]
+fn extended_attribute_names(path: &Path) -> Result<Vec<String>, String> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let shown = crate::git::display_path(path);
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| format!("path '{shown}' holds a NUL byte"))?;
+    let list = |buffer: *mut libc::c_char, size: usize| -> isize {
+        // SAFETY: `c_path` is NUL-terminated; `buffer` is null with size 0,
+        // or points to `size` writable bytes.
+        #[cfg(target_os = "macos")]
+        let got = unsafe { libc::listxattr(c_path.as_ptr(), buffer, size, libc::XATTR_NOFOLLOW) };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let got = unsafe { libc::llistxattr(c_path.as_ptr(), buffer, size) };
+        got
+    };
+    let failed = |error: std::io::Error| {
+        format!("cannot read the extended attributes of '{shown}': {error}")
+    };
+    loop {
+        let needed = list(std::ptr::null_mut(), 0);
+        if needed < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ENOTSUP) {
+                return Ok(Vec::new());
+            }
+            return Err(failed(error));
+        }
+        if needed == 0 {
+            return Ok(Vec::new());
+        }
+        let mut buffer = vec![0u8; needed.unsigned_abs()];
+        let got = list(buffer.as_mut_ptr().cast(), buffer.len());
+        if got < 0 {
+            let error = std::io::Error::last_os_error();
+            // The list grew between the two calls: ask again.
+            if error.raw_os_error() == Some(libc::ERANGE) {
+                continue;
+            }
+            return Err(failed(error));
+        }
+        buffer.truncate(got.unsigned_abs());
+        return Ok(buffer
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect());
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn extended_attribute_names(_path: &Path) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(test)]
@@ -2574,6 +2848,162 @@ mod tests {
                 PathBuf::from("../src/lib.rs")
             );
         }
+    }
+
+    /// A cancelled claim on `task/TSK-001-sample` checked out in a linked
+    /// worktree, whose path is returned with the folder that holds it.
+    fn claimed_linked_worktree(root: &Path) -> (tempfile::TempDir, PathBuf) {
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-sample"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-sample", &base_sha);
+        let holder = tempfile::tempdir().unwrap();
+        let wt = holder.path().join("linked");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-sample",
+            ],
+        );
+        (holder, wt)
+    }
+
+    /// Release with a staged and an unstaged edit, restore the bundle, and
+    /// check that both came back.
+    fn assert_release_round_trips(root: &Path, wt: &Path) {
+        write_file(wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        run_git(wt, &["add", "src/lib.rs"]);
+        write_file(wt, "src/lib.rs", "pub fn v() -> u32 { 3 }\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        assert_eq!(outcome.recovery_bundles.len(), 1);
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, wt).unwrap();
+
+        assert_eq!(
+            run_git(wt, &["show", ":src/lib.rs"]),
+            "pub fn v() -> u32 { 2 }"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 3 }\n"
+        );
+    }
+
+    #[test]
+    fn a6_the_patch_ignores_prefix_and_colour_settings() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        run_git(root, &["config", "diff.noprefix", "true"]);
+        run_git(root, &["config", "diff.mnemonicPrefix", "true"]);
+        run_git(root, &["config", "color.diff", "always"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_patch_ignores_an_external_diff_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let tool = tempfile::tempdir().unwrap();
+        let script = tool.path().join("show-diff");
+        std::fs::write(&script, "#!/bin/sh\necho 'the files differ'\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run_git(root, &["config", "diff.external", script.to_str().unwrap()]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_patch_ignores_a_text_conversion() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/attributes", "*.rs diff=shout\n");
+        run_git(root, &["config", "diff.shout.textconv", "tr a-z A-Z <"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    fn assert_release_stops_and_keeps(root: &Path, wt: &Path, name: &str, file: &str, kept: &str) {
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains(name), "{error}");
+        assert!(!error.contains("force"), "{error}");
+        assert_eq!(std::fs::read_to_string(wt.join(file)).unwrap(), kept);
+        assert!(!run_git(root, &["branch", "--list", "task/TSK-001-sample"]).is_empty());
+    }
+
+    #[test]
+    fn a6_an_ignored_folder_in_the_place_of_a_tracked_file_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/exclude", "/src/lib.rs/\n");
+        let (_holder, wt) = claimed_linked_worktree(root);
+        std::fs::remove_file(wt.join("src/lib.rs")).unwrap();
+        write_file(&wt, "src/lib.rs/obj.o", "built\n");
+        assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs/obj.o", "built\n");
+    }
+
+    #[test]
+    fn a6_an_ignored_file_at_a_tracked_path_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/exclude", "/src/lib.rs\n");
+        let (_holder, wt) = claimed_linked_worktree(root);
+        run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "my edit\n");
+        assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a6_an_extended_attribute_that_cannot_be_saved_stops_release() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes.txt", "my notes\n");
+        let path = std::ffi::CString::new(wt.join("notes.txt").as_os_str().as_bytes()).unwrap();
+        let name = std::ffi::CString::new("user.codeflow-test").unwrap();
+        let value = b"kept";
+        // SAFETY: both strings are NUL-terminated and the value outlives the call.
+        #[cfg(target_os = "macos")]
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        };
+        if set != 0 {
+            // The file system of the temporary folder holds no attributes.
+            return;
+        }
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains("notes.txt"), "{error}");
+        assert!(error.contains("user.codeflow-test"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes.txt")).unwrap(),
+            "my notes\n"
+        );
     }
 
     #[cfg(unix)]
