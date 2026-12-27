@@ -29,7 +29,7 @@ pub(super) fn dispatch(
     authority: Option<&str>,
     on_line: bool,
     brought: Option<&Brought>,
-    target_tip: &Result<String, super::NoTarget>,
+    target_tip: &Result<super::ReceivingTip, super::NoTarget>,
     tagged: &mut Vec<super::TaggedViolation>,
     ran: &mut Vec<&str>,
 ) {
@@ -187,9 +187,13 @@ pub(super) fn check(
 /// only epics, or no records yet, is judged too. A target with no trusted
 /// tip refuses with the recovery its [`super::NoTarget`] names, and a
 /// marker or history that cannot be read refuses.
-fn marker(root: &Path, target_tip: &Result<String, super::NoTarget>, head: &str) -> Vec<Violation> {
+fn marker(
+    root: &Path,
+    target_tip: &Result<super::ReceivingTip, super::NoTarget>,
+    head: &str,
+) -> Vec<Violation> {
     let tip = match target_tip {
-        Ok(tip) => tip,
+        Ok(tip) => &tip.sha,
         Err(missing) => {
             return vec![Violation::always_blocking(
                 "work.records",

@@ -2843,6 +2843,28 @@ pub struct OwnLine {
 
 pub use super::landing::Replaced;
 
+/// Where CI obtained the receiving branch's commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReceivingTipSource {
+    /// The destination advertised this commit.
+    Advertisement,
+    /// The hosting platform pinned this commit for the request.
+    PlatformPin,
+    /// The repository's remote-tracking ref named this commit.
+    TrackingRef,
+    /// Only a local branch named this commit.
+    LocalRef,
+}
+
+/// The receiving commit and the source that named it.
+#[derive(Debug)]
+pub struct ReceivingTip {
+    /// The exact commit ID.
+    pub sha: String,
+    /// The source of the commit ID.
+    pub source: ReceivingTipSource,
+}
+
 /// What a run's judgement of task records may take beyond its bases.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scope<'a> {
@@ -2851,7 +2873,7 @@ pub struct Scope<'a> {
     /// The remote-tracking ref this run replaces.
     pub replaced: Option<&'a super::landing::Replaced>,
     /// The receiving branch's commit pinned by CI, separate from the diff base.
-    pub receiving_tip: Option<&'a str>,
+    pub receiving_tip: Option<&'a ReceivingTip>,
 }
 
 /// Whether a record of a task shows a completion of it: it is complete,
@@ -5564,6 +5586,12 @@ pub fn pull_request_findings_into(
         store = judging.into_store();
     }
     found.extend(stacked_records_kept(&at_head, &stacked));
+    let receiving_commit = scope.receiving_tip.and_then(|tip| {
+        if tip.source == ReceivingTipSource::LocalRef && !repo.remotes().ok()?.is_empty() {
+            return None;
+        }
+        commit_of(&repo, &tip.sha)
+    });
     found.extend(completions_received_with(
         &repo,
         &mut store,
@@ -5574,7 +5602,7 @@ pub fn pull_request_findings_into(
         criteria,
         &run,
         (branch, receiving_line(branch, into), sync_tip),
-        into.zip(scope.receiving_tip.and_then(|sha| commit_of(&repo, sha))),
+        into.zip(receiving_commit),
         candidate,
         &stacked,
     )?);

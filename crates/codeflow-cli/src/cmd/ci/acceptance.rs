@@ -14,8 +14,8 @@ use std::path::Path;
 use codeflow_core::hooks::{GitPolicy, Violation};
 use codeflow_core::workgraph::acceptance::{
     is_correction, is_landed_review, is_landing_marker, pull_request_findings_into, Criteria,
-    Finding, OwnLine, Replaced, Scope, AUTHORITY_NOTE, COPIES_NOTE, FROZEN_RULE, IMPORT_RULE,
-    REMOVAL_RULE, SCOPE_NOTE,
+    Finding, OwnLine, ReceivingTip, Replaced, Scope, AUTHORITY_NOTE, COPIES_NOTE, FROZEN_RULE,
+    IMPORT_RULE, REMOVAL_RULE, SCOPE_NOTE,
 };
 use codeflow_core::workgraph::amendment::AMENDMENT_RULE;
 use codeflow_core::workgraph::release_line;
@@ -36,7 +36,7 @@ pub(super) fn dispatch(
     push: bool,
     body: Option<&str>,
     range: Option<&Range<'_>>,
-    receiving_tip: Option<&str>,
+    receiving_tip: Option<&ReceivingTip>,
     names: &super::Names<'_>,
     class: Option<&Class>,
     stacked: &[codeflow_core::workgraph::work_start::ReviewedPin],

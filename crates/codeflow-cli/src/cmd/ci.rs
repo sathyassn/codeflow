@@ -44,6 +44,7 @@ use codeflow_core::hooks::{
 };
 use codeflow_core::scaffold::ScaffoldManifest;
 use codeflow_core::validate::validate_workgraph;
+use codeflow_core::workgraph::acceptance::{ReceivingTip, ReceivingTipSource};
 use codeflow_core::workgraph::work_start::ReviewedPin;
 use codeflow_core::workgraph::{
     branch_claims_task_id, declared_work_target, declared_work_target_at_revision,
@@ -1318,7 +1319,7 @@ fn run_checks(args: &CiArgs) -> i32 {
             &base_candidates,
             &head,
             &line_target,
-            target_tip.as_deref().ok(),
+            target_tip.as_ref().ok(),
             &stacked,
             &mut tagged,
             &mut ran,
@@ -1557,7 +1558,7 @@ fn work_checks<'a>(
     base_candidates: &'a [String],
     head: &str,
     line_target: &str,
-    receiving_tip: Option<&str>,
+    receiving_tip: Option<&ReceivingTip>,
     stacked: &[ReviewedPin],
     tagged: &mut Vec<TaggedViolation>,
     ran: &mut Vec<&'a str>,
@@ -1789,7 +1790,7 @@ fn record_checks(
     on_line: bool,
     names: &Names<'_>,
     line_target: &str,
-    target_tip: &Result<String, NoTarget>,
+    target_tip: &Result<ReceivingTip, NoTarget>,
     tagged: &mut Vec<TaggedViolation>,
     ran: &mut Vec<&str>,
 ) {
@@ -1870,8 +1871,7 @@ fn record_checks(
 ///   `BITBUCKET_PR_DESTINATION_COMMIT`);
 /// - otherwise the target's remote-tracking ref, which GitHub's checkout
 ///   and the shipped GitLab and Bitbucket jobs fetch, then its local
-///   branch; the git guard keeps agents from moving either for a
-///   protected branch.
+///   branch. These sources stay distinct for the acceptance exception.
 ///
 /// A target with no tip from these sources is never treated as absent:
 /// without it the head's own list would decide its own exemptions. The
@@ -1882,7 +1882,7 @@ fn target_tip(
     handed: Option<&str>,
     names: &Names<'_>,
     environment: &BTreeMap<String, String>,
-) -> Result<String, NoTarget> {
+) -> Result<ReceivingTip, NoTarget> {
     if let (Some(url), Some(listed)) = (names.destination, names.advertisement) {
         let destination = codeflow_core::workgraph::release_line::from_advertisement(url, listed)
             .map_err(NoTarget::read)?
@@ -1920,7 +1920,10 @@ fn target_tip(
             &destination,
             &branch,
         )
-        .map(|tip| tip.to_string())
+        .map(|tip| ReceivingTip {
+            sha: tip.to_string(),
+            source: ReceivingTipSource::Advertisement,
+        })
         .map_err(NoTarget::read);
     }
     for key in [
@@ -1930,6 +1933,10 @@ fn target_tip(
         if let Some(sha) = environment.get(key).filter(|sha| !sha.is_empty()) {
             return rev_parse(root, sha)
                 .map_err(NoTarget::read)?
+                .map(|sha| ReceivingTip {
+                    sha,
+                    source: ReceivingTipSource::PlatformPin,
+                })
                 .ok_or_else(|| NoTarget {
                     message: format!("{key} '{sha}' names no commit here"),
                     remedy: "fetch the target commit the platform names into this clone, then rerun `codeflow ci`".into(),
@@ -1938,11 +1945,16 @@ fn target_tip(
     }
     let branch = named_branch(target).unwrap_or_else(|| target.to_string());
     let anchors = [
-        format!("refs/remotes/origin/{branch}"),
-        format!("refs/heads/{branch}"),
+        (
+            format!("refs/remotes/origin/{branch}"),
+            ReceivingTipSource::TrackingRef,
+        ),
+        (format!("refs/heads/{branch}"), ReceivingTipSource::LocalRef),
     ];
-    if let Some(tip) = resolve_base(root, &anchors).map_err(NoTarget::read)? {
-        return Ok(tip);
+    for (anchor, source) in anchors {
+        if let Some(sha) = rev_parse(root, &anchor).map_err(NoTarget::read)? {
+            return Ok(ReceivingTip { sha, source });
+        }
     }
     let shown = codeflow_core::git::display_text(&branch);
     let remedy = if origin_url(root).map_err(NoTarget::read)?.is_some() {
@@ -1974,7 +1986,7 @@ fn target_containment_warning(
     root: &Path,
     target: &str,
     head: &str,
-    tip: &Result<String, NoTarget>,
+    tip: &Result<ReceivingTip, NoTarget>,
     names: &Names<'_>,
     tagged: &mut Vec<TaggedViolation>,
 ) {
@@ -1998,7 +2010,7 @@ fn target_containment_warning(
         };
         let tip = match live.as_ref() {
             Some(tip) => tip,
-            None => tip.as_ref().map_err(|e| e.message.clone())?,
+            None => &tip.as_ref().map_err(|e| e.message.clone())?.sha,
         };
         if codeflow_core::workgraph::claim_base::head_contains(root, head, tip)? {
             return Ok(None);

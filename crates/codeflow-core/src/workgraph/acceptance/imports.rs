@@ -506,7 +506,8 @@ fn published_prose_repair(
 }
 
 /// Preserve an existing binding when the receiving branch and the request
-/// share the published completion and the request preserves its results.
+/// share a completion that already reached the default branch and the
+/// request preserves its results.
 pub(super) fn published_completion_preserved(
     repo: &Repository,
     record: &RecordView,
@@ -514,9 +515,6 @@ pub(super) fn published_completion_preserved(
     introduced: Oid,
     (target, target_tip): (&str, Oid),
 ) -> Result<bool, String> {
-    if repo.remotes().map_err(|error| error.to_string())?.is_empty() {
-        return Ok(false);
-    }
     let default = default_target_name(repo)?;
     let target = super::super::work_start::logical_target(target);
     let default_tip = if target == default.name {
