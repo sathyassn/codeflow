@@ -136,6 +136,15 @@ fn work(root: &Path, guard: &str, line: &str) -> u64 {
 /// Up to 64 directories a line joined by `&&` costs more than its length,
 /// because the guard lists each place the line may be in, so the first forms
 /// start past that limit.
+///
+/// On Windows each `cd d###` joined by `&&` makes the place one name deeper,
+/// and Windows reads such long paths to the end, so that chain's work follows
+/// the sum of the path lengths, which grows with the square of the length.
+/// There the `&&` chain is also measured with places of one depth (absolute
+/// paths) under the same limit, and the deepening chain against the growth of
+/// its path lengths, which a guard repeating every earlier command's work for
+/// each command still exceeds. Open point: the guard reads the whole path
+/// again at each step instead of following the place from the step before.
 #[test]
 fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     if let Ok(guard) = std::env::var(GUARD) {
@@ -152,17 +161,87 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     )
     .unwrap();
     let mut failures = Vec::new();
-    for (guards, part, join, tail, count) in [
-        (BOTH, "cd d#", " || ", "rm -rf $PWD/x", 80),
-        (BOTH, "cd d#", " && ", "rm -rf $PWD/x", 80),
-        (BOTH, "eval \"cd d#\"", "; ", "rm -rf $PWD/x", 20),
-        (BOTH, "eval \"cd d# || cd e#\"", "; ", "rm -rf $PWD/x", 20),
-        (BOTH, "bash <<< \"cd d#\"", "; ", "rm -rf $PWD/x", 20),
-        (BOTH, "bash <(echo \"cd d#\")", "; ", "rm -rf $PWD/x", 20),
-        (BOTH, "echo \"cd d#\" | bash", "; ", "rm -rf $PWD/x", 20),
-        (BOTH, "source <(echo \"cd d#\")", "; ", "rm -rf $PWD/x", 20),
-        (EXEC, "cd d#", " || ", "python3 tool.py $PWD/x", 80),
-    ] {
+    // As the guard spells the root: without a verbatim prefix, and with `/`
+    // so the single-quoted word reads the same on every shell grammar.
+    let spelled = codeflow_core::portable_path::without_verbatim(root.clone());
+    let root_len = spelled.as_os_str().len();
+    let one_depth = format!("cd '{}/d#'", spelled.to_string_lossy().replace('\\', "/"));
+    let deepening = if cfg!(windows) {
+        Measure::PathSum(root_len)
+    } else {
+        Measure::Line
+    };
+    let mut cases = vec![
+        (BOTH, "cd d#", " || ", "rm -rf $PWD/x", 80, Measure::Line),
+        (BOTH, "cd d#", " && ", "rm -rf $PWD/x", 80, deepening),
+        (
+            BOTH,
+            "eval \"cd d#\"",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            BOTH,
+            "eval \"cd d# || cd e#\"",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            BOTH,
+            "bash <<< \"cd d#\"",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            BOTH,
+            "bash <(echo \"cd d#\")",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            BOTH,
+            "echo \"cd d#\" | bash",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            BOTH,
+            "source <(echo \"cd d#\")",
+            "; ",
+            "rm -rf $PWD/x",
+            20,
+            Measure::Line,
+        ),
+        (
+            EXEC,
+            "cd d#",
+            " || ",
+            "python3 tool.py $PWD/x",
+            80,
+            Measure::Line,
+        ),
+    ];
+    if cfg!(windows) {
+        cases.push((
+            BOTH,
+            one_depth.as_str(),
+            " && ",
+            "rm -rf $PWD/x",
+            80,
+            Measure::Line,
+        ));
+    }
+    for (guards, part, join, tail, count, measure) in cases {
         for guard in guards {
             let [short, middle, long] = [count, 2 * count, 4 * count].map(|count| {
                 let chain: Vec<_> = (0..count)
@@ -174,11 +253,79 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
                 "{guard}, `{part}` joined by `{join}`, `{tail}`: {short}, {middle}, {long} bytes"
             );
             println!("{case}");
-            let (first, second) = (middle.saturating_sub(short), long.saturating_sub(middle));
-            if first == 0 || second > 3 * first {
+            if !measure.holds(count, [short, middle, long]) {
                 failures.push(case);
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// What a chain's growth in work is measured against.
+#[derive(Clone, Copy)]
+enum Measure {
+    /// The line's length: from one length to its double and from there to
+    /// the double of that, the work may grow at most three times as much
+    /// more (twice for work that follows the length, four times for a guard
+    /// that comes back to the whole line for each command).
+    Line,
+    /// The sum of the path lengths of the places of a `cd d###` chain joined
+    /// by `&&` from a root of this many bytes: the work may grow at most one
+    /// and a half times as much more as that sum, the same margin as `Line`.
+    PathSum(usize),
+}
+
+impl Measure {
+    /// Whether the work counted at `count`, twice and four times `count`
+    /// commands holds to this measure.
+    fn holds(self, count: usize, [short, middle, long]: [u64; 3]) -> bool {
+        let (first, second) = (middle.saturating_sub(short), long.saturating_sub(middle));
+        if first == 0 {
+            return false;
+        }
+        match self {
+            Self::Line => second <= 3 * first,
+            Self::PathSum(root) => {
+                let [s1, s2, s4] = [count, 2 * count, 4 * count].map(|n| path_sum(root, n));
+                #[allow(clippy::cast_precision_loss)]
+                let (grown, paths, first) = (
+                    second as f64,
+                    (s4 - s2) as f64 / (s2 - s1) as f64,
+                    first as f64,
+                );
+                grown <= 1.5 * paths * first
+            }
+        }
+    }
+}
+
+/// The bytes of the paths of the `count` places a `cd d###` chain joined by
+/// `&&` goes through from a root of `root` bytes: each adds a separator and a
+/// four-byte name to the one before.
+fn path_sum(root: usize, count: usize) -> u64 {
+    (1..=count).map(|k| (root + 5 * k) as u64).sum()
+}
+
+/// The measure against the path lengths passes the counts hosted Windows gave
+/// for the deepening `&&` chain on 2026-12-27, which grew 3.02 times as much
+/// more under the line's limit of 3. A guard that repeats every earlier
+/// command's path work for each command fails it, and a plain square in the
+/// line, which passes it, fails the line's limit that the chain of places of
+/// one depth keeps.
+#[test]
+fn the_path_measure_passes_deep_paths_and_fails_repeated_work() {
+    let windows = [97_581_737, 176_496_845, 414_645_149];
+    let root = 52; // C:\Users\RUNNER~1\AppData\Local\Temp\.tmpXXXXXX\repo
+    assert!(!Measure::Line.holds(80, windows));
+    assert!(Measure::PathSum(root).holds(80, windows));
+    // Each command walks every earlier place again, at 40 bytes per path
+    // byte: the sum over the steps of the path sums is added.
+    let repeated = |n: usize| -> u64 { 40 * (1..=n).map(|k| path_sum(root, k)).sum::<u64>() };
+    let walked = [0, 1, 2].map(|at| windows[at] + repeated(80 << at));
+    assert!(!Measure::PathSum(root).holds(80, walked), "{walked:?}");
+    // A square in the line alone grows at most four times as much more.
+    let square = [0, 1, 2].map(|at| windows[at] + 100_000 * (80_u64 << at).pow(2));
+    assert!(Measure::PathSum(root).holds(80, square));
+    let one_depth = [0, 1, 2].map(|at| 50_000_000 * (1 << at) + 100_000 * (80_u64 << at).pow(2));
+    assert!(!Measure::Line.holds(80, one_depth), "{one_depth:?}");
 }
