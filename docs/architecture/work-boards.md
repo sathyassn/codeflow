@@ -130,14 +130,17 @@ The goal record is `project-management/goal.md`, read from the commit of
 part was replaced by `[left out]`. The texts go out as they are written,
 except for a word that is an absolute path in a person's folder (such as
 `/Users/...`, `/home/...`, `C:\Users\...` or `~/...`) and a word or line
-that the secret check refuses.
+that the secret check refuses. A text that holds a private-key header is
+left out whole.
 
 The local full runs are read inside the CodeFlow home without following a
 link, and no `run.json` is read past 4 MiB. A `run.json` that exists but
-cannot be read, is a link or is not valid JSON names no commit, so it may
-be the newest run of any commit: when it is not older than the newest
-readable run of a commit, that commit's test is unknown with the reason,
-and an older green run does not stand.
+cannot be read, is a link, is not valid JSON, or names no mode or no
+revision is a damaged run. It names no commit, so it may be the newest run
+of any commit: when it is not older than the newest readable run of a
+commit, that commit's test is unknown with the reason, and an older green
+run does not stand. A damaged run whose own time cannot be read counts as
+possibly the newest; its folder's time is not used.
 
 On the host, the named check counts by its newest attempt, by start time.
 When `[board] full_test_producer` names an app or account, only its checks
@@ -153,8 +156,10 @@ but the task's own record, such as the closeout that records the review.
 `ready_to_merge` is `yes` only when both an approval and a passed full test
 run cover the head, and neither is more than 24 hours before `as_of`; an
 older one gives `unknown` with `source_old`. A review or run dated after
-`as_of` also gives `unknown` with `source_old`, because evidence from after
-the board's time does not count. A local run counts only when its
+`as_of`, or with no time, also gives `unknown` with `source_old`, green or
+red, because evidence from after the board's time does not count: a failed
+run or a review of another commit decides `no` only when it is known to be
+from at or before `as_of`. A local run counts only when its
 `run.json` was written at or before `as_of`. With an incomplete history of
 `main`, a `yes` becomes `unknown` with `shallow_history`.
 
@@ -183,7 +188,9 @@ the reviewed commit to `main`. The reviewed commit is read only from the
 record at the tip of `main`. When the work commit of a match changes only
 files under `project-management/`, the match proves no work: the task is
 `not_proven` with the reason `records_merge`. Online, a merged pull request
-is checked the same way, by its merge commit on `main`. A landing that a
+is checked the same way, by its merge commit on `main`. When the host
+reports a merge that `main` here does not hold, the task is unknown until
+it can be checked, even when another merge proves no work. A landing that a
 later commit on `main` reverts proves nothing either (`no_merge`), until a
 later merge or a revert of the revert brings the work back. When one merge
 brings both a landing and its revert, they are read in the order of their
@@ -192,7 +199,10 @@ number that a commit message only mentions does not count.
 
 A damaged record is listed with its path in the repository and a reason in
 fixed words. The parser's own message is never shown, because it can quote
-a value from the record.
+a value from the record. The same holds for every reason in the document
+that comes from Git, the file system or a parser: Git's message can hold a
+path outside the repository, so only a shallow clone, a history overlay or
+the error code is named.
 
 ### Mapping from records to the task state
 
