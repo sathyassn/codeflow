@@ -481,10 +481,10 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     // A pin is stored with its target and place, without its live element.
     const pin = pendingPin && { ...pendingPin, element: undefined };
     // The editor of a note being saved is stored as an edit of that note.
-    const stored = [...notes, ...saving.map(({ note }) => note)];
+    const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
-    const editor = composerOpen && isUnsaved(composerBody, edited, stored) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: stored, verdict, instruction, editor, attempt };
+    const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt };
     const sync = syncRef.current!;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
     // A page whose service did not answer the load has nothing to save to:
