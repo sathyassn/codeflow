@@ -29241,6 +29241,8 @@ mod sed_grammar_tests {
                 "ls project-management/tasks/TSK-1741.md; sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md | head -3",
                 "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md 2>/dev/null | head -40",
                 "git show HEAD:project-management/tasks/TSK-1741.md | sed -n '/## Acceptance/,$p'",
+                // The plain read of a protected hook file stays allowed.
+                "sed -n '/## Acceptance/,$p' .git/hooks/pre-commit",
             ],
             &root,
         );
