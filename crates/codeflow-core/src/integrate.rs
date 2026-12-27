@@ -53,6 +53,17 @@ pub enum IntegrateError {
     #[error("ignored files in the way in '{worktree}'; nothing was changed:\n{text}")]
     IgnoredInTheWay { worktree: String, text: String },
 
+    #[error(
+        "{error}\nthe checkout was not put back on '{original}', so nothing was written over: \
+         {message}\nnext step: move the files Git names out of the working tree, then run \
+         git checkout {original}"
+    )]
+    NotRestored {
+        error: Box<IntegrateError>,
+        original: String,
+        message: String,
+    },
+
     #[error("checkout of '{branch}' failed: {message}")]
     CheckoutFailed { branch: String, message: String },
 
@@ -297,6 +308,54 @@ pub fn integrate_with_mode(
     let original = checked_out_branch(&repo, target)?;
     let old_target_short = short_id(&repo, target_oid);
 
+    // Every failure after this point puts the first checkout back. That
+    // checkout refuses to write over an ignored file the gate made, and a
+    // refusal is part of the error instead of being dropped.
+    let landed = land(
+        &repo,
+        repo_root,
+        branch,
+        target,
+        branch_oid,
+        target_oid,
+        mode,
+        target_protected,
+        old_target_short,
+        &original,
+    );
+    landed.map_err(|error| after_failure(repo_root, &original, error))
+}
+
+/// Put the first checkout back after a failure, unless it already is.
+fn after_failure(repo_root: &Path, original: &str, error: IntegrateError) -> IntegrateError {
+    if current_checkout(repo_root).as_deref() == Some(original) {
+        return error;
+    }
+    match restore_checkout(repo_root, original) {
+        Ok(()) => error,
+        Err(message) => IntegrateError::NotRestored {
+            error: Box::new(error),
+            original: original.to_string(),
+            message,
+        },
+    }
+}
+
+/// Stages 2 to 4: prepare and gate the candidate, then advance the target.
+#[allow(clippy::too_many_arguments)]
+fn land(
+    repo: &git2::Repository,
+    repo_root: &Path,
+    branch: &str,
+    target: &str,
+    branch_oid: git2::Oid,
+    target_oid: git2::Oid,
+    mode: IntegrateMode,
+    target_protected: bool,
+    old_target_short: String,
+    original: &str,
+) -> Result<IntegrateOutcome, IntegrateError> {
+    let original = original.to_string();
     // Stage 2: prepare and pin the candidate before the gate runs.
     let (source_oid, tested_oid) = prepare_candidate(
         repo_root, &repo, branch, target, branch_oid, target_oid, &original, mode,
@@ -467,6 +526,7 @@ fn prepare_merge(
         let output = crate::git::command()
             .args([
                 "merge",
+                "--no-overwrite-ignore",
                 "--no-ff",
                 "--no-edit",
                 "-m",
@@ -746,7 +806,9 @@ fn checkout_detached(repo_root: &Path, oid: &str) -> Result<(), IntegrateError> 
 
 fn run_checkout(repo_root: &Path, name: &str, detach: bool) -> Result<(), IntegrateError> {
     let mut command = crate::git::command();
-    command.arg("checkout");
+    // The preflight compared the ignored files with this tree; the option
+    // also refuses one that appeared since.
+    command.args(["checkout", "--no-overwrite-ignore"]);
     if detach {
         command.arg("--detach");
     }
@@ -768,9 +830,12 @@ fn run_checkout(repo_root: &Path, name: &str, detach: bool) -> Result<(), Integr
     }
 }
 
+/// Back to the first checkout. The gate may have made an ignored file where
+/// that checkout has one; Git then refuses and names it, and the caller
+/// reports the refusal.
 fn restore_checkout(repo_root: &Path, name: &str) -> Result<(), String> {
     let output = crate::git::command()
-        .args(["checkout", name])
+        .args(["checkout", "--no-overwrite-ignore", name])
         .current_dir(repo_root)
         .output()
         .map_err(|e| format!("failed to run git checkout: {e}"))?;
@@ -1358,6 +1423,39 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("kept.txt")).unwrap(),
             "my notes\n"
+        );
+        assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
+    }
+
+    #[test]
+    fn a5_going_back_keeps_an_ignored_file_the_gate_made() {
+        // main tracks report.txt although its .gitignore names it; feat/x
+        // removes it, so on feat/x a report.txt the gate writes is ignored.
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        commit_file(dir.path(), ".gitignore", "/report.txt\n", "chore: ignore");
+        fs::write(dir.path().join("report.txt"), "tracked\n").unwrap();
+        git(dir.path(), &["add", "-f", "report.txt"]);
+        git(dir.path(), &["commit", "-m", "chore: track the report"]);
+        git(dir.path(), &["checkout", "-b", "feat/x"]);
+        git(dir.path(), &["rm", "-q", "report.txt"]);
+        git(dir.path(), &["commit", "-m", "feat: drop the report"]);
+        git(dir.path(), &["checkout", "main"]);
+        write_test_config(dir.path(), "echo generated > report.txt; exit 1");
+        let before = branch_oid(dir.path(), "main");
+
+        let err = integrate(dir.path(), "feat/x", "main").unwrap_err();
+
+        assert!(
+            matches!(err, IntegrateError::NotRestored { .. }),
+            "expected NotRestored, got {err}"
+        );
+        let text = err.to_string();
+        assert!(text.contains("report.txt"), "{text}");
+        assert!(text.contains("next step: move"), "{text}");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("report.txt")).unwrap(),
+            "generated\n"
         );
         assert_eq!(branch_oid(dir.path(), "main"), before, "main untouched");
     }
