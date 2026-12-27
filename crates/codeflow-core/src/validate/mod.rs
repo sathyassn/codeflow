@@ -767,8 +767,7 @@ fn validate_task_frontmatter(
         });
     }
 
-    warns.extend(deliverables_warning(&data, &body_text));
-    warns.extend(own_date::own_date_warning(&data, &body_text));
+    warns.extend(task_body_warnings(&data, &body_text));
     let repo_root = record_repo_root(path);
     let (outcome_errors, outcome_warnings) = outcome_findings(
         &data,
@@ -801,6 +800,17 @@ fn validate_task_frontmatter(
     }
 
     (errs, warns)
+}
+
+/// The warnings an open task's body earns: no deliverables named, or an
+/// estimate that plans by a day of its own (TSK-1837).
+fn task_body_warnings(
+    data: &HashMap<String, serde_yaml::Value>,
+    body: &str,
+) -> impl Iterator<Item = ValidationWarning> {
+    deliverables_warning(data, body)
+        .into_iter()
+        .chain(own_date::own_date_warning(data, body))
 }
 
 /// An open task names what it delivers and where it goes; a closed record
