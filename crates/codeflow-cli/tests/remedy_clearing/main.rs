@@ -269,6 +269,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("GUARD_ALIAS", Runs),
     ("GUARD_GIT_CONFIGURATION", Excluded(HumanAuthority)),
     ("HEADLESS_PEER_RUN", Runs),
+    ("PROCESS_KILL", Runs),
     ("HOOK_UNEVALUATED", Runs),
     ("HOOK_STDIN_UNREAD", Runs),
     ("GUARD_PAYLOAD_MALFORMED", Runs),
