@@ -1936,6 +1936,7 @@ html:has(.cf-chrome-frame[data-commenting="true"]) #cf-present-document {
 .cf-discard button { padding: 8px; }
 .cf-undo { flex: none; padding: 6px 12px; background: var(--cf-surface); color: var(--cf-text); border: 1px solid var(--cf-border-strong); border-radius: var(--cf-radius-ctl); }
 .cf-undo button { padding: 8px 12px; margin-left: 8px; }
+.cf-other-window { margin-bottom: 6px; }
 .cf-review-sent { bottom: auto; left: auto; right: 16px; top: calc(var(--cf-topbar-h) + var(--cf-review-hint-height, 0px) + 8px); }
 .cf-dock .cf-review-sent.in-rail { position: static; flex: none; margin: 10px 12px 4px; max-width: none; box-shadow: none; border-color: var(--cf-accent); border-inline-start-width: 4px; }
 .cf-pending-text { border-bottom-style: dashed; }

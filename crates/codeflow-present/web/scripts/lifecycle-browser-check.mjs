@@ -191,12 +191,15 @@ try {
   if (!original) throw new Error("the draft note was not stored");
   // The service keeps the draft (A1), so the planted draft goes there.
   const restoreDraft = async (notes) => {
-    await page.evaluate(async (value) => {
+    // Loading makes this script the writer; the reload makes the page the
+    // writer again. The tab's copy goes, so the page shows the planted draft.
+    await page.evaluate(async ({ value, key }) => {
       const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
-      const { version } = await (await call("/app/api/draft/load", {})).json();
-      const saved = await call("/app/api/draft/save", { base_version: version, draft: value });
+      const { version, writer } = await (await call("/app/api/draft/load", {})).json();
+      const saved = await call("/app/api/draft/save", { writer, base_version: version, draft: value });
       if (!saved.ok) throw new Error(`the planted draft was not saved: ${saved.status}`);
-    }, { ...JSON.parse(original), verdict: "approve_with_notes", notes });
+      sessionStorage.removeItem(key);
+    }, { value: { ...JSON.parse(original), verdict: "approve_with_notes", notes }, key: draftKey });
     await page.reload();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
   };
