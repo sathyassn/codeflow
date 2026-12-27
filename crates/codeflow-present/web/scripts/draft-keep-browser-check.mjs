@@ -323,6 +323,38 @@ try {
     await until(() => session(id).status === "closed", 15_000, "the review to end without the text");
   });
 
+  // (F3) Before the repair "End without this text" also dropped a form
+  // answer typed after it appeared, without the End review question.
+  await runCase("End without this text drops only that text", async () => {
+    const id = open(await formsDocument());
+    const first = await reviewPage();
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Not saved yet.");
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.close();
+    await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 10_000 });
+    first.once("dialog", (dialog) => void dialog.accept());
+    await first.getByTestId("end-review").click();
+    await first.getByTestId("end-blocked").waitFor({ timeout: 15_000 });
+    const field = first.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input");
+    await field.fill("45");
+    let question = "";
+    first.once("dialog", (dialog) => { question = dialog.message(); void dialog.dismiss(); });
+    await first.getByTestId("end-without-text").click();
+    await until(() => question !== "", 10_000, "the End review question");
+    if (!question.includes("not sent")) throw new Error(`the question does not name the form answer: ${question}`);
+    await delay(1_000);
+    if (session(id).status !== "active") throw new Error("the review ended though the person said no");
+    if (await field.inputValue() !== "45") throw new Error("the new form answer is gone");
+  });
+
   // (F2) Before the repair a duplicated tab restored its old copy after the
   // original had sent the review, as unsent work, and sent it again.
   await runCase("a duplicated tab's copy of a sent draft is not unsent work", async () => {
