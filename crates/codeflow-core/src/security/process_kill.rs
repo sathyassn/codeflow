@@ -254,7 +254,9 @@ const JAVASCRIPT_STARTS: &[&str] = &[
 /// A program with a start word also has each literal call read the way
 /// `kill` reads its arguments ([`process_kill`]), with no string or comment
 /// read apart, so `execSync("kill -9 -1234")`, which ends a process group,
-/// is refused while `execSync("kill 12345")` passes.
+/// is refused while `execSync("kill 12345")` passes. A list of arguments,
+/// as in `spawnSync("kill", ["-9", "-1234"])`, is judged by its words: the
+/// word `kill` with a literal group number ([`group_number`]) refuses.
 fn javascript_kill(code: &str) -> Option<ProcessKill> {
     let starts = code
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -263,6 +265,10 @@ fn javascript_kill(code: &str) -> Option<ProcessKill> {
         || code.contains("$`");
     if !starts {
         return None;
+    }
+    let words = raw_words(code);
+    if words.contains(&"kill") && words.iter().any(|word| group_number(word)) {
+        return Some(ProcessKill { program: "kill" });
     }
     raw_kill(code).or_else(|| {
         launch_arguments(code, false)
@@ -274,6 +280,17 @@ fn javascript_kill(code: &str) -> Option<ProcessKill> {
             })
             .find_map(|line| process_kill(&line))
     })
+}
+
+/// A literal negative number that names a process group or every process
+/// to `kill`: `-1`, or one beyond the signal numbers (above 64). `-9` and
+/// `-15` stay signal options, so ending one process by its number passes.
+fn group_number(word: &str) -> bool {
+    word.strip_prefix('-')
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .is_some_and(|digits| {
+            digits.len() > 2 || digits.parse::<u32>().is_ok_and(|n| n == 1 || n > 64)
+        })
 }
 
 /// What starts a program in inline code.
@@ -1448,6 +1465,9 @@ mod tests {
             // are not literal numbers (fifth read).
             "require('child_process').execSync(\"kill -9 -1234\")",
             "require('child_process').execSync('kill -TERM $(cat pids.txt)')",
+            // A literal list of arguments with a group number (sixth read).
+            "require('child_process').spawnSync(\"kill\", [\"-9\", \"-1234\"])",
+            "require('child_process').execFileSync('kill', ['-TERM', '-1'])",
         ] {
             assert!(inline_kill(code, true).is_some(), "not found: {code}");
         }
@@ -1461,6 +1481,8 @@ mod tests {
             "require('child_process').spawnSync('git', ['log', '-1'])",
             "process.kill(12345, 'SIGTERM')",
             "require('child_process').execSync('kill 12345')",
+            "require('child_process').spawnSync('kill', ['-15', '12345'])",
+            "require('child_process').spawnSync('kill', ['-9', '12345'])",
         ] {
             assert_eq!(inline_kill(code, true), None, "found: {code}");
         }
