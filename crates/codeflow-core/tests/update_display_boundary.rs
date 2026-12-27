@@ -307,10 +307,10 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/state.rs",
-        "write_record_if_unchanged",
+        "write_if_unchanged",
         "path",
         1,
-        "the record that changed while the command ran, by its path in the project",
+        "the file that changed while the command ran, by the path its caller passes: a record that update or the lighter rules rewrite, or the changelog a stopped init cut short",
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",

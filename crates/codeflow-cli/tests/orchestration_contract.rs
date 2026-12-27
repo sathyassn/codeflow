@@ -1600,7 +1600,7 @@ fn records_and_planning_name_deliverables_and_homes() {
     let plan = normalize_whitespace(&read("assets/base/agents/skills/cf-plan/SKILL.md"));
     assert!(
         plan.contains(
-            "that every task names its deliverables and their homes (checklist item 6) against the project's structure authority"
+            "each task's deliverables and homes (checklist items 2 and 6, against the structure authority where one exists), and the epic's own `## Deliverables` and its tasks' homes"
         ),
         "cf-plan lost the deliverables check"
     );
@@ -1608,7 +1608,7 @@ fn records_and_planning_name_deliverables_and_homes() {
     // and both skills name it there; an epic carries its own Deliverables.
     assert!(
         plan.contains(
-            "check that every epic and task states its value line under `## Outcome` (checklist item 2)"
+            "Before materializing, check each epic's and task's value line under `## Outcome`"
         ),
         "cf-plan lost the Outcome check"
     );

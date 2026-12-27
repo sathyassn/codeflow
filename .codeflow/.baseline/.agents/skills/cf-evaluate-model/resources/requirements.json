@@ -1598,8 +1598,7 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "only after `codeflow work start TSK-NNN` passes",
-            "preflight is read-only"
+            "only after the read-only `codeflow work start TSK-NNN` passes"
           ]
         }
       ]
@@ -1620,7 +1619,7 @@
         {
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
-            "it is the one statement of what must be clear and when to ask the operator"
+            "it is the one statement of what must be clear and when to ask"
           ]
         },
         {
@@ -1649,8 +1648,8 @@
           "path": ".agents/skills/cf-plan/SKILL.md",
           "markers": [
             "return a material discovery to the plan under the task-graph mutation rules",
-            "Failure paths are explicit",
-            "record a proved unavailable seat as reduced assurance"
+            "On failure: repair allocation collisions and links on the planning branch",
+            "give a proved unavailable seat's challenge to another family's seat, and only when none is available record that seat as reduced assurance, never as approval"
           ]
         },
         {
@@ -1673,9 +1672,8 @@
           "markers": [
             "Partition a task set by coherent durable outcomes",
             "a batch is not an epic boundary",
-            "For each multi-task epic,",
-            "Select this shape without asking the operator to choose the routine landing mechanism",
-            "a different landing shape needs an explicit rationale in the approved plan before allocation"
+            "A task of a multi-task epic normally names the epic's line",
+            "Select this shape without asking the operator; another landing shape needs an explicit rationale in the approved plan before allocation"
           ]
         },
         {

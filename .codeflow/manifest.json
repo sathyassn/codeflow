@@ -623,7 +623,7 @@
     ".agents/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "8963b57fef74b330fe2b654a18627c69bd7c40e3bcf5096b78e8af5a2055ae74",
+      "sha256": "48d0846baac91d874690b3a54831006c7bfcb0ae64cb2fc83661b90eee2efc1c",
       "exec": false
     },
     ".agents/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
@@ -2069,7 +2069,7 @@
     ".claude/skills/cf-evaluate-model/resources/requirements.json": {
       "src": "agents/skills/cf-evaluate-model/resources/requirements.json",
       "ownership": "managed",
-      "sha256": "8963b57fef74b330fe2b654a18627c69bd7c40e3bcf5096b78e8af5a2055ae74",
+      "sha256": "48d0846baac91d874690b3a54831006c7bfcb0ae64cb2fc83661b90eee2efc1c",
       "exec": false
     },
     ".claude/skills/cf-evaluate-model/scripts/configure_fake_endpoint.py": {
