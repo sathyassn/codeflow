@@ -21,6 +21,9 @@
   working content exactly. It stops, with the name of each file, when ignored
   content is where the reset writes, or when a file the reset rewrites or
   removes carries an extended attribute, which the bundle does not save. Copy
-  such a file out or commit the work, and run the command again. Release now
-  removes only the new files the bundle holds; anything else untracked, such
-  as an empty folder, stays where it is and is named in the output.
+  such a file out or commit the work, and run the command again. Before the
+  reset, release moves every file the reset would rewrite and every new file
+  it saved into a folder beside the recovery bundle. A file you saved again in
+  the meantime keeps its new content there and is named in the output.
+  Anything else untracked, such as an empty folder, stays where it is and is
+  named too.
