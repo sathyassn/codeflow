@@ -1,6 +1,8 @@
 //! Durable-work commands: `work next`, `work claim` and `work start`. All three
 //! read the one readiness core (SPC-013 R-40, R-110). Claim and start fetch;
-//! claim also writes a branch and its fixed base evidence. `work status` is the recovery
+//! claim also writes a branch and its fixed base evidence. `work start
+//! --no-fetch` reads only, and `--json` answers in one document (TSK-1796,
+//! [`question`]). `work status` is the recovery
 //! inventory: per task, the worktrees holding work found nowhere else.
 
 use std::fmt::Write as _;
@@ -15,6 +17,8 @@ use codeflow_core::workgraph::{
     declared_work_target, durable_work_tracking_enabled, resolve_work_target_checked,
 };
 use serde_json::json;
+
+mod question;
 
 #[derive(Debug, Args)]
 pub struct WorkArgs {
@@ -57,6 +61,12 @@ pub enum WorkCommand {
         /// Reviewed predecessor pin already contained in HEAD.
         #[arg(long, value_name = "TSK-NNN@SHA")]
         on: Vec<String>,
+        /// Judge from what this clone holds, with no network and no write: no fetch, claim, lock, cache, file or ref. Reports how old the copies of the target and main are. Refuses `--on`, whose review check needs the network.
+        #[arg(long = "no-fetch")]
+        no_fetch: bool,
+        /// Print one `work-start/v1` JSON document on stdout in every case, a refusal included, answering delivery, place and proof with yes, no or unknown. Exit 0 ready, 1 refused, 2 error, 3 unknown.
+        #[arg(long)]
+        json: bool,
     },
     /// List, per task, each worktree with uncommitted changes, unpushed
     /// commits or commits on no branch, read from git; work that cannot be
@@ -86,7 +96,15 @@ pub fn run(args: &WorkArgs) -> i32 {
             task_id,
             target,
             on,
-        } => start(task_id, target.as_deref(), on),
+            no_fetch,
+            json,
+        } => {
+            if *no_fetch || *json {
+                question::start(task_id, target.as_deref(), on, *no_fetch, *json)
+            } else {
+                start(task_id, target.as_deref(), on)
+            }
+        }
         WorkCommand::Status => status(),
         WorkCommand::Release { task_id, remote } => release(task_id, *remote),
     }

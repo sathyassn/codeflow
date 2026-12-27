@@ -19,6 +19,7 @@ pub mod closure_patch;
 pub mod deps;
 mod edge_narrowing;
 mod format_id;
+pub mod held_copy;
 pub mod history;
 mod history_graph;
 mod landing;
