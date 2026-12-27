@@ -36,6 +36,7 @@ pub(super) fn dispatch(
     push: bool,
     body: Option<&str>,
     range: Option<&Range<'_>>,
+    receiving_tip: Option<&str>,
     names: &super::Names<'_>,
     class: Option<&Class>,
     stacked: &[codeflow_core::workgraph::work_start::ReviewedPin],
@@ -90,6 +91,7 @@ pub(super) fn dispatch(
                 Scope {
                     own_line: own_line.as_ref(),
                     replaced: replaced.as_ref(),
+                    receiving_tip,
                 },
             )
         }),

@@ -2843,15 +2843,15 @@ pub struct OwnLine {
 
 pub use super::landing::Replaced;
 
-/// What a run's judgement of task records may take beyond its bases:
-/// the bounded own-line exception, and the remote-tracking ref the run
-/// replaces (TSK-350).
+/// What a run's judgement of task records may take beyond its bases.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Scope<'a> {
     /// The own-line exception, when the caller verified one.
     pub own_line: Option<&'a OwnLine>,
     /// The remote-tracking ref this run replaces.
     pub replaced: Option<&'a super::landing::Replaced>,
+    /// The receiving branch's commit pinned by CI, separate from the diff base.
+    pub receiving_tip: Option<&'a str>,
 }
 
 /// Whether a record of a task shows a completion of it: it is complete,
@@ -4051,6 +4051,7 @@ impl<'r> Judging<'r> {
         let scope = Scope {
             own_line: self.own_line.as_ref(),
             replaced: self.replaced.as_ref(),
+            receiving_tip: None,
         };
         judge_in_range(
             &mut self.store,
@@ -4680,7 +4681,7 @@ fn completions_received_with(
     criteria: &Criteria,
     run: &RunBases,
     (line, receiving, sync_tip): (Option<&str>, Option<&str>, Option<LineSyncTip>),
-    into: Option<&str>,
+    receiving_target: Option<(&str, Oid)>,
     default_commit: Option<Oid>,
     stacked: &[StackedHead],
 ) -> Result<Vec<Finding>, String> {
@@ -4787,7 +4788,7 @@ fn completions_received_with(
             // The judged base can predate a completion both the receiving
             // branch and the request already hold. Keep the normal binding
             // check if that proof cannot be read.
-            if into.is_some_and(|target| {
+            if receiving_target.is_some_and(|target| {
                 imports::published_completion_preserved(repo, task, head_oid, introduced, target)
                     .unwrap_or(false)
             }) {
@@ -5573,7 +5574,7 @@ pub fn pull_request_findings_into(
         criteria,
         &run,
         (branch, receiving_line(branch, into), sync_tip),
-        into,
+        into.zip(scope.receiving_tip.and_then(|sha| commit_of(&repo, sha))),
         candidate,
         &stacked,
     )?);
