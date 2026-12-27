@@ -12,7 +12,7 @@ change or remove the compaction settings CodeFlow writes.
 ```json
 "env": {
   "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000",
-  "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "40"
+  "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "50"
 }
 ```
 
@@ -23,8 +23,8 @@ is ignored. The percentage applies to main sessions and to subagents.
 
 | Session | Claude Code default | With these values |
 |---|---|---|
-| Model with a native 1M window | compacts at about 967K tokens | compacts at about 400K tokens |
-| Session limited to 200K | compacts at the 200K boundary | compacts at about 80K tokens |
+| Model with a native 1M window | compacts at about 967K tokens | compacts at about 500K tokens |
+| Session limited to 200K | compacts at the 200K boundary | compacts at about 100K tokens |
 
 These values decide when automatic compaction runs. They are not a billing
 cap, they do not guarantee that detail survives a compaction, and they are
@@ -33,25 +33,25 @@ not evidence of time or token savings.
 Once the window variable is set, the status line's `used_percentage` measures
 against the full model window, so it no longer shows when compaction runs.
 
-## Why 40 percent, and what it costs
+## Why 50 percent, and what it costs
 
 The keys live in the shared file because the compaction point is a team cost
 policy that also applies to subagents. CodeFlow shipped 50 percent until
-3.2.0 and 35 percent after that; 40 percent is the current default and is
-revisited once an adopter's measurement of 50, 40, 35 and 30 percent is
-published on CodeFlow issue 358.
+3.2.0, 35 percent after that and 40 percent from 4.0.0; 50 percent is the
+default again from 4.3.0 and is revisited once an adopter's measurement of
+50, 40, 35 and 30 percent is published on CodeFlow issue 358.
 
 - **Cost per turn.** Every turn sends the whole context as input. Prompt
   caching bills most of it as cache reads, but per-turn input still grows
-  with the context carried: a turn near 400K carries about 0.8 times the
-  input of a turn near 500K, and about 2.7 times one near 150K. Some models
+  with the context carried: a turn near 500K carries about 1.25 times the
+  input of a turn near 400K, and about 3.3 times one near 150K. Some models
   price input above a size threshold at a higher rate; check the current
   rate for the model in use.
 - **Compaction frequency.** A lower point compacts more often. Each
   compaction reads the full context once and writes a summary, and detail
   the summary drops is lost.
 - **Sessions limited to 200K.** The percentage applies to them too, so they
-  compact at about 80K.
+  compact at about 100K.
 - **Sessions per phase.** A session that ends at a phase boundary, such as a
   fresh session per task, may never reach the threshold. The point matters
   most for long orchestrator sessions that run across many units.
@@ -82,10 +82,10 @@ value here lowers the peak context against the harness default.
 
 - A value still equal to the one CodeFlow last shipped, as recorded under
   `.codeflow/.baseline/`, moves to the new shipped value, whatever the
-  project meant by it: update cannot tell a deliberate 35 from the shipped
-  35, so a project on 35 moves to 40. To keep 35, set it again in the shared
+  project meant by it: update cannot tell a deliberate 40 from the shipped
+  40, so a project on 40 moves to 50. To keep 40, set it again in the shared
   `env` after the update; update then keeps it, since it no longer equals
-  the shipped value. A person who wants 35 for themselves sets it in
+  the shipped value. A person who wants 40 for themselves sets it in
   `.claude/settings.local.json` before or after the update.
 - A value that differs from the one CodeFlow last shipped stays. When the
   shipped default changes, the update report names the key it kept, never

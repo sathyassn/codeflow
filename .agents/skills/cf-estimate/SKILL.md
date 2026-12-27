@@ -23,6 +23,11 @@ past its band top is a coordinator finding to act on, not a new estimate
 basis. A band top is a stop rule for one task, not a forecast: dates still
 come from the scenarios below.
 
+A target date says when we expect to be finished. It never says when to
+start. Ready work starts at once when a place is free, and goes to main when
+it is ready, however early. Only a named real dependency holds work: another
+task it needs, a machine that is taken, or a person's step.
+
 ## Establish the project and the decision
 
 Read its purpose, current scope and acceptance, architecture, work authority,
