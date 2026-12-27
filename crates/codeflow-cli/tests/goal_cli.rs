@@ -595,7 +595,10 @@ fn without_a_record_on_main_the_reason_names_the_file_the_ref_and_the_commit() {
     assert_eq!(goal["missing"]["key"], "no_goal_record");
     assert_eq!(
         goal["missing"]["detail"],
-        format!("no project-management/goal.md on main at {}", &tip[..12])
+        format!(
+            "no project-management/goal.md on refs/heads/main at {}",
+            &tip[..12]
+        )
     );
     // A record only in the working tree is named as a proposal after it.
     write(root, "project-management/goal.md", GOAL);
@@ -603,7 +606,7 @@ fn without_a_record_on_main_the_reason_names_the_file_the_ref_and_the_commit() {
     let detail = goal["missing"]["detail"].as_str().unwrap().to_string();
     assert!(
         detail.starts_with(&format!(
-            "no project-management/goal.md on main at {}; proposed here: ",
+            "no project-management/goal.md on refs/heads/main at {}; proposed here: ",
             &tip[..12]
         )),
         "{detail}"
