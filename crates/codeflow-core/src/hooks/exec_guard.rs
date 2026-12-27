@@ -910,24 +910,36 @@ mod tests {
         }
     }
 
-    /// TSK-1830 third read, point 1: the comment rules come from the
-    /// interpreter the line starts. A `//` comment after code is text under
-    /// `node`; the same `//` under `python3` or `perl` is code, also when
-    /// the program holds JavaScript words, and under `node` a `/` that may
-    /// open a regular expression keeps the rest of its line code.
+    /// TSK-1830 third and fourth reads: the language comes from the
+    /// interpreter the line starts. Under `node` the program is judged by
+    /// its words: a start word and a kill by name refuse wherever they
+    /// stand, a comment included, while a comment alone and an ordinary
+    /// program that starts `git` pass. Under `python3` or `perl` a `//`
+    /// after code is code, also when the program holds JavaScript words.
+    /// The refusal says how to write such a program instead.
     #[test]
-    fn the_comment_rules_come_from_the_interpreter_the_line_starts() {
-        let allowed =
-            "node -e \"require('child_process').execSync('ls'); // execSync('pkill -f cargo')\"";
-        let found = process_kill_findings(allowed, PolicyLevel::Block);
-        assert!(found.is_empty(), "{allowed}: {found:?}");
+    fn the_language_comes_from_the_interpreter_the_line_starts() {
+        for line in [
+            "node -e \"// never pkill -f cargo here\nconsole.log('ok')\"",
+            "node -e \"require('child_process').execSync('git status')\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert!(found.is_empty(), "{line}: {found:?}");
+        }
         for line in [
             "python3 -c \"s = 'const let require('; n = 7 // 2; import os; os.system('pkill -f cargo')\"",
             "perl -e 'my $s = \"let\"; my $x = $a // 1; system(\"pkill -f cargo\");'",
             "node -e \"const r = /a\\/\\//; require('child_process').execSync('pkill -f cargo')\"",
+            "node -e \"const q = /'/; require('child_process').execSync('pkill -f cargo')\"",
+            "node -e \"require('child_process').execSync('ls'); // execSync('pkill -f cargo')\"",
         ] {
             let found = process_kill_findings(line, PolicyLevel::Block);
             assert_eq!(found.len(), 1, "{line}: {found:?}");
+            assert!(
+                found[0].remedy.contains("write it in a file"),
+                "{}",
+                found[0].remedy
+            );
         }
     }
 

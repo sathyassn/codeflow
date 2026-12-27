@@ -28,7 +28,7 @@ pub(crate) fn evaluate(
 /// branch's argument rule to the baseline's.
 /// The raw-text findings of the launch rules on an inline program: a
 /// headless peer run, and a kill by name or pattern (TSK-1830). `javascript`:
-/// a JavaScript interpreter runs the code, so its comment rules apply.
+/// a JavaScript interpreter runs the code, so it is judged by its words.
 fn launch_text_violations(
     code: &str,
     javascript: bool,
@@ -90,8 +90,8 @@ pub(crate) fn evaluate_ruled(
     };
     let mut codes = outward::interpreter_bodies(&visible);
     let calls = outward::interpreter_calls_with_home(command, cwd, home);
-    // The comment rules of a program come from the interpreter that runs
-    // it, never from its words: code is read as JavaScript only when a
+    // The language of a program comes from the interpreter that runs it,
+    // never from its words: code is read as JavaScript only when a
     // JavaScript interpreter runs it and no other program does.
     let javascript = |code: &str| {
         let mut runners = calls
