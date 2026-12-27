@@ -923,6 +923,69 @@ fn a_stored_review_reads_the_same_on_the_v1_stream() {
     close_and_clear(&fixture, &session_id);
 }
 
+/// A4, R9, R10: past the retention limit, `present close` keeps a closed
+/// review nobody fetched and prints its id and why on stderr; it prints no
+/// title, and deletes nothing of it.
+#[test]
+fn cleanup_names_a_kept_review_by_id_and_reason_only() {
+    const FIXTURES: &str = "../codeflow-present/tests/fixtures/separator-migration";
+    const CAPTURED_SESSION: &str = "5e9a7c1e-0d2b-4f5a-9c3e-7b1d2f4a6c80";
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES);
+    let read = |name: &str| fs::read_to_string(fixtures.join(name)).unwrap();
+    let fixture = setup_project();
+    fs::create_dir_all(fixture.project.join(".codeflow/present")).unwrap();
+    fs::write(
+        fixture.project.join(".codeflow/present/config.toml"),
+        "schema_version = 1\n\n[retention]\nclosed_days = 30\nmax_closed_sessions = 0\nmax_project_bytes = 524288000\n",
+    )
+    .unwrap();
+    let document = fixture.project.join("migration.json");
+    fs::write(&document, read("document.json")).unwrap();
+    let title = serde_json::from_str::<serde_json::Value>(&read("document.json")).unwrap()["title"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (session_id, _) = open_no_launch(&fixture, &document);
+    fs::write(
+        session_dir(&fixture, &session_id).join("events.jsonl"),
+        read("events.jsonl").replace(CAPTURED_SESSION, &session_id),
+    )
+    .unwrap();
+
+    let closed = codeflow(
+        &fixture.project,
+        &fixture.home,
+        &["present", "close", &session_id],
+    );
+    require_success(&closed);
+    let printed = String::from_utf8(closed.stderr).unwrap();
+    assert!(printed.contains("nothing of them was deleted"), "{printed}");
+    assert!(
+        printed.contains(&format!("{session_id}: it holds a review nobody fetched")),
+        "{printed}"
+    );
+    assert!(!printed.contains(&title), "the notice printed the title: {printed}");
+    let listed = require_success(&codeflow(
+        &fixture.project,
+        &fixture.home,
+        &["present", "list"],
+    ));
+    assert!(listed.contains(&session_id), "the kept review was deleted: {listed}");
+
+    // Once fetched, the review may go.
+    require_success(&codeflow(
+        &fixture.project,
+        &fixture.home,
+        &["present", "feedback", &session_id],
+    ));
+    let cleared = require_success(&codeflow(
+        &fixture.project,
+        &fixture.home,
+        &["present", "clear", &session_id, "--older-than", "0h"],
+    ));
+    assert!(cleared.contains(&format!("removed {session_id}")), "{cleared}");
+}
+
 /// TSK-071 AC-4: `present open` launches the qualified browser itself, with
 /// its profile under this test's scratch state. `present close` leaves no
 /// process of that launch, found by the pid and instance `CodeFlow` recorded
