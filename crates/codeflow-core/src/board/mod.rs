@@ -21,6 +21,7 @@ pub mod merge;
 pub mod model;
 pub mod online;
 pub mod people;
+pub mod schema;
 pub mod state;
 
 /// Sort key for record ids: the prefix, then the number as a number, so
@@ -50,6 +51,37 @@ pub fn read_limited(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     crate::nofollow::read_at_most(&mut std::fs::File::open(path)?, FILE_LIMIT)
 }
 
+/// The regular file `relative` inside the checkout at `root`, read under
+/// [`FILE_LIMIT`]. The path is walked one part at a time from the root and
+/// no part may be a symbolic link or junction (`crate::contained`). The
+/// root itself is trusted.
+///
+/// # Errors
+/// When a part of the path is a link, the file is not a regular file, it
+/// cannot be read, or it is larger than the limit.
+pub fn read_in_checkout(root: &std::path::Path, relative: &str) -> std::io::Result<Vec<u8>> {
+    let mut file = crate::contained::Tree::open(root)?.open_regular(relative)?;
+    crate::nofollow::read_at_most(&mut file, FILE_LIMIT)
+}
+
+/// Refuse a tree entry at `path` on `commit` that is a symbolic link: its
+/// blob holds the link's target, never the record.
+///
+/// # Errors
+/// When the entry is a symbolic link.
+pub fn refuse_link_entry(
+    entry: &git2::TreeEntry<'_>,
+    path: &str,
+    commit: git2::Oid,
+) -> Result<(), String> {
+    if entry.filemode() == i32::from(git2::FileMode::Link) {
+        return Err(format!(
+            "{path} at {commit} is a symbolic link; CodeFlow never reads records through one"
+        ));
+    }
+    Ok(())
+}
+
 /// The bytes of the Git blob `oid`, under [`FILE_LIMIT`]. The size comes
 /// from the object header, so a larger blob is refused before it is read,
 /// with the same words [`read_limited`] gives for a file.
@@ -73,6 +105,51 @@ pub fn read_blob_limited(repo: &git2::Repository, oid: git2::Oid) -> Result<Vec<
         .map_err(|failure| failure.message().to_string())
 }
 
+/// The epoch seconds of `text` in the one time form the board writes,
+/// `YYYY-MM-DDTHH:MM:SSZ`, UTC. `None` for any other form and for a date
+/// or time that does not exist, such as 2026-02-30 or 24:00:00.
+#[must_use]
+pub fn utc_second_secs(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let shaped = bytes.len() == 20
+        && bytes.iter().enumerate().all(|(at, byte)| match at {
+            4 | 7 => *byte == b'-',
+            10 => *byte == b'T',
+            13 | 16 => *byte == b':',
+            19 => *byte == b'Z',
+            _ => byte.is_ascii_digit(),
+        });
+    if !shaped {
+        return None;
+    }
+    let number = |from: usize, to: usize| text[from..to].parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if year < 1970 || day < 1 || day > days_in_month || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    // Days from 1970-01-01 to the date (the civil-from-days inverse).
+    let (y, m) = if month <= 2 {
+        (year - 1, month + 9)
+    } else {
+        (year, month - 3)
+    };
+    let era = y.div_euclid(400);
+    let year_of_era = y - era * 400;
+    let day_of_year = (153 * m + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
 /// Lower-case hex of `bytes`.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {
@@ -94,5 +171,33 @@ mod tests {
         let mut ids = vec!["TSK-1741", "TSK-99", "TSK-100", "EPC-064"];
         ids.sort_by(|a, b| id_order(a).cmp(&id_order(b)));
         assert_eq!(ids, vec!["EPC-064", "TSK-99", "TSK-100", "TSK-1741"]);
+    }
+
+    #[test]
+    fn a_utc_second_reads_only_a_time_that_exists() {
+        assert_eq!(utc_second_secs("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(utc_second_secs("2026-12-26T00:00:00Z"), Some(1_798_243_200));
+        assert_eq!(utc_second_secs("2024-02-29T12:00:00Z"), Some(1_709_208_000));
+        for wrong in [
+            "2026-02-30T00:00:00Z",
+            "2025-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-00-10T00:00:00Z",
+            "2026-12-26T24:00:00Z",
+            "2026-12-26T23:60:00Z",
+            "2026-12-26T23:59:60Z",
+            "2026-12-26 00:00:00Z",
+            "2026-12-26T00:00:00",
+        ] {
+            assert_eq!(utc_second_secs(wrong), None, "{wrong}");
+        }
+        for seconds in [0_u64, 951_782_400, 1_709_208_000, 1_798_243_199] {
+            let text = crate::registry::rfc3339_from_epoch_secs(seconds);
+            assert_eq!(
+                utc_second_secs(&text),
+                i64::try_from(seconds).ok(),
+                "{text}"
+            );
+        }
     }
 }

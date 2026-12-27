@@ -125,18 +125,33 @@ fn show_json(root: &Path) -> serde_json::Value {
     serde_json::from_slice(&out.stdout).expect("goal show --json prints JSON")
 }
 
+fn show_text(root: &Path) -> String {
+    let out = codeflow(root, &["goal", "show"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).expect("goal show prints text")
+}
+
 #[test]
-fn the_approval_is_read_from_the_merge_on_main() {
+fn a_merge_on_main_is_no_approval_and_the_reason_says_since_when() {
     let dir = repository("todo");
     let goal = show_json(dir.path());
-    let approval = &goal["value"]["approval"]["value"];
-    assert_eq!(approval["kind"], "merge");
-    assert_eq!(approval["pr"], 7);
-    // No name until the people setting allows names (TSK-1792); the merge
-    // commit's author is "Journey" here and must not appear.
-    assert!(approval["account"].is_null(), "{approval}");
+    let approval = &goal["value"]["approval"];
+    assert!(approval["value"].is_null(), "{approval}");
+    assert_eq!(approval["missing"]["key"], "no_approval");
+    let detail = approval["missing"]["detail"].as_str().unwrap();
+    let merge = git(dir.path(), &["rev-parse", "main"]);
+    assert!(detail.contains(" since "), "{detail}");
+    assert!(detail.contains(&merge), "{detail}");
+    assert!(detail.contains("pull request #7"), "{detail}");
+    // The merge commit's author is "Journey" here and must not appear.
     assert!(!goal.to_string().contains("Journey"), "{goal}");
-    assert_eq!(approval["commit"], git(dir.path(), &["rev-parse", "main"]));
+    let text = show_text(dir.path());
+    assert!(text.contains("Approval not shown: "), "{text}");
+    assert!(!text.contains("Approved by"), "{text}");
 }
 
 #[test]
@@ -176,6 +191,68 @@ fn without_a_decision_the_board_says_not_checked_and_with_one_it_stores_the_even
     assert_eq!(stored["value"]["question_event"], "fleet:ITEM-12/evt-0041");
     assert_eq!(stored["value"]["answer_event"], "fleet:ITEM-12/evt-0042");
     assert_eq!(stored["value"]["answered_at"], "2026-12-26T09:15:00Z");
+}
+
+#[cfg(unix)]
+#[test]
+fn board_export_output_replaces_the_target_and_never_writes_through_a_link() {
+    let dir = repository("todo");
+    let root = dir.path();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = elsewhere.path().join("kept.txt");
+    std::fs::write(&outside, "outside\n").unwrap();
+    let target = root.join("board.json");
+    std::os::unix::fs::symlink(&outside, &target).unwrap();
+    let out = codeflow(
+        root,
+        &[
+            "board",
+            "export",
+            "--offline",
+            "-o",
+            target.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outside\n");
+    let meta = std::fs::symlink_metadata(&target).unwrap();
+    assert!(
+        meta.file_type().is_file(),
+        "the link is replaced by the board"
+    );
+    assert!(std::fs::read_to_string(&target)
+        .unwrap()
+        .contains("\"board/v1\""));
+    // No temporary file stays beside the target.
+    let left: Vec<_> = std::fs::read_dir(root)
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn a_goal_on_main_that_fails_goal_check_is_damaged_and_not_used() {
+    let dir = repository("todo");
+    let root = dir.path();
+    // The goal on main names a task with no record: `goal check` refuses
+    // it, so the board must not show it either.
+    std::fs::remove_file(root.join("project-management/tasks/TSK-001.md")).unwrap();
+    git(
+        root,
+        &["commit", "-q", "-am", "chore: drop the task record"],
+    );
+    let goal = show_json(root);
+    assert!(goal["value"].is_null(), "{goal}");
+    assert_eq!(goal["missing"]["key"], "goal_record_damaged");
+    let detail = goal["missing"]["detail"].as_str().unwrap();
+    assert!(detail.contains("fails goal check"), "{detail}");
+    assert!(detail.contains("TSK-001"), "{detail}");
 }
 
 #[test]
@@ -438,8 +515,10 @@ fn counts_show_measured_reported_or_unknown_and_never_make_a_state() {
             .unwrap()
             .clone()
     };
+    // A number from a count file is reported, even when the file names the
+    // command that produced it: this program did not count it.
     let measured = count("measured");
-    assert_eq!(measured["trust"], "measured");
+    assert_eq!(measured["trust"], "reported");
     assert_eq!(measured["now"]["value"]["value"], 5);
     assert_eq!(
         measured["now"]["value"]["by_command"],
@@ -463,15 +542,24 @@ fn counts_show_measured_reported_or_unknown_and_never_make_a_state() {
         assert!(unknown["now"]["value"].is_null(), "{name}");
         assert_eq!(unknown["now"]["missing"]["key"], key, "{name}");
     }
-    assert_eq!(count("old-but-allowed")["trust"], "measured");
+    assert_eq!(count("old-but-allowed")["trust"], "reported");
+    assert!(
+        !goal.to_string().contains("\"trust\":\"measured\""),
+        "no count is measured: CodeFlow counts none itself"
+    );
     assert_eq!(board["state"], before, "a count never makes a state");
     let text = stdout(&codeflow(root, &["goal", "show"]));
     assert!(
         text.contains(
-            "count reported: 2 (Reported, typed by a person, at 2026-12-26T09:00:00Z); wanted 0"
+            "count reported: 2 (Reported in metrics/reported.json, typed by a person, at 2026-12-26T09:00:00Z); wanted 0"
         ),
         "{text}"
     );
+    assert!(
+        text.contains("count measured: 5 (Reported in metrics/measured.json, from codeflow doctor --check deps, at "),
+        "{text}"
+    );
+    assert!(!text.contains("Measured"), "{text}");
     assert!(text.contains("count no-source: Unknown ("), "{text}");
 }
 
@@ -526,7 +614,11 @@ fn a_moved_due_date_counts_only_after_the_merge_on_main() {
         goal["value"]["deliveries"][0]["due"]["current"], "2026-12-30",
         "the move counts after the merge"
     );
-    assert_eq!(goal["value"]["approval"]["value"]["pr"], 9);
+    assert!(goal["value"]["approval"]["value"].is_null());
+    let detail = goal["value"]["approval"]["missing"]["detail"]
+        .as_str()
+        .unwrap();
+    assert!(detail.contains("pull request #9"), "{detail}");
 }
 
 #[test]

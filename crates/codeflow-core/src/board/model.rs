@@ -389,6 +389,8 @@ pub enum ReasonKey {
     /// Nothing that `CodeFlow` can check: the goal record names no question
     /// and answer event.
     NotChecked,
+    /// A task record whose Closeout section holds no text.
+    NoCloseout,
 }
 
 /// One refusal of the goal record.

@@ -16,7 +16,16 @@
 //!   brought in, and that is not itself on the first-parent history.
 //!
 //! A task number anywhere else in a message does not count. The first
-//! (oldest) `F` that proves a task is its merge. Walks go through
+//! (oldest) `F` that proves a task is its merge. Two things take a match
+//! away again:
+//!
+//! - a landing whose work changes only files under `project-management/`
+//!   proves no work (`records_merge`);
+//! - a revert (`This reverts commit <oid>`) of the landing or of the
+//!   matched commit takes the proof away, a revert of that revert gives it
+//!   back, and a later landing that matches is the new merge.
+//!
+//! Such a task is `NotProven`, which reads as not found on `main`. Walks go through
 //! `workgraph::history`, which refuses grafts, replace refs and a shallow
 //! boundary; a refusal makes the index incomplete, so a task without a
 //! match is then `unknown`, never `not_found`.
@@ -28,6 +37,7 @@ use git2::{Oid, Repository};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::model::ReasonKey;
 use crate::workgraph::history;
 
 /// How a merge was found. The names are part of `board/v1`.
@@ -78,6 +88,13 @@ pub enum Lookup {
     Found(MergeOnMain),
     /// The whole history was read and nothing matched.
     NotFound,
+    /// The whole history was read, and what matched proves no work: it was
+    /// reverted (`no_merge`), or it changes only records (`records_merge`).
+    /// It reads as not found on `main`.
+    NotProven {
+        key: ReasonKey,
+        detail: String,
+    },
     /// The history could not be read in full; the reason is given.
     Unknown(String),
 }
@@ -110,6 +127,40 @@ static PR_SUFFIX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r" \(#(\d+)\)$").expect("static pattern"));
 static TASK_BRANCH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([a-z]+)/(TSK-\d+)(?:-|$)").expect("static pattern"));
+static REVERTS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^This reverts commit ([0-9a-f]{40})\b").expect("static pattern")
+});
+
+/// The commit a message says it reverts, by the text `git revert` writes.
+#[must_use]
+pub fn reverted_commit(message: &[u8]) -> Option<Oid> {
+    let text = String::from_utf8_lossy(message);
+    let found = REVERTS.captures(&text)?;
+    Oid::from_str(&found[1]).ok()
+}
+
+/// Whether `commit` changes, against its first parent, at least one file
+/// and only files under `project-management/`. A commit without a parent
+/// changes more than records. An error means it could not be read.
+///
+/// # Errors
+/// When the commit, its parent or their trees cannot be read.
+pub fn changes_only_records(repo: &Repository, commit: Oid) -> Result<bool, git2::Error> {
+    let commit = repo.find_commit(commit)?;
+    let parents = history::parents(repo, &commit)?;
+    let Some(first) = parents.first() else {
+        return Ok(false);
+    };
+    let old = repo.find_commit(*first)?.tree()?;
+    let diff = repo.diff_tree_to_tree(Some(&old), Some(&commit.tree()?), None)?;
+    Ok(diff.deltas().len() > 0
+        && diff.deltas().all(|delta| {
+            [delta.old_file().path(), delta.new_file().path()]
+                .into_iter()
+                .flatten()
+                .all(|path| path.starts_with("project-management"))
+        }))
+}
 
 /// The task a branch name carries, by the rule of `merge_subject`.
 #[must_use]
@@ -171,6 +222,12 @@ pub struct MergeIndex {
     brought_by: HashMap<Oid, usize>,
     landings: Vec<Landing>,
     first_parent: HashSet<Oid>,
+    /// Task -> why what matched it proves no work, while nothing proves it.
+    unproven: BTreeMap<String, (ReasonKey, String)>,
+    /// Revert commit -> the proofs it took away, given back by a revert of it.
+    taken: HashMap<Oid, Vec<(String, MergeOnMain)>>,
+    /// Reverted commit -> its revert, while no revert of the revert follows.
+    reverted: HashMap<Oid, Oid>,
     /// Why the index is incomplete, when it is.
     incomplete: Option<String>,
 }
@@ -185,6 +242,9 @@ impl MergeIndex {
             brought_by: HashMap::new(),
             landings: Vec::new(),
             first_parent: HashSet::new(),
+            unproven: BTreeMap::new(),
+            taken: HashMap::new(),
+            reverted: HashMap::new(),
             incomplete: None,
         };
         if let Err(error) = index.fill(repo, main_tip) {
@@ -245,7 +305,7 @@ impl MergeIndex {
                         } else {
                             indirect
                         };
-                        self.record(&task, position, rule, (!direct).then_some(oid));
+                        self.record(repo, &task, position, rule, (!direct).then_some(oid))?;
                     }
                 } else if let Some((task, _)) = squash_task(&inner_subject) {
                     let rule = if direct {
@@ -253,36 +313,122 @@ impl MergeIndex {
                     } else {
                         indirect
                     };
-                    self.record(&task, position, rule, (!direct).then_some(oid));
+                    self.record(repo, &task, position, rule, (!direct).then_some(oid))?;
+                }
+                if let Some(target) = reverted_commit(inner.message_bytes()) {
+                    self.revert(oid, target, position);
                 }
             }
         }
         Ok(())
     }
 
-    fn record(&mut self, task: &str, position: usize, rule: FoundBy, witness: Option<Oid>) {
-        if self.by_task.contains_key(task) {
-            return; // an older landing already proves it
-        }
+    /// The merge on `main` that the landing at `position` is.
+    fn merge_at(&self, position: usize, found_by: FoundBy, witness: Option<Oid>) -> MergeOnMain {
         let landing = &self.landings[position];
-        self.by_task.insert(
-            task.to_string(),
-            MergeOnMain {
-                commit: landing.commit.to_string(),
-                time: crate::registry::rfc3339_from_epoch_secs(
-                    u64::try_from(landing.time).unwrap_or_default(),
+        MergeOnMain {
+            commit: landing.commit.to_string(),
+            time: crate::registry::rfc3339_from_epoch_secs(
+                u64::try_from(landing.time).unwrap_or_default(),
+            ),
+            found_by,
+            pr: landing.pr,
+            witness: witness.map(|oid| oid.to_string()),
+        }
+    }
+
+    fn record(
+        &mut self,
+        repo: &Repository,
+        task: &str,
+        position: usize,
+        rule: FoundBy,
+        witness: Option<Oid>,
+    ) -> Result<(), git2::Error> {
+        if self.by_task.contains_key(task) {
+            return Ok(()); // an older landing already proves it
+        }
+        // The work is the matched commit when the landing brought it in,
+        // else the landing itself.
+        let work = witness.unwrap_or(self.landings[position].commit);
+        if changes_only_records(repo, work)? {
+            self.unproven.insert(
+                task.to_string(),
+                (
+                    ReasonKey::RecordsMerge,
+                    format!(
+                        "{} at {} changes only files under project-management/, so it proves no work",
+                        rule.as_str(),
+                        self.landings[position].commit
+                    ),
                 ),
-                found_by: rule,
-                pr: landing.pr,
-                witness: witness.map(|oid| oid.to_string()),
-            },
-        );
+            );
+            return Ok(());
+        }
+        self.unproven.remove(task);
+        let proof = self.merge_at(position, rule, witness);
+        self.by_task.insert(task.to_string(), proof);
+        Ok(())
+    }
+
+    /// `revert`, brought in at `position`, reverts `target`. It takes away
+    /// every proof that `target` is the landing or the matched commit of.
+    /// When `target` is itself a revert, the proofs it took come back, at
+    /// this landing.
+    fn revert(&mut self, revert: Oid, target: Oid, position: usize) {
+        if let Some(restored) = self.taken.remove(&target) {
+            self.reverted.retain(|_, by| *by != target);
+            for (task, proof) in restored {
+                if self.by_task.contains_key(&task) {
+                    continue;
+                }
+                self.unproven.remove(&task);
+                let back = self.merge_at(position, proof.found_by, Some(revert));
+                self.by_task.insert(task, back);
+            }
+            return;
+        }
+        let target_text = target.to_string();
+        let hit: Vec<String> = self
+            .by_task
+            .iter()
+            .filter(|(_, proof)| {
+                proof.commit == target_text
+                    || proof.witness.as_deref() == Some(target_text.as_str())
+            })
+            .map(|(task, _)| task.clone())
+            .collect();
+        let mut taken = Vec::new();
+        for task in hit {
+            if let Some(proof) = self.by_task.remove(&task) {
+                self.unproven.insert(
+                    task.clone(),
+                    (
+                        ReasonKey::NoMerge,
+                        format!(
+                            "the merge {} was reverted by {revert}, and no later merge brings the work back",
+                            proof.commit
+                        ),
+                    ),
+                );
+                taken.push((task, proof));
+            }
+        }
+        self.reverted.insert(target, revert);
+        self.taken.insert(revert, taken);
     }
 
     /// Whether the whole history of `main` was read.
     #[must_use]
     pub fn incomplete(&self) -> Option<&str> {
         self.incomplete.as_deref()
+    }
+
+    /// The commit of `main` that reverted `oid`, while no revert of that
+    /// revert follows.
+    #[must_use]
+    pub fn reverted_by(&self, oid: Oid) -> Option<Oid> {
+        self.reverted.get(&oid).copied()
     }
 
     /// Whether `oid` sits on the first-parent history of `main`.
@@ -295,31 +441,33 @@ impl MergeIndex {
     /// with `found_by`, for the host rule. `None` when `oid` is not on the
     /// first-parent history read here (for example, not fetched yet). Each
     /// first-parent commit is in `brought_by` at its own position, since
-    /// the walk of what it brought starts at itself.
+    /// the walk of what it brought starts at itself. `None` too when a
+    /// later commit reverted it.
     #[must_use]
     pub fn landing(&self, oid: Oid, found_by: FoundBy) -> Option<MergeOnMain> {
-        if !self.first_parent.contains(&oid) {
+        if !self.first_parent.contains(&oid) || self.reverted.contains_key(&oid) {
             return None;
         }
-        let landing = &self.landings[*self.brought_by.get(&oid)?];
-        Some(MergeOnMain {
-            commit: landing.commit.to_string(),
-            time: crate::registry::rfc3339_from_epoch_secs(
-                u64::try_from(landing.time).unwrap_or_default(),
-            ),
-            found_by,
-            pr: landing.pr,
-            witness: None,
-        })
+        Some(self.merge_at(*self.brought_by.get(&oid)?, found_by, None))
     }
 
     /// The merge of a task, trying the subject rules, then the branch head,
-    /// then the reviewed commit of its record.
+    /// then the reviewed commit. `reviewed` must come from the task record
+    /// on the commit of `main` read, never from a branch. A landing that a
+    /// later commit reverted, or whose work changes only records, proves
+    /// nothing.
     #[must_use]
-    pub fn lookup(&self, task: &str, branch_head: Option<Oid>, reviewed: Option<Oid>) -> Lookup {
+    pub fn lookup(
+        &self,
+        repo: &Repository,
+        task: &str,
+        branch_head: Option<Oid>,
+        reviewed: Option<Oid>,
+    ) -> Lookup {
         if let Some(found) = self.by_task.get(task) {
             return Lookup::Found(found.clone());
         }
+        let mut why_not = self.unproven.get(task).cloned();
         for (oid, rule) in [
             (branch_head, FoundBy::BranchTip),
             (reviewed, FoundBy::ReviewedCommit),
@@ -328,22 +476,47 @@ impl MergeIndex {
             if self.first_parent.contains(&oid) {
                 continue; // no commits of its own: proves nothing
             }
-            if let Some(&position) = self.brought_by.get(&oid) {
-                let landing = &self.landings[position];
-                return Lookup::Found(MergeOnMain {
-                    commit: landing.commit.to_string(),
-                    time: crate::registry::rfc3339_from_epoch_secs(
-                        u64::try_from(landing.time).unwrap_or_default(),
+            let Some(&position) = self.brought_by.get(&oid) else {
+                continue;
+            };
+            let landing = self.landings[position].commit;
+            if let Some(revert) = self
+                .reverted
+                .get(&landing)
+                .or_else(|| self.reverted.get(&oid))
+            {
+                why_not = Some((
+                    ReasonKey::NoMerge,
+                    format!(
+                        "{} at {landing} was reverted by {revert}, and no later merge brings the work back",
+                        rule.as_str()
                     ),
-                    found_by: rule,
-                    pr: landing.pr,
-                    witness: Some(oid.to_string()),
-                });
+                ));
+                continue;
+            }
+            match changes_only_records(repo, landing) {
+                Ok(true) => {
+                    why_not = Some((
+                        ReasonKey::RecordsMerge,
+                        format!(
+                            "{} at {landing} changes only files under project-management/, so it proves no work",
+                            rule.as_str()
+                        ),
+                    ));
+                }
+                Ok(false) => return Lookup::Found(self.merge_at(position, rule, Some(oid))),
+                Err(error) => {
+                    return Lookup::Unknown(format!(
+                        "the merge {landing} could not be read: {}",
+                        error.message()
+                    ))
+                }
             }
         }
-        match &self.incomplete {
-            Some(why) => Lookup::Unknown(why.clone()),
-            None => Lookup::NotFound,
+        match (&self.incomplete, why_not) {
+            (Some(why), _) => Lookup::Unknown(why.clone()),
+            (None, Some((key, detail))) => Lookup::NotProven { key, detail },
+            (None, None) => Lookup::NotFound,
         }
     }
 

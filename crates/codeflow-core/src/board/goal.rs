@@ -371,50 +371,71 @@ impl Records {
             .map_err(|failure| format!("cannot list the epic records: {failure}"))?;
         for (files, is_task) in [(tasks, true), (epics, false)] {
             for path in files {
-                let shown = path
-                    .strip_prefix(root)
-                    .unwrap_or(&path)
-                    .display()
-                    .to_string();
-                let parsed = super::read_limited(&path)
-                    .map_err(|failure| failure.to_string())
-                    .and_then(|bytes| {
-                        crate::validate::parse_frontmatter_map(&bytes)
-                            .map_err(|failure| failure.to_string())
-                    });
-                let map = match parsed {
-                    Ok(map) => map,
-                    Err(failure) => {
-                        records.damaged.push(format!("{shown}: {failure}"));
-                        continue;
-                    }
+                let shown = match path.strip_prefix(root) {
+                    Ok(inside) => inside
+                        .components()
+                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                        .join("/"),
+                    Err(_) => path.display().to_string(),
                 };
-                let Some(id) = map.get("id").and_then(serde_yaml::Value::as_str) else {
-                    records
-                        .damaged
-                        .push(format!("{shown}: the record has no id"));
-                    continue;
-                };
-                let facts = RecordFacts {
-                    epic: map
-                        .get("epic_id")
-                        .and_then(serde_yaml::Value::as_str)
-                        .map(str::to_string),
-                    delivery_keys: DELIVERY_KEYS
-                        .iter()
-                        .filter(|key| map.get(**key).is_some_and(|value| !value.is_null()))
-                        .map(|key| (*key).to_string())
-                        .collect(),
-                };
-                let target = if is_task {
-                    &mut records.tasks
-                } else {
-                    &mut records.epics
-                };
-                target.insert(id.to_string(), facts);
+                let bytes =
+                    super::read_in_checkout(root, &shown).map_err(|failure| failure.to_string());
+                records.add(&shown, bytes, is_task);
             }
         }
         Ok(records)
+    }
+
+    /// The records from texts already read, such as the records at a
+    /// commit of `main` (`board export --at`). An `Err` text is damaged.
+    #[must_use]
+    pub fn from_texts(
+        tasks: &[(String, Result<String, String>)],
+        epics: &[(String, Result<String, String>)],
+    ) -> Self {
+        let mut records = Self::default();
+        for (texts, is_task) in [(tasks, true), (epics, false)] {
+            for (path, text) in texts {
+                let bytes = text.clone().map(String::into_bytes);
+                records.add(path, bytes, is_task);
+            }
+        }
+        records
+    }
+
+    fn add(&mut self, shown: &str, bytes: Result<Vec<u8>, String>, is_task: bool) {
+        let parsed = bytes.and_then(|bytes| {
+            crate::validate::parse_frontmatter_map(&bytes).map_err(|failure| failure.to_string())
+        });
+        let map = match parsed {
+            Ok(map) => map,
+            Err(failure) => {
+                self.damaged.push(format!("{shown}: {failure}"));
+                return;
+            }
+        };
+        let Some(id) = map.get("id").and_then(serde_yaml::Value::as_str) else {
+            self.damaged.push(format!("{shown}: the record has no id"));
+            return;
+        };
+        let facts = RecordFacts {
+            epic: map
+                .get("epic_id")
+                .and_then(serde_yaml::Value::as_str)
+                .map(str::to_string),
+            delivery_keys: DELIVERY_KEYS
+                .iter()
+                .filter(|key| map.get(**key).is_some_and(|value| !value.is_null()))
+                .map(|key| (*key).to_string())
+                .collect(),
+        };
+        let target = if is_task {
+            &mut self.tasks
+        } else {
+            &mut self.epics
+        };
+        target.insert(id.to_string(), facts);
     }
 
     fn get(&self, work: &WorkId) -> Option<&RecordFacts> {
@@ -1010,7 +1031,7 @@ pub fn check(root: &Path, base: Option<&str>) -> Result<CheckReport, String> {
     let repo = Repository::discover(root)
         .map_err(|failure| format!("not a Git repository: {}", failure.message()))?;
     let workdir = repo.workdir().unwrap_or(root).to_path_buf();
-    let text = match super::read_limited(&workdir.join(GOAL_PATH)) {
+    let text = match super::read_in_checkout(&workdir, GOAL_PATH) {
         Ok(bytes) => {
             String::from_utf8(bytes).map_err(|_| format!("{GOAL_PATH} is not UTF-8 text"))?
         }
@@ -1082,8 +1103,11 @@ fn current_branch(repo: &Repository) -> Option<String> {
 }
 
 /// The newest commit on the first-parent history of `main` that changed
-/// the goal record, and who merged it. The walk refuses grafts and replace
-/// refs and stops at a shallow boundary, which gives a missing value.
+/// the goal record. A merge or a pull request number in a subject is no
+/// person's approval, so the value stays empty and the reason says since
+/// when the version is on main and by which commit. The walk refuses grafts
+/// and replace refs and stops at a shallow boundary, which gives
+/// `shallow_history`.
 fn approval(repo: &Repository, main_name: &str, main: Oid) -> Fact<GoalApproval> {
     let missing = |key: ReasonKey, detail: String| Fact {
         value: None,
@@ -1127,7 +1151,7 @@ fn approval(repo: &Repository, main_name: &str, main: Oid) -> Fact<GoalApproval>
             "the change that brought the goal record to {main_name} was not found"
         ))
     })();
-    let (commit, version) = match found {
+    let (commit, _) = match found {
         Ok(Some(found)) => found,
         Ok(None) => {
             let short = main.to_string();
@@ -1150,39 +1174,29 @@ fn approval(repo: &Repository, main_name: &str, main: Oid) -> Fact<GoalApproval>
         Ok(parents) => parents.len(),
         Err(failure) => return missing(ReasonKey::ShallowHistory, failure.message().to_string()),
     };
-    let (kind, pr) = if parents > 1 {
-        (ApprovalKind::Merge, merge_pr(&subject))
-    } else if let Some(pr) = squash_pr(&subject) {
-        (ApprovalKind::Squash, Some(pr))
+    let pr = if parents > 1 {
+        merge_pr(&subject)
     } else {
-        (ApprovalKind::Direct, None)
+        squash_pr(&subject)
     };
-    // A fact has a value or a reason, never both: a direct commit approved
-    // nothing, so it gives no value.
-    if kind == ApprovalKind::Direct {
-        return missing(
-            ReasonKey::NoApproval,
-            format!("commit {} changed the goal record on {main_name} without a merge, so no merge approved this version", commit.id()),
-        );
-    }
-    // `account` stays empty until the people setting exists (TSK-1792):
-    // `repository.people` says names are not allowed until then, and the
-    // author of a merge commit is a person's name. Decided 25 December 2026.
-    let account = None;
+    let how = match (parents > 1, pr) {
+        (true, Some(pr)) => format!("the merge {} of pull request #{pr}", commit.id()),
+        (true, None) => format!("the merge {}", commit.id()),
+        (false, Some(pr)) => format!("the commit {} of pull request #{pr}", commit.id()),
+        (false, None) => format!("the commit {}", commit.id()),
+    };
     let seconds = commit.committer().when().seconds();
-    Fact {
-        value: Some(GoalApproval {
-            commit: commit.id().to_string(),
-            time: crate::registry::rfc3339_from_epoch_secs(u64::try_from(seconds).unwrap_or(0)),
-            kind,
-            pr,
-            account,
-            record_blob: version.to_string(),
-        }),
-        source: Some("git".to_string()),
-        visibility: Some(Visibility::Repository),
-        missing: None,
-    }
+    let since = crate::registry::rfc3339_from_epoch_secs(u64::try_from(seconds).unwrap_or(0));
+    // A merge commit, or a subject that names a pull request, records that
+    // the change reached main; it names no person's decision. No source
+    // read here names one, so the approval is not shown: the reason says
+    // what is known. `GoalApproval` stays for a source that names one.
+    missing(
+        ReasonKey::NoApproval,
+        format!(
+            "on {main_name} since {since} by {how}; no source names a person's approval of this version"
+        ),
+    )
 }
 
 fn merge_pr(subject: &str) -> Option<u64> {
@@ -1221,6 +1235,7 @@ pub fn view(
     repo: &Repository,
     working: Option<&str>,
     main: Option<(&str, Oid)>,
+    records: &Result<Records, String>,
     facts: &Facts,
     as_of: &str,
 ) -> Fact<GoalView> {
@@ -1274,6 +1289,27 @@ pub fn view(
             ));
         }
     };
+    // The same checks as `codeflow goal check`: a goal that fails them is
+    // damaged, never used.
+    let mut failed = problems(&record);
+    match records {
+        Ok(records) => failed.extend(against_records(&record, records)),
+        Err(why) => {
+            return damaged(format!(
+                "the goal record on {name} cannot be checked against the records: {why}"
+            ))
+        }
+    }
+    if !failed.is_empty() {
+        let details: Vec<String> = failed
+            .iter()
+            .map(|refusal| format!("{:?} {refusal}", refusal.key))
+            .collect();
+        return damaged(format!(
+            "the goal record on {name} fails goal check: {}",
+            details.join("; ")
+        ));
+    }
     let proof_view = |proof: &Proof| ProofView {
         proof: proof.to_string(),
         state: state::proof_state(proof, facts),
@@ -1398,7 +1434,9 @@ fn decision_fact(decision: Option<&Decision>, source: Option<String>) -> Fact<De
 /// to [`view`].
 #[must_use]
 pub fn working_text(repo_root: &Path) -> Option<String> {
-    super::read_limited(&repo_root.join(GOAL_PATH))
+    // A link in any part of the path reads as no proposal; the goal itself
+    // comes from main, so this hides no state.
+    super::read_in_checkout(repo_root, GOAL_PATH)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
 }
@@ -1419,6 +1457,7 @@ fn file_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<Vec<u8>>
             ))
         }
     };
+    super::refuse_link_entry(&entry, path, commit)?;
     super::read_blob_limited(repo, entry.id())
         .map(Some)
         .map_err(|failure| format!("cannot read {path} at {commit}: {failure}"))
@@ -1456,9 +1495,11 @@ fn utc_seconds(text: &str) -> Option<i64> {
 /// One count with the number its file gives now. A count never makes a
 /// state: it is shown beside the delivery only.
 ///
-/// - a command or file as source, and not older than the limit: `measured`;
-/// - typed by a person, and not older than the limit: `reported`, without
-///   the person's name until the people setting (TSK-1792) allows names;
+/// - not older than the limit: `reported`, because the number comes from a
+///   file and this program did not count it. The file names a command, a
+///   file or a person as its source; a person's name is not shown until
+///   the people setting (TSK-1792) allows names. `measured` is kept for a
+///   number this program counts itself, and no count does that yet;
 /// - no file, a file that does not parse, no source, a time that is not
 ///   UTC or lies after `as_of`, or older than the limit: `unknown`, with the
 ///   reason and no number.
@@ -1529,8 +1570,8 @@ fn count_view(repo: &Repository, main: Oid, count: &Count, as_of: &str) -> Count
         );
     }
     let (trust, by_command, by_file) = match by {
-        CountSource::Command(command) => (CountTrust::Measured, Some(command.clone()), None),
-        CountSource::File(path) => (CountTrust::Measured, None, Some(path.clone())),
+        CountSource::Command(command) => (CountTrust::Reported, Some(command.clone()), None),
+        CountSource::File(path) => (CountTrust::Reported, None, Some(path.clone())),
         CountSource::Person(_) => (CountTrust::Reported, None, None),
     };
     CountView {
@@ -1647,6 +1688,9 @@ pub fn render(
                 approval.time
             );
         }
+        (None, Some(missing)) if missing.key == ReasonKey::NoApproval => {
+            let _ = writeln!(out, "Approval not shown: {}", missing.detail);
+        }
         (None, Some(missing)) => {
             let _ = writeln!(out, "Approval: unknown ({})", missing.detail);
         }
@@ -1709,17 +1753,19 @@ pub fn render(
         );
         for count in &delivery.counts {
             let line = match (&count.now.value, count.trust) {
-                (Some(now), CountTrust::Reported) => {
-                    format!("{} (Reported, typed by a person, at {})", now.value, now.at)
+                (Some(now), CountTrust::Measured) => {
+                    format!("{} (Measured by CodeFlow at {})", now.value, now.at)
                 }
-                (Some(now), _) => {
-                    let by = now
-                        .by_command
-                        .as_deref()
-                        .or(now.by_file.as_deref())
-                        .unwrap_or("");
-                    format!("{} (Measured by {by} at {})", now.value, now.at)
-                }
+                (Some(now), _) => match (now.by_command.as_deref(), now.by_file.as_deref()) {
+                    (Some(by), _) | (None, Some(by)) => format!(
+                        "{} (Reported in {}, from {by}, at {})",
+                        now.value, count.file, now.at
+                    ),
+                    (None, None) => format!(
+                        "{} (Reported in {}, typed by a person, at {})",
+                        now.value, count.file, now.at
+                    ),
+                },
                 (None, _) => {
                     let why = count
                         .now

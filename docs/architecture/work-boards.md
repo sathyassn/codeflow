@@ -57,7 +57,7 @@ a change of the format.
 | `tasks` | Task objects, sorted by id |
 | `damaged_records` | Records that did not parse: `path` and `error` |
 | `main_test` | Fact. Online: the newest hosted check result of the `main` commit read (`commit`, `result`, `url`). Offline: `null` with `host_not_read` |
-| `pull_requests` | Fact. Online: the open pull requests (`number`, `head_branch`, `head_commit`, `draft`, `task`, `last_fix_at`). Offline: `null` with `host_not_read` |
+| `pull_requests` | Fact. Online: the open pull requests (`number`, `head_branch`, `head_commit`, `draft`, `task`, `last_fix_at`, and `base_branch`, `mergeable`, `required_checks` and `approved_commit`, each `null` with `not_supported_by_version` until TSK-1831). Offline: `null` with `host_not_read` |
 | `counts` | `tasks`, `done`, `not_proven` and `unknown`, counted from `tasks` |
 | `digest` | `sha256:` and the hex SHA-256 of the canonical form without this field |
 
@@ -86,13 +86,13 @@ The goal record is `project-management/goal.md`, read from the commit of
 | Field | Content |
 |---|---|
 | `statement` | The goal, one sentence |
-| `approval` | Fact from Git: the commit on `main` that brought this version in force, with `time`, `kind` (`merge`, `squash`, `direct`), `pr`, `account` and `record_blob`. `account` is `null` until the people setting of TSK-1792 exists, because the board holds no person's name before a project allows names |
+| `approval` | Fact, always `null` with `no_approval`: a merge into `main` names no person's approval. The reason says how this version reached `main`: the ref, the time, and the merge, squash or direct commit, with its pull request number when the subject gives one |
 | `decision` | Fact from the record: `question_event` and `answer_event`, each `<source>:<item>/<event>`, and `answered_at` in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `null` with `not_checked` when the record names no question and answer. CodeFlow does not read the events; a reader such as Agent Fleet checks them. No device is named, because the repository can be public |
 | `proposal` | One line naming what the working tree changes against `main`, or `null` |
 | `finished_when` | Conditions: `id`, `text`, `proven_by` (each with `proof` and `state`) and `state` |
 | `deliveries` | `id`, `outcome`, `priority`, `due` (`first`, `current`, `moves`, or `null`), `scope`, `proven_by`, `standing`, `counts` and `state` |
 | `deliveries[].standing` | Boolean, always written. `true`: the delivery is ongoing, `due` is `null`, and `state` is `in_progress` with the reason `standing`; it is never `done` and never the next delivery |
-| `deliveries[].counts` | The counts the delivery names, each with `name`, `wanted`, `file`, `max_age_hours` (24 when the record gives none), `trust` (`measured`, `reported` or `unknown`) and `now`. `now` is a fact with `value`, `at`, `by_command` and `by_file`, or `null` with a reason when `trust` is `unknown`. A count read more than `max_age_hours` before `as_of` is `unknown` with `source_old`. A count never makes a state |
+| `deliveries[].counts` | The counts the delivery names, each with `name`, `wanted`, `file`, `max_age_hours` (24 when the record gives none), `trust` (`reported` for every number from a count file, or `unknown`; `measured` is kept for a number CodeFlow counts itself) and `now`. `now` is a fact with `value`, `at`, `by_command` and `by_file`, or `null` with a reason when `trust` is `unknown`. A count read more than `max_age_hours` before `as_of` is `unknown` with `source_old`. A count never makes a state |
 | `next_delivery` | Result: the id of the first delivery not `done`, by priority, then dated before undated, then due date, then id; `null` when all are done |
 
 ## Epics and tasks
@@ -109,7 +109,7 @@ The goal record is `project-management/goal.md`, read from the commit of
 | `people` | yes | yes | fact: record (`assignees`, TSK-1792); `null` with `not_supported_by_version` before it |
 | `priority` | yes | yes | fact: record; `null` with `no_record_priority` when absent |
 | `target_date` | yes | no | fact: epic record (`target_date`, TSK-1792) |
-| `facts` | no | yes | the four task facts below |
+| `facts` | no | yes | the six task facts below |
 | `on_main` | no | yes | result: `proven`, `not_found`, `unknown` |
 | `ready_to_merge` | no | yes | result: `yes`, `no`, `unknown` |
 | `not_proven` | no | yes | `true` when the record says `complete` and `on_main` is `not_found` |
@@ -120,15 +120,19 @@ The goal record is `project-management/goal.md`, read from the commit of
 | Fact | Value | Offline source | Online source |
 |---|---|---|---|
 | `branch_head` | `ref`, `commit` | local and remote-tracking branches named `<prefix>/TSK-NNN-...` | same |
+| `subject` | the first line of the branch head commit's message; `null` with `no_branch` | the branch head commit | same |
+| `closeout` | the text under the record's Closeout heading, without its comment; `null` with `no_closeout` | the record | same |
 | `merge_on_main` | `commit`, `time`, `found_by`, `pr`, `witness` | the history of `main` | adds merged pull requests |
 | `approved_commit` | `commit`, `by` (`record` or `host_review`), `time` | `reviewed` in the acceptance block, at the branch head when there is one | adds approving reviews on the pull request |
-| `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run`, `time` | full runs under the CodeFlow home | adds check runs on the pull request head |
+| `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run`, `time` | full runs under the CodeFlow home | adds the check named by `[board] full_test_check` on the pull request head |
 
 A review or a full test run covers the branch head when it names the head,
 or a commit from which the head differs only by commits that change nothing
 but the task's own record, such as the closeout that records the review.
 `ready_to_merge` is `yes` only when both an approval and a passed full test
-run cover the head.
+run cover the head, and neither is more than 24 hours before `as_of`; an
+older one gives `unknown` with `source_old`. With an incomplete history of
+`main`, a `yes` becomes `unknown` with `shallow_history`.
 
 ### Times of reviews, test runs and fixes
 
@@ -139,8 +143,8 @@ never put in place of another one.
 |---|---|
 | `approved_commit.time`, host review | The time the host gives for the review's submission |
 | `approved_commit.time`, record | The committer time of the oldest commit on the task branch whose record names the reviewed commit, which is the commit that wrote the review. A review that only `main`'s record names has no time |
-| `last_full_test.time`, hosted checks | The newest completion time of the head's checks, when every check has one |
-| `last_full_test.time`, local run | Always `null`: `run.json` holds no time |
+| `last_full_test.time`, hosted checks | The completion time of the named full test check on the head |
+| `last_full_test.time`, local run | The time `run.json` was written on this machine, since the file holds no time of its own; `null` with `no_time` when it cannot be read |
 | `pull_requests[].last_fix_at` | The time of the oldest push to the head branch whose new tip is the newest commit of the pull request that is not a merge, or a later one. The time comes from the host's list of pushes, because a commit's own time can be older than its push. It is never before the pull request was opened. A pull request from a fork has no time, because the host lists pushes only for branches of this repository |
 
 When a review or a test covers the head through records-only commits, its
@@ -151,13 +155,13 @@ own time stays.
 `commit` is the commit on the first-parent history of `main` that brought
 the work in. `witness` is the commit that matched, when it is not `commit`
 itself. For `reviewed_commit`, `commit` is the merge that first brought
-the reviewed commit to `main`, and that merge can carry only records: in
-the example, TSK-1736's reviewed commit reached `main` through pull request
-1054. When that merge changes only files under `project-management/`, the
-task stays `done` and its state carries a second reason with the key
-`records_merge`. That reason says the work itself reached `main` by a merge
-that names no task. A task number that a commit message only mentions does
-not count.
+the reviewed commit to `main`. The reviewed commit is read only from the
+record at the tip of `main`. When the work commit of a match changes only
+files under `project-management/`, the match proves no work: the task is
+`not_proven` with the reason `records_merge`. A landing that a later commit
+on `main` reverts proves nothing either (`no_merge`), until a later merge
+or a revert of the revert brings the work back. A task number that a
+commit message only mentions does not count.
 
 ### Mapping from records to the task state
 

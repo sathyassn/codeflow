@@ -48,7 +48,9 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    its merge on `main` by one of the rules in point 6. If the history was
    read in full and no rule finds a merge, the task carries `not_proven:
    true` and its state is `to_do`. If the history could not be read in full,
-   the state is `unknown`.
+   the state is `unknown`. An epic is `done` only when every task of it is
+   done; when a task record cannot be read and may belong to the epic, the
+   epic is `unknown`, never `done`.
 
 4. **Each fact says who else can see it.** `visibility` is one of:
    - `repository`: in the commits of `main` that any clone holds (records,
@@ -64,6 +66,10 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      task number in the branch name (`task/TSK-NNN-<slug>`), from the local
      branch or the remote-tracking branch. Two branches with different heads
      give `unknown`.
+   - `subject`: the first line of the message of the branch head commit,
+     or `null` with `no_branch`.
+   - `closeout`: the text under the record's Closeout heading, without its
+     comment, or `null` with `no_closeout`.
    - `merge_on_main`: the commit and time of the merge on `main`, and the
      rule that found it.
    - `approved_commit`: the commit a review approved. Offline it is the
@@ -82,11 +88,18 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    - `last_full_test`: the commit, kind (`local_full` or `hosted_ci`) and
      result of the newest full test run of a commit of the branch's own.
      Local runs are read from the CodeFlow home (`gate-runs/`), so this
-     fact is `this_machine` unless it comes from the host.
+     fact is `this_machine` unless it comes from the host. The time of a
+     local run is the time its `run.json` was written on this machine. A
+     folder of runs that cannot be read gives `null` with the reason, never
+     "no run".
    - `ready_to_merge` is `yes` when the branch head exists, has commits of
      its own, is not on `main`, the approved commit covers it, and a passed
      full test run covers it. It is `no` when any of these is known to
-     fail, and `unknown` when one cannot be read.
+     fail, and `unknown` when one cannot be read. An approval or a passed
+     run more than 24 hours before `as_of` gives `unknown` with
+     `source_old`. When the history of `main` could not be read in full, a
+     `yes` becomes `unknown` with `shallow_history`; a known `no` stays
+     `no`.
    - `on_main` is `proven`, `not_found` or `unknown`, from `merge_on_main`.
    - The task `state` is one of `done`, `in_progress`, `needs_review`,
      `ready_to_merge`, `on_hold`, `to_do` or `unknown`. A task is
@@ -113,18 +126,28 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      (TSK-1749) (#1030)`;
    - `line_merge`: the task merged into its epic's integration line by one
      of the rules above, and that line's merge commit is on `main`;
-   - `reviewed_commit`: the record on `main` names a `reviewed` commit in
-     its acceptance block, and that commit is reachable from `main` through
-     the second parent of a merge on the first-parent history. The export
-     names the merge that first brought that commit to `main`. When that
-     merge changes only files under `project-management/`, the task stays
-     `done` and its state carries a second reason, `records_merge`, saying
-     the work itself reached `main` by a merge that names no task;
+   - `reviewed_commit`: the record at the tip of `main` names a `reviewed`
+     commit in its acceptance block, and that commit is reachable from
+     `main` through the second parent of a merge on the first-parent
+     history. The export names the merge that first brought that commit to
+     `main`. A `reviewed` commit named only on a branch or in the working
+     tree does not count;
    - `host_pr` (online only): a merged pull request whose head branch
      carries the task number and whose merge commit is on `main`.
    A task number anywhere else in a commit message, such as `tracked
    separately under TSK-1750`, does not count. A walk that reaches a shallow
    boundary without a match gives `unknown`.
+
+   A match proves no work in two cases, and the task is then `not_proven`
+   with the reason:
+   - `records_merge`: the work commit of the match (the reviewed commit,
+     else the landing) changes only files under `project-management/`. A
+     change list that cannot be read gives `unknown`;
+   - `no_merge`: a later commit on the first-parent history of `main`
+     reverts the landing (`This reverts commit <sha>`), and no later merge
+     brings the work back. A merge after the revert is the new landing. A
+     revert of the revert brings the proof back at that commit. A host pull
+     request whose merge commit was reverted does not count either.
 
 7. **The goal record.** A new file, `project-management/goal.md`, holds the
    goal of the repository. It is YAML front matter and nothing else:
@@ -150,23 +173,24 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    `file` that holds the number now, and `max_age_hours` when the limit is
    not 24 hours. The file is JSON on `main`: `value`, the UTC time `at`,
    and `by`, which names one `command`, `file` or `person`. The view shows
-   the number with `trust`: `measured` when a command or file gave it,
-   `reported` when a person typed it, and `unknown`, with the reason and no
-   number, when the file is missing, names no source, or is older than its
-   limit at `as_of`. A person's name is not shown until the people setting
-   (TSK-1792) allows names. A count never makes a state.
+   the number with `trust`: `reported` for every number from a count file,
+   because CodeFlow did not run the command or read the file it names, and
+   `unknown`, with the reason and no number, when the file is missing,
+   names no source, or is older than its limit at `as_of`. `measured` is
+   kept for a number CodeFlow counts itself; none does yet. A person's name
+   is not shown until the people setting (TSK-1792) allows names. A count
+   never makes a state.
 
    The record has no field for a state or an approval. A key that names one
    (`state`, `status`, `done`, `approved_by`, `version` and the like) is
-   refused anywhere in the file. Who approved the version in force is read
-   from Git: the newest commit on the first-parent history of `main` that
-   changed the file. A merge commit or a squash merge gives the commit, its
-   time and its pull request number. The `account` field stays `null` until
-   the people setting (TSK-1792) allows names, since the author of a merge
-   commit is a person's name; Git does not authenticate it in any case. A
-   direct commit on `main` gives no approval. A change takes effect only
-   when it is merged into `main`; until then every view shows the version
-   on `main` and names the proposed change in one line.
+   refused anywhere in the file. A merge into `main` is no approval: Git
+   does not record who approved a change, and the author of a merge commit
+   is not authenticated. So `approval` has no value and the reason
+   `no_approval` names how the version in force reached `main`: the ref,
+   the time, and the merge, squash or direct commit, with its pull request
+   number when the subject gives one. A change takes effect only when it
+   is merged into `main`; until then every view shows the version on
+   `main` and names the proposed change in one line.
 
    A goal may also be approved by an answer on an item in another tool.
    The record then names `decision`, with `question_event` and
@@ -200,14 +224,25 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    The next delivery is the first that is not done, by priority, then due
    date (a delivery without one comes last), then id; an unknown delivery
    that sorts first is shown as next, never skipped. Without the file on
-   `main`, `goal` is `null` with the reason `no_goal_record`; a file that is
-   refused gives `goal_record_damaged` with each refusal.
+   `main`, `goal` is `null` with the reason `no_goal_record`. The export
+   runs the checks of `goal check` on the record on `main`, against the
+   task and epic records it reads; a file that fails them gives
+   `goal_record_damaged` with each refusal and is not used.
 
    The export and `goal check` read at most 4 MiB of a task or epic record,
    the goal record and a count file, from the working tree or from `main`.
    A larger task or epic record is listed among the damaged records, a
    larger goal record is refused, and a larger count file gives `unknown`.
-   Each names the limit: "the file is larger than 4194304 bytes".
+   Each names the limit: "the file is larger than 4194304 bytes". The same
+   limit holds for every record read by the acceptance checks.
+
+   A file in the working tree is read only as a regular file inside the
+   checkout, walked from its root one part at a time; no part of the path
+   may be a symbolic link or junction. A record that is a link, or a
+   records folder that is one, is listed among the damaged records, so it
+   hides nothing; a list of records that cannot be read is listed the same
+   way. In a commit, a tree entry that is a link is damaged too. Paths in
+   the output and in its error sentences are relative to the repository.
 
 8. **People, priority and target date.** People and an epic's target date
    come from the fields that TSK-1792 adds. Until a version with TSK-1792 is
@@ -235,7 +270,12 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    A commit that is not on the first-parent history of `main` is refused.
    Readiness reads the working tree; when the checkout is not the named
    commit, readiness is `null` with `source_old`, and an open task without
-   a branch is `unknown`.
+   a branch is `unknown`. In a partial clone readiness is `null` with the
+   reason, and no Git call of the export may fetch a missing object. When
+   HEAD or `main` moves while the export reads, it fails and asks for a
+   new run, so one board never mixes two versions. `-o <file>` writes a
+   new file beside the target and renames it over the target when it is
+   whole; a link at the target is replaced, never written through.
 
    Times of reviews, full test runs and the last fix of a pull request are
    facts in UTC, or `null` with `no_time`; no other time stands in for a
@@ -252,9 +292,11 @@ field reference is `docs/architecture/work-boards.md`, and an example is
     read uses the existing bounded `gh` route in
     `crates/codeflow-core/src/ceremony/host.rs`. `board check` parses with
     the strict JSON reader (`strict_json`), which refuses duplicate keys,
-    then deserializes into types that refuse unknown fields, then
-    recomputes the digest. No JSON Schema crate is added; the JSON Schema
-    file is published for other tools and tested against the example.
+    then checks the document against the published JSON Schema file with
+    CodeFlow's own schema walker, then deserializes into types that refuse
+    unknown fields, then recomputes the digest. No JSON Schema crate is
+    added. The walker refuses a schema keyword it does not know, so the
+    file and the check cannot drift apart.
 
 11. **Scope of `board/v1`.** `board/v1` is new and has never been released,
     so this first format holds everything listed above. `board-change-set/v1`
@@ -262,10 +304,21 @@ field reference is `docs/architecture/work-boards.md`, and an example is
     apply` (TSK-1744).
 
 12. **What the online export adds.** Online, the export also reads the
-    newest hosted check result of the `main` commit read (`main_test`) and
-    the open pull requests with their head branch, head commit, draft flag
-    and the task the branch names (`pull_requests`). Offline both are
+    result of the full test check on the `main` commit read (`main_test`)
+    and the open pull requests with their head branch, head commit, draft
+    flag and the task the branch names (`pull_requests`). Offline both are
     `null` with the key `host_not_read`.
+    - The project names its full test check in `.codeflow/project.toml`
+      as `[board] full_test_check`. Only the check of that name counts,
+      on a head commit and on `main`; the combined state of all checks
+      never does. Without the setting, a hosted test is `null` with
+      `no_full_test` and the reason names the setting.
+    - Four fields of a pull request come with TSK-1831: `base_branch`,
+      `mergeable`, `required_checks` and `approved_commit`. Until then
+      each is `null` with `not_supported_by_version`.
+    - A host error is shown as a fixed sentence, such as "the host could
+      not be asked through gh". The text `gh` printed is never shown,
+      since it can carry an address or an account.
 
 ## Consequences
 

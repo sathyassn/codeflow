@@ -42,7 +42,7 @@
         "source_old", "host_not_read", "host_failed",
         "record_complete", "record_cancelled", "record_blocked", "waiting",
         "finished_on_branch", "proof_unknown", "proof_not_done", "standing", "no_count",
-        "not_checked", "records_merge", "no_time"
+        "not_checked", "records_merge", "no_time", "no_closeout"
       ]
     },
     "reason": {
@@ -340,8 +340,16 @@
         "facts": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["branch_head", "merge_on_main", "approved_commit", "last_full_test"],
+          "required": ["branch_head", "subject", "closeout", "merge_on_main", "approved_commit", "last_full_test"],
           "properties": {
+            "subject": {
+              "description": "The first line of the message of the branch head commit; null with no_branch when there is no branch.",
+              "$ref": "#/$defs/factString"
+            },
+            "closeout": {
+              "description": "The text under the Closeout heading of the record, without its comment; null with no_closeout when it is empty.",
+              "$ref": "#/$defs/factString"
+            },
             "branch_head": {
               "$ref": "#/$defs/fact",
               "properties": {
@@ -455,14 +463,26 @@
     "pullRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["number", "head_branch", "head_commit", "draft", "task", "last_fix_at"],
+      "required": ["number", "head_branch", "head_commit", "draft", "task", "last_fix_at", "base_branch", "mergeable", "required_checks", "approved_commit"],
       "properties": {
         "number": { "type": "integer", "minimum": 1 },
         "head_branch": { "type": "string" },
         "head_commit": { "$ref": "#/$defs/commit" },
         "draft": { "type": "boolean" },
         "task": { "$ref": "#/$defs/nullableString" },
-        "last_fix_at": { "$ref": "#/$defs/timeFact" }
+        "last_fix_at": { "$ref": "#/$defs/timeFact" },
+        "base_branch": { "$ref": "#/$defs/laterFact" },
+        "mergeable": { "$ref": "#/$defs/laterFact" },
+        "required_checks": { "$ref": "#/$defs/laterFact" },
+        "approved_commit": { "$ref": "#/$defs/laterFact" }
+      }
+    },
+    "laterFact": {
+      "description": "A field this version does not read: null with not_supported_by_version. The host reads for it come with TSK-1831.",
+      "$ref": "#/$defs/fact",
+      "properties": {
+        "value": { "type": "null" },
+        "missing": { "$ref": "#/$defs/reason", "properties": { "key": { "const": "not_supported_by_version" } } }
       }
     },
     "counts": {

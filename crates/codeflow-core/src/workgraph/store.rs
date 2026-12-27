@@ -280,36 +280,43 @@ impl MarkdownStore {
         Ok((record, body.to_string()))
     }
 
-    /// Read one task record file: the record and its body. Unlike a scan,
-    /// a damaged file fails alone, so a caller can list it and go on.
+    /// Read one task record file, `relative` to the checkout at `root`: the
+    /// record and its body. Unlike a scan, a damaged file fails alone, so a
+    /// caller can list it and go on. An error names the file by `relative`
+    /// only.
     ///
     /// # Errors
-    /// When the file cannot be read or its front matter is not a task.
-    pub fn read_task_file(path: &Path) -> Result<(Task, String), StoreError> {
-        Self::read_limited_record(path)
+    /// When a part of the path is a link, the file cannot be read or its
+    /// front matter is not a task.
+    pub fn read_task_file(root: &Path, relative: &str) -> Result<(Task, String), StoreError> {
+        Self::read_limited_record(root, relative)
     }
 
     /// Read one epic record file ([`Self::read_task_file`]).
     ///
     /// # Errors
-    /// When the file cannot be read or its front matter is not an epic.
-    pub fn read_epic_file(path: &Path) -> Result<(Epic, String), StoreError> {
-        Self::read_limited_record(path)
+    /// When a part of the path is a link, the file cannot be read or its
+    /// front matter is not an epic.
+    pub fn read_epic_file(root: &Path, relative: &str) -> Result<(Epic, String), StoreError> {
+        Self::read_limited_record(root, relative)
     }
 
-    /// [`Self::read_record`], refusing a file larger than the board's limit
-    /// (`board::FILE_LIMIT`) before it is read to its end.
+    /// [`Self::read_record`] through `board::read_in_checkout`: no link in
+    /// any part of the path, and a file larger than the board's limit
+    /// (`board::FILE_LIMIT`) is refused before it is read to its end.
     fn read_limited_record<T: serde::de::DeserializeOwned>(
-        path: &Path,
+        root: &Path,
+        relative: &str,
     ) -> Result<(T, String), StoreError> {
-        let bytes = crate::board::read_limited(path)?;
+        let shown = relative;
+        let bytes = crate::board::read_in_checkout(root, relative)?;
         let content = String::from_utf8(bytes).map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
             )
         })?;
-        Self::parse_record(&path.display().to_string(), &content)
+        Self::parse_record(shown, &content)
     }
 
     /// Parse the text of a task record read from elsewhere, such as the tree

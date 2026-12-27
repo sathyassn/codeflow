@@ -118,12 +118,20 @@ fn file_form(value: serde_json::Value) -> Vec<u8> {
 #[test]
 fn ids_are_ordered_by_their_number_as_the_export_orders_them() {
     let mut value = example();
-    value["tasks"][0]["id"] = serde_json::json!("TSK-99");
-    value["tasks"][1]["id"] = serde_json::json!("TSK-100");
-    check::check(&file_form(value.clone())).expect("TSK-99 before TSK-100 passes");
+    value["tasks"][0]["id"] = serde_json::json!("TSK-999");
+    value["tasks"][1]["id"] = serde_json::json!("TSK-1000");
+    check::check(&file_form(value.clone())).expect("TSK-999 before TSK-1000 passes");
     let tasks = value["tasks"].as_array_mut().unwrap();
     tasks.swap(0, 1);
     refused(&file_form(value), "$.tasks", "not sorted");
+}
+
+#[test]
+fn board_check_refuses_what_the_schema_refuses() {
+    // The schema allows TSK- with three or more digits; TSK-99 is refused.
+    let mut value = example();
+    value["tasks"][0]["id"] = serde_json::json!("TSK-99");
+    refused(&file_form(value), "$.tasks[0].id", "does not match");
 }
 
 #[test]

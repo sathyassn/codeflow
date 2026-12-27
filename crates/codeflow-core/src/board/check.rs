@@ -2,7 +2,7 @@
 //! what the export writes.
 //!
 //! The order of the checks: strict JSON (a key written twice is refused),
-//! the typed read (every struct refuses an unknown field, and no field has
+//! the `board/v1` JSON Schema (`board::schema`), the typed read (every struct refuses an unknown field, and no field has
 //! a default, so a missing stamp field is refused), the schema name, the
 //! fact rule (a value or the reason it is missing, never both or neither),
 //! the order of lists, the counts, the digest, and last the file bytes.
@@ -23,6 +23,7 @@ pub struct Refusal {
 ///
 /// # Errors
 /// Every refusal found. A document that does not parse returns only that.
+#[allow(clippy::too_many_lines)]
 pub fn check(bytes: &[u8]) -> Result<Board, Vec<Refusal>> {
     let refuse = |path: &str, detail: String| Refusal {
         path: path.to_string(),
@@ -31,6 +32,14 @@ pub fn check(bytes: &[u8]) -> Result<Board, Vec<Refusal>> {
     let value: serde_json::Value = crate::strict_json::parse_strict_json(bytes)
         .map_err(|error| vec![refuse("$", format!("not valid JSON for board/v1: {error}"))])?;
     let mut found = Vec::new();
+    // What the schema refuses is refused here too, patterns included.
+    for error in super::schema::validate(&value) {
+        let (path, detail) = error.split_once(": ").unwrap_or(("$", error.as_str()));
+        found.push(refuse(
+            path,
+            format!("the board/v1 schema refuses this: {detail}"),
+        ));
+    }
     facts(&value, "$", &mut found);
     let board: Board = serde_json::from_value(value)
         .map_err(|error| vec![refuse("$", format!("not the board/v1 form: {error}"))])?;

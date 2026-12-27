@@ -157,12 +157,13 @@ pub(super) fn blob_at(
         Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(error) => return Err(format!("cannot read {path} at {commit}: {error}")),
     };
-    let blob = repo
-        .find_blob(entry.id())
+    // Under the board's limit: the size comes from the object header, so a
+    // larger record is refused before it is read.
+    let bytes = crate::board::read_blob_limited(repo, entry.id())
         .map_err(|error| format!("cannot read {path} at {commit}: {error}"))?;
-    let text = std::str::from_utf8(blob.content())
-        .map_err(|error| format!("cannot decode {path} at {commit}: {error}"))?;
-    Ok(Some(text.to_string()))
+    let text = String::from_utf8(bytes)
+        .map_err(|error| format!("cannot decode {path} at {commit}: {}", error.utf8_error()))?;
+    Ok(Some(text))
 }
 
 /// The UTF-8 text of `path` at the commit `revision` names in the
@@ -6480,6 +6481,24 @@ mod tests {
         assert_eq!(paths.len(), 2);
         assert_ne!(paths[0], paths[1]);
     }
+    #[test]
+    fn a_record_blob_larger_than_4_mib_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let limit = usize::try_from(crate::board::FILE_LIMIT).unwrap();
+        let fits = vec![b'x'; limit];
+        let larger = vec![b'x'; limit + 1];
+        let (repo, oid) = crate::git::repo_with_tree(
+            dir.path(),
+            &[
+                (b"fits.md", fits.as_slice()),
+                (b"larger.md", larger.as_slice()),
+            ],
+        );
+        assert!(blob_at(&repo, oid, "fits.md").unwrap().is_some());
+        let error = blob_at(&repo, oid, "larger.md").unwrap_err();
+        assert!(error.contains("larger than"), "{error}");
+    }
+
     #[test]
     fn r16_blob_read_distinguishes_absence_from_failure() {
         let dir = tempfile::tempdir().unwrap();

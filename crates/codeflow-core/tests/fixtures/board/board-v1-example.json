@@ -1,12 +1,12 @@
 {
   "counts": {
-    "done": 2,
-    "not_proven": 0,
+    "done": 1,
+    "not_proven": 1,
     "tasks": 7,
     "unknown": 0
   },
   "damaged_records": [],
-  "digest": "sha256:0fcd4f36ed840fe708fbf3bfa8f67bfe7fed9b47f3c5a731fb4bca1ff57e0950",
+  "digest": "sha256:c832067352ffd8ab268b26839533b11c152d8ee0aa1013dd459547d92410bb59",
   "epics": [
     {
       "blockers": {
@@ -210,6 +210,12 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": null,
+          "source": "record:project-management/tasks/TSK-1736.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": "Merged to `main` via PR #1019 (`308201299`).\n\n```yaml\nacceptance:\n  reviewed: fa50a8d306c993de6bb17620dc0233ba19368fb7\n  review: \"PR #1019 merged to main at 308201299239662aa63afbfde586a933aac8d571 (PR head 1502945f256337ad6259502cbb467112c37888b1); prior review findings (1B/1H/2M at 7981b5884766) were resolved and the assembled v4.1.0 changelog merged cleanly to main; closeout first bound at parent 64968f1321292c1c222ffefa82be79e494424709 which carries the merged commit. The binding was made again on this head because more than this record changed after that first commit: reviewed now names fa50a8d306c993de6bb17620dc0233ba19368fb7, the parent of this closeout commit, whose history holds the delivery. This is a new binding only; no new review was made.\"\n  criteria:\n    AC-1: verified | PR #1019 (308201299) folded all 18 pending changelog.d fragments (19 entries: 6 minor, 13 patch) into CHANGELOG.md under ## [4.1.0] above ## [4.0.0], removed all 18 consumed fragment files, and left all coupled 4.1.0 version stamps and Cargo.lock untouched\n    AC-2: verified | PR #1019 (308201299) sanitized two assembled patch entries in CHANGELOG.md so public changelog and release notes contain no guard-bypass reproduction examples, raw system paths, personal names, or AI attributions while preserving bold labels and impact markers\n    AC-3: verified | (journey) PR #1019 (308201299) passed scripts/release.py check-state, release-notes (14,872 bytes vs 125,000 limit), check-pr, check-local, preflight, and python3 -B -m unittest scripts/test_release.py (272 tests OK) at 1502945f2563\n    AC-4: verified | PR #1019 (308201299) passed codeflow validate --docs (995 records clean), codeflow ids check, and codeflow ci --base origin/main --head HEAD --into main (15 checks passed, 0 blocking) at 1502945f2563\n  journey: verified | PR #1019 verified AC-3 release-script checks and release-notes rendering at 1502945f2563 and merged to main at 308201299; this records-only closeout re-verifies codeflow validate --docs and codeflow ci against origin/main\n  not_verified: \"no release scripts or unit tests were re-run during this records-only closeout; PR #1019 changelog assembly is already merged on main at 308201299\"\n  follow_ups: \"none: PR #1019 merged cleanly to main at 308201299 and v4.1.0 release changelog assembly is complete\"\n  verdict: approved\n```",
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -220,28 +226,34 @@
           "visibility": "this_machine"
         },
         "merge_on_main": {
-          "missing": null,
-          "source": "git",
-          "value": {
-            "commit": "1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf",
-            "found_by": "reviewed_commit",
-            "pr": 1054,
-            "time": "2026-12-23T05:48:56Z",
-            "witness": "fa50a8d306c993de6bb17620dc0233ba19368fb7"
+          "missing": {
+            "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf changes only files under project-management/, so it proves no work",
+            "key": "records_merge"
           },
+          "source": "git",
+          "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1736",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1736",
-      "not_proven": false,
+      "not_proven": true,
       "on_main": {
         "reasons": [
           {
-            "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf",
-            "key": "merge_found"
+            "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf changes only files under project-management/, so it proves no work",
+            "key": "records_merge"
           }
         ],
-        "value": "proven"
+        "value": "not_found"
       },
       "people": {
         "missing": {
@@ -268,8 +280,8 @@
       "ready_to_merge": {
         "reasons": [
           {
-            "detail": "the task is on main",
-            "key": "merge_found"
+            "detail": "no branch head",
+            "key": "no_branch"
           }
         ],
         "value": "no"
@@ -283,15 +295,15 @@
       "state": {
         "reasons": [
           {
-            "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf",
-            "key": "merge_found"
+            "detail": "the record says complete",
+            "key": "record_complete"
           },
           {
-            "detail": "the merge 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf that first brought the reviewed commit to main changes only records; the work itself reached main by a merge that names no task",
+            "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf changes only files under project-management/, so it proves no work",
             "key": "records_merge"
           }
         ],
-        "value": "done"
+        "value": "to_do"
       },
       "title": "Assemble v4.1.0 CHANGELOG from changelog.d fragments"
     },
@@ -323,6 +335,15 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": {
+            "detail": "the record has no text under its Closeout heading",
+            "key": "no_closeout"
+          },
+          "source": "record:project-management/tasks/TSK-1740.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -340,6 +361,15 @@
           "source": "git",
           "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1740",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1740",
@@ -431,6 +461,15 @@
           },
           "visibility": "this_machine"
         },
+        "closeout": {
+          "missing": {
+            "detail": "the record has no text under its Closeout heading",
+            "key": "no_closeout"
+          },
+          "source": "record:project-management/tasks/TSK-1741.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -448,6 +487,12 @@
           "source": "git",
           "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": null,
+          "source": "git",
+          "value": "Merge pull request #1061 from sathyassn/docs/public-plan-20261224",
+          "visibility": "this_machine"
         }
       },
       "id": "TSK-1741",
@@ -544,6 +589,15 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": {
+            "detail": "the record has no text under its Closeout heading",
+            "key": "no_closeout"
+          },
+          "source": "record:project-management/tasks/TSK-1742.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -561,6 +615,15 @@
           "source": "git",
           "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1742",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1742",
@@ -657,6 +720,15 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": {
+            "detail": "the record has no text under its Closeout heading",
+            "key": "no_closeout"
+          },
+          "source": "record:project-management/tasks/TSK-1743.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -674,6 +746,15 @@
           "source": "git",
           "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1743",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1743",
@@ -773,6 +854,15 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": {
+            "detail": "the record has no text under its Closeout heading",
+            "key": "no_closeout"
+          },
+          "source": "record:project-management/tasks/TSK-1744.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": null,
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -790,6 +880,15 @@
           "source": "git",
           "value": null,
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1744",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1744",
@@ -893,6 +992,12 @@
           "value": null,
           "visibility": null
         },
+        "closeout": {
+          "missing": null,
+          "source": "record:project-management/tasks/TSK-1749.md@e63d24f157b5c9ab1b84fe993d1057434d91f862",
+          "value": "Merged to `main` via PR #1030 (`9b4a5c048662`, tagged `v4.1.0`).\n\n```yaml\nacceptance:\n  reviewed: 01ac02498ecedc7e1dee8a9a0acb0f83c8a88dc3\n  review: \"PR #1030 merged to main at 9b4a5c048662cb21935cc6054d863f099b9908c2 (v4.1.0, reviewed PR head f28132d828330f7b3b89c7f9ef23d20b26f624df); independent reviewer approved whole unit at f28132d828330f7b3b89c7f9ef23d20b26f624df; closeout first bound at parent 64968f1321292c1c222ffefa82be79e494424709 which carries the merged commit. The binding was made again on this head because more than this record changed after that first commit: reviewed now names 01ac02498ecedc7e1dee8a9a0acb0f83c8a88dc3, the parent of this closeout commit, whose history holds the delivery. This is a new binding only; no new review was made.\"\n  criteria:\n    AC-1: verified | PR #1030 (9b4a5c048662) excluded read-only Go subcommands (list, test, vet, env, version) from conservative_read_roots in crates/codeflow-core/src/security/interpreter.rs while keeping go build -o out.bin . conservatively inspected; readonly_go_subcommands_skip_conservative_archive_and_glob_probes (1 passed) and guard_batch_part2 (5 passed) passed at f28132d82833\n    AC-2: verified | PR #1030 (9b4a5c048662) routed temporary scratch paths in crates/codeflow-core/src/hooks/git_guard.rs sed_grammar_tests through shell_quote_path and portable_slashed so Windows backslashes are not stripped; sed_grammar_tests (31 passed) passed at f28132d82833\n    AC-3: verified | PR #1030 (9b4a5c048662) calibrated test_large_single_quoted_python_heredoc_evaluates_fast in crates/codeflow-core/src/hooks/exec_guard.rs to 15s on debug, Windows, or LLVM_PROFILE_FILE while preserving the 2s release ceiling and tamper blocking; test passed (1 passed, 11.68s) at f28132d82833\n    AC-4: verified | (journey) PR #1030 (9b4a5c048662) passed cargo fmt --all -- --check, cargo clippy --workspace --all-targets -- -D warnings, codeflow validate --docs, codeflow test --mode quick (7/7 targets, run e18ef874-33da-43ba-9a18-c6b0279006e1), scripts/release.py check-state (v4.1.0 ok), and gitleaks dir . at f28132d82833, then merged to main at 9b4a5c048662 (v4.1.0)\n  journey: verified | PR #1030 verified AC-4 documentation, release-state, secret-scan, formatting, clippy, and quick-gate checks at f28132d82833 and merged to main at 9b4a5c048662 (v4.1.0); this records-only closeout re-verifies codeflow validate --docs and codeflow ci against origin/main\n  not_verified: \"no cargo or rustc tests were re-run during this records-only closeout; PR #1030 code and tests are already merged on main at 9b4a5c048662\"\n  follow_ups: \"none: PR #1030 merged cleanly to main at 9b4a5c048662 (v4.1.0); exec-guard pipe parsing remains tracked separately under TSK-1750\"\n  verdict: approved\n```",
+          "visibility": "repository"
+        },
         "last_full_test": {
           "missing": {
             "detail": "no full test run of the branch head under the CodeFlow home on this machine",
@@ -913,6 +1018,15 @@
             "witness": null
           },
           "visibility": "repository"
+        },
+        "subject": {
+          "missing": {
+            "detail": "no local or remote-tracking branch carries TSK-1749",
+            "key": "no_branch"
+          },
+          "source": "git",
+          "value": null,
+          "visibility": null
         }
       },
       "id": "TSK-1749",

@@ -218,8 +218,9 @@ pub struct CountView {
     pub now: Fact<CountReading>,
 }
 
-/// `measured`: a command or file gave the number. `reported`: a person
-/// typed it. `unknown`: no source, or the number is too old.
+/// `measured`: this program counted the number itself; no count does that
+/// yet. `reported`: the number comes from a count file, whatever source the
+/// file names. `unknown`: no source, or the number is too old.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CountTrust {
@@ -311,6 +312,12 @@ pub enum YesNo {
 #[serde(deny_unknown_fields)]
 pub struct TaskFactsView {
     pub branch_head: Fact<BranchHead>,
+    /// The first line of the message of the branch head commit; `null`
+    /// with `no_branch` when there is no branch.
+    pub subject: Fact<String>,
+    /// The text under the record's Closeout heading, without its HTML
+    /// comment; `null` with `no_closeout` when nothing is written there.
+    pub closeout: Fact<String>,
     pub merge_on_main: Fact<super::merge::MergeOnMain>,
     pub approved_commit: Fact<Approval>,
     pub last_full_test: Fact<TestRun>,
@@ -366,8 +373,10 @@ pub struct TestRun {
     pub result: TestResult,
     pub run: String,
     /// When the run ended, UTC. Hosted checks: the newest completion time
-    /// the host gives for the head's checks. A local run: `null` with
-    /// `no_time`, because `run.json` holds no time.
+    /// the host gives for the head's checks. A local run: the time its
+    /// `run.json` was written on this machine, since the record holds no
+    /// time of its own; `null` with `no_time` when that cannot be read. A
+    /// run more than 24 hours before `as_of` does not make a task ready.
     pub time: Fact<String>,
 }
 
@@ -393,7 +402,20 @@ pub struct PullRequest {
     /// push time for that commit. A commit's own time is never used: it
     /// can be older than the push.
     pub last_fix_at: Fact<String>,
+    /// The four fields below are not read by this version: each is `null`
+    /// with `not_supported_by_version`. The host reads for them come with
+    /// TSK-1831. The branch the pull request goes into.
+    pub base_branch: Fact<String>,
+    /// Whether the host can merge the pull request.
+    pub mergeable: Fact<YesNo>,
+    /// The result of the required checks at the head commit.
+    pub required_checks: Fact<TestResult>,
+    /// The commit the newest approving review names.
+    pub approved_commit: Fact<String>,
 }
+
+/// The fixed reason of a pull request field that comes with TSK-1831.
+pub const LATER_FIELD: &str = "this version does not read it; it comes with TSK-1831";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

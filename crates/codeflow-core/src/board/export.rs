@@ -166,7 +166,11 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
         .find_commit(commit)
         .and_then(|c| c.tree())
         .map_err(|e| format!("cannot read the tree of {commit}: {e}"))?;
+    // A link's blob holds its target, never a record: it is damaged.
     let text = |entry: &git2::TreeEntry<'_>| {
+        if entry.filemode() == i32::from(git2::FileMode::Link) {
+            return Err("a symbolic link; CodeFlow never reads records through one".to_string());
+        }
         super::read_blob_limited(repo, entry.id())
             .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
     };
@@ -297,6 +301,77 @@ fn status_of(text: &str) -> Option<RecordStatus> {
 }
 
 /// The `reviewed` commit of the active acceptance block of a record body.
+/// The task records among the damaged ones, with the epic their path names
+/// (`project-management/epics/<id>/tasks/`), when it names one.
+/// Where a full test result would have come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TestSource {
+    /// The local runs under the `CodeFlow` home.
+    #[default]
+    GateRuns,
+    /// A check on the host.
+    Host,
+}
+
+/// A damaged entry for a record list that cannot be read.
+fn unread_list(folder: &str, error: &std::io::Error) -> DamagedRecord {
+    DamagedRecord {
+        path: folder.to_string(),
+        error: format!("the list of records cannot be read ({:?})", error.kind()),
+    }
+}
+
+/// The damaged entries that may be task records: a task file, or a list
+/// or folder that may hold some. A task file under a nested epic names its
+/// epic; any other entry may belong to any epic.
+fn unread_tasks(damaged: &[DamagedRecord]) -> Vec<state::UnreadTask> {
+    damaged
+        .iter()
+        .filter_map(|record| {
+            let path = record.path.as_str();
+            let nested = path
+                .strip_prefix("project-management/epics/")
+                .and_then(|rest| rest.split_once("/tasks/"))
+                .map(|(epic, _)| epic.to_string());
+            let flat = path.starts_with("project-management/tasks/");
+            // A list, a folder or a linked epic folder, never an epic record.
+            let folder = path.starts_with("project-management")
+                && Path::new(path)
+                    .extension()
+                    .is_none_or(|extension| extension != "md");
+            (nested.is_some() || flat || folder).then(|| state::UnreadTask {
+                path: path.to_string(),
+                epic: nested,
+            })
+        })
+        .collect()
+}
+
+/// The text of the record at `path` on `commit`, read under the size limit.
+/// `Ok(None)` when the commit has no such file.
+fn record_text_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<String>, String> {
+    let tree = repo
+        .find_commit(commit)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| format!("cannot read {path} at {commit}: {}", error.message()))?;
+    let entry = match tree.get_path(Path::new(path)) {
+        Ok(entry) => entry,
+        Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "cannot read {path} at {commit}: {}",
+                error.message()
+            ))
+        }
+    };
+    super::refuse_link_entry(&entry, path, commit)?;
+    let bytes = super::read_blob_limited(repo, entry.id())
+        .map_err(|failure| format!("cannot read {path} at {commit}: {failure}"))?;
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| format!("cannot read {path} at {commit}: not UTF-8 text"))
+}
+
 fn reviewed_of(body: &str) -> Option<String> {
     crate::workgraph::record_text::acceptance_blocks(body)
         .into_iter()
@@ -309,7 +384,10 @@ fn reviewed_of(body: &str) -> Option<String> {
 /// CHECK: `testing::delivery::durable_relative` is `pub`; run.json fields
 /// `revision`, `mode`, `passed`, `complete`, `outcomes[].name/state`.
 struct GateRuns {
-    by_revision: BTreeMap<String, Vec<(String, serde_json::Value)>>,
+    /// Revision -> its full runs: the run folder, `run.json`, and when that
+    /// file was written on this machine (epoch seconds; the record holds no
+    /// time of its own).
+    by_revision: BTreeMap<String, Vec<(String, serde_json::Value, Option<i64>)>>,
     unreadable: Option<String>,
 }
 
@@ -329,14 +407,35 @@ fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
         };
     };
     let dir = gate_runs_dir(repo_root, home);
-    let mut by_revision: BTreeMap<String, Vec<(String, serde_json::Value)>> = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return GateRuns {
-            by_revision,
-            unreadable: None, // no runs yet
-        };
+    let mut by_revision: BTreeMap<String, Vec<(String, serde_json::Value, Option<i64>)>> =
+        BTreeMap::new();
+    // Only a folder that does not exist means no runs yet. Any other
+    // failure, of the folder or of one entry, is named, so a test result
+    // that cannot be read never reads as no test.
+    let unreadable = |error: &std::io::Error| GateRuns {
+        by_revision: BTreeMap::new(),
+        unreadable: Some(format!(
+            "the folder of test runs cannot be read ({:?})",
+            error.kind()
+        )),
     };
-    let mut names: Vec<_> = entries.flatten().map(|e| e.file_name()).collect();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return GateRuns {
+                by_revision,
+                unreadable: None,
+            };
+        }
+        Err(error) => return unreadable(&error),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        match entry {
+            Ok(entry) => names.push(entry.file_name()),
+            Err(error) => return unreadable(&error),
+        }
+    }
     names.sort();
     for name in names {
         let path = dir.join(&name).join("run.json");
@@ -349,48 +448,23 @@ fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
         if value["mode"] != "full" {
             continue;
         }
+        let written = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|age| i64::try_from(age.as_secs()).ok());
         if let Some(revision) = value["revision"].as_str() {
-            by_revision
-                .entry(revision.to_string())
-                .or_default()
-                .push((name.to_string_lossy().into_owned(), value.clone()));
+            by_revision.entry(revision.to_string()).or_default().push((
+                name.to_string_lossy().into_owned(),
+                value.clone(),
+                written,
+            ));
         }
     }
     GateRuns {
         by_revision,
         unreadable: None,
     }
-}
-
-/// Whether `commit` changes, against its first parent, at least one file
-/// and only files under `project-management/`. False when it cannot be
-/// read, so an unreadable merge never gets the records note.
-fn changes_only_records(repo: &Repository, commit: Oid) -> bool {
-    let Ok(commit) = repo.find_commit(commit) else {
-        return false;
-    };
-    let Ok(parents) = crate::workgraph::history::parents(repo, &commit) else {
-        return false;
-    };
-    let Some(first) = parents.first() else {
-        return false;
-    };
-    let Ok(parent) = repo.find_commit(*first) else {
-        return false;
-    };
-    let (Ok(old), Ok(new)) = (parent.tree(), commit.tree()) else {
-        return false;
-    };
-    let Ok(diff) = repo.diff_tree_to_tree(Some(&old), Some(&new), None) else {
-        return false;
-    };
-    diff.deltas().len() > 0
-        && diff.deltas().all(|delta| {
-            [delta.old_file().path(), delta.new_file().path()]
-                .into_iter()
-                .flatten()
-                .all(|path| path.starts_with("project-management"))
-        })
 }
 
 /// The head and each ancestor reached through single-parent commits that
@@ -434,20 +508,6 @@ fn head_equivalents(repo: &Repository, head: Oid, record: &str) -> Vec<String> {
     out
 }
 
-/// Whether `text` is `YYYY-MM-DDTHH:MM:SSZ`, the one time form the board
-/// writes and `--as-of` accepts, so times compare as text.
-fn is_utc_second(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    bytes.len() == 20
-        && bytes.iter().enumerate().all(|(at, byte)| match at {
-            4 | 7 => *byte == b'-',
-            10 => *byte == b'T',
-            13 | 16 => *byte == b':',
-            19 => *byte == b'Z',
-            _ => byte.is_ascii_digit(),
-        })
-}
-
 /// The time a review in the record was given: the committer time of the
 /// commit that first wrote it. `own` is the branch's own commits, newest
 /// first; the scan goes back while the record names `reviewed` and keeps
@@ -455,16 +515,16 @@ fn is_utc_second(text: &str) -> bool {
 /// A review that only `main`'s record names has no branch commit: `None`.
 fn record_review_time(
     repo: &Repository,
-    repo_root: &Path,
     own: &[String],
     record: &str,
     reviewed: &str,
 ) -> Option<String> {
     let mut oldest = None;
     for commit in own {
-        let text = crate::workgraph::acceptance::text_at(repo_root, commit, record)
+        // Under the size limit, from the repository already open.
+        let text = Oid::from_str(commit)
             .ok()
-            .flatten();
+            .and_then(|oid| record_text_at(repo, oid, record).ok().flatten());
         if text.as_deref().and_then(reviewed_of).as_deref() != Some(reviewed) {
             break; // older commits do not record this review
         }
@@ -513,6 +573,10 @@ pub struct TaskInput {
     pub source: String,
     /// `(full ref, short branch name, head)`.
     pub head: Result<Option<(String, String, Oid)>, String>,
+    /// The first line of the message of the branch head commit.
+    pub subject: Option<String>,
+    /// The record's Closeout text (`record_text::closeout_text`).
+    pub closeout: Option<String>,
     /// See `state::TaskFacts::head_equivalents`.
     pub head_equivalents: Vec<String>,
     pub own_commits: bool,
@@ -522,11 +586,12 @@ pub struct TaskInput {
     /// The approval in force: the record's, the host's, or a disagreement.
     pub approval: Result<Option<Approval>, String>,
     pub full_test: Option<TestRun>,
+    /// Why the full test is not known, when no run counts and a source that
+    /// could give one does not count or cannot be read: the source, then
+    /// the reason (online: no named full test check; offline: the folder of
+    /// test runs cannot be read).
+    pub full_test_unknown: Option<(TestSource, String)>,
     pub lookup: Lookup,
-    /// The merge found by `reviewed_commit`, when that merge changes only
-    /// records. Kept as a commit so an online `host_pr` answer that
-    /// replaces the lookup drops the note.
-    pub records_merge: Option<String>,
     /// Why readiness was not read (`--at` names a commit the checkout is
     /// not at).
     pub readiness_unread: Option<String>,
@@ -545,8 +610,10 @@ impl TaskInput {
             .map(|(_, _, oid)| oid)
     }
 
+    /// The facts the rules read; `as_of` is the time evidence ages against.
     #[must_use]
-    pub fn facts(&self) -> TaskFacts {
+    pub fn facts(&self, as_of: Option<i64>) -> TaskFacts {
+        let time_of = |time: &Fact<String>| time.value.as_deref().and_then(super::utc_second_secs);
         TaskFacts {
             id: self.id.clone(),
             epic: self.epic.clone(),
@@ -559,21 +626,23 @@ impl TaskInput {
             head_equivalents: self.head_equivalents.clone(),
             own_commits: self.own_commits,
             merge: self.lookup.clone(),
-            merge_records_only: match &self.lookup {
-                Lookup::Found(found) => {
-                    found.found_by == merge::FoundBy::ReviewedCommit
-                        && self.records_merge.as_deref() == Some(found.commit.as_str())
-                }
-                _ => false,
-            },
             approved: self
                 .approval
                 .clone()
                 .map(|a| a.map(|approval| approval.commit)),
-            full_test: Ok(self.full_test.as_ref().map(|run| FullTest {
-                commit: run.commit.clone(),
-                passed: run.result == TestResult::Passed,
-            })),
+            approved_at: match &self.approval {
+                Ok(Some(approval)) => time_of(&approval.time),
+                _ => None,
+            },
+            as_of,
+            full_test: match (&self.full_test, &self.full_test_unknown) {
+                (None, Some((_, why))) => Err(why.clone()),
+                (run, _) => Ok(run.as_ref().map(|run| FullTest {
+                    commit: run.commit.clone(),
+                    passed: run.result == TestResult::Passed,
+                    at: time_of(&run.time),
+                })),
+            },
             readiness_holds: self.readiness_holds,
             readiness_unread: self.readiness_unread.clone(),
         }
@@ -595,6 +664,9 @@ pub struct Gathered {
     pub damaged: Vec<DamagedRecord>,
     pub gate_runs_unreadable: Option<String>,
     pub main_tests: Result<BTreeMap<String, bool>, String>,
+    /// The task and epic records the goal is checked against, as
+    /// `codeflow goal check` reads them.
+    pub goal_records: Result<super::goal::Records, String>,
 }
 
 fn record_word(status: crate::models::TaskStatus) -> (RecordStatus, &'static str) {
@@ -638,6 +710,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     let shallow = repo.is_shallow();
 
     let mut main = main_ref(&repo);
+    let main_at_start = main.as_ref().map(|(name, tip, _)| (name.clone(), *tip));
     // `--at`: the board describes the named commit of main. The stamp, the
     // merge index, the main tests, the release tags, the goal and the
     // records are read at it; the working tree is not read.
@@ -686,22 +759,25 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     let runs = gate_runs(repo_root, home);
 
     // Records, one file at a time, so a damaged record does not hide the
-    // others. CHECK: `MarkdownStore` gains `pub fn read_task_file(path)`
-    // and `read_epic_file(path)` returning `(record, body)`; `scan` stops at
-    // the first error today.
+    // others. An error names the file by its path in the repository.
     let pm = repo_root.join("project-management");
     // A path from the tree of a named commit is already relative.
-    let relative = |path: &Path| {
-        path.strip_prefix(repo_root)
-            .unwrap_or(path)
-            .display()
-            .to_string()
+    // Joined with `/` on every system, as the contained walk reads it.
+    let relative = |path: &Path| match path.strip_prefix(repo_root) {
+        Ok(inside) => inside
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => path.display().to_string(),
     };
     let mut damaged = Vec::new();
     let mut task_records = Vec::new();
     let mut epics = Vec::new();
+    let goal_records;
     if let Some(commit) = named {
         let (task_texts, epic_texts) = records_at(&repo, commit)?;
+        goal_records = Ok(super::goal::Records::from_texts(&task_texts, &epic_texts));
         for (path, text) in task_texts {
             let parsed = text.and_then(|text| {
                 crate::workgraph::store::MarkdownStore::parse_task_text(&path, &text)
@@ -723,32 +799,76 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             }
         }
     } else {
-        for path in crate::workgraph::layout::task_record_files(&pm).unwrap_or_default() {
-            match crate::workgraph::store::MarkdownStore::read_task_file(&path) {
-                Ok(found) => task_records.push((path, found)),
-                Err(error) => damaged.push(DamagedRecord {
-                    path: relative(&path),
-                    error: error.to_string(),
-                }),
+        use crate::workgraph::layout;
+        use crate::workgraph::store::MarkdownStore;
+        goal_records = super::goal::Records::read(repo_root);
+        // A list that cannot be read, or a records folder that is a link,
+        // is named as damaged: it may hide records, so it never reads as
+        // an empty list.
+        if layout::records_folder_is_linked(&pm) {
+            damaged.push(DamagedRecord {
+                path: "project-management".to_string(),
+                error: "project-management or one of its folders is a symbolic link or \
+                        junction, or cannot be read; CodeFlow never reads records through one"
+                    .to_string(),
+            });
+        } else {
+            match layout::task_record_files(&pm) {
+                Ok(paths) => {
+                    for path in paths {
+                        let shown = relative(&path);
+                        match MarkdownStore::read_task_file(repo_root, &shown) {
+                            Ok(found) => task_records.push((path, found)),
+                            Err(error) => damaged.push(DamagedRecord {
+                                path: shown,
+                                error: error.to_string(),
+                            }),
+                        }
+                    }
+                }
+                Err(error) => damaged.push(unread_list("project-management/tasks", &error)),
             }
-        }
-        for path in crate::workgraph::layout::epic_record_files(&pm).unwrap_or_default() {
-            match crate::workgraph::store::MarkdownStore::read_epic_file(&path) {
-                Ok((epic, body)) => epics.push((path, epic, body)),
-                Err(error) => damaged.push(DamagedRecord {
-                    path: relative(&path),
-                    error: error.to_string(),
-                }),
+            match layout::epic_record_files(&pm) {
+                Ok(paths) => {
+                    for path in paths {
+                        let shown = relative(&path);
+                        match MarkdownStore::read_epic_file(repo_root, &shown) {
+                            Ok((epic, body)) => epics.push((path, epic, body)),
+                            Err(error) => damaged.push(DamagedRecord {
+                                path: shown,
+                                error: error.to_string(),
+                            }),
+                        }
+                    }
+                }
+                Err(error) => damaged.push(unread_list("project-management/epics", &error)),
+            }
+            // The lists leave out a link; it is named, so it hides nothing.
+            match layout::linked_record_entries(&pm) {
+                Ok(paths) => damaged.extend(paths.iter().map(|path| {
+                    DamagedRecord {
+                        path: relative(path),
+                        error: "a symbolic link or junction; CodeFlow never reads records \
+                            through one"
+                            .to_string(),
+                    }
+                })),
+                Err(error) => damaged.push(unread_list("project-management", &error)),
             }
         }
     }
     damaged.sort_by(|a, b| a.path.cmp(&b.path));
     epics.sort_by(|a, b| super::id_order(&a.1.id).cmp(&super::id_order(&b.1.id)));
 
-    let readiness = if readiness_unread.is_some() {
-        None
+    // A backlog that cannot be read is named as the reason, never taken as
+    // a backlog with no entries.
+    let (readiness, readiness_unread) = if readiness_unread.is_some() {
+        (None, readiness_unread)
     } else {
-        crate::workgraph::readiness::backlog(repo_root).ok()
+        match crate::workgraph::readiness::backlog(repo_root) {
+            Ok(backlog) => (Some(backlog), None),
+            Err(why) => (None, Some(format!("readiness cannot be read: {why}"))),
+        }
     };
     let suffix = if dirty { "+uncommitted" } else { "" };
 
@@ -763,28 +883,25 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             _ => false,
         };
         // The record at the branch head, for `needs_review` and approval.
-        let at_head = head_oid.and_then(|oid| {
-            crate::workgraph::acceptance::text_at(repo_root, &oid.to_string(), &rel)
-                .ok()
-                .flatten()
-        });
+        let at_head = head_oid.and_then(|oid| record_text_at(&repo, oid, &rel).ok().flatten());
         let reviewed = at_head
             .as_deref()
             .and_then(reviewed_of)
             .or_else(|| reviewed_of(&body));
-        let reviewed_oid = reviewed.as_deref().and_then(|s| Oid::from_str(s).ok());
-        let lookup = match &index {
-            Some(index) => index.lookup(&id, head_oid, reviewed_oid),
-            None => Lookup::Unknown("no main branch here".to_string()),
-        };
-        let records_merge = match &lookup {
-            Lookup::Found(found) if found.found_by == merge::FoundBy::ReviewedCommit => {
-                Oid::from_str(&found.commit)
-                    .ok()
-                    .filter(|oid| changes_only_records(&repo, *oid))
-                    .map(|oid| oid.to_string())
-            }
-            _ => None,
+        // A landing is found by the reviewed commit that the record on the
+        // commit of main read names, never by what a branch says.
+        let lookup = match (&index, &main) {
+            (Some(index), Some((_, tip, _))) => match record_text_at(&repo, *tip, &rel) {
+                Ok(on_main) => {
+                    let reviewed_on_main = on_main
+                        .as_deref()
+                        .and_then(reviewed_of)
+                        .and_then(|s| Oid::from_str(&s).ok());
+                    index.lookup(&repo, &id, head_oid, reviewed_on_main)
+                }
+                Err(why) => Lookup::Unknown(why),
+            },
+            _ => Lookup::Unknown("no main branch here".to_string()),
         };
         let equivalents = head_oid
             .map(|oid| head_equivalents(&repo, oid, &rel))
@@ -802,24 +919,31 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                 runs.by_revision
                     .get(&commit.to_string())
                     .and_then(|list| list.last())
-                    .map(|(run, value)| TestRun {
+                    .map(|(run, value, written)| TestRun {
                         commit: commit.to_string(),
                         kind: TestKind::LocalFull,
                         result: run_result(value),
                         run: run.clone(),
-                        time: missing(
-                            ReasonKey::NoTime,
-                            "the local run record holds no time",
-                            Some(&format!("run:{run}")),
-                            Some(Visibility::ThisMachine),
-                        ),
+                        time: match written {
+                            Some(seconds) => known(
+                                secs(*seconds),
+                                &format!("run:{run}"),
+                                Visibility::ThisMachine,
+                            ),
+                            None => missing(
+                                ReasonKey::NoTime,
+                                "the time the run record was written cannot be read",
+                                Some(&format!("run:{run}")),
+                                Some(Visibility::ThisMachine),
+                            ),
+                        },
                     })
             })
         });
         let review_time = match (&own, reviewed.as_deref()) {
             (Some(own), Some(commit)) => {
                 let own: Vec<String> = own.iter().map(Oid::to_string).collect();
-                record_review_time(&repo, repo_root, &own, &rel, commit)
+                record_review_time(&repo, &own, &rel, commit)
             }
             _ => None,
         }
@@ -838,7 +962,16 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             .as_ref()
             .and_then(|b| b.entries.iter().find(|e| e.task_id == id));
         let (record, word) = record_word(task.status);
+        let subject = match &head {
+            Ok(Some((_, _, oid))) => repo
+                .find_commit(*oid)
+                .ok()
+                .and_then(|commit| commit.summary().ok().flatten().map(str::to_string)),
+            _ => None,
+        };
         let input = TaskInput {
+            subject,
+            closeout: crate::workgraph::record_text::closeout_text(&body),
             id: id.clone(),
             title: task.title.clone(),
             epic: task.epic_id.clone(),
@@ -858,9 +991,16 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                 by: ApprovedBy::Record,
                 time: review_time,
             })),
+            // Runs that cannot be read leave the test unknown, never absent.
+            full_test_unknown: if full_test.is_none() {
+                runs.unreadable
+                    .clone()
+                    .map(|why| (TestSource::GateRuns, why))
+            } else {
+                None
+            },
             full_test,
             lookup,
-            records_merge,
             readiness_unread: readiness_unread.clone(),
             readiness: entry.map(|e| (e.state.as_str().to_string(), e.reason.clone())),
             readiness_holds: entry.is_some_and(|e| {
@@ -880,7 +1020,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             .by_revision
             .get(&tip.to_string())
             .and_then(|list| list.last())
-            .map(|(_, v)| {
+            .map(|(_, v, _)| {
                 v["outcomes"]
                     .as_array()
                     .into_iter()
@@ -893,6 +1033,20 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             }),
         None => Err("no main branch here".to_string()),
     };
+
+    // A board read while HEAD or main moved mixes two versions, so it is
+    // refused whole; the next run reads one version.
+    let head_now = repo
+        .head()
+        .and_then(|head| head.peel_to_commit())
+        .map(|commit| commit.id().to_string())
+        .ok();
+    let main_now = main_ref(&repo).map(|(name, tip, _)| (name, tip));
+    if head_now.as_deref() != Some(checkout_sha.as_str()) || main_now != main_at_start {
+        return Err(
+            "HEAD or main moved while the board was read; run the export again".to_string(),
+        );
+    }
 
     Ok(Gathered {
         repo,
@@ -908,6 +1062,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         damaged,
         gate_runs_unreadable: runs.unreadable,
         main_tests,
+        goal_records,
     })
 }
 
@@ -937,9 +1092,9 @@ pub fn collect_with(
     now: &str,
 ) -> Result<Board, String> {
     if let Some(as_of) = &options.as_of {
-        if !is_utc_second(as_of) {
+        if super::utc_second_secs(as_of).is_none() {
             return Err(format!(
-                "--as-of {as_of}: give UTC as YYYY-MM-DDTHH:MM:SSZ, such as 2026-12-26T14:00:00Z"
+                "--as-of {as_of}: give a UTC time that exists as YYYY-MM-DDTHH:MM:SSZ, such as 2026-12-26T14:00:00Z"
             ));
         }
     }
@@ -1012,6 +1167,42 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                 ),
                 Err(why) => missing(ReasonKey::BranchesDisagree, why.clone(), Some("git"), None),
             },
+            subject: match (&input.head, &input.subject) {
+                // Seen where its branch is seen, as `branch_head`.
+                (Ok(Some((name, _, _))), Some(subject)) => known(
+                    subject.clone(),
+                    "git",
+                    if name.starts_with("refs/remotes/") {
+                        Visibility::Host
+                    } else {
+                        Visibility::ThisMachine
+                    },
+                ),
+                (Ok(Some((_, _, oid))), None) => missing(
+                    ReasonKey::NoBranch,
+                    format!("the branch head commit {oid} cannot be read"),
+                    Some("git"),
+                    None,
+                ),
+                (Ok(None), _) => missing(
+                    ReasonKey::NoBranch,
+                    format!("no local or remote-tracking branch carries {id}"),
+                    Some("git"),
+                    None,
+                ),
+                (Err(why), _) => {
+                    missing(ReasonKey::BranchesDisagree, why.clone(), Some("git"), None)
+                }
+            },
+            closeout: match &input.closeout {
+                Some(text) => known(text.clone(), source, Visibility::Repository),
+                None => missing(
+                    ReasonKey::NoCloseout,
+                    "the record has no text under its Closeout heading",
+                    Some(source),
+                    Some(Visibility::Repository),
+                ),
+            },
             merge_on_main: match &input.lookup {
                 Lookup::Found(found) => known(
                     found.clone(),
@@ -1025,6 +1216,12 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                 Lookup::NotFound => missing(
                     ReasonKey::NoMerge,
                     format!("no commit on the first-parent history of main matches a rule for {id}; the history was read in full"),
+                    Some("git"),
+                    Some(Visibility::Repository),
+                ),
+                Lookup::NotProven { key, detail } => missing(
+                    *key,
+                    detail.clone(),
                     Some("git"),
                     Some(Visibility::Repository),
                 ),
@@ -1057,6 +1254,14 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                     TestKind::LocalFull => known(run.clone(), "gate-runs", Visibility::ThisMachine),
                     TestKind::HostedCi => known(run.clone(), "host", Visibility::Host),
                 },
+                None if input.full_test_unknown.is_some() => {
+                    let (source, why) = input.full_test_unknown.clone().unwrap_or_default();
+                    let (name, seen) = match source {
+                        TestSource::GateRuns => ("gate-runs", Visibility::ThisMachine),
+                        TestSource::Host => ("host", Visibility::Host),
+                    };
+                    missing(ReasonKey::NoFullTest, why, Some(name), Some(seen))
+                }
                 None => missing(
                     ReasonKey::NoFullTest,
                     "no full test run of the branch head under the CodeFlow home on this machine",
@@ -1083,6 +1288,10 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                     ReasonKey::NoMerge,
                     format!("no merge on main names {id} by any rule"),
                 )],
+            },
+            Lookup::NotProven { key, detail } => Calculated {
+                value: OnMainValue::NotFound,
+                reasons: vec![reason(*key, detail.clone())],
             },
         },
         ready_to_merge: Calculated {
@@ -1134,15 +1343,28 @@ fn assemble(
         damaged,
         gate_runs_unreadable,
         main_tests,
+        goal_records,
     } = gathered;
 
+    // The time evidence ages against, and the goal judges count ages by:
+    // `--as-of`, else the time of the look at the host, else the committer
+    // time of the commit read.
+    let as_of = options.as_of.clone().unwrap_or_else(|| {
+        host.as_ref()
+            .and_then(|applied| applied.read.as_ref())
+            .map_or_else(|| commit_time.clone(), |read| read.read_at.clone())
+    });
+    let as_of_secs = super::utc_second_secs(&as_of);
     let mut facts = Facts {
         main_tests,
         releases: release_tags(&repo, index.as_ref()),
+        unread_tasks: unread_tasks(&damaged),
         ..Facts::default()
     };
     for input in tasks.values() {
-        facts.tasks.insert(input.id.clone(), input.facts());
+        facts
+            .tasks
+            .insert(input.id.clone(), input.facts(as_of_secs));
         if let Some(epic) = &input.epic {
             facts
                 .epics
@@ -1171,11 +1393,7 @@ fn assemble(
                 .to_string();
             let source = format!("record:{rel}@{head_sha}{suffix}");
             let ids = facts.epics.get(&epic.id).cloned().unwrap_or_default();
-            let parts = ids
-                .iter()
-                .filter_map(|t| facts.tasks.get(t))
-                .filter_map(|t| state::task_state(t).map(|s| (t.id.clone(), s)))
-                .collect();
+            let epic_state = state::epic_state(&epic.id, &ids, &facts);
             EpicView {
                 id: epic.id.clone(),
                 title: epic.title.clone(),
@@ -1208,14 +1426,12 @@ fn assemble(
                 },
                 target_date: not_supported(),
                 tasks: ids,
-                state: state::combine(parts),
+                state: epic_state,
             }
         })
         .collect();
 
     // The goal, read from main by the goal-record session's `goal::view`.
-    // The time staleness is judged against; the goal judges count ages by it.
-    let as_of = options.as_of.clone().unwrap_or_else(|| commit_time.clone());
     // `--at` reads no working tree, so it names no proposal.
     let working = if options.at.is_some() {
         None
@@ -1226,6 +1442,7 @@ fn assemble(
         &repo,
         working.as_deref(),
         main.as_ref().map(|(name, tip, _)| (name.as_str(), *tip)),
+        &goal_records,
         &facts,
         &as_of,
     );

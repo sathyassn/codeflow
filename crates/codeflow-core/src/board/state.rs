@@ -27,6 +27,26 @@ pub enum RecordStatus {
 pub struct FullTest {
     pub commit: String,
     pub passed: bool,
+    /// When the run ended, epoch seconds; `None` when no source gives it.
+    pub at: Option<i64>,
+}
+
+/// The age at which evidence is old (ADR-NNNN point 2): 24 hours.
+pub const EVIDENCE_LIMIT_SECS: i64 = 24 * 60 * 60;
+
+/// Why evidence given at `at` does not count at `as_of`: it has no time,
+/// or it is more than 24 hours older than `as_of`. `None` when it counts.
+fn too_old(what: &str, at: Option<i64>, as_of: Option<i64>) -> Option<String> {
+    match (at, as_of) {
+        (None, _) => Some(format!("{what} has no time, so its age is not known")),
+        (Some(_), None) => Some(format!("{what}: as_of is not a time")),
+        (Some(at), Some(now)) if now.saturating_sub(at) > EVIDENCE_LIMIT_SECS => Some(format!(
+            "{what} is from {}, more than 24 hours before as_of {}",
+            crate::registry::rfc3339_from_epoch_secs(u64::try_from(at).unwrap_or_default()),
+            crate::registry::rfc3339_from_epoch_secs(u64::try_from(now).unwrap_or_default()),
+        )),
+        (Some(_), Some(_)) => None,
+    }
 }
 
 /// The facts of one task that the rules read.
@@ -48,11 +68,13 @@ pub struct TaskFacts {
     /// `main`.
     pub own_commits: bool,
     pub merge: Lookup,
-    /// The merge was found by `reviewed_commit`, and that merge changes
-    /// only files under `project-management/`.
-    pub merge_records_only: bool,
     /// `Ok(None)`: no approval recorded. `Err`: sources disagree.
     pub approved: Result<Option<String>, String>,
+    /// When the approval was given, epoch seconds, when a source says.
+    pub approved_at: Option<i64>,
+    /// The time evidence ages against, epoch seconds: `--as-of`, else the
+    /// time of the look at the host, else the commit time read.
+    pub as_of: Option<i64>,
     /// `Ok(None)`: no full run of a task commit readable here.
     pub full_test: Result<Option<FullTest>, String>,
     /// Readiness of an open task: `waiting` or `blocked` set this.
@@ -61,12 +83,22 @@ pub struct TaskFacts {
     pub readiness_unread: Option<String>,
 }
 
+/// A task record that could not be read. Its epic is known only when its
+/// path names one (`epics/<id>/tasks/`); else it may belong to any epic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnreadTask {
+    pub path: String,
+    pub epic: Option<String>,
+}
+
 /// The other facts proofs may name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
     pub tasks: BTreeMap<String, TaskFacts>,
     /// Task ids of each epic, from the records.
     pub epics: BTreeMap<String, Vec<String>>,
+    /// Task records that could not be read.
+    pub unread_tasks: Vec<UnreadTask>,
     /// Test target results of the newest full run of the `main` commit
     /// read. `Err` names why no run is readable.
     pub main_tests: Result<BTreeMap<String, bool>, String>,
@@ -81,6 +113,7 @@ impl Default for Facts {
         Self {
             tasks: BTreeMap::new(),
             epics: BTreeMap::new(),
+            unread_tasks: Vec::new(),
             main_tests: Err("no test run was read".to_string()),
             releases: Err("no tags were read".to_string()),
         }
@@ -110,7 +143,7 @@ pub enum OnMain {
 pub fn on_main(task: &TaskFacts) -> OnMain {
     match task.merge {
         Lookup::Found(_) => OnMain::Proven,
-        Lookup::NotFound => OnMain::NotFound,
+        Lookup::NotFound | Lookup::NotProven { .. } => OnMain::NotFound,
         Lookup::Unknown(_) => OnMain::Unknown,
     }
 }
@@ -124,6 +157,7 @@ pub fn not_proven(task: &TaskFacts) -> bool {
 
 /// `ready_to_merge`: `Some(true)` yes, `Some(false)` no, `None` unknown.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
     let mut reasons = Vec::new();
     let mut unknown = false;
@@ -155,7 +189,16 @@ pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
     let covers = |commit: &str| commit == head || task.head_equivalents.iter().any(|c| c == commit);
     let mut known_no = false;
     match &task.approved {
-        Ok(Some(commit)) if covers(commit) => {}
+        Ok(Some(commit)) if covers(commit) => {
+            if let Some(why) = too_old(
+                &format!("the approval of {commit}"),
+                task.approved_at,
+                task.as_of,
+            ) {
+                unknown = true;
+                reasons.push(reason(ReasonKey::SourceOld, why));
+            }
+        }
         Ok(Some(commit)) => {
             known_no = true;
             reasons.push(reason(
@@ -173,7 +216,16 @@ pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
         }
     }
     match &task.full_test {
-        Ok(Some(run)) if covers(&run.commit) && run.passed => {}
+        Ok(Some(run)) if covers(&run.commit) && run.passed => {
+            if let Some(why) = too_old(
+                &format!("the full test of {}", run.commit),
+                run.at,
+                task.as_of,
+            ) {
+                unknown = true;
+                reasons.push(reason(ReasonKey::SourceOld, why));
+            }
+        }
         Ok(Some(run)) if covers(&run.commit) => {
             known_no = true;
             reasons.push(reason(
@@ -200,6 +252,15 @@ pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
             reasons.push(reason(ReasonKey::SourceOld, why.clone()));
         }
     }
+    // With the history of main not read in full the task may be on main
+    // already, so a yes is not known. A known no stays no: it holds either
+    // way.
+    if let Lookup::Unknown(why) = &task.merge {
+        if !known_no {
+            unknown = true;
+            reasons.push(reason(ReasonKey::ShallowHistory, why.clone()));
+        }
+    }
     if known_no {
         (Some(false), reasons)
     } else if unknown {
@@ -217,25 +278,23 @@ pub fn task_state(task: &TaskFacts) -> Option<Calculated<State>> {
         return None;
     }
     let state = match (&task.merge, task.record) {
-        (Lookup::Found(found), _) => {
-            let mut reasons = vec![reason(
+        (Lookup::Found(found), _) => calculated(
+            State::Done,
+            vec![reason(
                 ReasonKey::MergeFound,
                 format!("{} at {}", found.found_by.as_str(), found.commit),
-            )];
-            if task.merge_records_only {
-                reasons.push(reason(
-                    ReasonKey::RecordsMerge,
-                    format!(
-                        "the merge {} that first brought the reviewed commit to main changes only records; the work itself reached main by a merge that names no task",
-                        found.commit
-                    ),
-                ));
-            }
-            calculated(State::Done, reasons)
-        }
+            )],
+        ),
         (Lookup::Unknown(why), _) => calculated(
             State::Unknown,
             vec![reason(ReasonKey::ShallowHistory, why.clone())],
+        ),
+        (Lookup::NotProven { key, detail }, RecordStatus::Complete) => calculated(
+            State::ToDo,
+            vec![
+                reason(ReasonKey::RecordComplete, "the record says complete"),
+                reason(*key, detail.clone()),
+            ],
         ),
         (Lookup::NotFound, RecordStatus::Complete) => calculated(
             State::ToDo,
@@ -247,11 +306,12 @@ pub fn task_state(task: &TaskFacts) -> Option<Calculated<State>> {
                 ),
             ],
         ),
-        (Lookup::NotFound, RecordStatus::Blocked) => calculated(
+        // A match that proves no work counts as no match for an open task.
+        (Lookup::NotFound | Lookup::NotProven { .. }, RecordStatus::Blocked) => calculated(
             State::OnHold,
             vec![reason(ReasonKey::RecordBlocked, "the record says blocked")],
         ),
-        (Lookup::NotFound, _) => open_task_state(task),
+        (Lookup::NotFound | Lookup::NotProven { .. }, _) => open_task_state(task),
     };
     Some(state)
 }
@@ -361,6 +421,52 @@ pub fn combine(parts: Vec<(String, Calculated<State>)>) -> Calculated<State> {
     calculated(State::Done, Vec::new())
 }
 
+/// The state of epic `id` from its member tasks `ids`. A member without
+/// readable facts is unknown. An epic is never done while a task record
+/// that may belong to it cannot be read: then it is unknown.
+#[must_use]
+pub fn epic_state(id: &str, ids: &[String], facts: &Facts) -> Calculated<State> {
+    let parts = ids
+        .iter()
+        .filter_map(|t| match facts.tasks.get(t) {
+            Some(task) => task_state(task).map(|s| (t.clone(), s)),
+            None => Some((
+                t.clone(),
+                calculated(
+                    State::Unknown,
+                    vec![reason(
+                        ReasonKey::ProofUnknown,
+                        format!("{t} cannot be read"),
+                    )],
+                ),
+            )),
+        })
+        .collect();
+    let combined = combine(parts);
+    let unread: Vec<Reason> = facts
+        .unread_tasks
+        .iter()
+        .filter_map(|task| match task.epic.as_deref() {
+            Some(epic) if epic == id => Some(reason(
+                ReasonKey::ProofUnknown,
+                format!("{} belongs to {id} and cannot be read", task.path),
+            )),
+            Some(_) => None,
+            None => Some(reason(
+                ReasonKey::ProofUnknown,
+                format!(
+                    "{} cannot be read, so whether it belongs to {id} is not known",
+                    task.path
+                ),
+            )),
+        })
+        .collect();
+    if combined.value == State::Done && !unread.is_empty() {
+        return calculated(State::Unknown, unread);
+    }
+    combined
+}
+
 /// THE function both sessions rely on: the state of one proof.
 #[must_use]
 pub fn proof_state(proof: &Proof, facts: &Facts) -> Calculated<State> {
@@ -410,12 +516,7 @@ pub fn proof_state(proof: &Proof, facts: &Facts) -> Calculated<State> {
                     )],
                 );
             };
-            combine(
-                ids.iter()
-                    .filter_map(|t| facts.tasks.get(t))
-                    .filter_map(|t| task_state(t).map(|s| (t.id.clone(), s)))
-                    .collect(),
-            )
+            epic_state(id, ids, facts)
         }
         Proof::Test(target) => match &facts.main_tests {
             Err(why) => calculated(
@@ -525,6 +626,9 @@ mod tests {
     use super::*;
     use crate::board::merge::{FoundBy, MergeOnMain};
 
+    /// 2026-12-26T00:00:00Z, the time the tests judge age against.
+    const NOW: i64 = 1_798_243_200;
+
     fn open(id: &str) -> TaskFacts {
         TaskFacts {
             id: id.to_string(),
@@ -535,8 +639,9 @@ mod tests {
             head_equivalents: Vec::new(),
             own_commits: false,
             merge: Lookup::NotFound,
-            merge_records_only: false,
             approved: Ok(None),
+            approved_at: Some(NOW),
+            as_of: Some(NOW),
             full_test: Ok(None),
             readiness_holds: false,
             readiness_unread: None,
@@ -544,21 +649,48 @@ mod tests {
     }
 
     #[test]
-    fn a_records_merge_keeps_done_and_says_so() {
+    fn an_epic_with_a_member_that_cannot_be_read_is_unknown_never_done() {
+        let mut done = open("TSK-5");
+        done.record = RecordStatus::Complete;
+        done.merge = found();
+        let mut facts = Facts::default();
+        facts.tasks.insert("TSK-5".to_string(), done);
+        let ids = vec!["TSK-5".to_string()];
+        assert_eq!(epic_state("EPC-001", &ids, &facts).value, State::Done);
+        // a record of another epic does not touch EPC-001
+        facts.unread_tasks.push(UnreadTask {
+            path: "project-management/epics/EPC-002/tasks/TSK-6.md".to_string(),
+            epic: Some("EPC-002".to_string()),
+        });
+        assert_eq!(epic_state("EPC-001", &ids, &facts).value, State::Done);
+        // a record whose epic is not known may belong to EPC-001
+        facts.unread_tasks.push(UnreadTask {
+            path: "project-management/tasks/TSK-7.md".to_string(),
+            epic: None,
+        });
+        let state = epic_state("EPC-001", &ids, &facts);
+        assert_eq!(state.value, State::Unknown);
+        assert!(state.reasons[0].detail.contains("TSK-7.md"), "{state:?}");
+        facts.epics.insert("EPC-001".to_string(), ids.clone());
+        let proof = Proof::Work(WorkId::Epic("EPC-001".to_string()));
+        assert_eq!(proof_state(&proof, &facts).value, State::Unknown);
+    }
+
+    #[test]
+    fn a_match_that_proves_no_work_is_not_proven_with_its_reason() {
         let mut task = open("TSK-1736");
         task.record = RecordStatus::Complete;
-        task.merge = Lookup::Found(MergeOnMain {
-            commit: "1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf".to_string(),
-            time: "2026-12-23T05:48:56Z".to_string(),
-            found_by: FoundBy::ReviewedCommit,
-            pr: Some(1054),
-            witness: Some("fa50a8d306c993de6bb17620dc0233ba19368fb7".to_string()),
-        });
-        task.merge_records_only = true;
+        task.merge = Lookup::NotProven {
+            key: ReasonKey::RecordsMerge,
+            detail: "reviewed_commit at 1d6eb62 changes only files under project-management/"
+                .to_string(),
+        };
+        assert!(not_proven(&task));
+        assert_eq!(on_main(&task), OnMain::NotFound);
         let state = task_state(&task).unwrap();
-        assert_eq!(state.value, State::Done);
+        assert_eq!(state.value, State::ToDo);
         let keys: Vec<_> = state.reasons.iter().map(|r| r.key).collect();
-        assert_eq!(keys, [ReasonKey::MergeFound, ReasonKey::RecordsMerge]);
+        assert_eq!(keys, [ReasonKey::RecordComplete, ReasonKey::RecordsMerge]);
     }
 
     fn found() -> Lookup {
@@ -606,6 +738,7 @@ mod tests {
         task.full_test = Ok(Some(FullTest {
             commit: "bbbb".to_string(),
             passed: true,
+            at: Some(NOW),
         }));
         let (ready, reasons) = ready_to_merge(&task);
         assert_eq!(ready, Some(false));
@@ -619,6 +752,7 @@ mod tests {
         task.full_test = Ok(Some(FullTest {
             commit: "aaaa".to_string(),
             passed: true,
+            at: Some(NOW),
         }));
         let (ready, reasons) = ready_to_merge(&task);
         assert_eq!(ready, Some(false));
@@ -626,6 +760,7 @@ mod tests {
         task.full_test = Ok(Some(FullTest {
             commit: "bbbb".to_string(),
             passed: true,
+            at: Some(NOW),
         }));
         assert_eq!(task_state(&task).unwrap().value, State::ReadyToMerge);
     }
@@ -639,9 +774,63 @@ mod tests {
         task.full_test = Ok(Some(FullTest {
             commit: "bbbb".to_string(),
             passed: true,
+            at: Some(NOW),
         }));
         assert_eq!(ready_to_merge(&task).0, Some(true));
         assert_eq!(task_state(&task).unwrap().value, State::ReadyToMerge);
+    }
+
+    #[test]
+    fn an_approval_or_test_older_than_24_hours_gives_unknown() {
+        let mut task = on_branch("bbbb");
+        task.approved = Ok(Some("bbbb".to_string()));
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW - EVIDENCE_LIMIT_SECS),
+        }));
+        assert_eq!(
+            ready_to_merge(&task).0,
+            Some(true),
+            "exactly 24 hours counts"
+        );
+        task.approved_at = Some(NOW - EVIDENCE_LIMIT_SECS - 1);
+        let (ready, reasons) = ready_to_merge(&task);
+        assert_eq!(ready, None);
+        assert!(reasons
+            .iter()
+            .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("approval")));
+        task.approved_at = Some(NOW);
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: None,
+        }));
+        let (ready, reasons) = ready_to_merge(&task);
+        assert_eq!(ready, None);
+        assert!(reasons
+            .iter()
+            .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("no time")));
+        assert_eq!(task_state(&task).unwrap().value, State::Unknown);
+    }
+
+    #[test]
+    fn with_an_incomplete_history_ready_to_merge_is_unknown() {
+        let mut task = on_branch("bbbb");
+        task.approved = Ok(Some("bbbb".to_string()));
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW),
+        }));
+        task.merge = Lookup::Unknown("this clone is shallow at abc".to_string());
+        let (ready, reasons) = ready_to_merge(&task);
+        assert_eq!(ready, None);
+        assert!(reasons.iter().any(|r| r.key == ReasonKey::ShallowHistory));
+        assert_eq!(task_state(&task).unwrap().value, State::Unknown);
+        // a known no stays no
+        task.approved = Ok(None);
+        assert_eq!(ready_to_merge(&task).0, Some(false));
     }
 
     #[test]
@@ -667,6 +856,7 @@ mod tests {
         task.full_test = Ok(Some(FullTest {
             commit: "bbbb".to_string(),
             passed: true,
+            at: Some(NOW),
         }));
         assert_eq!(ready_to_merge(&task).0, None);
     }

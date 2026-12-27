@@ -1058,6 +1058,12 @@ fn derive_state(
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
+    // Readiness reads only what is here. A partial clone may lack objects
+    // that a landing check needs, and Git would fetch them; so readiness
+    // is not read there at all.
+    if let Some(why) = partial_clone(&repo) {
+        return Err(why);
+    }
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
     let mut out = Backlog {
@@ -1689,8 +1695,46 @@ fn git_bytes(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Why the repository is a partial clone, whose missing objects Git would
+/// fetch on demand: `extensions.partialClone`, or a remote marked
+/// `promisor`. `None` when every object is meant to be here. A config that
+/// cannot be read counts as partial, so the answer fails closed.
+fn partial_clone(repo: &Repository) -> Option<String> {
+    let Ok(config) = repo.config() else {
+        return Some("the repository config cannot be read, so readiness is not read".to_string());
+    };
+    if config.get_string("extensions.partialclone").is_ok() {
+        return Some(
+            "this is a partial clone (extensions.partialClone): objects may be missing here, so readiness is not read"
+                .to_string(),
+        );
+    }
+    let Ok(mut entries) = config.entries(Some("remote\\..*\\.promisor")) else {
+        return Some("the repository config cannot be read, so readiness is not read".to_string());
+    };
+    while let Some(entry) = entries.next() {
+        let Ok(entry) = entry else {
+            return Some(
+                "the repository config cannot be read, so readiness is not read".to_string(),
+            );
+        };
+        if entry
+            .value()
+            .is_ok_and(|value: &str| value.eq_ignore_ascii_case("true"))
+        {
+            return Some(format!(
+                "this is a partial clone ({} is true): objects may be missing here, so readiness is not read",
+                entry.name().unwrap_or("remote.<name>.promisor")
+            ));
+        }
+    }
+    None
+}
+
 fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
+    // No fetch: an object that is not here is an error, never a download.
     let out = history::command()
+        .env("GIT_NO_LAZY_FETCH", "1")
         .arg("-C")
         .arg(repo_root)
         .args(args)

@@ -208,6 +208,9 @@ fn a_squash_merge_proves_the_task_by_its_subject() {
         "project-management/tasks/TSK-2.md",
         &task_record("TSK-2", "complete", None, ""),
     );
+    // The squash carries work beside the record; a records-only squash
+    // proves nothing.
+    fx.write("src.txt", "work\n");
     let squash = fx.commit(&[start], "feat(core): add the thing (TSK-2) (#6)");
     fx.main_at(squash);
     let board = fx.export();
@@ -385,12 +388,13 @@ fn a_review_and_a_full_test_under_a_records_only_closeout_make_it_ready() {
     );
     assert_eq!(state(&board, "TSK-8"), State::ReadyToMerge);
     // the review's time is the commit that wrote it (the closeout); the
-    // local run holds no time, so its time is null with the reason
+    // local run's time is when its run.json was written on this machine
     let facts = &task(&board, "TSK-8").facts;
     let approval = facts.approved_commit.value.as_ref().unwrap();
     assert_eq!(approval.time.value.as_deref(), Some("2025-12-17T19:33:20Z"));
     let run = facts.last_full_test.value.as_ref().unwrap();
-    assert_eq!(run.time.missing.as_ref().unwrap().key, ReasonKey::NoTime);
+    assert!(run.time.value.is_some(), "{:?}", run.time);
+    assert_eq!(run.time.source.as_deref(), Some("run:run-1"));
 }
 
 /// A reviewed branch whose closeout changes, beside the task's own record,
@@ -447,7 +451,7 @@ fn a_closeout_that_changes_another_record_or_file_is_not_covered() {
 }
 
 #[test]
-fn a_reviewed_commit_that_reached_main_in_a_records_merge_is_done_with_its_own_reason() {
+fn a_reviewed_commit_that_reached_main_in_a_records_merge_is_not_proven() {
     let fx = Fixture::new();
     let start = base(&fx);
     let path = "project-management/tasks/TSK-11.md";
@@ -480,14 +484,17 @@ fn a_reviewed_commit_that_reached_main_in_a_records_merge_is_done_with_its_own_r
     fx.main_at(records_landed);
     let board = fx.export();
     let t = task(&board, "TSK-11");
-    let merge = t.facts.merge_on_main.value.clone().unwrap();
-    assert_eq!(merge.commit, records_landed.to_string());
-    assert_eq!(
-        serde_json::to_value(merge.found_by).unwrap(),
-        "reviewed_commit"
+    assert!(t.facts.merge_on_main.value.is_none());
+    let why = t.facts.merge_on_main.missing.as_ref().unwrap();
+    assert_eq!(why.key, ReasonKey::RecordsMerge);
+    assert!(
+        why.detail.contains(&records_landed.to_string()),
+        "{}",
+        why.detail
     );
+    assert!(t.not_proven);
     let calculated = t.state.as_ref().unwrap();
-    assert_eq!(calculated.value, State::Done);
+    assert_eq!(calculated.value, State::ToDo);
     assert!(calculated
         .reasons
         .iter()
@@ -495,30 +502,168 @@ fn a_reviewed_commit_that_reached_main_in_a_records_merge_is_done_with_its_own_r
 }
 
 #[test]
-fn at_describes_the_fetched_main_when_the_checkout_is_behind() {
+fn a_partial_clone_gives_no_readiness_and_says_why() {
     let fx = Fixture::new();
     let start = base(&fx);
     fx.write(
-        "project-management/tasks/TSK-12.md",
-        &task_record("TSK-12", "todo", None, ""),
+        "project-management/tasks/TSK-31.md",
+        &task_record("TSK-31", "todo", None, ""),
     );
-    let old = fx.commit(&[start], "docs(records): add TSK-12");
+    let tip = fx.commit(&[start], "docs(records): add TSK-31");
+    fx.main_at(tip);
+    fx.repo
+        .config()
+        .unwrap()
+        .set_str("remote.origin.promisor", "true")
+        .unwrap();
+    let board = fx.export();
+    let readiness = &task(&board, "TSK-31").readiness;
+    assert!(readiness.value.is_none(), "{readiness:?}");
+    assert!(
+        readiness
+            .reasons
+            .iter()
+            .any(|r| r.detail.contains("partial clone")),
+        "{readiness:?}"
+    );
+    assert_eq!(state(&board, "TSK-31"), State::Unknown);
+}
+
+/// A squash of TSK-21 on main, then its revert.
+fn squash_then_revert(fx: &Fixture) -> (Oid, Oid) {
+    let start = base(fx);
+    fx.write(
+        "project-management/tasks/TSK-21.md",
+        &task_record("TSK-21", "complete", None, ""),
+    );
+    fx.write("src.txt", "work\n");
+    let squash = fx.commit(&[start], "feat(core): add the thing (TSK-21) (#40)");
+    fx.write("src.txt", "");
+    let revert = fx.commit(
+        &[squash],
+        &format!(
+            "Revert \"feat(core): add the thing (TSK-21) (#40)\"\n\nThis reverts commit {squash}.\n"
+        ),
+    );
+    (squash, revert)
+}
+
+#[test]
+fn a_reverted_merge_proves_nothing() {
+    let fx = Fixture::new();
+    let (squash, revert) = squash_then_revert(&fx);
+    fx.main_at(revert);
+    let board = fx.export();
+    let t = task(&board, "TSK-21");
+    assert!(t.facts.merge_on_main.value.is_none());
+    let why = t.facts.merge_on_main.missing.as_ref().unwrap();
+    assert_eq!(why.key, ReasonKey::NoMerge);
+    assert!(why.detail.contains(&squash.to_string()), "{}", why.detail);
+    assert!(why.detail.contains(&revert.to_string()), "{}", why.detail);
+    assert!(t.not_proven);
+    assert_eq!(state(&board, "TSK-21"), State::ToDo);
+}
+
+#[test]
+fn a_merge_after_the_revert_is_the_new_landing() {
+    let fx = Fixture::new();
+    let (_, revert) = squash_then_revert(&fx);
+    fx.write("src.txt", "work, again\n");
+    let again = fx.commit(&[revert], "feat(core): add the thing again (TSK-21) (#41)");
+    fx.main_at(again);
+    let board = fx.export();
+    let merge = task(&board, "TSK-21")
+        .facts
+        .merge_on_main
+        .value
+        .clone()
+        .unwrap();
+    assert_eq!(merge.commit, again.to_string());
+    assert_eq!(merge.pr, Some(41));
+    assert_eq!(state(&board, "TSK-21"), State::Done);
+}
+
+#[test]
+fn a_revert_of_the_revert_brings_the_proof_back() {
+    let fx = Fixture::new();
+    let (_, revert) = squash_then_revert(&fx);
+    fx.write("src.txt", "work\n");
+    let back = fx.commit(
+        &[revert],
+        &format!("Revert \"Revert the thing\"\n\nThis reverts commit {revert}.\n"),
+    );
+    fx.main_at(back);
+    let board = fx.export();
+    let merge = task(&board, "TSK-21")
+        .facts
+        .merge_on_main
+        .value
+        .clone()
+        .unwrap();
+    assert_eq!(merge.commit, back.to_string());
+    assert_eq!(state(&board, "TSK-21"), State::Done);
+}
+
+#[test]
+fn a_reviewed_commit_counts_only_from_the_record_on_main() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    let path = "project-management/tasks/TSK-22.md";
+    fx.write(path, &task_record("TSK-22", "todo", None, ""));
+    let records = fx.commit(&[start], "docs(records): add TSK-22");
+    // work that names no task reaches main
+    fx.write("src.txt", "work\n");
+    let work = fx.commit(&[records], "feat: work");
+    let landed = fx.commit(
+        &[records, work],
+        "Merge pull request #50 from owner/feature-y",
+    );
+    // the branch moves on and its record claims `work` as reviewed; main's
+    // record names no reviewed commit
+    fx.write(
+        path,
+        &task_record("TSK-22", "complete", None, &acceptance(&work.to_string())),
+    );
+    let claim = fx.commit(&[landed], "docs(records): claim TSK-22");
+    fx.branch("task/TSK-22-claim", claim);
+    fx.main_at(landed);
+    fx.write(path, &task_record("TSK-22", "complete", None, ""));
+    let board = fx.export();
+    let t = task(&board, "TSK-22");
+    assert!(
+        t.facts.merge_on_main.value.is_none(),
+        "{:?}",
+        t.facts.merge_on_main
+    );
+    assert_ne!(state(&board, "TSK-22"), State::Done);
+}
+
+#[test]
+fn at_describes_the_fetched_main_when_the_checkout_is_behind() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    // Ids of three digits, as the work graph that readiness reads needs.
+    fx.write(
+        "project-management/tasks/TSK-112.md",
+        &task_record("TSK-112", "todo", None, ""),
+    );
+    let old = fx.commit(&[start], "docs(records): add TSK-112");
     // the checkout stays at `old`; the fetched main moved on
     fx.main_at(old);
     fx.write(
-        "project-management/tasks/TSK-12.md",
-        &task_record("TSK-12", "complete", None, ""),
+        "project-management/tasks/TSK-112.md",
+        &task_record("TSK-112", "complete", None, ""),
     );
     fx.write(
-        "project-management/tasks/TSK-13.md",
-        &task_record("TSK-13", "todo", None, ""),
+        "project-management/tasks/TSK-113.md",
+        &task_record("TSK-113", "todo", None, ""),
     );
     fx.write("src.txt", "work\n");
-    let fetched = fx.commit(&[old], "feat(core): add the thing (TSK-12) (#30)");
+    let fetched = fx.commit(&[old], "feat(core): add the thing (TSK-112) (#30)");
     fx.repo
         .reference("refs/remotes/origin/main", fetched, true, "fixture fetch")
         .unwrap();
-    // index and working tree back to `old`; `TSK-13.md` was only staged
+    // index and working tree back to `old`; `TSK-113.md` was only staged
     let old_commit = fx.repo.find_object(old, None).unwrap();
     fx.repo
         .reset(&old_commit, git2::ResetType::Hard, None)
@@ -532,15 +677,15 @@ fn at_describes_the_fetched_main_when_the_checkout_is_behind() {
     );
     assert!(!board.repository.uncommitted_changes);
     // the records come from the named commit, not from the checkout
-    assert_eq!(state(&board, "TSK-12"), State::Done);
+    assert_eq!(state(&board, "TSK-112"), State::Done);
     assert_eq!(
-        task(&board, "TSK-12").record_status.value.as_deref(),
+        task(&board, "TSK-112").record_status.value.as_deref(),
         Some("complete")
     );
     // readiness reads the working tree at `old`, so an open task without a
     // branch is unknown, with the reason
-    let open = task(&board, "TSK-13");
-    assert_eq!(state(&board, "TSK-13"), State::Unknown);
+    let open = task(&board, "TSK-113");
+    assert_eq!(state(&board, "TSK-113"), State::Unknown);
     assert_eq!(open.readiness.reasons[0].key, ReasonKey::SourceOld);
 
     // an older commit of main is described as it was
@@ -549,13 +694,18 @@ fn at_describes_the_fetched_main_when_the_checkout_is_behind() {
         earlier.repository.main.value.as_ref().unwrap().commit,
         old.to_string()
     );
-    assert_eq!(state(&earlier, "TSK-12"), State::ToDo);
-    assert!(earlier.tasks.iter().all(|t| t.id != "TSK-13"));
+    assert_eq!(
+        state(&earlier, "TSK-112"),
+        State::ToDo,
+        "{:?}",
+        task(&earlier, "TSK-112").state
+    );
+    assert!(earlier.tasks.iter().all(|t| t.id != "TSK-113"));
 
     // without the option nothing changes: the checkout's records are read
     let plain = fx.export();
     assert_eq!(plain.repository.commit, old.to_string());
-    assert!(plain.tasks.iter().all(|t| t.id != "TSK-13"));
+    assert!(plain.tasks.iter().all(|t| t.id != "TSK-113"));
 }
 
 #[test]
@@ -592,16 +742,22 @@ fn at_refuses_a_commit_that_is_not_a_commit_of_main() {
 fn a_branch_with_no_commits_of_its_own_is_not_in_progress() {
     let fx = Fixture::new();
     let start = base(&fx);
+    // An id of three digits, as the work graph that readiness reads needs.
     fx.write(
-        "project-management/tasks/TSK-9.md",
-        &task_record("TSK-9", "todo", None, ""),
+        "project-management/tasks/TSK-900.md",
+        &task_record("TSK-900", "todo", None, ""),
     );
-    let tip = fx.commit(&[start], "docs(records): add TSK-9");
-    fx.branch("task/TSK-9-x", tip);
+    let tip = fx.commit(&[start], "docs(records): add TSK-900");
+    fx.branch("task/TSK-900-x", tip);
     fx.main_at(tip);
     let board = fx.export();
-    assert_eq!(state(&board, "TSK-9"), State::ToDo);
-    assert!(task(&board, "TSK-9")
+    assert_eq!(
+        state(&board, "TSK-900"),
+        State::ToDo,
+        "{:?}",
+        task(&board, "TSK-900").state
+    );
+    assert!(task(&board, "TSK-900")
         .ready_to_merge
         .reasons
         .iter()
@@ -624,8 +780,150 @@ fn a_damaged_record_is_listed_and_hides_no_other_record() {
     fx.main_at(tip);
     let board = fx.export();
     assert_eq!(board.damaged_records.len(), 1);
-    assert!(board.damaged_records[0].path.ends_with("TSK-11.md"));
+    assert_eq!(
+        board.damaged_records[0].path,
+        "project-management/tasks/TSK-11.md"
+    );
+    // The error names the file by its path in the repository only.
+    let error = &board.damaged_records[0].error;
+    let root = fx.root().display().to_string();
+    assert!(!error.contains(&root), "{error}");
+    assert!(
+        error.contains("project-management/tasks/TSK-11.md"),
+        "{error}"
+    );
     assert!(board.tasks.iter().any(|t| t.id == "TSK-10"));
+}
+
+#[test]
+fn a_task_shows_its_branch_subject_and_closeout_or_why_not() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-30.md",
+        &task_record(
+            "TSK-30",
+            "in_progress",
+            None,
+            "<!-- a hint -->\n\n- notes: first pass\n",
+        ),
+    );
+    fx.write(
+        "project-management/tasks/TSK-31.md",
+        &task_record("TSK-31", "todo", None, "<!-- a hint -->\n"),
+    );
+    let tip = fx.commit(&[start], "docs(records): add two records");
+    fx.main_at(tip);
+    let work = fx.commit(&[tip], "feat(core): the work of TSK-30\n\nThe body.");
+    fx.branch("task/TSK-30-work", work);
+    let board = fx.export();
+
+    let with = &task(&board, "TSK-30").facts;
+    assert_eq!(
+        with.subject.value.as_deref(),
+        Some("feat(core): the work of TSK-30")
+    );
+    assert_eq!(with.closeout.value.as_deref(), Some("- notes: first pass"));
+
+    let without = &task(&board, "TSK-31").facts;
+    assert!(without.subject.value.is_none());
+    assert_eq!(
+        without.subject.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::NoBranch)
+    );
+    assert!(without.closeout.value.is_none());
+    assert_eq!(
+        without.closeout.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::NoCloseout)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_task_record_that_is_a_link_is_named_as_damaged_and_never_read() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-20.md",
+        &task_record("TSK-20", "todo", None, ""),
+    );
+    let tip = fx.commit(&[start], "docs(records): add a record");
+    fx.main_at(tip);
+    // A record outside the checkout, reached through a link.
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("TSK-21.md");
+    std::fs::write(&target, task_record("TSK-21", "todo", None, "")).unwrap();
+    std::os::unix::fs::symlink(
+        &target,
+        fx.root().join("project-management/tasks/TSK-21.md"),
+    )
+    .unwrap();
+    let board = fx.export();
+    assert_eq!(
+        board.damaged_records.len(),
+        1,
+        "{:?}",
+        board.damaged_records
+    );
+    assert_eq!(
+        board.damaged_records[0].path,
+        "project-management/tasks/TSK-21.md"
+    );
+    assert!(board.damaged_records[0].error.contains("symbolic link"));
+    assert!(!board.tasks.iter().any(|t| t.id == "TSK-21"));
+    assert!(board.tasks.iter().any(|t| t.id == "TSK-20"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_records_folder_that_is_a_link_is_named_and_reads_no_record() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    let tip = fx.commit(&[start], "chore: no records");
+    fx.main_at(tip);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(outside.path().join("tasks")).unwrap();
+    std::fs::write(
+        outside.path().join("tasks/TSK-22.md"),
+        task_record("TSK-22", "todo", None, ""),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(outside.path(), fx.root().join("project-management")).unwrap();
+    let board = fx.export();
+    assert_eq!(
+        board.damaged_records.len(),
+        1,
+        "{:?}",
+        board.damaged_records
+    );
+    assert_eq!(board.damaged_records[0].path, "project-management");
+    assert!(!board.tasks.iter().any(|t| t.id == "TSK-22"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_of_test_runs_that_cannot_be_read_leaves_the_test_unknown() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-23.md",
+        &task_record("TSK-23", "in_progress", None, ""),
+    );
+    let tip = fx.commit(&[start], "docs(records): add a record");
+    fx.main_at(tip);
+    let work = fx.commit(&[tip], "feat(core): the work of TSK-23");
+    fx.branch("task/TSK-23-work", work);
+    fx.full_run("run-1", work, true);
+    let runs = export::gate_runs_dir(fx.root(), fx.home.path());
+    std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let board = fx.export();
+    std::fs::set_permissions(&runs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let test = &task(&board, "TSK-23").facts.last_full_test;
+    assert!(test.value.is_none(), "{test:?}");
+    let why = test.missing.as_ref().expect("a reason");
+    assert!(why.detail.contains("cannot be read"), "{why:?}");
+    assert_eq!(test.source.as_deref(), Some("gate-runs"));
 }
 
 /// A record of `size` bytes: a valid task record padded in its body.
@@ -766,6 +1064,7 @@ impl BoardHost for OneMergedPr {
                 last_fix_at: Err("not read for a merged pull request".into()),
             }],
             main_checks: Some((TestResult::Passed, "https://example.invalid/c".into())),
+            full_test_check: Some("full".into()),
         })
     }
 }

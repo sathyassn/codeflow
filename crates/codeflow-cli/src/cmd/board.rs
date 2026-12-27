@@ -104,8 +104,11 @@ fn run_export(
             return 1;
         }
     };
+    // `-o` writes a new file beside the target and renames it over the
+    // target only when it is whole; a link at the target is replaced, never
+    // written through. When the write stops, the old board stays.
     let written = if let Some(path) = output {
-        std::fs::write(path, &bytes)
+        codeflow_core::file_lock::atomic_write(path, &bytes)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))
     } else {
         use std::io::Write as _;
