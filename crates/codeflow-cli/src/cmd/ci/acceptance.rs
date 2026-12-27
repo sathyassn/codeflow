@@ -11,11 +11,11 @@
 
 use std::path::Path;
 
-use codeflow_core::hooks::{GitPolicy, Violation};
+use codeflow_core::hooks::{GitPolicy, PolicyLevel, Violation};
 use codeflow_core::workgraph::acceptance::{
     is_correction, is_landed_review, is_landing_marker, pull_request_findings_into, Criteria,
-    Finding, OwnLine, ReceivingTip, Replaced, Scope, AUTHORITY_NOTE, COPIES_NOTE, FROZEN_RULE,
-    IMPORT_RULE, REMOVAL_RULE, SCOPE_NOTE,
+    Finding, OwnLine, ReceivingTip, Replaced, Scope, AUTHORITY_NOTE, BINDING_RULE, COPIES_NOTE,
+    FROZEN_RULE, IMPORT_RULE, REMOVAL_RULE, SCOPE_NOTE,
 };
 use codeflow_core::workgraph::amendment::AMENDMENT_RULE;
 use codeflow_core::workgraph::release_line;

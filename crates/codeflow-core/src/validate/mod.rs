@@ -81,7 +81,7 @@ impl ValidationWarning {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 enum Presentation {
     #[default]
     Required,
