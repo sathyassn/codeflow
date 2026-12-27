@@ -15,6 +15,7 @@ pub mod classify;
 pub mod closure_criteria;
 pub mod closure_history;
 pub mod closure_patch;
+pub mod closure_review;
 pub mod deps;
 mod edge_narrowing;
 mod format_id;
