@@ -460,11 +460,55 @@ fn scope_scan<'a>(
 /// first-parent line added nothing: that is a claim not yet started, not a
 /// landing. Work lands with a merge commit, so a landed tip is off that line.
 /// Anything unproven is not landed.
-fn landed(repo: &Repository, repo_root: &Path, tip: git2::Oid, target: git2::Oid) -> bool {
+///
+/// `reachable`, when given, holds the changed-path digests of the target's
+/// whole history, shared by every branch judged against that target tip.
+fn landed(
+    repo: &Repository,
+    repo_root: &Path,
+    tip: git2::Oid,
+    target: git2::Oid,
+    reachable: Option<&Reachable>,
+) -> bool {
     if tip == target || history::descendant_of(repo, target, tip).unwrap_or(false) {
         return on_first_parent_line(repo, target, tip) == Some(false);
     }
-    cherry_landed_in(repo, repo_root, target, tip)
+    let reachable = reachable.and_then(|cell| {
+        cell.get_or_init(|| reachable_digests(repo, target))
+            .as_ref()
+    });
+    let (target_name, tip_name) = (target.to_string(), tip.to_string());
+    match could_be_patch_equivalent_within(repo, target, tip, reachable) {
+        Some(false) => false,
+        Some(true) => cherry_all_equivalent(repo_root, &target_name, &tip_name),
+        None => spawned_cherry_landed(repo_root, &target_name, &tip_name),
+    }
+}
+
+/// The changed-path digests of every non-merge commit reachable from one
+/// target tip, read at most once and only when a branch off the target
+/// needs them. `None` inside when the history cannot be read to the end.
+type Reachable = std::cell::OnceCell<Option<std::collections::HashSet<u64>>>;
+
+/// The changed-path digest of every non-merge commit reachable from
+/// `target`: a superset of the digests any range `target ^tip` holds.
+/// `None` when the walk cannot be completed.
+fn reachable_digests(
+    repo: &Repository,
+    target: git2::Oid,
+) -> Option<std::collections::HashSet<u64>> {
+    let mut digests = std::collections::HashSet::new();
+    let mut walk = history::revwalk(repo).ok()?;
+    walk.push(target).ok()?;
+    for oid in walk {
+        let commit = repo.find_commit(oid.ok()?).ok()?;
+        if history::parents(repo, &commit).ok()?.len() <= 1 {
+            if let Some(paths) = changed_paths(repo, &commit) {
+                digests.insert(paths);
+            }
+        }
+    }
+    Some(digests)
 }
 
 /// Whether every commit `tip` adds over `target` is patch-equivalent there.
@@ -540,6 +584,27 @@ fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -> bool {
 /// the same. `None` when the commits cannot be read here, or a commit changes
 /// nothing: the spawned check then decides alone.
 fn could_be_patch_equivalent(repo: &Repository, target: git2::Oid, tip: git2::Oid) -> Option<bool> {
+    could_be_patch_equivalent_within(repo, target, tip, None)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test only: how many walks of `target ^tip` this thread has made.
+    static UPSTREAM_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`could_be_patch_equivalent`], first checked against `reachable`, the
+/// digests of the target's whole history (see [`reachable_digests`]). A
+/// commit whose digest is not there is in no range of the target either,
+/// so the walk of `target ^tip`, which on a long history costs one guarded
+/// step per commit for every branch, is made only when each digest is
+/// there. The answer is the same with or without `reachable`.
+fn could_be_patch_equivalent_within(
+    repo: &Repository,
+    target: git2::Oid,
+    tip: git2::Oid,
+    reachable: Option<&std::collections::HashSet<u64>>,
+) -> Option<bool> {
     let mut added = Vec::new();
     let mut walk = history::revwalk(repo).ok()?;
     walk.push(tip).ok()?;
@@ -554,6 +619,13 @@ fn could_be_patch_equivalent(repo: &Repository, target: git2::Oid, tip: git2::Oi
     if added.is_empty() {
         return Some(false);
     }
+    if let Some(reachable) = reachable {
+        if !added.iter().all(|paths| reachable.contains(paths)) {
+            return Some(false);
+        }
+    }
+    #[cfg(test)]
+    UPSTREAM_WALKS.with(|walks| walks.set(walks.get() + 1));
     let mut upstream = std::collections::HashSet::new();
     let mut walk = history::revwalk(repo).ok()?;
     walk.push(target).ok()?;
@@ -658,10 +730,22 @@ fn split_landed(
     branches: &[(GitName, git2::Oid)],
     target: git2::Oid,
 ) -> (Vec<GitName>, Vec<GitName>) {
+    split_landed_within(repo, repo_root, branches, target, None)
+}
+
+/// [`split_landed`] for one of many tasks judged against one target tip,
+/// sharing `reachable` across them (see [`landed`]).
+fn split_landed_within(
+    repo: &Repository,
+    repo_root: &Path,
+    branches: &[(GitName, git2::Oid)],
+    target: git2::Oid,
+    reachable: Option<&Reachable>,
+) -> (Vec<GitName>, Vec<GitName>) {
     let mut open = BTreeSet::new();
     let mut done = BTreeSet::new();
     for (name, tip) in branches {
-        if landed(repo, repo_root, *tip, target) {
+        if landed(repo, repo_root, *tip, target, reachable) {
             done.insert(name.clone());
         } else {
             open.insert(name.clone());
@@ -999,6 +1083,7 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
         let remotes = claim_remotes(&repo, repo_root, Some(target))?;
         let carried = scope_scan(&mut scans, &repo, &prefixes, &ids, remotes)?;
         let land_line = LandLine::new();
+        let reachable = Reachable::new();
         for record in records
             .values()
             .filter(|record| record.kind == RecordKind::Task)
@@ -1027,7 +1112,8 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                 .get(&record.id)
                 .map(Vec::as_slice)
                 .unwrap_or_default();
-            let (names, done) = split_landed(&repo, repo_root, claims, *tip);
+            let (names, done) =
+                split_landed_within(&repo, repo_root, claims, *tip, Some(&reachable));
             // The report shows names; the decisions above used exact bytes.
             out.landed
                 .extend(done.iter().map(|name| name.display().to_string()));
@@ -2230,7 +2316,7 @@ pub(crate) fn is_open_claim(
             _ => false,
         }
     });
-    carries_task && !landed(repo, repo_root, tip, target)
+    carries_task && !landed(repo, repo_root, tip, target, None)
 }
 
 /// Other open (unlanded) visible branches carrying `task_id` than `own`: the
@@ -4294,6 +4380,43 @@ mod tests {
                 could_be_patch_equivalent(&repo, main, oid(name)),
                 spared,
                 "{name}: in-process read"
+            );
+        }
+
+        // With the digests of main's whole history the answers stay the
+        // same, and a branch with a change main never made walks no range
+        // of main.
+        let shared = Reachable::new();
+        let reachable = reachable_digests(&repo, main).expect("main's history reads");
+        for (name, landed_here, spared, walks) in [
+            ("task/TSK-001-squash", true, Some(true), 1),
+            ("task/TSK-002-shift", true, Some(true), 1),
+            ("task/TSK-003-other", false, Some(true), 1),
+            ("task/TSK-004-open", false, Some(false), 0),
+            ("task/TSK-005-part", false, Some(false), 0),
+            ("task/TSK-006-merge", false, Some(false), 0),
+            ("task/TSK-007-empty", false, None, 0),
+        ] {
+            UPSTREAM_WALKS.with(|count| count.set(0));
+            assert_eq!(
+                could_be_patch_equivalent_within(&repo, main, oid(name), Some(&reachable)),
+                spared,
+                "{name}: in-process read with the history digests"
+            );
+            assert_eq!(
+                UPSTREAM_WALKS.with(std::cell::Cell::get),
+                walks,
+                "{name}: walks of main ^tip"
+            );
+            assert_eq!(
+                landed(&repo, root, oid(name), main, Some(&shared)),
+                landed_here,
+                "{name}: landed with the shared digests"
+            );
+            assert_eq!(
+                landed(&repo, root, oid(name), main, None),
+                landed_here,
+                "{name}: landed without them"
             );
         }
     }
