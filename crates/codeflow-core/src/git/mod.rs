@@ -37,6 +37,24 @@ pub fn designate_calling_binary(binary: PathBuf) {
     let _ = CALLING_BINARY.set(binary);
 }
 
+static GIT_FORBIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static GIT_REFUSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// From now on, no `git` process starts in this process: every one built
+/// here fails to spawn and is counted. `work start --no-fetch` sets this so
+/// no landing look (`git cherry`, `git rev-list`) or other git command runs;
+/// a check that needed one is answered unknown (TSK-1796). There is no way
+/// back for the process.
+pub fn forbid_git_processes() {
+    GIT_FORBIDDEN.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// How many `git` processes were refused since [`forbid_git_processes`].
+#[must_use]
+pub fn refused_git_processes() -> usize {
+    GIT_REFUSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// A `git` process, with [`HOOK_BINARY_ENV`] set in its environment only,
 /// overwriting any inherited value, when this process designated itself.
 /// Every `git` codeflow starts is built here, so a hook git fires during a
@@ -101,6 +119,12 @@ pub fn judging_command() -> std::process::Command {
 #[must_use]
 pub fn process(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
     let program = program.as_ref();
+    if runs_git(program) && GIT_FORBIDDEN.load(std::sync::atomic::Ordering::SeqCst) {
+        GIT_REFUSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // An empty program name never starts: the spawn fails, and the
+        // caller takes its error path.
+        return std::process::Command::new("");
+    }
     let mut process = std::process::Command::new(program);
     if runs_git(program) {
         if let Some(binary) = CALLING_BINARY.get() {

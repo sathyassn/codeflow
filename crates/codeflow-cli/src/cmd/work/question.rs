@@ -190,6 +190,7 @@ struct Judged {
     epic: Option<String>,
     task: Option<Value>,
     other_branches: Vec<String>,
+    other_branches_problem: Option<String>,
     delivery: Question,
     place: Question,
     proof: Question,
@@ -310,7 +311,9 @@ impl Judged {
             "records_at": self.records_at,
             "base_note": self.base_note,
             "planning_level": self.planning_level,
+            // Not known to be open or landed: no landing is judged here.
             "other_branches": self.other_branches,
+            "other_branches_problem": self.other_branches_problem,
             "questions": {
                 "delivery": settled.delivery.json(),
                 "place": settled.place.json(),
@@ -408,6 +411,10 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
         no_fetch,
         ..Judged::default()
     };
+    if no_fetch {
+        // No git process starts from here on, whichever check asks for one.
+        codeflow_core::git::forbid_git_processes();
+    }
     if no_fetch && !on.is_empty() {
         j.error = Some(
             "--on needs the network to verify each predecessor's review; leave it out with --no-fetch"
@@ -525,9 +532,24 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
         judge_way_to_main(&mut j, &repo, &root, task_id, target);
     }
     j.task = Some(task_facts(&repo, &root, task_id, j.records_at.as_deref()));
-    if let Some(branch) = j.branch.as_deref() {
-        if let Ok(others) = readiness::other_branches(&root, task_id, branch) {
-            j.other_branches = others;
+    if let Some(branch) = j.branch.clone() {
+        // The plain form judges which of these landed with `git cherry`;
+        // the read-only form lists them unjudged, and so does `--json`.
+        match readiness::other_branches_unjudged(&root, task_id, &branch) {
+            Ok(others) => j.other_branches = others,
+            Err(error) => j.other_branches_problem = Some(error),
+        }
+    }
+    if no_fetch {
+        let refused = codeflow_core::git::refused_git_processes();
+        if refused > 0 {
+            j.delivery.push(Answer::unknown(
+                "needs_git_process",
+                format!(
+                    "{refused} check(s) here need a git process (such as git cherry or git rev-list), which the read-only form does not start; what only they can prove is not known"
+                ),
+                Some(format!("run `codeflow work start {task_id}` without --no-fetch")),
+            ));
         }
     }
 

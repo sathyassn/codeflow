@@ -486,6 +486,75 @@ fn nothing_under_the_repository_or_home_is_written() {
     }
 }
 
+/// A folder holding a `git` that fails loudly and leaves a mark in `marks`.
+#[cfg(unix)]
+fn loud_git(marks: &Path) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tools = tempfile::tempdir().unwrap();
+    let mark = marks.join("git");
+    write(
+        tools.path(),
+        "git",
+        &format!(
+            "#!/bin/sh\necho \"git ran: $*\" >> '{}'\necho 'fatal: this test forbids git' >&2\nexit 128\n",
+            mark.display()
+        ),
+    );
+    std::fs::set_permissions(
+        tools.path().join("git"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    tools
+}
+
+/// The work branch holds a commit that was cherry-picked onto `main`, and
+/// another branch carries the same task: the plain form's landing look runs
+/// `git cherry` for such branches, even for the branch in question. With a
+/// loud `git` first in PATH the read-only form starts none, and the branch
+/// in question is not among the other branches.
+#[cfg(unix)]
+#[test]
+fn the_read_only_form_starts_no_git_for_a_landing_look() {
+    let fx = Fixture::new();
+    let root = fx.root();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    write(&wt, "notes.txt", "work\n");
+    git(&wt, &["add", "."]);
+    git(&wt, &["commit", "-qm", "feat: work"]);
+    let picked = git(&wt, &["rev-parse", "HEAD"]);
+    git(&root, &["cherry-pick", &picked]);
+    git(&root, &["branch", "task/TSK-001-other", &picked]);
+    let marks = tempfile::tempdir().unwrap();
+    let tools = loud_git(marks.path());
+    let binary = std::env::var_os("CODEFLOW_TEST_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_codeflow").into());
+    let path = std::env::join_paths(std::iter::once(tools.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let out = Command::new(binary)
+        .current_dir(&wt)
+        .args(["work", "start", "TSK-001", "--no-fetch", "--json"])
+        .env("PATH", path)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .output()
+        .unwrap();
+    let doc = document(&out);
+    let ran = std::fs::read_to_string(marks.path().join("git")).unwrap_or_default();
+    assert!(ran.is_empty(), "git ran:\n{ran}");
+    let others: Vec<_> = doc["other_branches"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b.as_str().unwrap().to_string())
+        .collect();
+    assert!(!others.iter().any(|b| b == "task/TSK-001-work"), "{doc:#}");
+    assert!(others.iter().any(|b| b == "task/TSK-001-other"), "{doc:#}");
+    yes(&doc, "place");
+}
+
 /// A cleared environment as Agent Fleet sets it (no `HOME`, Git given no
 /// protocol), with Git pointed at another repository, Git configuration
 /// that would run programs, and stand-ins for `git`, `gh` and `ssh` that

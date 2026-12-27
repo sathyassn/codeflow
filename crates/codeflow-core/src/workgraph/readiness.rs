@@ -2688,6 +2688,43 @@ pub fn other_branches(repo_root: &Path, task_id: &str, own: &str) -> Result<Vec<
         .collect())
 }
 
+/// Other visible branches carrying `task_id` than `own`, read in process
+/// only (TSK-1796): `own` is left out before anything else is looked at,
+/// and no landing is judged, because only `git cherry` and `git rev-list`
+/// can prove one and the read-only `work start` starts no git process. The
+/// caller reports these branches as not known to be open or landed.
+///
+/// # Errors
+/// Returns why the repository, the task target, the claim remotes or the
+/// work branches cannot be read.
+pub fn other_branches_unjudged(
+    repo_root: &Path,
+    task_id: &str,
+    own: &str,
+) -> Result<Vec<String>, String> {
+    let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
+    let declared = super::declared_work_target(repo_root, task_id)
+        .map_err(|error| format!("cannot read task target: {error}"))?;
+    let remotes = claim_remotes(&repo, repo_root, declared.as_deref())?;
+    let ids = BTreeSet::from([task_id.to_string()]);
+    let prefixes =
+        work_prefixes(repo_root).map_err(|error| format!("cannot read work prefixes: {error}"))?;
+    let carried = visible_work_branches(&repo, &prefixes, &ids, &remotes)
+        .map_err(|error| format!("cannot read work branches: {error}"))?
+        .claims
+        .remove(task_id)
+        .unwrap_or_default();
+    let own = GitName::from_text(own);
+    Ok(carried
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| *name != own)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|name| name.display().to_string())
+        .collect())
+}
+
 /// Tasks whose `awaiting_selection` the range from the merge-base of `base`
 /// and `head` to `head` removes. A selection lands only by a planning pull
 /// request (R-43), so CI refuses this on any other branch.
