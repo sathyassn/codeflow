@@ -1941,12 +1941,23 @@ fn ensure_paths_still_empty(
     let mut occupied = Vec::new();
     match changed_tracked_paths(worktree) {
         Ok(now) => {
+            let mut named = BTreeSet::new();
             for path in &now {
-                if !paths.contains(path.as_slice()) {
-                    occupied.push(format!(
-                        "{} (changed since the check)",
-                        GitName::from_bytes(path).display()
-                    ));
+                if paths.contains(path.as_slice()) {
+                    continue;
+                }
+                let name = GitName::from_bytes(path);
+                // A replaced folder on the way is named itself, once, rather
+                // than each untouched file below it.
+                let what = match name.os_path() {
+                    Ok(rel) => match folders_on_the_way(worktree, &rel) {
+                        Err(folder) => folder,
+                        Ok(_) => format!("{} (changed since the check)", name.display()),
+                    },
+                    Err(_) => name.display().to_string(),
+                };
+                if named.insert(what.clone()) {
+                    occupied.push(what);
                 }
             }
         }
@@ -1979,6 +1990,29 @@ fn ensure_paths_still_empty(
     ))
 }
 
+/// The folders on the way to `rel`: `Ok(true)` when each is a real folder,
+/// `Ok(false)` when one is missing, and `Err` naming the first that is a file
+/// or link, or that cannot be read.
+fn folders_on_the_way(worktree: &Path, rel: &Path) -> Result<bool, String> {
+    let components: Vec<_> = rel.components().collect();
+    let mut dir = PathBuf::new();
+    for component in components.iter().take(components.len().saturating_sub(1)) {
+        dir.push(component);
+        match std::fs::symlink_metadata(worktree.join(&dir)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{} (a file or link where a folder belongs)",
+                    crate::git::display_path(&dir)
+                ))
+            }
+            Err(_) => return Err(crate::git::display_path(&dir)),
+        }
+    }
+    Ok(true)
+}
+
 /// What is in the way of the reset writing `path`, or `None` when its place
 /// is free: nothing there, or an empty folder. A file or link where a folder
 /// on the way belongs is in the way (`lstat` then fails with ENOTDIR, which
@@ -1988,22 +2022,11 @@ fn place_in_the_way(worktree: &Path, path: &[u8]) -> Option<String> {
     let Ok(rel) = name.os_path() else {
         return Some(name.display().to_string());
     };
-    let components: Vec<_> = rel.components().collect();
-    let mut dir = PathBuf::new();
-    for component in components.iter().take(components.len().saturating_sub(1)) {
-        dir.push(component);
-        match std::fs::symlink_metadata(worktree.join(&dir)) {
-            // Nothing below a missing folder either.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
-            Ok(_) => {
-                return Some(format!(
-                    "{} (a file or link where a folder belongs)",
-                    crate::git::display_path(&dir)
-                ))
-            }
-            Err(_) => return Some(crate::git::display_path(&dir)),
-        }
+    match folders_on_the_way(worktree, &rel) {
+        Err(what) => return Some(what),
+        // Nothing below a missing folder either.
+        Ok(false) => return None,
+        Ok(true) => {}
     }
     let full = worktree.join(&rel);
     match std::fs::symlink_metadata(&full) {
@@ -3830,6 +3853,28 @@ mod tests {
             std::fs::read_to_string(wt.join(record)).unwrap(),
             "edited in the meantime\n"
         );
+    }
+
+    #[test]
+    fn a6_a_replaced_folder_above_an_untouched_file_is_named() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // The folder of a file the check found clean becomes a file.
+        std::fs::remove_dir_all(wt.join("project-management/tasks")).unwrap();
+        write_file(&wt, "project-management/tasks", "a file now\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(
+            error.contains("project-management/tasks (a file or link where a folder belongs)"),
+            "{error}"
+        );
+        assert!(!error.contains("TSK-001.md"), "{error}");
     }
 
     #[test]
