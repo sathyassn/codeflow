@@ -1257,6 +1257,53 @@ fn prose_edit_to_a_completed_record_passes_after_its_line_is_removed() {
 }
 
 #[test]
+fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn reviewed() {}\n");
+    write(root, "src/lib.rs", "pub fn changed_after_review() {}\n");
+    let task_head = commit(root, "fix: change the result after review");
+    git(root, &["switch", "main"]);
+    git(
+        root,
+        &["merge", "--no-ff", "-m", "chore: deliver the task", BRANCH],
+    );
+    let landing = head(root);
+    let _remote = with_origin(root, "main");
+
+    let closing = "plan/close-task";
+    git(root, &["switch", "-c", closing, "main"]);
+    complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let rejected = ci_on(root, &landing, closing, "");
+    assert_blocks(
+        &rejected,
+        "a newly submitted completion must bind to the result that landed",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+            "review the result that landed",
+        ],
+    );
+
+    git(root, &["switch", "main"]);
+    git(root, &["merge", "--ff-only", closing]);
+    git(root, &["push", "-q", "origin", "main:main"]);
+    git(root, &["fetch", "-q", "origin"]);
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    let path = record_path("TSK-001");
+    let old = std::fs::read_to_string(root.join(&path)).unwrap();
+    let edited = old.replace("Work.\n", "Work in the repository.\n");
+    assert_ne!(edited, old);
+    write(root, &path, &edited);
+    commit(root, "docs(records): repair the description");
+    assert_passes(
+        &ci_on(root, &landing, repair, ""),
+        "the published completion stays settled during a prose repair",
+    );
+}
+
+#[test]
 fn criteria_and_results_still_need_authority_after_the_line_is_removed() {
     for (from, to) in [
         ("the system shall work.", "the system shall work on Linux."),
