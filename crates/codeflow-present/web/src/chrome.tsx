@@ -187,6 +187,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       (theirs, ours) => mergeRef.current(theirs, ours),
       (state, conflict) => {
         setSaveState(state);
+        // The service has every word: the tab's copy is no longer newer (R3).
+        if (state === "saved") markTabSaved(config.session_id);
         if (conflict) announceNotice("This review was also changed in another window. Both sets of notes are kept.");
         else if (state === "failed") announceNotice("Your draft is not saved. Keep this window open; it tries again with your next change.");
         else if (state === "too_large") announceNotice("Your draft is too large to save. Send the review, or remove a picture.");
@@ -2616,9 +2618,11 @@ const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
 function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): Draft | null {
   if (!stored) return local;
   const kept = stored.draft && Array.isArray(stored.draft.notes) && hasDraft(stored.draft) ? stored.draft : null;
-  // A copy with no service version was written before the service kept
-  // drafts; it counts only while the service has none.
-  const newer = local && (local.unsavedSince === undefined ? !kept : local.unsavedSince === stored.version);
+  // A copy marked unsaved holds words the service never took: it is merged
+  // in whatever version the service is at now, also when another window
+  // moved it on meanwhile (R3). A copy with no mark was saved, or written
+  // before the service kept drafts; it counts only while the service has none.
+  const newer = local && (local.unsavedSince === undefined ? !kept : true);
   if (newer) return mergeDrafts(kept, local, local.revision);
   return kept;
 }
@@ -2678,6 +2682,18 @@ function writeDraft(sessionId: string, full: Draft): void {
     }));
   } catch {
     // Storage full or unavailable: give up quietly, the notes stay on screen.
+  }
+}
+
+/** Drops the unsaved mark from the tab's copy once the service holds its words. */
+function markTabSaved(sessionId: string): void {
+  try {
+    const copy = JSON.parse(sessionStorage.getItem(draftKey(sessionId)) ?? "null") as Draft | null;
+    if (!copy || copy.unsavedSince === undefined) return;
+    const { unsavedSince: _mark, ...saved } = copy;
+    sessionStorage.setItem(draftKey(sessionId), JSON.stringify(saved));
+  } catch {
+    // Storage unavailable: the copy stays as it is.
   }
 }
 

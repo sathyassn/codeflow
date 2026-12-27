@@ -185,6 +185,29 @@ try {
     if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
   });
 
+  // R3: before the repair a reload took the service's draft alone once
+  // another window had moved its version on, and dropped this window's
+  // notes that never reached the service.
+  await runCase("a reload keeps unsaved notes after another window saved", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Not saved by the first window.");
+    await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    await saveNote(second, "Saved by the second window.");
+    await waitSaved(second);
+    await first.unroute("**/app/api/draft/save");
+    await first.reload();
+    await first.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(first);
+    const rows = await first.getByTestId("note-row").allInnerTexts();
+    for (const body of ["Not saved by the first window.", "Saved by the second window."]) {
+      if (!rows.some((row) => row.includes(body))) throw new Error(`the reload lost "${body}": ${JSON.stringify(rows)}`);
+    }
+  });
+
   await runCase("a save that fails says so", async () => {
     open(document);
     const page = await reviewPage();
