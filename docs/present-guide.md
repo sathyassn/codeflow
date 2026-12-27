@@ -111,6 +111,8 @@ when you submit them.
    **Select area** and **Whole document** for the same choices.
 5. Click the small floating marker that appears, write the note and click
    **Save note**, or press Cmd+Enter or Ctrl+Enter. Repeat for each point.
+   A note you remove can come back with **Undo** until you send the review,
+   also after a reload; each press brings back the last one removed.
 6. Under **Verdict**, choose Approve, Approve with notes or Request changes.
    Request changes also needs the required change written in the box below.
 7. Click **Submit review**. It stays disabled until you have saved at least one
