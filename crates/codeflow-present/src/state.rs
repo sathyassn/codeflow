@@ -4327,6 +4327,13 @@ fn retention_kept_notice(total_bytes: u64, max_bytes: u64, kept: &[(SessionRecor
     notice
 }
 
+/// The exact number of bytes [`write_json_atomic`] writes for `value`: its
+/// pretty JSON and the closing newline. A bound on a file is checked on this.
+pub(crate) fn json_file_bytes<T: Serialize>(value: &T) -> Result<u64> {
+    let bytes = serde_json::to_vec_pretty(value)?.len().saturating_add(1);
+    Ok(u64::try_from(bytes).unwrap_or(u64::MAX))
+}
+
 pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let parent = path
         .parent()

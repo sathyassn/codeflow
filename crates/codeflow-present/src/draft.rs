@@ -20,13 +20,17 @@ use uuid::Uuid;
 use crate::{
     error::{PresentError, Result},
     responses::{Ledger, ResponseEvent, SessionReopenedRecord},
-    state::{now_unix, read_state_bytes, write_json_atomic, SessionStatus, SessionStore},
+    state::{
+        json_file_bytes, now_unix, read_state_bytes, write_json_atomic, SessionStatus,
+        SessionStore,
+    },
 };
 
 /// The largest draft the page may save: a full review with its pictures,
 /// form answers and removed notes, with room for the JSON around them.
 pub const MAX_DRAFT_BYTES: usize = 1024 * 1024;
-/// The bound on `draft.json` as read back: the draft and its envelope.
+/// The bound on `draft.json` as written and as read back: the draft and its
+/// envelope, counted in the exact bytes of the file.
 const MAX_DRAFT_FILE_BYTES: u64 = (MAX_DRAFT_BYTES as u64) + 4096;
 const DRAFT_FILE: &str = "draft.json";
 
@@ -75,12 +79,6 @@ impl SessionStore {
                     "a draft is a JSON object".to_string(),
                 ));
             }
-            let size = serde_json::to_vec(value)?.len();
-            if size > MAX_DRAFT_BYTES {
-                return Err(PresentError::InvalidRequest(format!(
-                    "the draft is {size} bytes; at most {MAX_DRAFT_BYTES} can be saved"
-                )));
-            }
         }
         let _lock = self.lock_session(id)?;
         self.load(id)?;
@@ -94,15 +92,21 @@ impl SessionStore {
             });
         }
         let version = current.version.saturating_add(1);
-        write_json_atomic(
-            &self.draft_path(id),
-            &StoredDraft {
-                schema_version: 1,
-                version,
-                saved_at_unix: now_unix()?,
-                draft,
-            },
-        )?;
+        let stored = StoredDraft {
+            schema_version: 1,
+            version,
+            saved_at_unix: now_unix()?,
+            draft,
+        };
+        // The bound is on the bytes of the file as written, the same bound
+        // the read takes, so every draft accepted can be read back.
+        let size = json_file_bytes(&stored)?;
+        if size > MAX_DRAFT_FILE_BYTES {
+            return Err(PresentError::InvalidRequest(format!(
+                "the draft takes {size} bytes on disk; at most {MAX_DRAFT_FILE_BYTES} can be saved"
+            )));
+        }
+        write_json_atomic(&self.draft_path(id), &stored)?;
         Ok(DraftSave::Saved { version })
     }
 
@@ -298,6 +302,30 @@ mod tests {
         assert!(!store.holds_unsent_draft_unlocked(id).unwrap());
         let raw = std::fs::read_to_string(store.draft_path(id)).unwrap();
         assert!(!raw.contains("Words."), "the discarded words stayed on disk");
+    }
+
+    /// R1: the bound counted compact JSON while the file is pretty JSON, so a
+    /// draft under the bound could be written larger than the read accepts.
+    #[test]
+    fn every_accepted_draft_reads_back() {
+        let (_root, store, id) = store_with_session();
+        // About 600 KB as compact JSON, over 2 MB as the file writes it.
+        let spread = serde_json::json!({"notes": vec![0; 300_000]});
+        assert!(serde_json::to_vec(&spread).unwrap().len() < MAX_DRAFT_BYTES);
+        assert!(matches!(
+            store.save_draft(id, 0, Some(spread)),
+            Err(PresentError::InvalidRequest(_))
+        ));
+        assert_eq!(store.load_draft(id).unwrap().version, 0);
+
+        let fits = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES - 200)});
+        assert_eq!(
+            store.save_draft(id, 0, Some(fits.clone())).unwrap(),
+            DraftSave::Saved { version: 1 }
+        );
+        let written = std::fs::metadata(store.draft_path(id)).unwrap().len();
+        assert!(written <= MAX_DRAFT_FILE_BYTES, "{written} bytes written");
+        assert_eq!(store.load_draft(id).unwrap().draft, Some(fits));
     }
 
     #[test]
