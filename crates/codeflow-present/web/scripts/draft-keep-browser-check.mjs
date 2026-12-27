@@ -43,6 +43,8 @@ const SUMMARY = "Name the owner of each step.";
 const READ_ONLY_TEXT = "This review is open in another window. You can go on here with Edit here.";
 const NOT_SAVED_TITLE = "Not saved from this window";
 const SEND_NOT_SAVED_TEXT = "The review could not be saved, so it was not sent.";
+const STALE_COPY_TEXT = "This copy is older than the saved draft. Another window changed it or sent it.";
+const END_BLOCKED_TEXT = "The review was not ended, because this text could not be saved.";
 
 const runRoot = await mkdtemp(join(tmpdir(), "cfdraft-"));
 const project = join(runRoot, "project");
@@ -295,6 +297,68 @@ try {
     if (kept?.notSaved !== "Note: Kept aside.") throw new Error(`the block was cleared: ${JSON.stringify(kept)}`);
   });
 
+  // (F1) Before the repair End review went on when the block "Not saved
+  // from this window" could not be saved, and the text was gone.
+  await runCase("End review does not close while the block of unsaved words is not saved", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Not saved yet.");
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await second.close();
+    await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("not-saved-here").filter({ hasText: "Not saved yet." }).waitFor({ timeout: 10_000 });
+    first.once("dialog", (dialog) => void dialog.accept());
+    await first.getByTestId("end-review").click();
+    await first.getByTestId("end-blocked").filter({ hasText: END_BLOCKED_TEXT }).waitFor({ timeout: 15_000 });
+    if (session(id).status !== "active") throw new Error("the review ended though its unsaved text was not saved");
+    if (!await first.getByTestId("not-saved-copy").isVisible()) throw new Error("there is no way to copy the text");
+    await first.getByTestId("end-without-text").click();
+    await until(() => session(id).status === "closed", 15_000, "the review to end without the text");
+  });
+
+  // (F2) Before the repair a duplicated tab restored its old copy after the
+  // original had sent the review, as unsent work, and sent it again.
+  await runCase("a duplicated tab's copy of a sent draft is not unsent work", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(page, "Sent from the first tab.");
+    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    const storage = await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
+    const copy = await page.context().newPage();
+    await copy.addInitScript((items) => {
+      for (const [key, value] of Object.entries(items)) sessionStorage.setItem(key, value);
+    }, storage);
+    await copy.goto(page.url());
+    await copy.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await page.unroute("**/app/api/draft/save");
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await page.getByTestId("submit-all").click();
+    const reviews = () => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean).length;
+    await until(() => reviews() === 1, 10_000, "the first tab's review");
+    await page.close();
+    await delay(1_000);
+    await copy.reload();
+    await copy.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(copy);
+    await copy.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
+    if (!await copy.getByTestId("submit-all").isDisabled()) throw new Error("the old copy can be sent again");
+    await copy.getByTestId("edit-here").click();
+    await copy.getByTestId("not-saved-here").filter({ hasText: "Sent from the first tab." }).waitFor({ timeout: 10_000 });
+    if ((await copy.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Sent from the first tab."))) throw new Error("the sent note is back as an unsent note");
+    await saveNote(copy, "A new note after the send.");
+    await waitSaved(copy);
+    if (!(await serviceDraft(id))?.notes?.some((note) => note.body === "A new note after the send.")) throw new Error("a new note cannot be written");
+    if (reviews() !== 1) throw new Error("the review was sent twice");
+  });
+
   // (4) Before the repair, when the browser lost the answer to a stored
   // review, the words came back and could be sent twice.
   await runCase("a stored review whose answer was lost does not come back", async () => {
@@ -423,7 +487,7 @@ try {
     await first.reload();
     await first.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     await openNotes(first);
-    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await first.getByTestId("other-window").filter({ hasText: STALE_COPY_TEXT }).waitFor({ timeout: 10_000 });
     const rows = await first.getByTestId("note-row").allInnerTexts();
     if (!rows.some((row) => row.includes("Not saved by the first window."))) throw new Error(`the reload lost the unsaved words: ${JSON.stringify(rows)}`);
     await delay(1_000);
