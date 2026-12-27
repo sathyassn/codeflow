@@ -2433,7 +2433,21 @@ const PATCH_OPTIONS: [&str; 10] = [
 /// the person set.
 const SYSTEM_SET_ATTRIBUTES: [&str; 1] = ["com.apple.provenance"];
 
-fn run_neutral(dir: &Path, index: Option<&Path>, args: &[&OsStr]) -> Result<Vec<u8>, String> {
+/// A scratch index whose new objects go to a private object folder, with
+/// the repository's own objects as its alternate. The check before the
+/// reset writes the unsent edits as blobs; they stay in the scratch folder
+/// and go with it, instead of entering the repository's object store.
+struct ScratchIndex<'a> {
+    index: &'a Path,
+    objects: &'a Path,
+    alternate: &'a Path,
+}
+
+fn run_neutral(
+    dir: &Path,
+    scratch: Option<&ScratchIndex<'_>>,
+    args: &[&OsStr],
+) -> Result<Vec<u8>, String> {
     let dir = crate::portable_path::without_verbatim(dir.to_path_buf());
     let mut command = history::command();
     command
@@ -2443,8 +2457,11 @@ fn run_neutral(dir: &Path, index: Option<&Path>, args: &[&OsStr]) -> Result<Vec<
         .args(args)
         .env_remove("GIT_EXTERNAL_DIFF")
         .env_remove("GIT_DIFF_OPTS");
-    if let Some(index) = index {
-        command.env("GIT_INDEX_FILE", index);
+    if let Some(scratch) = scratch {
+        command
+            .env("GIT_INDEX_FILE", scratch.index)
+            .env("GIT_OBJECT_DIRECTORY", scratch.objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", scratch.alternate);
     }
     let out = command
         .output()
@@ -2458,9 +2475,30 @@ fn run_neutral(dir: &Path, index: Option<&Path>, args: &[&OsStr]) -> Result<Vec<
     }
 }
 
-fn run_neutral_str(dir: &Path, index: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+fn run_neutral_str(
+    dir: &Path,
+    scratch: Option<&ScratchIndex<'_>>,
+    args: &[&str],
+) -> Result<Vec<u8>, String> {
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    run_neutral(dir, index, &args)
+    run_neutral(dir, scratch, &args)
+}
+
+/// An absolute path Git reports with `rev-parse --git-path`.
+fn git_path(worktree: &Path, name: &str) -> Result<PathBuf, String> {
+    let out = run_neutral_str(
+        worktree,
+        None,
+        &["rev-parse", "--path-format=absolute", "--git-path", name],
+    )?;
+    GitName::from_bytes(out.strip_suffix(b"\n").unwrap_or(&out))
+        .os_path()
+        .map_err(|error| {
+            format!(
+                "cannot represent the {name} path of '{}': {error}",
+                crate::git::display_path(worktree)
+            )
+        })
 }
 
 /// The staged (`cached`) or unstaged changes of `worktree` as a patch that
@@ -2474,8 +2512,8 @@ fn neutral_patch(worktree: &Path, cached: bool) -> Result<Vec<u8>, String> {
     run_neutral_str(worktree, None, &args)
 }
 
-fn tree_id(worktree: &Path, index: Option<&Path>) -> Result<String, String> {
-    let out = run_neutral_str(worktree, index, &["write-tree"])?;
+fn tree_id(worktree: &Path, scratch: &ScratchIndex<'_>) -> Result<String, String> {
+    let out = run_neutral_str(worktree, Some(scratch), &["write-tree"])?;
     Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
@@ -2529,13 +2567,38 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
         )
     };
     let scratch = private_scratch()?;
-    let index = scratch.path().join("index");
     let staged_file = scratch.path().join("staged.patch");
     let unstaged_file = scratch.path().join("unstaged.patch");
     write_private(&staged_file, staged)?;
     write_private(&unstaged_file, unstaged)?;
+    let objects = scratch.path().join("objects");
+    std::fs::create_dir(&objects)
+        .map_err(|error| format!("cannot make a scratch object folder: {error}"))?;
+    let alternate = git_path(worktree, "objects")?;
+    let real_index = git_path(worktree, "index")?;
+    let in_scratch = |name: &str| scratch.path().join(name);
+    let (index_path, real_copy, work_copy) =
+        (in_scratch("index"), in_scratch("real-index"), in_scratch("work-index"));
+    let index = ScratchIndex {
+        index: &index_path,
+        objects: &objects,
+        alternate: &alternate,
+    };
+    // Copies, so neither the real index nor the object store changes.
+    for copy in [&real_copy, &work_copy] {
+        std::fs::copy(&real_index, copy)
+            .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
+    }
+    let real = ScratchIndex {
+        index: &real_copy,
+        ..index
+    };
+    let work_index = ScratchIndex {
+        index: &work_copy,
+        ..index
+    };
 
-    let real_index_tree = tree_id(worktree, None)?;
+    let real_index_tree = tree_id(worktree, &real)?;
     run_neutral_str(worktree, Some(&index), &["read-tree", "HEAD"])?;
     let apply = |patch: &[u8], file: &Path, name: &str| -> Result<(), String> {
         if patch.is_empty() {
@@ -2554,29 +2617,18 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
         Ok(())
     };
     apply(staged, &staged_file, "staged")?;
-    if tree_id(worktree, Some(&index))? != real_index_tree {
+    if tree_id(worktree, &index)? != real_index_tree {
         return Err(refuse(
             "the saved staged patch does not give back the staged content exactly",
         ));
     }
     apply(unstaged, &unstaged_file, "unstaged")?;
-    let restored = tree_id(worktree, Some(&index))?;
+    let restored = tree_id(worktree, &index)?;
 
     // The tracked working files as Git would store them: a copy of the real
     // index with every tracked change added.
-    let real_index = run_neutral_str(
-        worktree,
-        None,
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    )?;
-    let real_index = GitName::from_bytes(real_index.strip_suffix(b"\n").unwrap_or(&real_index))
-        .os_path()
-        .map_err(|error| format!("cannot represent the index path of '{shown}': {error}"))?;
-    let work_index = scratch.path().join("work-index");
-    std::fs::copy(&real_index, &work_index)
-        .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
     run_neutral_str(worktree, Some(&work_index), &["add", "-u"])?;
-    if tree_id(worktree, Some(&work_index))? != restored {
+    if tree_id(worktree, &work_index)? != restored {
         return Err(refuse(
             "the saved patches do not give back the tracked working files exactly",
         ));
@@ -2991,6 +3043,33 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[test]
+    fn a6_the_check_writes_no_unsent_edit_into_the_object_store() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        let unsent = "pub fn v() -> u32 { 424242 }\n";
+        write_file(&wt, "src/lib.rs", unsent);
+        let unsent_path = wt.join("src/lib.rs");
+        let blob = run_git(
+            root,
+            &["hash-object", "--no-filters", unsent_path.to_str().unwrap()],
+        );
+
+        release(root, "TSK-001", false).unwrap();
+
+        let present = crate::git::command()
+            .arg("-C")
+            .arg(root)
+            .args(["cat-file", "-e", &blob])
+            .output()
+            .unwrap();
+        assert!(
+            !present.status.success(),
+            "the unsent edit {blob} entered the object store"
+        );
     }
 
     #[cfg(unix)]
