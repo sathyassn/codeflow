@@ -3560,6 +3560,24 @@ fn validate_dependencies(
     Ok(())
 }
 
+/// Judge one `depends_on` edge on `target` with the same readiness rules
+/// [`validate_anchored_task`] uses (`code_dependency` for code edges,
+/// `pinned_dependency` for research and decision edges).
+pub(crate) fn check_dependency(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    task_id: &str,
+    target: &str,
+    dependency: &Dependency,
+) -> Result<(), WorkStartError> {
+    match dependency.kind {
+        DependencyKind::Code => code_dependency(repo, records, task_id, target, &dependency.id),
+        DependencyKind::Research | DependencyKind::Decision => {
+            pinned_dependency(repo, records, task_id, target, dependency)
+        }
+    }
+}
+
 /// A code dependency is met only when the predecessor is complete in this
 /// base (R-42): complete on another line is reported as such, and a line
 /// that is not fetched is unknown, never satisfied.

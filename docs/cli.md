@@ -255,7 +255,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | | `--profile <PROFILE>` | With `--check remote-perimeter`: compare the rulesets `codeflow remote protect` owns with this profile (solo-administrator or independent-review). A non-empty bypass list on the authority or line checks fails with or without it. One of `solo-administrator`, `independent-review`. |
 | `codeflow work next` | | List ready tasks first, most waited-on open tasks first then by id, then merged but not closed, waiting and blocked ones with their reasons, from the refs as last fetched. Checks review evidence for stack hints |
 | | `--epic <EPC-NNN>` | Only tasks of this epic. |
-| | `--json` | Print the same facts as JSON, each task with its `state` and `waiting_tasks`; a landed task adds `landed_branches` and `suggested_command`. |
+| | `--json` | Print the same facts as JSON, each task with its `state`; a ready task adds `waiting_tasks`, and a landed task adds `landed_branches` and `suggested_command`. |
 | `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |

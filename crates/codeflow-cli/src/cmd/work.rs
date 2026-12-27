@@ -32,7 +32,7 @@ pub enum WorkCommand {
         /// Only tasks of this epic.
         #[arg(long, value_name = "EPC-NNN")]
         epic: Option<String>,
-        /// Print the same facts as JSON, each task with its `state` and `waiting_tasks`; a landed task adds `landed_branches` and `suggested_command`.
+        /// Print the same facts as JSON, each task with its `state`; a ready task adds `waiting_tasks`, and a landed task adds `landed_branches` and `suggested_command`.
         #[arg(long)]
         json: bool,
     },
@@ -213,7 +213,7 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
             return 2;
         }
     };
-    let mut backlog = match readiness::backlog_to_show(&root) {
+    let mut backlog = match readiness::backlog_for_next(&root) {
         Ok(backlog) => backlog,
         Err(error) => {
             eprintln!(
@@ -317,13 +317,13 @@ fn entry_line(entry: &Entry) -> String {
         display_message(&entry.title),
         display_text(&entry.target)
     );
-    if entry.state == State::Ready && entry.waiting_tasks > 0 {
-        let noun = if entry.waiting_tasks == 1 {
+    if let Some(waiting) = entry.waiting_tasks {
+        let noun = if waiting == 1 {
             "open task waits"
         } else {
             "open tasks wait"
         };
-        let _ = write!(line, "; {} {noun}", entry.waiting_tasks);
+        let _ = write!(line, "; {waiting} {noun}");
     }
     if !entry.reason.is_empty() {
         line.push_str("\n         ");
@@ -791,7 +791,7 @@ fn pr_review(
 mod tests {
     use super::*;
 
-    fn entry(id: &str, state: State, waiting_tasks: usize) -> Entry {
+    fn entry(id: &str, state: State, waiting_tasks: Option<usize>) -> Entry {
         Entry {
             task_id: id.to_string(),
             title: format!("work {id}"),
@@ -812,10 +812,10 @@ mod tests {
     fn entry_line_and_json_report_waiting_task_counts() {
         let backlog = Backlog {
             entries: vec![
-                entry("TSK-003", State::Ready, 3),
-                entry("TSK-002", State::Ready, 1),
-                entry("TSK-001", State::Ready, 0),
-                entry("TSK-004", State::Blocked, 2),
+                entry("TSK-003", State::Ready, Some(3)),
+                entry("TSK-002", State::Ready, Some(1)),
+                entry("TSK-001", State::Ready, Some(0)),
+                entry("TSK-004", State::Blocked, None),
             ],
             ..Backlog::default()
         };
@@ -829,7 +829,7 @@ mod tests {
         );
         assert_eq!(
             entry_line(&backlog.entries[2]),
-            "Ready: TSK-001 work TSK-001 (EPC-001 -> main)"
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main); 0 open tasks wait"
         );
         assert_eq!(
             entry_line(&backlog.entries[3]),
@@ -838,22 +838,17 @@ mod tests {
 
         let json = next_json(&backlog);
         let tasks = json["tasks"].as_array().unwrap();
-        let pairs: Vec<(&str, u64)> = tasks
+        let pairs: Vec<(&str, Option<u64>)> = tasks
             .iter()
-            .map(|task| {
-                (
-                    task["id"].as_str().unwrap(),
-                    task["waiting_tasks"].as_u64().unwrap(),
-                )
-            })
+            .map(|task| (task["id"].as_str().unwrap(), task["waiting_tasks"].as_u64()))
             .collect();
         assert_eq!(
             pairs,
             [
-                ("TSK-003", 3),
-                ("TSK-002", 1),
-                ("TSK-001", 0),
-                ("TSK-004", 2)
+                ("TSK-003", Some(3)),
+                ("TSK-002", Some(1)),
+                ("TSK-001", Some(0)),
+                ("TSK-004", None),
             ]
         );
     }

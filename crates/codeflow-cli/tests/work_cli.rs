@@ -3187,7 +3187,7 @@ fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
         [
             "Ready: TSK-003 work TSK-003 (standalone -> main); 2 open tasks wait",
             "Ready: TSK-002 work TSK-002 (standalone -> main); 1 open task waits",
-            "Ready: TSK-001 work TSK-001 (standalone -> main)",
+            "Ready: TSK-001 work TSK-001 (standalone -> main); 0 open tasks wait",
         ],
         "{listing}"
     );
@@ -3199,9 +3199,8 @@ fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
     let json_out = cli(root, &["work", "next", "--json"], None);
     succeeds(&json_out);
     let json: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
-    let ready_json: Vec<(&str, u64)> = json["tasks"]
-        .as_array()
-        .unwrap()
+    let tasks = json["tasks"].as_array().unwrap();
+    let ready_json: Vec<(&str, u64)> = tasks
         .iter()
         .filter(|task| task["state"] == "ready")
         .map(|task| {
@@ -3212,4 +3211,6 @@ fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
         })
         .collect();
     assert_eq!(ready_json, [("TSK-003", 2), ("TSK-002", 1), ("TSK-001", 0)]);
+    let blocked = tasks.iter().find(|task| task["id"] == "TSK-004").unwrap();
+    assert!(blocked["waiting_tasks"].is_null(), "{blocked}");
 }
