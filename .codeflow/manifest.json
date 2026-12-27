@@ -3017,7 +3017,7 @@
     ".github/workflows/codeflow-ci.yml": {
       "src": "ci/codeflow-ci.yml",
       "ownership": "managed",
-      "sha256": "876e1c9ad54618f5f16026d173e8ccdce4cd126cca38022fc082b11a89a68ba7",
+      "sha256": "f2f3f49ccf759376b102ac1a0b00452d7226bf0a263bfb7b4ff114b055f27e2d",
       "exec": false
     },
     ".github/workflows/codeflow-policy.yml": {
