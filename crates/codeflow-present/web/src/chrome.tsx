@@ -170,8 +170,9 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   const syncRef = useRef<DraftSync<Draft> | null>(null);
   const mergeRef = useRef<(theirs: Draft | null, ours: Draft | null) => Draft | null>((_theirs, ours) => ours);
   // The first write is what was just restored, and a merge writes back what
-  // was just saved: neither is a change to save.
-  const skipSaveRef = useRef(true);
+  // was just saved: neither is a change to save. Words restored from the
+  // tab's copy are not in the service yet, so they are saved at once.
+  const skipSaveRef = useRef(!draft || draft === stored?.draft);
   if (!syncRef.current) {
     syncRef.current = new DraftSync<Draft>(
       stored?.version ?? 0,
@@ -193,7 +194,9 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     closedRef.current = true;
     setSessionClosed(true);
     // The draft stays with the session (A1): the same review shows it again
-    // when it is opened. Only sending it or discarding it removes it.
+    // when it is opened. Only sending it or discarding it removes it. The
+    // tab's copy goes once the service holds every word (B6).
+    if (!stored || !syncRef.current?.unsaved) clearDraft(config.session_id);
     documentRoot.dispatchEvent(new CustomEvent<SessionEventDetail>(SESSION_EVENT, { detail: "session_closed" }));
     if (announce) announceNotice("This review session is closed.");
   };
@@ -484,7 +487,9 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     const next: Draft = { revision: config.revision, notes: stored, verdict, instruction, editor, attempt };
     const sync = syncRef.current!;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
-    if (!skipSaveRef.current) sync.schedule(hasDraft(next) ? next : null);
+    // A page whose service did not answer the load has nothing to save to:
+    // it keeps the tab's copy only, as before A1.
+    if (!skipSaveRef.current && stored) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
   }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
   // Another window saved first: both sets of notes are kept, this page's
@@ -2507,7 +2512,10 @@ const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
 function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): Draft | null {
   if (!stored) return local;
   const kept = stored.draft && Array.isArray(stored.draft.notes) && hasDraft(stored.draft) ? stored.draft : null;
-  if (local && local.unsavedSince === stored.version) return mergeDrafts(kept, local, local.revision);
+  // A copy with no service version was written before the service kept
+  // drafts; it counts only while the service has none.
+  const newer = local && (local.unsavedSince === undefined ? !kept : local.unsavedSince === stored.version);
+  if (newer) return mergeDrafts(kept, local, local.revision);
   return kept;
 }
 

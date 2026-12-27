@@ -1,0 +1,315 @@
+// What a reviewer wrote and did not send survives the window, `present
+// close` and the end of the owning process (A1). It drives the real service
+// and the isolated browser `codeflow` launches itself, as the lifecycle
+// check does (a debug build adds a loopback debugging port when
+// CF_PRESENT_TEST_DEBUGGING_PORT is set and runs it headless):
+//
+//   window      a note, a verdict and a summary; the window closes and the
+//               browser quits; `present show` brings all three back
+//   close       `present close`; `present show` opens the review again with
+//               its draft, and the agent sees a `session_reopened` line
+//   owner       the owning process ends and the service closes the session;
+//               `present show` brings the draft back
+//   two windows two windows of the same review each save a note; both
+//               notes are kept and the page says so
+//   not saved   a save that fails says so in the page, and closing then asks
+//   private     draft.json is readable by its owner only, and no log of
+//               the run holds the words
+//   sent        once the review is sent, a reopened review shows no draft
+//
+// Not exercised here: a computer that slept past the idle limit. The idle
+// rule reads `SessionStore::holds_unsent_draft`, which the Rust tests cover.
+//
+// Every case runs, so one failure does not hide the next. Before A1 the
+// window, close, owner, two-window and not-saved cases fail.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { codeflowBinary } from "./codeflow-binary.mjs";
+
+const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const repoRoot = resolve(webRoot, "../../..");
+const codeflow = codeflowBinary(repoRoot);
+// limits::WINDOW_CLOSE_GRACE_SECONDS, plus one poll and a margin.
+const QUIT_BOUND_MS = 15_000 + 25_000 + 15_000;
+const NOTE = "Kept after the window closed.";
+const SUMMARY = "Name the owner of each step.";
+
+const runRoot = await mkdtemp(join(tmpdir(), "cfdraft-"));
+const project = join(runRoot, "project");
+const home = join(runRoot, "home");
+const taskTemp = join(runRoot, "tmp");
+await Promise.all([mkdir(project), mkdir(home), mkdir(taskTemp)]);
+const debuggingPort = await freePort();
+const baseEnv = {
+  PATH: process.env.PATH ?? "",
+  LANG: process.env.LANG ?? "en_US.UTF-8",
+  HOME: home,
+  TMPDIR: taskTemp,
+  CF_PRESENT_TEST_DEBUGGING_PORT: String(debuggingPort),
+};
+let owner = process.pid;
+const env = () => ({ ...baseEnv, CF_PRESENT_OWNER_PID: String(owner) });
+
+const failures = [];
+const sessions = [];
+let browser;
+const runCase = async (name, work) => {
+  try {
+    await work();
+    console.log(`PASS draft kept: ${name}`);
+  } catch (error) {
+    failures.push(name);
+    console.log(`FAIL draft kept: ${name}: ${error.message}`);
+  } finally {
+    await browser?.close().catch(() => {});
+    browser = undefined;
+  }
+};
+
+try {
+  run("git", ["init", "--quiet"]);
+  const document = join(project, "review.json");
+  await writeFile(document, `${JSON.stringify({
+    schema_version: 1,
+    title: "Draft kept",
+    language: "en",
+    blocks: [{ type: "narrative", id: "outcome", markdown: "What the reviewer wrote stays." }],
+  }, null, 2)}\n`);
+
+  await runCase("a closed window, then present show", async () => {
+    const id = open(document);
+    let page = await reviewPage();
+    await writeReview(page);
+    await page.close();
+    await until(() => session(id).browser_pid === undefined, QUIT_BOUND_MS, "the browser to quit");
+    await browser.close().catch(() => {});
+    run(codeflow, ["present", "show", id]);
+    browser = await connect();
+    page = await reviewPage();
+    await expectReview(page);
+  });
+
+  await runCase("present close, then present show", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await writeReview(page);
+    run(codeflow, ["present", "close", id]);
+    await until(() => session(id).status === "closed", 30_000, "the session to close");
+    await browser.close().catch(() => {});
+    run(codeflow, ["present", "show", id]);
+    if (session(id).status !== "active") throw new Error("present show left the review closed");
+    const reopened = run(codeflow, ["present", "responses", "list", id, "--kind", "session_reopened"]).trim();
+    if (!/"kind":"session_reopened"/u.test(reopened)) throw new Error(`the agent was not told: ${reopened}`);
+    browser = await connect();
+    await expectReview(await reviewPage());
+  });
+
+  await runCase("the owning process ends", async () => {
+    const child = spawn("sleep", ["600"], { stdio: "ignore" });
+    owner = child.pid;
+    const id = open(document);
+    const page = await reviewPage();
+    await writeReview(page);
+    child.kill("SIGKILL");
+    owner = process.pid;
+    await until(() => session(id).status === "closed", 30_000, "the service to close the session");
+    await browser.close().catch(() => {});
+    run(codeflow, ["present", "show", id]);
+    browser = await connect();
+    await expectReview(await reviewPage());
+  });
+
+  await runCase("two windows of the same review", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    const shown = run(codeflow, ["present", "show", id]);
+    if (!/opened a window for/u.test(shown)) throw new Error(`present show did not open a second window: ${shown}`);
+    const second = await reviewPage(first);
+    await saveNote(first, "From the first window.");
+    await saveNote(second, "From the second window.");
+    await second.getByTestId("toast").filter({ hasText: "This review was also changed in another window. Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
+    await second.reload();
+    await second.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(second);
+    const bodies = await second.getByTestId("note-row").allInnerTexts();
+    for (const body of ["From the first window.", "From the second window."]) {
+      if (!bodies.some((row) => row.includes(body))) throw new Error(`the later save lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+  });
+
+  await runCase("a save that fails says so", async () => {
+    open(document);
+    const page = await reviewPage();
+    await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(page, "Not saved yet.");
+    await page.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    let asked = false;
+    page.once("dialog", (dialog) => { asked = dialog.type() === "beforeunload"; void dialog.dismiss(); });
+    await page.close({ runBeforeUnload: true });
+    await delay(1_000);
+    if (!asked) throw new Error("closing with an unsaved draft did not ask");
+  });
+
+  await runCase("the draft is private and in no log", async () => {
+    const files = await find(runRoot, "draft.json");
+    if (!files.length) throw new Error("no draft.json was written");
+    for (const file of files) {
+      const mode = (await stat(file)).mode & 0o777;
+      if (mode & 0o077) throw new Error(`${file} has mode ${mode.toString(8)}`);
+    }
+    for (const log of [...await find(runRoot, ".log"), ...await find(runRoot, ".jsonl")]) {
+      const text = await readFile(log, "utf8").catch(() => "");
+      if (text.includes(NOTE) && !log.endsWith("events.jsonl")) throw new Error(`${log} holds the draft words`);
+    }
+  });
+
+  await runCase("a sent review leaves no draft", async () => {
+    const id = open(document);
+    let page = await reviewPage();
+    await writeReview(page);
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    await delay(1_000);
+    run(codeflow, ["present", "close", id]);
+    await until(() => session(id).status === "closed", 30_000, "the session to close");
+    await browser.close().catch(() => {});
+    run(codeflow, ["present", "show", id]);
+    if (session(id).status !== "closed") throw new Error("a review with no draft opened again");
+  });
+} finally {
+  await browser?.close().catch(() => {});
+  for (const id of sessions) {
+    try { run(codeflow, ["present", "close", id]); } catch { /* already closed */ }
+  }
+  for (const pid of processesUnder(runRoot)) {
+    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
+  await rm(runRoot, { recursive: true, force: true }).catch(() => {});
+}
+if (failures.length) {
+  console.error(`${failures.length} draft case(s) failed: ${failures.join("; ")}`);
+  process.exit(1);
+}
+
+function open(document) {
+  const opened = run(codeflow, ["present", "open", document]);
+  const id = opened.match(/opened ([0-9a-f-]{36})/u)?.[1];
+  if (!id) throw new Error(`present open did not launch: ${opened}`);
+  sessions.push(id);
+  return id;
+}
+
+async function writeReview(page) {
+  await saveNote(page, NOTE);
+  await page.locator("#cf-review-verdict").selectOption("request_changes");
+  await page.locator("#cf-review-instruction").fill(SUMMARY);
+  // The page saves after a short pause.
+  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+  await delay(600);
+}
+
+async function expectReview(page) {
+  await openNotes(page);
+  const rows = await page.getByTestId("note-row").allInnerTexts();
+  if (!rows.some((row) => row.includes(NOTE))) throw new Error(`the note is gone: ${JSON.stringify(rows)}`);
+  if (await page.locator("#cf-review-verdict").inputValue() !== "request_changes") throw new Error("the verdict is gone");
+  if (await page.locator("#cf-review-instruction").inputValue() !== SUMMARY) throw new Error("the summary is gone");
+}
+
+async function openNotes(page) {
+  if ((await page.getByTestId("notes-dock").getAttribute("data-open")) === "true") return;
+  await page.locator("#cf-comment-toggle").click();
+  const dock = page.getByTestId("notes-dock");
+  if (await page.getByTestId("notes-expand").isVisible() && (await dock.getAttribute("data-expanded")) !== "true") await page.getByTestId("notes-expand").click();
+}
+
+async function saveNote(page, body) {
+  await openNotes(page);
+  await page.getByRole("button", { name: "Whole document" }).click();
+  await page.getByTestId("composer-text").fill(body);
+  await page.getByTestId("composer-save").click();
+  await page.getByTestId("composer").waitFor({ state: "detached" });
+}
+
+function run(executable, args) {
+  return execFileSync(executable, args, { cwd: project, env: env(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+}
+
+function session(id) {
+  const found = JSON.parse(run(codeflow, ["present", "list"])).find((entry) => entry.id === id);
+  if (!found) throw new Error(`session ${id} is not listed`);
+  return found;
+}
+
+async function reviewPage(other) {
+  browser ??= await connect();
+  const deadline = Date.now() + 120_000;
+  for (;;) {
+    for (const context of browser.contexts()) {
+      for (const candidate of context.pages()) {
+        if (candidate !== other && /^http:\/\/127\.0\.0\.1:\d+\/app\/$/u.test(candidate.url())) {
+          await candidate.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: 60_000 });
+          return candidate;
+        }
+      }
+    }
+    if (Date.now() >= deadline) throw new Error("no review window appeared");
+    await delay(250);
+  }
+}
+
+async function connect() {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    try {
+      return await chromium.connectOverCDP(`http://127.0.0.1:${debuggingPort}`);
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await delay(250);
+    }
+  }
+}
+
+async function find(root, suffix) {
+  const found = [];
+  for (const entry of await readdir(root, { withFileTypes: true, recursive: true }).catch(() => [])) {
+    if (entry.isFile() && entry.name.endsWith(suffix)) found.push(join(entry.parentPath ?? entry.path, entry.name));
+  }
+  return found;
+}
+
+function processesUnder(root) {
+  const listing = execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return listing.split("\n")
+    .filter((line) => line.includes(root))
+    .map((line) => Number.parseInt(line.trim(), 10))
+    .filter((pid) => Number.isInteger(pid) && pid !== process.pid);
+}
+
+async function until(check, timeout, what) {
+  const deadline = Date.now() + timeout;
+  while (!await check()) {
+    if (Date.now() >= deadline) throw new Error(`timed out after ${timeout} ms waiting for ${what}`);
+    await delay(250);
+  }
+}
+
+async function freePort() {
+  return await new Promise((resolvePromise, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolvePromise(port));
+    });
+  });
+}
+
+function delay(ms) {
+  return new Promise((resolvePromise) => { setTimeout(resolvePromise, ms); });
+}

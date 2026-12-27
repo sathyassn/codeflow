@@ -189,8 +189,14 @@ try {
   const draftKey = `cf-present-draft:${sessionId}`;
   const original = await page.evaluate((key) => sessionStorage.getItem(key), draftKey);
   if (!original) throw new Error("the draft note was not stored");
+  // The service keeps the draft (A1), so the planted draft goes there.
   const restoreDraft = async (notes) => {
-    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: draftKey, value: JSON.stringify({ ...JSON.parse(original), verdict: "approve_with_notes", notes }) });
+    await page.evaluate(async (value) => {
+      const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
+      const { version } = await (await call("/app/api/draft/load", {})).json();
+      const saved = await call("/app/api/draft/save", { base_version: version, draft: value });
+      if (!saved.ok) throw new Error(`the planted draft was not saved: ${saved.status}`);
+    }, { ...JSON.parse(original), verdict: "approve_with_notes", notes });
     await page.reload();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
   };
