@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, unsentFormAnswers, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, showOtherAnswers, unsentFormAnswers, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
 import { DraftSync, LOAD_RETRY_MS, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -239,6 +239,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   const [discardPrompt, setDiscardPrompt] = useState<string | null>(null);
   // Every draft note removed since the last review was sent, newest last (A8).
   const [removed, setRemoved] = useState<readonly RemovedNote[]>(draft?.removed ?? []);
+  // What another window wrote over the same part, shown beside it (R4).
+  const [other, setOther] = useState<OtherWindow>(draft?.other ?? {});
+  useEffect(() => showOtherAnswers(other.forms ?? {}), [other]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sentCount, setSentCount] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -497,7 +500,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed };
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed, other };
     const sync = syncRef.current!;
     shownDraftRef.current = next;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
@@ -505,7 +508,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // copy only, until a later load works (R2).
     if (!skipSaveRef.current && serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed]);
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed, other]);
   // A failed first load is tried again until the service answers (R2). The
   // draft it then gives is merged with what the page shows, and saved.
   useEffect(() => {
@@ -551,6 +554,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       setVerdict(merged.verdict);
       setInstruction(merged.instruction);
       setRemoved(merged.removed ?? []);
+      setOther(merged.other ?? {});
       const mergedForms = merged.forms ?? {};
       restoreFormDrafts(Object.fromEntries(Object.entries(mergedForms).filter(([key]) => !(key in (ours?.forms ?? {})))));
       setForms(mergedForms);
@@ -1546,6 +1550,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       if (editingIdRef.current) closeComposer();
       setVerdict("");
       setRemoved([]);
+      setOther({});
       // What was sent leaves the stored draft at once, not after the pause,
       // so a review opened again never shows a note that was just sent.
       requestAnimationFrame(() => { void syncRef.current?.flush(); });
@@ -2140,7 +2145,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
                 </span>
                 <div>
                   <div class="k">
-                    {kindLabels[targetKindOf(note)]} · #{index + 1}
+                    {kindLabels[targetKindOf(note)]} · #{index + 1}{Object.values(other.notes ?? {}).includes(note.client_id) ? " · From another window" : ""}
                     <button type="button" class="cf-text-action" data-testid="note-edit"
                       disabled={busy} aria-label={`Edit note ${index + 1}`}
                       onClick={(e) => { e.stopPropagation(); openNoteEditor(note, { x: e.clientX, y: e.clientY }); }}>
@@ -2305,6 +2310,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
               onInput={(e) => { setInstruction(e.currentTarget.value); setInstructionError(null); }}
             />
             {instructionError ? <span class="cf-field-error" id="cf-instruction-error" data-testid="instruction-error">{instructionError}</span> : null}
+            {/* Both windows wrote a summary (R4): the other one is shown, not lost. */}
+            {other.instruction ? <span class="cf-field-hint" data-testid="other-instruction">From another window: {other.instruction}</span> : null}
           </label>
           <button
             type="button"
@@ -2589,6 +2596,18 @@ interface Draft {
   readonly forms?: Readonly<Record<string, FormDraft>>;
   /** Draft notes removed since the last review was sent, newest last (A8). */
   readonly removed?: readonly RemovedNote[];
+  /** What another window wrote over the same part (R4), kept beside it. */
+  readonly other?: OtherWindow;
+}
+
+/** The other window's version where both windows changed the same part (R4). */
+interface OtherWindow {
+  /** By the number of a note both windows changed: the number of the note that holds the other window's version. */
+  readonly notes?: Readonly<Record<string, string>>;
+  /** The other window's summary, when both wrote a different one. */
+  readonly instruction?: string;
+  /** The other window's answer, by form, when both answered differently. */
+  readonly forms?: Readonly<Record<string, FormDraft>>;
 }
 
 /** A removed draft note and the place it had in the list. */
@@ -2633,19 +2652,45 @@ function mergeDrafts(theirs: Draft | null, ours: Draft | null, revision: number)
   if (!ours) return theirs;
   const byId = new Map<string, PendingFeedback>();
   for (const note of theirs.notes) byId.set(note.client_id, note);
+  // Where both windows changed the same part, both versions stay (R4).
+  const copies: Record<string, string> = { ...theirs.other?.notes, ...ours.other?.notes };
   for (const note of ours.notes) {
     const other = byId.get(note.client_id);
+    if (other && other.body.trim() !== note.body.trim()) {
+      // The other window's words become a note of their own, marked as
+      // from the other window; this page's words keep the note.
+      byId.set(note.client_id, note);
+      const copyId = copies[note.client_id] ?? crypto.randomUUID();
+      copies[note.client_id] = copyId;
+      byId.set(copyId, { ...other, client_id: copyId });
+      continue;
+    }
     // A picture one copy has and the other lost in a reload is kept.
     byId.set(note.client_id, other?.excerpt?.image && !note.excerpt?.image && other.body === note.body ? other : note);
+  }
+  const ourWords = ours.instruction.trim();
+  const theirWords = theirs.instruction.trim();
+  const otherInstruction = ourWords && theirWords && ourWords !== theirWords
+    ? theirs.instruction
+    : ours.other?.instruction ?? theirs.other?.instruction;
+  const otherForms: Record<string, FormDraft> = { ...theirs.other?.forms, ...ours.other?.forms };
+  for (const [key, form] of Object.entries(theirs.forms ?? {})) {
+    const mine = ours.forms?.[key];
+    if (mine && JSON.stringify(mine.lines) !== JSON.stringify(form.lines)) otherForms[key] = form;
   }
   return {
     revision: Math.max(theirs.revision, ours.revision, revision),
     notes: [...byId.values()],
     verdict: ours.verdict || theirs.verdict,
-    instruction: ours.instruction.trim() ? ours.instruction : theirs.instruction,
+    instruction: ourWords ? ours.instruction : theirs.instruction,
     editor: ours.editor ?? theirs.editor ?? null,
     attempt: ours.attempt ?? null,
     forms: { ...theirs.forms, ...ours.forms },
+    other: {
+      notes: copies,
+      ...(otherInstruction ? { instruction: otherInstruction } : {}),
+      forms: otherForms,
+    },
     // A note one window removed and the other still holds stays a note.
     removed: [...(theirs.removed ?? []), ...(ours.removed ?? [])]
       .filter((entry, position, all) => !byId.has(entry.note.client_id)
@@ -2669,7 +2714,8 @@ function readDraft(sessionId: string): Draft | null {
 // The tab's copy keeps the reviewer's words and anchors, never a picture of
 // the page and never a form answer: the service keeps those (A1, A3).
 function writeDraft(sessionId: string, full: Draft): void {
-  const { forms: _forms, ...draft } = full;
+  const { forms: _forms, other, ...rest } = full;
+  const draft: Draft = { ...rest, ...(other ? { other: { ...(other.notes ? { notes: other.notes } : {}), ...(other.instruction ? { instruction: other.instruction } : {}) } } : {}) };
   if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;

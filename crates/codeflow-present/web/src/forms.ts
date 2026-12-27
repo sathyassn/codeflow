@@ -92,6 +92,15 @@ export interface FormDraft {
   readonly lines: readonly string[];
 }
 
+/**
+ * Shows, beside each form, the answer another window entered where both
+ * windows answered differently (R4); nothing is sent and the controls keep
+ * this page's answer. A form with no such answer shows none.
+ */
+export function showOtherAnswers(others: Readonly<Record<string, FormDraft>>): void {
+  for (const form of controllers) form.showOther(others[form.key()] ?? null);
+}
+
 /** Whether a form on this page asks the question this key names. */
 export function hasForm(key: string): boolean {
   return controllers.some((form) => form.key() === key);
@@ -286,6 +295,23 @@ class FormController {
     if (this.state === "stored" || this.state === "delivered" || this.state === "acknowledged") this.amending = true;
     this.declining = draft.declining;
     this.render(this.amending ? AMEND_TEXT : "", "editing");
+  }
+
+  /** Shows another window's answer to this question as text, or removes it. */
+  public showOther(draft: FormDraft | null): void {
+    let shown = this.article.querySelector<HTMLElement>(".cf-form__other");
+    if (!draft) {
+      shown?.remove();
+      return;
+    }
+    if (!shown) {
+      shown = document.createElement("p");
+      shown.className = "cf-form__other cf-field-hint";
+      shown.dataset.cfReviewSkip = "";
+      shown.dataset.testid = "other-answer";
+      this.article.querySelector(".cf-form__actions")?.before(shown);
+    }
+    shown.textContent = `From another window: ${draft.lines.join("; ")}`;
   }
 
   /** The form's question as the reviewer reads it. */

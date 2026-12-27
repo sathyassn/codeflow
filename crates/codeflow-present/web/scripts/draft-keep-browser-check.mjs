@@ -208,6 +208,39 @@ try {
     }
   });
 
+  // R4: before the repair, when both windows changed the same note or the
+  // summary, the later save kept one version and the page still said both
+  // were kept.
+  await runCase("both versions of the same note and summary are kept", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "The shared note.");
+    await waitSaved(first);
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    const edit = async (page, body, summary) => {
+      await openNotes(page);
+      await page.getByTestId("note-edit").first().click();
+      await page.getByTestId("composer-text").fill(body);
+      await page.getByTestId("composer-save").click();
+      await page.getByTestId("composer").waitFor({ state: "detached" });
+      await page.locator("#cf-review-instruction").fill(summary);
+    };
+    await edit(first, "The first window's words.", "Summary from the first window.");
+    await waitSaved(first);
+    await edit(second, "The second window's words.", "Summary from the second window.");
+    await second.getByTestId("toast").filter({ hasText: "Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
+    const rows = await second.getByTestId("note-row").allInnerTexts();
+    if (!rows.some((row) => row.includes("The second window's words."))) throw new Error(`this window's words are gone: ${JSON.stringify(rows)}`);
+    const copy = rows.find((row) => row.includes("The first window's words."));
+    if (!copy) throw new Error(`the other window's words are gone: ${JSON.stringify(rows)}`);
+    if (!copy.includes("From another window")) throw new Error(`the other window's note is not marked: ${copy}`);
+    if (await second.locator("#cf-review-instruction").inputValue() !== "Summary from the second window.") throw new Error("this window's summary changed");
+    const beside = await second.getByTestId("other-instruction").innerText();
+    if (!beside.includes("Summary from the first window.")) throw new Error(`the other summary is not shown: ${beside}`);
+  });
+
   await runCase("a save that fails says so", async () => {
     open(document);
     const page = await reviewPage();
