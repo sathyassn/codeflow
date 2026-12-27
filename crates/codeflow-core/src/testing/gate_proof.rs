@@ -7,20 +7,21 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use serde::Deserialize;
 
+use super::config::{self, TargetConfig};
 use super::gate::TEST_CONFIG_PATH;
 use super::runner::deadline::TargetStatus;
 
 /// Gate results for the requested tree and configuration.
 #[derive(Debug)]
 pub struct GateProof {
-    passed_targets: BTreeSet<String>,
+    tree: Oid,
 }
 
 impl GateProof {
-    /// Whether this run actually executed and passed the named target.
+    /// Whether the whole gate passed on this tree.
     #[must_use]
-    pub fn passed_target(&self, name: &str) -> bool {
-        self.passed_targets.contains(name)
+    pub fn covers(&self, tree: Oid) -> bool {
+        self.tree == tree
     }
 }
 
@@ -69,7 +70,7 @@ pub fn read_local_gate(
     run_id: uuid::Uuid,
 ) -> Result<GateProof, String> {
     let root = repo.workdir().ok_or("the repository has no worktree")?;
-    let (landed_tree, config_digest) = landed_inputs(repo, landing)?;
+    let (landed_tree, config_digest, targets) = landed_inputs(repo, landing)?;
     let home = trusted_home
         .canonicalize()
         .map_err(|error| format!("cannot resolve the evidence folder: {error}"))?;
@@ -105,10 +106,10 @@ pub fn read_local_gate(
     if run.run_id != run_id.to_string() {
         return Err("gate result belongs to another local run".into());
     }
-    run.prove(landed_tree, &config_digest, false)
+    run.prove(landed_tree, &config_digest, &targets, false)
 }
 
-fn landed_inputs(repo: &Repository, landing: Oid) -> Result<(Oid, String), String> {
+fn landed_inputs(repo: &Repository, landing: Oid) -> Result<(Oid, String, Vec<TargetConfig>), String> {
     let tree = repo
         .find_commit(landing)
         .and_then(|commit| commit.tree())
@@ -122,7 +123,14 @@ fn landed_inputs(repo: &Repository, landing: Oid) -> Result<(Oid, String), Strin
     let config = repo
         .find_blob(config.id())
         .map_err(|error| error.to_string())?;
-    Ok((tree.id(), super::delivery::digest(config.content())))
+    let raw = std::str::from_utf8(config.content()).map_err(|error| error.to_string())?;
+    let parsed = config::parse_test_config(Path::new(TEST_CONFIG_PATH), raw)
+        .map_err(|error| error.to_string())?;
+    Ok((
+        tree.id(),
+        super::delivery::digest(config.content()),
+        parsed.targets,
+    ))
 }
 
 fn check_revision(repo: &Repository, run: &Run, tree: Oid) -> Result<(), String> {
@@ -175,14 +183,14 @@ pub fn verify_hosted_gate(
     observed: &HostedGateAttempt<'_>,
 ) -> Result<GateProof, String> {
     observed.verify_source(expected)?;
-    let (tree, config) = landed_inputs(repo, landing)?;
+    let (tree, config, targets) = landed_inputs(repo, landing)?;
     let run: Run = crate::strict_json::parse_strict_json(observed.artifact)
         .map_err(|error| format!("cannot decode hosted gate artifact: {error}"))?;
     if run.revision != observed.tested_revision.to_string() {
         return Err("hosted gate artifact names a different tested revision".into());
     }
     check_revision(repo, &run, tree)?;
-    run.prove(tree, &config, true)
+    run.prove(tree, &config, &targets, true)
 }
 
 impl HostedGateAttempt<'_> {
@@ -208,6 +216,7 @@ impl Run {
         self,
         tree: Oid,
         config_digest: &str,
+        targets: &[TargetConfig],
         hosted: bool,
     ) -> Result<GateProof, String> {
         if self.schema_version != 2 || uuid::Uuid::parse_str(&self.run_id).is_err() {
@@ -224,17 +233,33 @@ impl Run {
         if !(expected_mode && self.passed && self.clean && self.generation_unchanged) {
             return Err("gate result is not a clean pass of the required mode".into());
         }
+        let eligible = targets
+            .iter()
+            .filter(|target| target.enabled && target.modes.contains_key(&self.mode));
+        let (mut expected_skips, mut expected_passes) = (BTreeSet::new(), BTreeSet::new());
+        for target in eligible {
+            if hosted && target.ci_skip == Some(true) {
+                expected_skips.insert(target.name.as_str());
+            } else {
+                expected_passes.insert(target.name.as_str());
+            }
+        }
         let mut passed_targets = BTreeSet::new();
-        let mut seen = BTreeSet::new();
         for target in self.outcomes {
-            if target.name.trim().is_empty() || !seen.insert(target.name.clone()) {
-                return Err("gate result repeats or omits a target name".into());
-            }
-            if target.state == TargetStatus::Passed.label() && target.exit_code == Some(0) {
+            if expected_passes.remove(target.name.as_str())
+                && target.state == TargetStatus::Passed.label()
+                && target.exit_code == Some(0)
+            {
                 passed_targets.insert(target.name);
-            } else if !hosted || target.state != "skipped_in_ci" || target.exit_code.is_some() {
-                return Err("gate result contains an invalid or non-passing target outcome".into());
+            } else if !(expected_skips.remove(target.name.as_str())
+                && target.state == "skipped_in_ci"
+                && target.exit_code.is_none())
+            {
+                return Err(format!("unexpected gate outcome for {}", target.name));
             }
+        }
+        if !expected_passes.is_empty() || !expected_skips.is_empty() {
+            return Err("gate result omits configured targets".into());
         }
         if passed_targets.is_empty() {
             return Err("gate result contains no passing targets".into());
@@ -251,7 +276,7 @@ impl Run {
         if executed != passed_targets {
             return Err("passing targets do not match the execution evidence".into());
         }
-        Ok(GateProof { passed_targets })
+        Ok(GateProof { tree })
     }
 }
 
@@ -311,14 +336,19 @@ mod tests {
             "outcomes": [{"name": "journey", "state": "passed", "exit_code": 0}],
             "target_evidence": [{"name": "journey", "mode": "full", "git_tree": tree.to_string()}]
         });
+        let targets = config::parse_test_config(
+            Path::new(TEST_CONFIG_PATH),
+            r#"{"schema_version":"1","targets":[{"name":"journey","modes":{"full":{"command":"true"}}}]}"#,
+        )
+        .unwrap()
+        .targets;
         let prove = |value| {
             serde_json::from_value::<Run>(value)
                 .unwrap()
-                .prove(tree, "config", false)
+                .prove(tree, "config", &targets, false)
         };
         let proof = prove(run.clone()).unwrap();
-        assert!(proof.passed_target("journey"));
-        assert!(!proof.passed_target("unrun"));
+        assert!(proof.covers(tree));
         for (key, value) in [
             ("schema_version", json!(1)),
             ("run_id", json!("not a run id")),
@@ -342,5 +372,40 @@ mod tests {
             bad[key] = value;
             assert!(prove(bad).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn the_hosted_gate_must_run_every_target_required_in_its_mode() {
+        let tree = Oid::zero();
+        let mut targets = config::parse_test_config(
+            Path::new(TEST_CONFIG_PATH),
+            r#"{"schema_version":"1","targets":[
+                {"name":"journey","modes":{"essential":{"command":"true"}}},
+                {"name":"local","modes":{"essential":{"command":"true"}}}
+            ]}"#,
+        )
+        .unwrap()
+        .targets;
+        let mut run = json!({
+            "schema_version": 2, "run_id": uuid::Uuid::new_v4().to_string(),
+            "revision": tree.to_string(), "git_tree": tree.to_string(),
+            "config_digest": "config", "mode": "essential", "passed": true,
+            "complete": false, "clean": true, "generation_unchanged": true,
+            "outcomes": [{"name": "journey", "state": "passed", "exit_code": 0}],
+            "target_evidence": [{"name": "journey", "mode": "essential", "git_tree": tree.to_string()}]
+        });
+        let prove = |value, targets: &[TargetConfig]| {
+            serde_json::from_value::<Run>(value)
+                .unwrap()
+                .prove(tree, "config", targets, true)
+        };
+        assert!(prove(run.clone(), &targets).is_err());
+        run["outcomes"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name": "local", "state": "skipped_in_ci"}));
+        assert!(prove(run.clone(), &targets).is_err());
+        targets[1].ci_skip = Some(true);
+        assert!(prove(run, &targets).is_ok());
     }
 }
