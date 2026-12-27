@@ -97,8 +97,10 @@ when you submit them.
      windows of the same review keep both sets of notes.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
-     queued notes first, then ends the session and quits the browser, as
-     `codeflow present close` does.
+     queued notes, the summary and the verdict first, then ends the session
+     and quits the browser, as `codeflow present close` does. Its question
+     names each form answer you entered and did not send; Cancel keeps the
+     review open so you can send it. Submit review names such an answer too.
 2. Read the page from the top. On a wide screen, the left rail lists the
    sections.
 3. Press `C` or click **Comment** to turn on Comment mode. The notes rail
