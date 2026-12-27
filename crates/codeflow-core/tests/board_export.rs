@@ -628,6 +628,68 @@ fn a_damaged_record_is_listed_and_hides_no_other_record() {
     assert!(board.tasks.iter().any(|t| t.id == "TSK-10"));
 }
 
+/// A record of `size` bytes: a valid task record padded in its body.
+fn record_of_size(id: &str, size: usize) -> String {
+    let mut text = task_record(id, "todo", None, "");
+    assert!(text.len() < size);
+    text.push_str(&"x".repeat(size - text.len() - 1));
+    text.push('\n');
+    assert_eq!(text.len(), size);
+    text
+}
+
+#[test]
+fn a_record_larger_than_4_mib_is_listed_as_damaged_from_the_folder_and_from_main() {
+    let limit = 4 * 1024 * 1024;
+    assert_eq!(
+        codeflow_core::board::FILE_LIMIT,
+        u64::try_from(limit).unwrap()
+    );
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-12.md",
+        &record_of_size("TSK-12", limit),
+    );
+    fx.write(
+        "project-management/tasks/TSK-13.md",
+        &record_of_size("TSK-13", limit + 1),
+    );
+    let tip = fx.commit(&[start], "docs(records): add two large records");
+    fx.main_at(tip);
+    let expected = format!("the file is larger than {limit} bytes");
+    for board in [fx.export(), fx.export_at(&tip.to_string()).unwrap()] {
+        assert_eq!(
+            board.damaged_records.len(),
+            1,
+            "{:?}",
+            board.damaged_records
+        );
+        assert!(board.damaged_records[0].path.ends_with("TSK-13.md"));
+        assert!(
+            board.damaged_records[0].error.contains(&expected),
+            "{}",
+            board.damaged_records[0].error
+        );
+        assert!(board.tasks.iter().any(|t| t.id == "TSK-12"));
+        assert!(!board.tasks.iter().any(|t| t.id == "TSK-13"));
+    }
+}
+
+#[test]
+fn a_goal_record_larger_than_4_mib_is_refused_by_goal_check() {
+    let limit = 4 * 1024 * 1024;
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.main_at(start);
+    fx.write("project-management/goal.md", &"x".repeat(limit + 1));
+    let error = codeflow_core::board::goal::check(fx.root(), None).unwrap_err();
+    assert!(
+        error.contains(&format!("the file is larger than {limit} bytes")),
+        "{error}"
+    );
+}
+
 #[test]
 fn the_same_repository_read_twice_gives_the_same_bytes() {
     let fx = Fixture::new();

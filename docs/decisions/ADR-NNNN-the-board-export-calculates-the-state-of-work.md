@@ -127,19 +127,87 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    boundary without a match gives `unknown`.
 
 7. **The goal record.** A new file, `project-management/goal.md`, holds the
-   goal in its YAML front matter: `goal` (one sentence), `finished_when` (a
-   list of conditions, each with `id`, `text` and `proven_by`, a list of task
-   ids, epic ids or `test:<target>` names) and `deliveries` (a list of epic
-   ids in delivery order). The outcome, priority and target date of a
-   delivery come from the epic record, so the goal record repeats nothing.
-   The result of a condition is `proven` when every item in `proven_by` is
-   proven, `not_proven` when any item is known not to be, and `unknown`
-   otherwise; an empty `proven_by` gives `unknown`. `next_delivery` is the
-   first delivery in the order whose result is not `finished`. Without the
-   file, `goal` is `null` with `missing: "no goal record"`. A damaged file,
-   or an epic listed twice, gives `null` with the parse error or the
-   duplicate named. The commands that write and check this file are later
-   work, built from this record.
+   goal of the repository. It is YAML front matter and nothing else:
+   - `statement`: one sentence;
+   - `finished_when`: conditions, each with `id`, `text` and `proven_by`;
+   - `deliveries`: each with `id`, `outcome`, `priority` (`critical`,
+     `high`, `normal` or `low`), `due` (a `first` date that never changes
+     and a list of `moves`, each with the new date `to` and a `reason`),
+     `scope` (the tasks and epics that belong to it) and `proven_by`.
+
+   A proof is a task or epic id, `merge:TSK-NNN`, `release:<tag>` or
+   `test:<target>`. A delivery may have no due date while none is decided,
+   and no scope while its tasks are not filed, if it names its proof.
+
+   A delivery marked `standing: true` is ongoing work with no end, such as
+   upkeep. It needs no scope and no proof and may not have a due date. Its
+   state is always `in_progress` with the reason `standing`, so it is never
+   shown as done, and it is never the next delivery. A delivery that is not
+   standing and names no scope and no proof is still refused.
+
+   A delivery may name `counts`: numbers that are not tasks, such as open
+   dependency alerts. Each count has a `name`, the number `wanted`, the
+   `file` that holds the number now, and `max_age_hours` when the limit is
+   not 24 hours. The file is JSON on `main`: `value`, the UTC time `at`,
+   and `by`, which names one `command`, `file` or `person`. The view shows
+   the number with `trust`: `measured` when a command or file gave it,
+   `reported` when a person typed it, and `unknown`, with the reason and no
+   number, when the file is missing, names no source, or is older than its
+   limit at `as_of`. A person's name is not shown until the people setting
+   (TSK-1792) allows names. A count never makes a state.
+
+   The record has no field for a state or an approval. A key that names one
+   (`state`, `status`, `done`, `approved_by`, `version` and the like) is
+   refused anywhere in the file. Who approved the version in force is read
+   from Git: the newest commit on the first-parent history of `main` that
+   changed the file. A merge commit or a squash merge gives the commit, its
+   time and its pull request number. The `account` field stays `null` until
+   the people setting (TSK-1792) allows names, since the author of a merge
+   commit is a person's name; Git does not authenticate it in any case. A
+   direct commit on `main` gives no approval. A change takes effect only
+   when it is merged into `main`; until then every view shows the version
+   on `main` and names the proposed change in one line.
+
+   A goal may also be approved by an answer on an item in another tool.
+   The record then names `decision`, with `question_event` and
+   `answer_event` in the form `<source>:<item>/<event>` and the UTC time
+   `answered_at`. CodeFlow checks only this form and stores the three
+   values; an adapter of the other tool reads the two events again. A key
+   that starts with `device` is refused anywhere in the file, because the
+   repository can be public. Without `decision` the view's `decision` has
+   no value and the reason `not_checked`.
+
+   A move of a due date is a change like any other. An agent may propose
+   one, with its reason, in a branch; it counts only after the merge on
+   `main`. Until then `goal show` shows the date on `main`, and `goal check`
+   names the move in the change line.
+
+   Each fact has one place. The goal record holds the priority and due
+   date of a delivery; a task or epic in its scope whose own record carries
+   `priority`, `target_date` or `due` is refused. A task or epic belongs to
+   one delivery, directly or through its epic.
+
+   `codeflow goal check` refuses a record that does not parse, an empty
+   file, text below the front matter, a typed state, an unknown key, a
+   double id, a task or epic without a record, a move without a reason or
+   a date that does not exist. Off `main` it also compares the record with
+   the version on `main`, refuses a changed first date or a rewritten move,
+   and prints the change in one line, so a person sees it before the merge.
+
+   `codeflow goal show` prints the goal approved on `main`, the state of
+   each condition and delivery, the next delivery and what it still needs.
+   The states are those of point 5 and `docs/architecture/work-boards.md`.
+   The next delivery is the first that is not done, by priority, then due
+   date (a delivery without one comes last), then id; an unknown delivery
+   that sorts first is shown as next, never skipped. Without the file on
+   `main`, `goal` is `null` with the reason `no_goal_record`; a file that is
+   refused gives `goal_record_damaged` with each refusal.
+
+   The export and `goal check` read at most 4 MiB of a task or epic record,
+   the goal record and a count file, from the working tree or from `main`.
+   A larger task or epic record is listed among the damaged records, a
+   larger goal record is refused, and a larger count file gives `unknown`.
+   Each names the limit: "the file is larger than 4194304 bytes".
 
 8. **People, priority and target date.** People and an epic's target date
    come from the fields that TSK-1792 adds. Until a version with TSK-1792 is

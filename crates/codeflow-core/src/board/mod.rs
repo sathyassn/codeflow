@@ -37,6 +37,42 @@ pub fn id_order(id: &str) -> (&str, u64, &str) {
     }
 }
 
+/// The most bytes the board reads from one task or epic record, the goal
+/// record or a count file: 4 MiB.
+pub const FILE_LIMIT: u64 = 4 * 1024 * 1024;
+
+/// The file at `path`, read with [`crate::nofollow::read_at_most`] under
+/// [`FILE_LIMIT`].
+///
+/// # Errors
+/// When the file cannot be opened or read, or is larger than the limit.
+pub fn read_limited(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+    crate::nofollow::read_at_most(&mut std::fs::File::open(path)?, FILE_LIMIT)
+}
+
+/// The bytes of the Git blob `oid`, under [`FILE_LIMIT`]. The size comes
+/// from the object header, so a larger blob is refused before it is read,
+/// with the same words [`read_limited`] gives for a file.
+///
+/// # Errors
+/// When the object cannot be read, is not a blob, or is larger than the
+/// limit.
+pub fn read_blob_limited(repo: &git2::Repository, oid: git2::Oid) -> Result<Vec<u8>, String> {
+    let (size, kind) = repo
+        .odb()
+        .and_then(|odb| odb.read_header(oid))
+        .map_err(|failure| failure.message().to_string())?;
+    if kind != git2::ObjectType::Blob {
+        return Err(format!("{oid} is not a file"));
+    }
+    if u64::try_from(size).map_or(true, |size| size > FILE_LIMIT) {
+        return Err(format!("the file is larger than {FILE_LIMIT} bytes"));
+    }
+    repo.find_blob(oid)
+        .map(|blob| blob.content().to_vec())
+        .map_err(|failure| failure.message().to_string())
+}
+
 /// Lower-case hex of `bytes`.
 #[must_use]
 pub fn hex(bytes: &[u8]) -> String {

@@ -158,20 +158,17 @@ fn named_commit_of_main(
 /// `workgraph::layout::task_record_files` and `epic_record_files`: flat
 /// `tasks/*.md` and `epics/*.md`, and the legacy `epics/<id>/<id>.md` and
 /// `epics/<id>/tasks/*.md`. A file that is not UTF-8 text is returned with
-/// empty text, so the parser lists it as damaged.
-type RecordTexts = Vec<(String, String)>;
+/// empty text, so the parser lists it as damaged. A file that cannot be
+/// read, or is larger than [`super::FILE_LIMIT`], is returned as the error.
+type RecordTexts = Vec<(String, Result<String, String>)>;
 fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordTexts), String> {
     let tree = repo
         .find_commit(commit)
         .and_then(|c| c.tree())
         .map_err(|e| format!("cannot read the tree of {commit}: {e}"))?;
     let text = |entry: &git2::TreeEntry<'_>| {
-        entry
-            .to_object(repo)
-            .ok()
-            .and_then(|object| object.into_blob().ok())
-            .and_then(|blob| String::from_utf8(blob.content().to_vec()).ok())
-            .unwrap_or_default()
+        super::read_blob_limited(repo, entry.id())
+            .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
     };
     let subtree = |path: &str| {
         tree.get_path(Path::new(path))
@@ -213,7 +210,7 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
         }
     }
     // CHECK: the same order as `ids::sort_id_paths`.
-    let by_id = |a: &(String, String), b: &(String, String)| {
+    let by_id = |a: &(String, Result<String, String>), b: &(String, Result<String, String>)| {
         let stem = |p: &str| {
             Path::new(p)
                 .file_stem()
@@ -706,21 +703,23 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     if let Some(commit) = named {
         let (task_texts, epic_texts) = records_at(&repo, commit)?;
         for (path, text) in task_texts {
-            match crate::workgraph::store::MarkdownStore::parse_task_text(&path, &text) {
+            let parsed = text.and_then(|text| {
+                crate::workgraph::store::MarkdownStore::parse_task_text(&path, &text)
+                    .map_err(|error| error.to_string())
+            });
+            match parsed {
                 Ok(found) => task_records.push((PathBuf::from(path), found)),
-                Err(error) => damaged.push(DamagedRecord {
-                    path,
-                    error: error.to_string(),
-                }),
+                Err(error) => damaged.push(DamagedRecord { path, error }),
             }
         }
         for (path, text) in epic_texts {
-            match crate::workgraph::store::MarkdownStore::parse_epic_text(&path, &text) {
+            let parsed = text.and_then(|text| {
+                crate::workgraph::store::MarkdownStore::parse_epic_text(&path, &text)
+                    .map_err(|error| error.to_string())
+            });
+            match parsed {
                 Ok((epic, body)) => epics.push((PathBuf::from(path), epic, body)),
-                Err(error) => damaged.push(DamagedRecord {
-                    path,
-                    error: error.to_string(),
-                }),
+                Err(error) => damaged.push(DamagedRecord { path, error }),
             }
         }
     } else {
@@ -790,36 +789,36 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         let equivalents = head_oid
             .map(|oid| head_equivalents(&repo, oid, &rel))
             .unwrap_or_default();
-        // The newest local full run of any commit of the branch's own;
-        // `state` decides whether it covers the head.
-        let full_test = match (head_oid, &main) {
-            (Some(oid), Some((_, tip, _))) => own_commits_of(&repo, oid, *tip)
-                .into_iter()
-                .find_map(|commit| {
-                    runs.by_revision
-                        .get(&commit.to_string())
-                        .and_then(|list| list.last())
-                        .map(|(run, value)| TestRun {
-                            commit: commit.to_string(),
-                            kind: TestKind::LocalFull,
-                            result: run_result(value),
-                            run: run.clone(),
-                            time: missing(
-                                ReasonKey::NoTime,
-                                "the local run record holds no time",
-                                Some(&format!("run:{run}")),
-                                Some(Visibility::ThisMachine),
-                            ),
-                        })
-                }),
+        // The branch's own commits, walked once for the full run and the
+        // review time below.
+        let own = match (head_oid, &main) {
+            (Some(oid), Some((_, tip, _))) => Some(own_commits_of(&repo, oid, *tip)),
             _ => None,
         };
-        let review_time = match (head_oid, &main, reviewed.as_deref()) {
-            (Some(oid), Some((_, tip, _)), Some(commit)) => {
-                let own: Vec<String> = own_commits_of(&repo, oid, *tip)
-                    .iter()
-                    .map(Oid::to_string)
-                    .collect();
+        // The newest local full run of any commit of the branch's own;
+        // `state` decides whether it covers the head.
+        let full_test = own.as_ref().and_then(|own| {
+            own.iter().find_map(|commit| {
+                runs.by_revision
+                    .get(&commit.to_string())
+                    .and_then(|list| list.last())
+                    .map(|(run, value)| TestRun {
+                        commit: commit.to_string(),
+                        kind: TestKind::LocalFull,
+                        result: run_result(value),
+                        run: run.clone(),
+                        time: missing(
+                            ReasonKey::NoTime,
+                            "the local run record holds no time",
+                            Some(&format!("run:{run}")),
+                            Some(Visibility::ThisMachine),
+                        ),
+                    })
+            })
+        });
+        let review_time = match (&own, reviewed.as_deref()) {
+            (Some(own), Some(commit)) => {
+                let own: Vec<String> = own.iter().map(Oid::to_string).collect();
                 record_review_time(&repo, repo_root, &own, &rel, commit)
             }
             _ => None,
@@ -1217,9 +1216,15 @@ fn assemble(
     // The goal, read from main by the goal-record session's `goal::view`.
     // The time staleness is judged against; the goal judges count ages by it.
     let as_of = options.as_of.clone().unwrap_or_else(|| commit_time.clone());
+    // `--at` reads no working tree, so it names no proposal.
+    let working = if options.at.is_some() {
+        None
+    } else {
+        super::goal::working_text(repo_root)
+    };
     let goal = super::goal::view(
         &repo,
-        repo_root,
+        working.as_deref(),
         main.as_ref().map(|(name, tip, _)| (name.as_str(), *tip)),
         &facts,
         &as_of,

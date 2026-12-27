@@ -286,7 +286,7 @@ impl MarkdownStore {
     /// # Errors
     /// When the file cannot be read or its front matter is not a task.
     pub fn read_task_file(path: &Path) -> Result<(Task, String), StoreError> {
-        Self::read_record(path)
+        Self::read_limited_record(path)
     }
 
     /// Read one epic record file ([`Self::read_task_file`]).
@@ -294,7 +294,22 @@ impl MarkdownStore {
     /// # Errors
     /// When the file cannot be read or its front matter is not an epic.
     pub fn read_epic_file(path: &Path) -> Result<(Epic, String), StoreError> {
-        Self::read_record(path)
+        Self::read_limited_record(path)
+    }
+
+    /// [`Self::read_record`], refusing a file larger than the board's limit
+    /// (`board::FILE_LIMIT`) before it is read to its end.
+    fn read_limited_record<T: serde::de::DeserializeOwned>(
+        path: &Path,
+    ) -> Result<(T, String), StoreError> {
+        let bytes = crate::board::read_limited(path)?;
+        let content = String::from_utf8(bytes).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            )
+        })?;
+        Self::parse_record(&path.display().to_string(), &content)
     }
 
     /// Parse the text of a task record read from elsewhere, such as the tree

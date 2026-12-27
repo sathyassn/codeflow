@@ -1,0 +1,480 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:codeflow:schema:board-v1",
+  "title": "board/v1",
+  "description": "The document codeflow board export writes. Field reference: docs/architecture/work-boards.md. codeflow board check reads it with stricter rules than this schema: it also recomputes the counts and the digest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "repository", "sources", "goal", "epics", "tasks", "damaged_records", "main_test", "pull_requests", "counts", "digest"],
+  "properties": {
+    "schema": { "const": "board/v1" },
+    "repository": { "$ref": "#/$defs/repository" },
+    "sources": { "type": "array", "items": { "$ref": "#/$defs/source" } },
+    "goal": { "$ref": "#/$defs/fact", "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/goalView" }] } } },
+    "epics": { "type": "array", "items": { "$ref": "#/$defs/epic" } },
+    "tasks": { "type": "array", "items": { "$ref": "#/$defs/task" } },
+    "damaged_records": { "type": "array", "items": { "$ref": "#/$defs/damagedRecord" } },
+    "main_test": { "$ref": "#/$defs/fact", "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/hostedResult" }] } } },
+    "pull_requests": { "$ref": "#/$defs/fact", "properties": { "value": { "anyOf": [{ "type": "null" }, { "type": "array", "items": { "$ref": "#/$defs/pullRequest" } }] } } },
+    "counts": { "$ref": "#/$defs/counts" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  },
+  "$defs": {
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "time": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$" },
+    "timeFact": {
+      "description": "A time in UTC read from a source, or null with the reason no_time.",
+      "$ref": "#/$defs/fact",
+      "properties": { "value": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/time" }] } }
+    },
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "nullableString": { "type": ["string", "null"] },
+    "visibility": { "enum": ["repository", "host", "this_machine"] },
+    "state": { "enum": ["done", "in_progress", "needs_review", "ready_to_merge", "on_hold", "to_do", "unknown"] },
+    "reasonKey": {
+      "enum": [
+        "no_goal_record", "goal_record_damaged",
+        "no_record_priority", "not_supported_by_version", "names_not_allowed",
+        "no_branch", "branches_disagree", "no_own_commits",
+        "merge_found", "no_merge", "shallow_history",
+        "no_approval", "approval_disagrees", "approval_not_head",
+        "no_full_test", "full_test_not_head", "full_test_failed",
+        "source_old", "host_not_read", "host_failed",
+        "record_complete", "record_cancelled", "record_blocked", "waiting",
+        "finished_on_branch", "proof_unknown", "proof_not_done", "standing", "no_count",
+        "not_checked", "records_merge", "no_time"
+      ]
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "detail"],
+      "properties": { "key": { "$ref": "#/$defs/reasonKey" }, "detail": { "type": "string" } }
+    },
+    "reasons": { "type": "array", "items": { "$ref": "#/$defs/reason" } },
+    "fact": {
+      "description": "A value read from a source: the value, or null with the reason it is missing, never both.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "source", "visibility", "missing"],
+      "properties": {
+        "value": true,
+        "source": { "$ref": "#/$defs/nullableString" },
+        "visibility": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/visibility" }] },
+        "missing": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/reason" }] }
+      },
+      "oneOf": [
+        { "properties": { "value": { "not": { "type": "null" } }, "missing": { "type": "null" } } },
+        { "properties": { "value": { "type": "null" }, "missing": { "$ref": "#/$defs/reason" } } }
+      ]
+    },
+    "factString": { "$ref": "#/$defs/fact", "properties": { "value": { "type": ["string", "null"] } } },
+    "factStringList": { "$ref": "#/$defs/fact", "properties": { "value": { "type": ["array", "null"], "items": { "type": "string" } } } },
+    "calculatedState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "reasons"],
+      "properties": { "value": { "$ref": "#/$defs/state" }, "reasons": { "$ref": "#/$defs/reasons" } }
+    },
+    "repository": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "branch", "commit_time", "as_of", "uncommitted_changes", "main", "shallow", "codeflow_version", "codeflow_source", "mode", "host", "people"],
+      "properties": {
+        "commit": { "$ref": "#/$defs/commit" },
+        "branch": { "$ref": "#/$defs/nullableString" },
+        "commit_time": { "$ref": "#/$defs/time" },
+        "as_of": { "type": "string" },
+        "uncommitted_changes": { "type": "boolean" },
+        "main": {
+          "$ref": "#/$defs/fact",
+          "properties": {
+            "value": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["ref", "commit", "fetched_at"],
+                  "properties": { "ref": { "type": "string" }, "commit": { "$ref": "#/$defs/commit" }, "fetched_at": { "$ref": "#/$defs/nullableString" } }
+                }
+              ]
+            }
+          }
+        },
+        "shallow": { "type": "boolean" },
+        "codeflow_version": { "type": "string" },
+        "codeflow_source": { "type": "string" },
+        "mode": { "enum": ["offline", "online"] },
+        "host": {
+          "anyOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["host", "repository", "read_at"],
+              "properties": { "host": { "type": "string" }, "repository": { "type": "string" }, "read_at": { "type": "string" } }
+            }
+          ]
+        },
+        "people": {
+          "$ref": "#/$defs/fact",
+          "properties": {
+            "value": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["names_allowed", "visibility"],
+                  "properties": { "names_allowed": { "type": "boolean" }, "visibility": { "enum": ["public", "private"] } }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "read", "visibility", "missing"],
+      "properties": {
+        "id": { "type": "string" },
+        "read": { "type": "boolean" },
+        "visibility": { "$ref": "#/$defs/visibility" },
+        "missing": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/reason" }] }
+      }
+    },
+    "proofView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proof", "state"],
+      "properties": { "proof": { "type": "string" }, "state": { "$ref": "#/$defs/calculatedState" } }
+    },
+    "goalView": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["statement", "approval", "decision", "proposal", "finished_when", "deliveries", "next_delivery"],
+      "properties": {
+        "statement": { "type": "string" },
+        "approval": {
+          "$ref": "#/$defs/fact",
+          "properties": {
+            "value": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["commit", "time", "kind", "pr", "account", "record_blob"],
+                  "properties": {
+                    "commit": { "$ref": "#/$defs/commit" },
+                    "time": { "$ref": "#/$defs/time" },
+                    "kind": { "enum": ["merge", "squash", "direct"] },
+                    "pr": { "type": ["integer", "null"], "minimum": 1 },
+                    "account": { "$ref": "#/$defs/nullableString" },
+                    "record_blob": { "$ref": "#/$defs/commit" }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "decision": {
+          "$ref": "#/$defs/fact",
+          "properties": {
+            "value": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["question_event", "answer_event", "answered_at"],
+                  "properties": {
+                    "question_event": { "type": "string", "pattern": "^[a-z0-9._-]{1,80}:[A-Za-z0-9._-]{1,80}/[A-Za-z0-9._-]{1,80}$" },
+                    "answer_event": { "type": "string", "pattern": "^[a-z0-9._-]{1,80}:[A-Za-z0-9._-]{1,80}/[A-Za-z0-9._-]{1,80}$" },
+                    "answered_at": { "$ref": "#/$defs/time" }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "proposal": { "$ref": "#/$defs/nullableString" },
+        "finished_when": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text", "proven_by", "state"],
+            "properties": {
+              "id": { "type": "string" },
+              "text": { "type": "string" },
+              "proven_by": { "type": "array", "items": { "$ref": "#/$defs/proofView" } },
+              "state": { "$ref": "#/$defs/calculatedState" }
+            }
+          }
+        },
+        "deliveries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "outcome", "priority", "due", "scope", "proven_by", "standing", "counts", "state"],
+            "properties": {
+              "id": { "type": "string" },
+              "outcome": { "type": "string" },
+              "priority": { "enum": ["critical", "high", "normal", "low"] },
+              "due": {
+                "anyOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["first", "current", "moves"],
+                    "properties": {
+                      "first": { "$ref": "#/$defs/day" },
+                      "current": { "$ref": "#/$defs/day" },
+                      "moves": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["to", "reason"],
+                          "properties": { "to": { "$ref": "#/$defs/day" }, "reason": { "type": "string", "minLength": 1 } }
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "scope": { "type": "array", "items": { "type": "string", "pattern": "^(TSK|EPC)-[0-9]{3,}$" } },
+              "standing": { "type": "boolean", "description": "true for ongoing work with no end: due is null, and state is in_progress with the reason standing, never done" },
+              "counts": { "type": "array", "items": { "$ref": "#/$defs/count" } },
+              "proven_by": { "type": "array", "items": { "$ref": "#/$defs/proofView" } },
+              "state": { "$ref": "#/$defs/calculatedState" }
+            }
+          }
+        },
+        "next_delivery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "reasons"],
+          "properties": { "value": { "$ref": "#/$defs/nullableString" }, "reasons": { "$ref": "#/$defs/reasons" } }
+        }
+      }
+    },
+    "count": {
+      "description": "A number that is not a task, shown beside its delivery. It never makes a state.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "wanted", "file", "max_age_hours", "trust", "now"],
+      "properties": {
+        "name": { "type": "string" },
+        "wanted": { "type": "integer", "minimum": 0 },
+        "file": { "type": "string" },
+        "max_age_hours": { "type": "integer", "minimum": 1, "maximum": 8760 },
+        "trust": { "enum": ["measured", "reported", "unknown"], "description": "measured: a command or file gave the number; reported: a person typed it; unknown: no file, no source, or older than max_age_hours" },
+        "now": {
+          "$ref": "#/$defs/fact",
+          "properties": {
+            "value": {
+              "anyOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["value", "at", "by_command", "by_file"],
+                  "properties": {
+                    "value": { "type": "integer" },
+                    "at": { "$ref": "#/$defs/time" },
+                    "by_command": { "$ref": "#/$defs/nullableString" },
+                    "by_file": { "$ref": "#/$defs/nullableString" }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "epic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "record_status", "blockers", "people", "priority", "target_date", "tasks", "state"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^EPC-[0-9]{3,}$" },
+        "title": { "type": "string" },
+        "record_status": { "$ref": "#/$defs/factString" },
+        "blockers": { "$ref": "#/$defs/factStringList" },
+        "people": { "$ref": "#/$defs/factStringList" },
+        "priority": { "$ref": "#/$defs/factString" },
+        "target_date": { "$ref": "#/$defs/factString" },
+        "tasks": { "type": "array", "items": { "type": "string" } },
+        "state": { "$ref": "#/$defs/calculatedState" }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "epic", "record_status", "readiness", "blockers", "depends_on", "people", "priority", "facts", "on_main", "ready_to_merge", "not_proven", "state"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^TSK-[0-9]{3,}$" },
+        "title": { "type": "string" },
+        "epic": { "$ref": "#/$defs/nullableString" },
+        "record_status": { "$ref": "#/$defs/factString" },
+        "readiness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "reasons"],
+          "properties": {
+            "value": { "enum": [null, "ready", "active", "landed", "waiting", "blocked", "invalid"] },
+            "reasons": { "$ref": "#/$defs/reasons" }
+          }
+        },
+        "blockers": { "$ref": "#/$defs/factStringList" },
+        "depends_on": { "type": "array", "items": { "type": "string" } },
+        "people": { "$ref": "#/$defs/factStringList" },
+        "priority": { "$ref": "#/$defs/factString" },
+        "facts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["branch_head", "merge_on_main", "approved_commit", "last_full_test"],
+          "properties": {
+            "branch_head": {
+              "$ref": "#/$defs/fact",
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["ref", "commit"],
+                      "properties": { "ref": { "type": "string" }, "commit": { "$ref": "#/$defs/commit" } }
+                    }
+                  ]
+                }
+              }
+            },
+            "merge_on_main": {
+              "$ref": "#/$defs/fact",
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["commit", "time", "found_by", "pr", "witness"],
+                      "properties": {
+                        "commit": { "$ref": "#/$defs/commit" },
+                        "time": { "$ref": "#/$defs/time" },
+                        "found_by": { "enum": ["branch_tip", "merge_subject", "squash_subject", "line_merge", "reviewed_commit", "host_pr"] },
+                        "pr": { "type": ["integer", "null"], "minimum": 1 },
+                        "witness": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/commit" }] }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "approved_commit": {
+              "$ref": "#/$defs/fact",
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["commit", "by", "time"],
+                      "properties": {
+                        "commit": { "$ref": "#/$defs/commit" },
+                        "by": { "enum": ["record", "host_review"] },
+                        "time": { "$ref": "#/$defs/timeFact" }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "last_full_test": {
+              "$ref": "#/$defs/fact",
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["commit", "kind", "result", "run", "time"],
+                      "properties": {
+                        "commit": { "$ref": "#/$defs/commit" },
+                        "kind": { "enum": ["local_full", "hosted_ci"] },
+                        "result": { "enum": ["passed", "failed", "incomplete"] },
+                        "run": { "type": "string" },
+                        "time": { "$ref": "#/$defs/timeFact" }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "on_main": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "reasons"],
+          "properties": { "value": { "enum": ["proven", "not_found", "unknown"] }, "reasons": { "$ref": "#/$defs/reasons" } }
+        },
+        "ready_to_merge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "reasons"],
+          "properties": { "value": { "enum": ["yes", "no", "unknown"] }, "reasons": { "$ref": "#/$defs/reasons" } }
+        },
+        "not_proven": { "type": "boolean" },
+        "state": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/calculatedState" }] }
+      }
+    },
+    "damagedRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "error"],
+      "properties": { "path": { "type": "string" }, "error": { "type": "string" } }
+    },
+    "hostedResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commit", "result", "url"],
+      "properties": { "commit": { "$ref": "#/$defs/commit" }, "result": { "enum": ["passed", "failed", "incomplete"] }, "url": { "type": "string" } }
+    },
+    "pullRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "head_branch", "head_commit", "draft", "task", "last_fix_at"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "head_branch": { "type": "string" },
+        "head_commit": { "$ref": "#/$defs/commit" },
+        "draft": { "type": "boolean" },
+        "task": { "$ref": "#/$defs/nullableString" },
+        "last_fix_at": { "$ref": "#/$defs/timeFact" }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tasks", "done", "not_proven", "unknown"],
+      "properties": {
+        "tasks": { "type": "integer", "minimum": 0 },
+        "done": { "type": "integer", "minimum": 0 },
+        "not_proven": { "type": "integer", "minimum": 0 },
+        "unknown": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}
