@@ -24,14 +24,15 @@ pub struct WorkArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkCommand {
-    /// List ready tasks first, then merged but not closed, waiting and blocked
-    /// ones with their reasons, from the refs as last fetched. Checks review
-    /// evidence for stack hints.
+    /// List ready tasks first, most waited-on open tasks first then by id,
+    /// then merged but not closed, waiting and blocked ones with their
+    /// reasons, from the refs as last fetched. Checks review evidence for
+    /// stack hints.
     Next {
         /// Only tasks of this epic.
         #[arg(long, value_name = "EPC-NNN")]
         epic: Option<String>,
-        /// Print the same facts as JSON, each task with its `state`; a landed task adds `landed_branches` and `suggested_command`.
+        /// Print the same facts as JSON, each task with its `state` and `waiting_tasks`; a landed task adds `landed_branches` and `suggested_command`.
         #[arg(long)]
         json: bool,
     },
@@ -316,6 +317,14 @@ fn entry_line(entry: &Entry) -> String {
         display_message(&entry.title),
         display_text(&entry.target)
     );
+    if entry.state == State::Ready && entry.waiting_tasks > 0 {
+        let noun = if entry.waiting_tasks == 1 {
+            "open task waits"
+        } else {
+            "open tasks wait"
+        };
+        let _ = write!(line, "; {} {noun}", entry.waiting_tasks);
+    }
     if !entry.reason.is_empty() {
         line.push_str("\n         ");
         line.push_str(&display_message(&entry.reason));
@@ -353,6 +362,7 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
             "epic": entry.epic_id,
             "target": entry.target,
             "state": entry.state.as_str(),
+            "waiting_tasks": entry.waiting_tasks,
             "reason": entry.reason,
             // The names git stores; `display_json` escapes them on output.
             "branches": entry.branch_names,
@@ -775,4 +785,76 @@ fn pr_review(
     }
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("cannot parse predecessor review: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, state: State, waiting_tasks: usize) -> Entry {
+        Entry {
+            task_id: id.to_string(),
+            title: format!("work {id}"),
+            epic_id: Some("EPC-001".to_string()),
+            target: "main".to_string(),
+            state,
+            reason: String::new(),
+            branches: Vec::new(),
+            landed_branches: Vec::new(),
+            landed_branch_names: Vec::new(),
+            branch_names: Vec::new(),
+            informational_branches: Vec::new(),
+            waiting_tasks,
+        }
+    }
+
+    #[test]
+    fn entry_line_and_json_report_waiting_task_counts() {
+        let backlog = Backlog {
+            entries: vec![
+                entry("TSK-003", State::Ready, 3),
+                entry("TSK-002", State::Ready, 1),
+                entry("TSK-001", State::Ready, 0),
+                entry("TSK-004", State::Blocked, 2),
+            ],
+            ..Backlog::default()
+        };
+        assert_eq!(
+            entry_line(&backlog.entries[0]),
+            "Ready: TSK-003 work TSK-003 (EPC-001 -> main); 3 open tasks wait"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[1]),
+            "Ready: TSK-002 work TSK-002 (EPC-001 -> main); 1 open task waits"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[2]),
+            "Ready: TSK-001 work TSK-001 (EPC-001 -> main)"
+        );
+        assert_eq!(
+            entry_line(&backlog.entries[3]),
+            "Blocked: TSK-004 work TSK-004 (EPC-001 -> main)"
+        );
+
+        let json = next_json(&backlog);
+        let tasks = json["tasks"].as_array().unwrap();
+        let pairs: Vec<(&str, u64)> = tasks
+            .iter()
+            .map(|task| {
+                (
+                    task["id"].as_str().unwrap(),
+                    task["waiting_tasks"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            pairs,
+            [
+                ("TSK-003", 3),
+                ("TSK-002", 1),
+                ("TSK-001", 0),
+                ("TSK-004", 2)
+            ]
+        );
+    }
 }

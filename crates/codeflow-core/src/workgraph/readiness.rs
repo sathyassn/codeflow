@@ -105,6 +105,9 @@ pub struct Entry {
     pub branch_names: Vec<String>,
     /// Branches on unrelated remotes, reported as information rather than claims.
     pub informational_branches: Vec<String>,
+    /// Open tasks (excluding invalid records and dependency cycles) that wait
+    /// on this task directly or through others (`depends_on`).
+    pub waiting_tasks: usize,
 }
 
 /// Epic progress: counts of its tasks by status on the target tips.
@@ -933,12 +936,196 @@ fn read_tips(
     Ok(tips)
 }
 
-/// Order entries by state, then by task id number (`TSK-999` before
-/// `TSK-1000`), and the landed branch names the same way.
-fn sort_by_state_then_id(out: &mut Backlog) {
+/// Nodes that belong to a dependency cycle (a strongly connected component of
+/// two or more nodes, or a self-edge), computed iteratively so deep graphs
+/// never exhaust the stack.
+fn cycle_members(active: &[bool], deps: &[Vec<usize>]) -> Vec<bool> {
+    let n = active.len();
+    let mut in_cycle = vec![false; n];
+    let mut index_of = vec![usize::MAX; n];
+    let mut lowlink = vec![0usize; n];
+    let mut on_stack = vec![false; n];
+    let mut tarjan_stack: Vec<usize> = Vec::new();
+    let mut call_stack: Vec<(usize, usize)> = Vec::new();
+    let mut next_index = 0usize;
+
+    for start in 0..n {
+        if !active[start] || index_of[start] != usize::MAX {
+            continue;
+        }
+        index_of[start] = next_index;
+        lowlink[start] = next_index;
+        next_index += 1;
+        tarjan_stack.push(start);
+        on_stack[start] = true;
+        call_stack.push((start, 0));
+
+        while let Some((v, next_edge)) = call_stack.last_mut() {
+            let v = *v;
+            if *next_edge < deps[v].len() {
+                let w = deps[v][*next_edge];
+                *next_edge += 1;
+                if w == v {
+                    in_cycle[v] = true;
+                    continue;
+                }
+                if index_of[w] == usize::MAX {
+                    index_of[w] = next_index;
+                    lowlink[w] = next_index;
+                    next_index += 1;
+                    tarjan_stack.push(w);
+                    on_stack[w] = true;
+                    call_stack.push((w, 0));
+                } else if on_stack[w] {
+                    lowlink[v] = lowlink[v].min(index_of[w]);
+                }
+            } else {
+                call_stack.pop();
+                if let Some((parent, _)) = call_stack.last() {
+                    let parent = *parent;
+                    lowlink[parent] = lowlink[parent].min(lowlink[v]);
+                }
+                if lowlink[v] == index_of[v] {
+                    let mut component = Vec::new();
+                    while let Some(member) = tarjan_stack.pop() {
+                        on_stack[member] = false;
+                        component.push(member);
+                        if member == v {
+                            break;
+                        }
+                    }
+                    if component.len() > 1 {
+                        for member in component {
+                            in_cycle[member] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    in_cycle
+}
+
+/// Fill [`Entry::waiting_tasks`] for each open task: the number of distinct
+/// open tasks that wait on it directly or through others (`depends_on`).
+/// Invalid records and dependency cycles are skipped without changing their
+/// states or hanging, and closed tasks are not in `entries`.
+fn apply_waiting_counts(entries: &mut [Entry], deps_by_entry: &[Vec<String>]) {
+    let n = entries.len();
+    if n == 0 {
+        return;
+    }
+    let id_to_index: BTreeMap<&str, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.task_id.as_str(), index))
+        .collect();
+    let active: Vec<bool> = entries
+        .iter()
+        .map(|entry| entry.state != State::Invalid)
+        .collect();
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (u, dep_ids) in deps_by_entry.iter().enumerate() {
+        // Invalid records are skipped; Ready and Landed tasks already have
+        // every dependency met and wait on nothing.
+        if !active[u] || matches!(entries[u].state, State::Ready | State::Landed) {
+            continue;
+        }
+        let edges = &mut deps[u];
+        for dep_id in dep_ids {
+            if let Some(&v) = id_to_index.get(dep_id.as_str()) {
+                if active[v] {
+                    edges.push(v);
+                }
+            }
+        }
+        edges.sort_unstable();
+        edges.dedup();
+    }
+    let in_cycle = cycle_members(&active, &deps);
+    let valid: Vec<bool> = active
+        .iter()
+        .zip(&in_cycle)
+        .map(|(&is_active, &cyclic)| is_active && !cyclic)
+        .collect();
+
+    let mut pruned_deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut dependents_count = vec![0usize; n];
+    for (u, dep_list) in deps.iter().enumerate() {
+        if !valid[u] {
+            continue;
+        }
+        for &v in dep_list {
+            if valid[v] {
+                pruned_deps[u].push(v);
+                dependents_count[v] += 1;
+            }
+        }
+    }
+
+    // Propagate reachable-dependent bitsets from leaves (0 dependents) toward
+    // the tasks they wait on, so shared descendants in a DAG are counted once.
+    let words = n.div_ceil(64);
+    let mut reachable = vec![0u64; n * words];
+    let mut queue = std::collections::VecDeque::new();
+    for (u, (&is_valid, &count)) in valid.iter().zip(&dependents_count).enumerate() {
+        if is_valid && count == 0 {
+            queue.push_back(u);
+        }
+    }
+    while let Some(u) = queue.pop_front() {
+        let u_base = u * words;
+        for &v in &pruned_deps[u] {
+            let v_base = v * words;
+            reachable[v_base + (u / 64)] |= 1u64 << (u % 64);
+            for w in 0..words {
+                let word = reachable[u_base + w];
+                reachable[v_base + w] |= word;
+            }
+            dependents_count[v] -= 1;
+            if dependents_count[v] == 0 {
+                queue.push_back(v);
+            }
+        }
+    }
+    for (u, entry) in entries.iter_mut().enumerate() {
+        entry.waiting_tasks = if valid[u] {
+            let base = u * words;
+            let total: u32 = reachable[base..base + words]
+                .iter()
+                .map(|word| word.count_ones())
+                .sum();
+            usize::try_from(total).unwrap_or(0)
+        } else {
+            0
+        };
+    }
+}
+
+/// Update an epic's task totals from one task record on its target tip.
+fn record_epic_progress(epics: &mut BTreeMap<String, EpicProgress>, record: &Record) {
+    if let Some(epic) = &record.epic_id {
+        let progress = epics.entry(epic.clone()).or_default();
+        progress.total += 1;
+        progress.complete += usize::from(record.status == "complete");
+        progress.cancelled += usize::from(record.status == "cancelled");
+    }
+}
+
+/// Order entries by state (`Ready` first; within `Ready`, most waiting open
+/// tasks first, then task id number so `TSK-999` precedes `TSK-1000`; other
+/// states by task id number), and the landed branch names by id number.
+fn sort_backlog(out: &mut Backlog) {
     out.entries.sort_by(|left, right| {
         left.state
             .cmp(&right.state)
+            .then_with(|| {
+                if left.state == State::Ready {
+                    right.waiting_tasks.cmp(&left.waiting_tasks)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
             .then_with(|| crate::ids::compare_ids(&left.task_id, &right.task_id))
     });
     out.landed.sort_by(|a, b| crate::ids::compare_ids(a, b));
@@ -964,6 +1151,9 @@ fn derive_state(
     done: &[GitName],
     unclaimed: bool,
 ) -> Option<(State, String, Vec<GitName>)> {
+    if matches!(record.status.as_str(), "complete" | "cancelled") {
+        return None;
+    }
     match validate_anchored_task(on.repo, on.records, &record.id, on.reference) {
         Ok(_) if unclaimed => {
             let landed = landed_work_branches(on.repo, on.line, claims, done, on.tip, &record.id);
@@ -1097,16 +1287,12 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let mut landings = Landings::new(&repo, repo_root);
     landings.prepare_all(tip_claims(&tips, &planned, &scans));
     // Then each tip's tasks are judged one by one.
+    let mut deps_by_entry: Vec<Vec<String>> = Vec::new();
     for ((_, reference, tip, records), (remotes, here)) in tips.iter().zip(planned) {
         let carried = &scans[&remotes];
         let land_line = LandLine::new();
         for (record, declared) in here {
-            if let Some(epic) = &record.epic_id {
-                let progress = out.epics.entry(epic.clone()).or_default();
-                progress.total += 1;
-                progress.complete += usize::from(record.status == "complete");
-                progress.cancelled += usize::from(record.status == "cancelled");
-            }
+            record_epic_progress(&mut out.epics, record);
             let claims = carried
                 .claims
                 .get(&record.id)
@@ -1143,6 +1329,7 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
             } else {
                 state
             };
+            deps_by_entry.push(record.depends_on.iter().map(|dep| dep.id.clone()).collect());
             out.entries.push(Entry {
                 task_id: record.id.clone(),
                 title: record.title.clone(),
@@ -1158,10 +1345,12 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
                     .collect(),
                 landed_branch_names: landed_work.iter().map(exact_text).collect(),
                 informational_branches: carried.information(&record.id, reference),
+                waiting_tasks: 0,
             });
         }
     }
-    sort_by_state_then_id(&mut out);
+    apply_waiting_counts(&mut out.entries, &deps_by_entry);
+    sort_backlog(&mut out);
     out.landed.dedup();
     Ok(out)
 }
@@ -4772,6 +4961,262 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// TSK-1838 AC-1: `work next` lists Ready tasks by how many open tasks wait
+    /// on them directly or through others (most first, ties by id), counts work
+    /// freed on another line, ignores complete and cancelled tasks, never places
+    /// Blocked or Waiting tasks before Ready ones, and keeps non-Ready states in
+    /// id order.
+    #[test]
+    fn ready_work_that_frees_the_most_waiting_work_comes_first() {
+        let dir = repo();
+        let root = dir.path();
+        epic(root, "EPC-002", "in_progress");
+        let other_line = "integration/EPC-002-other";
+
+        // TSK-001: Ready, 0 open waiting (closed/cancelled dependents do not count).
+        task(root, "TSK-001", "todo", "[]", "");
+        task(root, "TSK-010", "complete", "[TSK-001]", "");
+        task(root, "TSK-011", "cancelled", "[TSK-001]", "");
+
+        // TSK-002: Ready, 1 open task waits.
+        task(root, "TSK-002", "todo", "[]", "");
+        task(root, "TSK-012", "todo", "[TSK-002]", "");
+
+        // TSK-003: Ready, 3 open tasks wait through a diamond (counted once each).
+        task(root, "TSK-003", "todo", "[]", "");
+        task(root, "TSK-013", "todo", "[TSK-003]", "");
+        task(root, "TSK-014", "todo", "[TSK-003]", "");
+        task(root, "TSK-015", "todo", "[TSK-013, TSK-014]", "");
+
+        // TSK-004: Ready, 1 open task waits (ties with TSK-002; id order wins).
+        task(root, "TSK-004", "todo", "[]", "");
+        task(root, "TSK-016", "todo", "[TSK-004]", "");
+
+        // Blocked tasks: TSK-006 has 4 open dependents, TSK-005 has 0; neither
+        // precedes Ready tasks and Blocked stays in id order.
+        task(root, "TSK-005", "blocked", "[]", "");
+        task(root, "TSK-006", "blocked", "[]", "");
+        task(root, "TSK-017", "todo", "[TSK-006]", "");
+        task(root, "TSK-018", "todo", "[TSK-017]", "");
+        task(root, "TSK-019", "todo", "[TSK-018]", "");
+        task(root, "TSK-020", "todo", "[TSK-019]", "");
+
+        // Cross-line: TSK-007 on EPC-002's line frees 2 open tasks on main.
+        task_in(
+            root,
+            "TSK-007",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[]",
+            "",
+        );
+        task(root, "TSK-021", "todo", "[TSK-007]", "");
+        task(root, "TSK-022", "todo", "[TSK-021]", "");
+
+        commit(root, "plan backlog");
+        run(root, &["branch", other_line]);
+
+        let view = backlog(root).unwrap();
+        let ready: Vec<(&str, usize)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                ("TSK-003", 3),
+                ("TSK-007", 2),
+                ("TSK-002", 1),
+                ("TSK-004", 1),
+                ("TSK-001", 0),
+            ]
+        );
+
+        // Waiting and Blocked never come before Ready and keep their id order.
+        let states: Vec<State> = view.entries.iter().map(|e| e.state).collect();
+        assert!(states.windows(2).all(|pair| pair[0] <= pair[1]));
+
+        let waiting: Vec<&str> = view
+            .in_state(State::Waiting)
+            .map(|e| e.task_id.as_str())
+            .collect();
+        assert_eq!(
+            waiting,
+            [
+                "TSK-012", "TSK-013", "TSK-014", "TSK-015", "TSK-016", "TSK-017", "TSK-018",
+                "TSK-019", "TSK-020", "TSK-021", "TSK-022",
+            ]
+        );
+
+        let blocked: Vec<(&str, usize)> = view
+            .in_state(State::Blocked)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(blocked, [("TSK-005", 0), ("TSK-006", 4)]);
+    }
+
+    /// TSK-1838 failure boundary: a dependency cycle (multi-node or self-loop)
+    /// or an invalid record is skipped by the count, keeps its state, never
+    /// hangs, and lets involved ready tasks fall back to id order.
+    #[test]
+    fn waiting_count_skips_cycles_and_invalid_records_without_hanging() {
+        let dir = repo();
+        let root = dir.path();
+
+        task(root, "TSK-001", "todo", "[]", "");
+        // Two-node cycle plus a downstream task that depends only on the cycle.
+        task(root, "TSK-002", "todo", "[TSK-001, TSK-003]", "");
+        task(root, "TSK-003", "todo", "[TSK-002]", "");
+        task(root, "TSK-004", "todo", "[TSK-002]", "");
+        // Self-loop that also names TSK-001.
+        task(root, "TSK-005", "todo", "[TSK-001, TSK-005]", "");
+        // Invalid standalone record (missing standalone_reason) naming TSK-001,
+        // plus a task depending on it.
+        task_in(root, "TSK-006", None, "main", "todo", "[TSK-001]", "");
+        let invalid_text = fs::read_to_string(root.join("project-management/tasks/TSK-006.md"))
+            .unwrap()
+            .replace(
+                "standalone_reason: \"a one-off fix\"",
+                "standalone_reason: null",
+            );
+        fs::write(
+            root.join("project-management/tasks/TSK-006.md"),
+            invalid_text,
+        )
+        .unwrap();
+        task(root, "TSK-007", "todo", "[TSK-006]", "");
+        // Control ready tasks: TSK-008 has 1 valid dependent; TSK-010 has 0.
+        task(root, "TSK-008", "todo", "[]", "");
+        task(root, "TSK-009", "todo", "[TSK-008]", "");
+        task(root, "TSK-010", "todo", "[]", "");
+        commit(root, "cycles and invalid record");
+
+        let view = backlog(root).unwrap();
+        assert_eq!(entry(&view, "TSK-006").state, State::Invalid);
+        assert_eq!(entry(&view, "TSK-006").waiting_tasks, 0);
+        for cyclic in ["TSK-002", "TSK-003", "TSK-005"] {
+            assert_eq!(entry(&view, cyclic).state, State::Waiting);
+            assert_eq!(entry(&view, cyclic).waiting_tasks, 0);
+        }
+        let ready: Vec<(&str, usize)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(ready, [("TSK-008", 1), ("TSK-001", 0), ("TSK-010", 0)]);
+    }
+
+    /// TSK-1838 scale check: 1,000 invented tasks with deep diamond chains
+    /// (exponential path counts), a cycle and an invalid record stay fast and
+    /// produce exact waiting counts and Ready ordering.
+    #[test]
+    fn waiting_count_stays_fast_with_one_thousand_invented_tasks() {
+        fn push(
+            entries: &mut Vec<Entry>,
+            deps: &mut Vec<Vec<String>>,
+            state: State,
+            task_deps: Vec<String>,
+        ) -> String {
+            let id_num = entries.len() + 1;
+            let id = format!("TSK-{id_num:04}");
+            entries.push(Entry {
+                task_id: id.clone(),
+                title: format!("task {id_num}"),
+                epic_id: Some("EPC-001".to_string()),
+                target: "main".to_string(),
+                state,
+                reason: String::new(),
+                branches: Vec::new(),
+                landed_branches: Vec::new(),
+                landed_branch_names: Vec::new(),
+                branch_names: Vec::new(),
+                informational_branches: Vec::new(),
+                waiting_tasks: 0,
+            });
+            deps.push(task_deps);
+            id
+        }
+
+        let mut entries = Vec::with_capacity(1_000);
+        let mut deps: Vec<Vec<String>> = Vec::with_capacity(1_000);
+
+        let root_zero = push(&mut entries, &mut deps, State::Ready, Vec::new());
+        let root_mid = push(&mut entries, &mut deps, State::Ready, Vec::new());
+        let root_top = push(&mut entries, &mut deps, State::Ready, Vec::new());
+
+        // 100 chained diamonds (300 waiting tasks) behind root_mid.
+        let mut prev = root_mid.clone();
+        for _ in 0..100 {
+            let left = push(&mut entries, &mut deps, State::Waiting, vec![prev.clone()]);
+            let right = push(&mut entries, &mut deps, State::Waiting, vec![prev]);
+            prev = push(&mut entries, &mut deps, State::Waiting, vec![left, right]);
+        }
+
+        // 200 chained diamonds (600 waiting tasks) plus an 86-task tail behind root_top.
+        let mut prev = root_top.clone();
+        for _ in 0..200 {
+            let left = push(&mut entries, &mut deps, State::Waiting, vec![prev.clone()]);
+            let right = push(&mut entries, &mut deps, State::Waiting, vec![prev]);
+            prev = push(&mut entries, &mut deps, State::Waiting, vec![left, right]);
+        }
+        for _ in 0..86 {
+            prev = push(&mut entries, &mut deps, State::Waiting, vec![prev]);
+        }
+
+        // 10-node cycle anchored at root_zero (must be skipped).
+        let cycle_start = entries.len() + 1;
+        for offset in 0..10 {
+            let next_in_cycle = cycle_start + ((offset + 1) % 10);
+            let mut task_deps = vec![format!("TSK-{next_in_cycle:04}")];
+            if offset == 0 {
+                task_deps.push(root_zero.clone());
+            }
+            push(&mut entries, &mut deps, State::Waiting, task_deps);
+        }
+
+        // 1 invalid record pointing at root_zero (must be skipped).
+        let invalid_id = push(
+            &mut entries,
+            &mut deps,
+            State::Invalid,
+            vec![root_zero.clone()],
+        );
+        assert_eq!(entries.len(), 1_000);
+
+        let mut view = Backlog {
+            entries,
+            ..Backlog::default()
+        };
+        let started = std::time::Instant::now();
+        apply_waiting_counts(&mut view.entries, &deps);
+        sort_backlog(&mut view);
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "1,000-task waiting count took {elapsed:?}"
+        );
+        let ready: Vec<(&str, usize)> = view
+            .in_state(State::Ready)
+            .map(|e| (e.task_id.as_str(), e.waiting_tasks))
+            .collect();
+        assert_eq!(
+            ready,
+            [
+                (root_top.as_str(), 686),
+                (root_mid.as_str(), 300),
+                (root_zero.as_str(), 0),
+            ]
+        );
+        assert_eq!(entry(&view, &invalid_id).state, State::Invalid);
+        assert_eq!(entry(&view, &invalid_id).waiting_tasks, 0);
+        for offset in 0..10 {
+            let id = format!("TSK-{:04}", cycle_start + offset);
+            assert_eq!(entry(&view, &id).state, State::Waiting);
+            assert_eq!(entry(&view, &id).waiting_tasks, 0);
         }
     }
 }

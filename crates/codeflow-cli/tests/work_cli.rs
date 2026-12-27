@@ -3139,3 +3139,77 @@ fn a_claim_that_cannot_write_the_config_renames_nothing() {
     assert_eq!(git(root, &["branch", "--show-current"]), "fix/standalone");
     assert!(git(root, &["branch", "--list", "task/TSK-003*"]).is_empty());
 }
+
+#[test]
+fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.test"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    let task_record = |id: &str, status: &str, deps: &str| {
+        format!(
+            "---\nid: {id}\nepic_id: null\nstandalone_reason: bounded outcome\nintegration_target: main\ntitle: work {id}\nstatus: {status}\nwork_type: feat\nspecs: []\ndepends_on: {deps}\ncreated: 2026-09-29\n---\n\n## Description\nWork.\n\n## Acceptance Criteria\n- AC-1 When run, the command shall succeed. (journey)\n"
+        )
+    };
+    for (id, status, deps) in [
+        ("TSK-001", "todo", "[]"),
+        ("TSK-002", "todo", "[]"),
+        ("TSK-003", "todo", "[]"),
+        ("TSK-004", "blocked", "[]"),
+        ("TSK-005", "todo", "[TSK-002]"),
+        ("TSK-006", "todo", "[TSK-003]"),
+        ("TSK-007", "todo", "[TSK-006]"),
+        ("TSK-008", "todo", "[TSK-004]"),
+        ("TSK-009", "todo", "[TSK-008]"),
+        ("TSK-010", "todo", "[TSK-009]"),
+        ("TSK-011", "complete", "[TSK-001]"),
+    ] {
+        write(
+            root,
+            &format!("project-management/tasks/{id}.md"),
+            &task_record(id, status, deps),
+        );
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "docs: plan tasks"]);
+
+    let text_out = cli(root, &["work", "next"], None);
+    succeeds(&text_out);
+    let listing = String::from_utf8_lossy(&text_out.stdout).to_string();
+    let ready_lines: Vec<&str> = listing
+        .lines()
+        .filter(|line| line.starts_with("Ready: "))
+        .collect();
+    assert_eq!(
+        ready_lines,
+        [
+            "Ready: TSK-003 work TSK-003 (standalone -> main); 2 open tasks wait",
+            "Ready: TSK-002 work TSK-002 (standalone -> main); 1 open task waits",
+            "Ready: TSK-001 work TSK-001 (standalone -> main)",
+        ],
+        "{listing}"
+    );
+    assert!(
+        listing.find("Ready: TSK-001").unwrap() < listing.find("Blocked: TSK-004").unwrap(),
+        "{listing}"
+    );
+
+    let json_out = cli(root, &["work", "next", "--json"], None);
+    succeeds(&json_out);
+    let json: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let ready_json: Vec<(&str, u64)> = json["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|task| task["state"] == "ready")
+        .map(|task| {
+            (
+                task["id"].as_str().unwrap(),
+                task["waiting_tasks"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(ready_json, [("TSK-003", 2), ("TSK-002", 1), ("TSK-001", 0)]);
+}

@@ -15,6 +15,16 @@ Versions up to 4.3.0 are in the [archive](CHANGELOG-ARCHIVE.md), unchanged.
   after a reload only once the page has the answer to the submission and the
   browser can store the draft.
 
+## [Unreleased]
+
+### Changed
+
+<!-- codeflow:release-impact minor -->
+- **`codeflow work next` now lists ready tasks with the most waiting open work
+  first, breaking ties by task id.** Both text output and `--json`
+  (`waiting_tasks`) show how many open tasks wait on each task directly or
+  through others, while blocked, waiting and other states keep their order.
+
 ## [4.3.0] - 2026-12-29
 
 New projects start with a changelog, and their rules of form warn. The managed
