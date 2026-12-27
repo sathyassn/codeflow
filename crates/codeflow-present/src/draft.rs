@@ -297,6 +297,49 @@ mod tests {
             .any(|line| line.kind == crate::delivery::EventKind::SessionReopened));
     }
 
+    /// P4: the reopening line keeps the ledger's hard bound, so the ledger
+    /// stays readable, and every other line leaves room for it.
+    #[test]
+    fn the_reopening_line_fits_the_room_kept_for_it_and_never_passes_the_bound() {
+        use crate::responses::fault::lower_bounds;
+
+        // Three lines: no room for an answer and its two state lines besides
+        // the three kept for a reopening, but room for the reopening itself.
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .unwrap();
+        store.close(id).unwrap();
+        lower_bounds(Some(3), None);
+        assert!(store.reopen_for_draft(id).unwrap());
+        let lines = store
+            .feedback_lines(id, &crate::delivery::EventFilter::default())
+            .unwrap();
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.kind == crate::delivery::EventKind::SessionReopened)
+                .count(),
+            1
+        );
+
+        // Two lines cannot hold the reopening and its state lines: the review
+        // opens all the same, the line is not written, and the ledger reads.
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .unwrap();
+        store.close(id).unwrap();
+        lower_bounds(Some(2), None);
+        assert!(store.reopen_for_draft(id).unwrap());
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
+        assert!(store
+            .feedback_lines(id, &crate::delivery::EventFilter::default())
+            .unwrap()
+            .is_empty());
+        lower_bounds(None, None);
+    }
+
     #[test]
     fn a_save_on_an_older_version_is_refused_with_the_current_draft() {
         let (_root, store, id) = store_with_session();

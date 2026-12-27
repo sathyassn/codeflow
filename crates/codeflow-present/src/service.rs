@@ -2753,10 +2753,10 @@ mod tests {
         stored(status, &receipt, 1);
         let original = length(&state);
 
-        // The line bound, lowered to 6: the original, one correction and the
-        // four lines kept for them reach it; the next is refused and the
-        // ledger is unchanged.
-        lower_bounds(Some(6), None);
+        // The line bound, lowered to 9: the original, one correction, the
+        // four lines kept for them and the three kept for one reopening (P4)
+        // reach it; the next is refused and the ledger is unchanged.
+        lower_bounds(Some(9), None);
         let (status, receipt) = post_answer(&state, headers.clone(), fresh_answer(&state)).await;
         stored(status, &receipt, 2);
         let full = ledger_bytes(&state);
@@ -2765,7 +2765,7 @@ mod tests {
         refused(
             status,
             &body,
-            "the answer ledger holds at most 6 lines, with room kept",
+            "the answer ledger holds at most 9 lines, with room kept",
         );
         assert_eq!(ledger_bytes(&state), full, "line bound: the ledger changed");
         assert_eq!(lines(&state), 2);
@@ -2775,9 +2775,12 @@ mod tests {
         // the second correction, exactly that stores it, and the next is
         // refused.
         let line = length(&state) - original;
+        // Every bound keeps room for one reopening and its two state lines (P4).
         let bound = |corrections: usize| {
             u64::try_from(original + corrections * line).unwrap()
                 + u64::try_from(1 + corrections).unwrap() * 2 * crate::responses::STATE_LINE_BYTES
+                + crate::responses::REOPEN_LINE_BYTES
+                + 2 * crate::responses::STATE_LINE_BYTES
         };
         lower_bounds(None, Some(bound(2) - 1));
         let (status, body) = post_answer(&state, headers.clone(), third.clone()).await;
