@@ -734,12 +734,18 @@ pub fn closeout_text(body: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// Preserve the criteria, outcome and results as written, including legacy
-/// closeout text and superseded acceptance blocks.
+/// Preserve the criteria, outcome, blocker and results as written,
+/// including legacy closeout text and superseded acceptance blocks.
 pub(crate) fn completion_text_unchanged(before: &str, after: &str) -> bool {
-    ["## Acceptance Criteria", "## Outcome", "## Closeout", "## Reviews"]
-        .iter()
-        .all(|heading| section_markdown(before, heading) == section_markdown(after, heading))
+    [
+        "## Acceptance Criteria",
+        "## Outcome",
+        "## Blocker",
+        "## Closeout",
+        "## Reviews",
+    ]
+    .iter()
+    .all(|heading| section_markdown(before, heading) == section_markdown(after, heading))
 }
 
 /// The Markdown of a section as written, with its comment lines blank;
@@ -2369,6 +2375,15 @@ their sources, or the `init_e2e` case that renders them (journey).";
         assert!(list.errors.iter().any(|e| e.contains("AC-1 is not unique")));
         assert!(list.errors.iter().any(|e| e.contains("plain bullet")));
         assert!(list.errors.iter().any(|e| e.contains("AC-01")));
+    }
+
+    #[test]
+    fn changing_a_structured_blocker_is_not_a_prose_repair() {
+        let before = "## Description\n\nWork.\n\n## Closeout\n\nDone.\n";
+        let after = "## Description\n\nWork.\n\n## Blocker\n\n- reason: waiting\n- owner: support\n- revisit: 2026-12-31\n\n## Closeout\n\nDone.\n";
+        assert!(parse_blocker(after).unwrap().missing().is_empty());
+        assert!(!completion_text_unchanged(before, after));
+        assert!(!completion_text_unchanged(after, before));
     }
 
     #[test]
