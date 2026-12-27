@@ -33,10 +33,15 @@ export type DraftLoad<T> =
   | { readonly state: "absent" }
   | { readonly state: "failed" };
 
-/** Loads the draft the service holds. */
+/** How long a load may take before the page goes on without it (P1). */
+export const LOAD_TIMEOUT_MS = 5000;
+
+/** Loads the draft the service holds; a load that takes over 5 seconds counts as failed. */
 export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
+  const abort = new AbortController();
+  const timer = window.setTimeout(() => abort.abort(), LOAD_TIMEOUT_MS);
   try {
-    const response = await fetch("/app/api/draft/load", request({}));
+    const response = await fetch("/app/api/draft/load", { ...request({}), signal: abort.signal });
     if (response.status === 404) return { state: "absent" };
     if (!response.ok) return { state: "failed" };
     const body = await response.json() as { version?: unknown; draft?: unknown };
@@ -44,6 +49,8 @@ export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
     return { state: "loaded", stored: { version: body.version, draft: (body.draft ?? null) as T | null } };
   } catch {
     return { state: "failed" };
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 

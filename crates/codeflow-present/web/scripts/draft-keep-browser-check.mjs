@@ -185,6 +185,24 @@ try {
     if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
   });
 
+  // P1: before the repair a first load that never answered kept the
+  // review panel from starting at all.
+  await runCase("a first load that hangs gives up after 5 seconds and the page starts", async () => {
+    open(document);
+    const page = await reviewPage();
+    let held = 0;
+    await page.route("**/app/api/draft/load", async (route) => {
+      if (held++ === 0) return; // never answered
+      await route.continue();
+    });
+    const started = Date.now();
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible", timeout: 15_000 });
+    if (Date.now() - started > 12_000) throw new Error("the page took too long to start");
+    await openNotes(page);
+    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 5_000 });
+  });
+
   // R3: before the repair a reload took the service's draft alone once
   // another window had moved its version on, and dropped this window's
   // notes that never reached the service.
