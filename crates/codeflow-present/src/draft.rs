@@ -123,9 +123,15 @@ impl SessionStore {
             return Ok(false);
         }
         let now = now_unix()?;
+        // The review opens first and takes no room check (R8): saved drafts
+        // can fill the project bound, and opening must never be refused.
+        session.status = SessionStatus::Active;
+        session.closed_at_unix = None;
+        session.updated_at_unix = now;
+        self.write_session_unlocked(id, &session, false)?;
         let mut ledger = Ledger::open(self.responses_path(id)?, id)?;
         let sequence = ledger.next_sequence();
-        ledger.append(
+        if let Err(error) = ledger.append(
             self,
             ResponseEvent::SessionReopened(SessionReopenedRecord {
                 sequence,
@@ -134,11 +140,11 @@ impl SessionStore {
                 revision: session.current_revision,
                 at_unix: now,
             }),
-        )?;
-        session.status = SessionStatus::Active;
-        session.closed_at_unix = None;
-        session.updated_at_unix = now;
-        self.write_session_unlocked(id, &session, false)?;
+        ) {
+            // The review is open all the same; the agent learns it from
+            // `present list`, and the cause is named here.
+            eprintln!("present: session {id} is open again, but its session_reopened event was not written: {error}");
+        }
         Ok(true)
     }
 
@@ -267,6 +273,28 @@ mod tests {
             store.load_draft(id).unwrap().draft,
             Some(serde_json::json!({"instruction": "Not sent."}))
         );
+    }
+
+    /// R8: with the project over its size bound, as saved drafts can make
+    /// it, the review still opens again and the agent is told.
+    #[test]
+    fn a_review_with_a_draft_opens_again_with_no_room_left() {
+        let (_root, mut store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .unwrap();
+        store.close(id).unwrap();
+        let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
+        store.set_max_project_bytes(used / 2);
+
+        assert!(store.reopen_for_draft(id).unwrap(), "the review was refused for room");
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
+        let lines = store
+            .feedback_lines(id, &crate::delivery::EventFilter::default())
+            .unwrap();
+        assert!(lines
+            .iter()
+            .any(|line| line.kind == crate::delivery::EventKind::SessionReopened));
     }
 
     #[test]

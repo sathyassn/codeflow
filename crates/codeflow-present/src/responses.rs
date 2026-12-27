@@ -459,17 +459,24 @@ impl Ledger {
             )));
         }
         line.push(b'\n');
-        self.fits(Some(line.len() as u64), kept)?;
         let grown = self.length + line.len() as u64;
-        store.enforce_retention_unlocked()?;
-        // A project bound too small for this line and the control reserve is
-        // capacity too, whatever the shared check calls it.
-        store
-            .ensure_project_capacity_unlocked(line.len() as u64, true)
-            .map_err(|error| match error {
-                PresentError::InvalidDocument(reason) => PresentError::ServiceUnavailable(reason),
-                other => other,
-            })?;
+        // Opening a closed review again for its draft is never refused for
+        // room (A1, R8): saved drafts count against the project bound, and
+        // one short line per reopening is all this takes.
+        if !matches!(event, ResponseEvent::SessionReopened(_)) {
+            self.fits(Some(line.len() as u64), kept)?;
+            store.enforce_retention_unlocked()?;
+            // A project bound too small for this line and the control reserve is
+            // capacity too, whatever the shared check calls it.
+            store
+                .ensure_project_capacity_unlocked(line.len() as u64, true)
+                .map_err(|error| match error {
+                    PresentError::InvalidDocument(reason) => {
+                        PresentError::ServiceUnavailable(reason)
+                    }
+                    other => other,
+                })?;
+        }
         let mut file = open_private_append(&self.path)?;
         #[cfg(test)]
         crash::interrupt(&mut file, &line);
