@@ -1042,8 +1042,8 @@ enum Mode {
 }
 
 /// A lifecycle finding classified where the check produces it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LifecycleProblem {
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LifecycleProblem {
     /// The record omits presentation or uses the wrong form.
     Shape(String),
     /// The record or history fails a lifecycle requirement.
@@ -1051,16 +1051,34 @@ pub(crate) enum LifecycleProblem {
 }
 
 impl LifecycleProblem {
-    fn into_message(self) -> String {
+    fn message(&self) -> &str {
         match self {
             Self::Shape(message) | Self::State(message) => message,
         }
     }
 }
 
+/// A lifecycle problem and the record it concerns, when it has one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LifecycleFinding {
+    pub path: Option<String>,
+    pub problem: LifecycleProblem,
+}
+
+impl std::fmt::Display for LifecycleFinding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(path) = &self.path {
+            write!(f, "{path}: ")?;
+        }
+        f.write_str(self.problem.message())
+    }
+}
+
 /// The findings of one judgement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Verdict {
+    problems: Vec<LifecycleFinding>,
+    /// The blocking findings as text for callers that apply the existing gate.
     pub errors: Vec<String>,
     /// Warnings, each with the step that clears it (R-80).
     pub warnings: Vec<Finding>,
@@ -1070,6 +1088,12 @@ pub struct Verdict {
 }
 
 impl Verdict {
+    /// Findings subject to the caller's gate, with their original classification.
+    #[must_use]
+    pub fn problems(&self) -> &[LifecycleFinding] {
+        &self.problems
+    }
+
     #[must_use]
     pub fn is_clean(&self) -> bool {
         self.errors.is_empty()
@@ -1079,29 +1103,39 @@ impl Verdict {
         self.apply(mode, path, problems.into_iter().map(LifecycleProblem::State));
     }
 
+    fn add_state_errors(&mut self, problems: impl IntoIterator<Item = String>) {
+        self.problems.extend(problems.into_iter().map(|message| LifecycleFinding {
+            path: None,
+            problem: LifecycleProblem::State(message),
+        }));
+    }
+
     fn apply(
         &mut self,
         mode: Mode,
         path: &str,
         problems: impl IntoIterator<Item = LifecycleProblem>,
     ) {
-        let problems = problems.into_iter().map(|problem| {
-            let message = problem.into_message();
-            format!("{path}: {message}")
+        let findings = problems.into_iter().map(|problem| LifecycleFinding {
+            path: Some(path.to_string()),
+            problem,
         });
         match mode {
             Mode::Exempt => {}
-            Mode::Lenient => self.warnings.extend(problems.map(|problem| {
+            Mode::Lenient => self.warnings.extend(findings.map(|finding| {
                 Finding::new(
-                    problem,
+                    finding.to_string(),
                     remedy::RECORD_BASELINE_EXEMPT.with(&[("path", path)]),
                 )
             })),
-            Mode::Strict => self.errors.extend(problems),
+            Mode::Strict => self.problems.extend(findings),
         }
     }
 
     fn sort(&mut self) {
+        self.problems.sort();
+        self.problems.dedup();
+        self.errors = self.problems.iter().map(ToString::to_string).collect();
         self.errors.sort_by(|a, b| crate::ids::compare_ids(a, b));
         self.errors.dedup();
         self.warnings.sort_by(Finding::by_text);
@@ -2464,9 +2498,7 @@ fn with_outcome_marker(
     base: &str,
     head: Option<&str>,
 ) -> Result<Verdict, String> {
-    verdict
-        .errors
-        .extend(outcome_marker_errors(repo_root, base, head)?);
+    verdict.add_state_errors(outcome_marker_errors(repo_root, base, head)?);
     verdict.sort();
     Ok(verdict)
 }
@@ -2535,7 +2567,7 @@ fn judge_range_against(
         verdict.apply_state(Mode::Strict, &path, vec![problem]);
     }
     verdict.warnings.extend(baseline.warning());
-    verdict.errors.extend(baseline.errors());
+    verdict.add_state_errors(baseline.errors());
     // Lazily build one shared status-step index (and tip graph for working-tree
     // runs) reused across every changed/touched record in this range (TSK-1760).
     let base_oid = resolve_commit(&repo, base).ok().flatten();
@@ -2617,13 +2649,11 @@ fn judge_range_against(
                 .collect()
         };
         for one in judged {
-            verdict
-                .errors
-                .extend(one.errors.into_iter().filter(|error| {
-                    lifted
-                        .as_ref()
-                        .is_none_or(|lifted| !error.starts_with(lifted))
-                }));
+            verdict.problems.extend(one.problems.into_iter().filter(|finding| {
+                lifted
+                    .as_ref()
+                    .is_none_or(|lifted| !finding.to_string().starts_with(lifted))
+            }));
             verdict.warnings.extend(one.warnings);
         }
         add_steps(&mut verdict, record, steps, at_base);
@@ -3301,16 +3331,16 @@ pub fn validate_lifecycle(repo_root: &Path) -> Verdict {
     let graph = match Graph::from_worktree(repo_root) {
         Ok(graph) => graph,
         Err(error) => {
-            return Verdict {
-                errors: vec![error],
-                ..Verdict::default()
-            }
+            let mut verdict = Verdict::default();
+            verdict.add_state_errors([error]);
+            verdict.sort();
+            return verdict;
         }
     };
     let baseline = Baseline::load(repo_root);
     let mut verdict = Verdict::default();
     verdict.warnings.extend(baseline.warning());
-    verdict.errors.extend(baseline.errors());
+    verdict.add_state_errors(baseline.errors());
     for record in graph.records.values() {
         // A reopen after the baseline is a transition: the record is judged
         // in full from then on (R-83).
