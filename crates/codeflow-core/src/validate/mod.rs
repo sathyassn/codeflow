@@ -867,21 +867,8 @@ fn validate_task_frontmatter(
         &mut warns,
     );
 
-    // Legacy checkbox records keep this rule; a record whose Closeout carries
-    // an acceptance block records its results there instead (R-50, R-54).
     let body_text = String::from_utf8_lossy(&body);
-    let has_acceptance_block = crate::workgraph::record_text::acceptance_blocks(&body_text)
-        .iter()
-        .any(|block| !block.is_superseded());
-    if get_string_field(&data, "status") == "complete"
-        && body_text.contains("- [ ]")
-        && !has_acceptance_block
-    {
-        errs.push(ValidationError {
-            field: "body".into(),
-            message: "complete task still has unchecked acceptance criteria".into(),
-        });
-    }
+    errs.extend(unchecked_legacy_criteria(&data, &body_text));
 
     warns.extend(deliverables_warning(&data, &body_text));
     let repo_root = record_repo_root(path);
@@ -916,6 +903,22 @@ fn validate_task_frontmatter(
     }
 
     (errs, warns)
+}
+
+/// Legacy checkboxes carry the results when a task has no active acceptance block.
+fn unchecked_legacy_criteria(
+    data: &HashMap<String, serde_yaml::Value>,
+    body: &str,
+) -> Option<ValidationError> {
+    (get_string_field(data, "status") == "complete"
+        && body.contains("- [ ]")
+        && !crate::workgraph::record_text::acceptance_blocks(body)
+            .iter()
+            .any(|block| !block.is_superseded()))
+    .then(|| ValidationError {
+        field: "body".into(),
+        message: "complete task still has unchecked acceptance criteria".into(),
+    })
 }
 
 /// An open task names what it delivers and where it goes; a closed record

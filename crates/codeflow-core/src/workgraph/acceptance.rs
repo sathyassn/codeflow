@@ -2472,7 +2472,7 @@ fn only_closes_task(
     let (Ok(old), Ok(new)) = (before.get_path(path), after.get_path(path)) else {
         return false;
     };
-    if old.filemode() != 0o100644 || new.filemode() != old.filemode() {
+    if old.filemode() != 0o100_644 || new.filemode() != old.filemode() {
         return false;
     }
     let (Ok(old), Ok(new)) = (repo.find_blob(old.id()), repo.find_blob(new.id())) else {

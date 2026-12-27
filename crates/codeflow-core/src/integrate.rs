@@ -358,7 +358,7 @@ fn land(
     let original = original.to_string();
     // Stage 2: prepare and pin the candidate before the gate runs.
     let (source_oid, tested_oid) = prepare_candidate(
-        repo_root, &repo, branch, target, branch_oid, target_oid, &original, mode,
+        repo_root, repo, branch, target, branch_oid, target_oid, &original, mode,
     )?;
 
     // Stage 3: test gate (full mode), then the release structure of a
@@ -368,7 +368,7 @@ fn land(
 
     // The source must still match the head used to prepare the candidate,
     // and the old target must be an ancestor of the tested candidate.
-    let current_tip = resolve_branch(&repo, branch).inspect_err(|_| {
+    let current_tip = resolve_branch(repo, branch).inspect_err(|_| {
         let _ = restore_checkout(repo_root, &original);
     })?;
     if current_tip != source_oid {
@@ -378,16 +378,16 @@ fn land(
             message: format!(
                 "branch '{branch}' moved during integrate (tested {}, now {}) — \
                  refusing to land untested content",
-                short_id(&repo, source_oid),
-                short_id(&repo, current_tip)
+                short_id(repo, source_oid),
+                short_id(repo, current_tip)
             ),
         });
     }
     if mode == IntegrateMode::Merge {
-        verify_merge_head(repo_root, &repo, target, &original, tested_oid)?;
+        verify_merge_head(repo_root, repo, target, &original, tested_oid)?;
     }
     let is_fast_forward = tested_oid == target_oid
-        || history::descendant_of(&repo, tested_oid, target_oid).map_err(|error| {
+        || history::descendant_of(repo, tested_oid, target_oid).map_err(|error| {
             let _ = restore_checkout(repo_root, &original);
             IntegrateError::MergeFailed {
                 target: target.to_string(),
@@ -433,7 +433,7 @@ fn land(
     }
 
     finish_integration(
-        &repo,
+        repo,
         repo_root,
         branch,
         target,

@@ -38,18 +38,18 @@ pub fn carries_reviewed_patch(
     };
     let reviewed = diff(review_base, review_head)?;
     let landed = diff(parent.id(), landing)?;
-    let observed: BTreeMap<_, _> = landed.deltas().map(file_change).collect();
+    let observed: BTreeMap<_, _> = landed.deltas().map(|delta| file_change(&delta)).collect();
     Ok(reviewed.deltas().len() > 0
         && reviewed
             .deltas()
-            .map(file_change)
+            .map(|delta| file_change(&delta))
             .all(|(paths, files)| observed.get(&paths) == Some(&files)))
 }
 
 type Paths<'a> = (Option<&'a [u8]>, Option<&'a [u8]>);
 type FileChange = (Oid, FileMode, Oid, FileMode);
 
-fn file_change(delta: git2::DiffDelta<'_>) -> (Paths<'_>, FileChange) {
+fn file_change<'a>(delta: &git2::DiffDelta<'a>) -> (Paths<'a>, FileChange) {
     let old = delta.old_file();
     let new = delta.new_file();
     (

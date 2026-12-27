@@ -1,6 +1,6 @@
 //! Report recorded gaps in a task's criteria.
 
-use super::record_text::{outcome_word, AcceptanceBlock, CriteriaList, CriterionKey};
+use super::record_text::{outcome_word, AcceptanceBlock, CriteriaList, Criterion, CriterionKey};
 
 /// Criteria a task's closing report must show to readers.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub fn closure_criteria(
     for criterion in &current.items {
         let previous = reviewed.items.iter().find(|entry| entry.id == criterion.id);
         let required =
-            criterion.is_marked_must() || previous.is_some_and(|entry| entry.is_marked_must());
+            criterion.is_marked_must() || previous.is_some_and(Criterion::is_marked_must);
         let unchanged =
             previous.is_some_and(|entry| CriterionKey::of(entry) == CriterionKey::of(criterion));
         let mut dropped = false;

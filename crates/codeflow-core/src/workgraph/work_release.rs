@@ -3819,9 +3819,8 @@ mod tests {
         let holder = tempfile::tempdir().unwrap();
         let moved = holder.path().join("moved");
 
-        let error = match move_aside(&wt, &payload.snapshot, &moved) {
-            Ok(_) => panic!("the move must stop"),
-            Err(error) => error,
+        let Err(error) = move_aside(&wt, &payload.snapshot, &moved) else {
+            panic!("the move must stop");
         };
 
         assert!(error.contains("moved-files.json"), "{error}");

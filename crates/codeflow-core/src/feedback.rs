@@ -1021,16 +1021,16 @@ fn lint_prose(item: &Item, content: &str, presentation_warns: bool, lint: &mut L
         if !missing {
             continue;
         }
-        let line = line_of(content, key);
+        let line_number = line_of(content, key);
         if presentation_warns {
             lint.warnings.push(crate::remedy::Finding::new(
-                format!("{}:{line}: {message}", item.path),
+                format!("{}:{line_number}: {message}", item.path),
                 crate::remedy::DOCS_PRESENTATION.with(&[("path", &item.path)]),
             ));
         } else {
             lint.errors.push(LintFinding {
                 path: item.path.clone(),
-                line,
+                line: line_number,
                 message: message.into(),
             });
         }

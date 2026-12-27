@@ -193,7 +193,7 @@ impl<'repo> TaskClosures<'repo> {
             .flatten()
             .map(|block| block.parsed.as_ref())
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
+            .map_err(ToString::to_string)?;
         let criteria = closure_criteria(&reviewed.criteria, &task.criteria, &blocks)?;
         if !criteria.required_unshown.is_empty() {
             return Err(format!(
@@ -252,7 +252,7 @@ impl<'repo> TaskClosures<'repo> {
             let [block] = blocks.as_slice() else {
                 continue;
             };
-            let block = block.parsed.as_ref().map_err(|error| error.to_string())?;
+            let block = block.parsed.as_ref().map_err(ToString::to_string)?;
             if block.verdict != "approved" {
                 continue;
             }
@@ -265,14 +265,14 @@ impl<'repo> TaskClosures<'repo> {
                     && later_change(self.repo, &task.path, &at_source.content, reviewed, source)
                         .is_none());
             if reviewed == source || current {
-                let reviewer = block
+                let author = block
                     .review
                     .split([',', ';'])
                     .next()
                     .unwrap_or_default()
                     .trim();
-                if !reviewer.is_empty() {
-                    return Ok((reviewed, reviewer.to_string()));
+                if !author.is_empty() {
+                    return Ok((reviewed, author.to_string()));
                 }
             }
         }
