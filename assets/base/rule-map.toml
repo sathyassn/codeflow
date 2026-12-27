@@ -328,7 +328,7 @@ key = "start"
 group = "delivery"
 tiers = ["full"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Branch only where the rule allows."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Run `codeflow work claim <id>`, then `work start <id>` before edits. Follow the repository's branch rules."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },
@@ -340,7 +340,7 @@ key = "start"
 group = "delivery"
 tiers = ["standard", "minimal"]
 when = "start work"
-action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Branch only where the rule allows."
+action = "Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Follow the repository's branch rules."
 see = [
   { target = ".codeflow/rules/worktrees.md", section = "Where a branch starts" },
   { target = ".codeflow/rules/worktrees.md", section = "Work-start check" },

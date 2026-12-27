@@ -448,9 +448,19 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "MUST OPEN `/cf-ship` steps 2 to 4",
     ];
     for tier in Kernel::tiers() {
-        let block = normalized(
-            managed_block(&kernel.render(agents_output(tier))).expect("managed markers"),
+        let rendered = kernel.render(agents_output(tier));
+        let managed = managed_block(&rendered).expect("managed markers");
+        let start = managed
+            .lines()
+            .find(|line| line.starts_with("| start work |"))
+            .expect("start work row");
+        assert!(
+            start.contains("Follow the repository's branch rules.")
+                && !start.contains("--on")
+                && !start.contains("predecessor"),
+            "{tier:?}: {start}"
         );
+        let block = normalized(managed);
         let mut missing: Vec<&str> = common
             .iter()
             .copied()
