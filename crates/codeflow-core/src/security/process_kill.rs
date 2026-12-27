@@ -60,9 +60,27 @@ pub fn process_kill(command: &str) -> Option<ProcessKill> {
 /// How deep carried commands are read before the raw text decides.
 const DEPTH: usize = 4;
 
+/// The programs that end processes; under `xargs` each of them refuses.
+const KILLERS: &[&str] = &["kill", "pkill", "killall", "killall5", "skill"];
+
 /// [`process_kill`] of a line at a carrying depth; `fed` when `xargs` runs
 /// the line and appends words from its input.
+///
+/// Under `xargs` the line is judged by its words, before any launcher walk:
+/// a killer named anywhere in it refuses, so no command in between
+/// (`sudo`, `env`, `nice`, `timeout`, a walk the guard cannot resolve)
+/// drops the note that the numbers come from the input. A word such as the
+/// pattern of `xargs grep kill` refuses too; the guard does not tell which
+/// word the carried command runs.
 fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
+    if fed {
+        if let Some(program) = KILLERS
+            .iter()
+            .find(|killer| raw_words(command).contains(killer))
+        {
+            return Some(ProcessKill { program });
+        }
+    }
     if depth > DEPTH {
         return raw_kill(command);
     }
@@ -99,16 +117,21 @@ fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
 /// line counts too, because the guard cannot tell it from a program word.
 #[must_use]
 pub fn raw_kill(text: &str) -> Option<ProcessKill> {
-    let words: Vec<&str> = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')))
-        .filter(|word| !word.is_empty())
-        .map(|word| word.rsplit('/').next().unwrap_or(word))
-        .collect();
+    let words = raw_words(text);
     if let Some(program) = BY_NAME.iter().find(|name| words.contains(name)) {
         return Some(ProcessKill { program });
     }
     let fed = words.iter().any(|word| PRODUCERS.contains(word));
     (fed && words.contains(&"kill")).then_some(ProcessKill { program: "kill" })
+}
+
+/// The words of a text split at every character outside names and paths,
+/// each read by its base name, so `'/usr/bin/kill'` gives `kill`.
+fn raw_words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | '-')))
+        .filter(|word| !word.is_empty())
+        .map(|word| word.rsplit('/').next().unwrap_or(word))
+        .collect()
 }
 
 /// The names whose call starts a program, in the languages inline code is
@@ -154,21 +177,31 @@ const LAUNCH_CALLS: &[&str] = &[
 const PREFIXED_CALLS: &[(&str, &[&str])] = &[("run", &["subprocess."]), ("call", &["subprocess."])];
 
 /// A kill by name or pattern that an inline interpreter program starts
-/// (TSK-1830): its name stands in the argument of a call that starts a
-/// program ([`LAUNCH_CALLS`]) or between backticks. A call whose argument
-/// the guard cannot read as literal text, such as a variable, may run any
-/// command, so the program is then judged by all its words. Text that only
-/// holds the word, with no such call, is no kill.
+/// (TSK-1830), read the way the started program reads it:
+/// - a list of literal strings (`subprocess.run(['echo', 'skill'])`, or
+///   Perl's `system("kill", "123")`) runs its first element with the rest as
+///   arguments, so only the first element is the program;
+/// - one literal string (`os.system('...')`), backticks, `qx` and `%x` are
+///   shell text, read as a shell line by [`process_kill`].
+///
+/// A call whose argument the guard cannot read as literal text, such as a
+/// variable or a formatted string, may run any command, so the program is
+/// then judged by all its words ([`raw_kill`]). Text that only holds the
+/// word, with no such call, is no kill.
 #[must_use]
 pub fn inline_kill(code: &str) -> Option<ProcessKill> {
     let mut unread = false;
-    for argument in launch_arguments(code) {
-        match argument {
-            Some(text) => {
-                if let Some(found) = raw_kill(&text) {
+    for launch in launch_arguments(code) {
+        let line = match launch {
+            Some(Launch::Shell(text)) => Some(text),
+            Some(Launch::Call(text)) => call_line(&text),
+            None => None,
+        };
+        match line {
+            Some(line) => {
+                if let Some(found) = process_kill(&line) {
                     return Some(found);
                 }
-                unread |= !literal_only(&text);
             }
             None => unread = true,
         }
@@ -180,9 +213,133 @@ pub fn inline_kill(code: &str) -> Option<ProcessKill> {
     }
 }
 
-/// The argument text of each call in `code` that starts a program, and of
-/// each backtick pair; `None` for one whose end the reader cannot find.
-fn launch_arguments(code: &str) -> Vec<Option<String>> {
+/// What starts a program in inline code.
+enum Launch {
+    /// Shell text: between backticks, or after `qx` or `%x`.
+    Shell(String),
+    /// The argument text of a call ([`LAUNCH_CALLS`]).
+    Call(String),
+}
+
+/// The shell line a call's argument runs, or `None` when its argument is
+/// not only literal text. A list of literals, or more than one literal,
+/// is a program and its arguments, quoted so the shell reader takes them
+/// as they are; one literal alone is shell text. Keyword arguments with a
+/// literal value (`check=True`, `shell=True`) are allowed after them.
+fn call_line(argument: &str) -> Option<String> {
+    let items = top_level_items(argument)?;
+    let (first, rest) = items.split_first()?;
+    let first = first.trim();
+    let (elements, rest) = if let Some(inner) = first
+        .strip_prefix(['[', '('])
+        .and_then(|inner| inner.strip_suffix([']', ')']))
+    {
+        let elements = top_level_items(inner)?
+            .iter()
+            .map(|item| string_literal(item.trim()))
+            .collect::<Option<Vec<_>>>()?;
+        (elements, rest)
+    } else {
+        let literals: Vec<String> = items
+            .iter()
+            .map_while(|item| string_literal(item.trim()))
+            .collect();
+        let count = literals.len();
+        (literals, &items[count.max(1)..])
+    };
+    if elements.is_empty() || !rest.iter().all(|item| literal_keyword(item.trim())) {
+        return None;
+    }
+    let listed = first.starts_with(['[', '(']) || elements.len() > 1;
+    Some(if listed {
+        quoted(&elements)
+    } else {
+        elements.concat()
+    })
+}
+
+/// The items of a text split at top-level commas, outside quotes and
+/// brackets; `None` when a quote or bracket does not close.
+fn top_level_items(text: &str) -> Option<Vec<String>> {
+    let mut items = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in text.chars() {
+        current.push(c);
+        if let Some(q) = quote {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                current.pop();
+                items.push(std::mem::take(&mut current));
+            }
+            _ => {}
+        }
+    }
+    if quote.is_some() || depth != 0 {
+        return None;
+    }
+    if !current.trim().is_empty() {
+        items.push(current);
+    }
+    Some(items)
+}
+
+/// The text of one plain string literal (`'...'` or `"..."`, with backslash
+/// escapes), or `None` for anything else: a name, a call, a prefixed or
+/// formatted string, or literals joined by an operator.
+fn string_literal(item: &str) -> Option<String> {
+    let mut chars = item.chars();
+    let quote = chars.next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut out = String::new();
+    let mut escaped = false;
+    for (at, c) in chars.by_ref().enumerate() {
+        if escaped {
+            out.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == quote {
+            return (item.chars().count() == at + 2).then_some(out);
+        } else {
+            out.push(c);
+        }
+    }
+    None
+}
+
+/// A keyword argument with a literal value: `name=True`, `name=False`,
+/// `name=None`, a number or a string literal.
+fn literal_keyword(item: &str) -> bool {
+    let Some((name, value)) = item.split_once('=') else {
+        return false;
+    };
+    let name = name.trim();
+    let value = value.trim();
+    !name.is_empty()
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && (matches!(value, "True" | "False" | "None" | "true" | "false")
+            || (!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+            || string_literal(value).is_some())
+}
+
+/// The launches in `code`: each call that starts a program, with its
+/// argument text, and each shell text between backticks or after `qx` or
+/// `%x`; `None` for one whose end the reader cannot find.
+fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
     let bytes = code.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;
@@ -193,12 +350,12 @@ fn launch_arguments(code: &str) -> Vec<Option<String>> {
                 out.push(None);
                 break;
             };
-            out.push(Some(code[at + 1..at + 1 + end].to_string()));
+            out.push(Some(Launch::Shell(code[at + 1..at + 1 + end].to_string())));
             at += end + 2;
             continue;
         }
         if c == b'%' && bytes.get(at + 1) == Some(&b'x') {
-            out.push(statement_after(code, at + 2));
+            out.push(statement_after(code, at + 2).map(Launch::Shell));
             at += 2;
             continue;
         }
@@ -233,7 +390,12 @@ fn launch_arguments(code: &str) -> Vec<Option<String>> {
         let rest = code[at..].trim_start_matches([' ', '\t']);
         let next = rest.chars().next();
         if next == Some('(') || matches!(next, Some('"' | '\'' | '{' | '[')) || name == "qx" {
-            out.push(statement_after(code, code.len() - rest.len()));
+            let argument = statement_after(code, code.len() - rest.len());
+            out.push(if name == "qx" {
+                argument.map(Launch::Shell)
+            } else {
+                argument.map(Launch::Call)
+            });
         }
     }
     out
@@ -268,21 +430,6 @@ fn statement_after(code: &str, at: usize) -> Option<String> {
         }
     }
     (!opens && quote.is_none() && depth == 0).then(|| text.to_string())
-}
-
-/// Whether an argument is only literal text: every letter in it stands
-/// inside quotes, so no variable or call can supply the command.
-fn literal_only(text: &str) -> bool {
-    let mut quote: Option<char> = None;
-    for c in text.chars() {
-        match quote {
-            Some(q) if c == q => quote = None,
-            None if matches!(c, '"' | '\'') => quote = Some(c),
-            None if c.is_alphanumeric() || c == '_' || c == '$' => return false,
-            Some(_) | None => {}
-        }
-    }
-    true
 }
 
 /// A kill among the commands a carrier runs: `xargs`, `find -exec` and
@@ -630,6 +777,11 @@ pub(crate) const REFUSED_FORMS: &[&str] = &[
     "pgrep -f name | xargs kill -9 12345",
     "xargs -n1 kill -TERM 12345 < pids.txt",
     "echo -v | xargs pkill -P 4242",
+    "pgrep name | xargs sudo kill",
+    "pgrep name | xargs env kill -9",
+    "pgrep name | xargs nice kill",
+    "pgrep name | xargs timeout 5 kill -TERM 12345",
+    "pgrep name | xargs sudo -u nobody /bin/kill 12345",
     "setsid pkill -f cargo",
     "watch 'pkill -f cargo'",
 ];
@@ -707,6 +859,10 @@ mod tests {
             "print `pkill -f cargo`;",
             "puts %x(pkill -f cargo)",
             "cmd = 'pkill x'; os.system(cmd)",
+            "import subprocess; subprocess.run(['skill', 'cargo'])",
+            "import os; os.system('echo skill; pkill -f cargo')",
+            "import subprocess; subprocess.run(['sh', '-c', 'killall node'])",
+            "import subprocess; subprocess.run(f'pkill {name}', shell=True)",
         ] {
             assert!(inline_kill(code).is_some(), "not found: {code}");
         }
@@ -717,6 +873,10 @@ mod tests {
             "import subprocess; subprocess.run(['ls']); print('done')",
             "console.log('killall')",
             "import os; os.system('kill 12345')",
+            "import subprocess; subprocess.run(['echo', 'skill'])",
+            "import subprocess; subprocess.run(['echo', 'pkill', 'killall'], check=True)",
+            "system(\"echo\", \"killall\");",
+            "import subprocess; subprocess.run(['kill', '12345'])",
         ] {
             assert_eq!(inline_kill(code), None, "found: {code}");
         }
