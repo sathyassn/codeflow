@@ -159,6 +159,9 @@ const modeLabels: Readonly<Record<AppearanceMode, string>> = {
 /** How long End review waits for a form answer's receipt before naming it (R6). */
 const FORM_SEND_WAIT_MS = 10_000;
 
+/** What End review says when the block of unsaved words could not be saved (F1). */
+const END_BLOCKED_TEXT = "The review was not ended, because this text could not be saved.";
+
 /** What a window says once another window writes the review. */
 const OTHER_WINDOW_TEXT = "This review is open in another window. You can go on here with Edit here.";
 
@@ -185,6 +188,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // What this window showed and had not saved when Edit here loaded the
   // saved draft (2): kept with the draft until the reviewer closes it.
   const [notSaved, setNotSaved] = useState(draft?.notSaved ?? "");
+  // End review stopped because the block could not be saved (F1).
+  const [endBlocked, setEndBlocked] = useState(false);
   // Whether the service has given this page its draft, so the page saves to
   // it. After a failed first load it turns on once a later load works (R2).
   const serviceRef = useRef(Boolean(stored));
@@ -1682,7 +1687,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // End review: draft notes go first, as a review; only once the service has
   // them is the session closed, so ending never loses a note. The service then
   // quits this browser, as `codeflow present close` does.
-  const endReview = async (): Promise<void> => {
+  // `withoutBlock`: the reviewer chose "End without this text" after the
+  // block "Not saved from this window" could not be saved; already asked.
+  const endReview = async (withoutBlock = false): Promise<void> => {
     if (submittingRef.current || closedRef.current || syncRef.current!.readOnly) return;
     if (savesRef.current.size) {
       await waitForSaves();
@@ -1723,7 +1730,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const sendingForms = sendingFormAnswers();
     // P2: a form on this page whose question changed counts as gone too.
     const goneForms = [...new Set([...Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label), ...changedFormAnswers()])];
-    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms, Boolean(notSaved)))) return;
+    if (!withoutBlock && !window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms, Boolean(notSaved)))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
@@ -1731,10 +1738,22 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       // reviewer's choice, so the stored draft goes (A3). The block "Not
       // saved from this window" stays with the review until it is closed:
       // `present show` opens the review again with it.
+      const sync = syncRef.current!;
+      const keepBlock = Boolean(notSaved) && !withoutBlock;
       if (serviceRef.current && (unsentForms.length || goneForms.length)) {
-        syncRef.current?.schedule(notSaved ? { revision: config.revision, notes: [], verdict: "", instruction: "", notSaved } : null);
-        await syncRef.current?.flush();
+        sync.schedule(keepBlock ? { revision: config.revision, notes: [], verdict: "", instruction: "", notSaved } : null);
       }
+      if (serviceRef.current) await sync.flush();
+      // The block must be in the service before the browser goes: once the
+      // review ends, `present show` brings back only what was saved. When it
+      // could not be saved, nothing ends; the reviewer copies the text or
+      // chooses to end without it.
+      if (keepBlock && (!serviceRef.current || sync.unsaved)) {
+        setEndBlocked(true);
+        announceNotice(END_BLOCKED_TEXT);
+        return;
+      }
+      setEndBlocked(false);
       setStatus("Ending the review…");
       await postJson<{ state: string }>("/app/api/session/end", { writer: currentWriter() });
       closeSession(false);
@@ -2317,6 +2336,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
           draft (2): it stays, also over a reload, until it is closed. */}
       {notSaved ? <div class="cf-undo cf-not-saved" role="region" aria-labelledby="cf-not-saved-title" data-testid="not-saved-here">
         <strong id="cf-not-saved-title">Not saved from this window</strong>
+        {endBlocked ? <p role="alert" data-testid="end-blocked">{END_BLOCKED_TEXT} Copy it, or end without it.</p> : null}
         <pre class="cf-not-saved__text" tabIndex={0}>{notSaved}</pre>
         <button type="button" data-testid="not-saved-copy" onClick={() => {
           void navigator.clipboard.writeText(notSaved).then(
@@ -2324,7 +2344,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
             () => setStatus("Copying did not work. Select the text and copy it."),
           );
         }}>Copy</button>
-        <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => setNotSaved("")}>Close</button>
+        <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => { setNotSaved(""); setEndBlocked(false); }}>Close</button>
+        {endBlocked ? <button type="button" data-testid="end-without-text" disabled={locked} onClick={() => { setEndBlocked(false); void endReview(true); }}>End without this text</button> : null}
       </div> : null}
       {readOnly ? <div class="cf-undo cf-other-window" data-testid="other-window">
         {OTHER_WINDOW_TEXT}
