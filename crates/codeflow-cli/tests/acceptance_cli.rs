@@ -543,6 +543,82 @@ fn status_complete(root: &Path, id: &str) -> (i32, String) {
     )
 }
 
+#[test]
+fn a_reason_only_waiver_and_unshown_journey_warn_in_status_and_ci() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &[
+            "AC-1: waived | the external service was retired",
+            "AC-2: verified | unit cases",
+        ],
+        "not shown | needs a live account; follow-up TSK-002",
+        "TSK-002",
+    );
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "todo", OWN_JOURNEY, &closeout),
+    );
+    let status = status_complete(root, "TSK-001");
+    assert_passes(
+        &status,
+        "status with a reason-only waiver and unshown journey",
+    );
+    commit(root, "docs(records): record the acceptance");
+    let ci = ci(root, BRANCH, "TSK-001");
+    assert_passes(&ci, "CI with a reason-only waiver and unshown journey");
+    for (_, output) in [status, ci] {
+        assert!(output.contains("warn"), "{output}");
+        assert!(
+            output.contains("AC-1 waived without a planning amendment commit"),
+            "{output}"
+        );
+        assert!(output.contains("AC-2 journey was not verified"), "{output}");
+    }
+}
+
+#[test]
+fn required_criteria_cannot_close_with_a_waiver_or_unshown_journey() {
+    let criteria = OWN_JOURNEY
+        .replace("AC-1 When", "AC-1 (must) When")
+        .replace("AC-2 (journey)", "AC-2 (must) (journey)");
+    let dir = repo(&[("TSK-001", &criteria)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &[
+            "AC-1: waived | the external service was retired",
+            "AC-2: verified | unit cases",
+        ],
+        "not shown | needs a live account; follow-up TSK-002",
+        "TSK-002",
+    );
+    let needles = [
+        "AC-1 is marked `(must)` and cannot be waived",
+        "journey criterion marked `(must)`",
+    ];
+    write(
+        root,
+        &record_path("TSK-001"),
+        &task("TSK-001", "todo", &criteria, &closeout),
+    );
+    assert_blocks(
+        &status_complete(root, "TSK-001"),
+        "required evidence in status",
+        &needles,
+    );
+    complete(root, "TSK-001", &criteria, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "required evidence in CI",
+        &needles,
+    );
+}
+
 /// AC-1, AC-6: `task status complete` applies the same binding before it
 /// writes; `warn` completes with a warning.
 #[test]

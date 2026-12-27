@@ -23,8 +23,8 @@ use git2::{Oid, Repository};
 use super::classify::is_planning_path;
 use super::lifecycle::{Graph, RecordView};
 use super::record_text::{
-    acceptance_blocks, frontmatter_len, hidden_tag_message, outcome_word, scan_record,
-    section_span, AcceptanceBlock, Criterion, CriterionKey,
+    acceptance_blocks, frontmatter_len, hidden_tag_message, is_short_or_full_sha, outcome_word,
+    scan_record, section_span, AcceptanceBlock, Criterion, CriterionKey,
 };
 use super::work_start::RecordKind;
 
@@ -847,7 +847,7 @@ fn bind_completion_with_amendment_in_store(
     // round 4).
     let pinned = stacking.landing_tips();
     for (id, result) in &block.criteria {
-        if result.outcome == "waived" {
+        if result.outcome == "waived" && is_short_or_full_sha(&result.evidence) {
             if let Some(problem) = waiver_problem(
                 repo,
                 task,
@@ -1132,7 +1132,7 @@ fn historical_binding(repo: &Repository, at: Oid, block: &AcceptanceBlock) -> Op
         Err(error) => return Some(error),
     }
     for (id, result) in &block.criteria {
-        if result.outcome != "waived" {
+        if result.outcome != "waived" || !is_short_or_full_sha(&result.evidence) {
             continue;
         }
         let Some(amendment) = commit_of(repo, &result.evidence) else {
@@ -1219,7 +1219,7 @@ pub fn bind_epic_completion(
         }
     }
     for (id, result) in &block.criteria {
-        if result.outcome == "waived" {
+        if result.outcome == "waived" && is_short_or_full_sha(&result.evidence) {
             if let Some(problem) = epic_waiver_problem(repo, epic, id, &result.evidence, reviewed) {
                 bind(format!("{id} waiver {problem}"));
             }
