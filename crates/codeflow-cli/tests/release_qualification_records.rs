@@ -4,9 +4,9 @@
 //! harness lands its scaffold. No hosted job runs the qualification, so this
 //! is the check that its record rows pass on the current record rules.
 //!
-//! The control runs the same rows with `state_sample_outcomes` disabled,
-//! which is how the rows read before TSK-1068: the graph check and the
-//! first `work start` then fail on the Outcome rule (TSK-435).
+//! The control runs the same rows with `state_sample_outcomes` disabled.
+//! The graph check then warns about missing Outcomes and the first
+//! `work start` still fails on the Outcome rule (TSK-435).
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -125,28 +125,31 @@ fn the_qualification_record_rows_pass_on_a_fresh_full_tier_sample() {
 }
 
 #[test]
-fn without_the_outcome_step_the_graph_and_refusal_rows_fail_on_the_outcome() {
+fn without_the_outcome_step_docs_warn_and_work_start_refuses() {
     let work = tempfile::tempdir().unwrap();
     let (_, text, rows) = run_records(work.path(), false);
-    for (command, check) in [
-        ("validate --docs", "the freshly allocated graph"),
-        ("work start", "rejecting"),
-    ] {
-        let found = row(&rows, command, check);
-        assert_eq!(found[2], "failed", "{found:?}\n{text}");
-    }
+    let graph = row(&rows, "validate --docs", "the freshly allocated graph");
+    assert_eq!(graph[2], "passed", "{graph:?}\n{text}");
+    let start = row(&rows, "work start", "rejecting");
+    assert_eq!(start[2], "failed", "{start:?}\n{text}");
     // A row keeps 400 characters of output, so the reason is read from the
     // run's transcript, where each command's output is whole.
     let transcript = std::fs::read_to_string(work.path().join("transcript.log")).unwrap();
-    for command in ["validate --docs", "work start TSK-001 --into main"] {
+    for (command, message) in [
+        (
+            "validate --docs",
+            "outcome: open record has no filled `## Outcome` section",
+        ),
+        (
+            "work start TSK-001 --into main",
+            "outcome: record created after this project adopted the `## Outcome` section has none filled",
+        ),
+    ] {
         let output = transcript
             .split("\n$ codeflow ")
             .find(|section| section.starts_with(command))
             .unwrap_or_else(|| panic!("no `{command}` in the transcript:\n{transcript}"));
-        assert!(
-            output.contains("outcome: record created after this project adopted the `## Outcome` section has none filled"),
-            "{output}"
-        );
+        assert!(output.contains(message), "{output}");
     }
 }
 

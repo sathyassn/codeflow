@@ -920,6 +920,14 @@ fn line_of(content: &str, key: &str) -> usize {
 /// nothing reported, when the project keeps no feedback directory.
 #[must_use]
 pub fn lint(root: &Path) -> Lint {
+    lint_with(root, false)
+}
+
+pub(crate) fn lint_for_docs(root: &Path) -> Lint {
+    lint_with(root, true)
+}
+
+fn lint_with(root: &Path, presentation_warns: bool) -> Lint {
     let mut lint = Lint::default();
     // A link at or above the directory is present, never absent: name it.
     if let Err(reason) = contained_path(root, FEEDBACK_DIR) {
@@ -964,7 +972,15 @@ pub fn lint(root: &Path) -> Lint {
     let ids: BTreeSet<String> = loaded.items.iter().map(|item| item.id.clone()).collect();
     let mut uids: BTreeMap<&str, &str> = BTreeMap::new();
     for item in &loaded.items {
-        lint_item(root, item, &topics, &ids, &mut uids, &mut lint.errors);
+        lint_item(
+            root,
+            item,
+            &topics,
+            &ids,
+            &mut uids,
+            presentation_warns,
+            &mut lint,
+        );
     }
     let written = contained_path(root, INDEX_PATH).and_then(|path| {
         // Only a proven-absent index is no index (issue 79).
@@ -993,6 +1009,34 @@ pub fn lint(root: &Path) -> Lint {
     lint
 }
 
+fn lint_prose(item: &Item, content: &str, presentation_warns: bool, lint: &mut Lint) {
+    for (missing, key, message) in [
+        (item.title.is_empty(), "title", "title is empty"),
+        (
+            item.verbatim.is_empty(),
+            "id",
+            "the Verbatim section is empty: quote the operator's words",
+        ),
+    ] {
+        if !missing {
+            continue;
+        }
+        let line = line_of(content, key);
+        if presentation_warns {
+            lint.warnings.push(crate::remedy::Finding::new(
+                format!("{}:{line}: {message}", item.path),
+                crate::remedy::DOCS_PRESENTATION.with(&[("path", &item.path)]),
+            ));
+        } else {
+            lint.errors.push(LintFinding {
+                path: item.path.clone(),
+                line,
+                message: message.into(),
+            });
+        }
+    }
+}
+
 /// Findings by file (FB-999 before FB-1000), then line, then message.
 fn sort_findings(findings: &mut [LintFinding]) {
     findings.sort_by(|a, b| {
@@ -1009,11 +1053,12 @@ fn lint_item<'a>(
     topics: &[String],
     ids: &BTreeSet<String>,
     uids: &mut BTreeMap<&'a str, &'a str>,
-    errors: &mut Vec<LintFinding>,
+    presentation_warns: bool,
+    lint: &mut Lint,
 ) {
     let content = std::fs::read_to_string(root.join(&item.path)).unwrap_or_default();
     let mut fail = |key: &str, message: String| {
-        errors.push(LintFinding {
+        lint.errors.push(LintFinding {
             path: item.path.clone(),
             line: line_of(&content, key),
             message,
@@ -1041,9 +1086,6 @@ fn lint_item<'a>(
             "uid",
             format!("uid {} is also carried by {first}", item.uid),
         );
-    }
-    if item.title.is_empty() {
-        fail("title", "title is empty".to_string());
     }
     if !topics.contains(&item.topic) {
         fail(
@@ -1081,13 +1123,8 @@ fn lint_item<'a>(
             ),
         );
     }
-    if item.verbatim.is_empty() {
-        fail(
-            "id",
-            "the Verbatim section is empty: quote the operator's words".to_string(),
-        );
-    }
     lint_links(root, item, ids, &mut fail);
+    lint_prose(item, &content, presentation_warns, lint);
 }
 
 /// The checks a status brings, and the references between items.

@@ -26,13 +26,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::capability::{parse_capabilities, CAPABILITY_STATUS_VALUES};
-use crate::validate::{get_string_field, parse_frontmatter};
+use crate::validate::{
+    get_string_field, parse_frontmatter, standalone_reason_problem, Presentation,
+};
 use crate::workgraph::{is_valid_epic_format_id, is_valid_spec_format_id, is_valid_task_format_id};
 
 /// Legal ADR status values (charter §5; ADR template).
 pub const ADR_STATUS_VALUES: &[&str] = &["proposed", "accepted", "superseded"];
 
-/// A blocking docs-lint finding, addressable as `file:line`.
+/// A docs-lint finding, addressable as `file:line`.
 #[derive(Debug, Clone)]
 pub struct DocsLintIssue {
     /// Repo-relative file path.
@@ -64,6 +66,7 @@ pub struct DocsLintReport {
     pub notes: Vec<crate::remedy::Finding>,
     /// Findings reported without failing, each with the step that clears it.
     pub warnings: Vec<crate::remedy::Finding>,
+    presentation: Presentation,
     /// References not checked because their layer is absent, by layer.
     unchecked: std::collections::BTreeMap<&'static str, std::collections::BTreeSet<String>>,
     /// Ledger-citation findings, gathered while the ADR, epic and task
@@ -83,6 +86,19 @@ struct LedgerCitations {
 }
 
 impl DocsLintReport {
+    fn presentation_issue(&mut self, issue: DocsLintIssue) {
+        match self.presentation {
+            Presentation::Required => self.issues.push(issue),
+            Presentation::Advisory => self.warnings.push(crate::remedy::Finding::new(
+                issue.to_string(),
+                crate::remedy::DOCS_PRESENTATION.with(&[(
+                    "path",
+                    &crate::git::display_path(&issue.file),
+                )]),
+            )),
+        }
+    }
+
     /// Record a reference into `layer` that could not be checked.
     fn unchecked(&mut self, layer: &'static str, reference: &str) {
         self.unchecked
@@ -139,7 +155,14 @@ struct TaskGraphIndex {
 /// Run the docs-integrity lint over a repository root.
 #[must_use]
 pub fn lint_docs(repo_root: &Path) -> DocsLintReport {
-    let mut report = DocsLintReport::default();
+    lint_graph(repo_root, Presentation::Advisory)
+}
+
+pub(super) fn lint_graph(repo_root: &Path, presentation: Presentation) -> DocsLintReport {
+    let mut report = DocsLintReport {
+        presentation,
+        ..DocsLintReport::default()
+    };
 
     let graph = build_graph(repo_root, &mut report);
 
@@ -155,9 +178,12 @@ pub fn lint_docs(repo_root: &Path) -> DocsLintReport {
     report
 }
 
-/// Operator feedback items: their structure fails, a stale index warns.
+/// Operator feedback items and their optional index.
 fn lint_feedback(repo_root: &Path, report: &mut DocsLintReport) {
-    let lint = crate::feedback::lint(repo_root);
+    let lint = match report.presentation {
+        Presentation::Required => crate::feedback::lint(repo_root),
+        Presentation::Advisory => crate::feedback::lint_for_docs(repo_root),
+    };
     report
         .issues
         .extend(lint.errors.into_iter().map(|finding| DocsLintIssue {
@@ -224,9 +250,9 @@ fn ledger_citation_issue(rel: &Path, content: &[u8]) -> Option<DocsLintIssue> {
 /// Report the held ledger-citation findings last: tasks, epics, then ADRs.
 fn report_ledger_citations(report: &mut DocsLintReport) {
     let ledger = std::mem::take(&mut report.ledger);
-    report.issues.extend(ledger.tasks);
-    report.issues.extend(ledger.epics);
-    report.issues.extend(ledger.adrs);
+    for issue in ledger.tasks.into_iter().chain(ledger.epics).chain(ledger.adrs) {
+        report.presentation_issue(issue);
+    }
 }
 
 const CAPABILITIES_LAYER: &str = "docs/capabilities.md";
@@ -333,7 +359,7 @@ fn lint_capability_epic_reciprocity(repo_root: &Path, report: &mut DocsLintRepor
         for epic in epics {
             if let Some((backlinks, _)) = epic_capabilities.get(epic) {
                 if !backlinks.contains(capability) {
-                    report.issues.push(DocsLintIssue {
+                    report.presentation_issue(DocsLintIssue {
                         file: PathBuf::from("docs/capabilities.md"),
                         line: *line,
                         message: format!(
@@ -348,7 +374,7 @@ fn lint_capability_epic_reciprocity(repo_root: &Path, report: &mut DocsLintRepor
         for capability in capabilities {
             if let Some((backlinks, _)) = capability_epics.get(&capability) {
                 if !backlinks.contains(&epic) {
-                    report.issues.push(DocsLintIssue {
+                    report.presentation_issue(DocsLintIssue {
                         file: path.clone(),
                         line: 1,
                         message: format!(
@@ -921,49 +947,42 @@ fn index_task_records(records: &[TaskGraphRecord], report: &mut DocsLintReport) 
 }
 
 fn lint_task_parent(record: &TaskGraphRecord, doc_graph: &DocGraph, report: &mut DocsLintReport) {
-    match record.epic_id.as_deref() {
-        Some(epic_id) => {
-            if doc_graph.epics.is_none() && is_valid_epic_format_id(epic_id) {
-                report.unchecked(EPICS_LAYER, epic_id);
-            }
-            if !is_valid_epic_format_id(epic_id)
-                || doc_graph
-                    .epics
-                    .as_ref()
-                    .is_some_and(|ids| !ids.contains(epic_id))
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!(
-                        "task {} references epic {epic_id}, but no matching epic exists",
-                        record.id
-                    ),
-                });
-            }
-            if record
-                .standalone_reason
-                .as_deref()
-                .is_some_and(|reason| !reason.trim().is_empty())
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!("task {} has both epic_id and standalone_reason", record.id),
-                });
-            }
+    if let Some(epic_id) = record.epic_id.as_deref() {
+        if doc_graph.epics.is_none() && is_valid_epic_format_id(epic_id) {
+            report.unchecked(EPICS_LAYER, epic_id);
         }
-        None => {
-            if record
-                .standalone_reason
-                .as_deref()
-                .is_none_or(|reason| reason.trim().is_empty())
-            {
-                report.issues.push(DocsLintIssue {
-                    file: record.file.clone(),
-                    line: 1,
-                    message: format!("standalone task {} requires standalone_reason", record.id),
-                });
+        if !is_valid_epic_format_id(epic_id)
+            || doc_graph
+                .epics
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(epic_id))
+        {
+            report.issues.push(DocsLintIssue {
+                file: record.file.clone(),
+                line: 1,
+                message: format!(
+                    "task {} references epic {epic_id}, but no matching epic exists",
+                    record.id
+                ),
+            });
+        }
+    }
+    if let Some(warning) = standalone_reason_problem(
+        record.epic_id.is_some(),
+        record.standalone_reason.as_deref().unwrap_or_default(),
+    ) {
+        match report.presentation {
+            Presentation::Required => report.issues.push(DocsLintIssue {
+                file: record.file.clone(),
+                line: 1,
+                message: warning.to_string(),
+            }),
+            Presentation::Advisory => {
+                let path = crate::portable_path::slashed(&record.file);
+                let display = crate::git::display_key(&path);
+                report
+                    .warnings
+                    .push(warning.finding(Path::new(&display)).prefixed(&display));
             }
         }
     }
@@ -1312,7 +1331,7 @@ mod tests {
     /// TSK-422 AC-8: a task, epic or ADR record that cites a coordination
     /// ledger id is flagged; the placeholder forms the plans use are not.
     #[test]
-    fn a_record_citing_a_ledger_id_is_flagged() {
+    fn a_record_citing_a_ledger_id_warns() {
         for (planted, rel) in [
             ("FU-001", "docs/decisions/ADR-0001-stack-choice.md"),
             ("LN-002", "project-management/epics/EPC-001.md"),
@@ -1329,12 +1348,16 @@ mod tests {
             let report = lint_docs(dir.path());
             assert!(
                 report
-                    .issues
+                    .warnings
                     .iter()
-                    .any(|issue| issue.message.contains(planted)),
+                    .any(|warning| warning.text.contains(planted)),
                 "{rel}: {:?}",
-                report.issues
+                report.warnings
             );
+            assert!(!report
+                .issues
+                .iter()
+                .any(|issue| issue.message.contains(planted)));
         }
         for clean in ["FU-NNN", "LN-NNN", "WS-NNN-<slug>", "XFU-001", "FU-01"] {
             assert_eq!(
@@ -1451,7 +1474,7 @@ mod tests {
     fn folded_ledger_findings_equal_the_separate_pass() {
         let dir = citation_fixture();
         let root = dir.path();
-        let report = lint_docs(root);
+        let report = lint_graph(root, Presentation::Required);
         let shown: Vec<String> = report.issues.iter().map(ToString::to_string).collect();
         let is_ledger = |issue: &DocsLintIssue| issue.message.contains("coordination ledger id");
 
@@ -1626,19 +1649,20 @@ mod tests {
     }
 
     #[test]
-    fn capability_and_epic_links_must_be_reciprocal() {
+    fn missing_epic_backlink_warns() {
         let dir = clean_repo();
         epic_file(dir.path(), "EPC-001", "[]", "[ADR-0001]");
 
         let report = lint_docs(dir.path());
-        assert!(report.issues.iter().any(|issue| {
-            issue.message.contains("CAP-001 links EPC-001")
-                && issue.message.contains("does not link back")
+        assert!(report.is_clean(), "{:?}", report.issues);
+        assert!(report.warnings.iter().any(|warning| {
+            warning.text.contains("CAP-001 links EPC-001")
+                && warning.text.contains("does not link back")
         }));
     }
 
     #[test]
-    fn epic_to_capability_link_requires_the_registry_backlink() {
+    fn missing_capability_backlink_warns() {
         let dir = clean_repo();
         let registry = std::fs::read_to_string(dir.path().join("docs/capabilities.md")).unwrap();
         std::fs::write(
@@ -1648,9 +1672,10 @@ mod tests {
         .unwrap();
 
         let report = lint_docs(dir.path());
-        assert!(report.issues.iter().any(|issue| {
-            issue.message.contains("EPC-001 links CAP-001")
-                && issue.message.contains("does not link back")
+        assert!(report.is_clean(), "{:?}", report.issues);
+        assert!(report.warnings.iter().any(|warning| {
+            warning.text.contains("EPC-001 links CAP-001")
+                && warning.text.contains("does not link back")
         }));
     }
 

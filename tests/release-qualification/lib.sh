@@ -1239,9 +1239,8 @@ tree_digest() {
 SAMPLE_OUTCOME="after this merges, a qualification user can run the sample flow"
 
 # state_sample_outcomes <dir> - write SAMPLE_OUTCOME under the `## Outcome`
-# heading of the sample epic and task, as their author does before committing
-# them: validate --docs refuses a record made after the project adopted the
-# section without one.
+# heading of the sample epic and task. The graph check warns about an
+# empty Outcome. Work start requires the line for records made after adoption.
 state_sample_outcomes() {
   for _record in epics/EPC-001.md tasks/TSK-001.md; do
     _path="$1/project-management/$_record"
