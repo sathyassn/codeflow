@@ -61,7 +61,7 @@ fn a_session_ends_only_its_own_program_by_number_and_reads_a_sed_range() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("`pkill -f cargo`: it selects processes by name or pattern"),
+        stderr.contains("`pkill` can end the programs of every other session"),
         "{stderr}"
     );
     assert!(

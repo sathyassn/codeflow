@@ -1073,7 +1073,7 @@ pub const SCHEMA: [KeySpec; 90] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Commands the exec-guard catches that end programs by name or pattern (pkill, killall, kill given numbers from pgrep, pidof, xargs or a variable), which can end the programs of every other session of the same account.",
-        notes: "Default block, also when the key is absent. The shipped policy file does not list it, so an older binary never meets the key. Allowed at every level: kill with literal process numbers and pkill -P with a literal parent number. A line the guard cannot read for certain refuses at this level. The setting never lifts a destructive-command or protected-path refusal (TSK-1830).",
+        notes: "Default block, also when the key is absent. The shipped policy file does not list it, so an older binary never meets the key. Allowed at every level: kill with literal process numbers and pkill -P with a literal parent number. A line the guard cannot read for certain refuses at this level. The setting never lifts a destructive-command or protected-path refusal (TSK-1830). The rule looks at the command line, not into a script file; launchctl and systemctl are not part of it. A binary older than the rule refuses a policy file that names the key, so update the codeflow binary on every machine first, then set the key to warn or off.",
     },
     KeySpec {
         path: "security.script_bypass",

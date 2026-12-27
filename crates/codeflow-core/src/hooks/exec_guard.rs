@@ -718,15 +718,9 @@ pub(crate) fn process_kill_violation(
         "security.process_kill",
         level,
         format!(
-            "`{}`: {}, so it can end the programs of every other session of the same \
-             account, such as their builds, test runs and harness sessions{}",
-            kill.form,
-            kill.why,
-            if kill.parsed {
-                ""
-            } else {
-                " (the line could not be fully read; its text names the command)"
-            }
+            "`{}` can end the programs of every other session of the same account: end \
+             only a process that you started, by its number",
+            kill.program
         ),
         crate::remedy::PROCESS_KILL.with(&[("enforcement", enforcement)]),
     )
@@ -877,6 +871,45 @@ mod tests {
         }
     }
 
+    /// TSK-1830 review point 1: the refusal repeats no word of the command,
+    /// only the fixed program name.
+    #[test]
+    fn the_process_kill_refusal_repeats_no_word_of_the_command() {
+        for (line, program) in [
+            ("pkill -f 'evil-marker-text'", "pkill"),
+            ("killall evil-marker-text", "killall"),
+            ("kill $(pgrep -f evil-marker-text)", "kill"),
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+            let shown = found[0].render("exec-guard");
+            assert!(!shown.contains("evil-marker-text"), "{line}: {shown}");
+            assert!(shown.contains(&format!("`{program}` can end")), "{shown}");
+        }
+    }
+
+    /// TSK-1830 review point 3: an inline program is refused where the kill
+    /// stands in a call that starts a program; text that only holds the
+    /// word is no call.
+    #[test]
+    fn an_inline_program_is_refused_only_for_a_call_that_kills() {
+        for line in [
+            "python3 -c \"import os; os.system('pkill -f cargo')\"",
+            "python3 -c \"import subprocess; subprocess.run(['killall', 'node'])\"",
+            "node -e \"require('child_process').execSync('pkill -f cargo')\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+        }
+        for line in [
+            "python3 -c \"print('pkill is refused')\"",
+            "node -e \"console.log('killall and xargs kill')\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert!(found.is_empty(), "{line}: {found:?}");
+        }
+    }
+
     /// TSK-1830 AC-2: `kill` with literal numbers and `pkill -P <pid>` are
     /// allowed at every level.
     #[test]
@@ -905,7 +938,8 @@ mod tests {
         assert_eq!(v.rule, "security.process_kill");
         assert!(
             v.message
-                .contains("`pkill -f cargo`: it selects processes by name or pattern"),
+                == "`pkill` can end the programs of every other session of the same account: \
+                    end only a process that you started, by its number",
             "{}",
             v.message
         );

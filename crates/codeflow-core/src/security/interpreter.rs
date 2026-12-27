@@ -39,7 +39,7 @@ fn launch_text_violations(code: &str, levels: &SecuritySection) -> Vec<Violation
         }
     }
     if levels.process_kill.is_active() {
-        if let Some(kill) = super::process_kill::raw_kill(code) {
+        if let Some(kill) = super::process_kill::inline_kill(code) {
             found.push(crate::hooks::exec_guard::process_kill_violation(
                 levels.process_kill,
                 &kill,

@@ -15,28 +15,34 @@
 //!   written literally, never with `-v` (which inverts the match) and never
 //!   the parent `0` or `1`, whose children are every orphaned program.
 //!
+//! A `kill` or `pkill` that `xargs` starts is refused whatever is written
+//! after it, because `xargs` appends words from its input.
+//!
 //! Each simple command is read the way git-guard reads it
-//! ([`simple_commands`]: control-structure bodies, groups, substitutions,
+//! (`simple_commands`: control-structure bodies, groups, substitutions,
 //! `bash -c` and `eval` strings and the launcher walk through `env`,
-//! `nohup`, `timeout`, `xargs`, `find -exec` and the rest). A form the guard
-//! cannot read for certain is reported, never guessed at: a `kill` operand
-//! from a variable or a substitution, a `kill` that takes its numbers from
-//! its input, an option this grammar does not list. A line whose commands
-//! cannot all be resolved is judged on its raw text ([`raw_kill`]), as are
-//! the bodies of inline interpreter programs.
+//! `nohup`, `timeout`, `find -exec` and the rest). A form the guard cannot
+//! read for certain is reported, never guessed at: a `kill` operand from a
+//! variable or a substitution, a `kill` that takes its numbers from its
+//! input, an option this grammar does not list. A shell line whose program
+//! words cannot all be resolved is judged on its raw words ([`raw_kill`]).
+//! An inline interpreter program is judged by its calls that start a
+//! program ([`inline_kill`]).
+//!
+//! The rule looks at the command line, not into a script file; `launchctl`
+//! and `systemctl` are not part of it.
+//!
+//! The finding carries only a program name from a fixed list, never a word
+//! of the command, so the refusal repeats nothing the command wrote.
 
 use crate::hooks::git_guard::{launcher_commands, program_name, simple_commands, COMMAND_CARRIERS};
 
 /// A command that ends programs by name or pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessKill {
-    /// The command as the guard read it, such as `pkill -f cargo`.
-    pub form: String,
-    /// Why it is refused, as a short clause.
-    pub why: &'static str,
-    /// `false` when the line could not be fully read and its raw text
-    /// names the command.
-    pub parsed: bool,
+    /// The program that ends them, from a fixed list: `pkill`, `killall`,
+    /// `killall5`, `skill` or `kill`.
+    pub program: &'static str,
 }
 
 /// The programs that select processes only by name or pattern.
@@ -48,13 +54,15 @@ const PRODUCERS: &[&str] = &["pgrep", "pidof", "xargs"];
 /// The first command in `command` that ends programs by name or pattern.
 #[must_use]
 pub fn process_kill(command: &str) -> Option<ProcessKill> {
-    find(command, 0)
+    find(command, 0, false)
 }
 
 /// How deep carried commands are read before the raw text decides.
 const DEPTH: usize = 4;
 
-fn find(command: &str, depth: usize) -> Option<ProcessKill> {
+/// [`process_kill`] of a line at a carrying depth; `fed` when `xargs` runs
+/// the line and appends words from its input.
+fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
     if depth > DEPTH {
         return raw_kill(command);
     }
@@ -70,12 +78,8 @@ fn find(command: &str, depth: usize) -> Option<ProcessKill> {
             continue;
         }
         let name = program_name(program);
-        if let Some(why) = judge(name, &simple.words[1..]) {
-            return Some(ProcessKill {
-                form: shown(&simple.words),
-                why,
-                parsed: !simple.guessed,
-            });
+        if let Some(program) = judge(name, &simple.words[1..], fed) {
+            return Some(ProcessKill { program });
         }
         if let Some(found) = carried(name, &simple.words, depth) {
             return Some(found);
@@ -88,11 +92,11 @@ fn find(command: &str, depth: usize) -> Option<ProcessKill> {
     }
 }
 
-/// The raw-text reading of a line or program body the guard cannot read
-/// command by command: it names `pkill`, `killall`, `killall5` or `skill`,
-/// or names `kill` together with `pgrep`, `pidof` or `xargs`. A word inside
-/// a quoted message counts too, which can over-flag an unusual line; the
-/// message says the line was not fully read.
+/// The raw-word reading of a shell line whose program words the guard
+/// cannot all resolve, where any word may be the program: it names
+/// `pkill`, `killall`, `killall5` or `skill`, or names `kill` together with
+/// `pgrep`, `pidof` or `xargs`. A word inside a quoted message on such a
+/// line counts too, because the guard cannot tell it from a program word.
 #[must_use]
 pub fn raw_kill(text: &str) -> Option<ProcessKill> {
     let words: Vec<&str> = text
@@ -100,35 +104,199 @@ pub fn raw_kill(text: &str) -> Option<ProcessKill> {
         .filter(|word| !word.is_empty())
         .map(|word| word.rsplit('/').next().unwrap_or(word))
         .collect();
-    if let Some(name) = words.iter().find(|word| BY_NAME.contains(word)) {
-        return Some(ProcessKill {
-            form: (*name).to_string(),
-            why: "it selects processes by name or pattern",
-            parsed: false,
-        });
+    if let Some(program) = BY_NAME.iter().find(|name| words.contains(name)) {
+        return Some(ProcessKill { program });
     }
-    let producer = words.iter().find(|word| PRODUCERS.contains(word));
-    match producer {
-        Some(producer) if words.contains(&"kill") => Some(ProcessKill {
-            form: format!("kill … {producer}"),
-            why: "its process numbers come from a search by name or pattern",
-            parsed: false,
-        }),
-        _ => None,
+    let fed = words.iter().any(|word| PRODUCERS.contains(word));
+    (fed && words.contains(&"kill")).then_some(ProcessKill { program: "kill" })
+}
+
+/// The names whose call starts a program, in the languages inline code is
+/// written in: Python (`os.system`, `os.popen`, `subprocess.*`, `os.exec*`,
+/// `os.spawn*`), JavaScript (`child_process`: `exec`, `execSync`, `spawn`,
+/// `execFile`), Perl and Ruby (`system`, `exec`, `qx`, `%x`, backticks),
+/// PHP (`shell_exec`, `passthru`, `proc_open`, `popen`).
+const LAUNCH_CALLS: &[&str] = &[
+    "system",
+    "popen",
+    "Popen",
+    "exec",
+    "execl",
+    "execlp",
+    "execle",
+    "execv",
+    "execvp",
+    "execvpe",
+    "execve",
+    "execSync",
+    "execFile",
+    "execFileSync",
+    "spawn",
+    "spawnSync",
+    "spawnl",
+    "spawnlp",
+    "spawnv",
+    "spawnvp",
+    "run",
+    "call",
+    "check_call",
+    "check_output",
+    "getoutput",
+    "getstatusoutput",
+    "shell_exec",
+    "passthru",
+    "proc_open",
+    "qx",
+];
+
+/// The names in [`LAUNCH_CALLS`] that start a program only after one of
+/// these prefixes, since alone they name ordinary functions.
+const PREFIXED_CALLS: &[(&str, &[&str])] = &[("run", &["subprocess."]), ("call", &["subprocess."])];
+
+/// A kill by name or pattern that an inline interpreter program starts
+/// (TSK-1830): its name stands in the argument of a call that starts a
+/// program ([`LAUNCH_CALLS`]) or between backticks. A call whose argument
+/// the guard cannot read as literal text, such as a variable, may run any
+/// command, so the program is then judged by all its words. Text that only
+/// holds the word, with no such call, is no kill.
+#[must_use]
+pub fn inline_kill(code: &str) -> Option<ProcessKill> {
+    let mut unread = false;
+    for argument in launch_arguments(code) {
+        match argument {
+            Some(text) => {
+                if let Some(found) = raw_kill(&text) {
+                    return Some(found);
+                }
+                unread |= !literal_only(&text);
+            }
+            None => unread = true,
+        }
     }
+    if unread {
+        raw_kill(code)
+    } else {
+        None
+    }
+}
+
+/// The argument text of each call in `code` that starts a program, and of
+/// each backtick pair; `None` for one whose end the reader cannot find.
+fn launch_arguments(code: &str) -> Vec<Option<String>> {
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let c = bytes[at];
+        if c == b'`' {
+            let Some(end) = code[at + 1..].find('`') else {
+                out.push(None);
+                break;
+            };
+            out.push(Some(code[at + 1..at + 1 + end].to_string()));
+            at += end + 2;
+            continue;
+        }
+        if c == b'%' && bytes.get(at + 1) == Some(&b'x') {
+            out.push(statement_after(code, at + 2));
+            at += 2;
+            continue;
+        }
+        if !(c.is_ascii_alphabetic() || c == b'_') {
+            at += 1;
+            continue;
+        }
+        let start = at;
+        while at < bytes.len()
+            && (bytes[at].is_ascii_alphanumeric() || matches!(bytes[at], b'_' | b'.'))
+        {
+            at += 1;
+        }
+        let path = &code[start..at];
+        let name = path.rsplit('.').next().unwrap_or(path);
+        if !LAUNCH_CALLS.contains(&name) {
+            continue;
+        }
+        // A bare `run` or `call` counts once the program names the module
+        // anywhere, as after `from subprocess import run` or an alias.
+        let prefixed = PREFIXED_CALLS
+            .iter()
+            .find(|(called, _)| *called == name)
+            .is_none_or(|(_, prefixes)| {
+                prefixes.iter().any(|prefix| {
+                    path.starts_with(prefix) || code.contains(prefix.trim_end_matches('.'))
+                })
+            });
+        if !prefixed {
+            continue;
+        }
+        let rest = code[at..].trim_start_matches([' ', '\t']);
+        let next = rest.chars().next();
+        if next == Some('(') || matches!(next, Some('"' | '\'' | '{' | '[')) || name == "qx" {
+            out.push(statement_after(code, code.len() - rest.len()));
+        }
+    }
+    out
+}
+
+/// The argument from `at`: inside balanced brackets when it opens one,
+/// else up to the end of the statement (`;` or a line end) outside quotes;
+/// `None` when the brackets or quotes never close.
+fn statement_after(code: &str, at: usize) -> Option<String> {
+    let text = &code[at..];
+    let mut depth = 0usize;
+    let mut quote: Option<char> = None;
+    let opens = text.starts_with(['(', '{', '[']);
+    for (pos, c) in text.char_indices() {
+        if let Some(q) = quote {
+            if c == q {
+                quote = None;
+            }
+            continue;
+        }
+        match c {
+            '"' | '\'' => quote = Some(c),
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => {
+                depth = depth.checked_sub(1)?;
+                if opens && depth == 0 {
+                    return Some(text[1..pos].to_string());
+                }
+            }
+            ';' | '\n' if !opens && depth == 0 => return Some(text[..pos].to_string()),
+            _ => {}
+        }
+    }
+    (!opens && quote.is_none() && depth == 0).then(|| text.to_string())
+}
+
+/// Whether an argument is only literal text: every letter in it stands
+/// inside quotes, so no variable or call can supply the command.
+fn literal_only(text: &str) -> bool {
+    let mut quote: Option<char> = None;
+    for c in text.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            None if matches!(c, '"' | '\'') => quote = Some(c),
+            None if c.is_alphanumeric() || c == '_' || c == '$' => return false,
+            Some(_) | None => {}
+        }
+    }
+    true
 }
 
 /// A kill among the commands a carrier runs: `xargs`, `find -exec` and
 /// the other carriers git-guard reads ([`COMMAND_CARRIERS`]). Each carried
 /// command is read again as a line, so its own launchers are walked; one
 /// the carrier's grammar cannot place is judged on the raw text of the
-/// whole carrier command, in which `xargs` counts as a producer.
+/// whole carrier command, in which `xargs` counts as a producer. What
+/// `xargs` starts is read as fed from its input.
 fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
     let args = &words[1..];
     let whole = || raw_kill(&words.join(" "));
     match name {
         "xargs" => match crate::security::outward::skip_launcher_options_exact("xargs", args) {
-            Some(from) if from < args.len() => find(&quoted(&args[from..]), depth + 1),
+            Some(from) if from < args.len() => find(&quoted(&args[from..]), depth + 1, true),
             Some(_) => None,
             None => whole(),
         },
@@ -140,7 +308,7 @@ fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
                         .iter()
                         .position(|word| word == ";" || word == "+")
                         .map_or(args.len(), |end| at + 1 + end);
-                    if let Some(found) = find(&quoted(&args[at + 1..end]), depth + 1) {
+                    if let Some(found) = find(&quoted(&args[at + 1..end]), depth + 1, false) {
                         return Some(found);
                     }
                     at = end;
@@ -151,7 +319,7 @@ fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
         }
         _ if COMMAND_CARRIERS.contains(&name) => launcher_commands(name, args)
             .iter()
-            .find_map(|text| find(text, depth + 1))
+            .find_map(|text| find(text, depth + 1, false))
             .or_else(whole),
         _ => None,
     }
@@ -166,27 +334,19 @@ fn quoted(words: &[String]) -> String {
         .join(" ")
 }
 
-/// Why one simple command is refused, or `None` when it is allowed or is
-/// no process kill.
-fn judge(name: &str, args: &[String]) -> Option<&'static str> {
+/// The program, from a fixed list, of a simple command that ends programs
+/// by name or pattern, or `None` when it is allowed or is no process kill.
+/// `fed`: `xargs` runs it and appends words from its input.
+fn judge(name: &str, args: &[String], fed: bool) -> Option<&'static str> {
     match name {
-        "pkill" if pkill_children_only(args) => None,
-        "pkill" | "killall" | "killall5" | "skill" => {
-            Some("it selects processes by name or pattern")
-        }
-        "kill" => kill_literal(args).err(),
+        "pkill" if !fed && pkill_children_only(args) => None,
+        "pkill" => Some("pkill"),
+        "killall" => Some("killall"),
+        "killall5" => Some("killall5"),
+        "skill" => Some("skill"),
+        "kill" if fed || kill_literal(args).is_err() => Some("kill"),
         _ => None,
     }
-}
-
-/// The command as the message shows it, its words joined and cut short.
-fn shown(words: &[String]) -> String {
-    let joined = crate::hooks::git_guard::shown_word(&words.join(" "));
-    let mut out: String = joined.chars().take(120).collect();
-    if out.len() < joined.len() {
-        out.push('…');
-    }
-    out
 }
 
 /// A positive process number written literally, other than `0` and `1`
@@ -466,6 +626,10 @@ pub(crate) const REFUSED_FORMS: &[&str] = &[
     "find /proc -name cargo -exec kill {} ;",
     "xargs -I{} kill {} < pids.txt",
     "xargs nohup kill",
+    "xargs kill 12345",
+    "pgrep -f name | xargs kill -9 12345",
+    "xargs -n1 kill -TERM 12345 < pids.txt",
+    "echo -v | xargs pkill -P 4242",
     "setsid pkill -f cargo",
     "watch 'pkill -f cargo'",
 ];
@@ -525,11 +689,46 @@ mod tests {
         }
     }
 
+    /// TSK-1830 review point 3: inline code is refused where the kill
+    /// stands in a call that starts a program, or where such a call takes
+    /// an argument the guard cannot read; text that only holds the word is
+    /// no call.
     #[test]
-    fn interpreter_text_naming_a_kill_by_name_is_found_raw() {
-        assert!(raw_kill("import subprocess; subprocess.run(['pkill', '-f', 'cargo'])").is_some());
-        assert!(raw_kill("os.system('kill $(pgrep cargo)')").is_some());
-        assert_eq!(raw_kill("import os; os.kill(12345, 9)"), None);
-        assert_eq!(raw_kill("print('skilled')"), None);
+    fn inline_code_is_judged_by_its_calls_that_start_a_program() {
+        for code in [
+            "import subprocess; subprocess.run(['pkill', '-f', 'cargo'])",
+            "import os; os.system('pkill -f cargo')",
+            "os.system('kill $(pgrep cargo)')",
+            "from subprocess import run; run(['killall', 'node'])",
+            "import subprocess as sp; sp.call(['pkill', 'x'])",
+            "c = ['pkill', '-f', 'cargo']; import subprocess; subprocess.run(c)",
+            "require('child_process').execSync('pkill -f cargo')",
+            "system \"killall node\";",
+            "print `pkill -f cargo`;",
+            "puts %x(pkill -f cargo)",
+            "cmd = 'pkill x'; os.system(cmd)",
+        ] {
+            assert!(inline_kill(code).is_some(), "not found: {code}");
+        }
+        for code in [
+            "print('pkill is refused')",
+            "print('use kill with xargs never')",
+            "import os; os.kill(12345, 9)",
+            "import subprocess; subprocess.run(['ls']); print('done')",
+            "console.log('killall')",
+            "import os; os.system('kill 12345')",
+        ] {
+            assert_eq!(inline_kill(code), None, "found: {code}");
+        }
+    }
+
+    /// TSK-1830 review point 1: the finding carries a fixed program name
+    /// only, never a word the command wrote.
+    #[test]
+    fn the_finding_names_only_a_fixed_program() {
+        let found = process_kill("pkill -f 'evil \u{1b}[31m text'").unwrap();
+        assert_eq!(found.program, "pkill");
+        let found = process_kill("kill $(pgrep -f 'evil text')").unwrap();
+        assert_eq!(found.program, "kill");
     }
 }
