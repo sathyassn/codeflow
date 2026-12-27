@@ -927,6 +927,27 @@ mod tests {
         }
     }
 
+    /// TSK-1830 second read, point 3: a kill that `xargs` starts through a
+    /// shell body or a second wrapper keeps the mark that its input feeds
+    /// it, so a literal number written after it does not make it allowed.
+    #[test]
+    fn a_kill_under_xargs_keeps_its_mark_through_a_shell_body_and_a_wrapper() {
+        for form in [
+            "pgrep name | xargs sh -c 'kill 123'",
+            "pgrep name | xargs bash -c 'nohup kill -TERM 123'",
+            "pgrep name | xargs setsid kill 123",
+            "pgrep name | xargs flock /tmp/build.lock kill 123",
+        ] {
+            let found = process_kill_findings(form, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{form}: {found:?}");
+            assert_eq!(found[0].level, PolicyLevel::Block, "{form}");
+        }
+        for form in ["kill 123", "setsid kill 123", "sh -c 'kill 123'"] {
+            let found = process_kill_findings(form, PolicyLevel::Block);
+            assert!(found.is_empty(), "{form}: {found:?}");
+        }
+    }
+
     /// TSK-1830 AC-3: the refusal is one message naming the rule, the
     /// setting and the way: end only a process that you started, by its
     /// number.

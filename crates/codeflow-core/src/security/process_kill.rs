@@ -7,10 +7,12 @@
 //! of that account. This classifier finds such a command so exec-guard can
 //! refuse it at the level of `security.process_kill` (default `block`).
 //!
-//! Two forms stay allowed, because each names one process the session can
-//! know it started:
+//! These forms stay allowed, because each names one process the session can
+//! know it started, or ends nothing:
 //! - `kill` whose every operand is a literal process number (`kill 12345`,
 //!   `kill -9 12345`, `kill -s TERM 12345`) or a job of the shell (`%1`);
+//! - `kill -0`, which sends signal 0 and ends nothing, with literal or
+//!   stored numbers (`$pid`, `${pid}`, `$!`);
 //! - `pkill -P <pid>`: only the children of one named process, the number
 //!   written literally, never with `-v` (which inverts the match) and never
 //!   the parent `0` or `1`, whose children are every orphaned program.
@@ -29,8 +31,9 @@
 //! An inline interpreter program is judged by its calls that start a
 //! program ([`inline_kill`]).
 //!
-//! The rule looks at the command line, not into a script file; `launchctl`
-//! and `systemctl` are not part of it.
+//! The rule covers the command forms it recognizes, not every way to end a
+//! program: it looks at the command line, not into a script file, and
+//! `launchctl` and `systemctl` are not part of it.
 //!
 //! The finding carries only a program name from a fixed list, never a word
 //! of the command, so the refusal repeats nothing the command wrote.
@@ -57,7 +60,7 @@ const PRODUCERS: &[&str] = &["pgrep", "pidof", "xargs"];
 /// The first command in `command` that ends programs by name or pattern.
 #[must_use]
 pub fn process_kill(command: &str) -> Option<ProcessKill> {
-    find(command, 0)
+    find(command, 0, false)
 }
 
 /// How deep carried commands are read before the raw text decides.
@@ -66,10 +69,13 @@ const DEPTH: usize = 4;
 /// The programs that end processes; under `xargs` each of them refuses.
 const KILLERS: &[&str] = &["kill", "pkill", "killall", "killall5", "skill"];
 
-/// [`process_kill`] of a line at a carrying depth.
-fn find(command: &str, depth: usize) -> Option<ProcessKill> {
+/// [`process_kill`] of a line at a carrying depth. `fed`: the line is a
+/// command `xargs` runs, through any shell body or wrapper, so every kill
+/// in it may get words from that input.
+fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
+    let raw = |text: &str| if fed { fed_raw(text) } else { raw_kill(text) };
     if depth > DEPTH {
-        return raw_kill(command);
+        return raw(command);
     }
     let mut unresolved = false;
     for simple in simple_commands(command) {
@@ -83,18 +89,28 @@ fn find(command: &str, depth: usize) -> Option<ProcessKill> {
             continue;
         }
         let name = program_name(program);
-        if let Some(program) = judge(name, &simple.words[1..], false) {
+        if let Some(program) = judge(name, &simple.words[1..], fed) {
             return Some(ProcessKill { program });
         }
-        if let Some(found) = carried(name, &simple.words, depth) {
+        if let Some(found) = carried(name, &simple.words, depth, fed) {
             return Some(found);
         }
     }
     if unresolved {
-        raw_kill(command)
+        raw(command)
     } else {
         None
     }
+}
+
+/// The raw reading of text that `xargs` feeds: any program that ends
+/// processes named anywhere in it refuses.
+fn fed_raw(text: &str) -> Option<ProcessKill> {
+    let all = raw_words(text);
+    KILLERS
+        .iter()
+        .find(|killer| all.contains(killer))
+        .map(|program| ProcessKill { program })
 }
 
 /// The raw-word reading of a shell line whose program words the guard
@@ -337,12 +353,22 @@ fn literal_keyword(item: &str) -> bool {
 /// The launches in `code`: each call that starts a program, with its
 /// argument text, and each shell text between backticks or after `qx` or
 /// `%x`; `None` for one whose end the reader cannot find.
+/// A call written inside a string literal or a comment, such as a log
+/// message or documentation that shows one, is text and starts nothing
+/// ([`code_positions`]).
 fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
     let bytes = code.as_bytes();
+    let Some(is_code) = code_positions(code) else {
+        return vec![None];
+    };
     let mut out = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
         let c = bytes[at];
+        if !is_code[at] {
+            at += 1;
+            continue;
+        }
         if c == b'`' {
             let Some(end) = code[at + 1..].find('`') else {
                 out.push(None);
@@ -399,6 +425,78 @@ fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
     out
 }
 
+/// Which bytes of inline code are code, as opposed to the inside of a
+/// string literal or a comment, read the way the languages inline code is
+/// written in read them:
+/// - `'...'`, `"..."` and Python's `'''...'''` and `"""..."""`, with
+///   backslash escapes, are string literals;
+/// - `#` followed by a blank, another `#` or the line end starts a comment
+///   to the line end (Python, Ruby, Perl, PHP), but not after `$`, where
+///   Perl's `$#` names an array's last index; a `#` before a name is
+///   JavaScript's private field and stays code;
+/// - `//` and `/*` start a comment only at the start of a line, since
+///   elsewhere they can be Python's `//` division;
+/// - backticks hold shell text, which stays code ([`launch_arguments`]).
+///
+/// `None` when a string, a backtick or a `/*` comment does not close, so the
+/// reader cannot tell text from code.
+fn code_positions(code: &str) -> Option<Vec<bool>> {
+    let bytes = code.as_bytes();
+    let mut is_code = vec![true; bytes.len()];
+    let line_start = |at: usize| {
+        bytes[..at]
+            .iter()
+            .rev()
+            .take_while(|b| **b != b'\n')
+            .all(|b| matches!(b, b' ' | b'\t'))
+    };
+    let mut at = 0;
+    while at < bytes.len() {
+        let c = bytes[at];
+        let end = match c {
+            b'`' => {
+                at += 1 + code[at + 1..].find('`')? + 1;
+                continue;
+            }
+            b'"' | b'\'' => {
+                let triple = bytes[at..].starts_with(&[c, c, c]);
+                let open = if triple { 3 } else { 1 };
+                let mut pos = at + open;
+                loop {
+                    match bytes.get(pos) {
+                        None => return None,
+                        Some(b'\\') => pos += 2,
+                        Some(_) if triple && bytes[pos..].starts_with(&[c, c, c]) => break pos + 3,
+                        Some(&b) if !triple && b == c => break pos + 1,
+                        Some(_) => pos += 1,
+                    }
+                }
+            }
+            b'#' if (at == 0 || bytes[at - 1] != b'$')
+                && bytes
+                    .get(at + 1)
+                    .is_none_or(|b| b.is_ascii_whitespace() || *b == b'#') =>
+            {
+                code[at..].find('\n').map_or(bytes.len(), |end| at + end)
+            }
+            b'/' if line_start(at) && bytes.get(at + 1) == Some(&b'/') => {
+                code[at..].find('\n').map_or(bytes.len(), |end| at + end)
+            }
+            b'/' if line_start(at) && bytes.get(at + 1) == Some(&b'*') => {
+                at + 2 + code[at + 2..].find("*/")? + 2
+            }
+            _ => {
+                at += 1;
+                continue;
+            }
+        };
+        let end = end.min(bytes.len());
+        is_code[at..end].iter_mut().for_each(|b| *b = false);
+        at = end;
+    }
+    Some(is_code)
+}
+
 /// The argument from `at`: inside balanced brackets when it opens one,
 /// else up to the end of the statement (`;` or a line end) outside quotes;
 /// `None` when the brackets or quotes never close.
@@ -434,11 +532,20 @@ fn statement_after(code: &str, at: usize) -> Option<String> {
 /// the other carriers git-guard reads ([`COMMAND_CARRIERS`]). Each carried
 /// command is read again as a line, so its own launchers are walked; one
 /// the carrier's grammar cannot place is judged on the raw text of the
-/// whole carrier command, in which `xargs` counts as a producer. What
-/// `xargs` starts is read as fed from its input.
-fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
+/// whole carrier command, in which `xargs` counts as a producer. A carried
+/// command that was read and holds no kill is no kill: the raw text decides
+/// only when the carrier could not be read. What `xargs` starts is read as
+/// fed from its input, and `fed` passes that mark on.
+fn carried(name: &str, words: &[String], depth: usize, fed: bool) -> Option<ProcessKill> {
     let args = &words[1..];
-    let whole = || raw_kill(&words.join(" "));
+    let whole = || {
+        let line = words.join(" ");
+        if fed {
+            fed_raw(&line)
+        } else {
+            raw_kill(&line)
+        }
+    };
     match name {
         "xargs" => match crate::security::outward::skip_launcher_options_exact("xargs", args) {
             Some(from) if from < args.len() => fed_kill(&args[from..], depth),
@@ -453,7 +560,7 @@ fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
                         .iter()
                         .position(|word| word == ";" || word == "+")
                         .map_or(args.len(), |end| at + 1 + end);
-                    if let Some(found) = find(&quoted(&args[at + 1..end]), depth + 1) {
+                    if let Some(found) = find(&quoted(&args[at + 1..end]), depth + 1, fed) {
                         return Some(found);
                     }
                     at = end;
@@ -462,10 +569,15 @@ fn carried(name: &str, words: &[String], depth: usize) -> Option<ProcessKill> {
             }
             None
         }
-        _ if COMMAND_CARRIERS.contains(&name) => launcher_commands(name, args)
-            .iter()
-            .find_map(|text| find(text, depth + 1))
-            .or_else(whole),
+        _ if COMMAND_CARRIERS.contains(&name) => {
+            let texts = launcher_commands(name, args);
+            if texts.is_empty() {
+                // The carrier's grammar could not place its command.
+                whole()
+            } else {
+                texts.iter().find_map(|text| find(text, depth + 1, fed))
+            }
+        }
         _ => None,
     }
 }
@@ -486,18 +598,12 @@ fn fed_kill(words: &[String], depth: usize) -> Option<ProcessKill> {
             if let Some(program) = judge(program, &words[at + 1..], true) {
                 return Some(ProcessKill { program });
             }
-            find(&quoted(&words[at..]), depth + 1)
+            find(&quoted(&words[at..]), depth + 1, true)
         }
-        Some(FedProgram::Shell(text)) => find(&text, depth + 1),
+        // The mark stays through a shell body and a second wrapper.
+        Some(FedProgram::Shell(text)) => find(&text, depth + 1, true),
         Some(FedProgram::Nothing) => None,
-        None => {
-            let line = words.join(" ");
-            let all = raw_words(&line);
-            KILLERS
-                .iter()
-                .find(|killer| all.contains(killer))
-                .map(|program| ProcessKill { program })
-        }
+        None => fed_raw(&words.join(" ")),
     }
 }
 
@@ -789,6 +895,7 @@ fn kill_literal(args: &[String]) -> Result<(), &'static str> {
                 }
             }
             "--" => {}
+            "-n0" => at = 1,
             flag if flag.starts_with('-') && flag.len() > 1 => {
                 if signal_name(&flag[1..]) {
                     at = 1;
@@ -803,6 +910,10 @@ fn kill_literal(args: &[String]) -> Result<(), &'static str> {
         at += 1;
     }
     let operands = args.get(at..).unwrap_or_default();
+    if signal_zero(args) && !operands.is_empty() && operands.iter().all(|word| probe_operand(word))
+    {
+        return Ok(());
+    }
     if operands.is_empty() {
         return Err("it takes its process numbers from its input, as under `xargs`");
     }
@@ -818,6 +929,42 @@ fn kill_literal(args: &[String]) -> Result<(), &'static str> {
         }
     }
     Ok(())
+}
+
+/// Whether the first option of a `kill` sends signal 0, which ends nothing
+/// and only asks whether the process exists: `-0`, `-s 0`, `-n 0`, `-n0`,
+/// `--signal 0` or `--signal=0`.
+fn signal_zero(args: &[String]) -> bool {
+    match args {
+        [flag, value, ..] if matches!(flag.as_str(), "-s" | "-n" | "--signal") => value == "0",
+        [flag, ..] => matches!(flag.as_str(), "-0" | "-n0" | "--signal=0"),
+        [] => false,
+    }
+}
+
+/// An operand of `kill -0`: a literal process number, a job of the shell,
+/// or one stored number, `$name`, `${name}` or `$!`. A word that starts with
+/// `-` is not one: the shell's `kill` reads a later `-s 9` as a new signal.
+fn probe_operand(word: &str) -> bool {
+    let word = word
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .unwrap_or(word);
+    let name = |text: &str| {
+        !text.is_empty()
+            && !text.starts_with(|c: char| c.is_ascii_digit())
+            && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    literal_number(word, true)
+        || job_spec(word)
+        || word == "$!"
+        || word.strip_prefix('$').is_some_and(|rest| {
+            name(rest)
+                || rest
+                    .strip_prefix('{')
+                    .and_then(|rest| rest.strip_suffix('}'))
+                    .is_some_and(name)
+        })
 }
 
 /// `pkill` short options that take a value: the rest of the word or the next one.
@@ -1022,6 +1169,15 @@ pub(crate) const REFUSED_FORMS: &[&str] = &[
     "pgrep name | xargs nice --adjustment 5 kill 123",
     "setsid pkill -f cargo",
     "watch 'pkill -f cargo'",
+    "pgrep name | xargs sh -c 'kill 123'",
+    "pgrep name | xargs sh -c 'nohup kill 123'",
+    "pgrep name | xargs setsid kill 123",
+    "pgrep name | xargs flock /tmp/build.lock kill 123",
+    "pgrep name | xargs kill -0",
+    "kill -0 -s 9 $pid",
+    "kill -0 -s KILL 12345",
+    "kill -9 ${pid}",
+    "kill -TERM $!",
 ];
 
 #[cfg(test)]
@@ -1066,6 +1222,19 @@ pub(crate) const ALLOWED_FORMS: &[&str] = &[
     "printf '%s\\n' notes.txt | xargs timeout --signal=TERM 5 grep kill",
     "find . -name '*.log' -exec rm {} ;",
     "watch 'kill 12345'",
+    "printf '%s\\n' notes.txt | xargs sh -c 'grep -c pkill \"$@\"' _",
+    "kill -0 12345",
+    "kill -0 $pid",
+    "kill -0 \"$pid\"",
+    "kill -0 ${pid}",
+    "kill -0 $!",
+    "kill -0 -- $pid",
+    "kill -s 0 \"$PID\"",
+    "kill -n 0 $pid",
+    "kill -n0 $pid",
+    "kill --signal 0 $pid",
+    "kill --signal=0 $pid",
+    "if kill -0 \"$pid\" 2>/dev/null; then echo up; fi",
 ];
 
 #[cfg(test)]
@@ -1130,6 +1299,65 @@ mod tests {
             "import subprocess; subprocess.run(['kill 12345'], shell=True)",
         ] {
             assert_eq!(inline_kill(code), None, "found: {code}");
+        }
+    }
+
+    /// TSK-1830 second read, point 1: a carried command that was read and
+    /// kills nothing is allowed, even when a killer's name stands in it as a
+    /// search text, a file name or a message; the raw text decides only a
+    /// carrier that could not be read.
+    #[test]
+    fn a_carried_command_read_as_harmless_is_allowed() {
+        for form in [
+            "setsid grep -n pkill notes.txt",
+            "setsid grep -rn killall docs",
+            "unbuffer cat notes/killall",
+            "setsid cat logs/pkill",
+            "flock /tmp/build.lock echo 'pkill is refused here'",
+            "flock /tmp/build.lock printf '%s\\n' 'do not use killall'",
+            "watch 'grep -c killall notes.txt'",
+            "find . -name '*.md' -exec grep -l pkill {} +",
+        ] {
+            assert_eq!(process_kill(form), None, "found: {form}");
+        }
+        for form in [
+            "setsid killall node",
+            "flock /tmp/build.lock pkill -f cargo",
+            "unbuffer pkill -f cargo",
+            "find . -exec killall {} +",
+        ] {
+            assert!(process_kill(form).is_some(), "not found: {form}");
+        }
+    }
+
+    /// TSK-1830 second read, point 2: a call written inside a string
+    /// literal or a comment, as documentation or a log line shows one, is
+    /// text; the same call as code still refuses.
+    #[test]
+    fn a_call_inside_a_string_or_a_comment_is_text() {
+        for code in [
+            "print(\"run os.system('pkill -f cargo') to end it\")",
+            "log.info(\"subprocess.run(['killall', 'node']) failed\")",
+            "import logging; logging.warning('never os.system(\"pkill -f cargo\")')",
+            "# os.system('pkill -f cargo')\nprint('ok')",
+            "x = 1  # subprocess.run(['pkill', 'x'])",
+            "\"\"\"Never call os.system(\"pkill -f cargo\") here.\"\"\"\nimport os",
+            "'''Do not run os.system('killall node').'''\nprint(1)",
+            "// execSync('pkill -f cargo')\nconsole.log('ok')",
+            "/* require('child_process').execSync('killall node') */\nconsole.log(1)",
+            "console.log(\"execSync('pkill -f cargo') is refused\")",
+            "print 'system(\"killall node\")';",
+        ] {
+            assert_eq!(inline_kill(code), None, "found: {code}");
+        }
+        for code in [
+            "print('stop'); import os; os.system('pkill -f cargo')  # end it",
+            "n = 7 // 2; import os; os.system('pkill -f cargo')",
+            "class A { #x = 1; run() { require('child_process').execSync('pkill a') } }",
+            "print(\"unclosed); import os; os.system('pkill -f cargo')",
+            "# a note\nimport os; os.system('killall node')",
+        ] {
+            assert!(inline_kill(code).is_some(), "not found: {code}");
         }
     }
 
