@@ -3249,7 +3249,9 @@ os._exit(0)
         let first = results[0].as_ref().unwrap();
         assert!(dir.path().join("first.txt").exists(), "{first:?}");
         assert!(first.termination_unconfirmed, "{first:?}");
-        assert_ne!(first.exit_code, 0, "{first:?}");
+        // The target's own exit code is reported, never replaced by -1
+        // (TSK-1812); the status alone carries the incomplete cleanup.
+        assert_eq!(first.exit_code, 0, "{first:?}");
         assert_eq!(first.status(), TargetStatus::CleanupIncomplete, "{first:?}");
         assert!(
             first

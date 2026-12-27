@@ -54,9 +54,13 @@ Five classes cover every managed path.
 | Engine-generated | `.codeflow/manifest.json`, `.codeflow/.baseline/`, `status` / `orient` views | Rewritten by the binary; never hand-edit |
 
 `CHANGELOG.md` and `changelog.d/` belong to no class; they are yours. The first
-`init` creates them unless the top folder already holds release notes, and it
-never replaces a file or folder of yours with one of these names. `update`
-never touches them, and a project set up earlier does not get them.
+`init` creates them unless the top folder already holds release notes. A
+`CHANGELOG.md` that is empty, or that holds only the beginning of CodeFlow's
+own template, for example its heading, is completed: your text stays and the
+rest is added. `init` changes no other file or folder of yours with one of
+these names. Wait until any `init` has ended before you save an entry: a save
+made between its last look at the file and its write is lost. `update` never
+touches them, and a project set up earlier does not get them.
 
 Where project facts live:
 

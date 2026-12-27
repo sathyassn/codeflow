@@ -180,6 +180,7 @@ the warning, which stays until the task is closed.
 | **`codeflow integrate` runs the full test for every landing** | A setting for each branch comes with 4.5.0 |
 | **On a public GitHub repository the policy check may not run.** [GitHub announced](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2) that it blocks the trigger, `pull_request_target`, by default from 2 December 2026. In an affected repository a pull request that needs the check cannot merge | First make sure that your `codeflow-policy.yml` never runs code of a pull request with secrets or a strong token. The shipped file only reads that code as data. Then an administrator allows the event for this one workflow |
 | **At the minimal tier two separate checkouts can give the same task number,** because `codeflow task new` there sees only the records in its own checkout | Bring your branch up to date with the latest task records before you ask for a number. Two separate checkouts can still get the same one. The repair has no day yet |
+| **In Comment mode a page inside a frame can open a comment chip by itself,** when it takes the focus | Press Escape. No text is lost and nothing is sent. Better with 4.4.0 |
 | **The board cannot set a card to "Done" by hand** | Close the task with its proof. This is on purpose |
 | **On native Windows there is less protection** than on macOS and Linux | See [the comparison](../harness-posture.md) |
 

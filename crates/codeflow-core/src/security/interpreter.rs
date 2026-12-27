@@ -5508,6 +5508,11 @@ mod tests {
             }
             assert!(crate::hooks::any_blocking(&named), "{command}: {named:?}");
             assert_eq!(named.len(), plain.len(), "{command}: {named:?} {plain:?}");
+            // `src/app.py` exists in the fixture. Without Unix modes and a
+            // link count an existing file is never shown to be plain
+            // (`prose::writes_are_plain_files`), so off Unix that line keeps
+            // its own words and only the lines writing a new file name the tool.
+            let shown_plain = cfg!(unix) || !command.contains("src/app.py");
             for (named, plain) in named.iter().zip(&plain) {
                 assert_eq!(
                     (&named.rule, named.level, &named.message, named.level_fixed),
@@ -5515,11 +5520,12 @@ mod tests {
                     "{command}"
                 );
                 assert!(!plain.remedy.contains(form), "{command}: {plain:?}");
-                assert_eq!(
-                    named.remedy.to_string(),
-                    format!("{form}. Also, {}", plain.remedy),
-                    "{command}"
-                );
+                let expected = if shown_plain {
+                    format!("{form}. Also, {}", plain.remedy)
+                } else {
+                    plain.remedy.to_string()
+                };
+                assert_eq!(named.remedy.to_string(), expected, "{command}");
             }
         }
     }

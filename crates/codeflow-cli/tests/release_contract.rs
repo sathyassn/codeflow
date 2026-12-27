@@ -486,16 +486,16 @@ fn linked_repository_path(file: &str, target: &str) -> Option<String> {
 fn kept_markdown_does_not_link_into_the_evidence_the_archive_leaves_out() {
     // `source.tar.gz` leaves out docs/verification/, so a relative link into
     // it breaks for everyone who reads the archive. Point at the published
-    // copy on `main` instead. CHANGELOG.md is exempt: the release tree check
-    // keeps its published sections byte-identical to the public source, so the
-    // one link in the 3.0.0 section waits for a dated erratum.
+    // copy on `main` instead. CHANGELOG-ARCHIVE.md is exempt: `release.py`
+    // refuses any change to it, so the links its old sections hold stay as
+    // they are. CHANGELOG.md is checked like every other file.
     let tracked = workspace_output(
         "git",
         &["-c", "core.quotePath=false", "ls-files", "-z", "--", "*.md"],
     );
     let mut broken = Vec::new();
     for file in tracked.split('\0').filter(|name| !name.is_empty()) {
-        if file.starts_with("docs/verification/") || file == "CHANGELOG.md" {
+        if file.starts_with("docs/verification/") || file == "CHANGELOG-ARCHIVE.md" {
             continue;
         }
         let Ok(text) = fs::read_to_string(workspace_root().join(file)) else {

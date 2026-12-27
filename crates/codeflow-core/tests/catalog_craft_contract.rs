@@ -33,7 +33,7 @@ fn plan_synthesizes_settled_ground_and_asks_only_live_questions() {
         "assets/base/agents/skills/cf-plan/SKILL.md",
         &[
             "synthesize that settled ground",
-            "Still ask every *live* operator-owned question the brief and the plan do not answer",
+            "but every *live* operator-owned question the brief and plan leave open, all unblocked ones in one round",
         ],
     );
 }
