@@ -263,35 +263,52 @@ enum BlobMeta {
     Broken,
 }
 
-type IdTreeEntries = HashMap<Rc<str>, Vec<(String, Oid, Option<Rc<str>>)>>;
-type UidTreeEntries = HashMap<Rc<str>, Vec<(String, Oid, Rc<str>)>>;
-
 /// Inverted task index of one `project-management` tree, built once per tree
-/// OID and shared across every task queried against that tree.
+/// OID and shared across every task queried against that tree: what the
+/// exact reading of that tree says for any id is a lookup here. Entries are
+/// slots into the store's table of task files ([`RecordStore::slot`]), so a
+/// run that reads every tree of a long history keeps 8 bytes per task file
+/// and list for each distinct tree, never its paths (TSK-1835).
 struct TreeTaskIndex {
-    by_id: IdTreeEntries,
-    by_uid: UidTreeEntries,
-    unreadable: Vec<String>,
-    broken: Vec<(String, Oid)>,
+    /// `(id, slot)` for each file whose frontmatter names an id, sorted by
+    /// the id's symbol and in tree order within one id.
+    by_id: Box<[(u32, u32)]>,
+    /// `(uid, slot)` for each file that also names a uid, sorted likewise.
+    by_uid: Box<[(u32, u32)]>,
+    /// The first task file in tree order that cannot be read.
+    unreadable: Option<u32>,
+    /// Each task file that does not parse, in tree order.
+    broken: Box<[u32]>,
 }
+
+/// The slots `list` holds for `symbol`, in tree order.
+fn slots_for(list: &[(u32, u32)], symbol: u32) -> impl Iterator<Item = u32> + '_ {
+    let start = list.partition_point(|(held, _)| *held < symbol);
+    list[start..]
+        .iter()
+        .take_while(move |(held, _)| *held == symbol)
+        .map(|(_, slot)| *slot)
+}
+
+/// The commits one topological walk yields, newest first, and why it
+/// stopped before the end, when it did ([`RecordStore::order`]).
+struct Order {
+    commits: Vec<Oid>,
+    end: Option<String>,
+}
+
+/// Walk orders kept at once beyond those that hide nothing; a task's own
+/// walks past its holders hide commits only it names.
+const ORDERS_KEPT: usize = 64;
 
 /// Single-pass inverted summary of every task blob reachable from a set of
 /// judged tips (`hide.is_empty()`), used to answer absence and clean-history
 /// queries in O(1) across all tasks of a run (TSK-1760).
 struct HistorySummary {
     /// True when any commit hits a shallow boundary, fails tree listing, or
-    /// holds an unreadable task blob; callers fall back to the exact
+    /// holds an unreadable/broken task blob; callers fall back to the exact
     /// per-commit walk so every refusal message is preserved verbatim.
     has_anomaly: bool,
-    /// Every task file (path and blob) in the history that does not parse.
-    /// Only a task such a file may be makes callers walk
-    /// ([`RecordStore::summary_answers`]).
-    broken: HashSet<(String, Oid)>,
-    /// True when an entry in the history named like a task file is not a
-    /// file, such as a directory, empty or not. A walk reads it as an
-    /// unreadable record of any task ([`RecordStore::held_at`]); the diffs
-    /// here see only the files in it. Read only when `broken` is not empty.
-    record_dir: bool,
     ids_seen: HashSet<Rc<str>>,
     uids_seen: HashSet<Rc<str>>,
     uids_by_id: HashMap<Rc<str>, BTreeSet<Rc<str>>>,
@@ -349,14 +366,25 @@ pub(super) struct RecordStore<'r> {
     history_summaries: HashMap<Vec<Oid>, Rc<HistorySummary>>,
     /// Outside-ref completion indexes keyed by `(head, replaced)`.
     outside_indexes: HashMap<(Oid, Option<Replaced>), Result<Rc<OutsideIndex>, String>>,
-    /// Per-task history walks started by [`Self::walk`] and
-    /// [`Self::first_holder`].
+    /// Each name a tree index refers to (path, id or uid), by symbol.
+    names: Vec<Rc<str>>,
+    /// The symbol of each name in `names`.
+    symbols: HashMap<Rc<str>, u32>,
+    /// Each task file seen in a tree index, as path symbol and blob.
+    slots: Vec<(u32, Oid)>,
+    /// The slot of each `(path symbol, blob)` in `slots`.
+    slot_of: HashMap<(u32, Oid), u32>,
+    /// The commits of each topological walk, by `(push, hide)`.
+    orders: HashMap<(Vec<Oid>, Vec<Oid>), Rc<Order>>,
+    /// Test only: tree indexes and walk orders built.
     #[cfg(test)]
-    history_walks: usize,
-    /// Test only: walk wherever a broken task file is in the history, as
-    /// before the summary answered there, to compare the two answers.
+    tree_reads: usize,
     #[cfg(test)]
-    exact: bool,
+    order_builds: usize,
+    /// Test only: build a fresh walk on every use, as before orders were
+    /// kept, to compare the two.
+    #[cfg(test)]
+    fresh_walks: bool,
 }
 
 impl<'r> RecordStore<'r> {
@@ -391,11 +419,110 @@ impl<'r> RecordStore<'r> {
             introduced: HashMap::new(),
             history_summaries: HashMap::new(),
             outside_indexes: HashMap::new(),
+            names: Vec::new(),
+            symbols: HashMap::new(),
+            slots: Vec::new(),
+            slot_of: HashMap::new(),
+            orders: HashMap::new(),
             #[cfg(test)]
-            history_walks: 0,
+            tree_reads: 0,
             #[cfg(test)]
-            exact: false,
+            order_builds: 0,
+            #[cfg(test)]
+            fresh_walks: false,
         }
+    }
+
+    /// The symbol of `name`, given once per run.
+    fn symbol(&mut self, name: &str) -> u32 {
+        if let Some(&symbol) = self.symbols.get(name) {
+            return symbol;
+        }
+        let symbol = u32::try_from(self.names.len()).expect("fewer than 2^32 names in one run");
+        let name: Rc<str> = Rc::from(name);
+        self.names.push(Rc::clone(&name));
+        self.symbols.insert(name, symbol);
+        symbol
+    }
+
+    /// The slot of the task file `path` with `blob`, given once per run.
+    fn slot(&mut self, path: &str, blob: Oid) -> u32 {
+        let key = (self.symbol(path), blob);
+        if let Some(&slot) = self.slot_of.get(&key) {
+            return slot;
+        }
+        let slot = u32::try_from(self.slots.len()).expect("fewer than 2^32 task files in one run");
+        self.slots.push(key);
+        self.slot_of.insert(key, slot);
+        slot
+    }
+
+    /// The path and blob of `slot`.
+    fn slot_entry(&self, slot: u32) -> (Rc<str>, Oid) {
+        let (path, blob) = self.slots[slot as usize];
+        (Rc::clone(&self.names[path as usize]), blob)
+    }
+
+    /// The commits a topological walk from `push`, hiding `hide`, yields,
+    /// newest first, and the refusal it stops at, read once per run for
+    /// each `(push, hide)` and shared by every task. Each use first makes
+    /// the commit-graph check that starts a fresh walk, so a change to that
+    /// metadata refuses as the fresh walk would.
+    fn order(&mut self, push: &[Oid], hide: &[Oid]) -> Rc<Order> {
+        let unreadable =
+            |error: git2::Error| format!("cannot read the history: {}", error.message());
+        if let Err(error) = history::check(self.repo) {
+            return Rc::new(Order {
+                commits: Vec::new(),
+                end: Some(unreadable(error)),
+            });
+        }
+        let key = (push.to_vec(), hide.to_vec());
+        #[cfg(test)]
+        let kept = !self.fresh_walks;
+        #[cfg(not(test))]
+        let kept = true;
+        if let Some(order) = self.orders.get(&key).filter(|_| kept) {
+            return Rc::clone(order);
+        }
+        #[cfg(test)]
+        {
+            self.order_builds += 1;
+        }
+        let mut order = Order {
+            commits: Vec::new(),
+            end: None,
+        };
+        let walk = history::revwalk(self.repo).and_then(|mut walk| {
+            walk.set_sorting(git2::Sort::TOPOLOGICAL)?;
+            for point in push {
+                walk.push(*point)?;
+            }
+            for point in hide {
+                walk.hide(*point)?;
+            }
+            Ok(walk)
+        });
+        match walk {
+            Ok(walk) => {
+                for commit in walk {
+                    match commit {
+                        Ok(commit) => order.commits.push(commit),
+                        Err(error) => {
+                            order.end = Some(unreadable(error));
+                            break;
+                        }
+                    }
+                }
+            }
+            Err(error) => order.end = Some(unreadable(error)),
+        }
+        let order = Rc::new(order);
+        if self.orders.len() >= ORDERS_KEPT {
+            self.orders.retain(|(_, hide), _| hide.is_empty());
+        }
+        self.orders.insert(key, Rc::clone(&order));
+        order
     }
 
     fn pm_tree_of(&mut self, commit: Oid) -> Result<Option<Oid>, String> {
@@ -452,35 +579,39 @@ impl<'r> RecordStore<'r> {
         if let Some(index) = self.tree_indexes.get(&records) {
             return Ok(Rc::clone(index));
         }
-        let entries = self.entries_of(commit, records)?;
-        let mut by_id: IdTreeEntries = HashMap::new();
-        let mut uid_map: UidTreeEntries = HashMap::new();
-        let mut unreadable = Vec::new();
+        // Listed without keeping the list: the index keeps all it needs.
+        let entries = self.list_entries(commit, records)?;
+        #[cfg(test)]
+        {
+            self.tree_reads += 1;
+        }
+        let mut by_id = Vec::new();
+        let mut by_uid = Vec::new();
+        let mut unreadable = None;
         let mut broken = Vec::new();
-        for (path, blob) in entries.iter() {
+        for (path, blob) in &entries {
+            let slot = self.slot(path, *blob);
             match self.blob_meta(*blob) {
                 BlobMeta::Valid { id, uid } => {
-                    by_id.entry(Rc::clone(&id)).or_default().push((
-                        path.clone(),
-                        *blob,
-                        uid.clone(),
-                    ));
+                    by_id.push((self.symbol(&id), slot));
                     if let Some(uid) = uid {
-                        uid_map
-                            .entry(uid)
-                            .or_default()
-                            .push((path.clone(), *blob, id));
+                        by_uid.push((self.symbol(&uid), slot));
                     }
                 }
-                BlobMeta::Unreadable => unreadable.push(path.clone()),
-                BlobMeta::Broken => broken.push((path.clone(), *blob)),
+                BlobMeta::Unreadable => {
+                    unreadable.get_or_insert(slot);
+                }
+                BlobMeta::Broken => broken.push(slot),
             }
         }
+        // A stable sort keeps tree order within one id.
+        by_id.sort_by_key(|(symbol, _)| *symbol);
+        by_uid.sort_by_key(|(symbol, _)| *symbol);
         let index = Rc::new(TreeTaskIndex {
-            by_id,
-            by_uid: uid_map,
+            by_id: by_id.into(),
+            by_uid: by_uid.into(),
             unreadable,
-            broken,
+            broken: broken.into(),
         });
         self.tree_indexes.insert(records, Rc::clone(&index));
         Ok(index)
@@ -504,24 +635,20 @@ impl<'r> RecordStore<'r> {
         let Ok(index) = self.tree_index_of(at, records) else {
             return super::acceptance::Presence::Unreadable;
         };
-        if !index.unreadable.is_empty() || !index.broken.is_empty() {
+        if index.unreadable.is_some() || !index.broken.is_empty() {
             return super::acceptance::Presence::Unreadable;
         }
-        let found = index
-            .by_id
-            .get(id)
-            .and_then(|list| list.first().map(|(p, b, _)| (p.clone(), *b)))
-            .or_else(|| {
-                uid.and_then(|uid| {
-                    index
-                        .by_uid
-                        .get(uid)
-                        .and_then(|list| list.first().map(|(p, b, _)| (p.clone(), *b)))
-                })
-            });
-        let Some((path, blob)) = found else {
+        let first = |list: &[(u32, u32)], name: &str| {
+            self.symbols
+                .get(name)
+                .and_then(|symbol| slots_for(list, *symbol).next())
+        };
+        let found =
+            first(&index.by_id, id).or_else(|| uid.and_then(|uid| first(&index.by_uid, uid)));
+        let Some(slot) = found else {
             return super::acceptance::Presence::Absent;
         };
+        let (path, blob) = self.slot_entry(slot);
         let Some(text) = self.text(blob) else {
             return super::acceptance::Presence::Unreadable;
         };
@@ -548,7 +675,8 @@ impl<'r> RecordStore<'r> {
         }
         let tree_index = self.tree_index_of(commit, records)?;
         let mut held = Held::default();
-        if let Some(path) = tree_index.unreadable.first() {
+        if let Some(slot) = tree_index.unreadable {
+            let (path, _) = self.slot_entry(slot);
             held.doubt.get_or_insert(format!(
                 "{path} at {commit} cannot be read, so whether it is this task cannot be told"
             ));
@@ -556,7 +684,9 @@ impl<'r> RecordStore<'r> {
         if held.doubt.is_none() && !tree_index.broken.is_empty() {
             let identity = (task.id.clone(), task.uid.clone());
             let mut spells = self.spells.remove(&identity).unwrap_or_default();
-            for (path, blob) in &tree_index.broken {
+            for slot in &tree_index.broken {
+                let (path, blob) = self.slot_entry(*slot);
+                let blob = &blob;
                 let own = path
                     .rsplit('/')
                     .next()
@@ -581,24 +711,33 @@ impl<'r> RecordStore<'r> {
         }
         // Collect matching valid entries from `by_id` and `by_uid` without
         // scanning unrelated task files in this tree.
-        let mut matches: Vec<(String, Oid, bool, Option<Rc<str>>)> = Vec::new();
-        if let Some(by_id) = tree_index.by_id.get(task.id.as_str()) {
-            for (path, blob, uid) in by_id {
-                matches.push((path.clone(), *blob, true, uid.clone()));
+        let mut matches: Vec<(u32, bool, Option<Rc<str>>)> = Vec::new();
+        if let Some(symbol) = self.symbols.get(task.id.as_str()).copied() {
+            for slot in slots_for(&tree_index.by_id, symbol) {
+                let (_, blob) = self.slot_entry(slot);
+                let uid = match self.blob_meta(blob) {
+                    BlobMeta::Valid { uid, .. } => uid,
+                    BlobMeta::Unreadable | BlobMeta::Broken => None,
+                };
+                matches.push((slot, true, uid));
             }
         }
         if let Some(task_uid) = task.uid.as_deref() {
-            if let Some(by_uid) = tree_index.by_uid.get(task_uid) {
-                for (path, blob, id) in by_uid {
-                    if id.as_ref() != task.id.as_str()
-                        && !matches.iter().any(|(p, b, _, _)| p == path && b == blob)
-                    {
-                        matches.push((path.clone(), *blob, false, Some(Rc::from(task_uid))));
+            if let Some(symbol) = self.symbols.get(task_uid).copied() {
+                for slot in slots_for(&tree_index.by_uid, symbol) {
+                    let (_, blob) = self.slot_entry(slot);
+                    let other_id = match self.blob_meta(blob) {
+                        BlobMeta::Valid { id, .. } => id.as_ref() != task.id.as_str(),
+                        BlobMeta::Unreadable | BlobMeta::Broken => true,
+                    };
+                    if other_id && !matches.iter().any(|(held, _, _)| *held == slot) {
+                        matches.push((slot, false, Some(Rc::from(task_uid))));
                     }
                 }
             }
         }
-        for (path, blob, same_id, uid) in matches {
+        for (slot, same_id, uid) in matches {
+            let (path, blob) = self.slot_entry(slot);
             let Some(text) = self.text(blob) else {
                 held.doubt.get_or_insert(format!(
                     "{path} at {commit} cannot be read, so whether it is this task cannot be told"
@@ -634,7 +773,11 @@ impl<'r> RecordStore<'r> {
                 task.id
             ));
         }
-        self.held.insert(key, held.clone());
+        // A tree that holds nothing of the task is a few lookups to read
+        // again; keeping that answer would grow with trees times tasks.
+        if !held.records.is_empty() || !held.uids.is_empty() || held.doubt.is_some() {
+            self.held.insert(key, held.clone());
+        }
         Ok(held)
     }
 
@@ -651,48 +794,10 @@ impl<'r> RecordStore<'r> {
         summary
     }
 
-    /// Whether `summary` may answer for `task` in place of a walk: it saw
-    /// no anomaly, and with a task file in that history that does not
-    /// parse, the summary answers only where a walk gives the same answer.
-    /// That is a task the history holds no record of, in a history with no
-    /// directory named like a task file, when no such broken file may be
-    /// this task: the test [`Self::held_at`] applies to each (its own file
-    /// name, or text that may spell it). One such file anywhere in the
-    /// history then no longer makes every new task walk the whole history.
-    fn summary_answers(&mut self, summary: &HistorySummary, task: &Identity) -> bool {
-        if summary.has_anomaly {
-            return false;
-        }
-        if summary.broken.is_empty() {
-            return true;
-        }
-        #[cfg(test)]
-        if self.exact {
-            return false;
-        }
-        let held = summary.ids_seen.contains(task.id.as_str())
-            || task
-                .uid
-                .as_deref()
-                .is_some_and(|uid| summary.uids_seen.contains(uid));
-        if summary.record_dir || held {
-            return false;
-        }
-        summary.broken.iter().all(|(path, blob)| {
-            let own = path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case(&task.own_file));
-            !own && self.text(*blob).is_some_and(|text| !may_spell(&text, task))
-        })
-    }
-
     #[allow(clippy::too_many_lines)]
     fn build_history_summary(&mut self, tips: &[Oid]) -> HistorySummary {
         let mut summary = HistorySummary {
             has_anomaly: false,
-            broken: HashSet::new(),
-            record_dir: false,
             ids_seen: HashSet::new(),
             uids_seen: HashSet::new(),
             uids_by_id: HashMap::new(),
@@ -758,11 +863,7 @@ impl<'r> RecordStore<'r> {
                         }
                         true
                     }
-                    BlobMeta::Broken => {
-                        summary.broken.insert((path.to_string(), blob));
-                        true
-                    }
-                    BlobMeta::Unreadable => {
+                    BlobMeta::Unreadable | BlobMeta::Broken => {
                         summary.has_anomaly = true;
                         false
                     }
@@ -793,13 +894,11 @@ impl<'r> RecordStore<'r> {
         }
         // Diff only `project-management/` across commits whose `pm_tree` changed
         // relative to their first parent (or root commits).
-        let mut pms: HashSet<Oid> = HashSet::new();
         for commit_oid in commits {
             let Ok(commit_pm) = self.pm_tree_of(commit_oid) else {
                 summary.has_anomaly = true;
                 return summary;
             };
-            pms.extend(commit_pm);
             let Ok(commit) = self.repo.find_commit(commit_oid) else {
                 summary.has_anomaly = true;
                 return summary;
@@ -864,55 +963,7 @@ impl<'r> RecordStore<'r> {
                 }
             }
         }
-        // Only a broken record makes the summary rely on this.
-        if !summary.broken.is_empty() {
-            match self.record_dir_in(&pms) {
-                Some(found) => summary.record_dir = found,
-                None => summary.has_anomaly = true,
-            }
-        }
         summary
-    }
-
-    /// Whether a task directory of the `project-management` trees `pms`
-    /// holds an entry named like a task file that is not a file, empty
-    /// trees included, which the diffs above cannot see. Each directory is
-    /// read once; `None` when one cannot be read, as a walk could not.
-    fn record_dir_in(&self, pms: &HashSet<Oid>) -> Option<bool> {
-        let repo = self.repo;
-        let sub = |tree: &git2::Tree<'_>, name: &str| {
-            tree.get_name(name)
-                .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
-                .map(|entry| entry.id())
-        };
-        let (mut epics_seen, mut dirs) = (HashSet::new(), HashSet::new());
-        for pm in pms {
-            let tree = repo.find_tree(*pm).ok()?;
-            dirs.extend(sub(&tree, "tasks"));
-            if let Some(epics) = sub(&tree, "epics").filter(|id| epics_seen.insert(*id)) {
-                for epic in &repo.find_tree(epics).ok()? {
-                    if epic.kind() == Some(git2::ObjectType::Tree) && epics_seen.insert(epic.id()) {
-                        dirs.extend(sub(&repo.find_tree(epic.id()).ok()?, "tasks"));
-                    }
-                }
-            }
-        }
-        for dir in dirs {
-            for entry in &repo.find_tree(dir).ok()? {
-                if entry.kind() != Some(git2::ObjectType::Blob)
-                    && crate::git::GitName::from_bytes(entry.name_bytes())
-                        .rule_text()
-                        .is_ok_and(|name| {
-                            super::work_start::record_kind_for_tree_path(&format!(
-                                "project-management/tasks/{name}"
-                            )) == Some(RecordKind::Task)
-                        })
-                {
-                    return Some(true);
-                }
-            }
-        }
-        Some(false)
     }
 
     fn outside_index(
@@ -1073,15 +1124,24 @@ impl<'r> RecordStore<'r> {
         if let Some(entries) = self.entries.get(&records) {
             return Ok(Rc::clone(entries));
         }
+        let found: Rc<[(String, Oid)]> = self.list_entries(commit, records)?.into();
+        self.entries.insert(records, Rc::clone(&found));
+        Ok(found)
+    }
+
+    /// The task entries of the `project-management` tree `records` at
+    /// `commit`, listed afresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the tree or its entries cannot be read.
+    fn list_entries(&self, commit: Oid, records: Oid) -> Result<Vec<(String, Oid)>, String> {
         let tree = self
             .repo
             .find_tree(records)
             .map_err(|error| format!("cannot read the records at {commit}: {}", error.message()))?;
-        let found: Rc<[(String, Oid)]> = super::acceptance::task_entries_in(self.repo, &tree)
-            .map_err(|reason| format!("cannot read the records at {commit}: {reason}"))?
-            .into();
-        self.entries.insert(records, Rc::clone(&found));
-        Ok(found)
+        super::acceptance::task_entries_in(self.repo, &tree)
+            .map_err(|reason| format!("cannot read the records at {commit}: {reason}"))
     }
 
     /// The text of `blob`, read once per run; `None` when the object
@@ -1152,7 +1212,7 @@ impl<'r> RecordStore<'r> {
         // single-pass `HistorySummary` for `push` before walking all commits.
         if hide.is_empty() && self.overlay.is_none() {
             let summary = self.history_summary(push);
-            if self.summary_answers(&summary, task) {
+            if !summary.has_anomaly {
                 let id_present = summary.ids_seen.contains(task.id.as_str());
                 let uid_present = task
                     .uid
@@ -1204,40 +1264,9 @@ impl<'r> RecordStore<'r> {
                 }
             }
         }
-        #[cfg(test)]
-        {
-            self.history_walks += 1;
-        }
-        let unreadable =
-            |error: git2::Error| format!("cannot read the history: {}", error.message());
-        let walk = match history::revwalk(self.repo)
-            .map_err(unreadable)
-            .and_then(|mut walk| {
-                walk.set_sorting(git2::Sort::TOPOLOGICAL)
-                    .map_err(unreadable)?;
-                for point in push {
-                    walk.push(*point).map_err(unreadable)?;
-                }
-                for point in hide {
-                    walk.hide(*point).map_err(unreadable)?;
-                }
-                Ok(walk)
-            }) {
-            Ok(walk) => walk,
-            Err(reason) => {
-                found.doubt.get_or_insert(reason);
-                return found;
-            }
-        };
+        let order = self.order(push, hide);
         let mut uids: BTreeSet<String> = task.uid.iter().cloned().collect();
-        for commit in walk {
-            let commit = match commit {
-                Ok(commit) => commit,
-                Err(error) => {
-                    found.doubt.get_or_insert(unreadable(error));
-                    return found;
-                }
-            };
+        for &commit in &order.commits {
             if self.boundary.contains(&commit) {
                 found.doubt.get_or_insert(format!(
                     "this clone is shallow at {commit}, so the history before it cannot be read; fetch it in full (`git fetch --unshallow`)"
@@ -1265,6 +1294,9 @@ impl<'r> RecordStore<'r> {
                 found.witness = Some(commit);
                 return found;
             }
+        }
+        if let Some(reason) = &order.end {
+            found.doubt.get_or_insert(reason.clone());
         }
         found
     }
@@ -1800,7 +1832,7 @@ impl<'r> RecordStore<'r> {
     ) -> Result<Option<(Oid, Oid, Rc<RecordView>)>, String> {
         if hide.is_empty() && self.overlay.is_none() {
             let summary = self.history_summary(judged);
-            if self.summary_answers(&summary, task)
+            if !summary.has_anomaly
                 && !summary.ids_seen.contains(task.id.as_str())
                 && task
                     .uid
@@ -1810,28 +1842,16 @@ impl<'r> RecordStore<'r> {
                 return Ok(None);
             }
         }
-        #[cfg(test)]
-        {
-            self.history_walks += 1;
-        }
-        let unreadable =
-            |error: git2::Error| format!("cannot read the history: {}", error.message());
-        let mut walk = history::revwalk(self.repo).map_err(unreadable)?;
-        walk.set_sorting(git2::Sort::TOPOLOGICAL)
-            .map_err(unreadable)?;
-        for point in judged {
-            walk.push(*point).map_err(unreadable)?;
-        }
-        for point in hide {
-            walk.hide(*point).map_err(unreadable)?;
-        }
+        let order = self.order(judged, hide);
         let mut uids: BTreeSet<String> = task.uid.iter().cloned().collect();
-        for commit in walk {
-            let commit = commit.map_err(unreadable)?;
+        for &commit in &order.commits {
             let held = self.history_at(task, commit, &mut uids)?;
             if let Some((blob, record)) = held.records.into_iter().next() {
                 return Ok(Some((commit, blob, record)));
             }
+        }
+        if let Some(reason) = &order.end {
+            return Err(reason.clone());
         }
         Ok(None)
     }
@@ -3669,69 +3689,6 @@ mod tests {
         );
     }
 
-    /// A task file in the history that does not parse makes only the tasks
-    /// it may be walk the history (its own file name, or text that names
-    /// it). Every other task is answered from the history summary, so the
-    /// walks of a run do not grow with the number of tasks it judges.
-    #[test]
-    fn a_broken_record_in_the_history_walks_only_for_the_tasks_it_may_be() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        git(root, &["init", "-q", "-b", "main"]);
-        git(root, &["config", "user.email", "t@example.com"]);
-        git(root, &["config", "user.name", "t"]);
-        let tasks = root.join("project-management/tasks");
-        std::fs::create_dir_all(&tasks).unwrap();
-        let broken = tasks.join("TSK-999.md");
-        std::fs::write(
-            &broken,
-            "---\nid: TSK-999\nstatus: [broken\nsee: TSK-500\n---\n",
-        )
-        .unwrap();
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-q", "-m", "broken record"]);
-        for n in 0..3 {
-            let id = format!("TSK-10{n}");
-            std::fs::write(
-                tasks.join(format!("{id}.md")),
-                format!("---\nid: {id}\nstatus: todo\n---\n"),
-            )
-            .unwrap();
-            git(root, &["add", "-A"]);
-            git(root, &["commit", "-q", "-m", &id]);
-        }
-        std::fs::remove_file(&broken).unwrap();
-        git(root, &["add", "-A"]);
-        git(root, &["commit", "-q", "-m", "remove the broken record"]);
-        let repo = Repository::open(root).unwrap();
-        let head = repo.head().unwrap().peel_to_commit().unwrap().id();
-        let mut store = RecordStore::new(&repo);
-
-        for n in 0..40 {
-            let id = format!("TSK-2{n:03}");
-            let task = Identity::named(&id, None, &format!("{id}.md"));
-            assert!(matches!(store.recovered(&task, &[head]), Ok(None)), "{id}");
-            let walk = store.walk(&task, &[head], &[]);
-            assert!(walk.witness.is_none() && walk.doubt.is_none(), "{id}");
-        }
-        assert_eq!(store.history_walks, 0);
-
-        // The tasks the file may be still walk, and still refuse.
-        for id in ["TSK-999", "TSK-500"] {
-            let task = Identity::named(id, None, &format!("{id}.md"));
-            let before = store.history_walks;
-            let reason = store.recovered(&task, &[head]).err().unwrap_or_default();
-            assert!(reason.contains("does not parse"), "{id}: {reason}");
-            let walk = store.walk(&task, &[head], &[]);
-            assert!(
-                walk.doubt
-                    .is_some_and(|doubt| doubt.contains("does not parse")),
-                "{id}"
-            );
-            assert_eq!(store.history_walks, before + 2, "{id}");
-        }
-    }
-
     /// One commit of a made-up history: each path with its new text, or
     /// `None` to delete it.
     type Change<'a> = &'a [(&'a str, Option<&'a str>)];
@@ -3760,108 +3717,18 @@ mod tests {
             git(root, &["add", "-A"]);
             git(root, &["commit", "-q", "-m", &format!("step {n}")]);
         }
-        let head = Repository::open(root)
+        let head = head_of(root);
+        (dir, head)
+    }
+
+    fn head_of(root: &std::path::Path) -> Oid {
+        Repository::open(root)
             .unwrap()
             .head()
             .unwrap()
             .peel_to_commit()
             .unwrap()
-            .id();
-        (dir, head)
-    }
-
-    /// The answers of `recovered` and `walk` for one task.
-    type Answers = (Result<Option<String>, String>, Option<Oid>, Option<String>);
-
-    /// What `recovered` and `walk` answer for `id` at `head`, and how many
-    /// walks they took. `exact` walks wherever a broken record is in the
-    /// history, as before the summary answered there.
-    fn answers(root: &std::path::Path, head: Oid, id: &str, exact: bool) -> (Answers, usize) {
-        let repo = Repository::open(root).unwrap();
-        let mut store = RecordStore::new(&repo);
-        store.exact = exact;
-        let task = Identity::named(id, None, &format!("{id}.md"));
-        let recovered = store
-            .recovered(&task, &[head])
-            .map(|found| found.map(|record| record.content));
-        let walk = store.walk(&task, &[head], &[]);
-        ((recovered, walk.witness, walk.doubt), store.history_walks)
-    }
-
-    /// With a broken record in the history, the summary answers only where
-    /// the exact walk gives the same answer: each history here is judged
-    /// both ways for each task, and the answers agree.
-    #[test]
-    fn with_a_broken_record_the_summary_answers_as_the_exact_walk() {
-        const BROKEN: &str = "project-management/tasks/TSK-999.md";
-        const OWN: &str = "project-management/tasks/TSK-100.md";
-        const EPIC: &str = "project-management/epics/EPC-001/tasks/TSK-100.md";
-        const ESCAPED: &str = "project-management/epics/\u{e9}pic \"one\"\t/tasks/TSK-100.md";
-        const DIR: &str = "project-management/tasks/TSK-777.md/note.md";
-        const BAD: Option<&str> = Some("---\nid: TSK-999\nstatus: [broken\n---\n");
-        const TODO: Option<&str> = Some("---\nid: TSK-100\nstatus: todo\n---\n");
-        const CHANGED: Option<&str> = Some("---\nid: TSK-100\nstatus: in_progress\n---\n");
-        let histories: [(&str, Vec<Change<'_>>); 5] = [
-            (
-                "a directory named like a record",
-                vec![
-                    &[(BROKEN, BAD), (DIR, Some("Notes.\n"))],
-                    &[(BROKEN, None), (DIR, None)],
-                ],
-            ),
-            (
-                "a removed and restored record",
-                vec![
-                    &[(BROKEN, BAD), (OWN, TODO)],
-                    &[(OWN, None)],
-                    &[(OWN, TODO), (BROKEN, None)],
-                ],
-            ),
-            (
-                "a moved record",
-                vec![
-                    &[(BROKEN, BAD), (OWN, TODO)],
-                    &[(OWN, None), (EPIC, TODO), (BROKEN, None)],
-                ],
-            ),
-            (
-                "a double record",
-                vec![
-                    &[(BROKEN, BAD), (OWN, TODO), (EPIC, CHANGED)],
-                    &[(EPIC, None), (BROKEN, None)],
-                ],
-            ),
-            (
-                "an escaped file name",
-                vec![
-                    &[(BROKEN, BAD), (ESCAPED, TODO)],
-                    &[(ESCAPED, None), (BROKEN, None)],
-                ],
-            ),
-        ];
-        for (what, commits) in &histories {
-            let (dir, head) = made(commits);
-            for id in ["TSK-100", "TSK-200", "TSK-777", "TSK-999"] {
-                let (exact, _) = answers(dir.path(), head, id, true);
-                let (summary, _) = answers(dir.path(), head, id, false);
-                assert_eq!(summary, exact, "{what}: {id}");
-            }
-        }
-
-        // The directory: the exact walk refuses every task, so the summary
-        // must not answer for one.
-        let (dir, head) = made(&histories[0].1);
-        let ((recovered, _, doubt), walks) = answers(dir.path(), head, "TSK-200", false);
-        let reason = recovered.err().unwrap_or_default();
-        assert!(reason.contains("cannot be read"), "{reason}");
-        assert!(doubt.is_some_and(|doubt| doubt.contains("cannot be read")));
-        assert_eq!(walks, 2);
-
-        // Without the directory, a task the history never held is answered
-        // by the summary, and the answers above agree with the walk.
-        let (dir, head) = made(&histories[2].1);
-        let (_, walks) = answers(dir.path(), head, "TSK-200", false);
-        assert_eq!(walks, 0);
+            .id()
     }
 
     /// `git mktree` with `lines` as its input, in `root`.
@@ -3887,52 +3754,323 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
-    /// An empty tree named like a record, beside an unrelated broken
-    /// record, both gone before the newest commit: no diff shows the empty
-    /// tree, yet the exact walk refuses every task there, so the summary
-    /// must not answer for one.
+    /// A chain of commits with the root `trees` in order, and each commit.
+    fn chain(root: &std::path::Path, trees: &[&str]) -> Vec<Oid> {
+        let mut commits: Vec<String> = Vec::new();
+        for (n, tree) in trees.iter().enumerate() {
+            let message = format!("step {n}");
+            let mut args = vec!["commit-tree", tree, "-m", &message];
+            if let Some(parent) = commits.last() {
+                args.extend(["-p", parent.as_str()]);
+            }
+            let commit = git(root, &args);
+            commits.push(commit);
+        }
+        commits
+            .iter()
+            .map(|commit| Oid::from_str(commit).unwrap())
+            .collect()
+    }
+
+    /// The answers of `recovered` (the record's id) and `walk` for one task.
+    type Answers = (Result<Option<String>, String>, Option<Oid>, Option<String>);
+
+    /// What `recovered` and `walk` answer for `id` at `head`, with walk
+    /// orders kept, or built afresh for each walk as before (`fresh`).
+    fn answers(root: &std::path::Path, head: Oid, id: &str, fresh: bool) -> Answers {
+        let repo = Repository::open(root).unwrap();
+        let mut store = RecordStore::new(&repo);
+        store.fresh_walks = fresh;
+        let task = Identity::named(id, None, &format!("{id}.md"));
+        let recovered = store
+            .recovered(&task, &[head])
+            .map(|found| found.map(|record| record.id));
+        let walk = store.walk(&task, &[head], &[]);
+        (recovered, walk.witness, walk.doubt)
+    }
+
+    const IDS: [&str; 4] = ["TSK-100", "TSK-200", "TSK-777", "TSK-999"];
+    const BROKEN_TEXT: &str = "---\nid: TSK-999\nstatus: [broken\n---\n";
+
+    /// Every id refuses at `head` with `words`, the same with kept and
+    /// fresh walk orders.
+    fn refuses_every_id(root: &std::path::Path, head: Oid, words: &str, what: &str) {
+        for id in IDS {
+            let found = answers(root, head, id, false);
+            assert_eq!(found, answers(root, head, id, true), "{what}: {id}");
+            let (recovered, witness, doubt) = found;
+            let reason = recovered.err().unwrap_or_default();
+            assert!(reason.contains(words), "{what}: {id}: {reason}");
+            assert!(witness.is_none(), "{what}: {id}");
+            assert!(
+                doubt.as_deref().is_some_and(|doubt| doubt.contains(words)),
+                "{what}: {id}: {doubt:?}"
+            );
+        }
+    }
+
+    /// An entry named like a task file that is not a file makes the exact
+    /// walk refuse every task where it lies, beside a broken record, both
+    /// gone before the newest commit: a directory with a file, an empty
+    /// tree (`git mktree`), and a nested empty tree whose subtree once lay
+    /// at `epics/` and once at `epics/EPC-002/`.
     #[test]
-    fn an_empty_tree_named_like_a_record_walks_beside_a_broken_record() {
+    #[allow(clippy::too_many_lines)] // Three histories built side by side.
+    fn a_directory_named_like_a_record_refuses_every_task() {
+        let (dir, head) = made(&[
+            &[
+                ("project-management/tasks/TSK-999.md", Some(BROKEN_TEXT)),
+                (
+                    "project-management/tasks/TSK-777.md/note.md",
+                    Some("Notes.\n"),
+                ),
+            ],
+            &[
+                ("project-management/tasks/TSK-999.md", None),
+                ("project-management/tasks/TSK-777.md/note.md", None),
+            ],
+        ]);
+        let held = Repository::open(dir.path())
+            .unwrap()
+            .find_commit(head)
+            .unwrap()
+            .parent_id(0)
+            .unwrap();
+        refuses_every_id(
+            dir.path(),
+            head,
+            &format!("project-management/tasks/TSK-777.md at {held} cannot be read"),
+            "a directory with a file",
+        );
+
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         git(root, &["init", "-q", "-b", "main"]);
         git(root, &["config", "user.email", "t@example.com"]);
         git(root, &["config", "user.name", "t"]);
         std::fs::write(root.join("README.md"), "A fixture.\n").unwrap();
-        std::fs::write(
-            root.join("broken.md"),
-            "---\nid: TSK-999\nstatus: [broken\n---\n",
-        )
-        .unwrap();
+        std::fs::write(root.join("broken.md"), BROKEN_TEXT).unwrap();
         let readme = git(root, &["hash-object", "-w", "README.md"]);
         let broken = git(root, &["hash-object", "-w", "broken.md"]);
         let empty = mktree(root, "");
+        let bare = mktree(root, &format!("100644 blob {readme}\tREADME.md\n"));
+        let with = |records: &str| {
+            mktree(
+                root,
+                &format!(
+                    "100644 blob {readme}\tREADME.md\n040000 tree {records}\tproject-management\n"
+                ),
+            )
+        };
+
         let tasks = mktree(
             root,
             &format!("040000 tree {empty}\tTSK-777.md\n100644 blob {broken}\tTSK-999.md\n"),
         );
         let records = mktree(root, &format!("040000 tree {tasks}\ttasks\n"));
-        let with = mktree(
+        let commits = chain(root, &[&bare, &with(&records), &bare]);
+        refuses_every_id(
             root,
+            commits[2],
             &format!(
-                "100644 blob {readme}\tREADME.md\n040000 tree {records}\tproject-management\n"
+                "project-management/tasks/TSK-777.md at {} cannot be read",
+                commits[1]
             ),
+            "an empty tree",
         );
-        let without = mktree(root, &format!("100644 blob {readme}\tREADME.md\n"));
-        let start = git(root, &["commit-tree", &without, "-m", "start"]);
-        let held = git(root, &["commit-tree", &with, "-p", &start, "-m", "held"]);
-        let gone = git(root, &["commit-tree", &without, "-p", &held, "-m", "gone"]);
-        let head = Oid::from_str(&gone).unwrap();
 
-        for id in ["TSK-100", "TSK-200", "TSK-777", "TSK-999"] {
-            let (exact, _) = answers(root, head, id, true);
-            let (summary, _) = answers(root, head, id, false);
-            assert_eq!(summary, exact, "{id}");
+        let inner = mktree(root, &format!("040000 tree {empty}\tsub\n"));
+        let lookalike = mktree(root, &format!("040000 tree {inner}\tTSK-777.md\n"));
+        let nested = mktree(root, &format!("040000 tree {lookalike}\ttasks\n"));
+        let broken_tasks = mktree(root, &format!("100644 blob {broken}\tTSK-999.md\n"));
+        let at_epics = mktree(
+            root,
+            &format!("040000 tree {nested}\tepics\n040000 tree {broken_tasks}\ttasks\n"),
+        );
+        let epics = mktree(root, &format!("040000 tree {nested}\tEPC-002\n"));
+        let at_epic = mktree(root, &format!("040000 tree {epics}\tepics\n"));
+        let commits = chain(root, &[&bare, &with(&at_epics), &with(&at_epic), &bare]);
+        refuses_every_id(
+            root,
+            commits[3],
+            &format!(
+                "project-management/epics/EPC-002/tasks/TSK-777.md at {} cannot be read",
+                commits[2]
+            ),
+            "a nested empty tree",
+        );
+    }
+
+    /// Histories with a broken record that is not the task: the exact walk
+    /// answers each as before, with walk orders kept or fresh.
+    #[test]
+    #[allow(clippy::too_many_lines)] // Four histories and their answers.
+    fn records_beside_a_broken_record_keep_their_answers() {
+        const BROKEN: &str = "project-management/tasks/TSK-999.md";
+        const OWN: &str = "project-management/tasks/TSK-100.md";
+        const EPIC: &str = "project-management/epics/EPC-001/tasks/TSK-100.md";
+        const ESCAPED: &str = "project-management/epics/\u{e9}pic \"one\"\t/tasks/TSK-100.md";
+        const BAD: Option<&str> = Some(BROKEN_TEXT);
+        const TODO: Option<&str> = Some("---\nid: TSK-100\nstatus: todo\n---\n");
+        const CHANGED: Option<&str> = Some("---\nid: TSK-100\nstatus: in_progress\n---\n");
+        // Each history, and the doubt the walk of TSK-100 meets, if any.
+        let histories: [(&str, Vec<Change<'_>>, Option<&str>); 4] = [
+            (
+                "a removed and restored record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO)],
+                    &[(OWN, None)],
+                    &[(OWN, TODO), (BROKEN, None)],
+                ],
+                None,
+            ),
+            (
+                "a moved record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO)],
+                    &[(OWN, None), (EPIC, TODO), (BROKEN, None)],
+                ],
+                None,
+            ),
+            (
+                "a double record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO), (EPIC, CHANGED)],
+                    &[(EPIC, None), (BROKEN, None)],
+                ],
+                Some("holds 2 records of TSK-100"),
+            ),
+            (
+                "an escaped file name",
+                vec![
+                    &[(BROKEN, BAD), (ESCAPED, TODO)],
+                    &[(ESCAPED, None), (BROKEN, None)],
+                ],
+                None,
+            ),
+        ];
+        for (what, commits, doubt) in &histories {
+            let (dir, head) = made(commits);
+            for id in IDS {
+                assert_eq!(
+                    answers(dir.path(), head, id, false),
+                    answers(dir.path(), head, id, true),
+                    "{what}: {id}"
+                );
+            }
+            let (recovered, witness, found) = answers(dir.path(), head, "TSK-100", false);
+            assert_eq!(recovered, Ok(Some("TSK-100".to_string())), "{what}");
+            assert!(witness.is_none(), "{what}");
+            match doubt {
+                Some(words) => assert!(
+                    found.as_deref().is_some_and(|found| found.contains(words)),
+                    "{what}: {found:?}"
+                ),
+                None => assert_eq!(found, None, "{what}"),
+            }
+            for id in ["TSK-200", "TSK-777"] {
+                assert_eq!(
+                    answers(dir.path(), head, id, false),
+                    (Ok(None), None, None),
+                    "{what}: {id}"
+                );
+            }
+            let (recovered, _, found) = answers(dir.path(), head, "TSK-999", false);
+            let reason = recovered.err().unwrap_or_default();
+            assert!(
+                reason.contains("TSK-999.md at") && reason.contains("does not parse"),
+                "{what}: {reason}"
+            );
+            assert!(
+                found.is_some_and(|found| found.contains("does not parse")),
+                "{what}"
+            );
         }
-        let ((recovered, _, doubt), walks) = answers(root, head, "TSK-200", false);
-        let reason = recovered.err().unwrap_or_default();
-        assert!(reason.contains("cannot be read"), "{reason}");
-        assert!(doubt.is_some_and(|doubt| doubt.contains("cannot be read")));
-        assert_eq!(walks, 2);
+    }
+
+    /// With a broken record in the history every task walks it, and each
+    /// distinct record tree is read once and the walk order made once,
+    /// whatever the number of tasks judged.
+    #[test]
+    fn each_record_tree_is_read_once_for_every_task() {
+        let mut commits: Vec<Vec<(String, Option<String>)>> = vec![vec![(
+            "project-management/tasks/TSK-999.md".to_string(),
+            Some(BROKEN_TEXT.to_string()),
+        )]];
+        for n in 0..5 {
+            let id = format!("TSK-10{n}");
+            commits.push(vec![(
+                format!("project-management/tasks/{id}.md"),
+                Some(format!("---\nid: {id}\nstatus: todo\n---\n")),
+            )]);
+        }
+        commits.push(vec![(
+            "project-management/tasks/TSK-999.md".to_string(),
+            None,
+        )]);
+        let changes: Vec<Vec<(&str, Option<&str>)>> = commits
+            .iter()
+            .map(|commit| {
+                commit
+                    .iter()
+                    .map(|(path, text)| (path.as_str(), text.as_deref()))
+                    .collect()
+            })
+            .collect();
+        let steps: Vec<Change<'_>> = changes.iter().map(Vec::as_slice).collect();
+        let (dir, head) = made(&steps);
+        let repo = Repository::open(dir.path()).unwrap();
+        let mut trees = HashSet::new();
+        let mut walk = repo.revwalk().unwrap();
+        walk.push(head).unwrap();
+        for commit in walk {
+            let tree = repo.find_commit(commit.unwrap()).unwrap().tree().unwrap();
+            let records = tree.get_name("project-management").map(|entry| entry.id());
+            trees.extend(records);
+        }
+
+        let mut store = RecordStore::new(&repo);
+        for n in 0..170 {
+            let id = format!("TSK-{}", 300 + n);
+            let task = Identity::named(&id, None, &format!("{id}.md"));
+            assert!(matches!(store.recovered(&task, &[head]), Ok(None)), "{id}");
+            let walk = store.walk(&task, &[head], &[]);
+            assert!(walk.witness.is_none() && walk.doubt.is_none(), "{id}");
+        }
+        assert_eq!(store.tree_reads, trees.len());
+        assert_eq!(store.order_builds, 1);
+        assert!(store.held.is_empty(), "empty answers are not kept");
+    }
+
+    /// A kept walk order is used only after the commit-graph check a fresh
+    /// walk starts with: after the metadata changes within a judgment, the
+    /// next walk refuses with the words a fresh walk gives.
+    #[test]
+    fn a_kept_walk_order_refuses_after_the_commit_graph_changes() {
+        let (dir, head) = made(&[
+            &[("project-management/tasks/TSK-999.md", Some(BROKEN_TEXT))],
+            &[("project-management/tasks/TSK-999.md", None)],
+        ]);
+        let root = dir.path();
+        git(root, &["commit-graph", "write", "--reachable"]);
+        let repo = Repository::open(root).unwrap();
+        let _run = history::judgment();
+        let mut store = RecordStore::new(&repo);
+        let task = Identity::named("TSK-200", None, "TSK-200.md");
+        let walk = store.walk(&task, &[head], &[]);
+        assert!(walk.doubt.is_none(), "{:?}", walk.doubt);
+
+        std::fs::write(root.join("README.md"), "Changed.\n").unwrap();
+        git(root, &["commit", "-qam", "change"]);
+        git(root, &["commit-graph", "write", "--reachable"]);
+        let task = Identity::named("TSK-201", None, "TSK-201.md");
+        let kept = store.walk(&task, &[head], &[]).doubt.unwrap_or_default();
+        assert!(kept.contains("commit-graph changed"), "{kept}");
+        // The words the walk gave before orders were kept.
+        let fresh = history::revwalk(&repo)
+            .err()
+            .map(|error| format!("cannot read the history: {}", error.message()));
+        assert_eq!(Some(kept), fresh);
+        assert_eq!(store.order_builds, 1);
     }
 }
