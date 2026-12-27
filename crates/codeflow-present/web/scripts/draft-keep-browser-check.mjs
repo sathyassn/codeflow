@@ -42,6 +42,7 @@ const NOTE = "Kept after the window closed.";
 const SUMMARY = "Name the owner of each step.";
 const READ_ONLY_TEXT = "This review is open in another window. You can go on here with Edit here.";
 const NOT_SAVED_TITLE = "Not saved from this window";
+const SEND_NOT_SAVED_TEXT = "The review could not be saved, so it was not sent.";
 
 const runRoot = await mkdtemp(join(tmpdir(), "cfdraft-"));
 const project = join(runRoot, "project");
@@ -190,6 +191,108 @@ try {
     // The other window learns at the focus that it no longer writes.
     await second.evaluate(() => window.dispatchEvent(new Event("focus")));
     await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+  });
+
+  // Ends of one writer, second round.
+  // (E1) Before the repair a duplicated tab copied the writer id with the
+  // tab's storage, and both tabs saved over each other.
+  await runCase("a duplicated tab only looks, and a reload keeps writing", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "From the first tab.");
+    await waitSaved(page);
+    const storage = await page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage)));
+    const copy = await page.context().newPage();
+    await copy.addInitScript((items) => {
+      for (const [key, value] of Object.entries(items)) sessionStorage.setItem(key, value);
+    }, storage);
+    await copy.goto(page.url());
+    await copy.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(copy);
+    await copy.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    await saveNote(page, "The first tab still writes.");
+    await waitSaved(page);
+    if (await page.getByTestId("other-window").count()) throw new Error("the duplicated tab took the writing");
+    await copy.close();
+    // A reload with a change not saved yet says goodbye with that save, and
+    // the reloaded page writes at once.
+    await saveNote(page, "Typed just before the reload.");
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    await delay(1_000);
+    if (await page.getByTestId("other-window").count()) throw new Error("the reloaded page lost the writing");
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    for (const body of ["From the first tab.", "The first tab still writes.", "Typed just before the reload."]) {
+      if (!bodies.includes(body)) throw new Error(`the draft lost "${body}": ${JSON.stringify(bodies)}`);
+    }
+  });
+
+  // (E2) Before the repair Edit here left out a note whose save failed and
+  // that stood in Undo.
+  await runCase("Edit here keeps a removed note that was never saved", async () => {
+    const id = open(document);
+    const first = await reviewPage();
+    await saveNote(first, "Saved before.");
+    await waitSaved(first);
+    await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await saveNote(first, "Failed, then removed.");
+    await first.getByTestId("note-remove").last().click();
+    await first.getByTestId("undo-bar").waitFor({ timeout: 5_000 });
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await openNotes(second);
+    await second.getByTestId("edit-here").click();
+    await second.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    await first.unroute("**/app/api/draft/save");
+    await first.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await first.getByTestId("other-window").waitFor({ timeout: 10_000 });
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("not-saved-here").filter({ hasText: "Removed note: Failed, then removed." }).waitFor({ timeout: 10_000 });
+  });
+
+  // (E3) Before the repair Submit sent the review even when saving its
+  // send id had failed.
+  await runCase("Submit does not send when the draft cannot be saved", async () => {
+    const id = open(document);
+    const page = await reviewPage();
+    await saveNote(page, "Kept, not sent.");
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await waitSaved(page);
+    await page.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("toast").filter({ hasText: SEND_NOT_SAVED_TEXT }).waitFor({ timeout: 10_000 });
+    await delay(1_000);
+    if (run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim()) throw new Error("the review was sent though its draft was not saved");
+    if (!(await page.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Kept, not sent."))) throw new Error("the words are gone");
+    await page.unroute("**/app/api/draft/save");
+    await page.getByTestId("submit-all").click();
+    await until(() => run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim() !== "", 10_000, "the review to be sent on the second try");
+  });
+
+  // (E4) Before the repair End review with an unsent form answer cleared
+  // the whole saved draft, the block "Not saved from this window" too.
+  await runCase("End review names the block of unsaved words and keeps it", async () => {
+    const id = open(await formsDocument());
+    const page = await reviewPage();
+    await page.evaluate(async () => {
+      const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
+      const { version, writer } = await (await call("/app/api/draft/claim", { force: true })).json();
+      await call("/app/api/draft/save", { writer, base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", notSaved: "Note: Kept aside." } });
+      await call("/app/api/draft/release", { writer });
+    });
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    await page.getByTestId("not-saved-here").waitFor({ timeout: 10_000 });
+    await page.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").fill("30");
+    let question = "";
+    page.once("dialog", (dialog) => { question = dialog.message(); void dialog.accept(); });
+    await page.getByTestId("end-review").click();
+    await until(() => session(id).status === "closed", 15_000, "the review to end");
+    if (!question.includes(NOT_SAVED_TITLE)) throw new Error(`End review did not name the block: ${question}`);
+    const kept = await serviceDraft(id);
+    if (kept?.notSaved !== "Note: Kept aside.") throw new Error(`the block was cleared: ${JSON.stringify(kept)}`);
   });
 
   // (4) Before the repair, when the browser lost the answer to a stored
