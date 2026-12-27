@@ -227,7 +227,8 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   const [composerBody, setComposerBody] = useState(draft?.editor?.body ?? "");
   const [editingId, setEditingId] = useState<string | null>(draft?.editor?.editingId ?? null);
   const [discardPrompt, setDiscardPrompt] = useState<string | null>(null);
-  const [removedNote, setRemovedNote] = useState<{ note: PendingFeedback; index: number } | null>(null);
+  // Every draft note removed since the last review was sent, newest last (A8).
+  const [removed, setRemoved] = useState<readonly RemovedNote[]>(draft?.removed ?? []);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sentCount, setSentCount] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -369,7 +370,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     content.observe(list, { childList: true, subtree: true, attributes: true, characterData: true });
     list.addEventListener("scroll", measure, { passive: true });
     return () => { observer.disconnect(); content.disconnect(); list.removeEventListener("scroll", measure); };
-  }, [notes, railVisible, sheetExpanded, historyOpen, removedNote, sentReview]);
+  }, [notes, railVisible, sheetExpanded, historyOpen, removed, sentReview]);
   // A timed hint about the sheet ("the Comment button opens your notes") is
   // stale once the sheet is open; a sticky notice stays.
   useEffect(() => {
@@ -486,14 +487,14 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms };
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed };
     const sync = syncRef.current!;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
     // A page whose service did not answer the load has nothing to save to:
     // it keeps the tab's copy only, as before A1.
     if (!skipSaveRef.current && stored) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms]);
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed]);
   // A form's entries are read when they change, and when an answer is stored.
   useEffect(() => {
     // An answer to a question no form on this page asks any more stays.
@@ -1308,7 +1309,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     const note = notesRef.current[index]!;
     // The note's open editor goes with it, and Undo brings back the text it held.
     const open = editingIdRef.current === id;
-    setRemovedNote({ note: { ...note, body: (open && composerTextRef.current?.value.trim()) || note.body }, index });
+    setRemoved((current) => [...current, { note: { ...note, body: (open && composerTextRef.current?.value.trim()) || note.body }, index }]);
     if (open) closeComposer();
     setNotes(current => current.filter(note => note.client_id !== id));
     setStatus("Note removed. Undo is available.");
@@ -1501,7 +1502,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
       // An editor still open on a sent note holds nothing new and has no note to save to.
       if (editingIdRef.current) closeComposer();
       setVerdict("");
-      setRemovedNote(null);
+      setRemoved([]);
       // What was sent leaves the stored draft at once, not after the pause,
       // so a review opened again never shows a note that was just sent.
       requestAnimationFrame(() => { void syncRef.current?.flush(); });
@@ -2133,10 +2134,21 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
       </div>
       {/* Undo sits outside the scroll area, so it is in view wherever the
           removed note was in the list. */}
-      {removedNote ? <div class="cf-undo" role="status" data-testid="undo-bar">Note removed.
-        <button type="button" data-testid="undo-remove" disabled={busy} onClick={() => {
-          setNotes(current => { const restored = [...current]; restored.splice(removedNote.index, 0, removedNote.note); return restored; });
-          setRemovedNote(null); setStatus("Note restored.");
+      {/* Each removed draft note can come back until the review is sent,
+          also after a reload (A8): Undo brings back the newest each time. */}
+      {removed.length ? <div class="cf-undo" role="status" data-testid="undo-bar">
+        {removed.length === 1 ? "Note removed." : `${removed.length} notes removed.`}
+        <button type="button" data-testid="undo-remove" disabled={busy}
+          aria-label={removed.length === 1 ? "Undo: bring back the removed note" : "Undo: bring back the last removed note"} onClick={() => {
+          const last = removed[removed.length - 1]!;
+          setNotes(current => {
+            if (current.some((note) => note.client_id === last.note.client_id)) return current;
+            const restored = [...current];
+            restored.splice(Math.min(last.index, restored.length), 0, last.note);
+            return restored;
+          });
+          setRemoved((current) => current.slice(0, -1));
+          setStatus("Note restored.");
         }}>Undo</button>
       </div> : null}
       {moreBelow ? <div class="cf-more-below" data-testid="more-below" aria-hidden="true">More below ↓</div> : null}
@@ -2531,11 +2543,20 @@ interface Draft {
   readonly unsavedSince?: number;
   /** Form answers entered and not sent, by form and question (A3); never in the tab's copy. */
   readonly forms?: Readonly<Record<string, FormDraft>>;
+  /** Draft notes removed since the last review was sent, newest last (A8). */
+  readonly removed?: readonly RemovedNote[];
+}
+
+/** A removed draft note and the place it had in the list. */
+interface RemovedNote {
+  readonly note: PendingFeedback;
+  readonly index: number;
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor, forms }: Draft): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor) || Object.keys(forms ?? {}).length > 0;
+function hasDraft({ notes, verdict, instruction, editor, forms, removed }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor)
+    || Object.keys(forms ?? {}).length > 0 || (removed?.length ?? 0) > 0;
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -2579,6 +2600,10 @@ function mergeDrafts(theirs: Draft | null, ours: Draft | null, revision: number)
     editor: ours.editor ?? theirs.editor ?? null,
     attempt: ours.attempt ?? null,
     forms: { ...theirs.forms, ...ours.forms },
+    // A note one window removed and the other still holds stays a note.
+    removed: [...(theirs.removed ?? []), ...(ours.removed ?? [])]
+      .filter((entry, position, all) => !byId.has(entry.note.client_id)
+        && all.findIndex((other) => other.note.client_id === entry.note.client_id) === position),
   };
 }
 
@@ -2604,7 +2629,11 @@ function writeDraft(sessionId: string, full: Draft): void {
     return;
   }
   try {
-    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({ ...draft, notes: draft.notes.map(withoutPicture) }));
+    sessionStorage.setItem(draftKey(sessionId), JSON.stringify({
+      ...draft,
+      notes: draft.notes.map(withoutPicture),
+      removed: draft.removed?.map(({ note, index }) => ({ note: withoutPicture(note), index })),
+    }));
   } catch {
     // Storage full or unavailable: give up quietly, the notes stay on screen.
   }
@@ -2620,6 +2649,9 @@ function clearDraft(sessionId: string): void {
 
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
+  const onlyRemoved = !draft.notes.length && !draft.verdict && !draft.instruction.trim() && !draft.editor
+    && !Object.keys(draft.forms ?? {}).length;
+  if (onlyRemoved) return "Removed notes can still be brought back with Undo.";
   if (!draft.notes.length) return `Restored your unsent review${draft.revision === revision ? "" : ` from revision ${draft.revision}`}.`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
   return draft.revision === revision
