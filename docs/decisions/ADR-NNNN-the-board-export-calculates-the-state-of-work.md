@@ -97,7 +97,9 @@ field reference is `docs/architecture/work-boards.md`, and an example is
      full test run covers it. It is `no` when any of these is known to
      fail, and `unknown` when one cannot be read. An approval or a passed
      run more than 24 hours before `as_of` gives `unknown` with
-     `source_old`. When the history of `main` could not be read in full, a
+     `source_old`, and so does one dated after `as_of`: evidence from
+     after the board's time does not count. A time that cannot be checked
+     is `unknown`. When the history of `main` could not be read in full, a
      `yes` becomes `unknown` with `shallow_history`; a known `no` stays
      `no`.
    - `on_main` is `proven`, `not_found` or `unknown`, from `merge_on_main`.
@@ -142,12 +144,15 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    with the reason:
    - `records_merge`: the work commit of the match (the reviewed commit,
      else the landing) changes only files under `project-management/`. A
-     change list that cannot be read gives `unknown`;
+     change list that cannot be read gives `unknown`. A merged host pull
+     request is checked the same way, by its merge commit;
    - `no_merge`: a later commit on the first-parent history of `main`
      reverts the landing (`This reverts commit <sha>`), and no later merge
      brings the work back. A merge after the revert is the new landing. A
      revert of the revert brings the proof back at that commit. A host pull
-     request whose merge commit was reverted does not count either.
+     request whose merge commit was reverted does not count either. When
+     one merge brings a landing and its revert, the commits it brings are
+     read in the order of their ancestry, before any proof is recorded.
 
 7. **The goal record.** A new file, `project-management/goal.md`, holds the
    goal of the repository. It is YAML front matter and nothing else:
@@ -241,8 +246,22 @@ field reference is `docs/architecture/work-boards.md`, and an example is
    may be a symbolic link or junction. A record that is a link, or a
    records folder that is one, is listed among the damaged records, so it
    hides nothing; a list of records that cannot be read is listed the same
-   way. In a commit, a tree entry that is a link is damaged too. Paths in
-   the output and in its error sentences are relative to the repository.
+   way. In a commit, a tree entry that is a link is damaged too, and so is
+   a records folder that is a link, a submodule or a file, or cannot be
+   read; it counts as an unread task of every epic. Paths in the output
+   and in its error sentences are relative to the repository. The reason
+   for a damaged record is in fixed words, never the parser's or the
+   system's message, which can quote a value or a path outside it.
+
+   Local full runs are read the same way inside the CodeFlow home, under
+   the same limit. A `run.json` that cannot be read names no commit, so a
+   commit whose newest readable run is not newer than it has an unknown
+   test, with the reason.
+
+   The subject and the closeout go out as written, except that a word
+   that is an absolute path in a person's folder, and a word or line the
+   secret check refuses, become `[left out]`; `facts.left_out` names each
+   text with such a part.
 
 8. **People, priority and target date.** People and an epic's target date
    come from the fields that TSK-1792 adds. Until a version with TSK-1792 is
@@ -312,7 +331,13 @@ field reference is `docs/architecture/work-boards.md`, and an example is
       as `[board] full_test_check`. Only the check of that name counts,
       on a head commit and on `main`; the combined state of all checks
       never does. Without the setting, a hosted test is `null` with
-      `no_full_test` and the reason names the setting.
+      `no_full_test` and the reason names the setting. The newest attempt
+      of the check, by start time, counts, so an old success never hides
+      a failed or waiting repeat. `[board] full_test_producer` may name
+      the app or account that runs it. The result is unknown when the
+      host lists only part of the checks, when more than one producer
+      gives the name and none is set, or when the newest attempt cannot
+      be told. A host answer longer than 4 MiB is a failure.
     - Four fields of a pull request come with TSK-1831: `base_branch`,
       `mergeable`, `required_checks` and `approved_commit`. Until then
       each is `null` with `not_supported_by_version`.

@@ -126,12 +126,36 @@ The goal record is `project-management/goal.md`, read from the commit of
 | `approved_commit` | `commit`, `by` (`record` or `host_review`), `time` | `reviewed` in the acceptance block, at the branch head when there is one | adds approving reviews on the pull request |
 | `last_full_test` | `commit`, `kind` (`local_full` or `hosted_ci`), `result` (`passed`, `failed`, `incomplete`), `run`, `time` | full runs under the CodeFlow home | adds the check named by `[board] full_test_check` on the pull request head |
 
+`facts.left_out` lists the text facts, `subject` and `closeout`, of which a
+part was replaced by `[left out]`. The texts go out as they are written,
+except for a word that is an absolute path in a person's folder (such as
+`/Users/...`, `/home/...`, `C:\Users\...` or `~/...`) and a word or line
+that the secret check refuses.
+
+The local full runs are read inside the CodeFlow home without following a
+link, and no `run.json` is read past 4 MiB. A `run.json` that exists but
+cannot be read, is a link or is not valid JSON names no commit, so it may
+be the newest run of any commit: when it is not older than the newest
+readable run of a commit, that commit's test is unknown with the reason,
+and an older green run does not stand.
+
+On the host, the named check counts by its newest attempt, by start time.
+When `[board] full_test_producer` names an app or account, only its checks
+count. The result is unknown with the reason when the host lists only part
+of the checks, when more than one producer gives the name and no producer
+is set, when an attempt has no start time, or when two newest attempts
+disagree. An older success never hides a failed or waiting repeat. A host
+answer longer than 4 MiB is a failure.
+
 A review or a full test run covers the branch head when it names the head,
 or a commit from which the head differs only by commits that change nothing
 but the task's own record, such as the closeout that records the review.
 `ready_to_merge` is `yes` only when both an approval and a passed full test
 run cover the head, and neither is more than 24 hours before `as_of`; an
-older one gives `unknown` with `source_old`. With an incomplete history of
+older one gives `unknown` with `source_old`. A review or run dated after
+`as_of` also gives `unknown` with `source_old`, because evidence from after
+the board's time does not count. A local run counts only when its
+`run.json` was written at or before `as_of`. With an incomplete history of
 `main`, a `yes` becomes `unknown` with `shallow_history`.
 
 ### Times of reviews, test runs and fixes
@@ -142,7 +166,7 @@ never put in place of another one.
 | Time | Where it comes from |
 |---|---|
 | `approved_commit.time`, host review | The time the host gives for the review's submission |
-| `approved_commit.time`, record | The committer time of the oldest commit on the task branch whose record names the reviewed commit, which is the commit that wrote the review. A review that only `main`'s record names has no time |
+| `approved_commit.time`, record | The committer time of the oldest commit on the task branch whose record names the reviewed commit, which is the commit that wrote the review. A review that only `main`'s record names has no time. When the record cannot be read at one of these commits, the time is `null`, so a later commit never stands for the first one |
 | `last_full_test.time`, hosted checks | The completion time of the named full test check on the head |
 | `last_full_test.time`, local run | The time `run.json` was written on this machine, since the file holds no time of its own; `null` with `no_time` when it cannot be read |
 | `pull_requests[].last_fix_at` | The time of the oldest push to the head branch whose new tip is the newest commit of the pull request that is not a merge, or a later one. The time comes from the host's list of pushes, because a commit's own time can be older than its push. It is never before the pull request was opened. A pull request from a fork has no time, because the host lists pushes only for branches of this repository |
@@ -158,10 +182,17 @@ itself. For `reviewed_commit`, `commit` is the merge that first brought
 the reviewed commit to `main`. The reviewed commit is read only from the
 record at the tip of `main`. When the work commit of a match changes only
 files under `project-management/`, the match proves no work: the task is
-`not_proven` with the reason `records_merge`. A landing that a later commit
-on `main` reverts proves nothing either (`no_merge`), until a later merge
-or a revert of the revert brings the work back. A task number that a
-commit message only mentions does not count.
+`not_proven` with the reason `records_merge`. Online, a merged pull request
+is checked the same way, by its merge commit on `main`. A landing that a
+later commit on `main` reverts proves nothing either (`no_merge`), until a
+later merge or a revert of the revert brings the work back. When one merge
+brings both a landing and its revert, they are read in the order of their
+ancestry, so the order of the merge's parents does not decide. A task
+number that a commit message only mentions does not count.
+
+A damaged record is listed with its path in the repository and a reason in
+fixed words. The parser's own message is never shown, because it can quote
+a value from the record.
 
 ### Mapping from records to the task state
 
@@ -193,8 +224,11 @@ instead of the checkout. The commit must be on the first-parent history of
 the ref read for `main`; any other commit is refused, including one that a
 merge brought in through its second parent. The task and epic records, the
 goal, the merge search, the main tests and the release tags are read at
-the named commit. Task branches, local test runs and the host are read as
-they are now. Readiness reads the working tree, so it is read only when the
+the named commit. A records folder there that is a link, a submodule or a
+file, or that cannot be read, is listed as a damaged record, so it never
+reads as an empty folder; it counts as an unread task of every epic, so no
+epic is `done` while it may hide a task. Task branches, local test runs and
+the host are read as they are now. Readiness reads the working tree, so it is read only when the
 checkout is the named commit with no changes. Otherwise each open task's
 `readiness` is `null` with the reason `source_old`, and an open task
 without a branch is `unknown`, because `on_hold` and `to_do` cannot be told
