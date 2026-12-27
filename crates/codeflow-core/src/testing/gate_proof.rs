@@ -1,4 +1,4 @@
-//! Read a complete local gate result for a specific landed tree.
+//! Verify gate evidence for a specific landed tree.
 
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -10,13 +10,13 @@ use serde::Deserialize;
 use super::gate::TEST_CONFIG_PATH;
 use super::runner::deadline::TargetStatus;
 
-/// A complete local gate run for the requested tree and configuration.
+/// Gate results for the requested tree and configuration.
 #[derive(Debug)]
-pub struct LocalGateProof {
+pub struct GateProof {
     passed_targets: BTreeSet<String>,
 }
 
-impl LocalGateProof {
+impl GateProof {
     /// Whether this run actually executed and passed the named target.
     #[must_use]
     pub fn passed_target(&self, name: &str) -> bool {
@@ -43,8 +43,8 @@ struct Run {
 #[derive(Deserialize)]
 struct TargetOutcome {
     name: String,
-    state: TargetStatus,
-    exit_code: i32,
+    state: String,
+    exit_code: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -67,21 +67,9 @@ pub fn read_local_gate(
     trusted_home: &Path,
     landing: Oid,
     run_id: uuid::Uuid,
-) -> Result<LocalGateProof, String> {
+) -> Result<GateProof, String> {
     let root = repo.workdir().ok_or("the repository has no worktree")?;
-    let landed_tree = repo
-        .find_commit(landing)
-        .and_then(|commit| commit.tree())
-        .map_err(|error| format!("cannot read landing {landing}: {error}"))?;
-    let config = landed_tree
-        .get_path(Path::new(TEST_CONFIG_PATH))
-        .map_err(|error| format!("cannot read landed {TEST_CONFIG_PATH}: {error}"))?;
-    if !matches!(config.filemode(), 0o100_644 | 0o100_755) {
-        return Err(format!("landed {TEST_CONFIG_PATH} is not a regular file"));
-    }
-    let config = repo
-        .find_blob(config.id())
-        .map_err(|error| error.to_string())?;
+    let (landed_tree, config_digest) = landed_inputs(repo, landing)?;
     let home = trusted_home
         .canonicalize()
         .map_err(|error| format!("cannot resolve the evidence folder: {error}"))?;
@@ -111,49 +99,140 @@ pub fn read_local_gate(
             Ok(bytes)
         })
         .map_err(|error| format!("cannot read durable gate {run_id}: {error}"))?;
-    let run: Run = serde_json::from_slice(&evidence)
+    let run: Run = crate::strict_json::parse_strict_json(&evidence)
         .map_err(|error| format!("cannot decode gate {run_id}: {error}"))?;
+    check_revision(repo, &run, landed_tree)?;
+    if run.run_id != run_id.to_string() {
+        return Err("gate result belongs to another local run".into());
+    }
+    run.prove(landed_tree, &config_digest, false)
+}
+
+fn landed_inputs(repo: &Repository, landing: Oid) -> Result<(Oid, String), String> {
+    let tree = repo
+        .find_commit(landing)
+        .and_then(|commit| commit.tree())
+        .map_err(|error| format!("cannot read landing {landing}: {error}"))?;
+    let config = tree
+        .get_path(Path::new(TEST_CONFIG_PATH))
+        .map_err(|error| format!("cannot read landed {TEST_CONFIG_PATH}: {error}"))?;
+    if !matches!(config.filemode(), 0o100_644 | 0o100_755) {
+        return Err(format!("landed {TEST_CONFIG_PATH} is not a regular file"));
+    }
+    let config = repo
+        .find_blob(config.id())
+        .map_err(|error| error.to_string())?;
+    Ok((tree.id(), super::delivery::digest(config.content())))
+}
+
+fn check_revision(repo: &Repository, run: &Run, tree: Oid) -> Result<(), String> {
     let tested = Oid::from_str(&run.revision)
         .and_then(|oid| repo.find_commit(oid))
         .map_err(|error| format!("cannot resolve the gate's tested commit: {error}"))?;
-    if tested.id().to_string() != run.revision || tested.tree_id() != landed_tree.id() {
+    if tested.id().to_string() != run.revision || tested.tree_id() != tree {
         return Err("the tested commit has a different tree from the landing".into());
     }
-    run.prove(
-        run_id,
-        landed_tree.id(),
-        &super::delivery::digest(config.content()),
-    )
+    Ok(())
+}
+
+/// Identity of the producer approved for this repository's hosted gate.
+#[derive(Debug, PartialEq, Eq)]
+pub struct HostedProducer {
+    pub repository_id: u64,
+    pub workflow_id: u64,
+    pub app_id: u64,
+    /// Workflow contents at the revision that actually ran.
+    pub workflow_blob: Oid,
+}
+
+/// Facts obtained from the forge about a single hosted gate job and artifact.
+/// The consumer must obtain them from the forge under its trusted repository
+/// identity. A requester-supplied object does not establish these facts.
+#[derive(Debug)]
+pub struct HostedGateAttempt<'a> {
+    pub producer: HostedProducer,
+    pub run_id: u64,
+    pub latest_attempt: u32,
+    pub job_attempt: u32,
+    pub job_name: &'a str,
+    pub job_conclusion: &'a str,
+    pub tested_revision: Oid,
+    pub artifact_run_id: u64,
+    pub artifact_name: &'a str,
+    pub artifact: &'a [u8],
+}
+
+/// Verify the current successful attempt of the repository's hosted gate.
+/// The expected producer must come from the trusted target's authority.
+///
+/// # Errors
+/// The attempt, artifact, tested tree or configuration does not match, or
+/// the run has no passing targets.
+pub fn verify_hosted_gate(
+    repo: &Repository,
+    landing: Oid,
+    expected: &HostedProducer,
+    observed: &HostedGateAttempt<'_>,
+) -> Result<GateProof, String> {
+    observed.verify_source(expected)?;
+    let (tree, config) = landed_inputs(repo, landing)?;
+    let run: Run = crate::strict_json::parse_strict_json(observed.artifact)
+        .map_err(|error| format!("cannot decode hosted gate artifact: {error}"))?;
+    if run.revision != observed.tested_revision.to_string() {
+        return Err("hosted gate artifact names a different tested revision".into());
+    }
+    check_revision(repo, &run, tree)?;
+    run.prove(tree, &config, true)
+}
+
+impl HostedGateAttempt<'_> {
+    fn verify_source(&self, expected: &HostedProducer) -> Result<(), String> {
+        if &self.producer != expected || self.job_name != "codeflow gates" {
+            return Err("hosted test result came from a different producer".into());
+        }
+        if self.run_id == 0
+            || self.latest_attempt == 0
+            || self.job_attempt != self.latest_attempt
+            || self.job_conclusion != "success"
+            || self.artifact_run_id != self.run_id
+            || self.artifact_name != format!("codeflow-gate-gates-attempt-{}", self.latest_attempt)
+        {
+            return Err("hosted test result is not from the current successful gate attempt".into());
+        }
+        Ok(())
+    }
 }
 
 impl Run {
     fn prove(
         self,
-        run_id: uuid::Uuid,
         tree: Oid,
         config_digest: &str,
-    ) -> Result<LocalGateProof, String> {
-        if self.schema_version != 2 || self.run_id != run_id.to_string() {
-            return Err("gate result has the wrong schema or run id".into());
+        hosted: bool,
+    ) -> Result<GateProof, String> {
+        if self.schema_version != 2 || uuid::Uuid::parse_str(&self.run_id).is_err() {
+            return Err("gate result has an unsupported schema or invalid run id".into());
         }
         if self.git_tree != tree.to_string() || self.config_digest != config_digest {
             return Err("gate result has the wrong tree or test configuration".into());
         }
-        if !(self.mode == "full"
-            && self.passed
-            && self.complete
-            && self.clean
-            && self.generation_unchanged)
-        {
-            return Err("gate result is not a clean, complete full pass".into());
+        let expected_mode = if hosted {
+            matches!(self.mode.as_str(), "essential" | "full")
+        } else {
+            self.mode == "full" && self.complete
+        };
+        if !(expected_mode && self.passed && self.clean && self.generation_unchanged) {
+            return Err("gate result is not a clean pass of the required mode".into());
         }
         let mut passed_targets = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for target in self.outcomes {
-            if target.state != TargetStatus::Passed
-                || target.exit_code != 0
-                || target.name.trim().is_empty()
-                || !passed_targets.insert(target.name)
-            {
+            if target.name.trim().is_empty() || !seen.insert(target.name.clone()) {
+                return Err("gate result repeats or omits a target name".into());
+            }
+            if target.state == TargetStatus::Passed.label() && target.exit_code == Some(0) {
+                passed_targets.insert(target.name);
+            } else if !hosted || target.state != "skipped_in_ci" || target.exit_code.is_some() {
                 return Err("gate result contains an invalid or non-passing target outcome".into());
             }
         }
@@ -172,7 +251,7 @@ impl Run {
         if executed != passed_targets {
             return Err("passing targets do not match the execution evidence".into());
         }
-        Ok(LocalGateProof { passed_targets })
+        Ok(GateProof { passed_targets })
     }
 }
 
@@ -180,6 +259,46 @@ impl Run {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_hosted_artifact_needs_the_approved_producer_and_current_green_attempt() {
+        let producer = || HostedProducer {
+            repository_id: 1,
+            workflow_id: 2,
+            app_id: 3,
+            workflow_blob: Oid::zero(),
+        };
+        let mut observed = HostedGateAttempt {
+            producer: producer(),
+            run_id: 4,
+            latest_attempt: 2,
+            job_attempt: 2,
+            job_name: "codeflow gates",
+            job_conclusion: "success",
+            tested_revision: Oid::zero(),
+            artifact_run_id: 4,
+            artifact_name: "codeflow-gate-gates-attempt-2",
+            artifact: &[],
+        };
+        let expected = producer();
+        assert!(observed.verify_source(&expected).is_ok());
+        for status in ["failure", "skipped", "cancelled", "pending", ""] {
+            observed.job_conclusion = status;
+            assert!(observed.verify_source(&expected).is_err(), "{status}");
+        }
+        observed.job_conclusion = "success";
+        observed.job_attempt = 1;
+        assert!(observed.verify_source(&expected).is_err());
+        observed.job_attempt = 2;
+        observed.artifact_run_id = 5;
+        assert!(observed.verify_source(&expected).is_err());
+        observed.artifact_run_id = 4;
+        observed.artifact_name = "codeflow-gate-gates-attempt-1";
+        assert!(observed.verify_source(&expected).is_err());
+        observed.artifact_name = "codeflow-gate-gates-attempt-2";
+        observed.producer.app_id = 5;
+        assert!(observed.verify_source(&expected).is_err());
+    }
 
     #[test]
     fn only_the_complete_run_for_the_landed_tree_and_config_counts() {
@@ -195,14 +314,14 @@ mod tests {
         let prove = |value| {
             serde_json::from_value::<Run>(value)
                 .unwrap()
-                .prove(id, tree, "config")
+                .prove(tree, "config", false)
         };
         let proof = prove(run.clone()).unwrap();
         assert!(proof.passed_target("journey"));
         assert!(!proof.passed_target("unrun"));
         for (key, value) in [
             ("schema_version", json!(1)),
-            ("run_id", json!(uuid::Uuid::new_v4().to_string())),
+            ("run_id", json!("not a run id")),
             ("git_tree", json!("other tree")),
             ("config_digest", json!("other config")),
             ("mode", json!("quick")),
