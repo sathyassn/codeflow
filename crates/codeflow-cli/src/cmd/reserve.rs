@@ -3,7 +3,9 @@
 //! fewer jobs when more runs share the host than its job budget holds.
 use clap::Args;
 use codeflow_core::testing::{
-    capacity, gate_guard::acquire_project_gate_lock, runner::run_reserved_command,
+    capacity,
+    gate_guard::acquire_project_gate_lock,
+    runner::{deadline::TargetStatus, run_reserved_command, TargetRunResult},
 };
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -117,15 +119,85 @@ pub fn run(args: &ReserveArgs) -> i32 {
         Ok(result) => {
             print!("{}", result.stdout);
             eprint!("{}", result.stderr);
-            if result.exit_code < 0 {
-                1
-            } else {
-                result.exit_code
+            if result.exit_code == 0 && result.status() != TargetStatus::Passed {
+                eprintln!("codeflow reserve: {}", unfinished(&result));
             }
+            reported_exit(&result)
         }
         Err(error) => {
             eprintln!("codeflow reserve: {error}");
             1
         }
+    }
+}
+
+/// The exit code `reserve` ends with: the command's own, or 1 when it has
+/// none. A command that ended with 0 while its processes may still run is no
+/// success, so the caller does not go on beside them.
+fn reported_exit(result: &TargetRunResult) -> i32 {
+    if result.exit_code < 0 || (result.exit_code == 0 && result.status() != TargetStatus::Passed) {
+        1
+    } else {
+        result.exit_code
+    }
+}
+
+/// Why a command that ended with 0 is no success.
+fn unfinished(result: &TargetRunResult) -> String {
+    let left = result
+        .supervision
+        .as_ref()
+        .map(|info| info.cleanup_details.join("; "))
+        .filter(|details| !details.is_empty())
+        .unwrap_or_else(|| "its processes may still run".into());
+    format!(
+        "the command ended with 0, but its clean-up is not complete: {}",
+        codeflow_core::git::display_text(&left)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ended(exit_code: i32, termination_unconfirmed: bool) -> TargetRunResult {
+        TargetRunResult {
+            supervision: None,
+            termination_unconfirmed,
+            target_name: "reserve".into(),
+            exit_code,
+            error: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            stdout_truncated: false,
+            stderr_truncated: false,
+            duration_ms: 0,
+            report_path: None,
+            coverage_path: None,
+            evidence: None,
+        }
+    }
+
+    /// The runner keeps the command's real exit code (TSK-1812), so `reserve`
+    /// itself has to refuse a 0 whose processes may still run.
+    #[test]
+    fn a_command_whose_processes_may_still_run_is_no_success() {
+        for (exit, unconfirmed, wanted) in [
+            (0, false, 0),
+            (0, true, 1),
+            (3, false, 3),
+            (3, true, 3),
+            (124, true, 124),
+            (-1, false, 1),
+            (-1, true, 1),
+        ] {
+            assert_eq!(
+                reported_exit(&ended(exit, unconfirmed)),
+                wanted,
+                "exit {exit}, unconfirmed {unconfirmed}"
+            );
+        }
+        let text = unfinished(&ended(0, true));
+        assert!(text.contains("its processes may still run"), "{text}");
     }
 }

@@ -275,9 +275,10 @@ pub fn emit_ledger_event(
         return;
     }
 
-    let overall_pass = targets
-        .iter()
-        .all(|t| t.run_result.exit_code == 0 && t.threshold_results.iter().all(|r| r.pass));
+    let overall_pass = targets.iter().all(|t| {
+        t.run_result.status() == super::runner::deadline::TargetStatus::Passed
+            && t.threshold_results.iter().all(|r| r.pass)
+    });
 
     let total_duration_ms: u64 = targets.iter().map(|t| t.run_result.duration_ms).sum();
 
