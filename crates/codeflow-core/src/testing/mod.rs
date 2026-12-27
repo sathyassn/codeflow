@@ -18,7 +18,6 @@ pub mod doctor;
 pub mod error;
 mod evidence;
 pub mod gate;
-pub mod gate_proof;
 pub mod gate_grant;
 pub mod gate_guard;
 pub mod report;

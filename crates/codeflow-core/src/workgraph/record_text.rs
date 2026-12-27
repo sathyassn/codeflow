@@ -592,6 +592,36 @@ fn section_text(body: &str, heading: &str) -> Option<Vec<String>> {
     })
 }
 
+/// The reviewer named by a visible approving row for this full commit.
+#[must_use]
+pub fn reviewer_naming_commit(body: &str, commit: &str) -> Option<String> {
+    let lines: Vec<_> = body.lines().collect();
+    let scanned = scan_record(&lines);
+    let heading = "## Reviews";
+    let (start, end) = section_span(&scanned, heading)?;
+    if section_span(&scanned[end..], heading).is_some() {
+        return None;
+    }
+    scanned[start + 1..end]
+        .iter()
+        .filter(|line| line.kind == LineKind::Text)
+        .filter(|line| line.visible.trim_start().starts_with('|'))
+        .find_map(|line| {
+            let cells: Vec<_> = line.visible.split('|').map(str::trim)
+                .filter(|cell| !cell.is_empty()).collect();
+            let [reviewer, scope @ .., verdict] = cells.as_slice() else { return None };
+            if matches!(verdict.to_ascii_lowercase().as_str(), "approve" | "approved")
+                && scope.iter().any(|cell| {
+                    cell.split(|c: char| !c.is_ascii_hexdigit()).any(|token| token == commit)
+                })
+            {
+                Some((*reviewer).to_string())
+            } else {
+                None
+            }
+        })
+}
+
 /// Whether the body has the level-two section `heading` as visible text.
 #[must_use]
 pub fn has_section(body: &str, heading: &str) -> bool {

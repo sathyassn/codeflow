@@ -1287,11 +1287,14 @@ fn a_squash_without_trusted_evidence_remains_open() {
     write(root, "src/lib.rs", "pub fn landed() {}\n");
     commit(root, "fix(work): make the update (TSK-001)");
 
-    for args in [["status", "--closures"], ["task", "close"]] {
+    for (args, expected) in [
+        (["status", "--closures"], "TSK-001: the project does not name a hosted test"),
+        (["task", "close"], "Completed 0 tasks. 0 refused."),
+    ] {
         let output = codeflow().current_dir(root).args(args).output().unwrap();
         let out = String::from_utf8_lossy(&output.stdout);
         assert!(
-            out.contains("TSK-001: the whole passing gate and outside approval have not been established"),
+            out.contains(expected),
             "{args:?}: {out}"
         );
     }
@@ -1303,11 +1306,6 @@ fn a_squash_without_trusted_evidence_remains_open() {
     let result = ci(root, "plan/close-reviewed", "TSK-001");
     assert_ne!(result.0, 0, "{}", result.1);
     assert!(result.1.contains("needs an acceptance block"), "{}", result.1);
-    assert!(
-        result.1.contains("whole passing gate and outside approval"),
-        "{}",
-        result.1
-    );
 }
 
 fn write_adoption(root: &Path, commit: &str) {

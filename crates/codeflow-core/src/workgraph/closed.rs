@@ -1,49 +1,41 @@
-//! Assess closure from the default branch's history and trusted evidence.
+//! Report closure from a landing and the board's hosted check results.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use git2::{Oid, Repository};
 
 use crate::board::merge::{Lookup, MergeIndex, MergeOnMain};
-use crate::testing::gate_proof::GateProof;
+use crate::board::online::{closure_checks, ClosureChecks};
 
-use super::acceptance::blob_at;
+use super::acceptance::{blob_at, later_change};
 use super::closure_criteria::{closure_criteria, ClosureCriteria};
 use super::closure_history::reopened_since_landing;
 use super::closure_patch::carries_reviewed_patch;
-use super::closure_review::ReviewProof;
 use super::lifecycle::{Graph, RecordView};
 use super::{history, RecordKind};
 
-/// A trusted source must establish both approvals and test execution
-/// independently of the candidate. An ordinary local file is not authority.
-pub trait ClosureEvidence {
-    /// Find the review and gate evidence for this task and candidate.
-    ///
-    /// # Errors
-    /// Evidence is absent, unreadable or untrusted.
-    fn evidence(&self, task: &str, landing: &MergeOnMain) -> Result<LandingEvidence, String>;
-}
-
-/// Proof supplied by the trusted source after authenticating its inputs.
-pub struct LandingEvidence {
-    /// Base and head of the reviewed task work, before transport.
-    pub work_base: Oid,
-    pub work_head: Oid,
-    pub gate: GateProof,
-    pub review: ReviewProof,
-}
-
-/// The result of checking a candidate for a task.
+/// Closure from a reader's perspective. The record's status remains under
+/// the ordinary lifecycle rules.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Closure {
     Unmerged,
     Open(String),
-    LandedOnLine(MergeOnMain, ClosureCriteria),
-    Closed(MergeOnMain, ClosureCriteria),
+    LandedOnLine(ClosureResult),
+    Closed(ClosureResult),
 }
 
-/// One reusable lookup over an authoritative target, shared by every task.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ClosureResult {
+    pub landing: MergeOnMain,
+    pub check: String,
+    pub reviewer: String,
+    pub criteria: ClosureCriteria,
+}
+
+/// One reusable lookup over a target, shared by every task.
 pub struct TaskClosures<'repo> {
     repo: &'repo Repository,
     tip: Oid,
@@ -52,7 +44,6 @@ pub struct TaskClosures<'repo> {
 }
 
 impl<'repo> TaskClosures<'repo> {
-    #[must_use]
     fn new(repo: &'repo Repository, tip: Oid, default_branch: bool) -> Self {
         Self {
             repo,
@@ -62,45 +53,40 @@ impl<'repo> TaskClosures<'repo> {
         }
     }
 
-    /// Build the closure lookup on the repository's default target.
-    ///
-    /// # Errors
-    /// The default branch or its authoritative tip cannot be read.
-    pub fn on_default(repo: &'repo Repository, root: &Path) -> Result<Self, String> {
-        Ok(Self::new(repo, default_tip(repo, root)?, true))
-    }
-
     /// Build the lookup on a line which can show progress toward closure.
     #[must_use]
     pub fn on_line(repo: &'repo Repository, tip: Oid) -> Self {
         Self::new(repo, tip, false)
     }
 
-    /// Decide closure. A candidate match, a test pass or an approval alone
-    /// cannot authorize a record update.
+    /// Report closure, using the host only once a landing candidate is found.
     #[must_use]
-    pub fn assess(&self, task: &RecordView, evidence: &impl ClosureEvidence) -> Closure {
+    pub fn assess(
+        &self,
+        task: &RecordView,
+        host: &impl Fn(&MergeOnMain) -> Result<ClosureChecks, String>,
+    ) -> Closure {
+        if matches!(task.status.as_str(), "blocked" | "cancelled") {
+            return Closure::Open(format!("the task is {}", task.status));
+        }
         if let Some(reason) = self.index.incomplete() {
             return Closure::Open(reason.to_string());
         }
         if let Some(candidate) = self.index.task_landings(&task.id).last() {
             return self
-                .check(task, candidate, evidence)
+                .check(task, candidate, host)
                 .unwrap_or_else(Closure::Open);
         }
-        let reviewed = self
-            .record_at(self.tip, task)
-            .ok()
-            .and_then(|record| {
-                let blocks = record.active_blocks();
-                let [block] = blocks.as_slice() else {
-                    return None;
-                };
-                Oid::from_str(&block.parsed.as_ref().ok()?.reviewed).ok()
-            });
+        let reviewed = self.record_at(self.tip, task).ok().and_then(|record| {
+            let blocks = record.active_blocks();
+            let [block] = blocks.as_slice() else {
+                return None;
+            };
+            Oid::from_str(&block.parsed.as_ref().ok()?.reviewed).ok()
+        });
         match self.index.lookup(self.repo, &task.id, None, reviewed) {
             Lookup::Found(candidate) => self
-                .check(task, &candidate, evidence)
+                .check(task, &candidate, host)
                 .unwrap_or_else(Closure::Open),
             Lookup::NotFound => Closure::Unmerged,
             Lookup::NotProven { detail, .. } | Lookup::Unknown(detail) => Closure::Open(detail),
@@ -111,7 +97,9 @@ impl<'repo> TaskClosures<'repo> {
         let content = blob_at(self.repo, at, &task.path)?
             .ok_or_else(|| format!("{} is missing at {at}", task.id))?;
         let record = RecordView::parse(RecordKind::Task, &task.path, &content)?;
-        if record.id != task.id {
+        let current_identity = RecordView::parse_id_and_uid(RecordKind::Task, &task.content)?;
+        let observed_identity = RecordView::parse_id_and_uid(RecordKind::Task, &content)?;
+        if current_identity != observed_identity {
             return Err(format!("{} has a different identity at {at}", task.id));
         }
         Ok(record)
@@ -121,15 +109,15 @@ impl<'repo> TaskClosures<'repo> {
         &self,
         task: &RecordView,
         candidate: &MergeOnMain,
-        evidence: &impl ClosureEvidence,
+        host: &impl Fn(&MergeOnMain) -> Result<ClosureChecks, String>,
     ) -> Result<Closure, String> {
-        let landing = Oid::from_str(&candidate.commit).map_err(|error| error.to_string())?;
+        let oid = |value: &str| Oid::from_str(value).map_err(|error| error.to_string());
+        let landing = oid(&candidate.commit)?;
         let witness = candidate
             .witness
             .as_deref()
-            .map(Oid::from_str)
-            .transpose()
-            .map_err(|error| error.to_string())?
+            .map(oid)
+            .transpose()?
             .unwrap_or(landing);
         if !self.index.brought_by(witness, landing) {
             return Err("the candidate did not bring the matched commit".into());
@@ -139,30 +127,61 @@ impl<'repo> TaskClosures<'repo> {
         if reopened_since_landing(self.repo, landing, self.tip, task)? {
             return Err("the task reopened after this landing".into());
         }
-        let proof = evidence.evidence(&task.id, candidate)?;
-        self.check_transport(landing, &proof)?;
-        let tree = self
+        let checks = host(candidate)?;
+        let landed = self.record_at(landing, task)?;
+        let land_commit = self
             .repo
             .find_commit(landing)
-            .map_err(|error| error.to_string())?
-            .tree_id();
-        if !proof.gate.covers(tree) || !proof.review.covers(landing, tree) {
-            return Err(
-                "the whole passing gate and outside approval must cover the landed result".into(),
-            );
+            .map_err(|error| error.to_string())?;
+        let pr_head = checks
+            .request
+            .as_ref()
+            .map(|request| oid(&request.head))
+            .transpose()?;
+        if checks.landing_green.as_ref().map_err(Clone::clone)?.is_none() {
+            let usable_request_check = pr_head
+                .map(|head| self.same_tree(head, landing))
+                .transpose()?
+                .unwrap_or(false);
+            if !usable_request_check {
+                return Err(format!(
+                    "the host shows no {} test at the landed result",
+                    checks.check
+                ));
+            }
+            checks
+                .request
+                .as_ref()
+                .ok_or("the host did not identify the request")?
+                .green
+                .clone()?;
         }
-        let reviewed = self.record_at(proof.work_head, task)?;
-        let landed = self.record_at(landing, task)?;
-        let blocks: Vec<_> = [&reviewed, &landed, task]
-            .into_iter()
-            .map(RecordView::active_blocks)
-            .collect();
-        if blocks.iter().any(|record| record.len() > 1) {
+        let work = self
+            .repo
+            .find_commit(witness)
+            .map_err(|error| error.to_string())?;
+        let parents = history::parents(self.repo, &work).map_err(|error| error.to_string())?;
+        // An integration request covers the combined result. Its witness
+        // still identifies the particular work the index selected.
+        let source = if witness == landing {
+            pr_head.or_else(|| parents.get(1).copied()).unwrap_or(witness)
+        } else {
+            parents.get(1).copied().unwrap_or(witness)
+        };
+        let reviewing = self.review(task, &landed, &checks, pr_head, source, landing)?;
+        let reviewed = self.record_at(reviewing.0, task)?;
+        self.check_transport(&land_commit, source)?;
+        if let Some(head) = pr_head.filter(|head| *head != source) {
+            self.check_transport(&land_commit, head)?;
+        }
+        let records = [&reviewed, &landed, task].map(RecordView::active_blocks);
+        if records.iter().any(|blocks| blocks.len() > 1) {
             return Err("a record contains more than one active acceptance block".into());
         }
-        let blocks = blocks
+        let blocks = records
             .iter()
-            .flat_map(|record| record.iter().map(|block| block.parsed.as_ref()))
+            .flatten()
+            .map(|block| block.parsed.as_ref())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
         let criteria = closure_criteria(&reviewed.criteria, &task.criteria, &blocks)?;
@@ -175,23 +194,99 @@ impl<'repo> TaskClosures<'repo> {
         if !criteria.failed.is_empty() {
             return Err(format!("failed criteria: {}", criteria.failed.join(", ")));
         }
-        if self.default_branch {
-            Ok(Closure::Closed(candidate.clone(), criteria))
+        let result = ClosureResult {
+            landing: candidate.clone(),
+            check: checks.check,
+            reviewer: reviewing.1,
+            criteria,
+        };
+        Ok(if self.default_branch {
+            Closure::Closed(result)
         } else {
-            Ok(Closure::LandedOnLine(candidate.clone(), criteria))
-        }
+            Closure::LandedOnLine(result)
+        })
     }
 
-    fn check_transport(&self, landing: Oid, proof: &LandingEvidence) -> Result<(), String> {
-        if !carries_reviewed_patch(self.repo, proof.work_base, proof.work_head, landing)
+    fn review(
+        &self,
+        task: &RecordView,
+        landed: &RecordView,
+        checks: &ClosureChecks,
+        pr_head: Option<Oid>,
+        source: Oid,
+        landing: Oid,
+    ) -> Result<(Oid, String), String> {
+        if let (Some(request), Some(head)) = (&checks.request, pr_head) {
+            if request.changes_requested {
+                return Err(
+                    "the request has changes requested or its reviews could not be read in full"
+                        .into(),
+                );
+            }
+            if let Some(approval) = request.approvals.iter().find(|approval| {
+                Oid::from_str(&approval.commit).ok() == Some(head)
+                    && !approval.reviewer.trim().is_empty()
+            }) {
+                return Ok((head, approval.reviewer.clone()));
+            }
+            if let Some(reviewer) =
+                super::record_text::reviewer_naming_commit(&request.body, &head.to_string())
+            {
+                return Ok((head, reviewer));
+            }
+        }
+        for record in [landed, task] {
+            let blocks = record.active_blocks();
+            let [block] = blocks.as_slice() else {
+                continue;
+            };
+            let block = block.parsed.as_ref().map_err(|error| error.to_string())?;
+            if block.verdict != "approved" {
+                continue;
+            }
+            let reviewed = Oid::from_str(&block.reviewed).map_err(|error| error.to_string())?;
+            self.refuse_revert(reviewed)?;
+            let at_source = self.record_at(source, task)?;
+            let current = self.same_tree(reviewed, landing)?
+                || (history::descendant_of(self.repo, source, reviewed)
+                    .map_err(|error| error.to_string())?
+                    && later_change(self.repo, &task.path, &at_source.content, reviewed, source)
+                        .is_none());
+            if reviewed == source || current {
+                let reviewer = block
+                    .review
+                    .split([',', ';'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim();
+                if !reviewer.is_empty() {
+                    return Ok((reviewed, reviewer.to_string()));
+                }
+            }
+        }
+        Err("no current review names the reviewed result".into())
+    }
+
+    fn same_tree(&self, left: Oid, right: Oid) -> Result<bool, String> {
+        let tree = |at| self.repo.find_commit(at).map(|commit| commit.tree_id());
+        Ok(tree(left).map_err(|error| error.to_string())?
+            == tree(right).map_err(|error| error.to_string())?)
+    }
+
+    fn check_transport(&self, landing: &git2::Commit<'_>, source: Oid) -> Result<(), String> {
+        let parent =
+            history::parent_id(self.repo, landing, 0).map_err(|error| error.to_string())?;
+        let base =
+            history::merge_base(self.repo, source, parent).map_err(|error| error.to_string())?;
+        if !carries_reviewed_patch(self.repo, base, source, landing.id())
             .map_err(|error| error.to_string())?
         {
             return Err("the landing does not carry the reviewed task change".into());
         }
         let mut commits = history::revwalk(self.repo).map_err(|error| error.to_string())?;
         commits
-            .push(proof.work_head)
-            .and_then(|()| commits.hide(proof.work_base))
+            .push(source)
+            .and_then(|()| commits.hide(base))
             .map_err(|error| error.to_string())?;
         for commit in commits {
             self.refuse_revert(commit.map_err(|error| error.to_string())?)?;
@@ -207,159 +302,82 @@ impl<'repo> TaskClosures<'repo> {
     }
 }
 
-/// The closing decision as a reader of the task should see it.
+/// The result as a reader of the task should see it.
 #[must_use]
 pub fn describe(closure: &Closure) -> String {
     match closure {
         Closure::Unmerged => "no merge brought the reviewed task to the default branch".into(),
         Closure::Open(reason) => reason.clone(),
-        Closure::LandedOnLine(candidate, criteria) | Closure::Closed(candidate, criteria) => {
-            let label = if matches!(closure, Closure::Closed(..)) {
-                "closed at"
+        Closure::LandedOnLine(result) | Closure::Closed(result) => {
+            let label = if matches!(closure, Closure::Closed(_)) {
+                "closed: merged in"
             } else {
-                "landed on the line at"
+                "landed on the line:"
             };
-            let mut report = format!("{label} {}", candidate.commit);
-            if !criteria.dropped.is_empty() {
-                report.push_str(&format!(". Dropped: {}", criteria.dropped.join(", ")));
+            let mut report = format!(
+                "{label} {}, test {} green, reviewed by {}",
+                result.landing.commit, result.check, result.reviewer
+            );
+            if !result.criteria.dropped.is_empty() {
+                let _ = write!(report, ". Dropped: {}", result.criteria.dropped.join(", "));
             }
-            if !criteria.unshown.is_empty() {
-                report.push_str(&format!(". Unshown: {}", criteria.unshown.join(", ")));
+            if !result.criteria.unshown.is_empty() {
+                let _ = write!(report, ". Unshown: {}", result.criteria.unshown.join(", "));
             }
             report
         }
     }
 }
 
-/// Describe the merge evidence behind a lifecycle refusal. The caller's
-/// existing refusal remains in force when it has no authenticated reader.
-/// The optional revision is the tree being validated in CI.
-#[must_use]
-pub fn completion_assessments<'a>(
-    root: &Path,
-    revision: Option<&str>,
-    findings: impl IntoIterator<Item = &'a super::lifecycle::LifecycleFinding>,
-    evidence: &impl ClosureEvidence,
-) -> Vec<(String, Closure)> {
-    let paths: Vec<&str> = findings
-        .into_iter()
-        .filter(|finding| missing_acceptance(finding))
-        .filter_map(|finding| finding.path.as_deref())
-        .collect();
-    if paths.is_empty() {
-        return Vec::new();
-    }
-    let read = || -> Result<_, String> {
-        let repo = Repository::discover(root).map_err(|error| error.to_string())?;
-        let head = revision
-            .map(|name| {
-                repo.revparse_single(name)
-                    .and_then(|object| object.peel_to_commit())
-                    .map(|commit| commit.id())
-                    .map_err(|error| error.to_string())
-            })
-            .transpose()?;
-        let index = TaskClosures::on_default(&repo, root)?;
-        Ok(paths
-            .iter()
-            .map(|path| {
-                let content = match head {
-                    Some(head) => blob_at(&repo, head, path)
-                        .and_then(|blob| blob.ok_or_else(|| format!("{path} is missing at {head}"))),
-                    None => crate::board::read_in_checkout(root, path)
-                        .and_then(|bytes| {
-                            String::from_utf8(bytes).map_err(|error| {
-                                std::io::Error::new(std::io::ErrorKind::InvalidData, error)
-                            })
-                        })
-                        .map_err(|error| error.to_string()),
-                };
-                let result = content
-                    .and_then(|text| RecordView::parse(RecordKind::Task, path, &text))
-                    .map(|record| index.assess(&record, evidence))
-                    .unwrap_or_else(Closure::Open);
-                ((*path).to_string(), result)
-            })
-            .collect())
-    };
-    read().unwrap_or_else(|error| {
-        paths
-            .into_iter()
-            .map(|path| (path.to_string(), Closure::Open(error.clone())))
-            .collect()
-    })
-}
-
-/// Whether this finding requires a completion block. Other state refusals
-/// remain in force even when the merge proves closure.
-#[must_use]
-pub fn missing_acceptance(finding: &super::lifecycle::LifecycleFinding) -> bool {
-    matches!(&finding.problem, super::lifecycle::LifecycleProblem::State(message)
-        if message.starts_with("a complete record needs an acceptance block"))
-}
-
-/// Whether this missing acceptance block was proved through the landing.
-#[must_use]
-pub fn proved_acceptance(
-    finding: &super::lifecycle::LifecycleFinding,
-    verdicts: &[(String, Closure)],
-) -> bool {
-    missing_acceptance(finding)
-        && verdicts.iter().any(|(path, closure)| {
-            finding.path.as_deref() == Some(path.as_str()) && matches!(closure, Closure::Closed(..))
-        })
-}
-
-/// The repository has no authenticated closure reader in this invocation.
-pub struct NoClosureEvidence;
-
-impl ClosureEvidence for NoClosureEvidence {
-    fn evidence(&self, _task: &str, _landing: &MergeOnMain) -> Result<LandingEvidence, String> {
-        Err("the whole passing gate and outside approval have not been established".into())
-    }
-}
-
-/// Resolve the default target through the workgraph's normal authority.
+/// Report closure of open records against the default target.
 ///
 /// # Errors
-/// No target or a target with unreadable Git metadata.
-pub fn default_tip(repo: &Repository, root: &Path) -> Result<Oid, String> {
+/// The repository, target or record inventory cannot be read.
+pub fn pending_closures(root: &Path) -> Result<Vec<(String, Closure)>, String> {
+    let repo = Repository::discover(root).map_err(|error| error.to_string())?;
     let reference = super::default_work_target_ref(root)
         .map_err(|error| error.to_string())?
         .ok_or("there is no default target to judge task closure")?;
-    if reference.starts_with("refs/heads/")
-        && !repo.remotes().map_err(|error| error.to_string())?.is_empty()
-    {
-        return Err("the default target has no remote-tracking ref to judge task closure".into());
-    }
-    repo.revparse_single(&reference)
+    let tip = repo.revparse_single(&reference)
         .and_then(|object| object.peel_to_commit())
         .map(|commit| commit.id())
-        .map_err(|error| format!("cannot read the default target: {error}"))
-}
-
-/// Assess open records for status clients. Tasks without any landing
-/// candidate are omitted.
-///
-/// # Errors
-/// Repository, target or record inventory is unreadable.
-pub fn pending_closures(
-    root: &Path,
-    evidence: &impl ClosureEvidence,
-) -> Result<Vec<(String, Closure)>, String> {
-    let repo = Repository::discover(root).map_err(|error| error.to_string())?;
+        .map_err(|error| format!("cannot read the default target: {error}"))?;
     let graph = Graph::from_worktree(root)?;
-    let index = TaskClosures::on_default(&repo, root)?;
-    Ok(graph
-        .records
-        .values()
-        .filter(|task| {
-            task.kind == RecordKind::Task
-                && matches!(task.status.as_str(), "todo" | "in_progress")
-        })
-        .filter_map(|task| match index.assess(task, evidence) {
-            Closure::Unmerged => None,
-            result => Some((task.id.clone(), result)),
+    let index = TaskClosures::new(&repo, tip, true);
+    if let Some(reason) = index.index.incomplete() {
+        return Err(reason.to_string());
+    }
+    let answers = RefCell::new(BTreeMap::new());
+    let host = |candidate: &MergeOnMain| {
+        answers.borrow_mut().entry((candidate.commit.clone(), candidate.pr))
+            .or_insert_with(|| closure_checks(root, &candidate.commit, candidate.pr))
+            .clone()
+    };
+    let mut lines = BTreeMap::new();
+    Ok(graph.records.values()
+        .filter(|task| task.kind == RecordKind::Task && matches!(task.status.as_str(), "todo" | "in_progress"))
+        .filter_map(|task| {
+            let mut result = index.assess(task, &host);
+            if result == Closure::Unmerged {
+                if let Some(line) = task.integration_target.as_deref().filter(|line| line.starts_with("integration/")) {
+                    let line_tip = super::resolve_work_target_checked(root, Some(line))
+                        .map_err(|error| error.to_string())
+                        .and_then(|resolved| resolved.ok_or_else(|| format!("no target for {line}")))
+                        .and_then(|resolved| {
+                            repo.revparse_single(&resolved.target)
+                                .and_then(|object| object.peel_to_commit())
+                                .map(|commit| commit.id()).map_err(|_| format!("cannot read {line}"))
+                        });
+                    result = match line_tip {
+                        Ok(line_tip) if line_tip != tip => lines.entry(line_tip)
+                            .or_insert_with(|| TaskClosures::on_line(&repo, line_tip))
+                            .assess(task, &host),
+                        Ok(_) => Closure::Unmerged,
+                        Err(error) => Closure::Open(error),
+                    };
+                }
+            }
+            (result != Closure::Unmerged).then(|| (task.id.clone(), result))
         })
         .collect())
 }
@@ -367,183 +385,65 @@ pub fn pending_closures(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{gate::TEST_CONFIG_PATH, gate_proof};
-    use serde_json::json;
-    use sha2::{Digest, Sha256};
+    use crate::board::online::{ClosureApproval, ClosureRequest};
 
-    const TASK: &str = "TSK-1834";
-    const RECORD: &str = "project-management/tasks/TSK-1834.md";
-    const CONFIG: &[u8] =
-        br#"{"schema_version":"1","targets":[{"name":"journey","modes":{"full":{"command":"true"}}}]}"#;
+    const PATH: &str = "project-management/tasks/TSK-1834.md";
     const OPEN: &str =
         "---\nid: TSK-1834\nstatus: todo\n---\n\n## Acceptance Criteria\n\n- AC-1 (must) The update passes.\n";
 
-    struct Evidence<'a> {
-        repo: &'a Repository,
-        base: Oid,
-        head: Oid,
-        bad_gate: bool,
-        bad_review: bool,
-    }
-
-    impl ClosureEvidence for Evidence<'_> {
-        fn evidence(&self, task: &str, candidate: &MergeOnMain) -> Result<LandingEvidence, String> {
-            assert_eq!(task, TASK);
-            let landing = Oid::from_str(&candidate.commit).unwrap();
-            let tree = self.repo.find_commit(landing).unwrap().tree_id().to_string();
-            let producer = || gate_proof::HostedProducer {
-                repository_id: 1,
-                workflow_id: 2,
-                app_id: 3,
-                workflow_blob: self.base,
-            };
-            let config = format!("{:x}", Sha256::digest(CONFIG));
-            let artifact = json!({
-                "schema_version": 2, "run_id": uuid::Uuid::new_v4().to_string(),
-                "revision": candidate.commit, "git_tree": tree, "config_digest": config,
-                "mode": "full", "passed": !self.bad_gate, "complete": true, "clean": true,
-                "generation_unchanged": true,
-                "outcomes": [{"name": "journey", "state": "passed", "exit_code": 0}],
-                "target_evidence": [{"name": "journey", "mode": "full", "git_tree": tree}]
-            })
-            .to_string();
-            let gate = gate_proof::verify_hosted_gate(
-                self.repo,
-                landing,
-                &producer(),
-                &gate_proof::HostedGateAttempt {
-                    producer: producer(),
-                    run_id: 4,
-                    latest_attempt: 1,
-                    job_attempt: 1,
-                    job_name: "codeflow gates",
-                    job_conclusion: "success",
-                    tested_revision: landing,
-                    artifact_run_id: 4,
-                    artifact_name: "codeflow-gate-gates-attempt-1",
-                    artifact: artifact.as_bytes(),
-                },
-            )?;
-            let receipt = json!({
-                "head_sha": self.head.to_string(), "base_sha": self.base.to_string(),
-                "verdict": if self.bad_review { "CHANGES" } else { "APPROVE" },
-                "reviewer_independence": "outside reviewer",
-                "not_verified": "none",
-                "severity_counts": {"blocking": 0, "high": 0, "medium": 0, "low": 0}
-            })
-            .to_string();
-            Ok(LandingEvidence {
-                work_base: self.base,
-                work_head: self.head,
-                gate,
-                review: super::super::closure_review::verify_landed_review(
-                    self.repo, landing, receipt.as_bytes(),
-                )?,
-            })
-        }
-    }
-
     #[test]
-    fn only_reviewed_and_green_work_on_the_default_branch_closes_the_task() {
+    fn the_board_check_and_current_review_report_merged_work() {
         let dir = tempfile::tempdir().unwrap();
         let (repo, base) = crate::git::repo_with_tree(
-            dir.path(),
-            &[
-                (RECORD.as_bytes(), OPEN.as_bytes()),
-                (TEST_CONFIG_PATH.as_bytes(), CONFIG),
-                (b"file", b"before"),
-            ],
+            dir.path(), &[(PATH.as_bytes(), OPEN.as_bytes()), (b"file", b"before")],
         );
         let head = crate::git::add_commit(&repo, &[(b"file", b"reviewed")]);
         let reviewed = repo.find_commit(head).unwrap();
         let parent = repo.find_commit(base).unwrap();
         let sig = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
-        let landing = repo
-            .commit(
-                None,
-                &sig,
-                &sig,
-                "fix(work): prove a landing (TSK-1834)",
-                &reviewed.tree().unwrap(),
-                &[&parent],
-            )
-            .unwrap();
-        let record = RecordView::parse(RecordKind::Task, RECORD, OPEN).unwrap();
-        let mut evidence = Evidence {
-            repo: &repo,
-            base,
-            head,
-            bad_gate: false,
-            bad_review: false,
+        let landing = repo.commit(
+            None, &sig, &sig, "fix(work): show closing (TSK-1834) (#1)",
+            &reviewed.tree().unwrap(), &[&parent],
+        ).unwrap();
+        let record = RecordView::parse(RecordKind::Task, PATH, OPEN).unwrap();
+        let mut checks = ClosureChecks {
+            check: "codeflow gates".into(),
+            landing_green: Ok(None),
+            request: Some(ClosureRequest {
+                head: head.to_string(),
+                body: String::new(),
+                green: Ok(()),
+                approvals: vec![ClosureApproval { commit: head.to_string(), reviewer: "peer".into() }],
+                changes_requested: false,
+            }),
         };
         let index = TaskClosures::new(&repo, landing, true);
+        let expected = format!("closed: merged in {landing}, test codeflow gates green, reviewed by peer");
+        assert_eq!(describe(&index.assess(&record, &|_| Ok(checks.clone()))), expected);
         assert!(matches!(
-            index.assess(&record, &evidence),
-            Closure::Closed(..)
+            TaskClosures::on_line(&repo, landing).assess(&record, &|_| Ok(checks.clone())),
+            Closure::LandedOnLine(_)
         ));
-        assert!(matches!(
-            TaskClosures::new(&repo, landing, false).assess(&record, &evidence),
-            Closure::LandedOnLine(..)
-        ));
-        assert!(matches!(
-            index.assess(&record, &NoClosureEvidence),
-            Closure::Open(_)
-        ));
-        evidence.bad_gate = true;
-        assert!(matches!(index.assess(&record, &evidence), Closure::Open(_)));
-        evidence.bad_gate = false;
-        evidence.bad_review = true;
-        assert!(matches!(index.assess(&record, &evidence), Closure::Open(_)));
-        evidence.bad_review = false;
-        let root = dir.path();
-        repo.reference("refs/heads/main", landing, true, "fixture landing")
-            .unwrap();
-        let current_tree = repo.find_commit(landing).unwrap().tree().unwrap();
-        let mut git_index = repo.index().unwrap();
-        git_index.read_tree(&current_tree).unwrap();
-        git_index.write().unwrap();
-        std::fs::create_dir_all(root.join("project-management/tasks")).unwrap();
-        std::fs::create_dir_all(root.join(".codeflow")).unwrap();
-        std::fs::write(root.join(RECORD), OPEN).unwrap();
-        std::fs::write(root.join(TEST_CONFIG_PATH), CONFIG).unwrap();
-        std::fs::write(root.join("file"), "reviewed").unwrap();
-        let written = super::super::status_verb::close_tasks_with_evidence(
-            root, None, None, &evidence,
-        )
-        .unwrap();
-        assert_eq!(written.len(), 1, "{written:?}");
-        assert!(written[0].result.is_ok(), "{written:?}");
-        let record = std::fs::read_to_string(root.join(RECORD)).unwrap();
-        assert!(record.contains("status: complete\n"), "{record}");
-        let without_evidence = crate::validate::validate_docs_workgraph(root);
-        assert!(
-            without_evidence
-                .issues
-                .iter()
-                .any(|issue| issue.contains("needs an acceptance block")),
-            "{:?}",
-            without_evidence.issues
+        checks.landing_green = Err("the newest test failed".into());
+        assert!(matches!(index.assess(&record, &|_| Ok(checks.clone())), Closure::Open(_)));
+        checks.landing_green = Ok(Some(()));
+        let request = checks.request.as_mut().unwrap();
+        request.approvals[0].commit = base.to_string();
+        assert!(matches!(index.assess(&record, &|_| Ok(checks.clone())), Closure::Open(_)));
+        checks.request.as_mut().unwrap().body = format!(
+            "## Reviews\n\n| Reviewer | Scope | Verdict |\n| --- | --- | --- |\n| peer | {head} | approved |\n"
         );
-        let validate = crate::validate::validate_docs_with_closure_evidence(root, &evidence);
-        assert!(
-            validate.issues.iter().all(|issue| !issue.contains("needs an acceptance block")),
-            "{:?}",
-            validate.issues
-        );
-
-        let reverted = repo
-            .commit(
-                None,
-                &sig,
-                &sig,
-                &format!("Revert landing\n\nThis reverts commit {landing}."),
-                &parent.tree().unwrap(),
-                &[&repo.find_commit(landing).unwrap()],
-            )
-            .unwrap();
+        assert_eq!(describe(&index.assess(&record, &|_| Ok(checks.clone()))), expected);
         assert!(matches!(
-            TaskClosures::new(&repo, reverted, true)
-                .assess(&RecordView::parse(RecordKind::Task, RECORD, &record).unwrap(), &evidence),
+            index.assess(&record, &|_| Err("the host did not answer".into())),
+            Closure::Open(reason) if reason == "the host did not answer"
+        ));
+        let reverted = repo.commit(
+            None, &sig, &sig, &format!("Revert landing\n\nThis reverts commit {landing}."),
+            &parent.tree().unwrap(), &[&repo.find_commit(landing).unwrap()],
+        ).unwrap();
+        assert!(matches!(
+            TaskClosures::new(&repo, reverted, true).assess(&record, &|_| Ok(checks.clone())),
             Closure::Open(reason) if reason.contains("reverted")
         ));
     }

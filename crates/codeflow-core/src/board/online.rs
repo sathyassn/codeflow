@@ -472,6 +472,180 @@ fn query_encode(text: &str) -> String {
 
 const MAIN_QUERY: &str = "query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } commitUrl } } } }";
 
+/// Commit and reviewer named by an approving host review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClosureApproval {
+    pub commit: String,
+    pub reviewer: String,
+}
+
+/// The host's answer for the request that carried a landing.
+#[derive(Debug, Clone)]
+pub struct ClosureRequest {
+    pub head: String,
+    pub body: String,
+    pub green: Result<(), String>,
+    pub approvals: Vec<ClosureApproval>,
+    pub changes_requested: bool,
+}
+
+/// The check results whose interpretation matches the work board.
+#[derive(Debug, Clone)]
+pub struct ClosureChecks {
+    pub check: String,
+    pub landing_green: Result<Option<()>, String>,
+    pub request: Option<ClosureRequest>,
+}
+
+#[derive(Deserialize)]
+struct ClosureData {
+    repository: Option<ClosureRepo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosureRepo {
+    pull_request: Option<ClosurePr>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosurePr {
+    merged: bool,
+    merge_commit: Option<OidNode>,
+    head_ref_oid: String,
+    body: String,
+    latest_reviews: ClosureReviews,
+    commits: Nodes<ClosureCommitNode>,
+}
+
+#[derive(Deserialize)]
+struct ClosureCommitNode {
+    commit: ClosureCommit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosureCommit {
+    oid: String,
+    status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClosureReviews {
+    total_count: usize,
+    nodes: Vec<ClosureReview>,
+}
+
+#[derive(Deserialize)]
+struct ClosureReview {
+    state: String,
+    commit: Option<OidNode>,
+    author: Option<Creator>,
+}
+
+const CLOSURE_PR_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { merged mergeCommit { oid } headRefOid body latestReviews(first: 100) { totalCount nodes { state commit { oid } author { login } } } commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } } }";
+
+/// Read the check on the landing and, when known, the request that carried it.
+///
+/// # Errors
+/// The project names no check or the host cannot answer.
+pub fn closure_checks(
+    root: &Path,
+    landing: &str,
+    request: Option<u64>,
+) -> Result<ClosureChecks, String> {
+    let check = full_test_check(root)?.ok_or_else(|| {
+        format!("the project does not name a hosted test in {FULL_TEST_CHECK_SETTING}")
+    })?;
+    let producer = full_test_producer(root)?;
+    let verdict = |rollup: Option<&Rollup>| {
+        match rollup.map_or(Named::Absent, |rollup| {
+            named_check(rollup, &check, producer.as_deref())
+        }) {
+            Named::Found(TestResult::Passed, _) => Ok(Some(())),
+            Named::Found(TestResult::Failed, _) => Err(format!("the newest {check} test failed")),
+            Named::Found(TestResult::Incomplete, _) => {
+                Err(format!("the newest {check} test is incomplete"))
+            }
+            Named::Absent => Ok(None),
+            Named::Unknown(reason) => Err(reason),
+        }
+    };
+    let landed: Page<MainData> = parse_answer(&graphql(root, MAIN_QUERY, &[("oid", landing)])?)?;
+    let object = landed
+        .data
+        .and_then(|data| data.repository)
+        .and_then(|repo| repo.object);
+    let landing_green = verdict(
+        object
+            .as_ref()
+            .and_then(|commit| commit.status_check_rollup.as_ref()),
+    );
+    let request = if let Some(number) = request {
+        let answer: Page<ClosureData> = parse_answer(&graphql_with(
+            root,
+            CLOSURE_PR_QUERY,
+            &[("number", &number.to_string())],
+            true,
+        )?)?;
+        answer
+            .data
+            .and_then(|data| data.repository)
+            .and_then(|repo| repo.pull_request)
+            .filter(|pr| {
+                pr.merged && pr.merge_commit.as_ref().is_some_and(|oid| oid.oid == landing)
+            })
+            .map(|pr| {
+                let green = verdict(
+                    pr.commits.nodes.first()
+                        .filter(|node| node.commit.oid == pr.head_ref_oid)
+                        .and_then(|node| node.commit.status_check_rollup.as_ref()),
+                )
+                .and_then(|answer| {
+                    answer.ok_or_else(|| format!("the host shows no {check} test at the request head"))
+                });
+                let reviews_complete =
+                    pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
+                let changes_requested = !reviews_complete
+                    || pr.latest_reviews.nodes.iter().any(|review| {
+                        review.state == "CHANGES_REQUESTED"
+                            && review.commit.as_ref().is_some_and(|commit| commit.oid == pr.head_ref_oid)
+                    });
+                let approvals = if reviews_complete {
+                    pr.latest_reviews
+                        .nodes
+                        .into_iter()
+                        .filter(|review| review.state == "APPROVED")
+                        .filter_map(|review| {
+                            Some(ClosureApproval {
+                                commit: review.commit?.oid,
+                                reviewer: review.author?.login,
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                ClosureRequest {
+                    head: pr.head_ref_oid,
+                    body: pr.body,
+                    green,
+                    approvals,
+                    changes_requested,
+                }
+            })
+    } else {
+        None
+    };
+    Ok(ClosureChecks {
+        check,
+        landing_green,
+        request,
+    })
+}
+
 /// The sentence the board shows for a host call that failed. The board
 /// never shows what `gh` printed: that text can carry an address, an
 /// account or a token hint, and it changes between `gh` versions.

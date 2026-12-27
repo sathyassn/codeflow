@@ -34,8 +34,8 @@ pub fn run(args: &StatusArgs) -> i32 {
         print_block!(render_delivery(&view));
     }
     if args.closures {
-        use codeflow_core::workgraph::closed::{describe, pending_closures, NoClosureEvidence};
-        match pending_closures(&root, &NoClosureEvidence) {
+        use codeflow_core::workgraph::closed::{describe, pending_closures};
+        match pending_closures(&root) {
             Ok(entries) => {
                 for (id, closure) in entries {
                     println!("{id}: {}", super::shown(&describe(&closure)));
@@ -43,7 +43,6 @@ pub fn run(args: &StatusArgs) -> i32 {
             }
             Err(error) => {
                 eprintln!("error: {}", super::shown(&error));
-                return 1;
             }
         }
     }

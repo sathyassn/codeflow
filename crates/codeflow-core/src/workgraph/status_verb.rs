@@ -157,7 +157,7 @@ pub fn set_status(
         .get(id)
         .filter(|record| record.kind == kind)
         .ok_or_else(|| VerbError::NotFound(id.to_string()))?;
-    let (proposed, warnings) = prepare_status(repo_root, &graph, record, change, false)?;
+    let (proposed, warnings) = prepare_status(repo_root, &graph, record, change)?;
     if !written {
         return Err(vocabulary_error());
     }
@@ -169,7 +169,6 @@ fn prepare_status(
     graph: &Graph,
     record: &RecordView,
     change: &StatusChange,
-    proved_by_merge: bool,
 ) -> Result<(String, Vec<crate::remedy::Finding>), VerbError> {
     let kind = record.kind;
     if record.status == change.target {
@@ -204,9 +203,6 @@ fn prepare_status(
     let mut warnings = Vec::new();
     let mut errors = Vec::new();
     for finding in verdict.problems() {
-        if proved_by_merge && super::closed::missing_acceptance(finding) {
-            continue;
-        }
         match &finding.problem {
             LifecycleProblem::Shape(_) => warnings.push(crate::remedy::Finding::new(
                 finding.to_string(),
@@ -220,7 +216,7 @@ fn prepare_status(
     }
     warnings.extend(verdict.warnings);
     if change.target == "complete" {
-        bind_completion_of(repo_root, kind, graph, &after, change, proved_by_merge)?;
+        bind_completion_of(repo_root, kind, graph, &after, change)?;
     }
     Ok((proposed, warnings))
 }
@@ -257,28 +253,7 @@ pub fn close_reviewed_tasks(
     base: Option<String>,
     into: Option<String>,
 ) -> Result<Vec<TaskCloseout>, VerbError> {
-    close_tasks_with_evidence(repo_root, base, into, &super::closed::NoClosureEvidence)
-}
-
-/// Complete tasks proved by the merge, with today's acceptance route for
-/// other tasks. Both routes use the same lifecycle judgement and writer.
-///
-/// # Errors
-/// An unreadable inventory prevents the batch. Refused tasks and record
-/// changes during the batch are reported against their individual ids.
-pub fn close_tasks_with_evidence(
-    repo_root: &Path,
-    base: Option<String>,
-    into: Option<String>,
-    evidence: &impl super::closed::ClosureEvidence,
-) -> Result<Vec<TaskCloseout>, VerbError> {
-    use super::closed::{Closure, TaskClosures};
-
     let graph = Graph::from_worktree(repo_root).map_err(|error| VerbError::Refused(vec![error]))?;
-    let repo = git2::Repository::discover(repo_root).ok();
-    let index = repo
-        .as_ref()
-        .and_then(|repo| TaskClosures::on_default(repo, repo_root).ok());
     let change = StatusChange {
         target: "complete".into(),
         base,
@@ -291,21 +266,9 @@ pub fn close_tasks_with_evidence(
         .filter(|record| {
             record.kind == RecordKind::Task
                 && matches!(record.status.as_str(), "todo" | "in_progress")
+                && !record.active_blocks().is_empty()
         })
-        .filter_map(|record| {
-            let traditional = !record.active_blocks().is_empty();
-            // Records with an existing block use its normal binding checks.
-            let proved_by_merge = !traditional
-                && index.as_ref().is_some_and(|index| {
-                    matches!(index.assess(record, evidence), Closure::Closed(..))
-                });
-            (traditional || proved_by_merge).then(|| {
-                (
-                    record,
-                    prepare_status(repo_root, &graph, record, &change, proved_by_merge),
-                )
-            })
-        })
+        .map(|record| (record, prepare_status(repo_root, &graph, record, &change)))
         .collect();
 
     Ok(pending
@@ -387,7 +350,6 @@ fn bind_completion_of(
     graph: &Graph,
     after: &RecordView,
     change: &StatusChange,
-    proved_by_merge: bool,
 ) -> Result<(), VerbError> {
     if kind == RecordKind::Task {
         let repo = git2::Repository::discover(repo_root)
@@ -407,11 +369,7 @@ fn bind_completion_of(
             &graph.with(after.clone()),
         )
         .map_err(|e| VerbError::Refused(vec![e]))?;
-        let findings = if proved_by_merge {
-            Vec::new()
-        } else {
-            binding(repo_root, &graph.with(after.clone()), after, change)
-        };
+        let findings = binding(repo_root, &graph.with(after.clone()), after, change);
         if !frozen.is_empty() {
             // The binding's own refusals follow the frozen criteria, so a
             // waiver the reopen cannot take is named with them (issue #278).

@@ -8,7 +8,6 @@
 use std::path::Path;
 
 use codeflow_core::hooks::{PolicyLevel, Violation};
-use codeflow_core::workgraph::closed::{ClosureEvidence, NoClosureEvidence};
 use codeflow_core::workgraph::durable_work_tracking_enabled;
 use codeflow_core::workgraph::lifecycle::{
     judge_line_under, judge_pull_request_under, judge_release_range, outcome_marker_errors, Brought,
@@ -51,7 +50,6 @@ pub(super) fn dispatch(
         authority,
         on_line,
         brought,
-        &NoClosureEvidence,
     );
     // The marker is judged wherever the range resolved, whatever the
     // tracking state.
@@ -106,7 +104,6 @@ pub(super) fn check(
     authority: Option<&str>,
     on_line: bool,
     brought: Option<&Brought>,
-    evidence: &impl ClosureEvidence,
 ) -> Outcome {
     match durable_work_tracking_enabled(root) {
         Ok(true) => {}
@@ -146,25 +143,9 @@ pub(super) fn check(
     };
     match judged {
         Ok(verdict) => {
-            use codeflow_core::workgraph::closed::{
-                completion_assessments, describe, proved_acceptance, Closure,
-            };
-            let closures = completion_assessments(root, Some(head), verdict.problems(), evidence);
-            let closure_notices = closures
-                .iter()
-                .filter(|(_, closure)| !matches!(closure, Closure::Closed(..)))
-                .map(|(path, closure)| {
-                    codeflow_core::remedy::Finding::new(
-                        format!("{path}: {}", describe(closure)),
-                        codeflow_core::remedy::ACCEPTANCE_BINDING
-                            .with(&[("note", codeflow_core::workgraph::acceptance::SCOPE_NOTE)]),
-                    )
-                })
-                .collect::<Vec<_>>();
             let mut violations: Vec<Violation> = verdict
                 .problems()
                 .iter()
-                .filter(|finding| !proved_acceptance(finding, &closures))
                 .map(|finding| match &finding.problem {
                     LifecycleProblem::Shape(_) => Violation::new(
                         "work.records",
@@ -186,7 +167,7 @@ pub(super) fn check(
             }));
             Outcome {
                 violations,
-                notices: verdict.notices.into_iter().chain(closure_notices).collect(),
+                notices: verdict.notices,
                 ran: true,
                 marker_ran: false,
             }
