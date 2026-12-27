@@ -2479,6 +2479,42 @@ fn tree_id(worktree: &Path, index: Option<&Path>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
+/// A scratch folder for the unsent edits that only this user can enter,
+/// mode 0700 from its creation.
+fn private_scratch() -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("codeflow-release-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|error| format!("cannot make a scratch folder: {error}"))
+}
+
+/// Write `bytes` to a new file that is mode 0600 from its first byte.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| {
+            format!(
+                "cannot write scratch file '{}': {error}",
+                crate::git::display_path(path)
+            )
+        })
+}
+
 /// Try both patches before anything is reset: apply them with
 /// `git apply --check` and then for real to a scratch index built from
 /// HEAD, and compare the result with the real index and with the tracked
@@ -2492,14 +2528,12 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
              changes or copy them out of the worktree, then rerun `codeflow work release`"
         )
     };
-    let scratch =
-        tempfile::tempdir().map_err(|error| format!("cannot make a scratch folder: {error}"))?;
+    let scratch = private_scratch()?;
     let index = scratch.path().join("index");
     let staged_file = scratch.path().join("staged.patch");
     let unstaged_file = scratch.path().join("unstaged.patch");
-    std::fs::write(&staged_file, staged)
-        .and_then(|()| std::fs::write(&unstaged_file, unstaged))
-        .map_err(|error| format!("cannot write a scratch patch: {error}"))?;
+    write_private(&staged_file, staged)?;
+    write_private(&unstaged_file, unstaged)?;
 
     let real_index_tree = tree_id(worktree, None)?;
     run_neutral_str(worktree, Some(&index), &["read-tree", "HEAD"])?;
@@ -2957,6 +2991,21 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_scratch_folder_and_its_patches_are_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let scratch = private_scratch().unwrap();
+        assert_eq!(mode(scratch.path()), 0o700);
+        let patch = scratch.path().join("staged.patch");
+        write_private(&patch, b"diff").unwrap();
+        assert_eq!(mode(&patch), 0o600);
+        assert_eq!(std::fs::read(&patch).unwrap(), b"diff");
+        // A second write never reuses a file someone else placed there.
+        assert!(write_private(&patch, b"other").is_err());
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
