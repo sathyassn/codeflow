@@ -1,7 +1,7 @@
 //! What a clone holds of one branch and how old that is, read without a
 //! write (TSK-1796): the ref, its newest reflog entry and the last
 //! `FETCH_HEAD`. `work start --no-fetch` reports it so a caller can apply
-//! its own age limit; CodeFlow sets none.
+//! its own age limit. The tool sets no limit.
 
 use std::collections::BTreeSet;
 use std::io::Read as _;

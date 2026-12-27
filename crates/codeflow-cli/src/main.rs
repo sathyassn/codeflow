@@ -591,6 +591,18 @@ fn update_without_registry(
     }
 }
 
+fn command_folder(command: &Command) -> anyhow::Result<std::path::PathBuf> {
+    std::env::current_dir().map_err(|error| {
+        // `work start --json` also answers when the working directory is gone.
+        if let Command::Work(args) = command {
+            if let Some(code) = cmd::work::answer_without_folder(args, &error) {
+                std::process::exit(code);
+            }
+        }
+        error.into()
+    })
+}
+
 fn run() -> anyhow::Result<()> {
     // Lock descriptors an enclosing `codeflow reserve` handed over become
     // close-on-exec before any thread or child starts (TSK-1128).
@@ -605,19 +617,7 @@ fn run() -> anyhow::Result<()> {
         codeflow_core::git::designate_calling_binary(binary);
     }
     let cli = Cli::parse();
-    let cwd = match std::env::current_dir() {
-        Ok(cwd) => cwd,
-        Err(error) => {
-            // `work start --json` answers in its document on every path,
-            // a working directory that is gone included (TSK-1796).
-            if let Command::Work(args) = &cli.command {
-                if let Some(code) = cmd::work::answer_without_folder(args, &error) {
-                    std::process::exit(code);
-                }
-            }
-            return Err(error.into());
-        }
-    };
+    let cwd = command_folder(&cli.command)?;
     let assets = embedded::EmbeddedAssets;
     if let Some(result) = update_without_registry(&cli.command, &assets, &cwd) {
         return result;

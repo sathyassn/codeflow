@@ -415,11 +415,11 @@ pub(super) fn start(
     }
 }
 
-/// The longest the read-only answer may take. Agent Fleet stops CodeFlow
+/// The longest the read-only answer may take. Agent Fleet stops `codeflow`
 /// after 30 seconds; the document must come before that.
 const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// The read-only judgment, given at most `limit`. The files CodeFlow reads
+/// The read-only judgment, given at most `limit`. The files `codeflow` reads
 /// itself are opened without following a link or blocking; a record,
 /// policy or state file the shared readers open could still be a FIFO or a
 /// device that blocks. Then the answer is an error document within
@@ -755,6 +755,11 @@ fn judge_place(j: &mut Judged, repo: &Repository, root: &Path, task_id: &str) ->
             false
         }
     };
+    judge_folder_changes(j, repo);
+    branch_ok
+}
+
+fn judge_folder_changes(j: &mut Judged, repo: &Repository) {
     let mut options = git2::StatusOptions::new();
     options
         .include_untracked(true)
@@ -808,7 +813,6 @@ fn judge_place(j: &mut Judged, repo: &Repository, root: &Path, task_id: &str) ->
             Some("commit or remove the changes, then run this command again".to_string()),
         ));
     }
-    branch_ok
 }
 
 /// How many submodules have new commits, staged or changed files, or
