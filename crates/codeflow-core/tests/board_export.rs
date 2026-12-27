@@ -45,6 +45,9 @@ fn task_record(id: &str, status: &str, epic: Option<&str>, closeout: &str) -> St
     )
 }
 
+/// The committer time of every fixture commit, epoch seconds.
+const FIXTURE_TIME: u64 = 1_766_000_000;
+
 /// A complete acceptance block that names `reviewed`.
 fn acceptance(reviewed: &str) -> String {
     format!(
@@ -81,7 +84,7 @@ impl Fixture {
         let sig = Signature::new(
             "Board fixture",
             "board@example.invalid",
-            &git2::Time::new(1_766_000_000, 0),
+            &git2::Time::new(FIXTURE_TIME.cast_signed(), 0),
         )
         .unwrap();
         let parents: Vec<_> = parents
@@ -139,15 +142,28 @@ impl Fixture {
         export::collect_with(self.root(), &options, None, "2026-12-26T00:00:00Z")
     }
 
-    /// Record a local full test run of `revision`, as `codeflow test` does.
+    /// Record a local full test run of `revision`, as `codeflow test` does,
+    /// written at the fixture's commit time, which is the export's as_of.
     fn full_run(&self, run: &str, revision: Oid, passed: bool) {
+        self.full_run_at(run, revision, passed, FIXTURE_TIME);
+    }
+
+    /// [`Self::full_run`], with its run.json written at `seconds`.
+    fn full_run_at(&self, run: &str, revision: Oid, passed: bool, seconds: u64) {
         let dir: PathBuf = export::gate_runs_dir(self.root(), self.home.path()).join(run);
         std::fs::create_dir_all(&dir).unwrap();
         let value = serde_json::json!({
             "schema_version": 2, "run_id": run, "revision": revision.to_string(),
             "mode": "full", "passed": passed, "complete": true, "outcomes": [],
         });
-        std::fs::write(dir.join("run.json"), serde_json::to_vec(&value).unwrap()).unwrap();
+        let path = dir.join("run.json");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
     }
 }
 
@@ -397,6 +413,26 @@ fn a_review_and_a_full_test_under_a_records_only_closeout_make_it_ready() {
     assert_eq!(run.time.source.as_deref(), Some("run:run-1"));
 }
 
+#[test]
+fn a_full_test_written_after_as_of_does_not_make_it_ready() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    // The run is an hour later than the commit the board describes.
+    fx.full_run_at("run-1", work, true, FIXTURE_TIME + 3600);
+    let board = fx.export();
+    let t = task(&board, "TSK-8");
+    assert_eq!(
+        serde_json::to_value(t.ready_to_merge.value).unwrap(),
+        "unknown"
+    );
+    assert!(t
+        .ready_to_merge
+        .reasons
+        .iter()
+        .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("after as_of")));
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+}
+
 /// A reviewed branch whose closeout changes, beside the task's own record,
 /// `extra_path`. Returns the work commit.
 fn closeout_with(fx: &Fixture, id: &str, extra_path: &str, extra_text: &str) -> Oid {
@@ -562,6 +598,47 @@ fn a_reverted_merge_proves_nothing() {
     assert!(why.detail.contains(&revert.to_string()), "{}", why.detail);
     assert!(t.not_proven);
     assert_eq!(state(&board, "TSK-21"), State::ToDo);
+}
+
+#[test]
+fn a_landing_that_brings_a_commit_and_its_revert_proves_nothing() {
+    // One merge brings both the work and its revert; the walk inside the
+    // merge must see them in the order of ancestry.
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-210.md",
+        &task_record("TSK-210", "complete", None, ""),
+    );
+    let main_tip = fx.commit(&[start], "docs(records): add TSK-210");
+    fx.write("src.txt", "work\n");
+    let work = fx.commit(&[main_tip], "feat(core): add the thing (TSK-210) (#50)");
+    fx.write("src.txt", "");
+    let revert = fx.commit(
+        &[work],
+        &format!(
+            "Revert \"feat(core): add the thing (TSK-210) (#50)\"\n\nThis reverts commit {work}.\n"
+        ),
+    );
+    // The merge commit is built from the reverted tree.
+    let merge = fx.commit(
+        &[main_tip, revert],
+        "Merge pull request #51 from owner/chore/sweep",
+    );
+    fx.main_at(merge);
+    let board = fx.export();
+    let t = task(&board, "TSK-210");
+    assert!(
+        t.facts.merge_on_main.value.is_none(),
+        "{:?}",
+        t.facts.merge_on_main
+    );
+    assert_eq!(
+        t.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::NoMerge)
+    );
+    assert!(t.not_proven);
+    assert_eq!(state(&board, "TSK-210"), State::ToDo);
 }
 
 #[test]
@@ -840,6 +917,45 @@ fn a_task_shows_its_branch_subject_and_closeout_or_why_not() {
 
 #[cfg(unix)]
 #[test]
+fn at_a_commit_a_task_folder_that_is_a_link_is_named_and_the_epic_is_not_done() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/epics/EPC-220.md",
+        "---\nid: EPC-220\nuid: 00000000-0000-4000-8000-000000000220\ntitle: \"Fixture epic\"\nstatus: in_progress\nwork_type: feat\ncapabilities: []\nadrs: []\nspecs: []\nexternal_refs: []\nparent_line: null\ncreated: 2026-12-20\n---\n\n# EPC-220: Fixture epic\n",
+    );
+    fx.write(
+        "project-management/tasks/TSK-220.md",
+        &task_record("TSK-220", "complete", Some("EPC-220"), ""),
+    );
+    fx.write("src.txt", "work\n");
+    let done = fx.commit(&[start], "feat(core): the work (TSK-220) (#60)");
+    // A legacy task folder of the epic that is a link: its records cannot
+    // be read, so they may hold an open task of the epic.
+    std::fs::create_dir_all(fx.root().join("project-management/epics/EPC-220")).unwrap();
+    std::os::unix::fs::symlink(
+        "/nowhere",
+        fx.root().join("project-management/epics/EPC-220/tasks"),
+    )
+    .unwrap();
+    let tip = fx.commit(&[done], "chore: link a folder");
+    fx.main_at(tip);
+    let board = fx.export_at(&tip.to_string()).unwrap();
+    assert!(
+        board
+            .damaged_records
+            .iter()
+            .any(|d| d.path == "project-management/epics/EPC-220/tasks"),
+        "{:?}",
+        board.damaged_records
+    );
+    assert_eq!(state(&board, "TSK-220"), State::Done);
+    let epic = board.epics.iter().find(|e| e.id == "EPC-220").unwrap();
+    assert_ne!(epic.state.value, State::Done, "{:?}", epic.state);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_task_record_that_is_a_link_is_named_as_damaged_and_never_read() {
     let fx = Fixture::new();
     let start = base(&fx);
@@ -1060,10 +1176,12 @@ impl BoardHost for OneMergedPr {
                 approved_at: None,
                 head_checks: Some(TestResult::Passed),
                 head_checks_at: None,
+                head_checks_unknown: None,
                 created_at: None,
                 last_fix_at: Err("not read for a merged pull request".into()),
             }],
             main_checks: Some((TestResult::Passed, "https://example.invalid/c".into())),
+            main_checks_unknown: None,
             full_test_check: Some("full".into()),
         })
     }
@@ -1077,6 +1195,7 @@ fn a_squash_without_the_task_number_is_proven_only_by_the_host() {
         "project-management/tasks/TSK-14.md",
         &task_record("TSK-14", "complete", None, ""),
     );
+    fx.write("src.txt", "work\n");
     let squash = fx.commit(&[start], "feat: thing without a number (#21)");
     fx.main_at(squash);
     assert!(task(&fx.export(), "TSK-14").not_proven);
@@ -1101,6 +1220,40 @@ fn a_squash_without_the_task_number_is_proven_only_by_the_host() {
         online.main_test.value.as_ref().unwrap().result,
         TestResult::Passed
     );
+}
+
+#[test]
+fn a_host_merge_that_changes_only_records_proves_no_work_online_either() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-14.md",
+        &task_record("TSK-14", "complete", None, ""),
+    );
+    // The merged pull request changes only the record.
+    let squash = fx.commit(&[start], "docs(records): close it (#21)");
+    fx.main_at(squash);
+    let mut options = fx.options();
+    options.offline = false;
+    let online = export::collect_with(
+        fx.root(),
+        &options,
+        Some(&OneMergedPr(squash)),
+        "2026-12-26T00:00:00Z",
+    )
+    .unwrap();
+    let t = task(&online, "TSK-14");
+    assert!(
+        t.facts.merge_on_main.value.is_none(),
+        "{:?}",
+        t.facts.merge_on_main
+    );
+    assert_eq!(
+        t.facts.merge_on_main.missing.as_ref().map(|r| r.key),
+        Some(ReasonKey::RecordsMerge)
+    );
+    assert!(t.not_proven);
+    assert_ne!(state(&online, "TSK-14"), State::Done);
 }
 
 #[test]

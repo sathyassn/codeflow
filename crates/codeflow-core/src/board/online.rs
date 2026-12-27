@@ -44,6 +44,9 @@ pub struct HostPr {
     pub head_checks: Option<TestResult>,
     /// When that check finished, when the host says.
     pub head_checks_at: Option<String>,
+    /// Why the result of that check is not known, when it is not: the
+    /// newest attempt or its producer cannot be told.
+    pub head_checks_unknown: Option<String>,
     /// When the pull request was opened.
     pub created_at: Option<String>,
     /// Open pull requests: when the newest commit that is not a merge came
@@ -61,6 +64,8 @@ pub struct HostAnswer {
     /// The project's full test check on the `main` commit read, with a link
     /// to the commit.
     pub main_checks: Option<(TestResult, String)>,
+    /// Why the result of that check on `main` is not known, when it is not.
+    pub main_checks_unknown: Option<String>,
     /// The name of the check the project names as its full test
     /// (`board.full_test_check` in `.codeflow/project.toml`). `None`: the
     /// project names none, so no hosted check counts as a full test.
@@ -87,6 +92,32 @@ pub fn full_test_check(repo_root: &Path) -> Result<Option<String>, String> {
         Some(toml::Value::String(name)) if !name.trim().is_empty() => Ok(Some(name.clone())),
         Some(_) => Err(format!(
             "{FULL_TEST_CHECK_SETTING} must be the name of a check"
+        )),
+    }
+}
+
+/// Where a project names the producer of its full test check.
+pub const FULL_TEST_PRODUCER_SETTING: &str = "board.full_test_producer in .codeflow/project.toml";
+
+/// The app or account that produces the full test check, such as
+/// `github-actions`, from `.codeflow/project.toml` `[board]
+/// full_test_producer`. `None`: any one producer, while only one gives a
+/// check of that name.
+///
+/// # Errors
+/// When the settings cannot be read or parsed, or the value is not text.
+pub fn full_test_producer(repo_root: &Path) -> Result<Option<String>, String> {
+    let Some(settings) = crate::hooks::policy::read_project_toml(repo_root)? else {
+        return Ok(None);
+    };
+    match settings
+        .get("board")
+        .and_then(|board| board.get("full_test_producer"))
+    {
+        None => Ok(None),
+        Some(toml::Value::String(name)) if !name.trim().is_empty() => Ok(Some(name.clone())),
+        Some(_) => Err(format!(
+            "{FULL_TEST_PRODUCER_SETTING} must be the name of an app or account"
         )),
     }
 }
@@ -178,7 +209,28 @@ struct RollupHolder {
 #[derive(Deserialize)]
 struct Rollup {
     #[serde(default)]
-    contexts: Option<Nodes<CheckContext>>,
+    contexts: Option<Contexts>,
+}
+/// The checks of a commit: the newest 100, and how many there are.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Contexts {
+    #[serde(default)]
+    total_count: Option<u64>,
+    nodes: Vec<CheckContext>,
+}
+#[derive(Deserialize)]
+struct CheckSuite {
+    #[serde(default)]
+    app: Option<App>,
+}
+#[derive(Deserialize)]
+struct App {
+    slug: String,
+}
+#[derive(Deserialize)]
+struct Creator {
+    login: String,
 }
 /// A check run has `name`, `conclusion` and `completedAt` (null while
 /// running); a commit status has `context`, `state` and `createdAt`.
@@ -197,30 +249,115 @@ struct CheckContext {
     state: Option<String>,
     #[serde(default)]
     created_at: Option<String>,
+    /// When a check run started; a repeat starts later.
+    #[serde(default)]
+    started_at: Option<String>,
+    /// The app that produced a check run.
+    #[serde(default)]
+    check_suite: Option<CheckSuite>,
+    /// The account that set a commit status.
+    #[serde(default)]
+    creator: Option<Creator>,
 }
 
-/// The result and time of the check called `name` in `found`. Only that
-/// check counts; the rollup of all checks does not. `None` when the commit
-/// has no such check. A check that is running, skipped or neutral is not a
-/// result yet.
-fn named_check(found: &Rollup, name: &str) -> Option<(TestResult, Option<String>)> {
-    let check = found.contexts.as_ref()?.nodes.iter().find(|check| {
-        check.name.as_deref() == Some(name) || check.context.as_deref() == Some(name)
-    })?;
-    let result = match (check.conclusion.as_deref(), check.state.as_deref()) {
-        (Some("SUCCESS"), _) | (None, Some("SUCCESS")) => TestResult::Passed,
-        (
-            Some("FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"),
-            _,
-        )
-        | (None, Some("FAILURE" | "ERROR")) => TestResult::Failed,
-        _ => TestResult::Incomplete,
+impl CheckContext {
+    /// The app or account that produced the check.
+    fn producer(&self) -> Option<&str> {
+        self.check_suite
+            .as_ref()
+            .and_then(|suite| suite.app.as_ref())
+            .map(|app| app.slug.as_str())
+            .or_else(|| self.creator.as_ref().map(|creator| creator.login.as_str()))
+    }
+
+    /// When this attempt began: a check run's start, a status's time.
+    fn began(&self) -> Option<&str> {
+        self.started_at.as_deref().or(self.created_at.as_deref())
+    }
+
+    fn result(&self) -> TestResult {
+        match (self.conclusion.as_deref(), self.state.as_deref()) {
+            (Some("SUCCESS"), _) | (None, Some("SUCCESS")) => TestResult::Passed,
+            (
+                Some("FAILURE" | "TIMED_OUT" | "CANCELLED" | "ACTION_REQUIRED" | "STARTUP_FAILURE"),
+                _,
+            )
+            | (None, Some("FAILURE" | "ERROR")) => TestResult::Failed,
+            _ => TestResult::Incomplete,
+        }
+    }
+}
+
+/// The project's full test check on one commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Named {
+    /// The commit has no check of that name from that producer.
+    Absent,
+    /// The newest attempt: its result, and when it ended.
+    Found(TestResult, Option<String>),
+    /// Which attempt counts cannot be told, with the reason.
+    Unknown(String),
+}
+
+/// The check called `name` in `found`, from `producer` when the project
+/// names one. Only that check counts; the rollup of all checks does not.
+/// Of several attempts the newest by start time counts, so an old success
+/// never hides a failed or waiting repeat. Unknown when the list of checks
+/// is cut off, when no producer is named and two produce the name, or when
+/// the newest attempt cannot be told. A check that is running, skipped or
+/// neutral is not a result yet.
+fn named_check(found: &Rollup, name: &str, producer: Option<&str>) -> Named {
+    let Some(contexts) = found.contexts.as_ref() else {
+        return Named::Absent;
     };
+    let listed = u64::try_from(contexts.nodes.len()).unwrap_or(u64::MAX);
+    if contexts.total_count.is_none_or(|total| total > listed) {
+        return Named::Unknown(format!(
+            "the host lists {listed} checks of the commit, not all of them, so the newest {name} is not known"
+        ));
+    }
+    let attempts: Vec<&CheckContext> = contexts
+        .nodes
+        .iter()
+        .filter(|check| {
+            check.name.as_deref() == Some(name) || check.context.as_deref() == Some(name)
+        })
+        .filter(|check| producer.is_none_or(|wanted| check.producer() == Some(wanted)))
+        .collect();
+    if attempts.is_empty() {
+        return Named::Absent;
+    }
+    let mut producers: Vec<Option<&str>> = attempts.iter().map(|check| check.producer()).collect();
+    producers.sort_unstable();
+    producers.dedup();
+    if producers.len() > 1 || producers[0].is_none() {
+        return Named::Unknown(format!(
+            "more than one producer, or one the host does not name, gives a check called {name}; name the producer in board.full_test_producer in .codeflow/project.toml"
+        ));
+    }
+    if attempts.iter().any(|check| check.began().is_none()) {
+        return Named::Unknown(format!(
+            "an attempt of {name} has no start time, so the newest is not known"
+        ));
+    }
+    // UTC times written `YYYY-MM-DDTHH:MM:SSZ` sort as text.
+    let newest = attempts.iter().map(|check| check.began()).max().flatten();
+    let latest: Vec<&&CheckContext> = attempts
+        .iter()
+        .filter(|check| check.began() == newest)
+        .collect();
+    let results: Vec<TestResult> = latest.iter().map(|check| check.result()).collect();
+    if results.iter().any(|result| *result != results[0]) {
+        return Named::Unknown(format!(
+            "two attempts of {name} began at the same time with different results"
+        ));
+    }
+    let check = latest[0];
     let at = check
         .completed_at
         .clone()
         .or_else(|| check.created_at.clone());
-    Some((result, at))
+    Named::Found(results[0], at)
 }
 
 #[derive(Deserialize)]
@@ -266,7 +403,7 @@ struct MainRepo {
     object: Option<RollupHolder>,
 }
 
-const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { nodes { ... on CheckRun { name conclusion completedAt } ... on StatusContext { context state createdAt } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
+const PR_QUERY: &str = "query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { nameWithOwner pullRequests(first: 100, after: $after, states: [OPEN, MERGED], orderBy: {field: CREATED_AT, direction: ASC}) { nodes { number headRefName headRefOid isDraft merged createdAt mergeCommit { oid } latestReviews(first: 20) { nodes { state commit { oid } submittedAt } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } } } } } pageInfo { hasNextPage endCursor } } } }";
 
 /// The newest 100 commits of one pull request, with their parent counts.
 const FIX_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits(last: 100) { nodes { commit { oid parents { totalCount } } } } } } }";
@@ -333,7 +470,7 @@ fn query_encode(text: &str) -> String {
         .collect()
 }
 
-const MAIN_QUERY: &str = "query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { statusCheckRollup { state contexts(last: 100) { nodes { ... on CheckRun { name conclusion completedAt } ... on StatusContext { context state createdAt } } } } commitUrl } } } }";
+const MAIN_QUERY: &str = "query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit { statusCheckRollup { state contexts(last: 100) { totalCount nodes { ... on CheckRun { name conclusion startedAt completedAt checkSuite { app { slug } } } ... on StatusContext { context state createdAt creator { login } } } } } commitUrl } } } }";
 
 /// The sentence the board shows for a host call that failed. The board
 /// never shows what `gh` printed: that text can carry an address, an
@@ -390,15 +527,15 @@ pub struct GhBoardHost;
 impl BoardHost for GhBoardHost {
     fn read(&self, repo_root: &Path, main_commit: Option<&str>) -> Result<HostAnswer, String> {
         let check_name = full_test_check(repo_root)?;
+        let producer = full_test_producer(repo_root)?;
         let mut answer = HostAnswer {
             host: "github.com".to_string(),
             full_test_check: check_name.clone(),
             ..HostAnswer::default()
         };
-        let named = |rollup: &Rollup| {
-            check_name
-                .as_deref()
-                .and_then(|name| named_check(rollup, name))
+        let named = |rollup: Option<&Rollup>| match (rollup, check_name.as_deref()) {
+            (Some(rollup), Some(name)) => named_check(rollup, name, producer.as_deref()),
+            _ => Named::Absent,
         };
         let mut after: Option<String> = None;
         let mut complete = false;
@@ -425,11 +562,17 @@ impl BoardHost for GhBoardHost {
                             .map(|c| (c.oid.clone(), r.submitted_at.clone()))
                     })
                     .next_back();
-                let checks = node
-                    .commits
-                    .nodes
-                    .first()
-                    .and_then(|c| c.commit.status_check_rollup.as_ref());
+                let checks = named(
+                    node.commits
+                        .nodes
+                        .first()
+                        .and_then(|c| c.commit.status_check_rollup.as_ref()),
+                );
+                let (head_checks, head_checks_at, head_checks_unknown) = match checks {
+                    Named::Absent => (None, None, None),
+                    Named::Found(result, at) => (Some(result), at, None),
+                    Named::Unknown(why) => (None, None, Some(why)),
+                };
                 answer.pull_requests.push(HostPr {
                     number: node.number,
                     head_branch: node.head_ref_name,
@@ -439,8 +582,9 @@ impl BoardHost for GhBoardHost {
                     merge_commit: node.merge_commit.map(|c| c.oid),
                     approved_at: approval.as_ref().and_then(|(_, at)| at.clone()),
                     approved_commit: approval.map(|(commit, _)| commit),
-                    head_checks: checks.and_then(named).map(|(result, _)| result),
-                    head_checks_at: checks.and_then(named).and_then(|(_, at)| at),
+                    head_checks,
+                    head_checks_at,
+                    head_checks_unknown,
                     created_at: node.created_at,
                     last_fix_at: Err("not read for a merged pull request".to_string()),
                 });
@@ -470,14 +614,16 @@ impl BoardHost for GhBoardHost {
         if let Some(oid) = main_commit {
             let text = graphql(repo_root, MAIN_QUERY, &[("oid", oid)])?;
             let page: Page<MainData> = parse_answer(&text)?;
-            answer.main_checks = page
-                .data
-                .and_then(|d| d.repository)
-                .and_then(|r| r.object)
-                .and_then(|o| {
-                    let (state, _) = o.status_check_rollup.as_ref().and_then(named)?;
-                    Some((state, o.commit_url.unwrap_or_default()))
-                });
+            let object = page.data.and_then(|d| d.repository).and_then(|r| r.object);
+            if let Some(object) = object {
+                match named(object.status_check_rollup.as_ref()) {
+                    Named::Absent => {}
+                    Named::Found(result, _) => {
+                        answer.main_checks = Some((result, object.commit_url.unwrap_or_default()));
+                    }
+                    Named::Unknown(why) => answer.main_checks_unknown = Some(why),
+                }
+            }
         }
         Ok(answer)
     }
@@ -494,7 +640,8 @@ pub fn read_and_apply(
     let main_commit = gathered.main.as_ref().map(|(_, tip, _)| tip.to_string());
     match host.read(repo_root, main_commit.as_deref()) {
         Ok(answer) => {
-            apply_to_tasks(&answer, gathered.index.as_ref(), &mut gathered.tasks);
+            let index = gathered.index.as_ref().map(|index| (&gathered.repo, index));
+            apply_to_tasks(&answer, index, &mut gathered.tasks);
             applied(&answer, main_commit.as_deref(), now)
         }
         Err(why) => failed(&why),
@@ -573,6 +720,12 @@ fn applied(answer: &HostAnswer, main_commit: Option<&str>, now: &str) -> Applied
             "host",
             Visibility::Host,
         ),
+        (Some(_), None) if answer.main_checks_unknown.is_some() => missing(
+            ReasonKey::NoFullTest,
+            answer.main_checks_unknown.clone().unwrap_or_default(),
+            Some("host"),
+            Some(Visibility::Host),
+        ),
         (Some(_), None) if answer.full_test_check.is_none() => missing(
             ReasonKey::NoFullTest,
             format!("the project names no full test check ({FULL_TEST_CHECK_SETTING})"),
@@ -619,6 +772,8 @@ fn applied(answer: &HostAnswer, main_commit: Option<&str>, now: &str) -> Applied
 ///   pull request whose head branch names it has its merge commit on the
 ///   first-parent history of `main` here. A merge commit the local `main`
 ///   does not hold makes `not_found` into `unknown`: the clone is behind.
+///   A merge commit that changes only records proves no work, as offline
+///   (`records_merge`); one that cannot be read gives `unknown`.
 /// - Approval of an open task: the approving review on the pull request of
 ///   its branch. When the record names another commit, the approval is a
 ///   disagreement (`approval_disagrees`), never one of the two.
@@ -629,7 +784,7 @@ fn applied(answer: &HostAnswer, main_commit: Option<&str>, now: &str) -> Applied
 ///   of the pull request whose head is that commit, as `hosted_ci`.
 pub fn apply_to_tasks(
     answer: &HostAnswer,
-    index: Option<&MergeIndex>,
+    index: Option<(&git2::Repository, &MergeIndex)>,
     tasks: &mut BTreeMap<String, TaskInput>,
 ) {
     let mut by_task: BTreeMap<String, Vec<&HostPr>> = BTreeMap::new();
@@ -648,7 +803,11 @@ pub fn apply_to_tasks(
     }
 }
 
-fn apply_merge(input: &mut TaskInput, prs: &[&HostPr], index: Option<&MergeIndex>) {
+fn apply_merge(
+    input: &mut TaskInput,
+    prs: &[&HostPr],
+    index: Option<(&git2::Repository, &MergeIndex)>,
+) {
     if matches!(input.lookup, Lookup::Found(_)) {
         return;
     }
@@ -660,15 +819,40 @@ fn apply_merge(input: &mut TaskInput, prs: &[&HostPr], index: Option<&MergeIndex
         let oid = Oid::from_str(commit).ok();
         // A merge that a later commit of main reverted proves nothing; the
         // lookup keeps its own answer.
-        if oid.is_some_and(|oid| index.is_some_and(|i| i.reverted_by(oid).is_some())) {
+        if oid.is_some_and(|oid| index.is_some_and(|(_, i)| i.reverted_by(oid).is_some())) {
             continue;
         }
-        let landing = oid.and_then(|oid| index.and_then(|i| i.landing(oid, FoundBy::HostPr)));
+        let landing = oid.and_then(|oid| {
+            index.and_then(|(repo, i)| i.landing(oid, FoundBy::HostPr).map(|f| (repo, oid, f)))
+        });
         match landing {
-            Some(mut found) => {
-                found.pr = Some(pr.number);
-                input.lookup = Lookup::Found(found);
-                return;
+            Some((repo, oid, mut found)) => {
+                // The same check of the work as offline: a merge that
+                // changes only records proves nothing.
+                match super::merge::changes_only_records(repo, oid) {
+                    Ok(false) => {
+                        found.pr = Some(pr.number);
+                        input.lookup = Lookup::Found(found);
+                        return;
+                    }
+                    Ok(true) => {
+                        input.lookup = Lookup::NotProven {
+                            key: ReasonKey::RecordsMerge,
+                            detail: format!(
+                                "host_pr at {oid} (pull request #{}) changes only files under project-management/, so it proves no work",
+                                pr.number
+                            ),
+                        };
+                    }
+                    Err(error) => {
+                        input.lookup = Lookup::Unknown(format!(
+                            "the merge {oid} of pull request #{} could not be read: {}",
+                            pr.number,
+                            error.message()
+                        ));
+                        return;
+                    }
+                }
             }
             None => behind = Some((pr.number, commit.to_string())),
         }
@@ -762,6 +946,13 @@ fn apply_full_test(input: &mut TaskInput, prs: &[&HostPr], check: Option<&str>) 
         ));
         return;
     };
+    if let Some(why) = &pr.head_checks_unknown {
+        input.full_test_unknown = Some((
+            super::export::TestSource::Host,
+            format!("pull request #{}: {why}", pr.number),
+        ));
+        return;
+    }
     if let Some(result) = pr.head_checks {
         input.full_test = Some(TestRun {
             commit: head,
@@ -842,6 +1033,7 @@ mod tests {
             approved_at: approved.map(|_| "2026-12-26T10:00:00Z".to_string()),
             head_checks: checks,
             head_checks_at: checks.map(|_| "2026-12-26T11:00:00Z".to_string()),
+            head_checks_unknown: None,
             created_at: Some("2026-12-26T09:00:00Z".to_string()),
             last_fix_at: Ok("2026-12-26T09:30:00Z".to_string()),
         }
@@ -954,27 +1146,92 @@ mod tests {
     #[test]
     fn only_the_named_check_counts_and_not_the_rollup() {
         let rollup: Rollup = serde_json::from_str(
-            r#"{"state":"SUCCESS","contexts":{"nodes":[
-                {"name":"lint","conclusion":"SUCCESS","completedAt":"2026-12-26T10:00:00Z"},
-                {"name":"full","conclusion":"FAILURE","completedAt":"2026-12-26T10:05:00Z"},
-                {"context":"docs","state":"SUCCESS","createdAt":"2026-12-26T10:06:00Z"},
-                {"name":"slow","conclusion":null,"completedAt":null}
+            r#"{"state":"SUCCESS","contexts":{"totalCount":4,"nodes":[
+                {"name":"lint","conclusion":"SUCCESS","startedAt":"2026-12-26T09:50:00Z","completedAt":"2026-12-26T10:00:00Z","checkSuite":{"app":{"slug":"github-actions"}}},
+                {"name":"full","conclusion":"FAILURE","startedAt":"2026-12-26T09:55:00Z","completedAt":"2026-12-26T10:05:00Z","checkSuite":{"app":{"slug":"github-actions"}}},
+                {"context":"docs","state":"SUCCESS","createdAt":"2026-12-26T10:06:00Z","creator":{"login":"ci-bot"}},
+                {"name":"slow","conclusion":null,"startedAt":"2026-12-26T10:07:00Z","completedAt":null,"checkSuite":{"app":{"slug":"github-actions"}}}
             ]}}"#,
         )
         .unwrap();
         assert_eq!(
-            named_check(&rollup, "full"),
-            Some((TestResult::Failed, Some("2026-12-26T10:05:00Z".to_string())))
+            named_check(&rollup, "full", None),
+            Named::Found(TestResult::Failed, Some("2026-12-26T10:05:00Z".to_string()))
         );
         assert_eq!(
-            named_check(&rollup, "docs"),
-            Some((TestResult::Passed, Some("2026-12-26T10:06:00Z".to_string())))
+            named_check(&rollup, "docs", None),
+            Named::Found(TestResult::Passed, Some("2026-12-26T10:06:00Z".to_string()))
         );
         assert_eq!(
-            named_check(&rollup, "slow"),
-            Some((TestResult::Incomplete, None))
+            named_check(&rollup, "slow", None),
+            Named::Found(TestResult::Incomplete, None)
         );
-        assert_eq!(named_check(&rollup, "absent"), None);
+        assert_eq!(named_check(&rollup, "absent", None), Named::Absent);
+        assert_eq!(
+            named_check(&rollup, "full", Some("other-app")),
+            Named::Absent
+        );
+    }
+
+    #[test]
+    fn the_newest_attempt_of_the_named_check_counts_and_never_an_old_success() {
+        let rollup = |extra: &str| -> Rollup {
+            serde_json::from_str(&format!(
+                r#"{{"contexts":{{"totalCount":2,"nodes":[
+                    {{"name":"full","conclusion":"SUCCESS","startedAt":"2026-12-26T09:00:00Z","completedAt":"2026-12-26T09:30:00Z","checkSuite":{{"app":{{"slug":"github-actions"}}}}}},
+                    {extra}
+                ]}}}}"#
+            ))
+            .unwrap()
+        };
+        // A repeat that failed after an old success: failed.
+        let failed = rollup(
+            r#"{"name":"full","conclusion":"FAILURE","startedAt":"2026-12-26T10:00:00Z","completedAt":"2026-12-26T10:30:00Z","checkSuite":{"app":{"slug":"github-actions"}}}"#,
+        );
+        assert_eq!(
+            named_check(&failed, "full", None),
+            Named::Found(TestResult::Failed, Some("2026-12-26T10:30:00Z".to_string()))
+        );
+        // A repeat still waiting: no result yet.
+        let waiting = rollup(
+            r#"{"name":"full","conclusion":null,"startedAt":"2026-12-26T10:00:00Z","completedAt":null,"checkSuite":{"app":{"slug":"github-actions"}}}"#,
+        );
+        assert_eq!(
+            named_check(&waiting, "full", None),
+            Named::Found(TestResult::Incomplete, None)
+        );
+        // Another producer of the same name: unknown, unless the project
+        // names the producer.
+        let two = rollup(
+            r#"{"name":"full","conclusion":"FAILURE","startedAt":"2026-12-26T08:00:00Z","completedAt":"2026-12-26T08:30:00Z","checkSuite":{"app":{"slug":"other-app"}}}"#,
+        );
+        assert!(matches!(named_check(&two, "full", None), Named::Unknown(_)));
+        assert_eq!(
+            named_check(&two, "full", Some("github-actions")),
+            Named::Found(TestResult::Passed, Some("2026-12-26T09:30:00Z".to_string()))
+        );
+        // A list the host cut off may hide a newer attempt: unknown.
+        let cut: Rollup = serde_json::from_str(
+            r#"{"contexts":{"totalCount":150,"nodes":[
+                {"name":"full","conclusion":"SUCCESS","startedAt":"2026-12-26T09:00:00Z","completedAt":"2026-12-26T09:30:00Z","checkSuite":{"app":{"slug":"github-actions"}}}
+            ]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(named_check(&cut, "full", None), Named::Unknown(_)));
+    }
+
+    #[test]
+    fn a_check_whose_newest_attempt_is_unknown_leaves_the_hosted_test_unknown() {
+        let mut task = input("TSK-1", Some(("task/TSK-1-x", B)), None);
+        let current = HostPr {
+            head_checks: None,
+            head_checks_at: None,
+            head_checks_unknown: Some("more than one producer".to_string()),
+            ..open(7, "task/TSK-1-x", B, None, None)
+        };
+        apply_full_test(&mut task, &[&current], Some("full"));
+        assert!(task.full_test.is_none());
+        assert!(task.facts(None).full_test.is_err());
     }
 
     #[test]

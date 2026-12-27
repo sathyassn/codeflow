@@ -288,6 +288,10 @@ impl MergeIndex {
             if let Some(first) = parents.first() {
                 brought.hide(*first)?;
             }
+            // In the order of ancestry, parents first: a commit and its
+            // revert in one landing are seen as they happened, so the revert
+            // always takes away a proof the commit gave, whatever the times.
+            brought.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::REVERSE)?;
             for oid in brought {
                 let oid = oid?;
                 self.brought_by.entry(oid).or_insert(position);

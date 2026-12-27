@@ -35,11 +35,18 @@ pub struct FullTest {
 pub const EVIDENCE_LIMIT_SECS: i64 = 24 * 60 * 60;
 
 /// Why evidence given at `at` does not count at `as_of`: it has no time,
-/// or it is more than 24 hours older than `as_of`. `None` when it counts.
+/// it is from after `as_of`, or it is more than 24 hours older than
+/// `as_of`. `None` when it counts. A board describes the state at `as_of`,
+/// so evidence from later is no proof of that state.
 fn too_old(what: &str, at: Option<i64>, as_of: Option<i64>) -> Option<String> {
     match (at, as_of) {
         (None, _) => Some(format!("{what} has no time, so its age is not known")),
         (Some(_), None) => Some(format!("{what}: as_of is not a time")),
+        (Some(at), Some(now)) if at > now => Some(format!(
+            "{what} is from {}, after as_of {}; evidence from after the board's time does not count",
+            crate::registry::rfc3339_from_epoch_secs(u64::try_from(at).unwrap_or_default()),
+            crate::registry::rfc3339_from_epoch_secs(u64::try_from(now).unwrap_or_default()),
+        )),
         (Some(at), Some(now)) if now.saturating_sub(at) > EVIDENCE_LIMIT_SECS => Some(format!(
             "{what} is from {}, more than 24 hours before as_of {}",
             crate::registry::rfc3339_from_epoch_secs(u64::try_from(at).unwrap_or_default()),
@@ -811,6 +818,36 @@ mod tests {
         assert!(reasons
             .iter()
             .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("no time")));
+        assert_eq!(task_state(&task).unwrap().value, State::Unknown);
+    }
+
+    #[test]
+    fn evidence_from_after_as_of_gives_unknown() {
+        let mut task = on_branch("bbbb");
+        task.approved = Ok(Some("bbbb".to_string()));
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW),
+        }));
+        assert_eq!(ready_to_merge(&task).0, Some(true), "at as_of counts");
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW + 1),
+        }));
+        let (ready, reasons) = ready_to_merge(&task);
+        assert_eq!(ready, None);
+        assert!(reasons
+            .iter()
+            .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("after as_of")));
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW),
+        }));
+        task.approved_at = Some(NOW + 1);
+        assert_eq!(ready_to_merge(&task).0, None);
         assert_eq!(task_state(&task).unwrap().value, State::Unknown);
     }
 

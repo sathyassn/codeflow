@@ -161,6 +161,7 @@ fn named_commit_of_main(
 /// empty text, so the parser lists it as damaged. A file that cannot be
 /// read, or is larger than [`super::FILE_LIMIT`], is returned as the error.
 type RecordTexts = Vec<(String, Result<String, String>)>;
+#[allow(clippy::too_many_lines)]
 fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordTexts), String> {
     let tree = repo
         .find_commit(commit)
@@ -174,45 +175,126 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
         super::read_blob_limited(repo, entry.id())
             .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
     };
+    // A folder: `Ok(None)` only when the commit has no such path. A path
+    // that is a link, a file or anything else but a folder, or that cannot
+    // be read, is an error, so it never reads as an empty folder.
     let subtree = |path: &str| {
-        tree.get_path(Path::new(path))
-            .ok()
-            .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
-            .and_then(|entry| entry.to_object(repo).ok())
-            .and_then(|object| object.into_tree().ok())
+        let entry = match tree.get_path(Path::new(path)) {
+            Ok(entry) => entry,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(format!(
+                    "the folder cannot be read at {commit}: {}",
+                    error.message()
+                ))
+            }
+        };
+        if entry.kind() != Some(git2::ObjectType::Tree) {
+            return Err(format!(
+                "not a folder at {commit}: a link, a file or a submodule; CodeFlow reads no records through one"
+            ));
+        }
+        entry
+            .to_object(repo)
+            .and_then(|object| object.peel_to_tree())
+            .map(Some)
+            .map_err(|error| format!("the folder cannot be read at {commit}: {}", error.message()))
     };
-    let markdown = |folder: &str, out: &mut RecordTexts| {
-        if let Some(found) = subtree(folder) {
-            for entry in &found {
-                let Ok(name) = entry.name() else { continue };
-                let markdown_file = Path::new(name)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
-                if entry.kind() == Some(git2::ObjectType::Blob) && markdown_file {
-                    out.push((format!("{folder}/{name}"), text(&entry)));
-                }
+    // Each unreadable folder or entry goes into the task list as an error,
+    // so it is listed as damaged and counts as an unread task of any epic.
+    let markdown = |folder: &str, out: &mut RecordTexts, unread: &mut RecordTexts| {
+        let found = match subtree(folder) {
+            Ok(Some(found)) => found,
+            Ok(None) => return,
+            Err(error) => {
+                unread.push((folder.to_string(), Err(error)));
+                return;
+            }
+        };
+        for entry in &found {
+            let Ok(name) = entry.name() else {
+                unread.push((
+                    folder.to_string(),
+                    Err(format!(
+                        "an entry of the folder at {commit} has a name that is not UTF-8"
+                    )),
+                ));
+                continue;
+            };
+            let markdown_file = Path::new(name)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+            if !markdown_file {
+                continue;
+            }
+            let path = format!("{folder}/{name}");
+            if entry.kind() == Some(git2::ObjectType::Blob) {
+                out.push((path, text(&entry)));
+            } else {
+                unread.push((path, Err(format!("not a file at {commit}"))));
             }
         }
     };
     let mut tasks = Vec::new();
     let mut epics = Vec::new();
-    markdown("project-management/tasks", &mut tasks);
-    markdown("project-management/epics", &mut epics);
-    if let Some(folder) = subtree("project-management/epics") {
-        for entry in &folder {
-            let Ok(name) = entry.name() else { continue };
-            if entry.kind() != Some(git2::ObjectType::Tree) {
-                continue;
-            }
-            let nested = format!("project-management/epics/{name}");
-            if let Ok(file) = tree.get_path(Path::new(&format!("{nested}/{name}.md"))) {
-                if file.kind() == Some(git2::ObjectType::Blob) {
-                    epics.push((format!("{nested}/{name}.md"), text(&file)));
+    let mut unread = Vec::new();
+    match subtree("project-management") {
+        Ok(None) => {}
+        Err(error) => unread.push(("project-management".to_string(), Err(error))),
+        Ok(Some(_)) => {
+            markdown("project-management/tasks", &mut tasks, &mut unread);
+            markdown("project-management/epics", &mut epics, &mut unread);
+            match subtree("project-management/epics") {
+                // No folder, or one already named by the walk of its records
+                // above.
+                Ok(None) | Err(_) => {}
+                Ok(Some(folder)) => {
+                    for entry in &folder {
+                        let Ok(name) = entry.name() else { continue };
+                        let nested = format!("project-management/epics/{name}");
+                        match entry.kind() {
+                            Some(git2::ObjectType::Tree) => {}
+                            // A record file, read above.
+                            Some(git2::ObjectType::Blob)
+                                if entry.filemode() != i32::from(git2::FileMode::Link) =>
+                            {
+                                continue;
+                            }
+                            // A link or a submodule where an epic folder may be.
+                            _ => {
+                                if !Path::new(name)
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                                {
+                                    unread.push((
+                                        nested,
+                                        Err(format!(
+                                            "not a folder at {commit}: a link or a submodule; CodeFlow reads no records through one"
+                                        )),
+                                    ));
+                                }
+                                continue;
+                            }
+                        }
+                        let record = format!("{nested}/{name}.md");
+                        match tree.get_path(Path::new(&record)) {
+                            Ok(file) if file.kind() == Some(git2::ObjectType::Blob) => {
+                                epics.push((record, text(&file)));
+                            }
+                            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+                            Ok(_) => unread.push((record, Err(format!("not a file at {commit}")))),
+                            Err(error) => unread.push((
+                                record,
+                                Err(format!("cannot be read at {commit}: {}", error.message())),
+                            )),
+                        }
+                        markdown(&format!("{nested}/tasks"), &mut tasks, &mut unread);
+                    }
                 }
             }
-            markdown(&format!("{nested}/tasks"), &mut tasks);
         }
     }
+    tasks.extend(unread);
     // CHECK: the same order as `ids::sort_id_paths`.
     let by_id = |a: &(String, Result<String, String>), b: &(String, Result<String, String>)| {
         let stem = |p: &str| {
@@ -521,10 +603,11 @@ fn record_review_time(
 ) -> Option<String> {
     let mut oldest = None;
     for commit in own {
-        // Under the size limit, from the repository already open.
-        let text = Oid::from_str(commit)
-            .ok()
-            .and_then(|oid| record_text_at(repo, oid, record).ok().flatten());
+        // Under the size limit, from the repository already open. A record
+        // that cannot be read could hold the review, so the time is not
+        // known: a later commit never stands in for it.
+        let oid = Oid::from_str(commit).ok()?;
+        let text = record_text_at(repo, oid, record).ok()?;
         if text.as_deref().and_then(reviewed_of).as_deref() != Some(reviewed) {
             break; // older commits do not record this review
         }
