@@ -1690,8 +1690,15 @@ async fn monitor_session(state: AppState, mut owner: Option<OwnerLifeline>) {
             expire_unbootstrapped_session(&state);
             return;
         }
+        // A session that holds a saved draft is not closed for idleness: a
+        // computer that slept longer than the limit wakes with the review
+        // still open (A1). Its service still ends with its owner and on close.
         if now.saturating_sub(state.last_activity.load(Ordering::Acquire))
             > limits::SESSION_IDLE_SECONDS
+            && !state
+                .store
+                .holds_unsent_draft(state.session_id)
+                .unwrap_or(false)
         {
             let _ = state.store.close(state.session_id);
             cleanup_owned_browser(&state);

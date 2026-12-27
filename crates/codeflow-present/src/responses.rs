@@ -134,6 +134,20 @@ pub enum ResponseEvent {
     Reply(ReplyRecord),
     Reopen(ReopenRecord),
     Tombstone(TombstoneRecord),
+    SessionReopened(SessionReopenedRecord),
+}
+
+/// `present show` opened a closed session again because it holds a draft
+/// the reviewer has not sent (A1). The agent reads it in the v2 stream: the
+/// session takes feedback again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionReopenedRecord {
+    pub sequence: u64,
+    pub reopened_id: Uuid,
+    pub session_id: Uuid,
+    pub revision: u64,
+    pub at_unix: u64,
 }
 
 impl ResponseEvent {
@@ -171,6 +185,7 @@ impl ResponseEvent {
             Self::Reply(r) => r.transition.sequence,
             Self::Reopen(r) => r.transition.sequence,
             Self::Tombstone(r) => r.transition.sequence,
+            Self::SessionReopened(r) => r.sequence,
         }
     }
 }
@@ -306,6 +321,9 @@ impl Ledger {
                 ResponseEvent::Tombstone(r) => {
                     open.insert(r.tombstone_id, 2);
                 }
+                ResponseEvent::SessionReopened(r) => {
+                    open.insert(r.reopened_id, 2);
+                }
                 ResponseEvent::Reply(_) => {}
                 ResponseEvent::Delivered(state) | ResponseEvent::Acknowledged(state) => {
                     if let Some(left) = open.get_mut(&state.target) {
@@ -422,7 +440,8 @@ impl Ledger {
             ResponseEvent::Answer(_)
             | ResponseEvent::Amendment(_)
             | ResponseEvent::Reopen(_)
-            | ResponseEvent::Tombstone(_) => reserved + 2,
+            | ResponseEvent::Tombstone(_)
+            | ResponseEvent::SessionReopened(_) => reserved + 2,
             ResponseEvent::Delivered(state) | ResponseEvent::Acknowledged(state)
                 if open.get(&state.target).copied().unwrap_or(0) > 0 =>
             {
@@ -609,6 +628,17 @@ fn validate_ledger(path: &Path, events: &[ResponseEvent], session_id: Uuid) -> R
                     }
                     answers.insert(event.thread_id().expect("thread id"));
                 }
+                continue;
+            }
+            ResponseEvent::SessionReopened(r) => {
+                if r.session_id != session_id
+                    || r.revision == 0
+                    || !identities.insert(r.reopened_id)
+                {
+                    return corrupt(format!("line {line} has an invalid reopening"));
+                }
+                // Delivered and acknowledged as an answer is.
+                answers.insert(r.reopened_id);
                 continue;
             }
             ResponseEvent::Answer(record) | ResponseEvent::Amendment(record) => record,

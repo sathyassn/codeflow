@@ -19,7 +19,8 @@ use uuid::Uuid;
 
 use crate::{
     error::{PresentError, Result},
-    state::{now_unix, read_state_bytes, write_json_atomic, SessionStore},
+    responses::{Ledger, ResponseEvent, SessionReopenedRecord},
+    state::{now_unix, read_state_bytes, write_json_atomic, SessionStatus, SessionStore},
 };
 
 /// The largest draft the page may save: a full review with its pictures,
@@ -103,6 +104,45 @@ impl SessionStore {
             },
         )?;
         Ok(DraftSave::Saved { version })
+    }
+
+    /// Opens a closed session again when it holds an unsent draft, so the
+    /// same review shows the draft and can send it (`present show`). The
+    /// agent reads a `session_reopened` line in the v2 stream first. Returns
+    /// whether the session was opened again; an active session, or a closed
+    /// one with no draft, is left as it is.
+    pub fn reopen_for_draft(&self, id: Uuid) -> Result<bool> {
+        let _project_lease = self.prepare_control_mutation()?;
+        let _lock = self.lock_session(id)?;
+        let mut session = self.load(id)?;
+        if session.status != SessionStatus::Closed || !self.holds_unsent_draft_unlocked(id)? {
+            return Ok(false);
+        }
+        let now = now_unix()?;
+        let mut ledger = Ledger::open(self.responses_path(id)?, id)?;
+        let sequence = ledger.next_sequence();
+        ledger.append(
+            self,
+            ResponseEvent::SessionReopened(SessionReopenedRecord {
+                sequence,
+                reopened_id: Uuid::new_v4(),
+                session_id: id,
+                revision: session.current_revision,
+                at_unix: now,
+            }),
+        )?;
+        session.status = SessionStatus::Active;
+        session.closed_at_unix = None;
+        session.updated_at_unix = now;
+        self.write_session_unlocked(id, &session, false)?;
+        Ok(true)
+    }
+
+    /// Whether the session holds a saved draft, for the idle rule: a
+    /// session with one is not closed for idleness.
+    pub fn holds_unsent_draft(&self, id: Uuid) -> Result<bool> {
+        let _lock = self.lock_session(id)?;
+        self.holds_unsent_draft_unlocked(id)
     }
 
     /// Whether the session holds words the reviewer has not sent. Read
@@ -192,6 +232,37 @@ mod tests {
         assert_eq!(loaded.version, 1);
         assert_eq!(loaded.draft, Some(draft));
         assert!(store.holds_unsent_draft_unlocked(id).unwrap());
+    }
+
+    /// Before A1 a closed review could not be opened again, so its draft
+    /// was out of reach; now `present show` opens it and the agent sees why.
+    #[test]
+    fn a_closed_review_with_a_draft_opens_again_and_tells_the_agent() {
+        let (_root, store, id) = store_with_session();
+        store.close(id).unwrap();
+        assert!(!store.reopen_for_draft(id).unwrap(), "a closed review with no draft opened again");
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Closed);
+
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .unwrap();
+        assert!(store.reopen_for_draft(id).unwrap());
+        let session = store.load(id).unwrap();
+        assert_eq!((session.status, session.closed_at_unix), (SessionStatus::Active, None));
+        let lines = store
+            .feedback_lines(id, &crate::delivery::EventFilter::default())
+            .unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.kind == crate::delivery::EventKind::SessionReopened),
+            "the agent was not told the session opened again"
+        );
+        assert!(!store.reopen_for_draft(id).unwrap(), "an open session opened again");
+        assert_eq!(
+            store.load_draft(id).unwrap().draft,
+            Some(serde_json::json!({"instruction": "Not sent."}))
+        );
     }
 
     #[test]

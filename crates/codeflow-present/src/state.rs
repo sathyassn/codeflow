@@ -2180,7 +2180,7 @@ impl SessionStore {
         Ok(())
     }
 
-    fn write_session_unlocked(
+    pub(crate) fn write_session_unlocked(
         &self,
         id: Uuid,
         session: &SessionRecord,
