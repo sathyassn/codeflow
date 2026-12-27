@@ -7,12 +7,14 @@
 //! `present close`, the end of the owning process and an idle close. The
 //! page shapes the draft; the service only bounds it and never logs it.
 //!
-//! Every save names the version it was based on. A save on an older version
-//! is refused with the current draft, so a second window of the same review
-//! never replaces the first one's work without the page knowing. Once the
+//! One window writes. Loading the draft makes the loading window the writer,
+//! so the window opened last writes; a save from any other window is
+//! refused, and that window turns read-only until the reviewer chooses
+//! "Edit here", which loads the draft again. Nothing of one window is ever
+//! merged into, sent with or cleared by another. Every save also names the
+//! version it was based on, and one on an older version is refused. Once the
 //! review is sent or the reviewer discards it, the page saves an empty
-//! draft: the words go, and the version stays so that no window can mistake
-//! a later draft for the one it last saw.
+//! draft: the words go, and the version stays.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -43,6 +45,9 @@ pub struct StoredDraft {
     pub version: u64,
     pub saved_at_unix: u64,
     pub draft: Option<serde_json::Value>,
+    /// The window that writes: the one that loaded the draft last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<Uuid>,
 }
 
 /// What a save did.
@@ -50,9 +55,9 @@ pub struct StoredDraft {
 pub enum DraftSave {
     /// Stored as this version.
     Saved { version: u64 },
-    /// Another window saved after the version this save was based on;
-    /// nothing was written. Carries the current draft.
-    Conflict(StoredDraft),
+    /// Another window writes now, or saved after the version this save was
+    /// based on; nothing was written.
+    OtherWindow,
 }
 
 impl SessionStore {
@@ -63,12 +68,46 @@ impl SessionStore {
         self.read_draft_unlocked(id)
     }
 
-    /// Saves `draft` (or the empty draft for `None`) if `base_version` is
-    /// the current version. A closed session still takes a save: the words
-    /// are the reviewer's, and the same review shows them when opened again.
+    /// Loads the draft for a window and makes that window the writer: the
+    /// window that loads last writes. Returns the draft and the window's
+    /// writer id, which its saves carry.
+    pub fn claim_draft(&self, id: Uuid) -> Result<(StoredDraft, Uuid)> {
+        let _lock = self.lock_session(id)?;
+        self.load(id)?;
+        let mut stored = self.read_draft_unlocked(id)?;
+        let writer = Uuid::new_v4();
+        stored.writer = Some(writer);
+        write_json_atomic(&self.draft_path(id), &stored)?;
+        Ok((stored, writer))
+    }
+
+    /// Whether `writer` is the window that writes this session's draft.
+    pub fn is_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<bool> {
+        let _lock = self.lock_session(id)?;
+        self.load(id)?;
+        Ok(self.read_draft_unlocked(id)?.writer == Some(writer))
+    }
+
+    /// Claims the draft and saves `draft` at once, for tests that play one window.
+    #[cfg(test)]
+    pub(crate) fn save_draft_claimed(
+        &self,
+        id: Uuid,
+        base_version: u64,
+        draft: Option<serde_json::Value>,
+    ) -> Result<DraftSave> {
+        let (_, writer) = self.claim_draft(id)?;
+        self.save_draft(id, writer, base_version, draft)
+    }
+
+    /// Saves `draft` (or the empty draft for `None`) if `writer` is the
+    /// window that writes and `base_version` is the current version. A
+    /// closed session still takes a save: the words are the reviewer's, and
+    /// the same review shows them when opened again.
     pub fn save_draft(
         &self,
         id: Uuid,
+        writer: Uuid,
         base_version: u64,
         draft: Option<serde_json::Value>,
     ) -> Result<DraftSave> {
@@ -83,8 +122,8 @@ impl SessionStore {
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let current = self.read_draft_unlocked(id)?;
-        if current.version != base_version {
-            return Ok(DraftSave::Conflict(current));
+        if current.writer != Some(writer) || current.version != base_version {
+            return Ok(DraftSave::OtherWindow);
         }
         if draft.is_none() && current.draft.is_none() {
             return Ok(DraftSave::Saved {
@@ -97,6 +136,7 @@ impl SessionStore {
             version,
             saved_at_unix: now_unix()?,
             draft,
+            writer: Some(writer),
         };
         // The bound is on the bytes of the file as written, the same bound
         // the read takes, so every draft accepted can be read back.
@@ -170,6 +210,7 @@ impl SessionStore {
                     version: 0,
                     saved_at_unix: 0,
                     draft: None,
+                    writer: None,
                 });
             }
             Err(error) => return Err(PresentError::io(&path, error)),
@@ -234,7 +275,7 @@ mod tests {
         let (_root, store, id) = store_with_session();
         let draft = serde_json::json!({"notes": [{"client_id": "a", "body": "Keep me."}], "verdict": "approve"});
         assert_eq!(
-            store.save_draft(id, 0, Some(draft.clone())).unwrap(),
+            store.save_draft_claimed(id, 0, Some(draft.clone())).unwrap(),
             DraftSave::Saved { version: 1 }
         );
         store.close(id).unwrap();
@@ -254,7 +295,7 @@ mod tests {
         assert_eq!(store.load(id).unwrap().status, SessionStatus::Closed);
 
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
             .unwrap();
         assert!(store.reopen_for_draft(id).unwrap());
         let session = store.load(id).unwrap();
@@ -281,7 +322,7 @@ mod tests {
     fn a_review_with_a_draft_opens_again_with_no_room_left() {
         let (_root, mut store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
             .unwrap();
         store.close(id).unwrap();
         let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
@@ -303,7 +344,7 @@ mod tests {
     fn a_saved_draft_is_sent_with_no_room_left() {
         let (_root, mut store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
             .unwrap();
         store.close(id).unwrap();
         let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
@@ -333,7 +374,7 @@ mod tests {
         // the three kept for a reopening, but room for the reopening itself.
         let (_root, store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
             .unwrap();
         store.close(id).unwrap();
         lower_bounds(Some(3), None);
@@ -353,7 +394,7 @@ mod tests {
         // opens all the same, the line is not written, and the ledger reads.
         let (_root, store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
             .unwrap();
         store.close(id).unwrap();
         lower_bounds(Some(2), None);
@@ -367,30 +408,50 @@ mod tests {
     }
 
     #[test]
-    fn a_save_on_an_older_version_is_refused_with_the_current_draft() {
+    fn the_window_that_loaded_last_writes_and_no_other() {
         let (_root, store, id) = store_with_session();
-        let first = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
-        store.save_draft(id, 0, Some(first.clone())).unwrap();
-        let second = serde_json::json!({"notes": [{"client_id": "b", "body": "From window two."}]});
-        match store.save_draft(id, 0, Some(second)).unwrap() {
-            DraftSave::Conflict(current) => {
-                assert_eq!(current.version, 1);
-                assert_eq!(current.draft, Some(first.clone()));
-            }
-            DraftSave::Saved { .. } => panic!("the later save replaced the other window's draft"),
-        }
-        assert_eq!(store.load_draft(id).unwrap().draft, Some(first));
+        let (_, first) = store.claim_draft(id).unwrap();
+        let (_, second) = store.claim_draft(id).unwrap();
+        assert!(!store.is_draft_writer(id, first).unwrap());
+        assert!(store.is_draft_writer(id, second).unwrap());
+
+        let earlier = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
+        assert_eq!(
+            store.save_draft(id, first, 0, Some(earlier)).unwrap(),
+            DraftSave::OtherWindow,
+            "a window that no longer writes saved"
+        );
+        let later = serde_json::json!({"notes": [{"client_id": "b", "body": "From window two."}]});
+        assert_eq!(
+            store.save_draft(id, second, 0, Some(later.clone())).unwrap(),
+            DraftSave::Saved { version: 1 }
+        );
+        // A save on an older version is refused too, from the writer itself.
+        assert_eq!(
+            store.save_draft(id, second, 0, Some(serde_json::json!({"instruction": "Old."}))).unwrap(),
+            DraftSave::OtherWindow
+        );
+        assert_eq!(store.load_draft(id).unwrap().draft, Some(later.clone()));
+
+        // "Edit here": the first window loads again and writes from then on.
+        let (loaded, first) = store.claim_draft(id).unwrap();
+        assert_eq!((loaded.version, loaded.draft), (1, Some(later)));
+        assert!(!store.is_draft_writer(id, second).unwrap());
+        assert_eq!(
+            store.save_draft(id, first, 1, None).unwrap(),
+            DraftSave::Saved { version: 2 }
+        );
     }
 
     #[test]
     fn a_sent_or_discarded_draft_keeps_no_words_and_keeps_its_version() {
         let (_root, store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Words."})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Words."})))
             .unwrap();
         assert_eq!(
             store
-                .save_draft(id, 1, Some(serde_json::json!({"notes": [], "instruction": " "})))
+                .save_draft_claimed(id, 1, Some(serde_json::json!({"notes": [], "instruction": " "})))
                 .unwrap(),
             DraftSave::Saved { version: 2 }
         );
@@ -410,14 +471,14 @@ mod tests {
         let spread = serde_json::json!({"notes": vec![0; 300_000]});
         assert!(serde_json::to_vec(&spread).unwrap().len() < MAX_DRAFT_BYTES);
         assert!(matches!(
-            store.save_draft(id, 0, Some(spread)),
+            store.save_draft_claimed(id, 0, Some(spread)),
             Err(PresentError::InvalidRequest(_))
         ));
         assert_eq!(store.load_draft(id).unwrap().version, 0);
 
         let fits = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES - 200)});
         assert_eq!(
-            store.save_draft(id, 0, Some(fits.clone())).unwrap(),
+            store.save_draft_claimed(id, 0, Some(fits.clone())).unwrap(),
             DraftSave::Saved { version: 1 }
         );
         let written = std::fs::metadata(store.draft_path(id)).unwrap().len();
@@ -429,7 +490,7 @@ mod tests {
     fn the_draft_file_is_private_and_bounded() {
         let (_root, store, id) = store_with_session();
         store
-            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Private."})))
+            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "Private."})))
             .unwrap();
         #[cfg(unix)]
         {
@@ -439,11 +500,11 @@ mod tests {
         }
         let large = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES)});
         assert!(matches!(
-            store.save_draft(id, 1, Some(large)),
+            store.save_draft_claimed(id, 1, Some(large)),
             Err(PresentError::InvalidRequest(_))
         ));
         assert!(matches!(
-            store.save_draft(id, 1, Some(serde_json::json!(["not", "an", "object"]))),
+            store.save_draft_claimed(id, 1, Some(serde_json::json!(["not", "an", "object"]))),
             Err(PresentError::InvalidRequest(_))
         ));
     }

@@ -5954,7 +5954,7 @@ mod tests {
             .unwrap();
         let drafted = store.create(parsed()).unwrap();
         store
-            .save_draft(drafted.id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .save_draft_claimed(drafted.id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
             .unwrap();
         let fetched = store.create(parsed()).unwrap();
         let event = Uuid::new_v4();

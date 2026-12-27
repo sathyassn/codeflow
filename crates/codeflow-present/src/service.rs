@@ -367,6 +367,7 @@ pub async fn serve_session(project: PathBuf, session_id: Uuid) -> Result<()> {
         .route("/app/api/events/poll", post(poll_events))
         .route("/app/api/session/end", post(end_session))
         .route("/app/api/draft/load", post(load_draft))
+        .route("/app/api/draft/writer", post(draft_writer))
         .route(
             "/app/api/draft/save",
             post(save_draft).layer(DefaultBodyLimit::max(
@@ -1069,16 +1070,19 @@ async fn end_session(State(state): State<AppState>, headers: HeaderMap) -> Respo
     }
 }
 
-/// The reviewer's unsent draft as the service keeps it (A1), for the page
-/// as it loads. A closed session still answers: its draft is the reviewer's.
+/// The reviewer's unsent draft as the service keeps it (A1), for a window
+/// as it loads or as the reviewer chooses "Edit here". The loading window
+/// becomes the one that writes, and gets its writer id. A closed session
+/// still answers: its draft is the reviewer's.
 async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.load_draft(state.session_id) {
-        Ok(stored) => no_store_json(&serde_json::json!({
+    match state.store.claim_draft(state.session_id) {
+        Ok((stored, writer)) => no_store_json(&serde_json::json!({
             "version": stored.version,
             "draft": stored.draft,
+            "writer": writer,
         })),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -1086,15 +1090,39 @@ async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Respon
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DraftWriterRequest {
+    writer: Uuid,
+}
+
+/// Whether a window still writes the draft, asked when it gets the focus:
+/// one that no longer does turns read-only.
+async fn draft_writer(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftWriterRequest>,
+) -> Response<Body> {
+    if let Err(response) = require_application_request(&state, &headers, true) {
+        return response;
+    }
+    match state.store.is_draft_writer(state.session_id, request.writer) {
+        Ok(writing) => no_store_json(&serde_json::json!({"writing": writing})),
+        Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DraftSaveRequest {
+    writer: Uuid,
     base_version: u64,
     draft: Option<serde_json::Value>,
 }
 
-/// Saves the page's draft over the version it was based on. A save on an
-/// older version is refused with the current draft (409), so a second window
-/// learns of the first one's work and keeps it. A failed write answers 500,
-/// and the page says the draft is not saved.
+/// Saves the page's draft over the version it was based on, from the window
+/// that writes. A save from another window, or on an older version, is
+/// refused (409 `other_window`) and that window turns read-only; nothing of
+/// either window is merged. A failed write answers 500, and the page says
+/// the draft is not saved.
 async fn save_draft(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1105,18 +1133,18 @@ async fn save_draft(
     }
     match state
         .store
-        .save_draft(state.session_id, request.base_version, request.draft)
-    {
+        .save_draft(
+            state.session_id,
+            request.writer,
+            request.base_version,
+            request.draft,
+        ) {
         Ok(crate::draft::DraftSave::Saved { version }) => {
             state.last_activity.store(now_unix(), Ordering::Release);
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
         }
-        Ok(crate::draft::DraftSave::Conflict(current)) => {
-            let mut response = no_store_json(&serde_json::json!({
-                "state": "conflict",
-                "version": current.version,
-                "draft": current.draft,
-            }));
+        Ok(crate::draft::DraftSave::OtherWindow) => {
+            let mut response = no_store_json(&serde_json::json!({"state": "other_window"}));
             *response.status_mut() = StatusCode::CONFLICT;
             response
         }
