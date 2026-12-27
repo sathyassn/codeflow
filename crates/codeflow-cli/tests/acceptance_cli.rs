@@ -1387,6 +1387,58 @@ fn a_prose_repair_does_not_rebind_an_untouched_completion_on_main() {
 }
 
 #[test]
+fn a_prose_repair_uses_the_pinned_destination_instead_of_a_newer_tracking_ref() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    let completed = complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let _remote = with_origin(root, "main");
+    assert_eq!(git_out(root, &["rev-parse", "origin/main"]), completed);
+
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+    let body = with_reviews(
+        root,
+        "HEAD",
+        "## Summary\nRepair the task description.\n\nTask: EPC-001\n\n## Changes\n- Correct the description.\n\n## Testing\n- Inspect the record.\n",
+    );
+    let output = codeflow()
+        .args([
+            "ci",
+            "--base",
+            &landing,
+            "--into",
+            "main",
+            "--head",
+            "HEAD",
+            "--branch",
+            repair,
+            "--pr-body",
+            &body,
+        ])
+        .env("BITBUCKET_PR_DESTINATION_COMMIT", &landing)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    let result = (
+        output.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    );
+    assert_blocks(
+        &result,
+        "the pinned destination does not hold the closeout",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+        ],
+    );
+}
+
+#[test]
 fn criteria_and_results_still_need_authority_after_the_line_is_removed() {
     for (from, to) in [
         ("the system shall work.", "the system shall work on Linux."),
