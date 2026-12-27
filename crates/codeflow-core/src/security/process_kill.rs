@@ -35,7 +35,10 @@
 //! The finding carries only a program name from a fixed list, never a word
 //! of the command, so the refusal repeats nothing the command wrote.
 
-use crate::hooks::git_guard::{launcher_commands, program_name, simple_commands, COMMAND_CARRIERS};
+use crate::hooks::git_guard::{
+    is_prefix_launcher, launcher_commands, program_name, simple_commands, COMMAND_CARRIERS,
+    OPTION_LAUNCHERS,
+};
 
 /// A command that ends programs by name or pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -517,18 +520,25 @@ fn fed_program(words: &[String]) -> Option<FedProgram> {
         let name = program_name(word);
         let rest = &words[at + 1..];
         let after = match name {
-            "sudo" | "doas" => options_end(
+            "sudo" | "doas" => {
+                options_end(rest, SUDO_VALUED, SUDO_FLAGS).map(|end| skip_assignments(rest, end))?
+            }
+            "env" => options_end(
                 rest,
-                &["-u", "-g", "-h", "-p", "-C", "-U", "-r", "-t", "-T", "-D"],
+                &["-u", "--unset", "-C", "--chdir"],
                 &[
-                    "-E", "-H", "-n", "-S", "-b", "-k", "-K", "-P", "-A", "-B", "-N",
+                    "-i",
+                    "--ignore-environment",
+                    "-",
+                    "-0",
+                    "--null",
+                    "-v",
+                    "--debug",
                 ],
             )
             .map(|end| skip_assignments(rest, end))?,
-            "env" => options_end(rest, &["-u", "-C"], &["-i", "-", "-0", "-v"])
-                .map(|end| skip_assignments(rest, end))?,
             // `nice -n 5` or the older `nice -5`.
-            "nice" => options_end(rest, &["-n"], &[]).or_else(|| {
+            "nice" => options_end(rest, &["-n", "--adjustment"], &[]).or_else(|| {
                 rest.first()
                     .filter(|w| {
                         w.starts_with('-')
@@ -539,10 +549,15 @@ fn fed_program(words: &[String]) -> Option<FedProgram> {
             })?,
             "timeout" => options_end(
                 rest,
-                &["-s", "-k"],
+                &["-s", "--signal", "-k", "--kill-after"],
                 &["--preserve-status", "--foreground", "-v", "--verbose"],
             )
             .map(|end| end + 1)?,
+            "stdbuf" => options_end(
+                rest,
+                &["-i", "--input", "-o", "--output", "-e", "--error"],
+                &[],
+            )?,
             "nohup" => options_end(rest, &[], &[])?,
             "command" => {
                 if rest
@@ -553,12 +568,33 @@ fn fed_program(words: &[String]) -> Option<FedProgram> {
                 }
                 options_end(rest, &[], &["-p"])?
             }
-            "time" => options_end(rest, &["-o"], &["-p", "-a", "-v", "-l"])?,
+            "time" => options_end(
+                rest,
+                &["-o", "--output"],
+                &[
+                    "-p",
+                    "--portability",
+                    "-a",
+                    "--append",
+                    "-v",
+                    "--verbose",
+                    "-l",
+                ],
+            )?,
             "sh" | "bash" | "zsh" | "dash" | "ksh" => {
                 return match rest {
                     [flag, text, ..] if flag == "-c" => Some(FedProgram::Shell(text.clone())),
                     _ => None,
                 };
+            }
+            // A launcher of the shared walk ([`is_prefix_launcher`],
+            // [`OPTION_LAUNCHERS`], `env`, `busybox`) with no option table
+            // here leaves the program unknown.
+            _ if is_prefix_launcher(word)
+                || OPTION_LAUNCHERS.contains(&name)
+                || name == "busybox" =>
+            {
+                return None;
             }
             _ => return Some(FedProgram::Runs(at)),
         };
@@ -567,9 +603,61 @@ fn fed_program(words: &[String]) -> Option<FedProgram> {
     None
 }
 
+/// The `sudo` and `doas` options that take a value, short and long.
+const SUDO_VALUED: &[&str] = &[
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-h",
+    "--host",
+    "-p",
+    "--prompt",
+    "-C",
+    "--close-from",
+    "-U",
+    "--other-user",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-D",
+    "--chdir",
+    "--preserve-env",
+];
+
+/// The `sudo` and `doas` options that take none, short and long.
+const SUDO_FLAGS: &[&str] = &[
+    "-E",
+    "--preserve-env",
+    "-H",
+    "--set-home",
+    "-n",
+    "--non-interactive",
+    "-S",
+    "--stdin",
+    "-b",
+    "--background",
+    "-k",
+    "--reset-timestamp",
+    "-K",
+    "--remove-timestamp",
+    "-P",
+    "--preserve-groups",
+    "-A",
+    "--askpass",
+    "-B",
+    "--bell",
+    "-N",
+    "--no-update",
+];
+
 /// The index in `rest` of the first word after a launcher's options, read
 /// by the given lists, `--` ending them; `None` for an option outside the
-/// lists, `--long=value` forms included only for long options listed.
+/// lists. A listed option that takes a value is also read as `--name=value`
+/// and, for a short one, with the value attached (`-o0`).
 fn options_end(rest: &[String], valued: &[&str], flags: &[&str]) -> Option<usize> {
     let mut at = 0;
     while let Some(word) = rest.get(at) {
@@ -583,6 +671,10 @@ fn options_end(rest: &[String], valued: &[&str], flags: &[&str]) -> Option<usize
             at += 1;
         } else if valued.contains(&word.as_str()) {
             at += 2;
+        } else if valued.iter().any(|v| {
+            v.len() == 2 && word.len() > 2 && !word.starts_with("--") && word.starts_with(v)
+        }) {
+            at += 1;
         } else if let Some((name, _)) = word.split_once('=') {
             if !valued.contains(&name) {
                 return None;
@@ -922,6 +1014,12 @@ pub(crate) const REFUSED_FORMS: &[&str] = &[
     "pgrep name | xargs env -S 'kill -9' 12345",
     "pgrep name | xargs sh -c 'kill \"$@\"' _",
     "pgrep name | xargs nohup nice -n 5 kill",
+    "pgrep name | xargs stdbuf -o0 kill 123",
+    "pgrep name | xargs stdbuf --output=L kill 123",
+    "pgrep name | xargs ionice -c3 kill 123",
+    "pgrep name | xargs env --unset=HOME kill 123",
+    "pgrep name | xargs sudo --user=nobody kill 123",
+    "pgrep name | xargs nice --adjustment 5 kill 123",
     "setsid pkill -f cargo",
     "watch 'pkill -f cargo'",
 ];
@@ -963,6 +1061,9 @@ pub(crate) const ALLOWED_FORMS: &[&str] = &[
     "printf '%s\\n' notes.txt | xargs rg -l pkill",
     "printf '%s\\n' notes.txt | xargs git log --grep kill",
     "printf '%s\\n' notes.txt | xargs sudo -n grep killall",
+    "printf '%s\\n' notes.txt | xargs stdbuf -oL grep kill",
+    "printf '%s\\n' notes.txt | xargs env --ignore-environment grep kill",
+    "printf '%s\\n' notes.txt | xargs timeout --signal=TERM 5 grep kill",
     "find . -name '*.log' -exec rm {} ;",
     "watch 'kill 12345'",
 ];
