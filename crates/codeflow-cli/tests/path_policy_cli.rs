@@ -914,9 +914,11 @@ fn ci_emits_flushed_step_progress_and_periodic_path_policy_progress() {
         stderr.contains("codeflow ci: step path-policy: starting"),
         "missing path-policy start progress: {stderr}"
     );
-    // Worker threads count and record in two steps, so the one line at the
-    // 50-commit cadence names the true count of whichever worker recorded
-    // first: 50 or a little more, never fewer, never the total, exactly once.
+    // A line is shown at the commit cadence or after a time cadence, so a
+    // slow but correct run may show 20/60 and no line near 50. Worker threads
+    // count and record in two steps, so a count may pass a multiple of 50.
+    // What always holds: at least one line, each count from 1 to 59 of 60,
+    // and the counts rise.
     let periodic: Vec<usize> = stderr
         .lines()
         .filter_map(|line| line.strip_prefix("codeflow ci: progress: path-policy "))
@@ -929,8 +931,10 @@ fn ci_emits_flushed_step_progress_and_periodic_path_policy_progress() {
         })
         .collect();
     assert!(
-        matches!(periodic.as_slice(), [count] if (50..60).contains(count)),
-        "expected one periodic per-commit path-policy progress line at 50 to 59 of 60, \
+        !periodic.is_empty()
+            && periodic.iter().all(|count| (1..60).contains(count))
+            && periodic.windows(2).all(|pair| pair[0] < pair[1]),
+        "expected rising periodic path-policy progress counts from 1 to 59 of 60, \
          got {periodic:?}: {stderr}"
     );
     assert!(
