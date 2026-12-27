@@ -166,6 +166,8 @@ export interface PendingFeedback {
 }
 
 export interface ReviewRequest {
+  /** The window that sends; the service refuses one that does not write. */
+  readonly writer?: string | null;
   readonly event_id: string;
   readonly session_id: string;
   readonly revision: number;

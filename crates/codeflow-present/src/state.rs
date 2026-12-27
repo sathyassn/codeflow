@@ -1550,12 +1550,20 @@ impl SessionStore {
     }
 
     pub fn close(&self, id: Uuid) -> Result<SessionRecord> {
+        self.close_from(id, crate::draft::Caller::Agent)
+    }
+
+    /// Closes the session for End review in the window `writer` (`None`:
+    /// the agent or the command line). A window that does not write is
+    /// refused under the same lock as the close.
+    pub fn close_from(&self, id: Uuid, caller: crate::draft::Caller) -> Result<SessionRecord> {
         let _project_lease = self.prepare_control_mutation()?;
         let lock = self.lock_session(id)?;
         let mut session = self.load(id)?;
         if session.status == SessionStatus::Closed {
             return Ok(session);
         }
+        self.require_writer_unlocked(id, caller)?;
         let now = now_unix()?;
         session.status = SessionStatus::Closed;
         session.closed_at_unix = Some(now);
@@ -1608,6 +1616,9 @@ impl SessionStore {
         let mut closed_count = closed.len();
         let mut total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
         let mut removed = Vec::new();
+        // A closed review that holds words nobody has fetched, or a draft
+        // the reviewer has not sent, is never deleted by itself (A4).
+        let mut kept = Vec::new();
         for session in closed {
             let expired = session.closed_at_unix.is_some_and(|closed_at| {
                 now.saturating_sub(closed_at)
@@ -1617,6 +1628,10 @@ impl SessionStore {
                 && closed_count <= self.retention.max_closed_sessions
                 && total_bytes <= self.retention.max_project_bytes
             {
+                continue;
+            }
+            if let Some(reason) = self.unfetched_work(session.id)? {
+                kept.push((session.id, reason));
                 continue;
             }
             if matches!(
@@ -1629,7 +1644,16 @@ impl SessionStore {
             }
         }
         total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
-        if total_bytes > self.retention.max_project_bytes {
+        let over_size = total_bytes > self.retention.max_project_bytes;
+        if !kept.is_empty() && (over_size || closed_count > self.retention.max_closed_sessions) {
+            // Said every time the limit is passed, and nothing of these goes.
+            eprintln!(
+                "{}",
+                retention_kept_notice(total_bytes, self.retention.max_project_bytes, &kept)
+            );
+            return Ok(removed);
+        }
+        if over_size {
             return Err(PresentError::ServiceUnavailable(format!(
                 "presentation state uses {total_bytes} bytes and no unlocked closed state remains eligible for the {} byte project bound",
                 self.retention.max_project_bytes
@@ -1638,7 +1662,50 @@ impl SessionStore {
         Ok(removed)
     }
 
-    pub fn append_feedback(&self, mut envelope: FeedbackEnvelope) -> Result<FeedbackAppend> {
+    /// Why automatic retention keeps a closed session (A4): it holds a draft
+    /// the reviewer has not sent, or a review or answer the agent has not
+    /// fetched. `None` when neither holds; a session whose lock another
+    /// operation holds is kept by `clear_one` anyway, so it is not read here.
+    fn unfetched_work(&self, id: Uuid) -> Result<Option<&'static str>> {
+        let Some(_lock) = self.lock_session_nonblocking_raw(id)? else {
+            return Ok(None);
+        };
+        if self.holds_unsent_draft_unlocked(id)? {
+            return Ok(Some("it holds a draft that was not sent"));
+        }
+        let events = self.read_events_unlocked(id)?;
+        let ledger = FeedbackLedger::replay(&events)?;
+        let unfetched_review = events.iter().any(|event| {
+            matches!(event, FeedbackEvent::Received { envelope, .. }
+                if ledger
+                    .state(envelope.event_id)
+                    .is_some_and(|state| state.lifecycle == FeedbackLifecycle::Received))
+        });
+        if unfetched_review {
+            return Ok(Some("it holds a review nobody fetched"));
+        }
+        let responses = crate::responses::Ledger::open(self.responses_path(id)?, id)?.events;
+        if crate::delivery::holds_pending_answer(&responses) {
+            return Ok(Some("it holds an answer nobody fetched"));
+        }
+        Ok(None)
+    }
+
+    pub fn append_feedback(&self, envelope: FeedbackEnvelope) -> Result<FeedbackAppend> {
+        self.append_feedback_from(envelope, crate::draft::Caller::Agent)
+    }
+
+    /// Stores a review sent from the window `writer` (`None`: the agent or
+    /// the command line). A window that does not write is refused under the
+    /// same lock as the store. The draft that was about to send this review
+    /// goes in the same step, and a second send with the same event id
+    /// answers that it was already sent, so the words never come back to
+    /// be sent twice.
+    pub fn append_feedback_from(
+        &self,
+        mut envelope: FeedbackEnvelope,
+        caller: crate::draft::Caller,
+    ) -> Result<FeedbackAppend> {
         let id = envelope.session_id;
         let _project_lease = self.prepare_control_mutation()?;
         let _lock = self.lock_session(id)?;
@@ -1660,6 +1727,8 @@ impl SessionStore {
             }
             envelope.created_at_unix = 0;
             if normalized_existing == envelope {
+                // Already sent: a draft still holding it goes now.
+                self.take_sent_draft_unlocked(id, envelope.event_id)?;
                 return Ok(FeedbackAppend {
                     sequence,
                     created: false,
@@ -1673,6 +1742,7 @@ impl SessionStore {
         if session.status != SessionStatus::Active {
             return Err(PresentError::SessionClosed(id.to_string()));
         }
+        self.require_writer_unlocked(id, caller)?;
         let revision = self.revision(id, session.current_revision)?;
         validate_feedback(&envelope, &session, &revision.content)?;
         mark_unverified_crops(&mut envelope, &revision.content)?;
@@ -1683,11 +1753,19 @@ impl SessionStore {
             .admit_review(&crate::responses::reviews_of(&events))?;
         let ledger = FeedbackLedger::replay(&events)?;
         let sequence = ledger.next_sequence;
+        let event_id = envelope.event_id;
         let event = FeedbackEvent::Received { sequence, envelope };
         let mut candidate = events;
         candidate.push(event.clone());
         FeedbackLedger::replay(&candidate)?;
-        self.append_events_unlocked(id, &[event], true)?;
+        let sends_draft = self.holds_unsent_draft_unlocked(id)?;
+        self.append_events_with(id, &[event], true, sends_draft)?;
+        // The draft that sent this review goes with it, under the same lock.
+        // A failure here leaves the draft; its next send answers duplicate
+        // and takes it then.
+        if let Err(error) = self.take_sent_draft_unlocked(id, event_id) {
+            eprintln!("present: review stored, but its draft was not cleared: {error}");
+        }
         Ok(FeedbackAppend {
             sequence,
             created: true,
@@ -2180,7 +2258,7 @@ impl SessionStore {
         Ok(())
     }
 
-    fn write_session_unlocked(
+    pub(crate) fn write_session_unlocked(
         &self,
         id: Uuid,
         session: &SessionRecord,
@@ -2318,6 +2396,20 @@ impl SessionStore {
         events: &[FeedbackEvent],
         preserve_control_reserve: bool,
     ) -> Result<()> {
+        self.append_events_with(id, events, preserve_control_reserve, false)
+    }
+
+    /// Appends `events`. A review sent from a saved draft (`sends_draft`)
+    /// takes no project room check: the draft it sends already holds that
+    /// room, so sending a saved draft is never refused for room (P3). The
+    /// per-session event-log bound holds for every event.
+    fn append_events_with(
+        &self,
+        id: Uuid,
+        events: &[FeedbackEvent],
+        preserve_control_reserve: bool,
+        sends_draft: bool,
+    ) -> Result<()> {
         if events.is_empty() {
             return Ok(());
         }
@@ -2348,8 +2440,17 @@ impl SessionStore {
                 "feedback history reached its bounded event-log capacity".to_string(),
             ));
         }
-        self.enforce_retention_unlocked()?;
-        self.ensure_project_capacity_unlocked(encoded.len() as u64, preserve_control_reserve)?;
+        match self.enforce_retention_unlocked() {
+            // Over the bound with nothing left to remove: a saved draft is
+            // sent all the same.
+            Err(PresentError::ServiceUnavailable(_)) if sends_draft => {}
+            other => {
+                other?;
+            }
+        }
+        if !sends_draft {
+            self.ensure_project_capacity_unlocked(encoded.len() as u64, preserve_control_reserve)?;
+        }
         file.write_all(&encoded)
             .map_err(|error| PresentError::io(&path, error))?;
         file.sync_data()
@@ -4225,7 +4326,7 @@ impl<'de> serde::de::Visitor<'de> for UniqueKeysVisitor {
     }
 }
 
-fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => PresentError::SessionNotFound(path.display().to_string()),
         _ => PresentError::io(path, error),
@@ -4265,6 +4366,29 @@ fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
         )));
     }
     Ok(bytes)
+}
+
+/// The notice when the retention limits are passed and the reviews that
+/// would go hold unfetched work (A4): it names each review by its id and why
+/// it stays. A title is the author's text and never goes to a log (R9).
+fn retention_kept_notice(total_bytes: u64, max_bytes: u64, kept: &[(Uuid, &str)]) -> String {
+    let mut notice = format!(
+        "present: the limit for closed reviews is reached ({total_bytes} of {max_bytes} bytes); these reviews are kept and nothing of them was deleted:"
+    );
+    for (id, reason) in kept {
+        let _ = write!(notice, "\n  {id}: {reason}");
+    }
+    notice.push_str(
+        "\nFetch their feedback with `codeflow present feedback <id>`, or raise the limits under [retention] in .codeflow/present/config.toml.",
+    );
+    notice
+}
+
+/// The exact number of bytes [`write_json_atomic`] writes for `value`: its
+/// pretty JSON and the closing newline. A bound on a file is checked on this.
+pub(crate) fn json_file_bytes<T: Serialize>(value: &T) -> Result<u64> {
+    let bytes = serde_json::to_vec_pretty(value)?.len().saturating_add(1);
+    Ok(u64::try_from(bytes).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -4358,7 +4482,7 @@ fn cleanup_atomic_temps_in(directory: &Path, revisions: bool) -> Result<()> {
                 && &bytes[20..] == b".json"
                 && bytes[..20].iter().all(u8::is_ascii_digit)
         } else {
-            matches!(destination, "session.json" | ".updating.json")
+            matches!(destination, "session.json" | ".updating.json" | "draft.json")
         };
         if expected_destination {
             remove_file_if_regular(&entry.path())?;
@@ -5848,6 +5972,56 @@ mod tests {
             directory_size_bounded(store.root(), store.retention.max_project_bytes).unwrap()
                 <= store.retention.max_project_bytes
         );
+    }
+
+    /// A4: before the repair the count limit deleted the oldest closed
+    /// reviews, fetched or not; now only a fetched review with no draft goes.
+    #[test]
+    fn retention_keeps_unfetched_reviews_and_unsent_drafts() {
+        let (_temp, mut store) = store();
+        store.retention.max_closed_sessions = 0;
+        let unfetched = store.create(parsed()).unwrap();
+        store
+            .append_feedback(feedback(unfetched.id, Uuid::new_v4()))
+            .unwrap();
+        let drafted = store.create(parsed()).unwrap();
+        store
+            .save_draft_claimed(drafted.id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .unwrap();
+        let fetched = store.create(parsed()).unwrap();
+        let event = Uuid::new_v4();
+        store.append_feedback(feedback(fetched.id, event)).unwrap();
+        store.mark_delivered(fetched.id, &[event]).unwrap();
+        for id in [unfetched.id, drafted.id, fetched.id] {
+            store.close(id).unwrap();
+        }
+
+        let removed = store.enforce_retention().unwrap();
+        assert_eq!(removed, vec![fetched.id], "retention deleted unfetched work");
+        assert_eq!(store.load(unfetched.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(store.load(drafted.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(
+            store.load_draft(drafted.id).unwrap().draft,
+            Some(serde_json::json!({"instruction": "Not sent."}))
+        );
+    }
+
+    /// A4: with only unfetched work left over the size limit, retention
+    /// deletes none of it and does not fail. What it prints is tested on
+    /// the command (`present_cli`, R10).
+    #[test]
+    fn retention_over_size_keeps_unfetched_reviews() {
+        let (_temp, mut store) = store();
+        let session = store.create(parsed()).unwrap();
+        store
+            .append_feedback(feedback(session.id, Uuid::new_v4()))
+            .unwrap();
+        store.close(session.id).unwrap();
+        let current = directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
+        store.retention.max_project_bytes = current.saturating_sub(1);
+
+        assert_eq!(store.enforce_retention().unwrap(), Vec::<Uuid>::new());
+        assert_eq!(store.load(session.id).unwrap().status, SessionStatus::Closed);
     }
 
     #[cfg(unix)]

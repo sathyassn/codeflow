@@ -134,6 +134,20 @@ pub enum ResponseEvent {
     Reply(ReplyRecord),
     Reopen(ReopenRecord),
     Tombstone(TombstoneRecord),
+    SessionReopened(SessionReopenedRecord),
+}
+
+/// `present show` opened a closed session again because it holds a draft
+/// the reviewer has not sent (A1). The agent reads it in the v2 stream: the
+/// session takes feedback again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionReopenedRecord {
+    pub sequence: u64,
+    pub reopened_id: Uuid,
+    pub session_id: Uuid,
+    pub revision: u64,
+    pub at_unix: u64,
 }
 
 impl ResponseEvent {
@@ -171,6 +185,7 @@ impl ResponseEvent {
             Self::Reply(r) => r.transition.sequence,
             Self::Reopen(r) => r.transition.sequence,
             Self::Tombstone(r) => r.transition.sequence,
+            Self::SessionReopened(r) => r.sequence,
         }
     }
 }
@@ -306,6 +321,9 @@ impl Ledger {
                 ResponseEvent::Tombstone(r) => {
                     open.insert(r.tombstone_id, 2);
                 }
+                ResponseEvent::SessionReopened(r) => {
+                    open.insert(r.reopened_id, 2);
+                }
                 ResponseEvent::Reply(_) => {}
                 ResponseEvent::Delivered(state) | ResponseEvent::Acknowledged(state) => {
                     if let Some(left) = open.get_mut(&state.target) {
@@ -338,12 +356,35 @@ impl Ledger {
         Ok(())
     }
 
+    /// [`Self::fits`], leaving room besides for one `session_reopened` line
+    /// and its delivered and acknowledged lines (P4).
+    fn fits_keeping_reopen_room(&self, line_bytes: Option<u64>, kept: usize) -> Result<()> {
+        let lines = self.events.len() + usize::from(line_bytes.is_some()) + kept + 3;
+        if lines > max_events() {
+            return Err(PresentError::ServiceUnavailable(format!(
+                "the answer ledger holds at most {} lines{KEPT_ROOM}",
+                max_events()
+            )));
+        }
+        let bytes = self.length
+            + line_bytes.unwrap_or(0)
+            + (kept as u64 + 2) * STATE_LINE_BYTES
+            + REOPEN_LINE_BYTES;
+        if bytes > max_log_bytes() {
+            return Err(PresentError::ServiceUnavailable(format!(
+                "the answer ledger reached its {} byte bound{KEPT_ROOM}",
+                max_log_bytes()
+            )));
+        }
+        Ok(())
+    }
+
     /// A new review is admitted only when the room for its acknowledgment
     /// is free besides the room every stored answer and review keeps. The
     /// caller holds the session lock and passes the reviews already stored.
     pub(crate) fn admit_review(&self, reviews: &[Uuid]) -> Result<()> {
         let reserved: usize = self.open_reservations(reviews).values().sum();
-        self.fits(None, reserved + 1)
+        self.fits_keeping_reopen_room(None, reserved + 1)
     }
 
     pub(crate) fn next_sequence(&self) -> u64 {
@@ -422,7 +463,8 @@ impl Ledger {
             ResponseEvent::Answer(_)
             | ResponseEvent::Amendment(_)
             | ResponseEvent::Reopen(_)
-            | ResponseEvent::Tombstone(_) => reserved + 2,
+            | ResponseEvent::Tombstone(_)
+            | ResponseEvent::SessionReopened(_) => reserved + 2,
             ResponseEvent::Delivered(state) | ResponseEvent::Acknowledged(state)
                 if open.get(&state.target).copied().unwrap_or(0) > 0 =>
             {
@@ -440,17 +482,33 @@ impl Ledger {
             )));
         }
         line.push(b'\n');
-        self.fits(Some(line.len() as u64), kept)?;
         let grown = self.length + line.len() as u64;
-        store.enforce_retention_unlocked()?;
-        // A project bound too small for this line and the control reserve is
-        // capacity too, whatever the shared check calls it.
-        store
-            .ensure_project_capacity_unlocked(line.len() as u64, true)
-            .map_err(|error| match error {
-                PresentError::InvalidDocument(reason) => PresentError::ServiceUnavailable(reason),
-                other => other,
-            })?;
+        let reopening = matches!(event, ResponseEvent::SessionReopened(_));
+        // The hard bound holds for every line, the reading bound included
+        // (P4). Every other line leaves room for one reopening and its two
+        // state lines, so opening a review again for its draft fits; a state
+        // line that draws on its own event's room needs only the bound.
+        let draws_own_room = matches!(event, ResponseEvent::Delivered(_) | ResponseEvent::Acknowledged(_)) && kept == 0;
+        if reopening || draws_own_room {
+            self.fits(Some(line.len() as u64), kept)?;
+        } else {
+            self.fits_keeping_reopen_room(Some(line.len() as u64), kept)?;
+        }
+        // Saved drafts count against the project bound, so the reopening
+        // takes no project room check (A1, R8): it is one short line.
+        if !reopening {
+            store.enforce_retention_unlocked()?;
+            // A project bound too small for this line and the control reserve is
+            // capacity too, whatever the shared check calls it.
+            store
+                .ensure_project_capacity_unlocked(line.len() as u64, true)
+                .map_err(|error| match error {
+                    PresentError::InvalidDocument(reason) => {
+                        PresentError::ServiceUnavailable(reason)
+                    }
+                    other => other,
+                })?;
+        }
         let mut file = open_private_append(&self.path)?;
         #[cfg(test)]
         crash::interrupt(&mut file, &line);
@@ -471,6 +529,10 @@ impl Ledger {
 /// newline: its largest sequence and time come to 136. Each stored answer
 /// keeps this much room twice under the byte bound, each review once.
 pub(crate) const STATE_LINE_BYTES: u64 = 136;
+
+/// The most bytes a `session_reopened` line takes with its newline: two ids,
+/// its largest sequence, revision and time come to under 256 (P4).
+pub(crate) const REOPEN_LINE_BYTES: u64 = 256;
 
 /// Why a bound refuses a line while the ledger may still have room: that
 /// room is kept for the answers it already holds.
@@ -609,6 +671,17 @@ fn validate_ledger(path: &Path, events: &[ResponseEvent], session_id: Uuid) -> R
                     }
                     answers.insert(event.thread_id().expect("thread id"));
                 }
+                continue;
+            }
+            ResponseEvent::SessionReopened(r) => {
+                if r.session_id != session_id
+                    || r.revision == 0
+                    || !identities.insert(r.reopened_id)
+                {
+                    return corrupt(format!("line {line} has an invalid reopening"));
+                }
+                // Delivered and acknowledged as an answer is.
+                answers.insert(r.reopened_id);
                 continue;
             }
             ResponseEvent::Answer(record) | ResponseEvent::Amendment(record) => record,

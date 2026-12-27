@@ -63,10 +63,10 @@ repository's sessions.
 |---|---|
 | `codeflow present open <DOCUMENT>` | Validates the JSON document, starts the session's service, opens the isolated browser window and prints `opened <session-id>`. `--no-launch` starts the service and prints the bootstrap file to open instead |
 | `codeflow present list` | Prints this repository's sessions as JSON |
-| `codeflow present show <SESSION_ID>` | Reopens an active session, restarting its service if it stopped, and opens a window in its running browser or launches a new one. For a closed session it prints the session record. `--no-launch` prints where to open it |
+| `codeflow present show <SESSION_ID>` | Reopens an active session, restarting its service if it stopped, and opens a window in its running browser or launches a new one. A closed session that holds an unsent draft opens again, and the agent sees a `session_reopened` event; for any other closed session it prints the session record. `--no-launch` prints where to open it |
 | `codeflow present update <SESSION_ID> <DOCUMENT>` | Adds a validated, immutable revision to an active session |
 | `codeflow present feedback <SESSION_ID>` | Delivers pending reviews as JSON lines to whoever runs it, usually the agent. `--follow` keeps delivering until the session closes |
-| `codeflow present responses list <SESSION_ID>` | Lists stored events with their status without delivering them. `--revision`, `--form`, `--status` (`pending`, `delivered`, `acknowledged`) and `--kind` (`review`, `answer`, `amendment`, `reopen`, `tombstone`) combine with AND |
+| `codeflow present responses list <SESSION_ID>` | Lists stored events with their status without delivering them. `--revision`, `--form`, `--status` (`pending`, `delivered`, `acknowledged`) and `--kind` (`review`, `answer`, `amendment`, `reopen`, `tombstone`, `session_reopened`) combine with AND |
 | `codeflow present ack <SESSION_ID> <EVENT_ID>` | Acknowledges a delivered event. Acknowledging again changes nothing |
 | `codeflow present resolve <SESSION_ID> <EVENT_ID>` | Marks one delivered review as handled. Needs `--event-version <N>` and `--status addressed` or `--status dismissed` |
 | `codeflow present history <SESSION_ID>` | Prints the session's full feedback history as JSON |
@@ -88,10 +88,39 @@ when you submit them.
      `codeflow present show <session-id>`: it opens a new window in the
      browser that is still running, or launches a new one. The isolated
      browser quits 15 seconds after its last window closes.
+   - What you wrote and did not send is saved with the session as you type:
+     notes with their pictures, the verdict, the summary and form answers. It comes back
+     when you reopen the review, also after `codeflow present close`, after
+     the agent's process ended, or after the computer slept. The page asks
+     before the window closes only while something is not saved yet, and the
+     notes rail says "Your draft is not saved yet." when a save fails, and
+     "Pictures and form answers are not saved yet." while the page has not
+     reached the service. One window at a time saves the draft and can send
+     or end the review. A second window opened while the first is still in
+     use only shows the review, and so does a duplicated tab. A window that another window took over turns
+     read-only at its next change or when you click into it. Both say "This
+     review is open in another window. You can go on here with Edit here."
+     What a read-only window shows stays there to read and copy, and nothing
+     of it is saved or sent. **Edit here** makes that window the one that
+     saves and loads the saved draft. Anything it showed and had not saved
+     goes into a block "Not saved from this window", with a **Copy** button,
+     removed notes still in Undo included; the block stays, also after a
+     reload and after End review, until you close it. When the block
+     cannot be saved, End review does not end: copy the text, or choose
+     **End without this text**. A tab that holds an older copy than the saved
+     draft says so and sends nothing; Edit here keeps its words in the block. When the draft cannot
+     be saved, Submit review sends nothing and says so; press it again to try
+     again. A review the
+     service stored is taken out of the draft in the same step, so it never
+     comes back to be sent twice.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
-     queued notes first, then ends the session and quits the browser, as
-     `codeflow present close` does.
+     queued notes, the summary and the verdict first, then ends the session
+     and quits the browser, as `codeflow present close` does. It first waits
+     for a form answer that is on its way. Its question names each form
+     answer you entered and did not send, one still without a receipt, and
+     one kept for a question that changed; Cancel keeps the review open.
+     Submit review names an entered answer too.
 2. Read the page from the top. On a wide screen, the left rail lists the
    sections.
 3. Press `C` or click **Comment** to turn on Comment mode. The notes rail
@@ -102,6 +131,8 @@ when you submit them.
    **Select area** and **Whole document** for the same choices.
 5. Click the small floating marker that appears, write the note and click
    **Save note**, or press Cmd+Enter or Ctrl+Enter. Repeat for each point.
+   A note you remove can come back with **Undo** until you send the review,
+   also after a reload; each press brings back the last one removed.
 6. Under **Verdict**, choose Approve, Approve with notes or Request changes.
    Request changes also needs the required change written in the box below.
 7. Click **Submit review**. It stays disabled until you have saved at least one
@@ -153,6 +184,16 @@ review is over.
 3. Close the session with `codeflow present close <session-id>`.
 4. To reclaim space later, preview with `codeflow present clear --dry-run`,
    then run `codeflow present clear`.
+
+CodeFlow also removes old closed sessions by itself, by the limits under
+`[retention]` in `.codeflow/present/config.toml`. It never removes a closed
+review that holds a review or an answer the agent has not fetched, or a draft
+you have not sent. When the limits are passed all the same, it names each
+review it keeps and why. When the project's review folder is full to the
+last byte, opening a review again or delivering its feedback can fail, and a
+review can be printed twice; fetch the feedback of the reviews it names with
+`codeflow present feedback <session-id>`, then free space with
+`codeflow present clear` or raise the limits.
 
 Each command reports its result:
 

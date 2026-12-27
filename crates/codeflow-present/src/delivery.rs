@@ -57,6 +57,8 @@ pub enum EventKind {
     Amendment,
     Reopen,
     Tombstone,
+    /// `present show` opened a closed session again for its unsent draft.
+    SessionReopened,
 }
 
 /// One v2 feedback line (I4), as `feedback --format v2` and `responses
@@ -103,6 +105,8 @@ pub enum LineFields {
         #[serde(skip_serializing_if = "Option::is_none")]
         amends: Option<Uuid>,
     },
+    /// Why the session was opened again: `unsent_draft`.
+    Session { reason: String },
 }
 
 /// A review note as stored, with its entity selector and any `crop_check`,
@@ -262,7 +266,8 @@ impl States {
                 | ResponseEvent::Amendment(_)
                 | ResponseEvent::Reply(_)
                 | ResponseEvent::Reopen(_)
-                | ResponseEvent::Tombstone(_) => {}
+                | ResponseEvent::Tombstone(_)
+                | ResponseEvent::SessionReopened(_) => {}
             }
         }
         Self {
@@ -373,6 +378,26 @@ impl SessionStore {
                             fields: LineFields::Thread {
                                 target: record.target,
                                 note_id: record.note_id,
+                            },
+                        });
+                    }
+                    continue;
+                }
+                ResponseEvent::SessionReopened(r) => {
+                    let status = replayed.status(r.reopened_id);
+                    if filter.admits(EventKind::SessionReopened, r.revision, None, status) {
+                        lines.push(FeedbackLine {
+                            format: 2,
+                            kind: EventKind::SessionReopened,
+                            event_id: r.reopened_id,
+                            session_id: id,
+                            revision: r.revision,
+                            sequence: r.sequence,
+                            status,
+                            created_at_unix: r.at_unix,
+                            untrusted: true,
+                            fields: LineFields::Session {
+                                reason: "unsent_draft".to_string(),
                             },
                         });
                     }
@@ -518,7 +543,8 @@ impl SessionStore {
                 }
                 ResponseEvent::Reply(_)
                 | ResponseEvent::Reopen(_)
-                | ResponseEvent::Tombstone(_) => continue,
+                | ResponseEvent::Tombstone(_)
+                | ResponseEvent::SessionReopened(_) => continue,
             };
             if answers.contains(&target) && !changed.contains(&target) {
                 changed.push(target);
@@ -661,12 +687,22 @@ fn answer_line(kind: EventKind, record: &AnswerRecord, status: DeliveryStatus) -
     }
 }
 
+/// Whether the ledger holds an answer, amendment or other v2 event the
+/// agent has not fetched, for automatic retention (A4).
+pub(crate) fn holds_pending_answer(ledger: &[ResponseEvent]) -> bool {
+    let states = States::of(&[], ledger);
+    answer_ids(ledger)
+        .into_iter()
+        .any(|answer| states.status(answer) == DeliveryStatus::Pending)
+}
+
 fn answer_ids(ledger: &[ResponseEvent]) -> HashSet<Uuid> {
     ledger
         .iter()
         .filter_map(|event| match event {
             ResponseEvent::Reopen(r) => Some(r.reopen_id),
             ResponseEvent::Tombstone(r) => Some(r.tombstone_id),
+            ResponseEvent::SessionReopened(r) => Some(r.reopened_id),
             _ => event.answer().map(|a| a.answer_id),
         })
         .collect()

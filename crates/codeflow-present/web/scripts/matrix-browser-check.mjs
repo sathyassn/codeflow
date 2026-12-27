@@ -656,7 +656,8 @@ try {
   }
   assert.ok(html.includes("data-cf-block-id=\"prose\""), "lifecycle, export: lost the document");
   // An unsent note is kept in this tab's session storage until the service
-  // reports the session closed; then the draft is dropped (B6 as amended).
+  // reports the session closed; then the tab's copy is dropped (B6 as
+  // amended), and the service keeps the draft with the session (A1).
   // close stops the service, so no page of the closed session can load again;
   // the dropped key is what a reload would read.
   await page.bringToFront();

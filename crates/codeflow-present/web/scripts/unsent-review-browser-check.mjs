@@ -96,6 +96,19 @@ export async function checkUnsentReview(browser, origin) {
     });
   }
 
+  // A2: before the repair End review sent nothing for a verdict alone and
+  // ended the session, so the verdict was lost without a word.
+  await run("End review sends a verdict alone and names it first", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(questions, ["End this review? Your verdict is sent first, then this window closes."]);
+    assert.deepEqual(sent.map(({ step, body }) => [step, body?.verdict ?? null]), [["review", "approve"], ["end", null]],
+      "the verdict was not sent before the review ended");
+  });
+
   await run("End review without a verdict keeps the session and the note that was being saved", async (page, sent) => {
     let asked = false;
     page.on("dialog", (dialog) => { asked = true; void dialog.dismiss(); });
@@ -301,6 +314,29 @@ export async function checkUnsentReview(browser, origin) {
       assert.deepEqual((await shownReview(page)).notes, ["The new words."]);
     });
   }
+
+  // A8: before the repair Undo held only the last removed note, in page
+  // memory: a second removal or a reload lost the first for good.
+  await run("every removed draft note comes back, also after a reload, until the review is sent", async (page, sent) => {
+    for (const body of ["The first note.", "The second note.", "The third note."]) await saveDocumentNote(page, body);
+    await page.getByTestId("note-remove").first().evaluate((element) => element.click());
+    await page.getByTestId("note-remove").first().evaluate((element) => element.click());
+    assert.deepEqual((await shownReview(page)).notes, ["The third note."]);
+    assert.match(await page.getByTestId("undo-bar").innerText(), /^2 notes removed\./u);
+    await reload(page);
+    await page.getByTestId("undo-remove").click();
+    await page.getByTestId("undo-remove").click();
+    assert.deepEqual((await shownReview(page)).notes, ["The first note.", "The second note.", "The third note."], "a removed note did not come back");
+    assert.equal(await page.getByTestId("undo-bar").count(), 0, "Undo stayed with nothing to bring back");
+
+    await page.getByTestId("note-remove").first().evaluate((element) => element.click());
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    await page.getByTestId("submit-all").click();
+    await page.getByTestId("review-sent").waitFor();
+    assert.deepEqual(sent.at(-1).body.notes.map((note) => note.body), ["The second note.", "The third note."]);
+    await reload(page);
+    assert.equal(await page.getByTestId("undo-bar").count(), 0, "a note removed before the review was sent came back after it");
+  });
 
   await run("a sent review closes the editor of a note it took", async (page) => {
     await page.locator("#cf-review-verdict").selectOption("approve");
