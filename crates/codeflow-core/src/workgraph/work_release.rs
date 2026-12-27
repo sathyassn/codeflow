@@ -1589,7 +1589,8 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
     }
 
     refuse_unsaved_attributes(worktree, &untracked_paths)?;
-    verify_patches_restore(worktree, &staged_diff, &unstaged_diff)?;
+    let untracked_set: BTreeSet<&[u8]> = untracked_paths.iter().map(GitName::bytes).collect();
+    verify_patches_restore(worktree, &staged_diff, &unstaged_diff, &untracked_set)?;
 
     let snapshot = WorktreeStateSnapshot {
         status_porcelain_sha256: sha256_hex(&status_porcelain),
@@ -2095,6 +2096,24 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
         )
     })?;
 
+    let staged_patch_path = manifest
+        .staged_patch
+        .as_ref()
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
+    let unstaged_patch_path = manifest
+        .unstaged_patch
+        .as_ref()
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
+    // A new file can sit where a staged deletion removes a tracked one; the
+    // patches remove that tracked file before the new one is written.
+    let removed_by_patches = paths_removed_by_patches(
+        worktree_tree.path(),
+        &[staged_patch_path.as_deref(), unstaged_patch_path.as_deref()],
+    )?;
+    let must_be_absent = |rel_path: &Path| {
+        !removed_by_patches.contains(&os_str_bytes(rel_path.as_os_str()))
+    };
+
     // Pre-validate every untracked entry and verify no destination path or
     // parent component is a symlink or already exists BEFORE mutating anything.
     let mut seen_paths = BTreeSet::new();
@@ -2112,14 +2131,16 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree
-                    .ensure_absent_path(&rel_path)
-                    .map_err(|error| {
-                        format!(
-                            "refusing to restore '{}': {error}",
-                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                        )
-                    })?;
+                if must_be_absent(&rel_path) {
+                    worktree_tree
+                        .ensure_absent_path(&rel_path)
+                        .map_err(|error| {
+                            format!(
+                                "refusing to restore '{}': {error}",
+                                crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                            )
+                        })?;
+                }
                 let permissions = restored_file_permissions(mode, *unix_mode)?;
                 let limit = u64::try_from(*expected_len)
                     .unwrap_or(u64::MAX)
@@ -2150,14 +2171,16 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree
-                    .ensure_absent_path(&rel_path)
-                    .map_err(|error| {
-                        format!(
-                            "refusing to restore symlink '{}': {error}",
-                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                        )
-                    })?;
+                if must_be_absent(&rel_path) {
+                    worktree_tree
+                        .ensure_absent_path(&rel_path)
+                        .map_err(|error| {
+                            format!(
+                                "refusing to restore symlink '{}': {error}",
+                                crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                            )
+                        })?;
+                }
                 let target_bytes = base64::engine::general_purpose::STANDARD
                     .decode(target_bytes_base64)
                     .map_err(|error| format!("invalid symlink target base64: {error}"))?;
@@ -2172,15 +2195,6 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             }
         }
     }
-
-    let staged_patch_path = manifest
-        .staged_patch
-        .as_ref()
-        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
-    let unstaged_patch_path = manifest
-        .unstaged_patch
-        .as_ref()
-        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
 
     // Pre-check patch applicability before mutating the worktree.
     if let Some(ref staged_path) = staged_patch_path {
@@ -2582,6 +2596,59 @@ fn tree_id(worktree: &Path, scratch: &ScratchIndex<'_>) -> Result<String, String
     Ok(String::from_utf8_lossy(&out).trim().to_string())
 }
 
+/// The tracked paths that applying `patches` (in order) to the current
+/// index removes. Worked out on a copy of the index with a private object
+/// folder, so nothing in the worktree or the repository changes.
+fn paths_removed_by_patches(
+    worktree: &Path,
+    patches: &[Option<&Path>],
+) -> Result<BTreeSet<Vec<u8>>, String> {
+    let patches: Vec<&Path> = patches.iter().flatten().copied().collect();
+    if patches.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let scratch = private_scratch()?;
+    let objects = scratch.path().join("objects");
+    std::fs::create_dir(&objects)
+        .map_err(|error| format!("cannot make a scratch object folder: {error}"))?;
+    let alternate = git_path(worktree, "objects")?;
+    let copy = scratch.path().join("index");
+    std::fs::copy(git_path(worktree, "index")?, &copy).map_err(|error| {
+        format!(
+            "cannot copy the index of '{}': {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    let index = ScratchIndex {
+        index: &copy,
+        objects: &objects,
+        alternate: &alternate,
+    };
+    let paths = |index: &ScratchIndex<'_>| -> Result<BTreeSet<Vec<u8>>, String> {
+        Ok(run_neutral_str(worktree, Some(index), &["ls-files", "-z"])?
+            .split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    };
+    let before = paths(&index)?;
+    for patch in patches {
+        // A patch that does not apply removes nothing here; the check of
+        // each patch before the restore reports it.
+        if run_neutral(
+            worktree,
+            Some(&index),
+            &[OsStr::new("apply"), OsStr::new("--cached"), patch.as_os_str()],
+        )
+        .is_err()
+        {
+            return Ok(BTreeSet::new());
+        }
+    }
+    let after = paths(&index)?;
+    Ok(before.difference(&after).cloned().collect())
+}
+
 /// A scratch folder for the unsent edits that only this user can enter,
 /// mode 0700 from its creation.
 fn private_scratch() -> Result<tempfile::TempDir, String> {
@@ -2623,7 +2690,12 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// HEAD, and compare the result with the real index and with the tracked
 /// working files. A patch that does not apply, or that gives back other
 /// bytes, stops the release while the work is still in place.
-fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Result<(), String> {
+fn verify_patches_restore(
+    worktree: &Path,
+    staged: &[u8],
+    unstaged: &[u8],
+    untracked: &BTreeSet<&[u8]>,
+) -> Result<(), String> {
     let shown = crate::git::display_path(worktree);
     let refuse = |what: &str| {
         format!(
@@ -2681,7 +2753,7 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
         ));
     }
     apply(unstaged, &unstaged_file, "unstaged")?;
-    let lost = raw_bytes_not_restored(worktree, &index)?;
+    let lost = raw_bytes_not_restored(worktree, &index, untracked)?;
     if !lost.is_empty() {
         // Committing would normalize them too, so only a copy keeps them.
         return Err(format!(
@@ -2701,9 +2773,14 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
 /// would destroy every byte that this round trip changes. Compared with
 /// the raw file, not with the form Git normalizes, so no filter can hide
 /// a difference.
+///
+/// A path the restored index lacks but the disk has is a new untracked file
+/// (for example after a staged deletion); the bundle of untracked files
+/// holds its bytes, so it is not lost.
 fn raw_bytes_not_restored(
     worktree: &Path,
     restored: &ScratchIndex<'_>,
+    untracked: &BTreeSet<&[u8]>,
 ) -> Result<Vec<String>, String> {
     let mut changed = BTreeSet::new();
     for cached in [false, true] {
@@ -2747,7 +2824,8 @@ fn raw_bytes_not_restored(
         let on_disk = std::fs::symlink_metadata(&full).ok();
         let same = match (on_disk, entries.get(&name)) {
             (None, None) => true,
-            (None, Some(_)) | (Some(_), None) => false,
+            (Some(_), None) => untracked.contains(name.as_slice()),
+            (None, Some(_)) => false,
             // A submodule's own working tree is not reset here.
             (Some(_), Some((mode, _))) if mode == "160000" => true,
             (Some(meta), Some((mode, oid))) if meta.file_type().is_symlink() => {
@@ -3201,6 +3279,24 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[test]
+    fn a6_a_staged_deletion_with_a_new_file_at_its_path_round_trips() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "a new file\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, &wt).unwrap();
+
+        assert!(run_git(&wt, &["ls-files", "src/lib.rs"]).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "a new file\n"
+        );
     }
 
     #[test]
