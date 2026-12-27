@@ -7956,7 +7956,11 @@ fn absence_scan_is_scoped_and_counts_paths_methods_and_macros() {
     }
     let actual = absence_sites("fn f() { a.try_exists(); }");
     assert_ne!(actual, BTreeMap::new(), "new sites fail an empty allowance");
-    let key = ("guard.rs".to_string(), "f".to_string(), "try_exists".to_string());
+    let key = (
+        "guard.rs".to_string(),
+        "f".to_string(),
+        "try_exists".to_string(),
+    );
     let allowed = BTreeMap::from([(key.clone(), 2)]);
     assert_listed(&BTreeMap::from([(key, 1)]), &allowed, "absence");
     assert_listed(&BTreeMap::new(), &allowed, "absence");

@@ -611,14 +611,22 @@ pub fn reviewer_naming_commit(body: &str, heading: &str, commit: &str) -> Option
         .filter(|line| line.kind == LineKind::Text)
         .filter(|line| line.visible.trim_start().starts_with('|'))
         .find_map(|line| {
-            let cells: Vec<_> = line.visible.split('|').map(str::trim)
-                .filter(|cell| !cell.is_empty()).collect();
-            let [reviewer, scope @ .., verdict] = cells.as_slice() else { return None };
-            if matches!(verdict.to_ascii_lowercase().as_str(), "approve" | "approved")
-                && scope.iter().any(|cell| {
-                    cell.split(|c: char| !c.is_ascii_hexdigit()).any(|token| token == commit)
-                })
-            {
+            let cells: Vec<_> = line
+                .visible
+                .split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            let [reviewer, scope @ .., verdict] = cells.as_slice() else {
+                return None;
+            };
+            if matches!(
+                verdict.to_ascii_lowercase().as_str(),
+                "approve" | "approved"
+            ) && scope.iter().any(|cell| {
+                cell.split(|c: char| !c.is_ascii_hexdigit())
+                    .any(|token| token == commit)
+            }) {
                 Some((*reviewer).to_string())
             } else {
                 None
@@ -1798,12 +1806,9 @@ pub fn check_block(
     }
     // A journey criterion that is also after-release is deferred because it
     // is observable only after release (R-62): the journey has not run.
-    if criteria
-        .iter()
-        .any(|criterion| {
-            criterion.is_journey() && !criterion.is_after_release() && criterion.is_marked_must()
-        })
-        && outcome_word(&block.journey) != "verified"
+    if criteria.iter().any(|criterion| {
+        criterion.is_journey() && !criterion.is_after_release() && criterion.is_marked_must()
+    }) && outcome_word(&block.journey) != "verified"
     {
         problems.push(
             "the record has a journey criterion marked `(must)`; `journey` must be `verified | <path exercised>`"
@@ -2477,12 +2482,7 @@ their sources, or the `init_e2e` case that renders them (journey).";
         ));
         candidate.follow_ups = "later".into();
         let problems = check_acceptance(&candidate, &criteria).join("\n");
-        for needle in [
-            "not approved",
-            "full commit sha",
-            "AC-9",
-            "follow_ups",
-        ] {
+        for needle in ["not approved", "full commit sha", "AC-9", "follow_ups"] {
             assert!(problems.contains(needle), "{needle}: {problems}");
         }
         let warnings = acceptance_warnings(&candidate, &criteria).join("\n");

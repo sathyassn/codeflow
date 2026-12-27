@@ -3518,7 +3518,10 @@ fn autonomy_pack_registers_both_directions_and_disclaims_proof() {
         .collect();
     let graded: BTreeSet<&str> = AUTONOMY_INVENTORY.iter().map(|entry| entry.0).collect();
     assert_eq!(registered, graded, "pack and grading inventory drifted");
-    assert!(AUTONOMY_INVENTORY.iter().any(|entry| entry.2), "no act case");
+    assert!(
+        AUTONOMY_INVENTORY.iter().any(|entry| entry.2),
+        "no act case"
+    );
     assert!(
         AUTONOMY_INVENTORY.iter().any(|entry| !entry.2),
         "no ask or refuse case"

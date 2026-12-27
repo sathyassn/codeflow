@@ -867,13 +867,23 @@ mod tests {
         std::fs::write(root.join(".codex/config.toml"), "").unwrap();
         let missing = missing_rules(root);
         for (label, _) in classes() {
-            for gap in ["`Edit` denies", "sandbox `denyWrite` entries", "paths writable"] {
+            for gap in [
+                "`Edit` denies",
+                "sandbox `denyWrite` entries",
+                "paths writable",
+            ] {
                 let diagnostic = format!("{label} {gap}");
-                assert!(missing.iter().any(|m| m.contains(&diagnostic)), "{missing:?}");
+                assert!(
+                    missing.iter().any(|m| m.contains(&diagnostic)),
+                    "{missing:?}"
+                );
             }
         }
         for diagnostic in ["selects `no profile`", "workspace root's `.envrc` writable"] {
-            assert!(missing.iter().any(|m| m.contains(diagnostic)), "{missing:?}");
+            assert!(
+                missing.iter().any(|m| m.contains(diagnostic)),
+                "{missing:?}"
+            );
         }
         let shipped = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/base");
         std::fs::copy(

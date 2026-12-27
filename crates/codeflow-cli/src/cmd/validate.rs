@@ -9,8 +9,9 @@ use codeflow_core::remedy::Finding;
 use codeflow_core::validate::docs::lint_docs;
 use codeflow_core::validate::portal::{validate_portal_with, LookupInputs};
 use codeflow_core::validate::{
-    docs_lifecycle_findings, validate_doc_record, validate_docs_workgraph, validate_epic_with_cache,
-    validate_spec, validate_task_with_cache, ValidateOptions, ValidationCache,
+    docs_lifecycle_findings, validate_doc_record, validate_docs_workgraph,
+    validate_epic_with_cache, validate_spec, validate_task_with_cache, ValidateOptions,
+    ValidationCache,
 };
 
 #[derive(Args)]

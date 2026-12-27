@@ -491,7 +491,10 @@ fn published_prose_repair(
 ) -> Result<bool, String> {
     if record.kind != RecordKind::Task
         || record.status != "complete"
-        || repo.remotes().map_err(|error| error.to_string())?.is_empty()
+        || repo
+            .remotes()
+            .map_err(|error| error.to_string())?
+            .is_empty()
     {
         return Ok(false);
     }
@@ -539,7 +542,8 @@ pub(super) fn published_completion_preserved(
     }
     for tip in BTreeSet::from([default_tip, target_tip]) {
         if tip != shared
-            && !record_at(repo, tip, record)?.is_some_and(|current| same_completion(&current, record))
+            && !record_at(repo, tip, record)?
+                .is_some_and(|current| same_completion(&current, record))
         {
             return Ok(false);
         }

@@ -2607,14 +2607,25 @@ mod tests {
             ("feat: no separator\n- body", PolicyLevel::Warn),
             ("unknown-type: missing from whitelist", PolicyLevel::Block),
             ("feat !: malformed marker", PolicyLevel::Block),
-            ("feat: title\n\nbreaking change: renamed API", PolicyLevel::Block),
-            ("feat: title\n\nBREAKING CHANGE : renamed API", PolicyLevel::Block),
+            (
+                "feat: title\n\nbreaking change: renamed API",
+                PolicyLevel::Block,
+            ),
+            (
+                "feat: title\n\nBREAKING CHANGE : renamed API",
+                PolicyLevel::Block,
+            ),
             ("feat: title\n\nBREAKING CHANGE:", PolicyLevel::Block),
         ] {
             let report = commit_msg(&GitPolicy::default(), message, false);
-            assert!(report.violations.iter().any(|v| {
-                v.rule == "git.commit_format" && v.level == level
-            }), "{message}: {:?}", report.violations);
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| { v.rule == "git.commit_format" && v.level == level }),
+                "{message}: {:?}",
+                report.violations
+            );
         }
         assert!(commit_msg(&GitPolicy::default(), "feat!:no space", false)
             .violations

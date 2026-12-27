@@ -145,8 +145,8 @@ fn present_entries(manifest: &ScaffoldManifest) -> impl Iterator<Item = &Manifes
 
 fn assert_present_artifact_parity(root: &Path) {
     let assets = repo_root().join("assets");
-    let manifest = ScaffoldManifest::load(&DirSource::new(assets.clone()))
-        .expect("shipped manifest loads");
+    let manifest =
+        ScaffoldManifest::load(&DirSource::new(assets.clone())).expect("shipped manifest loads");
     for entry in present_entries(&manifest) {
         assert_eq!(entry.ownership, Ownership::Managed, "{}", entry.dest);
         let source = assets.join("base").join(&entry.src);
@@ -178,7 +178,9 @@ fn assert_design_kit_matches_in_docs_portal(root: &Path) {
     for relative in kit_files {
         let canonical = std::fs::read(&relative)
             .unwrap_or_else(|error| panic!("read kit source {}: {error}", relative.display()));
-        let relative = relative.strip_prefix(&present).expect("file under cf-present");
+        let relative = relative
+            .strip_prefix(&present)
+            .expect("file under cf-present");
         for installed in [
             ".agents/skills/cf-docs-portal",
             ".claude/skills/cf-docs-portal",

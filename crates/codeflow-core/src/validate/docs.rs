@@ -91,10 +91,8 @@ impl DocsLintReport {
             Presentation::Required => self.issues.push(issue),
             Presentation::Advisory => self.warnings.push(crate::remedy::Finding::new(
                 issue.to_string(),
-                crate::remedy::DOCS_PRESENTATION.with(&[(
-                    "path",
-                    &crate::git::display_path(&issue.file),
-                )]),
+                crate::remedy::DOCS_PRESENTATION
+                    .with(&[("path", &crate::git::display_path(&issue.file))]),
             )),
         }
     }
@@ -250,7 +248,12 @@ fn ledger_citation_issue(rel: &Path, content: &[u8]) -> Option<DocsLintIssue> {
 /// Report the held ledger-citation findings last: tasks, epics, then ADRs.
 fn report_ledger_citations(report: &mut DocsLintReport) {
     let ledger = std::mem::take(&mut report.ledger);
-    for issue in ledger.tasks.into_iter().chain(ledger.epics).chain(ledger.adrs) {
+    for issue in ledger
+        .tasks
+        .into_iter()
+        .chain(ledger.epics)
+        .chain(ledger.adrs)
+    {
         report.presentation_issue(issue);
     }
 }

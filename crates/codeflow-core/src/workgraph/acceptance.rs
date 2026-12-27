@@ -2478,8 +2478,10 @@ fn only_closes_task(
     let (Ok(old), Ok(new)) = (repo.find_blob(old.id()), repo.find_blob(new.id())) else {
         return false;
     };
-    let (Ok(old), Ok(new)) = (std::str::from_utf8(old.content()), std::str::from_utf8(new.content()))
-    else {
+    let (Ok(old), Ok(new)) = (
+        std::str::from_utf8(old.content()),
+        std::str::from_utf8(new.content()),
+    ) else {
         return false;
     };
     let (Ok((old_id, old_status)), Ok((new_id, new_status))) = (

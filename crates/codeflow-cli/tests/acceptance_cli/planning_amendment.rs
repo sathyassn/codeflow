@@ -248,13 +248,22 @@ fn a_planning_request_can_carry_its_completed_tasks_waiver() {
         let amended = amendment(root, Own::Amended, extra);
         write(root, "docs/plan/review.md", "# Review scope\n\nLinux.\n");
         let reviewed = commit(root, "docs(plan): record the review scope");
-        write_own(root, Own::Amended, "complete", &waived_block(&reviewed, &amended));
+        write_own(
+            root,
+            Own::Amended,
+            "complete",
+            &waived_block(&reviewed, &amended),
+        );
         commit(root, "docs(records): complete the task");
         let result = ci_on(root, LINE, "plan/closeout", "Task: EPC-001");
         if accepted {
             assert_passes(&result, "amendment and closeout in one planning request");
         } else {
-            assert_blocks(&result, "an adopter-facing change is outside a planning amendment", &["docs/plan/contract.md"]);
+            assert_blocks(
+                &result,
+                "an adopter-facing change is outside a planning amendment",
+                &["docs/plan/contract.md"],
+            );
         }
     }
 }

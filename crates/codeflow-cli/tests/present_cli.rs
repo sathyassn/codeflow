@@ -978,14 +978,20 @@ fn cleanup_names_a_kept_review_by_id_and_reason_only() {
             "{printed}"
         );
     }
-    assert!(!printed.contains(&title), "the notice printed the title: {printed}");
+    assert!(
+        !printed.contains(&title),
+        "the notice printed the title: {printed}"
+    );
     let listed = require_success(&codeflow(
         &fixture.project,
         &fixture.home,
         &["present", "list"],
     ));
     for session_id in &sessions {
-        assert!(listed.contains(session_id.as_str()), "a kept review was deleted: {listed}");
+        assert!(
+            listed.contains(session_id.as_str()),
+            "a kept review was deleted: {listed}"
+        );
     }
 
     // Once fetched, a review may go.
@@ -1000,7 +1006,10 @@ fn cleanup_names_a_kept_review_by_id_and_reason_only() {
             &fixture.home,
             &["present", "clear", session_id, "--older-than", "0h"],
         ));
-        assert!(cleared.contains(&format!("removed {session_id}")), "{cleared}");
+        assert!(
+            cleared.contains(&format!("removed {session_id}")),
+            "{cleared}"
+        );
     }
 }
 

@@ -292,7 +292,11 @@ fn a_task_line_fault_warns_at_both_configured_levels() {
         }
         branch_with(root, "fix/repair", &work);
         let unnamed = ci(root, "fix/repair", &body("No line."));
-        assert_blocks(&unnamed, "product work without a journey", "needs a task with a journey criterion");
+        assert_blocks(
+            &unnamed,
+            "product work without a journey",
+            "needs a task with a journey criterion",
+        );
         assert!(unnamed.1.contains("work.one_task (warn)"), "{}", unnamed.1);
         assert!(!unnamed.1.contains(LIGHTER_RULES), "{}", unnamed.1);
     }
@@ -313,14 +317,17 @@ fn a_second_record_warns_and_an_unbound_secret_scan_exemption_blocks() {
     );
     let second = ci(root, "fix/TSK-001-repair", &body("Task: TSK-001"));
     assert_passes(&second, "a second record");
-    assert!(second.1.contains("only its own standalone task"), "{}", second.1);
+    assert!(
+        second.1.contains("only its own standalone task"),
+        "{}",
+        second.1
+    );
 
     branch_with(root, "fix/exemption", &[(".gitleaksignore", "# notes\n")]);
     let two = body("Task: TSK-001\nTask: TSK-002");
     let exemption = ci(root, "fix/exemption", &two);
     assert_blocks(&exemption, "an exemption", "the body has 2 `Task:` lines");
     assert!(!exemption.1.contains(LIGHTER_RULES), "{}", exemption.1);
-
 }
 
 /// TSK-1040 (Codex round 05): a task-named change confined to
@@ -807,11 +814,22 @@ fn a_verified_line_uses_its_epic_and_warns_about_a_mismatched_task_line() {
     let dir = tracked_repo(DEFAULT_POLICY);
     let root = dir.path();
     let line = landed_epic_line(root);
-    for lines in ["Task: EPC-002\nTask: EPC-001", "Task: EPC-001\nTask: EPC-002"] {
+    for lines in [
+        "Task: EPC-002\nTask: EPC-001",
+        "Task: EPC-001\nTask: EPC-002",
+    ] {
         let result = ci(root, line, &body(lines));
         assert_passes(&result, lines);
-        assert!(result.1.contains("the body has 2 `Task:` lines"), "{}", result.1);
-        assert!(result.1.contains("class: epic integration line of EPC-001"), "{}", result.1);
+        assert!(
+            result.1.contains("the body has 2 `Task:` lines"),
+            "{}",
+            result.1
+        );
+        assert!(
+            result.1.contains("class: epic integration line of EPC-001"),
+            "{}",
+            result.1
+        );
     }
 }
 
@@ -1062,7 +1080,11 @@ fn tracking_inactive_warns_about_missing_or_invalid_unit_names() {
     ] {
         let result = ci(root, "docs/unit", &body(line));
         assert_passes(&result, line);
-        assert!(result.1.contains("work.one_task (warn)"), "{line}: {}", result.1);
+        assert!(
+            result.1.contains("work.one_task (warn)"),
+            "{line}: {}",
+            result.1
+        );
     }
 }
 

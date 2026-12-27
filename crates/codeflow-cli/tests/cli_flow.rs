@@ -305,10 +305,7 @@ fn validate_docs_groups_presentation_warnings_and_counts_them() {
         "---\nid: ADR-0001\ntitle: stack\nstatus: accepted\n---\n\nSee FU-001.\n",
     );
 
-    for args in [
-        vec!["validate", "--docs"],
-        vec!["validate", epic, "--docs"],
-    ] {
+    for args in [vec!["validate", "--docs"], vec!["validate", epic, "--docs"]] {
         let output = codeflow(dir.path(), &args);
         let err = stderr(&output);
         assert_eq!(output.status.code(), Some(0), "{err}");
@@ -378,7 +375,9 @@ fn validate_docs_reports_warnings_alongside_a_blocking_status() {
         "{err}"
     );
     assert!(
-        err.contains("warning: project-management/epics/EPC-001.md: body: missing required section"),
+        err.contains(
+            "warning: project-management/epics/EPC-001.md: body: missing required section"
+        ),
         "{err}"
     );
     assert!(err.lines().last().unwrap().ends_with("warning(s)"), "{err}");
@@ -470,7 +469,10 @@ fn validate_docs_keeps_lifecycle_shape_advisory_with_or_without_since() {
         .any(|line| line.contains("error:") && line.contains("needs a `## Blocker`")));
 
     git(dir.path(), &["add", "--", blocked]);
-    git(dir.path(), &["commit", "-m", "docs: record the blocked task"]);
+    git(
+        dir.path(),
+        &["commit", "-m", "docs: record the blocked task"],
+    );
     write(
         dir.path(),
         blocked,
@@ -479,8 +481,14 @@ fn validate_docs_keeps_lifecycle_shape_advisory_with_or_without_since() {
     let output = codeflow(dir.path(), &["validate", "--docs", "--since", "HEAD"]);
     let err = stderr(&output);
     assert_eq!(output.status.code(), Some(1), "{err}");
-    assert!(err.contains("status blocked -> complete is refused"), "{err}");
-    assert!(err.contains("a complete record needs an acceptance block"), "{err}");
+    assert!(
+        err.contains("status blocked -> complete is refused"),
+        "{err}"
+    );
+    assert!(
+        err.contains("a complete record needs an acceptance block"),
+        "{err}"
+    );
 }
 
 #[test]

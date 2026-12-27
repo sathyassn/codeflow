@@ -27,8 +27,7 @@ fn conventional_re() -> &'static Regex {
 fn release_subject_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"^(?P<type>[a-z][a-z0-9-]*)(?:\([^\n)]*\))?(?P<bang>!)?:")
-            .expect("valid regex")
+        Regex::new(r"^(?P<type>[a-z][a-z0-9-]*)(?:\([^\n)]*\))?(?P<bang>!)?:").expect("valid regex")
     })
 }
 
@@ -200,7 +199,8 @@ pub(super) fn check_breaking_subject(subject: &str) -> Option<String> {
     // Exempt ordinary prose and exclamation marks inside a scope.
     let marker = prefix.rsplit_once(')').map_or(prefix, |(_, suffix)| suffix);
     (marker.trim_end().ends_with('!') || marker.contains("!(")).then(|| {
-        "breaking-change subject must use `type!: description` or `type(scope)!: description`".into()
+        "breaking-change subject must use `type!: description` or `type(scope)!: description`"
+            .into()
     })
 }
 

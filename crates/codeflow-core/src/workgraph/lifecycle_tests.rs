@@ -1030,7 +1030,9 @@ fn a_deferred_after_release_journey_criterion_does_not_force_a_verified_journey(
 
     // A journey criterion that is not after-release still needs the journey.
     let repo = plan_after_release(
-        &format!("{AFTER_RELEASE}\n- AC-2 (must) (journey) On a fresh init, the system shall work."),
+        &format!(
+            "{AFTER_RELEASE}\n- AC-2 (must) (journey) On a fresh init, the system shall work."
+        ),
         &open,
     );
     let refused = refusal(close_with(

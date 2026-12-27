@@ -406,7 +406,11 @@ fn validate_docs_warns_on_empty_verbatim_and_a_stale_index() {
     new_item(&root, "process", "Unquoted");
     let path = item_path(&root, "FB-003");
     let record = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(path, record.replace("title: \"Unquoted\"\n", "title: \"\"\n")).unwrap();
+    std::fs::write(
+        path,
+        record.replace("title: \"Unquoted\"\n", "title: \"\"\n"),
+    )
+    .unwrap();
     let empty = ok(&codeflow(&root, &["validate", "--docs"]), "validate --docs");
     for message in ["the Verbatim section is empty", "title is empty"] {
         assert!(

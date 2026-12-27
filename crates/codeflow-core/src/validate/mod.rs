@@ -665,7 +665,10 @@ fn standalone_reason_problem(has_epic: bool, reason: &str) -> Option<ValidationW
         (true, false) => "must be null when epic_id is present",
         _ => return None,
     };
-    Some(ValidationWarning::presentation("standalone_reason", message))
+    Some(ValidationWarning::presentation(
+        "standalone_reason",
+        message,
+    ))
 }
 
 pub(crate) fn canonical_identity(
@@ -893,12 +896,8 @@ fn validate_task_frontmatter(
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
 
-    let (selection_errors, selection_warnings) = awaiting_selection_findings(
-        &data,
-        &body_text,
-        repo_root.as_deref(),
-        presentation,
-    );
+    let (selection_errors, selection_warnings) =
+        awaiting_selection_findings(&data, &body_text, repo_root.as_deref(), presentation);
     errs.extend(selection_errors);
     warns.extend(selection_warnings);
     if epic_id.is_empty() && get_string_field(&data, "status") == "complete" {
@@ -953,7 +952,8 @@ fn outcome_findings(
 ) -> (Vec<ValidationError>, Vec<ValidationWarning>) {
     use crate::workgraph::outcome::{Adoption, MARKER_KEY};
     use crate::workgraph::record_text::{epic_names_deliverables, outcome_line, OutcomeLine};
-    const RAW: &str = "a template token in an Outcome must be in a code span, such as `` `<who>` ``";
+    const RAW: &str =
+        "a template token in an Outcome must be in a code span, such as `` `<who>` ``";
 
     let mut errors = Vec::new();
     let mut warnings = Vec::new();

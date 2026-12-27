@@ -1847,7 +1847,10 @@ fn move_aside(
         let rel = match name.os_path() {
             Ok(rel) => rel,
             Err(error) => {
-                return Err(fail(&aside, format!("cannot represent '{}': {error}", name.display())))
+                return Err(fail(
+                    &aside,
+                    format!("cannot represent '{}': {error}", name.display()),
+                ))
             }
         };
         let components: Vec<_> = rel.components().collect();
@@ -1859,7 +1862,10 @@ fn move_aside(
             if !is_folder {
                 return Err(fail(
                     &aside,
-                    format!("'{}' is no longer a folder", crate::git::display_path(&on_the_way)),
+                    format!(
+                        "'{}' is no longer a folder",
+                        crate::git::display_path(&on_the_way)
+                    ),
                 ));
             }
         }
@@ -2064,7 +2070,13 @@ fn finish_after_reset(worktree: &Path, aside: &MovedAside) -> Result<Vec<String>
     }
     let left = git_bytes(
         worktree,
-        &["ls-files", "--others", "--exclude-standard", "--directory", "-z"],
+        &[
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+        ],
     )?;
     let mut named = Vec::new();
     if !aside.moved.is_empty() {
@@ -2515,9 +2527,8 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
         worktree_tree.path(),
         &[staged_patch_path.as_deref(), unstaged_patch_path.as_deref()],
     )?;
-    let must_be_absent = |rel_path: &Path| {
-        !removed_by_patches.contains(&os_str_bytes(rel_path.as_os_str()))
-    };
+    let must_be_absent =
+        |rel_path: &Path| !removed_by_patches.contains(&os_str_bytes(rel_path.as_os_str()));
 
     // Pre-validate every untracked entry and verify no destination path or
     // parent component is a symlink or already exists BEFORE mutating anything.
@@ -3043,7 +3054,11 @@ fn paths_removed_by_patches(
         if run_neutral(
             worktree,
             Some(&index),
-            &[OsStr::new("apply"), OsStr::new("--cached"), patch.as_os_str()],
+            &[
+                OsStr::new("apply"),
+                OsStr::new("--cached"),
+                patch.as_os_str(),
+            ],
         )
         .is_err()
         {
@@ -3190,7 +3205,10 @@ fn raw_bytes_not_restored(
     let changed = changed_tracked_paths(worktree)?;
     let listing = run_neutral_str(worktree, Some(restored), &["ls-files", "-s", "-z"])?;
     let mut entries = BTreeMap::new();
-    for line in listing.split(|byte| *byte == 0).filter(|slice| !slice.is_empty()) {
+    for line in listing
+        .split(|byte| *byte == 0)
+        .filter(|slice| !slice.is_empty())
+    {
         // "<mode> <oid> <stage>\t<path>"
         let Some(tab) = line.iter().position(|byte| *byte == b'\t') else {
             return Err("cannot read the scratch index".to_string());
@@ -3272,8 +3290,9 @@ fn refuse_ignored_in_the_way(worktree: &Path) -> Result<(), String> {
         trees: vec!["HEAD".to_string()],
         ranges: Vec::new(),
     };
-    let found = crate::git::ignored::in_the_way(worktree, &planned)
-        .map_err(|error| format!("cannot check the ignored files of worktree '{shown}': {error}"))?;
+    let found = crate::git::ignored::in_the_way(worktree, &planned).map_err(|error| {
+        format!("cannot check the ignored files of worktree '{shown}': {error}")
+    })?;
     if found.is_empty() {
         return Ok(());
     }
@@ -3291,7 +3310,14 @@ fn refuse_unsaved_attributes(worktree: &Path, untracked: &[GitName]) -> Result<(
     let changed = run_neutral_str(
         worktree,
         None,
-        &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "HEAD"],
+        &[
+            "diff",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "HEAD",
+        ],
     )?;
     let changed: Vec<GitName> = changed
         .split(|byte| *byte == 0)
@@ -3709,7 +3735,10 @@ mod tests {
         );
         assert_eq!(aside.kept.len(), 2, "{:?}", aside.kept);
         assert!(aside.kept.iter().any(|entry| entry.contains("src/lib.rs")));
-        assert!(aside.kept.iter().any(|entry| entry.contains("notes/draft.txt")));
+        assert!(aside
+            .kept
+            .iter()
+            .any(|entry| entry.contains("notes/draft.txt")));
         assert!(copy_of(&aside, "notes/other.txt").is_file());
         assert!(!wt.join("src/lib.rs").exists() && !wt.join("notes/draft.txt").exists());
     }
@@ -3821,7 +3850,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "moved\n");
         assert_eq!(not_back.len(), 1, "{not_back:?}");
         assert!(not_back[0].contains("notes/draft.txt"), "{not_back:?}");
-        assert!(not_back[0].contains(&crate::git::display_path(&copy)), "{not_back:?}");
+        assert!(
+            not_back[0].contains(&crate::git::display_path(&copy)),
+            "{not_back:?}"
+        );
         assert_eq!(
             std::fs::read_to_string(wt.join("notes/other.txt")).unwrap(),
             "back\n"
@@ -3946,7 +3978,10 @@ mod tests {
 
         let outcome = release(root, "TSK-001", false).unwrap();
 
-        assert!(!wt.join("notes").exists(), "the saved file and its folder go");
+        assert!(
+            !wt.join("notes").exists(),
+            "the saved file and its folder go"
+        );
         assert!(wt.join("kept/empty").is_dir(), "the empty folder stays");
         assert!(
             outcome

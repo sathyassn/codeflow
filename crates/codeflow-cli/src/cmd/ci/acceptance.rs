@@ -649,7 +649,9 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
         violation: Violation::new(
             REMOVAL_RULE,
             PolicyLevel::Warn,
-            format!("{task} removes its criterion {criterion}, and the PR body gives no reason for it"),
+            format!(
+                "{task} removes its criterion {criterion}, and the PR body gives no reason for it"
+            ),
             codeflow_core::remedy::CRITERIA_DELTA.remedy(),
         ),
     })

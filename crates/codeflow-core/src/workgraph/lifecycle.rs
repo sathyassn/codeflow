@@ -1100,14 +1100,19 @@ impl Verdict {
     }
 
     fn apply_state(&mut self, mode: Mode, path: &str, problems: Vec<String>) {
-        self.apply(mode, path, problems.into_iter().map(LifecycleProblem::State));
+        self.apply(
+            mode,
+            path,
+            problems.into_iter().map(LifecycleProblem::State),
+        );
     }
 
     fn add_state_errors(&mut self, problems: impl IntoIterator<Item = String>) {
-        self.problems.extend(problems.into_iter().map(|message| LifecycleFinding {
-            path: None,
-            problem: LifecycleProblem::State(message),
-        }));
+        self.problems
+            .extend(problems.into_iter().map(|message| LifecycleFinding {
+                path: None,
+                problem: LifecycleProblem::State(message),
+            }));
     }
 
     fn apply(
@@ -1533,7 +1538,11 @@ pub(crate) fn state_problems(
     problems
 }
 
-fn task_state_problems(task: &RecordView, graph: &Graph, historical: bool) -> Vec<LifecycleProblem> {
+fn task_state_problems(
+    task: &RecordView,
+    graph: &Graph,
+    historical: bool,
+) -> Vec<LifecycleProblem> {
     let mut problems = Vec::new();
     match task.status.as_str() {
         "blocked" => match parse_blocker(&task.body) {
@@ -2649,11 +2658,13 @@ fn judge_range_against(
                 .collect()
         };
         for one in judged {
-            verdict.problems.extend(one.problems.into_iter().filter(|finding| {
-                lifted
-                    .as_ref()
-                    .is_none_or(|lifted| !finding.to_string().starts_with(lifted))
-            }));
+            verdict
+                .problems
+                .extend(one.problems.into_iter().filter(|finding| {
+                    lifted
+                        .as_ref()
+                        .is_none_or(|lifted| !finding.to_string().starts_with(lifted))
+                }));
             verdict.warnings.extend(one.warnings);
         }
         add_steps(&mut verdict, record, steps, at_base);

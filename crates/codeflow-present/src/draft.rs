@@ -29,8 +29,7 @@ use crate::{
     error::{PresentError, Result},
     responses::{Ledger, ResponseEvent, SessionReopenedRecord},
     state::{
-        json_file_bytes, now_unix, read_state_bytes, write_json_atomic, SessionStatus,
-        SessionStore,
+        json_file_bytes, now_unix, read_state_bytes, write_json_atomic, SessionStatus, SessionStore,
     },
 };
 
@@ -421,7 +420,9 @@ mod tests {
         let (_root, store, id) = store_with_session();
         let draft = serde_json::json!({"notes": [{"client_id": "a", "body": "Keep me."}], "verdict": "approve"});
         assert_eq!(
-            store.save_draft_claimed(id, 0, Some(draft.clone())).unwrap(),
+            store
+                .save_draft_claimed(id, 0, Some(draft.clone()))
+                .unwrap(),
             DraftSave::Saved { version: 1 }
         );
         store.close(id).unwrap();
@@ -437,7 +438,10 @@ mod tests {
     fn a_closed_review_with_a_draft_opens_again_and_tells_the_agent() {
         let (_root, store, id) = store_with_session();
         store.close(id).unwrap();
-        assert!(!store.reopen_for_draft(id).unwrap(), "a closed review with no draft opened again");
+        assert!(
+            !store.reopen_for_draft(id).unwrap(),
+            "a closed review with no draft opened again"
+        );
         assert_eq!(store.load(id).unwrap().status, SessionStatus::Closed);
 
         store
@@ -445,7 +449,10 @@ mod tests {
             .unwrap();
         assert!(store.reopen_for_draft(id).unwrap());
         let session = store.load(id).unwrap();
-        assert_eq!((session.status, session.closed_at_unix), (SessionStatus::Active, None));
+        assert_eq!(
+            (session.status, session.closed_at_unix),
+            (SessionStatus::Active, None)
+        );
         let lines = store
             .feedback_lines(id, &crate::delivery::EventFilter::default())
             .unwrap();
@@ -455,7 +462,10 @@ mod tests {
                 .any(|line| line.kind == crate::delivery::EventKind::SessionReopened),
             "the agent was not told the session opened again"
         );
-        assert!(!store.reopen_for_draft(id).unwrap(), "an open session opened again");
+        assert!(
+            !store.reopen_for_draft(id).unwrap(),
+            "an open session opened again"
+        );
         assert_eq!(
             store.load_draft(id).unwrap().draft,
             Some(serde_json::json!({"instruction": "Not sent."}))
@@ -468,13 +478,20 @@ mod tests {
     fn a_review_with_a_draft_opens_again_with_no_room_left() {
         let (_root, mut store, id) = store_with_session();
         store
-            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .save_draft_claimed(
+                id,
+                0,
+                Some(serde_json::json!({"instruction": "x".repeat(400_000)})),
+            )
             .unwrap();
         store.close(id).unwrap();
         let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
         store.set_max_project_bytes(used / 2);
 
-        assert!(store.reopen_for_draft(id).unwrap(), "the review was refused for room");
+        assert!(
+            store.reopen_for_draft(id).unwrap(),
+            "the review was refused for room"
+        );
         assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
         let lines = store
             .feedback_lines(id, &crate::delivery::EventFilter::default())
@@ -490,7 +507,11 @@ mod tests {
     fn a_saved_draft_is_sent_with_no_room_left() {
         let (_root, mut store, id) = store_with_session();
         store
-            .save_draft_claimed(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .save_draft_claimed(
+                id,
+                0,
+                Some(serde_json::json!({"instruction": "x".repeat(400_000)})),
+            )
             .unwrap();
         store.close(id).unwrap();
         let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
@@ -507,7 +528,10 @@ mod tests {
             notes: Vec::new(),
             created_at_unix: 0,
         });
-        assert!(sent.is_ok(), "the saved draft was refused for room: {sent:?}");
+        assert!(
+            sent.is_ok(),
+            "the saved draft was refused for room: {sent:?}"
+        );
     }
 
     /// P4: the reopening line keeps the ledger's hard bound, so the ledger
@@ -558,10 +582,15 @@ mod tests {
         // Before the repair the second window's load took the writing and
         // the first window's next save was refused, so its words were lost.
         let (_root, store, id) = store_with_session();
-        let (_, first) = store.claim_draft(id, false).unwrap().expect("no window writes yet");
+        let (_, first) = store
+            .claim_draft(id, false)
+            .unwrap()
+            .expect("no window writes yet");
         let words = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
         assert_eq!(
-            store.save_draft(id, first, 0, Some(words.clone()), None).unwrap(),
+            store
+                .save_draft(id, first, 0, Some(words.clone()), None)
+                .unwrap(),
             DraftSave::Saved { version: 1 }
         );
         // A second window loads, and asks for the writing only if free.
@@ -570,7 +599,9 @@ mod tests {
         assert!(store.touch_draft_writer(id, first).unwrap());
         let more = serde_json::json!({"notes": [{"client_id": "a", "body": "Still window one."}]});
         assert_eq!(
-            store.save_draft(id, first, 1, Some(more.clone()), None).unwrap(),
+            store
+                .save_draft(id, first, 1, Some(more.clone()), None)
+                .unwrap(),
             DraftSave::Saved { version: 2 }
         );
 
@@ -588,7 +619,10 @@ mod tests {
         let mut stored = store.load_draft(id).unwrap();
         stored.writer_seen_unix = Some(now_unix().unwrap() - WRITER_LEASE_SECONDS - 1);
         write_json_atomic(&store.draft_path(id), &stored).unwrap();
-        let (_, third) = store.claim_draft(id, false).unwrap().expect("the lease ran out");
+        let (_, third) = store
+            .claim_draft(id, false)
+            .unwrap()
+            .expect("the lease ran out");
         assert!(!store.touch_draft_writer(id, second).unwrap());
         store.release_draft_writer(id, third).unwrap();
         assert!(store.claim_draft(id, false).unwrap().is_some());
@@ -607,11 +641,15 @@ mod tests {
         // The answer was lost: the page still thinks version 0.
         let next = serde_json::json!({"instruction": "First, then more."});
         assert_eq!(
-            store.save_draft(id, writer, 0, Some(next.clone()), None).unwrap(),
+            store
+                .save_draft(id, writer, 0, Some(next.clone()), None)
+                .unwrap(),
             DraftSave::Stale { version: 1 }
         );
         assert_eq!(
-            store.save_draft(id, writer, 1, Some(next.clone()), None).unwrap(),
+            store
+                .save_draft(id, writer, 1, Some(next.clone()), None)
+                .unwrap(),
             DraftSave::Saved { version: 2 }
         );
         assert_eq!(store.load_draft(id).unwrap().draft, Some(next));
@@ -666,17 +704,39 @@ mod tests {
         let (_, writer) = store.claim_draft(id, false).unwrap().unwrap();
         let event_id = Uuid::new_v4();
         store
-            .save_draft(id, writer, 0, Some(serde_json::json!({"instruction": "Once."})), Some(event_id))
+            .save_draft(
+                id,
+                writer,
+                0,
+                Some(serde_json::json!({"instruction": "Once."})),
+                Some(event_id),
+            )
             .unwrap();
         let caller = Caller::Window(Some(writer));
-        assert!(store.append_feedback_from(review(id, event_id), caller).unwrap().created);
+        assert!(
+            store
+                .append_feedback_from(review(id, event_id), caller)
+                .unwrap()
+                .created
+        );
         assert_eq!(store.load_draft(id).unwrap().draft, None);
-        assert!(!store.append_feedback_from(review(id, event_id), caller).unwrap().created);
+        assert!(
+            !store
+                .append_feedback_from(review(id, event_id), caller)
+                .unwrap()
+                .created
+        );
         assert_eq!(store.events(id).unwrap().len(), 1);
         // A later save of the same words, with the same send id, keeps nothing.
         assert_eq!(
             store
-                .save_draft(id, writer, 2, Some(serde_json::json!({"instruction": "Once."})), Some(event_id))
+                .save_draft(
+                    id,
+                    writer,
+                    2,
+                    Some(serde_json::json!({"instruction": "Once."})),
+                    Some(event_id)
+                )
                 .unwrap(),
             DraftSave::AlreadySent { version: 2 }
         );
@@ -717,7 +777,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             store
-                .save_draft_claimed(id, 1, Some(serde_json::json!({"notes": [], "instruction": " "})))
+                .save_draft_claimed(
+                    id,
+                    1,
+                    Some(serde_json::json!({"notes": [], "instruction": " "}))
+                )
                 .unwrap(),
             DraftSave::Saved { version: 2 }
         );
@@ -725,7 +789,10 @@ mod tests {
         assert_eq!((stored.version, stored.draft), (2, None));
         assert!(!store.holds_unsent_draft_unlocked(id).unwrap());
         let raw = std::fs::read_to_string(store.draft_path(id)).unwrap();
-        assert!(!raw.contains("Words."), "the discarded words stayed on disk");
+        assert!(
+            !raw.contains("Words."),
+            "the discarded words stayed on disk"
+        );
     }
 
     /// R1: the bound counted compact JSON while the file is pretty JSON, so a
@@ -761,7 +828,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(store.draft_path(id)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(store.draft_path(id))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o077, 0, "the draft is readable by others: {mode:o}");
         }
         let large = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES)});

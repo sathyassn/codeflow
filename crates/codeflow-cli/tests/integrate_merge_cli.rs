@@ -116,7 +116,11 @@ fn hooked_merge_refuses_root_and_lands_from_a_linked_worktree() {
     policy["git"]["root_checkout_commits"] = "block".into();
     std::fs::write(&policy_path, serde_json::to_vec_pretty(&policy).unwrap()).unwrap();
     git(&["add", ".codeflow/policy.json"]);
-    git(&["commit", "-m", "chore: require a worktree for agent commits"]);
+    git(&[
+        "commit",
+        "-m",
+        "chore: require a worktree for agent commits",
+    ]);
     git(&["checkout", "-b", "integration/landing"]);
     git(&["checkout", "-b", "feat/reviewed"]);
     std::fs::write(root.join("feature.txt"), "reviewed\n").unwrap();

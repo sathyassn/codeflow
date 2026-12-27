@@ -776,7 +776,12 @@ fn a_task_request_refuses_a_sibling_recompleted_in_the_range() {
     let reviewed = commit(root, "fix: repair the sibling and implement the task");
     let closeout = valid_block(&reviewed);
     complete(root, "TSK-001", OWN_JOURNEY, &closeout);
-    complete(root, "TSK-002", OWN_JOURNEY, &format!("{archived}{closeout}"));
+    complete(
+        root,
+        "TSK-002",
+        OWN_JOURNEY,
+        &format!("{archived}{closeout}"),
+    );
     assert_blocks(
         &ci(root, BRANCH, "TSK-001"),
         "the request recompletes a sibling that was already complete on main",
@@ -846,8 +851,16 @@ fn task_status_complete_refuses_a_stale_review_at_each_active_level() {
             result.1
         );
         let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
-        assert_ne!(result.0, 0, "{policy}: stale review must refuse: {}", result.1);
-        assert!(result.1.contains(SCOPE), "{policy}: scope note: {}", result.1);
+        assert_ne!(
+            result.0, 0,
+            "{policy}: stale review must refuse: {}",
+            result.1
+        );
+        assert!(
+            result.1.contains(SCOPE),
+            "{policy}: scope note: {}",
+            result.1
+        );
         assert!(record.contains("status: in_progress"), "{policy}: {record}");
     }
 }
@@ -1679,7 +1692,10 @@ fn task_close_writes_all_passing_closeouts_and_reports_a_stale_one() {
     let out = String::from_utf8_lossy(&result.stdout);
     let err = String::from_utf8_lossy(&result.stderr);
     assert!(!result.status.success(), "{out}\n{err}");
-    assert!(out.contains("Completed 2 tasks. 1 refused."), "{out}\n{err}");
+    assert!(
+        out.contains("Completed 2 tasks. 1 refused."),
+        "{out}\n{err}"
+    );
     assert!(err.contains("TSK-003"), "{err}");
     for (id, status) in [
         ("TSK-001", "complete"),
@@ -1703,15 +1719,15 @@ fn a_squash_without_trusted_evidence_remains_open() {
     commit(root, "fix(work): make the update (TSK-001)");
 
     for (args, expected) in [
-        (["status", "--closures"], "TSK-001: the project does not name a hosted test"),
+        (
+            ["status", "--closures"],
+            "TSK-001: the project does not name a hosted test",
+        ),
         (["task", "close"], "Completed 0 tasks. 0 refused."),
     ] {
         let output = codeflow().current_dir(root).args(args).output().unwrap();
         let out = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            out.contains(expected),
-            "{args:?}: {out}"
-        );
+        assert!(out.contains(expected), "{args:?}: {out}");
     }
     let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
     assert!(record.contains("status: todo\n"), "{record}");
@@ -1720,7 +1736,11 @@ fn a_squash_without_trusted_evidence_remains_open() {
     complete(root, "TSK-001", OWN_JOURNEY, "Pending.");
     let result = ci(root, "plan/close-reviewed", "TSK-001");
     assert_ne!(result.0, 0, "{}", result.1);
-    assert!(result.1.contains("needs an acceptance block"), "{}", result.1);
+    assert!(
+        result.1.contains("needs an acceptance block"),
+        "{}",
+        result.1
+    );
 }
 
 fn write_adoption(root: &Path, commit: &str) {

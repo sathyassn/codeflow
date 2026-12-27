@@ -1089,10 +1089,10 @@ async fn end_session(
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state
-        .store
-        .close_from(state.session_id, crate::draft::Caller::Window(request.writer))
-    {
+    match state.store.close_from(
+        state.session_id,
+        crate::draft::Caller::Window(request.writer),
+    ) {
         Ok(_) => Json(serde_json::json!({"state": "closed"})).into_response(),
         Err(PresentError::OtherWindow) => other_window(),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -1229,15 +1229,13 @@ async fn save_draft(
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state
-        .store
-        .save_draft(
-            state.session_id,
-            request.writer,
-            request.base_version,
-            request.draft,
-            request.send_id,
-        ) {
+    match state.store.save_draft(
+        state.session_id,
+        request.writer,
+        request.base_version,
+        request.draft,
+        request.send_id,
+    ) {
         Ok(crate::draft::DraftSave::Saved { version }) => {
             state.last_activity.store(now_unix(), Ordering::Release);
             if request.goodbye {
@@ -1246,7 +1244,9 @@ async fn save_draft(
                     .release_draft_writer(state.session_id, request.writer)
                 {
                     // The words are saved; the writing goes when the lease ends.
-                    eprintln!("present: the draft was saved, but the writing was not given up: {error}");
+                    eprintln!(
+                        "present: the draft was saved, but the writing was not given up: {error}"
+                    );
                 }
             }
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
@@ -1265,15 +1265,19 @@ async fn save_draft(
             plain(StatusCode::UNPROCESSABLE_ENTITY, &message)
         }
         // The words are not named: a failed write reports its cause only.
-        Err(_) => plain(StatusCode::INTERNAL_SERVER_ERROR, "the draft could not be saved"),
+        Err(_) => plain(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "the draft could not be saved",
+        ),
     }
 }
 
 fn no_store_json(value: &serde_json::Value) -> Response<Body> {
     let mut response = Json(value).into_response();
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
     response
 }
 

@@ -488,7 +488,10 @@ impl Ledger {
         // (P4). Every other line leaves room for one reopening and its two
         // state lines, so opening a review again for its draft fits; a state
         // line that draws on its own event's room needs only the bound.
-        let draws_own_room = matches!(event, ResponseEvent::Delivered(_) | ResponseEvent::Acknowledged(_)) && kept == 0;
+        let draws_own_room = matches!(
+            event,
+            ResponseEvent::Delivered(_) | ResponseEvent::Acknowledged(_)
+        ) && kept == 0;
         if reopening || draws_own_room {
             self.fits(Some(line.len() as u64), kept)?;
         } else {

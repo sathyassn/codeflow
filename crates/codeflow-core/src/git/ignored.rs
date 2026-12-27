@@ -355,7 +355,10 @@ fn split_nul(out: &[u8], log_output: bool) -> Vec<Vec<u8>> {
     out.split(|byte| *byte == 0)
         .map(|slice| {
             let start = if log_output {
-                slice.iter().position(|b| *b != b'\n').unwrap_or(slice.len())
+                slice
+                    .iter()
+                    .position(|b| *b != b'\n')
+                    .unwrap_or(slice.len())
             } else {
                 0
             };
@@ -505,7 +508,12 @@ mod tests {
     fn composed_and_decomposed_names_are_one_place_on_macos() {
         // "é" composed (U+00E9) against "e" with a combining accent.
         assert_eq!(
-            clashes(&[entry("caf\u{e9}.txt", false)], &["cafe\u{301}.txt"], false).len(),
+            clashes(
+                &[entry("caf\u{e9}.txt", false)],
+                &["cafe\u{301}.txt"],
+                false
+            )
+            .len(),
             1
         );
     }

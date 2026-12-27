@@ -1386,13 +1386,21 @@ mod tests {
         let wt_path = wt.path().join("land");
         git(
             dir.path(),
-            &["worktree", "add", "-b", "land", wt_path.to_str().unwrap(), "main"],
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "land",
+                wt_path.to_str().unwrap(),
+                "main",
+            ],
         );
         write_test_config(&wt_path, "exit 0");
         fs::write(wt_path.join("kept.txt"), "my notes\n").unwrap();
         let before = branch_oid(dir.path(), "main");
 
-        let err = integrate_with_mode(&wt_path, "feat/x", "main", IntegrateMode::Merge).unwrap_err();
+        let err =
+            integrate_with_mode(&wt_path, "feat/x", "main", IntegrateMode::Merge).unwrap_err();
 
         assert_ignored_stop(&err, "kept.txt");
         assert_eq!(

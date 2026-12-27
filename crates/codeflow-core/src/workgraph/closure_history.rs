@@ -36,7 +36,11 @@ pub fn reopened_since_landing(
         Ok(record)
     };
     let landed = at(landing)?;
-    let target = if tip == landing { landed.clone() } else { at(tip)? };
+    let target = if tip == landing {
+        landed.clone()
+    } else {
+        at(tip)?
+    };
     if marks_reopen(&landed, &target) || marks_reopen(&target, current) {
         return Ok(true);
     }
@@ -73,9 +77,7 @@ mod tests {
     const PATH: &str = "project-management/tasks/TSK-1834.md";
 
     fn record(status: &str, closeout: &str) -> String {
-        format!(
-            "---\nid: TSK-1834\nstatus: {status}\n---\n\n# Task\n\n## Closeout\n\n{closeout}"
-        )
+        format!("---\nid: TSK-1834\nstatus: {status}\n---\n\n# Task\n\n## Closeout\n\n{closeout}")
     }
 
     fn commit(repo: &Repository, status: &str) -> Oid {

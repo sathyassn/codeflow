@@ -1764,13 +1764,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut tagged = Vec::new();
         let plain_text = plain.rule_text().unwrap().to_string();
-        journey(
-            dir.path(),
-            "TSK-001",
-            "HEAD",
-            &[plain_text],
-            &mut tagged,
-        );
+        journey(dir.path(), "TSK-001", "HEAD", &[plain_text], &mut tagged);
         assert!(tagged.is_empty(), "the control is no adopter-facing path");
         assert_eq!(
             codeflow_core::workgraph::acceptance::rule_name(plain.bytes()).as_deref(),

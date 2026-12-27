@@ -10,8 +10,8 @@ use std::path::Path;
 use codeflow_core::hooks::{PolicyLevel, Violation};
 use codeflow_core::workgraph::durable_work_tracking_enabled;
 use codeflow_core::workgraph::lifecycle::{
-    judge_line_under, judge_pull_request_under, judge_release_range, outcome_marker_errors, Brought,
-    LifecycleProblem,
+    judge_line_under, judge_pull_request_under, judge_release_range, outcome_marker_errors,
+    Brought, LifecycleProblem,
 };
 
 /// Run the check for `codeflow ci`, record its findings and whether it ran,
@@ -151,8 +151,10 @@ pub(super) fn check(
                         "work.records",
                         PolicyLevel::Warn,
                         finding.to_string(),
-                        codeflow_core::remedy::RECORD_SHAPE
-                            .with(&[("path", finding.path.as_deref().unwrap_or("the work record"))]),
+                        codeflow_core::remedy::RECORD_SHAPE.with(&[(
+                            "path",
+                            finding.path.as_deref().unwrap_or("the work record"),
+                        )]),
                     ),
                     LifecycleProblem::State(_) => block(finding.to_string()),
                 })

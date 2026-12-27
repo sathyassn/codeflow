@@ -346,7 +346,12 @@ fn journey_the_root_checkout_rule_through_the_real_hooks_and_doctor() {
     let warned = git_as(
         &root,
         None,
-        &["commit", "--allow-empty", "-m", "test: check the root warning"],
+        &[
+            "commit",
+            "--allow-empty",
+            "-m",
+            "test: check the root warning",
+        ],
     );
     let said = both(&warned);
     assert!(warned.status.success(), "{said}");

@@ -540,7 +540,14 @@ fn clears_record_shape_warning() {
     prove(
         "RECORD_SHAPE",
         "a blocked task needs a `## Blocker`",
-        || codeflow(&root, &["ci", "--base", &base, "--head", "HEAD", "--branch", "feat/x"]),
+        || {
+            codeflow(
+                &root,
+                &[
+                    "ci", "--base", &base, "--head", "HEAD", "--branch", "feat/x",
+                ],
+            )
+        },
         |_| {
             let task = read(&root, TASK);
             write(

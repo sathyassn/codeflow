@@ -4482,7 +4482,10 @@ fn cleanup_atomic_temps_in(directory: &Path, revisions: bool) -> Result<()> {
                 && &bytes[20..] == b".json"
                 && bytes[..20].iter().all(u8::is_ascii_digit)
         } else {
-            matches!(destination, "session.json" | ".updating.json" | "draft.json")
+            matches!(
+                destination,
+                "session.json" | ".updating.json" | "draft.json"
+            )
         };
         if expected_destination {
             remove_file_if_regular(&entry.path())?;
@@ -5986,7 +5989,11 @@ mod tests {
             .unwrap();
         let drafted = store.create(parsed()).unwrap();
         store
-            .save_draft_claimed(drafted.id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .save_draft_claimed(
+                drafted.id,
+                0,
+                Some(serde_json::json!({"instruction": "Not sent."})),
+            )
             .unwrap();
         let fetched = store.create(parsed()).unwrap();
         let event = Uuid::new_v4();
@@ -5997,9 +6004,19 @@ mod tests {
         }
 
         let removed = store.enforce_retention().unwrap();
-        assert_eq!(removed, vec![fetched.id], "retention deleted unfetched work");
-        assert_eq!(store.load(unfetched.id).unwrap().status, SessionStatus::Closed);
-        assert_eq!(store.load(drafted.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(
+            removed,
+            vec![fetched.id],
+            "retention deleted unfetched work"
+        );
+        assert_eq!(
+            store.load(unfetched.id).unwrap().status,
+            SessionStatus::Closed
+        );
+        assert_eq!(
+            store.load(drafted.id).unwrap().status,
+            SessionStatus::Closed
+        );
         assert_eq!(
             store.load_draft(drafted.id).unwrap().draft,
             Some(serde_json::json!({"instruction": "Not sent."}))
@@ -6021,7 +6038,10 @@ mod tests {
         store.retention.max_project_bytes = current.saturating_sub(1);
 
         assert_eq!(store.enforce_retention().unwrap(), Vec::<Uuid>::new());
-        assert_eq!(store.load(session.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(
+            store.load(session.id).unwrap().status,
+            SessionStatus::Closed
+        );
     }
 
     #[cfg(unix)]

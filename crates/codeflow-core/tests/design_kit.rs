@@ -319,7 +319,11 @@ fn kit_copies_are_byte_identical_across_skills_and_mirrors() {
     for skill_root in SKILL_ROOTS {
         for skill in SKILLS {
             let dir = kit_dir(&root, skill_root, skill);
-            assert!(dir.join("source").is_dir(), "{}: no source directory", dir.display());
+            assert!(
+                dir.join("source").is_dir(),
+                "{}: no source directory",
+                dir.display()
+            );
             for file in &files {
                 let copy = std::fs::read(dir.join(file)).expect("kit copy is readable");
                 let source = std::fs::read(canonical.join(file)).expect("kit source is readable");

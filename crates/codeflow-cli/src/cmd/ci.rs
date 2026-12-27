@@ -1632,14 +1632,7 @@ fn work_checks<'a>(
             classification::bodyless_line_check(root, branch, range_parts.as_ref(), tagged, ran);
         }
         classification::cancellation_push_check(root, branch, range_parts.as_ref(), tagged);
-        classification::branch_journey(
-            root,
-            branch,
-            range_parts.as_ref(),
-            stacked,
-            tagged,
-            ran,
-        );
+        classification::branch_journey(root, branch, range_parts.as_ref(), stacked, tagged, ran);
         None
     };
     acceptance::dispatch(
@@ -4928,7 +4921,9 @@ mod tests {
             "Summary\n\nGenerated with [Claude Code](x) \u{2728}",
         );
         for rule in ["git.ai_attribution", "git.commit_emoji"] {
-            assert!(v.iter().any(|x| x.rule == rule && x.level == PolicyLevel::Warn));
+            assert!(v
+                .iter()
+                .any(|x| x.rule == rule && x.level == PolicyLevel::Warn));
         }
     }
 

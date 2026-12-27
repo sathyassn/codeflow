@@ -561,18 +561,16 @@ pub fn closure_checks(
         format!("the project does not name a hosted test in {FULL_TEST_CHECK_SETTING}")
     })?;
     let producer = full_test_producer(root)?;
-    let verdict = |rollup: Option<&Rollup>| {
-        match rollup.map_or(Named::Absent, |rollup| {
-            named_check(rollup, &check, producer.as_deref())
-        }) {
-            Named::Found(TestResult::Passed, _) => Ok(Some(())),
-            Named::Found(TestResult::Failed, _) => Err(format!("the newest {check} test failed")),
-            Named::Found(TestResult::Incomplete, _) => {
-                Err(format!("the newest {check} test is incomplete"))
-            }
-            Named::Absent => Ok(None),
-            Named::Unknown(reason) => Err(reason),
+    let verdict = |rollup: Option<&Rollup>| match rollup.map_or(Named::Absent, |rollup| {
+        named_check(rollup, &check, producer.as_deref())
+    }) {
+        Named::Found(TestResult::Passed, _) => Ok(Some(())),
+        Named::Found(TestResult::Failed, _) => Err(format!("the newest {check} test failed")),
+        Named::Found(TestResult::Incomplete, _) => {
+            Err(format!("the newest {check} test is incomplete"))
         }
+        Named::Absent => Ok(None),
+        Named::Unknown(reason) => Err(reason),
     };
     let landed: Page<MainData> = parse_answer(&graphql(root, MAIN_QUERY, &[("oid", landing)])?)?;
     let object = landed
@@ -600,23 +598,34 @@ pub fn closure_checks(
             .and_then(|data| data.repository)
             .and_then(|repo| repo.pull_request)
             .filter(|pr| {
-                pr.merged && pr.merge_commit.as_ref().is_some_and(|oid| oid.oid == landing)
+                pr.merged
+                    && pr
+                        .merge_commit
+                        .as_ref()
+                        .is_some_and(|oid| oid.oid == landing)
             })
             .map(|pr| {
                 let green = verdict(
-                    pr.commits.nodes.first()
+                    pr.commits
+                        .nodes
+                        .first()
                         .filter(|node| node.commit.oid == pr.head_ref_oid)
                         .and_then(|node| node.commit.status_check_rollup.as_ref()),
                 )
                 .and_then(|answer| {
-                    answer.ok_or_else(|| format!("the host shows no {check} test at the request head"))
+                    answer.ok_or_else(|| {
+                        format!("the host shows no {check} test at the request head")
+                    })
                 });
                 let reviews_complete =
                     pr.latest_reviews.total_count == pr.latest_reviews.nodes.len();
                 let changes_requested = !reviews_complete
                     || pr.latest_reviews.nodes.iter().any(|review| {
                         review.state == "CHANGES_REQUESTED"
-                            && review.commit.as_ref().is_some_and(|commit| commit.oid == pr.head_ref_oid)
+                            && review
+                                .commit
+                                .as_ref()
+                                .is_some_and(|commit| commit.oid == pr.head_ref_oid)
                     });
                 let approvals = if reviews_complete {
                     pr.latest_reviews
