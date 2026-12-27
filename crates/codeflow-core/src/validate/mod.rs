@@ -421,8 +421,6 @@ const WORK_TYPE_VALUES: &[&str] = &[
     "experiment",
 ];
 
-const PRIORITY_VALUES: &[&str] = &["low", "normal", "high", "critical"];
-
 const ESTIMATE_VALUES: &[&str] = &["XS", "S", "M", "L", "XL"];
 
 pub(crate) fn get_string_field(data: &HashMap<String, serde_yaml::Value>, key: &str) -> String {
@@ -737,7 +735,6 @@ fn validate_task_frontmatter(
     // Enum validations.
     errs.extend(validate_enum(&data, "status", TASK_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
-    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
     errs.extend(validate_optional_enum(&data, "estimate", ESTIMATE_VALUES));
     errs.extend(validate_optional_enum(
         &data,
@@ -1139,7 +1136,6 @@ fn validate_epic_frontmatter(
     // Enum validations.
     errs.extend(validate_enum(&data, "status", EPIC_STATUS_VALUES));
     errs.extend(validate_enum(&data, "work_type", WORK_TYPE_VALUES));
-    errs.extend(validate_optional_enum(&data, "priority", PRIORITY_VALUES));
 
     // Section checks.
     errs.extend(validate_sections(&body, &opts.epic_required_sections));
@@ -2127,6 +2123,37 @@ Criteria
                 errors.iter().any(|e| e.field == field),
                 refused,
                 "{status} {field}: {value}: {errors:?}"
+            );
+        }
+    }
+
+    /// TSK-1838: the old `priority` field is out. An old record that still
+    /// has it, with any value, stays valid, and its value is not checked.
+    #[test]
+    fn an_old_priority_field_is_neither_required_nor_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let task = dir.path().join("TSK-022.md");
+        let epic = dir.path().join("EPC-022.md");
+        for value in ["\"high\"", "\"urgent-ish\"", "7"] {
+            std::fs::write(
+                &task,
+                valid_task_content().replace("priority: \"high\"", &format!("priority: {value}")),
+            )
+            .unwrap();
+            let (errors, _) = validate_task(&task, &ValidateOptions::default()).unwrap();
+            assert!(
+                errors.iter().all(|e| e.field != "priority"),
+                "{value}: {errors:?}"
+            );
+            std::fs::write(
+                &epic,
+                valid_epic_content().replace("priority: \"high\"", &format!("priority: {value}")),
+            )
+            .unwrap();
+            let (errors, _) = validate_epic(&epic, &ValidateOptions::default()).unwrap();
+            assert!(
+                errors.iter().all(|e| e.field != "priority"),
+                "{value}: {errors:?}"
             );
         }
     }

@@ -6708,4 +6708,41 @@ mod tests {
         assert_eq!(reads.get(&line_tree), Some(&1), "{reads:?}");
         assert!(reads.values().all(|&count| count == 1), "{reads:?}");
     }
+
+    /// TSK-1838: the old `priority` field gives no order. Records with it
+    /// and the same records without it list ready work the same way.
+    #[test]
+    fn the_old_priority_field_gives_no_order() {
+        let order_of = |with_priority: bool| {
+            let dir = repo();
+            let root = dir.path();
+            for (id, priority, deps) in [
+                ("TSK-001", "low", "[]"),
+                ("TSK-002", "critical", "[]"),
+                ("TSK-003", "high", "[]"),
+                ("TSK-004", "normal", "[TSK-003]"),
+            ] {
+                let extra = if with_priority {
+                    format!("priority: {priority}\n")
+                } else {
+                    String::new()
+                };
+                task(root, id, "todo", deps, &extra);
+            }
+            commit(root, "records");
+            let view = backlog_for_next(root).unwrap();
+            view.entries
+                .iter()
+                .map(|e| (e.task_id.clone(), e.state, e.waiting_tasks))
+                .collect::<Vec<_>>()
+        };
+        let with = order_of(true);
+        assert_eq!(with, order_of(false));
+        let ready: Vec<&str> = with
+            .iter()
+            .filter(|(_, state, _)| *state == State::Ready)
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        assert_eq!(ready, ["TSK-003", "TSK-001", "TSK-002"]);
+    }
 }
