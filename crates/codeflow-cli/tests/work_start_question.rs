@@ -608,6 +608,21 @@ fn a_named_pipe_among_the_records_ends_in_a_document_in_time() {
     assert_eq!(doc["ok"], false, "{doc:#}");
 }
 
+/// `.codeflow/project.toml` is a named pipe: the version check before the
+/// question does not read it, and the question's own read is in the time
+/// limit, so the document still comes.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_as_the_project_state_ends_in_a_document() {
+    let fx = Fixture::new();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    mkfifo(&wt.join(".codeflow/project.toml"));
+    let out = ask_within(&wt, 40);
+    let doc = document(&out);
+    assert!(matches!(out.status.code(), Some(1..=3)), "{doc:#}");
+    assert_eq!(doc["ok"], false, "{doc:#}");
+}
+
 /// The working directory is removed before CodeFlow starts in it: the
 /// document still comes, with exit 2.
 #[cfg(unix)]

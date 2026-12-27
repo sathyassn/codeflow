@@ -556,6 +556,15 @@ fn warn_on_version_skew(command: &Command, cwd: &std::path::Path) {
     ) {
         return;
     }
+    // The read-only `work start` reads `.codeflow/project.toml` itself, and
+    // only inside its time limit, so a named pipe there still ends in its
+    // document; it gives no advice on stderr before that (TSK-1796).
+    if let Command::Work(cmd::work::WorkArgs {
+        command: cmd::work::WorkCommand::Start { no_fetch: true, .. },
+    }) = command
+    {
+        return;
+    }
     if let Some(warning) = scaffold::version_skew_warning(cwd, BINARY_VERSION) {
         eprintln!("{warning}");
     }
