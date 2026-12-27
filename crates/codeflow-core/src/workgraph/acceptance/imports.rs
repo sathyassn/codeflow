@@ -55,8 +55,17 @@ thread_local! {
     static IMPORTS: std::cell::RefCell<BTreeMap<ImportKey, Result<Imports, String>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
+// The commit sets of one `(tip, head, base)` walk. Each changed record with
+// the same source asks for the same walks, which one judgment's history
+// snapshot answers once. Cleared with `IMPORTS`.
+type RangeKey = (std::path::PathBuf, Oid, Oid, Option<Oid>);
+thread_local! {
+    static LANDING_RANGES: std::cell::RefCell<BTreeMap<RangeKey, std::rc::Rc<LandingRange>>> = const { std::cell::RefCell::new(BTreeMap::new()) };
+}
+
 pub(crate) fn clear_cache() {
     IMPORTS.with(|memo| memo.borrow_mut().clear());
+    LANDING_RANGES.with(|memo| memo.borrow_mut().clear());
 }
 
 /// Prove imports without granting authority to the receiving head. Each
@@ -226,7 +235,7 @@ fn compute_imports(
                 continue;
             }
         };
-        let home_range = match LandingRange::new(repo, tip, head, Some(anchor)) {
+        let home_range = match LandingRange::shared(repo, tip, head, Some(anchor)) {
             Ok(range) => range,
             Err(reason) => {
                 refusals.push(unenumerated(reason));
@@ -673,7 +682,30 @@ struct LandingRange {
 }
 
 impl LandingRange {
+    /// [`LandingRange::new`], built once per judgment for each
+    /// `(tip, head, base)`. A walk that fails is not kept, so the next
+    /// record asks again and meets the same refusal.
+    fn shared(
+        repo: &Repository,
+        tip: Oid,
+        head: Oid,
+        base: Option<Oid>,
+    ) -> Result<std::rc::Rc<Self>, String> {
+        if !history::in_judgment() {
+            return Self::new(repo, tip, head, base).map(std::rc::Rc::new);
+        }
+        let key = (repo.path().to_path_buf(), tip, head, base);
+        if let Some(found) = LANDING_RANGES.with(|memo| memo.borrow().get(&key).cloned()) {
+            return Ok(found);
+        }
+        let built = std::rc::Rc::new(Self::new(repo, tip, head, base)?);
+        LANDING_RANGES.with(|memo| memo.borrow_mut().insert(key, std::rc::Rc::clone(&built)));
+        Ok(built)
+    }
+
     fn new(repo: &Repository, tip: Oid, head: Oid, base: Option<Oid>) -> Result<Self, String> {
+        #[cfg(test)]
+        LANDING_RANGE_BUILDS.with(|count| count.set(count.get() + 1));
         let collect = |hide: Oid| -> Result<HashSet<Oid>, String> {
             let mut walk = history::revwalk(repo).map_err(|error| error.to_string())?;
             walk.push(tip)
@@ -1108,7 +1140,7 @@ fn matching_landing(
     head: Oid,
     base: Option<Oid>,
 ) -> Result<Option<Oid>, String> {
-    let range = LandingRange::new(repo, at, head, base)?;
+    let range = LandingRange::shared(repo, at, head, base)?;
     let mut pm_cache = PmTreeCache::new(repo);
     matching_landing_cached(repo, record, at, head, base, &range, &mut pm_cache)
 }
@@ -1590,6 +1622,9 @@ mod home_tests;
 
 #[cfg(test)]
 thread_local! { static COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+thread_local! { static LANDING_RANGE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 #[cfg(test)]
 mod tests {

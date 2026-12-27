@@ -247,6 +247,9 @@ pub(crate) struct StatusIndex<'r> {
     overlays: HashMap<(RecordKind, Option<Oid>), Result<Rc<TreeOverlay>, Unreadable>>,
     #[cfg(test)]
     blob_parses: usize,
+    /// Record directories read from git to classify overlay entries.
+    #[cfg(test)]
+    dir_reads: usize,
 }
 
 impl<'r> StatusIndex<'r> {
@@ -276,6 +279,8 @@ impl<'r> StatusIndex<'r> {
             overlays: HashMap::new(),
             #[cfg(test)]
             blob_parses: 0,
+            #[cfg(test)]
+            dir_reads: 0,
         })
     }
 
@@ -558,6 +563,10 @@ impl<'r> StatusIndex<'r> {
             .repo
             .diff_tree_to_tree(base_pm.as_ref(), Some(&commit_pm), None)
             .map_err(missing)?;
+        // Each record directory is read once per overlay: libgit2 caches no
+        // tree over 4 KiB, so a path lookup per changed record would read
+        // and parse the whole directory again for every record.
+        let mut dirs: HashMap<String, Option<git2::Tree<'r>>> = HashMap::new();
         for delta in diff.deltas() {
             if delta.status() != git2::Delta::Added {
                 if let Some(old_bytes) = delta.old_file().path_bytes() {
@@ -579,9 +588,8 @@ impl<'r> StatusIndex<'r> {
                     if let Ok(rel) = crate::git::GitName::from_bytes(new_bytes).rule_text() {
                         let full = format!("project-management/{rel}");
                         if super::work_start::record_kind_for_tree_path(&full) == Some(kind) {
-                            let is_blob = match commit_pm.get_path(std::path::Path::new(rel)) {
-                                Ok(entry) => entry.kind() == Some(git2::ObjectType::Blob),
-                                Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+                            let is_blob = match self.entry_kind_in(&commit_pm, rel, &mut dirs) {
+                                Ok(found) => found == Some(git2::ObjectType::Blob),
                                 Err(error) => return Err(missing(error)),
                             };
                             if is_blob {
@@ -613,6 +621,40 @@ impl<'r> StatusIndex<'r> {
             }
         }
         Ok(Rc::new(overlay))
+    }
+
+    /// The kind of the entry at `rel` under `root` as `Tree::get_path` finds
+    /// it, or `None` when there is none, reading each parent directory once
+    /// per `dirs`.
+    fn entry_kind_in(
+        &mut self,
+        root: &git2::Tree<'r>,
+        rel: &str,
+        dirs: &mut HashMap<String, Option<git2::Tree<'r>>>,
+    ) -> Result<Option<git2::ObjectType>, git2::Error> {
+        let Some((dir, name)) = rel.rsplit_once('/') else {
+            return Ok(root.get_name(rel).and_then(|entry| entry.kind()));
+        };
+        if !dirs.contains_key(dir) {
+            #[cfg(test)]
+            {
+                self.dir_reads += 1;
+            }
+            let tree = match root.get_path(std::path::Path::new(dir)) {
+                Ok(entry) if entry.kind() == Some(git2::ObjectType::Tree) => {
+                    Some(self.repo.find_tree(entry.id())?)
+                }
+                Ok(_) => None,
+                Err(error) if error.code() == git2::ErrorCode::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            dirs.insert(dir.to_string(), tree);
+        }
+        Ok(dirs
+            .get(dir)
+            .and_then(Option::as_ref)
+            .and_then(|tree| tree.get_name(name))
+            .and_then(|entry| entry.kind()))
     }
 
     fn locate_direct(
@@ -1644,6 +1686,74 @@ mod tests {
         assert_eq!(
             index.blob_parses, parses_after_batch,
             "second pass over the same batch must perform zero new blob parses"
+        );
+    }
+
+    /// A range whose commits each change more records reads each record
+    /// directory once per overlay, never once per changed record, and still
+    /// judges every record as the direct reference does. Before, every
+    /// changed record re-read the whole tasks directory at every commit.
+    #[test]
+    fn overlay_reads_each_record_directory_once_per_commit() {
+        const COMMITS: usize = 6;
+        const PER_COMMIT: usize = 30;
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.invalid").unwrap();
+        let task = |id: &str, status: &str| {
+            format!("---\nid: {id}\ntitle: {id}\nstatus: {status}\n---\n# {id}\n")
+        };
+        let commit = |state: &std::collections::BTreeMap<String, String>,
+                      parents: &[Oid]|
+         -> Oid {
+            let mut tasks = repo.treebuilder(None).unwrap();
+            for (name, body) in state {
+                let blob = repo.blob(body.as_bytes()).unwrap();
+                tasks.insert(name, blob, 0o100_644).unwrap();
+            }
+            let mut pm = repo.treebuilder(None).unwrap();
+            pm.insert("tasks", tasks.write().unwrap(), 0o040_000)
+                .unwrap();
+            let mut root = repo.treebuilder(None).unwrap();
+            root.insert("project-management", pm.write().unwrap(), 0o040_000)
+                .unwrap();
+            let tree = repo.find_tree(root.write().unwrap()).unwrap();
+            let parents: Vec<_> = parents
+                .iter()
+                .map(|oid| repo.find_commit(*oid).unwrap())
+                .collect();
+            let parents: Vec<&_> = parents.iter().collect();
+            repo.commit(None, &sig, &sig, "step", &tree, &parents)
+                .unwrap()
+        };
+        let ids: Vec<String> = (1..=COMMITS * PER_COMMIT)
+            .map(|n| format!("TSK-{n:03}"))
+            .collect();
+        let mut state: std::collections::BTreeMap<String, String> = ids
+            .iter()
+            .map(|id| (format!("{id}.md"), task(id, "blocked")))
+            .collect();
+        let base = commit(&state, &[]);
+        let mut head = base;
+        for chunk in ids.chunks(PER_COMMIT) {
+            for id in chunk {
+                state.insert(format!("{id}.md"), task(id, "todo"));
+            }
+            head = commit(&state, &[head]);
+        }
+
+        let mut index = StatusIndex::new(&repo, base, head).unwrap();
+        for id in &ids {
+            let batched = index.judge_record(RecordKind::Task, id);
+            let direct = reference_judge(&repo, base, head, RecordKind::Task, id);
+            assert_eq!(batched.proven, direct.proven, "{id}");
+            assert_eq!(batched.problems, direct.problems, "{id}");
+        }
+        // The k-th commit's overlay holds k * PER_COMMIT changed records:
+        // 630 entries in all, read from one tasks directory per commit.
+        assert_eq!(
+            index.dir_reads, COMMITS,
+            "each commit's overlay reads its tasks directory once"
         );
     }
 
