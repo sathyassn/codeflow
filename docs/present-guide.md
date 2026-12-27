@@ -105,7 +105,10 @@ when you submit them.
      saves and loads the saved draft. Anything it showed and had not saved
      goes into a block "Not saved from this window", with a **Copy** button,
      removed notes still in Undo included; the block stays, also after a
-     reload and after End review, until you close it. When the draft cannot
+     reload and after End review, until you close it. When the block
+     cannot be saved, End review does not end: copy the text, or choose
+     **End without this text**. A tab that holds an older copy than the saved
+     draft says so and sends nothing; Edit here keeps its words in the block. When the draft cannot
      be saved, Submit review sends nothing and says so; press it again to try
      again. A review the
      service stored is taken out of the draft in the same step, so it never
