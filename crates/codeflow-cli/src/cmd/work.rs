@@ -152,6 +152,12 @@ fn release(task_id: &str, remote: bool) -> i32 {
                     codeflow_core::git::display_path(worktree)
                 );
             }
+            for entry in &outcome.left_in_place {
+                println!(
+                    "  left in place, not in the recovery bundle: {}",
+                    crate::cmd::shown(entry)
+                );
+            }
             if outcome.local_deleted {
                 println!("  deleted local branch {}", outcome.branch);
             }

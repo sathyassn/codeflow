@@ -77,6 +77,10 @@ pub struct ReleaseOutcome {
     pub claim_ref_deleted: bool,
     pub detached_worktrees: Vec<PathBuf>,
     pub recovery_bundles: Vec<RecoveryBundle>,
+    /// Untracked entries that the recovery bundle does not hold, such as an
+    /// empty folder or a file that appeared after the capture. Release
+    /// leaves them where they are and names them, as `<worktree>: <path>`.
+    pub left_in_place: Vec<String>,
 }
 
 /// Structured error returned by [`release`], always preserving every recovery
@@ -431,6 +435,7 @@ pub fn release(
     // 2. Re-verify direct local ref OID, each worktree's HEAD, and its live
     //    dirty/clean state right before mutating/cleaning/detaching it.
     let mut detached_worktrees = Vec::new();
+    let mut left_in_place = Vec::new();
     for work in &matching_worktrees {
         let expected_local_oid = located.local_oid.ok_or_else(|| {
             ReleaseError::with_state(
@@ -487,7 +492,7 @@ pub fn release(
                     format!("reset worktree '{}'", crate::git::display_path(&work.path)),
                 )
             })?;
-            git(&work.path, &["clean", "-fd", "--quiet"]).map_err(|error| {
+            let left = remove_saved_untracked(&work.path, expected_snapshot).map_err(|error| {
                 ReleaseError::with_state(
                     error,
                     recovery_bundles.clone(),
@@ -495,6 +500,10 @@ pub fn release(
                     format!("clean worktree '{}'", crate::git::display_path(&work.path)),
                 )
             })?;
+            left_in_place.extend(
+                left.into_iter()
+                    .map(|entry| format!("{}: {entry}", crate::git::display_path(&work.path))),
+            );
         } else {
             verify_worktree_still_clean(&work.path).map_err(|error| {
                 ReleaseError::with_state(
@@ -593,6 +602,7 @@ pub fn release(
         claim_ref_deleted,
         detached_worktrees,
         recovery_bundles,
+        left_in_place,
     })
 }
 
@@ -1610,6 +1620,61 @@ fn verify_worktree_matches_snapshot(
         ));
     }
     Ok(())
+}
+
+/// Remove exactly the untracked entries the recovery bundle holds, then the
+/// folders those removals left empty. `git clean -fd` would also remove
+/// what the bundle left out, such as an empty folder. Returns what is still
+/// untracked: release leaves it in place and names it.
+fn remove_saved_untracked(
+    worktree: &Path,
+    snapshot: &WorktreeStateSnapshot,
+) -> Result<Vec<String>, String> {
+    let mut parents = BTreeSet::new();
+    for entry in &snapshot.untracked {
+        let (UntrackedStateEntry::File { path_bytes, .. }
+        | UntrackedStateEntry::Symlink { path_bytes, .. }) = entry;
+        let name = GitName::from_bytes(path_bytes);
+        let rel = name
+            .os_path()
+            .map_err(|error| format!("cannot represent path '{}': {error}", name.display()))?;
+        let components: Vec<_> = rel.components().collect();
+        // Every folder on the way must be a real folder, so a link put there
+        // since the capture cannot send the removal outside the worktree.
+        let mut dir = PathBuf::new();
+        for component in components.iter().take(components.len().saturating_sub(1)) {
+            dir.push(component);
+            let meta = std::fs::symlink_metadata(worktree.join(&dir)).map_err(|error| {
+                format!("cannot inspect '{}': {error}", crate::git::display_path(&dir))
+            })?;
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(format!(
+                    "refusing to clean worktree '{}': '{}' is no longer a folder",
+                    crate::git::display_path(worktree),
+                    crate::git::display_path(&dir)
+                ));
+            }
+            parents.insert(dir.clone());
+        }
+        std::fs::remove_file(worktree.join(&rel)).map_err(|error| {
+            format!("cannot remove saved file '{}': {error}", name.display())
+        })?;
+    }
+    // Deepest first; a folder that still holds something stays.
+    let mut parents: Vec<PathBuf> = parents.into_iter().collect();
+    parents.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in parents {
+        let _ = std::fs::remove_dir(worktree.join(dir));
+    }
+    let left = git_bytes(
+        worktree,
+        &["ls-files", "--others", "--exclude-standard", "--directory", "-z"],
+    )?;
+    Ok(left
+        .split(|byte| *byte == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(|slice| GitName::from_bytes(slice).display().to_string())
+        .collect())
 }
 
 fn verify_worktree_still_clean(worktree: &Path) -> Result<(), String> {
@@ -3136,6 +3201,34 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[test]
+    fn a6_release_removes_only_what_the_bundle_holds_and_names_the_rest() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "saved\n");
+        // The bundle holds files, not folders: an empty folder is not in it.
+        std::fs::create_dir_all(wt.join("kept/empty")).unwrap();
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+
+        assert!(!wt.join("notes").exists(), "the saved file and its folder go");
+        assert!(wt.join("kept/empty").is_dir(), "the empty folder stays");
+        assert!(
+            outcome
+                .left_in_place
+                .iter()
+                .any(|entry| entry.contains("kept/")),
+            "{:?}",
+            outcome.left_in_place
+        );
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, &wt).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/draft.txt")).unwrap(),
+            "saved\n"
+        );
     }
 
     #[test]
