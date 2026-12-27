@@ -1116,6 +1116,8 @@ fn listed_block_printers() -> std::collections::BTreeMap<String, usize> {
         ("crates/codeflow-cli/src/cmd/report.rs", 1),
         ("crates/codeflow-cli/src/cmd/status.rs", 2),
         ("crates/codeflow-cli/src/cmd/work.rs", 2),
+        // The `work-start/v1` document, JSON from serde (TSK-1796).
+        ("crates/codeflow-cli/src/cmd/work/question.rs", 1),
         // update's two report prints share `say_report` (TSK-1029).
         ("crates/codeflow-cli/src/main.rs", 3),
     ]

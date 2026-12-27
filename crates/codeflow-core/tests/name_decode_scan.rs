@@ -7537,6 +7537,7 @@ const ABSENCE_METHODS: &[&str] = &["try_exists", "exists", "is_file", "is_dir"];
 const ABSENCE_KINDS: &[&str] = &["NotFound", "InvalidFilename", "NotADirectory"];
 
 const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
+    ("crates/codeflow-core/src/workgraph/held_copy.rs", "read_regular", "is_file", 2, "Type checks on symlink_metadata, whose errors other than a proven absent file are returned, and on the metadata of the file opened without following a link or blocking; anything but a regular file is an error, never absent, so a FIFO or link is never read (TSK-1796)."),
     ("crates/codeflow-cli/src/cmd/ci/changelog.rs", "sizes", "is_file", 1, "Reads the file mode Git recorded for a tree entry, not the disk; an entry that is no file has no size to ask for."),
     ("crates/codeflow-core/src/scaffold/changelog.rs", "holds", "is_file", 1, "Type check on symlink_metadata, whose errors other than a proven absent file stop init; anything but an ordinary file is not the one init writes, so it is left alone."),
     ("crates/codeflow-core/src/scaffold/changelog.rs", "cut_short", "is_file", 1, "Type check on symlink_metadata, whose errors other than a proven absent file stop init; anything but an ordinary file is not a cut that init left, so it is left alone."),

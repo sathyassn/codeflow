@@ -556,6 +556,15 @@ fn warn_on_version_skew(command: &Command, cwd: &std::path::Path) {
     ) {
         return;
     }
+    // The read-only `work start` reads `.codeflow/project.toml` itself, and
+    // only inside its time limit, so a named pipe there still ends in its
+    // document; it gives no advice on stderr before that (TSK-1796).
+    if let Command::Work(cmd::work::WorkArgs {
+        command: cmd::work::WorkCommand::Start { no_fetch: true, .. },
+    }) = command
+    {
+        return;
+    }
     if let Some(warning) = scaffold::version_skew_warning(cwd, BINARY_VERSION) {
         eprintln!("{warning}");
     }
@@ -596,7 +605,19 @@ fn run() -> anyhow::Result<()> {
         codeflow_core::git::designate_calling_binary(binary);
     }
     let cli = Cli::parse();
-    let cwd = std::env::current_dir()?;
+    let cwd = match std::env::current_dir() {
+        Ok(cwd) => cwd,
+        Err(error) => {
+            // `work start --json` answers in its document on every path,
+            // a working directory that is gone included (TSK-1796).
+            if let Command::Work(args) = &cli.command {
+                if let Some(code) = cmd::work::answer_without_folder(args, &error) {
+                    std::process::exit(code);
+                }
+            }
+            return Err(error.into());
+        }
+    };
     let assets = embedded::EmbeddedAssets;
     if let Some(result) = update_without_registry(&cli.command, &assets, &cwd) {
         return result;
