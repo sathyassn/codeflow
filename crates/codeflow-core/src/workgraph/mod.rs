@@ -14,6 +14,7 @@ pub mod claim_base;
 pub mod classify;
 pub mod closure_criteria;
 pub mod closure_history;
+pub mod closure_patch;
 pub mod deps;
 mod edge_narrowing;
 mod format_id;
