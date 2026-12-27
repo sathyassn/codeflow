@@ -97,14 +97,17 @@ when you submit them.
      "Pictures and form answers are not saved yet." while the page has not
      reached the service. One window at a time saves the draft and can send
      or end the review. A second window opened while the first is still in
-     use only shows the review. A window that another window took over turns
+     use only shows the review, and so does a duplicated tab. A window that another window took over turns
      read-only at its next change or when you click into it. Both say "This
      review is open in another window. You can go on here with Edit here."
      What a read-only window shows stays there to read and copy, and nothing
      of it is saved or sent. **Edit here** makes that window the one that
      saves and loads the saved draft. Anything it showed and had not saved
-     goes into a block "Not saved from this window", with a **Copy** button;
-     the block stays, also after a reload, until you close it. A review the
+     goes into a block "Not saved from this window", with a **Copy** button,
+     removed notes still in Undo included; the block stays, also after a
+     reload and after End review, until you close it. When the draft cannot
+     be saved, Submit review sends nothing and says so; press it again to try
+     again. A review the
      service stored is taken out of the draft in the same step, so it never
      comes back to be sent twice.
    - `show --no-launch` prints the session's address.
