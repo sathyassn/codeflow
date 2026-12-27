@@ -72,8 +72,11 @@ fn operative(path: &str) -> bool {
         .any(|prefix| path.starts_with(prefix))
 }
 
+/// Release history and records: a retired name there tells what happened,
+/// and the changelog archive can never be edited.
 fn historical(path: &str) -> bool {
     path == "CHANGELOG.md"
+        || path == "CHANGELOG-ARCHIVE.md"
         || [
             "changelog.d/",
             "docs/decisions/",
