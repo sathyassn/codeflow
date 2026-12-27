@@ -79,10 +79,11 @@ fn branches(root: &Value, schemas: &Value, value: &Value, at: &str) -> Vec<Vec<S
 /// The refusal of `anyOf` or `oneOf`, with what each branch found, so the
 /// reason inside a branch stays readable.
 fn branch_failure(at: &str, keyword: &str, results: &[Vec<String>]) -> Vec<String> {
+    use std::fmt::Write as _;
     let count = results.iter().filter(|found| found.is_empty()).count();
     let mut text = format!("{at}: the value passes {count} of {keyword}");
     for (index, found) in results.iter().enumerate() {
-        text.push_str(&format!("; branch {index}: {}", found.join(" | ")));
+        let _ = write!(text, "; branch {index}: {}", found.join(" | "));
     }
     vec![text]
 }

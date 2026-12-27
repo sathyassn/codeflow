@@ -362,6 +362,7 @@ fn git_at(root: &Path, time: &str, args: &[&str]) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn counts_show_measured_reported_or_unknown_and_never_make_a_state() {
     let dir = repository("todo");
     let root = dir.path();

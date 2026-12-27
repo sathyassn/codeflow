@@ -1054,6 +1054,7 @@ fn derive_state(
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
+#[allow(clippy::too_many_lines)]
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;

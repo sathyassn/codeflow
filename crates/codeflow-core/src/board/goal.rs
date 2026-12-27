@@ -343,7 +343,8 @@ pub fn parse(text: &str) -> Result<GoalRecord, Vec<GoalError>> {
 #[derive(Debug, Clone, Default)]
 pub struct RecordFacts {
     pub epic: Option<String>,
-    /// The keys of [`DELIVERY_KEYS`] the record carries with a value.
+    /// The keys among `priority`, `target_date`, `due` and `due_date` that
+    /// the record carries with a value.
     pub delivery_keys: Vec<String>,
 }
 
@@ -511,6 +512,7 @@ fn decision_problems(record: &GoalRecord, found: &mut Vec<GoalError>) {
 
 /// The checks that need only the record.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn problems<'a>(record: &'a GoalRecord) -> Vec<GoalError> {
     let mut found = Vec::new();
     decision_problems(record, &mut found);
@@ -799,7 +801,7 @@ pub fn change_line(approved: Option<&GoalRecord>, proposed: &GoalRecord) -> Stri
         (None, Some(_)) => parts.push("a decision by question and answer is added".to_string()),
         (Some(_), None) => parts.push("the decision by question and answer is removed".to_string()),
         (Some(old), Some(new)) if old != new => {
-            parts.push("the decision by question and answer changes".to_string())
+            parts.push("the decision by question and answer changes".to_string());
         }
         _ => {}
     }
