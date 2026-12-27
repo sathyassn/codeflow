@@ -79,7 +79,6 @@ fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
     }
     let mut unresolved = false;
     for simple in simple_commands(command) {
-        unresolved |= simple.guessed;
         let Some(program) = simple.words.first() else {
             unresolved = true;
             continue;
@@ -89,11 +88,20 @@ fn find(command: &str, depth: usize, fed: bool) -> Option<ProcessKill> {
             continue;
         }
         let name = program_name(program);
+        // The shared reader returns a carrier such as `setsid` or `xargs`
+        // marked unresolved, with its carried command as a command of its
+        // own; [`carried`] reads the carrier by its own grammar and judges
+        // its raw words where it cannot, so that mark alone does not send
+        // the whole line to the raw reading.
+        if COMMAND_CARRIERS.contains(&name) {
+            if let Some(found) = carried(name, &simple.words, depth, fed) {
+                return Some(found);
+            }
+            continue;
+        }
+        unresolved |= simple.guessed;
         if let Some(program) = judge(name, &simple.words[1..], fed) {
             return Some(ProcessKill { program });
-        }
-        if let Some(found) = carried(name, &simple.words, depth, fed) {
-            return Some(found);
         }
     }
     if unresolved {
