@@ -287,6 +287,10 @@ struct HistorySummary {
     /// Only a task such a file may be makes callers walk
     /// ([`RecordStore::summary_answers`]).
     broken: HashSet<(String, Oid)>,
+    /// True when a directory in the history is named like a task file. A
+    /// walk reads it as an unreadable record of any task
+    /// ([`RecordStore::held_at`]); the diffs here see only the files in it.
+    record_dir: bool,
     ids_seen: HashSet<Rc<str>>,
     uids_seen: HashSet<Rc<str>>,
     uids_by_id: HashMap<Rc<str>, BTreeSet<Rc<str>>>,
@@ -348,6 +352,10 @@ pub(super) struct RecordStore<'r> {
     /// [`Self::first_holder`].
     #[cfg(test)]
     history_walks: usize,
+    /// Test only: walk wherever a broken task file is in the history, as
+    /// before the summary answered there, to compare the two answers.
+    #[cfg(test)]
+    exact: bool,
 }
 
 impl<'r> RecordStore<'r> {
@@ -384,6 +392,8 @@ impl<'r> RecordStore<'r> {
             outside_indexes: HashMap::new(),
             #[cfg(test)]
             history_walks: 0,
+            #[cfg(test)]
+            exact: false,
         }
     }
 
@@ -641,13 +651,30 @@ impl<'r> RecordStore<'r> {
     }
 
     /// Whether `summary` may answer for `task` in place of a walk: it saw
-    /// no anomaly, and no task file in that history that does not parse
-    /// may be this task. That is the test [`Self::held_at`] applies to each
-    /// such file (its own file name, or text that may spell it), so a walk
-    /// would meet no doubt from those files. One such file anywhere in the
-    /// history then no longer makes every task walk the whole history.
+    /// no anomaly, and with a task file in that history that does not
+    /// parse, the summary answers only where a walk gives the same answer.
+    /// That is a task the history holds no record of, in a history with no
+    /// directory named like a task file, when no such broken file may be
+    /// this task: the test [`Self::held_at`] applies to each (its own file
+    /// name, or text that may spell it). One such file anywhere in the
+    /// history then no longer makes every new task walk the whole history.
     fn summary_answers(&mut self, summary: &HistorySummary, task: &Identity) -> bool {
         if summary.has_anomaly {
+            return false;
+        }
+        if summary.broken.is_empty() {
+            return true;
+        }
+        #[cfg(test)]
+        if self.exact {
+            return false;
+        }
+        let held = summary.ids_seen.contains(task.id.as_str())
+            || task
+                .uid
+                .as_deref()
+                .is_some_and(|uid| summary.uids_seen.contains(uid));
+        if summary.record_dir || held {
             return false;
         }
         summary.broken.iter().all(|(path, blob)| {
@@ -664,6 +691,7 @@ impl<'r> RecordStore<'r> {
         let mut summary = HistorySummary {
             has_anomaly: false,
             broken: HashSet::new(),
+            record_dir: false,
             ids_seen: HashSet::new(),
             uids_seen: HashSet::new(),
             uids_by_id: HashMap::new(),
@@ -818,6 +846,9 @@ impl<'r> RecordStore<'r> {
                     let Some(rel_bytes) = file.path_bytes() else {
                         continue;
                     };
+                    if in_record_dir(rel_bytes) {
+                        summary.record_dir = true;
+                    }
                     match task_path_from_pm_rel(rel_bytes) {
                         TaskRelPath::NotTask => {}
                         TaskRelPath::NonUtf8Epic => {
@@ -1943,6 +1974,21 @@ fn task_path_from_pm_rel(rel_bytes: &[u8]) -> TaskRelPath {
         }
         _ => TaskRelPath::NotTask,
     }
+}
+
+/// Whether a path relative to `project-management/` lies inside a
+/// directory that `acceptance::task_entries_in` lists as a task file.
+fn in_record_dir(rel_bytes: &[u8]) -> bool {
+    let parts: Vec<&[u8]> = rel_bytes.split(|byte| *byte == b'/').collect();
+    let depth = match parts.as_slice() {
+        [b"tasks", _, _, ..] => 2,
+        [b"epics", _, b"tasks", _, _, ..] => 4,
+        _ => return false,
+    };
+    !matches!(
+        task_path_from_pm_rel(&parts[..depth].join(&b'/')),
+        TaskRelPath::NotTask
+    )
 }
 
 /// Whether a task file may name `task`, whether it parses or not: its
@@ -3604,7 +3650,11 @@ mod tests {
         let tasks = root.join("project-management/tasks");
         std::fs::create_dir_all(&tasks).unwrap();
         let broken = tasks.join("TSK-999.md");
-        std::fs::write(&broken, "---\nid: TSK-999\nstatus: [broken\nsee: TSK-500\n---\n").unwrap();
+        std::fs::write(
+            &broken,
+            "---\nid: TSK-999\nstatus: [broken\nsee: TSK-500\n---\n",
+        )
+        .unwrap();
         git(root, &["add", "-A"]);
         git(root, &["commit", "-q", "-m", "broken record"]);
         for n in 0..3 {
@@ -3641,10 +3691,143 @@ mod tests {
             assert!(reason.contains("does not parse"), "{id}: {reason}");
             let walk = store.walk(&task, &[head], &[]);
             assert!(
-                walk.doubt.is_some_and(|doubt| doubt.contains("does not parse")),
+                walk.doubt
+                    .is_some_and(|doubt| doubt.contains("does not parse")),
                 "{id}"
             );
             assert_eq!(store.history_walks, before + 2, "{id}");
         }
+    }
+
+    /// One commit of a made-up history: each path with its new text, or
+    /// `None` to delete it.
+    type Change<'a> = &'a [(&'a str, Option<&'a str>)];
+
+    /// A repository whose `main` makes `commits` in order.
+    fn made(commits: &[Change<'_>]) -> (tempfile::TempDir, Oid) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.email", "t@example.com"]);
+        git(root, &["config", "user.name", "t"]);
+        std::fs::write(root.join("README.md"), "A fixture.\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "start"]);
+        for (n, changes) in commits.iter().enumerate() {
+            for (path, text) in *changes {
+                let full = root.join(path);
+                match text {
+                    Some(text) => {
+                        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                        std::fs::write(&full, text).unwrap();
+                    }
+                    None => std::fs::remove_file(&full).unwrap(),
+                }
+            }
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", &format!("step {n}")]);
+        }
+        let head = Repository::open(root)
+            .unwrap()
+            .head()
+            .unwrap()
+            .peel_to_commit()
+            .unwrap()
+            .id();
+        (dir, head)
+    }
+
+    /// The answers of `recovered` and `walk` for one task.
+    type Answers = (Result<Option<String>, String>, Option<Oid>, Option<String>);
+
+    /// What `recovered` and `walk` answer for `id` at `head`, and how many
+    /// walks they took. `exact` walks wherever a broken record is in the
+    /// history, as before the summary answered there.
+    fn answers(root: &std::path::Path, head: Oid, id: &str, exact: bool) -> (Answers, usize) {
+        let repo = Repository::open(root).unwrap();
+        let mut store = RecordStore::new(&repo);
+        store.exact = exact;
+        let task = Identity::named(id, None, &format!("{id}.md"));
+        let recovered = store
+            .recovered(&task, &[head])
+            .map(|found| found.map(|record| record.content));
+        let walk = store.walk(&task, &[head], &[]);
+        ((recovered, walk.witness, walk.doubt), store.history_walks)
+    }
+
+    /// With a broken record in the history, the summary answers only where
+    /// the exact walk gives the same answer: each history here is judged
+    /// both ways for each task, and the answers agree.
+    #[test]
+    fn with_a_broken_record_the_summary_answers_as_the_exact_walk() {
+        const BROKEN: &str = "project-management/tasks/TSK-999.md";
+        const OWN: &str = "project-management/tasks/TSK-100.md";
+        const EPIC: &str = "project-management/epics/EPC-001/tasks/TSK-100.md";
+        const ESCAPED: &str = "project-management/epics/\u{e9}pic \"one\"\t/tasks/TSK-100.md";
+        const DIR: &str = "project-management/tasks/TSK-777.md/note.md";
+        const BAD: Option<&str> = Some("---\nid: TSK-999\nstatus: [broken\n---\n");
+        const TODO: Option<&str> = Some("---\nid: TSK-100\nstatus: todo\n---\n");
+        const CHANGED: Option<&str> = Some("---\nid: TSK-100\nstatus: in_progress\n---\n");
+        let histories: [(&str, Vec<Change<'_>>); 5] = [
+            (
+                "a directory named like a record",
+                vec![
+                    &[(BROKEN, BAD), (DIR, Some("Notes.\n"))],
+                    &[(BROKEN, None), (DIR, None)],
+                ],
+            ),
+            (
+                "a removed and restored record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO)],
+                    &[(OWN, None)],
+                    &[(OWN, TODO), (BROKEN, None)],
+                ],
+            ),
+            (
+                "a moved record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO)],
+                    &[(OWN, None), (EPIC, TODO), (BROKEN, None)],
+                ],
+            ),
+            (
+                "a double record",
+                vec![
+                    &[(BROKEN, BAD), (OWN, TODO), (EPIC, CHANGED)],
+                    &[(EPIC, None), (BROKEN, None)],
+                ],
+            ),
+            (
+                "an escaped file name",
+                vec![
+                    &[(BROKEN, BAD), (ESCAPED, TODO)],
+                    &[(ESCAPED, None), (BROKEN, None)],
+                ],
+            ),
+        ];
+        for (what, commits) in &histories {
+            let (dir, head) = made(commits);
+            for id in ["TSK-100", "TSK-200", "TSK-777", "TSK-999"] {
+                let (exact, _) = answers(dir.path(), head, id, true);
+                let (summary, _) = answers(dir.path(), head, id, false);
+                assert_eq!(summary, exact, "{what}: {id}");
+            }
+        }
+
+        // The directory: the exact walk refuses every task, so the summary
+        // must not answer for one.
+        let (dir, head) = made(&histories[0].1);
+        let ((recovered, _, doubt), walks) = answers(dir.path(), head, "TSK-200", false);
+        let reason = recovered.err().unwrap_or_default();
+        assert!(reason.contains("cannot be read"), "{reason}");
+        assert!(doubt.is_some_and(|doubt| doubt.contains("cannot be read")));
+        assert_eq!(walks, 2);
+
+        // Without the directory, a task the history never held is answered
+        // by the summary, and the answers above agree with the walk.
+        let (dir, head) = made(&histories[2].1);
+        let (_, walks) = answers(dir.path(), head, "TSK-200", false);
+        assert_eq!(walks, 0);
     }
 }
