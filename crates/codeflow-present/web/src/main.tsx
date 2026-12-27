@@ -20,10 +20,13 @@ const config = readChromeConfig(chromeRoot);
 enhanceDocument(documentRoot);
 enhanceForms(documentRoot, config);
 // The unsent draft the service keeps (A1) is read before the review panel
-// starts, so the panel starts with it; without an answer the panel starts
-// with this tab's copy.
-void loadServiceDraft<ReviewDraft>()
-  .then((stored) => render(<Chrome config={config} documentRoot={documentRoot} stored={stored} />, chromeRoot));
+// starts, so the panel starts with it. After a failed load the panel starts
+// with this tab's copy and loads again until the service answers (R2).
+void loadServiceDraft<ReviewDraft>().then((load) => render(
+  <Chrome config={config} documentRoot={documentRoot}
+    stored={load.state === "loaded" ? load.stored : null} loadFailed={load.state === "failed"} />,
+  chromeRoot,
+));
 
 if (document.querySelector("#cf-stage-measuring")) void import("./stage-measuring").then(({ measureExportStages }) => measureExportStages())
   .catch(() => { document.documentElement.dataset.cfStagesMeasured = "failed"; });

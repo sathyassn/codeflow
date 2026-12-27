@@ -24,18 +24,31 @@ export interface StoredDraft<T> {
   readonly draft: T | null;
 }
 
-/** The draft the service holds, or null when the service did not answer. */
-export async function loadServiceDraft<T>(): Promise<StoredDraft<T> | null> {
+/**
+ * What loading the draft found: the draft, a service that keeps no drafts
+ * (it has no such route), or a load that failed and is to be tried again.
+ */
+export type DraftLoad<T> =
+  | { readonly state: "loaded"; readonly stored: StoredDraft<T> }
+  | { readonly state: "absent" }
+  | { readonly state: "failed" };
+
+/** Loads the draft the service holds. */
+export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
   try {
     const response = await fetch("/app/api/draft/load", request({}));
-    if (!response.ok) return null;
+    if (response.status === 404) return { state: "absent" };
+    if (!response.ok) return { state: "failed" };
     const body = await response.json() as { version?: unknown; draft?: unknown };
-    if (typeof body.version !== "number") return null;
-    return { version: body.version, draft: (body.draft ?? null) as T | null };
+    if (typeof body.version !== "number") return { state: "failed" };
+    return { state: "loaded", stored: { version: body.version, draft: (body.draft ?? null) as T | null } };
   } catch {
-    return null;
+    return { state: "failed" };
   }
 }
+
+/** How long the page waits before it tries a failed load again. */
+export const LOAD_RETRY_MS = 5000;
 
 /**
  * Saves the newest draft after a pause, one request at a time. `merge` takes
@@ -54,6 +67,11 @@ export class DraftSync<T> {
     private readonly merge: (theirs: T | null, ours: T | null) => T | null,
     private readonly onState: (state: DraftSaveState, conflict: boolean) => void,
   ) {
+    this.savedVersion = version;
+  }
+
+  /** Takes the version of a draft loaded late, after a failed first load. */
+  public rebase(version: number): void {
     this.savedVersion = version;
   }
 

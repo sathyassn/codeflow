@@ -26,7 +26,7 @@ import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, unsentFormAnswers, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
-import { DraftSync, type DraftSaveState, type StoredDraft } from "./draft-store";
+import { DraftSync, LOAD_RETRY_MS, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
   annotatableAncestor,
   annotatableElements,
@@ -59,6 +59,8 @@ interface ChromeProps {
   readonly documentRoot: HTMLElement;
   /** The draft the service keeps for this session; null when it did not answer. */
   readonly stored?: StoredDraft<Draft> | null;
+  /** The first load of the draft failed; the page loads it again (R2). */
+  readonly loadFailed?: boolean;
 }
 
 interface Section {
@@ -157,7 +159,7 @@ const modeLabels: Readonly<Record<AppearanceMode, string>> = {
 const SPEECH_PATH =
   "M4 3.5A3.5 3.5 0 0 1 7.5 0h9A3.5 3.5 0 0 1 20 3.5v8A3.5 3.5 0 0 1 16.5 15H11l-4.2 3.4c-.7.55-1.8.05-1.8-.85V15H7.5A3.5 3.5 0 0 1 4 11.5v-8Z";
 
-export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
+export function Chrome({ config, documentRoot, stored = null, loadFailed = false }: ChromeProps) {
   const [appearance, setAppearance] = useState(initialAppearance);
   // An unsent review (its notes with their pictures, verdict, summary and
   // open editor) is kept by the service with the session (A1), so it
@@ -167,6 +169,12 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   // pictures for when the service cannot be reached.
   const [draft] = useState(() => chooseDraft(stored, readDraft(config.session_id)));
   const [saveState, setSaveState] = useState<DraftSaveState>("saved");
+  // Whether the service has given this page its draft, so the page saves to
+  // it. After a failed first load it turns on once a later load works (R2).
+  const serviceRef = useRef(Boolean(stored));
+  const [serviceReady, setServiceReady] = useState(Boolean(stored));
+  // The draft as the page shows it, for a merge with a draft loaded late.
+  const shownDraftRef = useRef<Draft | null>(null);
   const syncRef = useRef<DraftSync<Draft> | null>(null);
   const mergeRef = useRef<(theirs: Draft | null, ours: Draft | null) => Draft | null>((_theirs, ours) => ours);
   // The first write is what was just restored, and a merge writes back what
@@ -196,7 +204,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     // The draft stays with the session (A1): the same review shows it again
     // when it is opened. Only sending it or discarding it removes it. The
     // tab's copy goes once the service holds every word (B6).
-    if (!stored || !syncRef.current?.unsaved) clearDraft(config.session_id);
+    if (!serviceRef.current || !syncRef.current?.unsaved) clearDraft(config.session_id);
     documentRoot.dispatchEvent(new CustomEvent<SessionEventDetail>(SESSION_EVENT, { detail: "session_closed" }));
     if (announce) announceNotice("This review session is closed.");
   };
@@ -489,12 +497,35 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
     const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed };
     const sync = syncRef.current!;
+    shownDraftRef.current = next;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
-    // A page whose service did not answer the load has nothing to save to:
-    // it keeps the tab's copy only, as before A1.
-    if (!skipSaveRef.current && stored) sync.schedule(hasDraft(next) ? next : null);
+    // A page whose service has not given it the draft yet keeps the tab's
+    // copy only, until a later load works (R2).
+    if (!skipSaveRef.current && serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
   }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed]);
+  // A failed first load is tried again until the service answers (R2). The
+  // draft it then gives is merged with what the page shows, and saved.
+  useEffect(() => {
+    if (!loadFailed) return undefined;
+    let stopped = false;
+    let timer = 0;
+    const attemptLoad = async (): Promise<void> => {
+      const load = await loadServiceDraft<Draft>();
+      if (stopped || closedRef.current) return;
+      if (load.state !== "loaded") {
+        if (load.state === "failed") timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
+        return;
+      }
+      syncRef.current!.rebase(load.stored.version);
+      const merged = mergeRef.current(load.stored.draft, shownDraftRef.current);
+      serviceRef.current = true;
+      setServiceReady(true);
+      syncRef.current!.schedule(merged && hasDraft(merged) ? merged : null);
+    };
+    timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, []);
   // A form's entries are read when they change, and when an answer is stored.
   useEffect(() => {
     // An answer to a question no form on this page asks any more stays.
@@ -527,8 +558,12 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   // Before the window closes the page asks only while something is not saved.
   useEffect(() => {
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
-      if (closedRef.current || !syncRef.current?.unsaved) return;
-      syncRef.current.flushOnHide();
+      if (closedRef.current) return;
+      // Before the service took the draft, only the tab's copy holds it,
+      // without pictures and form answers (R2).
+      const waiting = loadFailed && !serviceRef.current && shownDraftRef.current !== null && hasDraft(shownDraftRef.current);
+      if (!waiting && !syncRef.current?.unsaved) return;
+      syncRef.current?.flushOnHide();
       event.preventDefault();
       event.returnValue = "";
     };
@@ -1567,7 +1602,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     try {
       // Everything else was sent; ending without the answers it named is the
       // reviewer's choice, so the stored draft goes (A3).
-      if (stored && unsentForms.length) {
+      if (serviceRef.current && unsentForms.length) {
         syncRef.current?.schedule(null);
         await syncRef.current?.flush();
       }
@@ -2232,7 +2267,8 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
 
         <div class="ft">
           <div class="path" role="status" data-testid="draft-save-state" data-state={saveState}>
-            {saveState === "failed" ? "Your draft is not saved yet."
+            {loadFailed && !serviceReady ? "Pictures and form answers are not saved yet."
+              : saveState === "failed" ? "Your draft is not saved yet."
               : saveState === "too_large" ? "Your draft is too large to save."
               : "Draft notes are sent only when you submit this review."}
           </div>

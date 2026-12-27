@@ -164,6 +164,27 @@ try {
     }
   });
 
+  // R2: before the repair one failed load at the start turned saving off
+  // for the life of the page, and said nothing.
+  await runCase("a failed first load is tried again, and the page says what is not saved", async () => {
+    open(document);
+    const page = await reviewPage();
+    let refused = 0;
+    await page.route("**/app/api/draft/load", async (route) => {
+      if (refused++ === 0) await route.fulfill({ status: 503, contentType: "text/plain", body: "busy" });
+      else await route.continue();
+    });
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    await openNotes(page);
+    await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 10_000 });
+    await saveNote(page, "Written while the load failed.");
+    await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 20_000 });
+    await waitSaved(page);
+    const kept = await serviceDraft(page);
+    if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
+  });
+
   await runCase("a save that fails says so", async () => {
     open(document);
     const page = await reviewPage();
