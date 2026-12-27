@@ -1186,6 +1186,12 @@ mod tests {
             reason: Some("regression".into()),
             ..StatusChange::default()
         };
+        let quoted = "\"first\": {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n  # a note that stays\n";
+        let marked = record("complete", quoted);
+        let proposed = propose(&marked, &change).unwrap();
+        assert!(!proposed.contains("\"first\""), "{proposed}");
+        assert!(proposed.contains("\n  # a note that stays\n"), "{proposed}");
+        assert!(ended_mark_warning(&marked, "todo").is_some());
         for status in ["cancelled", "complete"] {
             let marked = record(status, mark);
             let proposed = propose(&marked, &change).unwrap();

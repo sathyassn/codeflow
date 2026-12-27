@@ -265,22 +265,43 @@ pub fn without_field(content: &str, key: &str) -> Result<String, String> {
         .position(|line| line.trim_end_matches([' ', '\t', '\r']) == "---")
         .map(|index| index + 1)
         .ok_or("record frontmatter is not closed")?;
-    let prefix = format!("{key}:");
     let mut kept = Vec::with_capacity(lines.len());
     let mut index = 0;
     while index < lines.len() {
         let line = lines[index];
-        if index > 0 && index < close && line.starts_with(&prefix) {
-            index += 1;
-            while index < close && lines[index].starts_with([' ', '\t']) {
-                index += 1;
+        if index > 0 && index < close && is_key_line(line, key) {
+            // The field is its key line and the indented lines after it up
+            // to its last data line; a comment or blank line after that
+            // last data line is not part of the field and stays.
+            let mut end = index + 1;
+            let mut scan = index + 1;
+            while scan < close
+                && (lines[scan].starts_with([' ', '\t']) || lines[scan].trim().is_empty())
+            {
+                let text = lines[scan].trim();
+                scan += 1;
+                if !text.is_empty() && !text.starts_with('#') {
+                    end = scan;
+                }
             }
+            index = end;
             continue;
         }
         kept.push(line);
         index += 1;
     }
     Ok(kept.join("\n"))
+}
+
+/// Whether `line` opens the top-level key `key`, written bare, in double or
+/// in single quotes, with optional spaces before the colon.
+fn is_key_line(line: &str, key: &str) -> bool {
+    let rest = [key.to_string(), format!("\"{key}\""), format!("'{key}'")]
+        .iter()
+        .find_map(|spelled| line.strip_prefix(spelled.as_str()))
+        .map(|rest| rest.trim_start_matches([' ', '\t']));
+    rest.and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(|after| after.is_empty() || after.starts_with([' ', '\t', '\r']))
 }
 
 #[cfg(test)]
@@ -348,6 +369,32 @@ mod tests {
         ] {
             assert!(!is_utc_timestamp(bad), "{bad}");
         }
+    }
+
+    /// Review point 1 of the last look: a quoted key goes, and so does every
+    /// line of the field, but nothing after it.
+    #[test]
+    fn without_field_takes_out_exactly_the_lines_of_the_field() {
+        for key in ["\"first\"", "'first'", "first "] {
+            let record = format!(
+                "---\nid: TSK-001\n{key}: {{by: ana, reason: x, at: \"2026-12-27T10:00:00Z\"}}\nstatus: todo\n---\n"
+            );
+            assert_eq!(
+                without_field(&record, "first").unwrap(),
+                "---\nid: TSK-001\nstatus: todo\n---\n",
+                "{key}"
+            );
+        }
+        let commented = "---\nid: TSK-001\nfirst: {by: ana, reason: x, at: \"2026-12-27T10:00:00Z\"}\n  # kept: a note on the next field\nstatus: todo\n---\n";
+        assert_eq!(
+            without_field(commented, "first").unwrap(),
+            "---\nid: TSK-001\n  # kept: a note on the next field\nstatus: todo\n---\n"
+        );
+        let block = "---\nid: TSK-001\nfirst:\n  by: ana\n  # inside\n  reason: x\n\n  # after\nfirsts: 1\nstatus: todo\n---\n";
+        assert_eq!(
+            without_field(block, "first").unwrap(),
+            "---\nid: TSK-001\n\n  # after\nfirsts: 1\nstatus: todo\n---\n"
+        );
     }
 
     #[test]

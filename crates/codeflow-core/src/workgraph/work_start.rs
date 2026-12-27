@@ -3975,6 +3975,9 @@ thread_local! {
     pub(crate) static TREE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// How many record contents `records_from_tree` has parsed on this thread.
     pub(super) static RECORD_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many times `records_from_tree` has walked each tree on this thread.
+    pub(crate) static TREE_READS: std::cell::RefCell<std::collections::HashMap<Oid, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     /// The record blobs `records_from_tree` has opened on this thread.
     pub(crate) static OPENED_BLOBS: std::cell::RefCell<Vec<Oid>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -4140,7 +4143,7 @@ pub(crate) fn records_from_tree(
 /// a dependency on another line or at a pin asks for the same tree once per
 /// need, and inside a scope only the first ask walks it. Outside a scope
 /// every ask reads the tree anew.
-fn kept_tree_records(
+pub(crate) fn kept_tree_records(
     repo: &Repository,
     tree: &git2::Tree<'_>,
 ) -> Result<std::rc::Rc<BTreeMap<String, Record>>, WorkStartError> {
@@ -4179,6 +4182,8 @@ pub(crate) fn records_from_tree_matching(
 ) -> Result<BTreeMap<String, Record>, WorkStartError> {
     #[cfg(test)]
     TREE_PARSES.with(|parses| parses.set(parses.get() + 1));
+    #[cfg(test)]
+    TREE_READS.with(|reads| *reads.borrow_mut().entry(tree.id()).or_default() += 1);
     let mut records = BTreeMap::new();
     let mut failure = None;
     let odb = repo

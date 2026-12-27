@@ -1000,8 +1000,10 @@ fn read_tips(
             let records = if let Some(records) = parsed.get(&tree.id()) {
                 Rc::clone(records)
             } else {
-                let records =
-                    Rc::new(records_from_tree(repo, &tree).map_err(|error| error.to_string())?);
+                // Kept for the call, so a dependency on this line later
+                // reads these records instead of walking the tree again.
+                let records = super::work_start::kept_tree_records(repo, &tree)
+                    .map_err(|error| error.to_string())?;
                 parsed.insert(tree.id(), Rc::clone(&records));
                 records
             };
@@ -6692,10 +6694,18 @@ mod tests {
         }
         commit(root, "work that needs the line");
 
-        let before = crate::workgraph::work_start::TREE_PARSES.with(std::cell::Cell::get);
+        let line_tree = Repository::open(root)
+            .unwrap()
+            .revparse_single(other_line)
+            .unwrap()
+            .peel_to_tree()
+            .unwrap()
+            .id();
+        crate::workgraph::work_start::TREE_READS.with(|reads| reads.borrow_mut().clear());
         let view = backlog_for_next(root).unwrap();
-        let reads = crate::workgraph::work_start::TREE_PARSES.with(std::cell::Cell::get) - before;
+        let reads = crate::workgraph::work_start::TREE_READS.with(|reads| reads.borrow().clone());
         assert_eq!(view.in_state(State::Waiting).count(), 1_000);
-        assert!(reads < 20, "{reads} tree reads for 1,000 needs on one line");
+        assert_eq!(reads.get(&line_tree), Some(&1), "{reads:?}");
+        assert!(reads.values().all(|&count| count == 1), "{reads:?}");
     }
 }
