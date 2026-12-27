@@ -11,8 +11,8 @@
 //! know it started, or ends nothing:
 //! - `kill` whose every operand is a literal process number (`kill 12345`,
 //!   `kill -9 12345`, `kill -s TERM 12345`) or a job of the shell (`%1`);
-//! - `kill -0`, which sends signal 0 and ends nothing, with literal or
-//!   stored numbers (`$pid`, `${pid}`, `$!`);
+//! - `kill -0`, which sends signal 0 and ends nothing, with literal
+//!   numbers, or stored ones (`$pid`, `${pid}`, `$!`) after `--`;
 //! - `pkill -P <pid>`: only the children of one named process, the number
 //!   written literally, never with `-v` (which inverts the match) and never
 //!   the parent `0` or `1`, whose children are every orphaned program.
@@ -434,8 +434,9 @@ fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
 ///   to the line end (Python, Ruby, Perl, PHP), but not after `$`, where
 ///   Perl's `$#` names an array's last index; a `#` before a name is
 ///   JavaScript's private field and stays code;
-/// - `//` and `/*` start a comment only at the start of a line, since
-///   elsewhere they can be Python's `//` division;
+/// - `//` and `/*` start a comment at the start of a line, and after code
+///   too in a JavaScript program ([`javascript`]); elsewhere `//` can be
+///   Python's division or Perl's defined-or, so there it stays code;
 /// - backticks hold shell text, which stays code ([`launch_arguments`]).
 ///
 /// `None` when a string, a backtick or a `/*` comment does not close, so the
@@ -450,6 +451,7 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
             .take_while(|b| **b != b'\n')
             .all(|b| matches!(b, b' ' | b'\t'))
     };
+    let trailing = javascript(code);
     let mut at = 0;
     while at < bytes.len() {
         let c = bytes[at];
@@ -479,10 +481,10 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
             {
                 code[at..].find('\n').map_or(bytes.len(), |end| at + end)
             }
-            b'/' if line_start(at) && bytes.get(at + 1) == Some(&b'/') => {
+            b'/' if (trailing || line_start(at)) && bytes.get(at + 1) == Some(&b'/') => {
                 code[at..].find('\n').map_or(bytes.len(), |end| at + end)
             }
-            b'/' if line_start(at) && bytes.get(at + 1) == Some(&b'*') => {
+            b'/' if (trailing || line_start(at)) && bytes.get(at + 1) == Some(&b'*') => {
                 at + 2 + code[at + 2..].find("*/")? + 2
             }
             _ => {
@@ -495,6 +497,23 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
         at = end;
     }
     Some(is_code)
+}
+
+/// Whether inline code is a JavaScript program, where `//` and `/*` start a
+/// comment anywhere outside a string: it loads `child_process` or another
+/// module with `require(`, or uses `console.`, `process.`, `const ` or
+/// `let `, none of which a Python, Perl or Ruby program writes as code.
+fn javascript(code: &str) -> bool {
+    [
+        "child_process",
+        "require(",
+        "console.",
+        "process.",
+        "const ",
+        "let ",
+    ]
+    .iter()
+    .any(|marker| code.contains(marker))
 }
 
 /// The argument from `at`: inside balanced brackets when it opens one,
@@ -906,11 +925,16 @@ fn kill_literal(args: &[String]) -> Result<(), &'static str> {
             _ => {}
         }
     }
-    if args.get(at).is_some_and(|word| word == "--") {
+    let ended = args.get(at).is_some_and(|word| word == "--");
+    if ended {
         at += 1;
     }
     let operands = args.get(at..).unwrap_or_default();
-    if signal_zero(args) && !operands.is_empty() && operands.iter().all(|word| probe_operand(word))
+    if signal_zero(args)
+        && !operands.is_empty()
+        && operands.iter().all(|word| {
+            literal_number(word, true) || job_spec(word) || (ended && stored_number(word))
+        })
     {
         return Ok(());
     }
@@ -942,10 +966,11 @@ fn signal_zero(args: &[String]) -> bool {
     }
 }
 
-/// An operand of `kill -0`: a literal process number, a job of the shell,
-/// or one stored number, `$name`, `${name}` or `$!`. A word that starts with
-/// `-` is not one: the shell's `kill` reads a later `-s 9` as a new signal.
-fn probe_operand(word: &str) -> bool {
+/// One stored number as an operand of `kill -0 --`: `$name`, `${name}` or
+/// `$!`, quoted or not. Only after `--`, since before it a stored value
+/// such as `-s 9` is read as an option and the shell's `kill` takes a later
+/// signal option as the new signal.
+fn stored_number(word: &str) -> bool {
     let word = word
         .strip_prefix('"')
         .and_then(|inner| inner.strip_suffix('"'))
@@ -955,9 +980,7 @@ fn probe_operand(word: &str) -> bool {
             && !text.starts_with(|c: char| c.is_ascii_digit())
             && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
-    literal_number(word, true)
-        || job_spec(word)
-        || word == "$!"
+    word == "$!"
         || word.strip_prefix('$').is_some_and(|rest| {
             name(rest)
                 || rest
@@ -1175,6 +1198,10 @@ pub(crate) const REFUSED_FORMS: &[&str] = &[
     "pgrep name | xargs flock /tmp/build.lock kill 123",
     "pgrep name | xargs kill -0",
     "kill -0 -s 9 $pid",
+    "kill -0 $pid",
+    "kill -0 \"$pid\"",
+    "kill -0 $!",
+    "kill -s 0 ${pid}",
     "kill -0 -s KILL 12345",
     "kill -9 ${pid}",
     "kill -TERM $!",
@@ -1224,17 +1251,16 @@ pub(crate) const ALLOWED_FORMS: &[&str] = &[
     "watch 'kill 12345'",
     "printf '%s\\n' notes.txt | xargs sh -c 'grep -c pkill \"$@\"' _",
     "kill -0 12345",
-    "kill -0 $pid",
-    "kill -0 \"$pid\"",
-    "kill -0 ${pid}",
-    "kill -0 $!",
     "kill -0 -- $pid",
-    "kill -s 0 \"$PID\"",
-    "kill -n 0 $pid",
-    "kill -n0 $pid",
-    "kill --signal 0 $pid",
-    "kill --signal=0 $pid",
-    "if kill -0 \"$pid\" 2>/dev/null; then echo up; fi",
+    "kill -0 -- \"$pid\"",
+    "kill -0 -- ${pid}",
+    "kill -0 -- $!",
+    "kill -s 0 -- \"$PID\"",
+    "kill -n 0 -- $pid",
+    "kill -n0 12345",
+    "kill --signal 0 -- $pid",
+    "kill --signal=0 12345",
+    "if kill -0 -- \"$pid\" 2>/dev/null; then echo up; fi",
 ];
 
 #[cfg(test)]
@@ -1346,6 +1372,8 @@ mod tests {
             "// execSync('pkill -f cargo')\nconsole.log('ok')",
             "/* require('child_process').execSync('killall node') */\nconsole.log(1)",
             "console.log(\"execSync('pkill -f cargo') is refused\")",
+            "const cp = require('child_process'); cp.execSync('ls'); // cp.execSync('pkill -f cargo')",
+            "console.log(1); /* execSync('killall node') */",
             "print 'system(\"killall node\")';",
         ] {
             assert_eq!(inline_kill(code), None, "found: {code}");
@@ -1353,6 +1381,7 @@ mod tests {
         for code in [
             "print('stop'); import os; os.system('pkill -f cargo')  # end it",
             "n = 7 // 2; import os; os.system('pkill -f cargo')",
+            "const cp = require('child_process'); // note\ncp.execSync('pkill -f cargo')",
             "class A { #x = 1; run() { require('child_process').execSync('pkill a') } }",
             "print(\"unclosed); import os; os.system('pkill -f cargo')",
             "# a note\nimport os; os.system('killall node')",
