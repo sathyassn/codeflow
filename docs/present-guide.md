@@ -93,14 +93,20 @@ when you submit them.
      when you reopen the review, also after `codeflow present close`, after
      the agent's process ended, or after the computer slept. The page asks
      before the window closes only while something is not saved yet, and the
-     notes rail says "Your draft is not saved yet." when a save fails. Two
-     windows of the same review keep both sets of notes.
+     notes rail says "Your draft is not saved yet." when a save fails, and
+     "Pictures and form answers are not saved yet." while the page has not
+     reached the service. Two windows of the same review keep both sets of
+     notes. Where both changed the same note, the summary or a form answer,
+     both versions stay: the other window's note is marked "From another
+     window", and its summary or answer is shown beside yours.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
      queued notes, the summary and the verdict first, then ends the session
-     and quits the browser, as `codeflow present close` does. Its question
-     names each form answer you entered and did not send; Cancel keeps the
-     review open so you can send it. Submit review names such an answer too.
+     and quits the browser, as `codeflow present close` does. It first waits
+     for a form answer that is on its way. Its question names each form
+     answer you entered and did not send, one still without a receipt, and
+     one kept for a question that changed; Cancel keeps the review open.
+     Submit review names an entered answer too.
 2. Read the page from the top. On a wide screen, the left rail lists the
    sections.
 3. Press `C` or click **Comment** to turn on Comment mode. The notes rail
