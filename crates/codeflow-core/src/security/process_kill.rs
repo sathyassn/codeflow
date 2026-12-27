@@ -210,7 +210,7 @@ pub fn inline_kill(code: &str, javascript: bool) -> Option<ProcessKill> {
         return javascript_kill(code);
     }
     let mut unread = false;
-    for launch in launch_arguments(code) {
+    for launch in launch_arguments(code, true) {
         let line = match launch {
             Some(Launch::Shell(text)) => Some(text),
             Some(Launch::Call(text)) => call_line(&text),
@@ -250,17 +250,30 @@ const JAVASCRIPT_STARTS: &[&str] = &[
 /// Comments, strings, templates and regular expressions are not read
 /// apart, so a comment that names such a command beside a real start call
 /// is refused too; a program without a start word passes.
+///
+/// A program with a start word also has each literal call read the way
+/// `kill` reads its arguments ([`process_kill`]), with no string or comment
+/// read apart, so `execSync("kill -9 -1234")`, which ends a process group,
+/// is refused while `execSync("kill 12345")` passes.
 fn javascript_kill(code: &str) -> Option<ProcessKill> {
     let starts = code
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .any(|word| JAVASCRIPT_STARTS.contains(&word))
         || code.contains("Bun.$")
         || code.contains("$`");
-    if starts {
-        raw_kill(code)
-    } else {
-        None
+    if !starts {
+        return None;
     }
+    raw_kill(code).or_else(|| {
+        launch_arguments(code, false)
+            .into_iter()
+            .flatten()
+            .filter_map(|launch| match launch {
+                Launch::Shell(text) => Some(text),
+                Launch::Call(text) => call_line(&text),
+            })
+            .find_map(|line| process_kill(&line))
+    })
 }
 
 /// What starts a program in inline code.
@@ -402,11 +415,17 @@ fn literal_keyword(item: &str) -> bool {
 /// `%x`; `None` for one whose end the reader cannot find.
 /// A call written inside a string literal or a comment, such as a log
 /// message or documentation that shows one, is text and starts nothing
-/// ([`code_positions`]).
-fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
+/// ([`code_positions`]). `text_apart`: false reads every byte as code, for a
+/// JavaScript program whose strings and comments are not read apart.
+fn launch_arguments(code: &str, text_apart: bool) -> Vec<Option<Launch>> {
     let bytes = code.as_bytes();
-    let Some(is_code) = code_positions(code) else {
-        return vec![None];
+    let is_code = if text_apart {
+        let Some(is_code) = code_positions(code) else {
+            return vec![None];
+        };
+        is_code
+    } else {
+        vec![true; bytes.len()]
     };
     let mut out = Vec::new();
     let mut at = 0;
@@ -1425,6 +1444,10 @@ mod tests {
             "await Bun.$`pkill -f cargo`",
             "await $`killall node`",
             "require('child_process').fork('w.js'); /* skill */",
+            // A literal call whose `kill` arguments end a process group or
+            // are not literal numbers (fifth read).
+            "require('child_process').execSync(\"kill -9 -1234\")",
+            "require('child_process').execSync('kill -TERM $(cat pids.txt)')",
         ] {
             assert!(inline_kill(code, true).is_some(), "not found: {code}");
         }
@@ -1437,6 +1460,7 @@ mod tests {
             "const { execSync } = require('child_process'); console.log(execSync('git status').toString())",
             "require('child_process').spawnSync('git', ['log', '-1'])",
             "process.kill(12345, 'SIGTERM')",
+            "require('child_process').execSync('kill 12345')",
         ] {
             assert_eq!(inline_kill(code, true), None, "found: {code}");
         }
