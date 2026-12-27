@@ -2577,24 +2577,17 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
     let alternate = git_path(worktree, "objects")?;
     let real_index = git_path(worktree, "index")?;
     let in_scratch = |name: &str| scratch.path().join(name);
-    let (index_path, real_copy, work_copy) =
-        (in_scratch("index"), in_scratch("real-index"), in_scratch("work-index"));
+    let (index_path, real_copy) = (in_scratch("index"), in_scratch("real-index"));
     let index = ScratchIndex {
         index: &index_path,
         objects: &objects,
         alternate: &alternate,
     };
-    // Copies, so neither the real index nor the object store changes.
-    for copy in [&real_copy, &work_copy] {
-        std::fs::copy(&real_index, copy)
-            .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
-    }
+    // A copy, so neither the real index nor the object store changes.
+    std::fs::copy(&real_index, &real_copy)
+        .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
     let real = ScratchIndex {
         index: &real_copy,
-        ..index
-    };
-    let work_index = ScratchIndex {
-        index: &work_copy,
         ..index
     };
 
@@ -2623,17 +2616,117 @@ fn verify_patches_restore(worktree: &Path, staged: &[u8], unstaged: &[u8]) -> Re
         ));
     }
     apply(unstaged, &unstaged_file, "unstaged")?;
-    let restored = tree_id(worktree, &index)?;
-
-    // The tracked working files as Git would store them: a copy of the real
-    // index with every tracked change added.
-    run_neutral_str(worktree, Some(&work_index), &["add", "-u"])?;
-    if tree_id(worktree, &work_index)? != restored {
-        return Err(refuse(
-            "the saved patches do not give back the tracked working files exactly",
+    let lost = raw_bytes_not_restored(worktree, &index)?;
+    if !lost.is_empty() {
+        // Committing would normalize them too, so only a copy keeps them.
+        return Err(format!(
+            "refusing to clean worktree '{shown}': Git cannot give back the exact bytes of {} \
+             (a clean filter or a change of line ends makes what it saves differ from the \
+             file); nothing was reset. Copy these files out of the worktree, then rerun \
+             `codeflow work release`",
+            lost.join(", ")
         ));
     }
     Ok(())
+}
+
+/// The changed tracked files whose bytes on disk differ from what a restore
+/// would write. A restore writes each restored blob through the smudge
+/// filters and line-end rules, as `cat-file --filters` does; the reset then
+/// would destroy every byte that this round trip changes. Compared with
+/// the raw file, not with the form Git normalizes, so no filter can hide
+/// a difference.
+fn raw_bytes_not_restored(
+    worktree: &Path,
+    restored: &ScratchIndex<'_>,
+) -> Result<Vec<String>, String> {
+    let mut changed = BTreeSet::new();
+    for cached in [false, true] {
+        let mut args = vec!["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"];
+        if cached {
+            args.push("--cached");
+        }
+        args.push("HEAD");
+        for name in run_neutral_str(worktree, None, &args)?
+            .split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty())
+        {
+            changed.insert(name.to_vec());
+        }
+    }
+    let listing = run_neutral_str(worktree, Some(restored), &["ls-files", "-s", "-z"])?;
+    let mut entries = BTreeMap::new();
+    for line in listing.split(|byte| *byte == 0).filter(|slice| !slice.is_empty()) {
+        // "<mode> <oid> <stage>\t<path>"
+        let Some(tab) = line.iter().position(|byte| *byte == b'\t') else {
+            return Err("cannot read the scratch index".to_string());
+        };
+        let fields: Vec<&[u8]> = line[..tab].split(|byte| *byte == b' ').collect();
+        if fields.len() != 3 {
+            return Err("cannot read the scratch index".to_string());
+        }
+        let mode = String::from_utf8_lossy(fields[0]).into_owned();
+        let oid = String::from_utf8_lossy(fields[1]).into_owned();
+        entries.insert(line[tab + 1..].to_vec(), (mode, oid));
+    }
+
+    let mut lost = Vec::new();
+    for name in changed {
+        let shown = GitName::from_bytes(&name).display().to_string();
+        let rel = GitName::from_bytes(&name)
+            .os_path()
+            .map_err(|error| format!("cannot represent path '{shown}': {error}"))?;
+        let mut path_option = OsString::from("--path=");
+        path_option.push(rel.as_os_str());
+        let full = worktree.join(rel);
+        let on_disk = std::fs::symlink_metadata(&full).ok();
+        let same = match (on_disk, entries.get(&name)) {
+            (None, None) => true,
+            (None, Some(_)) | (Some(_), None) => false,
+            // A submodule's own working tree is not reset here.
+            (Some(_), Some((mode, _))) if mode == "160000" => true,
+            (Some(meta), Some((mode, oid))) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&full)
+                    .map_err(|error| format!("cannot read link '{shown}': {error}"))?;
+                mode == "120000"
+                    && run_neutral_str(worktree, Some(restored), &["cat-file", "blob", oid])?
+                        == os_str_bytes(target.as_os_str())
+            }
+            (Some(meta), Some((mode, oid))) => {
+                let raw = std::fs::read(&full)
+                    .map_err(|error| format!("cannot read '{shown}': {error}"))?;
+                let written = run_neutral(
+                    worktree,
+                    Some(restored),
+                    &[
+                        OsStr::new("cat-file"),
+                        OsStr::new("--filters"),
+                        &path_option,
+                        OsStr::new(oid),
+                    ],
+                )?;
+                mode != "120000" && exec_matches(&meta, mode) && written == raw
+            }
+        };
+        if !same {
+            lost.push(shown);
+        }
+    }
+    Ok(lost)
+}
+
+/// Whether the executable bit on disk matches the restored mode.
+fn exec_matches(meta: &std::fs::Metadata, mode: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        (meta.permissions().mode() & 0o100 != 0) == (mode == "100755")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, mode);
+        true
+    }
 }
 
 /// `reset --hard HEAD` writes HEAD's tree. Ignored content where that tree
@@ -3043,6 +3136,23 @@ mod tests {
         run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
         write_file(&wt, "src/lib.rs", "my edit\n");
         assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    #[test]
+    fn a6_line_ends_that_git_would_change_stop_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        // Git stores CRLF as LF and writes LF back, so the CR bytes would go.
+        run_git(root, &["config", "core.autocrlf", "input"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        let raw = b"pub fn v() -> u32 { 2 }\r\n";
+        std::fs::write(wt.join("src/lib.rs"), raw).unwrap();
+
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+
+        assert!(error.contains("src/lib.rs"), "{error}");
+        assert!(error.contains("Copy these files out"), "{error}");
+        assert_eq!(std::fs::read(wt.join("src/lib.rs")).unwrap(), raw);
     }
 
     #[test]
