@@ -356,9 +356,12 @@ One readiness core judges a task for `work next`, `work claim`, `work start`,
 A pin that YAML reads as a number or as null is refused with the quote remedy.
 A pin left out keeps the edge unmet.
 
-- `work next` lists ready tasks first (by how many open tasks wait on them
-  directly or through others, most first, then by id, reporting that count in
-  text and `--json`), then landed, waiting and blocked tasks in id order, with
+- `work next` lists ready tasks first (the task a person marked with `work
+  first` and the ready tasks it needs, then by the feature's place, an epic's
+  `place` that an earlier feature waiting on the task can lift, then by how
+  many open tasks wait on them directly or through others, most first, then by
+  id, reporting the place, the mark and that count in text and `--json`), then
+  landed, waiting and blocked tasks in id order, with
   reasons from the refs as last fetched. A task whose branch has landed with
   work beyond its own record while the record is open is `landed`, never
   `ready` (TSK-1038).

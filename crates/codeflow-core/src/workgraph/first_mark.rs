@@ -1,0 +1,324 @@
+//! The order inside a repository (TSK-1838): an epic's `place` and a task's
+//! `first` mark. Both are typed by a person; `codeflow work next` reads them
+//! and never writes a calculated value back into a record.
+//!
+//! - `place` is a whole number in an epic's front matter; smaller goes first.
+//! - `first: {by, reason, at}` marks one open task to go before everything
+//!   else in this repository. `codeflow work first` sets and clears it. The
+//!   mark ends by itself when the task is complete or cancelled.
+
+use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use super::lifecycle::Graph;
+use super::RecordKind;
+
+/// The front-matter key of an epic's place.
+pub const PLACE_FIELD: &str = "place";
+/// The front-matter key of a task's mark.
+pub const FIRST_FIELD: &str = "first";
+
+/// One person's mark that a task goes first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstMark {
+    /// Who set the mark.
+    pub by: String,
+    /// Why the task goes first.
+    pub reason: String,
+    /// When the mark was set: RFC 3339 UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub at: String,
+}
+
+/// An epic's `place`: `Ok(None)` when absent or null, `Ok(Some(n))` for a
+/// whole number, and the reason when the value is anything else.
+///
+/// # Errors
+///
+/// The reason when `place` is present but is not a non-negative whole number.
+pub fn parse_place(value: Option<&serde_yaml::Value>) -> Result<Option<u64>, String> {
+    match value {
+        None | Some(serde_yaml::Value::Null) => Ok(None),
+        Some(serde_yaml::Value::Number(number)) => number
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| "place must be a whole number of 0 or more".to_string()),
+        Some(_) => Err("place must be a whole number of 0 or more".to_string()),
+    }
+}
+
+/// A task's `first` mark: `Ok(None)` when absent or null, the mark when it
+/// holds exactly `by`, `reason` and `at` in the right form, and the reason
+/// otherwise.
+///
+/// # Errors
+///
+/// The reason when the mark is present but malformed.
+pub fn parse_first(value: Option<&serde_yaml::Value>) -> Result<Option<FirstMark>, String> {
+    let mapping = match value {
+        None | Some(serde_yaml::Value::Null) => return Ok(None),
+        Some(serde_yaml::Value::Mapping(mapping)) => mapping,
+        Some(_) => return Err("first must be a mapping with by, reason and at".to_string()),
+    };
+    for (name, _) in mapping {
+        match name.as_str() {
+            Some("by" | "reason" | "at") => {}
+            _ => {
+                return Err(format!(
+                    "first holds an unknown key {}; only by, reason and at",
+                    serde_yaml::to_string(name).unwrap_or_default().trim_end()
+                ))
+            }
+        }
+    }
+    let text = |name: &str| {
+        mapping
+            .get(serde_yaml::Value::String(name.to_string()))
+            .and_then(serde_yaml::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("first needs a non-empty {name}"))
+    };
+    let mark = FirstMark {
+        by: text("by")?,
+        reason: text("reason")?,
+        at: text("at")?,
+    };
+    if !is_utc_timestamp(&mark.at) {
+        return Err(format!(
+            "first.at must be an RFC 3339 UTC time such as 2026-12-27T15:04:05Z, not {}",
+            mark.at
+        ));
+    }
+    Ok(Some(mark))
+}
+
+/// Whether `value` is `YYYY-MM-DDTHH:MM:SSZ` with plausible fields, the one
+/// form `work first` writes; this fixed form also orders as text.
+#[must_use]
+pub fn is_utc_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() != 20 {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
+    let number =
+        |range: std::ops::Range<usize>| -> u32 { value[range].parse().unwrap_or(u32::MAX) };
+    let shape = digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && bytes[10] == b'T'
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19)
+        && bytes[19] == b'Z';
+    shape
+        && (1..=12).contains(&number(5..7))
+        && (1..=31).contains(&number(8..10))
+        && number(11..13) < 24
+        && number(14..16) < 60
+        && number(17..19) < 61
+}
+
+/// Whether a task status closes the task, which also ends its mark.
+#[must_use]
+pub fn is_closed(status: &str) -> bool {
+    matches!(status, "complete" | "cancelled")
+}
+
+/// Set the `first` mark on an open task in the working tree, stamped with
+/// the current UTC time; returns the record's path.
+///
+/// # Errors
+///
+/// Refuses an empty or multi-line `by` or `reason`, a missing task, a closed
+/// task, or a record that does not read back with the mark.
+pub fn set(repo_root: &Path, task_id: &str, by: &str, reason: &str) -> Result<PathBuf, String> {
+    set_at(repo_root, task_id, by, reason, &super::now_rfc3339())
+}
+
+pub(crate) fn set_at(
+    repo_root: &Path,
+    task_id: &str,
+    by: &str,
+    reason: &str,
+    at: &str,
+) -> Result<PathBuf, String> {
+    let by = one_line(by, "--by <name>")?;
+    let reason = one_line(reason, "--reason <text>")?;
+    let (relative, content) = open_task(repo_root, task_id)?;
+    let mark = serde_json::json!({"by": by, "reason": reason, "at": at}).to_string();
+    let proposed = super::status_verb::set_frontmatter_value(
+        &without_field(&content, FIRST_FIELD)?,
+        FIRST_FIELD,
+        &mark,
+    )?;
+    let parsed = super::work_start::parse_record(&proposed, RecordKind::Task)?;
+    if parsed.first
+        != Some(Ok(FirstMark {
+            by: by.to_string(),
+            reason: reason.to_string(),
+            at: at.to_string(),
+        }))
+    {
+        return Err(format!(
+            "{task_id}: the mark does not read back from the record"
+        ));
+    }
+    write(repo_root, &relative, &content, &proposed)
+}
+
+/// Take the `first` mark away from a task in the working tree; returns the
+/// record's path.
+///
+/// # Errors
+///
+/// Refuses a missing task or a task without a mark.
+pub fn clear(repo_root: &Path, task_id: &str) -> Result<PathBuf, String> {
+    let graph = Graph::from_worktree(repo_root)?;
+    let record = graph
+        .records
+        .get(task_id)
+        .filter(|record| record.kind == RecordKind::Task)
+        .ok_or_else(|| format!("{task_id}: no such task record"))?;
+    let proposed = without_field(&record.content, FIRST_FIELD)?;
+    if proposed == record.content {
+        return Err(format!("{task_id}: the task has no first mark"));
+    }
+    write(repo_root, &record.path, &record.content, &proposed)
+}
+
+fn one_line<'a>(value: &'a str, flag: &str) -> Result<&'a str, String> {
+    let value = value.trim();
+    if value.is_empty() || value.contains(['\n', '\r']) {
+        return Err(format!("a first mark needs {flag} on one line"));
+    }
+    Ok(value)
+}
+
+fn open_task(repo_root: &Path, task_id: &str) -> Result<(String, String), String> {
+    let graph = Graph::from_worktree(repo_root)?;
+    let record = graph
+        .records
+        .get(task_id)
+        .filter(|record| record.kind == RecordKind::Task)
+        .ok_or_else(|| format!("{task_id}: no such task record"))?;
+    if is_closed(&record.status) {
+        return Err(format!(
+            "{task_id} is {}; a mark ends when its task is done or cancelled",
+            record.status
+        ));
+    }
+    Ok((record.path.clone(), record.content.clone()))
+}
+
+fn write(repo_root: &Path, relative: &str, before: &str, after: &str) -> Result<PathBuf, String> {
+    super::status_verb::replace_if_unchanged(
+        repo_root,
+        relative,
+        Sha256::digest(before.as_bytes()).as_slice(),
+        after,
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(repo_root.join(relative))
+}
+
+/// The record without the top-level front-matter `key`, including any
+/// indented lines that belong to it.
+///
+/// # Errors
+///
+/// Returns a message when the front matter is missing or not closed.
+pub fn without_field(content: &str, key: &str) -> Result<String, String> {
+    let lines: Vec<&str> = content.split('\n').collect();
+    if lines
+        .first()
+        .map(|line| line.trim_end_matches([' ', '\t', '\r']))
+        != Some("---")
+    {
+        return Err("record has no frontmatter".into());
+    }
+    let close = lines
+        .iter()
+        .skip(1)
+        .position(|line| line.trim_end_matches([' ', '\t', '\r']) == "---")
+        .map(|index| index + 1)
+        .ok_or("record frontmatter is not closed")?;
+    let prefix = format!("{key}:");
+    let mut kept = Vec::with_capacity(lines.len());
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index];
+        if index > 0 && index < close && line.starts_with(&prefix) {
+            index += 1;
+            while index < close && lines[index].starts_with([' ', '\t']) {
+                index += 1;
+            }
+            continue;
+        }
+        kept.push(line);
+        index += 1;
+    }
+    Ok(kept.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn yaml(text: &str) -> serde_yaml::Value {
+        serde_yaml::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn place_reads_whole_numbers_and_refuses_anything_else() {
+        assert_eq!(parse_place(None), Ok(None));
+        assert_eq!(parse_place(Some(&yaml("null"))), Ok(None));
+        assert_eq!(parse_place(Some(&yaml("3"))), Ok(Some(3)));
+        assert_eq!(parse_place(Some(&yaml("0"))), Ok(Some(0)));
+        for bad in ["-1", "1.5", "\"2\"", "true", "[1]"] {
+            assert!(parse_place(Some(&yaml(bad))).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn first_needs_by_reason_and_a_utc_time() {
+        let good = yaml("{by: ana, reason: outage, at: \"2026-12-27T15:04:05Z\"}");
+        assert_eq!(
+            parse_first(Some(&good)),
+            Ok(Some(FirstMark {
+                by: "ana".into(),
+                reason: "outage".into(),
+                at: "2026-12-27T15:04:05Z".into(),
+            }))
+        );
+        assert_eq!(parse_first(None), Ok(None));
+        for bad in [
+            "{reason: outage, at: \"2026-12-27T15:04:05Z\"}",
+            "{by: ana, at: \"2026-12-27T15:04:05Z\"}",
+            "{by: ana, reason: \"  \", at: \"2026-12-27T15:04:05Z\"}",
+            "{by: ana, reason: outage}",
+            "{by: ana, reason: outage, at: \"2026-12-27 15:04\"}",
+            "{by: ana, reason: outage, at: \"2026-13-27T15:04:05Z\"}",
+            "{by: ana, reason: outage, at: \"2026-12-27T15:04:05Z\", place: 1}",
+            "yes",
+        ] {
+            assert!(parse_first(Some(&yaml(bad))).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn without_field_drops_a_block_mark_and_keeps_the_rest() {
+        let record =
+            "---\nid: TSK-001\nfirst:\n  by: ana\n  reason: x\nstatus: todo\n---\n\nfirst: body\n";
+        assert_eq!(
+            without_field(record, "first").unwrap(),
+            "---\nid: TSK-001\nstatus: todo\n---\n\nfirst: body\n"
+        );
+    }
+}

@@ -3095,7 +3095,7 @@
     "project-management/templates/epic.md": {
       "src": "pm/epic.md.tmpl",
       "ownership": "managed",
-      "sha256": "d1dbf4af951d3814593d24470ac43db63fb8528842993b8cb2643cd4db230e7c",
+      "sha256": "85accde855c52ad58fd4188f2b042cd0cc7977395a29570fb753c5692f4fcab8",
       "exec": false
     },
     "project-management/templates/feedback.md": {

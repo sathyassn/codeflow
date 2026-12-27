@@ -306,6 +306,12 @@ pub(crate) struct Record {
     /// The epic line an epic declares its tasks land on (TSK-1286). It is read
     /// on every kind so a binding can refuse a task record that carries it.
     pub(crate) parent_line: Option<String>,
+    /// An epic's `place` (TSK-1838): `None` when absent or not a whole
+    /// number; `validate` reports the second.
+    pub(crate) place: Option<u64>,
+    /// A task's `first` mark (TSK-1838): `None` when absent, the reason when
+    /// malformed; a malformed mark gives no order.
+    pub(crate) first: Option<Result<super::first_mark::FirstMark, String>>,
 }
 
 /// The three durable record kinds.
@@ -3560,6 +3566,22 @@ fn validate_dependencies(
     Ok(())
 }
 
+/// Whether an open task waits on something besides its `depends_on` edges:
+/// a Blocker, a hold, an unready spec or a closed epic. Such a task waits
+/// for something outside the records' task graph (TSK-1838).
+pub(crate) fn waits_outside_edges(
+    repo: &Repository,
+    records: &BTreeMap<String, Record>,
+    task_id: &str,
+    target: &str,
+) -> bool {
+    let Some(task) = records.get(task_id) else {
+        return true;
+    };
+    start_gate(task, task_id).is_err()
+        || validate_task_structure(repo, records, task_id, target, &[], &mut None, false).is_err()
+}
+
 /// Judge one `depends_on` edge on `target` with the same readiness rules
 /// [`validate_anchored_task`] uses (`code_dependency` for code edges,
 /// `pinned_dependency` for research and decision edges).
@@ -4248,6 +4270,19 @@ pub(crate) fn parse_record(content: &str, kind: RecordKind) -> Result<Record, St
         parent_line: super::line_adoption::parse_parent_line(
             data.get(key(super::line_adoption::PARENT_LINE_FIELD)),
         )?,
+        place: if kind == RecordKind::Epic {
+            super::first_mark::parse_place(data.get(key(super::first_mark::PLACE_FIELD)))
+                .ok()
+                .flatten()
+        } else {
+            None
+        },
+        first: if kind == RecordKind::Task {
+            super::first_mark::parse_first(data.get(key(super::first_mark::FIRST_FIELD)))
+                .transpose()
+        } else {
+            None
+        },
     })
 }
 

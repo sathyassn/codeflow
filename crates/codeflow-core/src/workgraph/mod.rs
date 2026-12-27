@@ -14,6 +14,7 @@ pub mod claim_base;
 pub mod classify;
 pub mod deps;
 mod edge_narrowing;
+pub mod first_mark;
 mod format_id;
 pub mod history;
 mod history_graph;

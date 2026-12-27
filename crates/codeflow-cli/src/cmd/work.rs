@@ -24,15 +24,17 @@ pub struct WorkArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum WorkCommand {
-    /// List ready tasks first, most waited-on open tasks first then by id,
-    /// then merged but not closed, waiting and blocked ones with their
-    /// reasons, from the refs as last fetched. Checks review evidence for
-    /// stack hints.
+    /// List ready tasks first: the task marked first and the ready tasks it
+    /// needs, then by the feature's place (an epic's `place`, lifted by an
+    /// earlier feature that waits on the task), then most waited-on open
+    /// tasks, then by id; then merged but not closed, waiting and blocked
+    /// ones with their reasons, from the refs as last fetched. Checks review
+    /// evidence for stack hints.
     Next {
         /// Only tasks of this epic.
         #[arg(long, value_name = "EPC-NNN")]
         epic: Option<String>,
-        /// Print the same facts as JSON, each task with its `state`; a ready task adds `waiting_tasks`, and a landed task adds `landed_branches` and `suggested_command`.
+        /// Print the same facts as JSON, each task with its `state` and `place`; a ready task adds `waiting_tasks`, `place_from` and `first`, and a landed task adds `landed_branches` and `suggested_command`; the mark that counts is `first` and the others are `ignored_marks`.
         #[arg(long)]
         json: bool,
     },
@@ -47,6 +49,33 @@ pub enum WorkCommand {
         /// Reviewed predecessor pin, repeat once per code dependency.
         #[arg(long, value_name = "TSK-NNN@SHA")]
         on: Vec<String>,
+    },
+    /// Mark a task to go before everything else in this repository, or take
+    /// the mark away. Writes `first: {by, reason, at}` into the task's record
+    /// in the working tree; commit it like any record change. The mark ends
+    /// by itself when the task is complete or cancelled.
+    First {
+        /// Stable task id.
+        task_id: String,
+        /// Who marks the task.
+        #[arg(
+            long,
+            value_name = "NAME",
+            required_unless_present = "clear",
+            conflicts_with = "clear"
+        )]
+        by: Option<String>,
+        /// Why the task goes first.
+        #[arg(
+            long,
+            value_name = "TEXT",
+            required_unless_present = "clear",
+            conflicts_with = "clear"
+        )]
+        reason: Option<String>,
+        /// Take the mark away.
+        #[arg(long)]
+        clear: bool,
     },
     /// Fetch, verify planning, and require HEAD to contain its recorded claim base or the current selected base.
     Start {
@@ -88,7 +117,51 @@ pub fn run(args: &WorkArgs) -> i32 {
             on,
         } => start(task_id, target.as_deref(), on),
         WorkCommand::Status => status(),
+        WorkCommand::First {
+            task_id,
+            by,
+            reason,
+            clear,
+        } => first(task_id, by.as_deref(), reason.as_deref(), *clear),
         WorkCommand::Release { task_id, remote } => release(task_id, *remote),
+    }
+}
+
+fn first(task_id: &str, by: Option<&str>, reason: Option<&str>, clear: bool) -> i32 {
+    let root = match super::repo_root() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("codeflow: {error}", error = crate::cmd::shown(&error));
+            return 2;
+        }
+    };
+    let result = if clear {
+        codeflow_core::workgraph::first_mark::clear(&root, task_id)
+            .map(|path| (path, "mark taken away".to_string()))
+    } else {
+        codeflow_core::workgraph::first_mark::set(
+            &root,
+            task_id,
+            by.unwrap_or_default(),
+            reason.unwrap_or_default(),
+        )
+        .map(|path| (path, "marked first".to_string()))
+    };
+    match result {
+        Ok((path, done)) => {
+            println!(
+                "work first: {task_id} {done} in {}; commit the record",
+                crate::cmd::shown(&path.display().to_string())
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!(
+                "work first: error: {error}",
+                error = crate::cmd::shown(&error)
+            );
+            1
+        }
     }
 }
 
@@ -277,6 +350,9 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
         return 0;
     }
     println!("{}", backlog.snapshot_line());
+    for line in mark_lines(&backlog) {
+        println!("{line}");
+    }
     let listed = [
         State::Ready,
         State::Landed,
@@ -317,6 +393,17 @@ fn entry_line(entry: &Entry) -> String {
         display_message(&entry.title),
         display_text(&entry.target)
     );
+    if let Some(lifted) = &entry.order.lifted {
+        let _ = write!(
+            line,
+            "; place {} from {} ({})",
+            lifted.place,
+            lifted.task_id,
+            lifted.epic_id.as_deref().unwrap_or("standalone")
+        );
+    } else if let Some(place) = entry.order.place {
+        let _ = write!(line, "; place {place}");
+    }
     if let Some(waiting) = entry.waiting_tasks {
         let noun = if waiting == 1 {
             "open task waits"
@@ -324,6 +411,15 @@ fn entry_line(entry: &Entry) -> String {
             "open tasks wait"
         };
         let _ = write!(line, "; {waiting} {noun}");
+    }
+    if let Some(carried) = &entry.order.first {
+        let _ = write!(
+            line,
+            "\n         first: {} marked by {}: {}",
+            carried.task_id,
+            display_message(&carried.mark.by),
+            display_message(&carried.mark.reason)
+        );
     }
     if !entry.reason.is_empty() {
         line.push_str("\n         ");
@@ -347,6 +443,48 @@ fn entry_line(entry: &Entry) -> String {
     line
 }
 
+/// The lines naming the `first` mark that counts, what it cannot lift, and
+/// every mark that does not count with why.
+fn mark_lines(backlog: &Backlog) -> Vec<String> {
+    use codeflow_core::git::display_message;
+    let mut lines = Vec::new();
+    if let Some(first) = &backlog.first {
+        let mut line = format!(
+            "First: {} marked by {} at {}: {}",
+            first.task_id,
+            display_message(&first.mark.by),
+            first.mark.at,
+            display_message(&first.mark.reason)
+        );
+        if first.state != State::Ready {
+            let _ = write!(line, " ({} is {})", first.task_id, first.state.label());
+        }
+        lines.push(line);
+        for wait in &first.outside {
+            lines.push(format!(
+                "       waits outside the records: {}: {}",
+                wait.task_id,
+                display_message(&wait.reason)
+            ));
+        }
+    }
+    for ignored in &backlog.ignored_marks {
+        let by = ignored.mark.as_ref().map_or_else(String::new, |mark| {
+            format!(" marked by {} at {}", display_message(&mark.by), mark.at)
+        });
+        lines.push(format!(
+            "Ignored mark: {}{by}: {}",
+            ignored.task_id,
+            display_message(&ignored.why)
+        ));
+    }
+    lines
+}
+
+fn mark_json(mark: &codeflow_core::workgraph::first_mark::FirstMark) -> serde_json::Value {
+    json!({"by": mark.by, "reason": mark.reason, "at": mark.at})
+}
+
 fn next_json(backlog: &Backlog) -> serde_json::Value {
     json!({
         "snapshot": backlog.snapshots.iter().map(|snapshot| json!({
@@ -363,6 +501,17 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
             "target": entry.target,
             "state": entry.state.as_str(),
             "waiting_tasks": entry.waiting_tasks,
+            "place": entry.order.place,
+            "place_from": entry.order.lifted.as_ref().map(|lifted| json!({
+                "place": lifted.place,
+                "task": lifted.task_id,
+                "epic": lifted.epic_id,
+            })),
+            "first": entry.order.first.as_ref().map(|carried| {
+                let mut value = mark_json(&carried.mark);
+                value["task"] = json!(carried.task_id);
+                value
+            }),
             "reason": entry.reason,
             // The names git stores; `display_json` escapes them on output.
             "branches": entry.branch_names,
@@ -373,6 +522,23 @@ fn next_json(backlog: &Backlog) -> serde_json::Value {
                 .then(|| readiness::landed_status_command(&entry.task_id)),
             "informational_branches": entry.informational_branches,
         })).collect::<Vec<_>>(),
+        "first": backlog.first.as_ref().map(|first| {
+            let mut value = mark_json(&first.mark);
+            value["task"] = json!(first.task_id);
+            value["state"] = json!(first.state.as_str());
+            value["outside"] = first
+                .outside
+                .iter()
+                .map(|wait| json!({"task": wait.task_id, "reason": wait.reason}))
+                .collect::<serde_json::Value>();
+            value
+        }),
+        "ignored_marks": backlog.ignored_marks.iter().map(|ignored| {
+            let mut value = ignored.mark.as_ref().map_or_else(|| json!({}), mark_json);
+            value["task"] = json!(ignored.task_id);
+            value["why"] = json!(ignored.why);
+            value
+        }).collect::<Vec<_>>(),
         "conflicts": backlog
             .conflicts
             .keys()
@@ -805,6 +971,7 @@ mod tests {
             branch_names: Vec::new(),
             informational_branches: Vec::new(),
             waiting_tasks,
+            order: readiness::Order::default(),
         }
     }
 
