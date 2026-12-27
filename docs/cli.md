@@ -717,17 +717,20 @@ anything (TSK-1796). Run it in the task's work folder.
   as the landing look of `git cherry` or `git rev-list`, makes `delivery`
   unknown (`needs_git_process`).
 - `--no-fetch` opens the reflogs and `FETCH_HEAD` without following a link
-  or blocking, and refuses anything but a regular file. When the whole
-  answer takes longer than 20 seconds, for example because a record file
-  is a named pipe, it is an error document with exit 2.
-- `--no-fetch` compares its git files before and after the answer: the
-  whole git folder of a linked worktree, and in the common git folder
-  `config`, the reflogs of the refs it reads, and `HEAD` and `index` for the
-  main worktree. When it finds a change, a hidden write, it says so and
-  stops: `verdict` is `error`, `wrote` is true, the exit is 2, and it never
-  answers yes. Other files of the common git folder are not compared,
-  because other sessions of the same clone may write them at the same
-  moment.
+  or blocking, and refuses anything but a regular file. Links in the
+  folders above a reflog are followed: whoever can change the git folder
+  can change every answer anyway.
+- `--no-fetch` reads `.codeflow/project.toml`, the policy and the task
+  records with the shared readers, which open them normally. The time
+  limit covers those reads: when the whole answer takes longer than 20
+  seconds, for example because one of them is a named pipe, it is an error
+  document with exit 2. The scaffold-version advice on stderr is not given
+  for `--no-fetch`, so `project.toml` is read only inside that limit.
+- The time limit holds only for the question with `--no-fetch`; a fetch or
+  a claim renewal without it is never cut.
+- With `--no-fetch`, `wrote` is false because that path makes no call that
+  writes. The tests prove it by comparing the whole git folder and the
+  work folder before and after.
 - A work folder with uncommitted changes, changed submodules included, is
   `place: no` with code `folder_dirty` and `clean: false`. A caller may
   accept that only for a person who starts the same entry again.
@@ -744,7 +747,7 @@ each with `answer` (`yes`, `no` or `unknown`), `code`, `reason` and `next`
 | Question | Asks | Codes that are not yes |
 |---|---|---|
 | `delivery` | Do the task's records let it start: present, valid, startable status, predecessors complete, specs in force? | `records_invalid`, `task_missing`, `task_closed`, `task_blocked`, `predecessors_open`, `spec_not_ready`, `task_not_startable`, `pin_unverified`; unknown: `predecessor_unknown`, `needs_git_process`, `tracking_unknown`, `policy_unreadable`, `not_judged` |
-| `place` | Is this folder where the task's work happens: a clean linked worktree on the task's branch, never the main folder? | `no_repository`, `no_work_folder`, `main_folder`, `wrong_branch`, `no_branch`, `folder_dirty`, `claim_base`, `no_merge_base`; unknown: `repository_unreadable`, `branch_unreadable`, `status_unreadable`, `submodules_unreadable`, `self_check_unreadable`, `claim_base_not_recorded`, `not_judged` |
+| `place` | Is this folder where the task's work happens: a clean linked worktree on the task's branch, never the main folder? | `no_repository`, `no_work_folder`, `main_folder`, `wrong_branch`, `no_branch`, `folder_dirty`, `claim_base`, `no_merge_base`; unknown: `repository_unreadable`, `branch_unreadable`, `status_unreadable`, `submodules_unreadable`, `claim_base_not_recorded`, `not_judged` |
 | `proof` | Which line the work lands on, how that line reaches `main`, and who merges it? | `no_target`, `target_diverged`, `target_mismatch`, `no_way_to_main`; unknown: `main_unknown`, `target_missing`, `target_unknown`, `copy_unreadable`, `head_unreadable`, `line_unknown`, `fetch_failed`, `not_judged` |
 
 Other fields:

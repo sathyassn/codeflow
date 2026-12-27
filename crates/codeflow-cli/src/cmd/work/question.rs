@@ -181,7 +181,8 @@ struct Judged {
     /// Whether a fetch ran; `None` when one failed part of the way.
     fetched: Option<bool>,
     /// Whether this run wrote: a fetch or a renewed claim base; `None` when
-    /// a step that writes failed part of the way or the run timed out.
+    /// a step that writes failed part of the way. Always false with
+    /// `--no-fetch`, whose path makes no call that writes.
     wrote: Option<bool>,
     error: Option<String>,
     folder: Option<PathBuf>,
@@ -442,7 +443,7 @@ fn judge_within(
                 task_id: task_id.to_string(),
                 no_fetch: true,
                 fetched: Some(false),
-                wrote: None,
+                wrote: Some(false),
                 error: Some(format!(
                     "the answer was not ready within {} seconds ({error}); a file it reads may be a FIFO or a device that blocks",
                     limit.as_secs()
@@ -553,9 +554,6 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
         return j;
     };
     j.folder = Some(root.clone());
-    // The read-only form compares its git files before and after; a change
-    // is a hidden write, and the answer stops as an error.
-    let before = no_fetch.then(|| codeflow_core::workgraph::held_copy::git_files(&repo));
 
     // An undeterminable tracking state blocks whatever the level says, as
     // the plain form and CI's `work.tracking_state` do.
@@ -642,9 +640,6 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
             ));
         }
     }
-    if let Some(before) = before {
-        check_hidden_writes(&mut j, &repo, before);
-    }
 
     // The plain form records a reviewed claim base after a passing start;
     // the read-only form never writes.
@@ -676,55 +671,6 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
         }
     }
     j
-}
-
-/// The most changed paths one error names.
-const NAMED_PATHS: usize = 5;
-
-/// Compare the git files taken before the read-only answer with those
-/// after it. A change is a hidden write: the command says so and stops as
-/// an error, never yes. A comparison that cannot be made leaves `place`
-/// unknown.
-fn check_hidden_writes(
-    j: &mut Judged,
-    repo: &Repository,
-    before: Result<codeflow_core::workgraph::held_copy::GitFiles, String>,
-) {
-    let refs: Vec<String> = [
-        Some("HEAD".to_string()),
-        j.branch
-            .as_ref()
-            .map(|branch| format!("refs/heads/{branch}")),
-        j.target_copy.as_ref().map(|copy| copy.reference.clone()),
-        j.main_copy.as_ref().map(|copy| copy.reference.clone()),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    let after = codeflow_core::workgraph::held_copy::git_files(repo);
-    match (before, after) {
-        (Ok(before), Ok(after)) => {
-            let changed = before.changed(&after, &refs);
-            if !changed.is_empty() {
-                let named: Vec<_> = changed
-                    .iter()
-                    .take(NAMED_PATHS)
-                    .map(|path| codeflow_core::git::display_path(path))
-                    .collect();
-                j.wrote = Some(true);
-                j.error = Some(format!(
-                    "the read-only answer changed git files it must leave alone, so it stops without an answer: {} ({} in all)",
-                    named.join(", "),
-                    changed.len()
-                ));
-            }
-        }
-        (Err(error), _) | (_, Err(error)) => j.place.push(Answer::unknown(
-            "self_check_unreadable",
-            format!("the git files cannot be compared before and after: {error}"),
-            None,
-        )),
-    }
 }
 
 fn not_judged_all(mut j: Judged, why: &str) -> Judged {
