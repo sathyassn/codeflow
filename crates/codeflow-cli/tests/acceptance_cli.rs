@@ -1183,6 +1183,68 @@ fn the_line_into_main_binds_each_completion_where_it_was_made() {
     assert!(result.1.contains(SCOPE), "{}", result.1);
 }
 
+#[test]
+fn an_open_upkeep_line_delivers_again_after_merging_or_squashing() {
+    for squash in [false, true] {
+        let dir = line_repo(&["TSK-001", "TSK-002", "TSK-003"]);
+        let root = dir.path();
+        let epic = "project-management/epics/EPC-001.md";
+        let open = EPIC.replace("status: planning", "status: in_progress");
+        write(root, epic, &open);
+        let planned = commit(root, "docs(records): start the upkeep epic");
+        git(root, &["switch", LINE]);
+        git(root, &["merge", "--ff-only", "main"]);
+
+        for (id, branch, file) in [
+            ("TSK-001", "task/TSK-001-one", "src/one.rs"),
+            ("TSK-002", "task/TSK-002-two", "src/two.rs"),
+        ] {
+            let reviewed = build(root, branch, file);
+            write_done(root, id, "complete", &reviewed);
+            commit(root, "docs(records): complete an upkeep task");
+            land(root, branch);
+        }
+        assert_passes(&ci_on(root, "main", LINE, ""), "the first upkeep request");
+        git(root, &["switch", "main"]);
+        if squash {
+            git(root, &["merge", "--squash", LINE]);
+            commit(root, "chore: deliver the first upkeep batch");
+            assert_eq!(git_out(root, &["merge-base", "main", LINE]), planned);
+            git(root, &["switch", LINE]);
+            git(
+                root,
+                &["merge", "--no-ff", "main", "-m", "chore: sync main"],
+            );
+        } else {
+            git(
+                root,
+                &["merge", "--no-ff", LINE, "-m", "chore: deliver upkeep"],
+            );
+            git(root, &["switch", LINE]);
+            git(root, &["merge", "--ff-only", "main"]);
+        }
+        assert_eq!(
+            git_out(root, &["merge-base", "main", LINE]),
+            git_out(root, &["rev-parse", "main"])
+        );
+        assert_eq!(std::fs::read_to_string(root.join(epic)).unwrap(), open);
+
+        let third = "task/TSK-003-three";
+        let reviewed = build(root, third, "src/three.rs");
+        write_done(root, "TSK-003", "complete", &reviewed);
+        commit(root, "docs(records): complete the third upkeep task");
+        land(root, third);
+        assert_passes(
+            &ci_on(root, "main", LINE, ""),
+            if squash {
+                "the second request after a squash"
+            } else {
+                "the second request after a merge"
+            },
+        );
+    }
+}
+
 /// A task landed without its completion is completed by a planning pull
 /// request with `reviewed` at the landed head, after a planning merge, a
 /// planning amendment of the record itself, or an unrelated code merge on
