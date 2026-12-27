@@ -34,6 +34,7 @@ pub mod conversation;
 mod conversation_tests;
 pub mod delivery;
 pub mod document;
+pub mod draft;
 pub mod entity;
 pub mod error;
 pub mod export;

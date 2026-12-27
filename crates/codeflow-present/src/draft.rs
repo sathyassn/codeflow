@@ -1,0 +1,254 @@
+//! The reviewer's unsent draft, kept with the session (A1).
+//!
+//! The page saves what the reviewer wrote and has not sent: draft notes with
+//! their pictures, the verdict, the summary, the open editor, form answers
+//! and removed notes. The service keeps it in `draft.json` in the session's
+//! private folder, readable only by its owner, so it outlives the window,
+//! `present close`, the end of the owning process and an idle close. The
+//! page shapes the draft; the service only bounds it and never logs it.
+//!
+//! Every save names the version it was based on. A save on an older version
+//! is refused with the current draft, so a second window of the same review
+//! never replaces the first one's work without the page knowing. Once the
+//! review is sent or the reviewer discards it, the page saves an empty
+//! draft: the words go, and the version stays so that no window can mistake
+//! a later draft for the one it last saw.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    error::{PresentError, Result},
+    state::{now_unix, read_state_bytes, write_json_atomic, SessionStore},
+};
+
+/// The largest draft the page may save: a full review with its pictures,
+/// form answers and removed notes, with room for the JSON around them.
+pub const MAX_DRAFT_BYTES: usize = 1024 * 1024;
+/// The bound on `draft.json` as read back: the draft and its envelope.
+const MAX_DRAFT_FILE_BYTES: u64 = (MAX_DRAFT_BYTES as u64) + 4096;
+const DRAFT_FILE: &str = "draft.json";
+
+/// A draft as stored: its version and what the page saved, or `None` once
+/// the review was sent or discarded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredDraft {
+    pub schema_version: u32,
+    pub version: u64,
+    pub saved_at_unix: u64,
+    pub draft: Option<serde_json::Value>,
+}
+
+/// What a save did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DraftSave {
+    /// Stored as this version.
+    Saved { version: u64 },
+    /// Another window saved after the version this save was based on;
+    /// nothing was written. Carries the current draft.
+    Conflict(StoredDraft),
+}
+
+impl SessionStore {
+    /// The session's draft, or version 0 with none when nothing was saved.
+    pub fn load_draft(&self, id: Uuid) -> Result<StoredDraft> {
+        let _lock = self.lock_session(id)?;
+        self.load(id)?;
+        self.read_draft_unlocked(id)
+    }
+
+    /// Saves `draft` (or the empty draft for `None`) if `base_version` is
+    /// the current version. A closed session still takes a save: the words
+    /// are the reviewer's, and the same review shows them when opened again.
+    pub fn save_draft(
+        &self,
+        id: Uuid,
+        base_version: u64,
+        draft: Option<serde_json::Value>,
+    ) -> Result<DraftSave> {
+        let draft = draft.filter(has_words);
+        if let Some(value) = &draft {
+            if !value.is_object() {
+                return Err(PresentError::InvalidRequest(
+                    "a draft is a JSON object".to_string(),
+                ));
+            }
+            let size = serde_json::to_vec(value)?.len();
+            if size > MAX_DRAFT_BYTES {
+                return Err(PresentError::InvalidRequest(format!(
+                    "the draft is {size} bytes; at most {MAX_DRAFT_BYTES} can be saved"
+                )));
+            }
+        }
+        let _lock = self.lock_session(id)?;
+        self.load(id)?;
+        let current = self.read_draft_unlocked(id)?;
+        if current.version != base_version {
+            return Ok(DraftSave::Conflict(current));
+        }
+        if draft.is_none() && current.draft.is_none() {
+            return Ok(DraftSave::Saved {
+                version: current.version,
+            });
+        }
+        let version = current.version.saturating_add(1);
+        write_json_atomic(
+            &self.draft_path(id),
+            &StoredDraft {
+                schema_version: 1,
+                version,
+                saved_at_unix: now_unix()?,
+                draft,
+            },
+        )?;
+        Ok(DraftSave::Saved { version })
+    }
+
+    /// Whether the session holds words the reviewer has not sent. Read
+    /// without the session lock by a caller that holds it.
+    pub(crate) fn holds_unsent_draft_unlocked(&self, id: Uuid) -> Result<bool> {
+        Ok(self.read_draft_unlocked(id)?.draft.is_some())
+    }
+
+    fn read_draft_unlocked(&self, id: Uuid) -> Result<StoredDraft> {
+        let path = self.draft_path(id);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StoredDraft {
+                    schema_version: 1,
+                    version: 0,
+                    saved_at_unix: 0,
+                    draft: None,
+                });
+            }
+            Err(error) => return Err(PresentError::io(&path, error)),
+            Ok(_) => {}
+        }
+        let stored: StoredDraft =
+            serde_json::from_slice(&read_state_bytes(&path, MAX_DRAFT_FILE_BYTES)?)?;
+        if stored.schema_version != 1 {
+            return Err(PresentError::CorruptState(format!(
+                "{} has schema version {}; this build reads version 1",
+                path.display(),
+                stored.schema_version
+            )));
+        }
+        Ok(stored)
+    }
+
+    fn draft_path(&self, id: Uuid) -> std::path::PathBuf {
+        self.session_dir(id).join(DRAFT_FILE)
+    }
+}
+
+/// A draft the page sent with nothing in it is stored as no draft. The page
+/// decides what counts; an object with no members, or only empty members,
+/// holds nothing.
+fn has_words(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Object(members) => members.values().any(has_words),
+        serde_json::Value::Array(items) => !items.is_empty(),
+        serde_json::Value::String(text) => !text.trim().is_empty(),
+        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::{Block, ParsedDocument, PresentationDocument, Provenance};
+
+    fn store_with_session() -> (tempfile::TempDir, SessionStore, Uuid) {
+        let temp = tempfile::tempdir().unwrap();
+        let store = SessionStore::at_root(temp.path().join("project"), "key".to_string()).unwrap();
+        let session = store
+            .create(ParsedDocument::Supported(PresentationDocument {
+                summary: None,
+                schema_version: 1,
+                title: "Review".to_string(),
+                language: None,
+                provenance: Provenance::default(),
+                blocks: vec![Block::Narrative {
+                    id: "intro".to_string(),
+                    markdown: "Hello".to_string(),
+                }],
+            }))
+            .unwrap();
+        (temp, store, session.id)
+    }
+
+    #[test]
+    fn a_draft_outlives_close_and_comes_back_from_the_folder() {
+        let (_root, store, id) = store_with_session();
+        let draft = serde_json::json!({"notes": [{"client_id": "a", "body": "Keep me."}], "verdict": "approve"});
+        assert_eq!(
+            store.save_draft(id, 0, Some(draft.clone())).unwrap(),
+            DraftSave::Saved { version: 1 }
+        );
+        store.close(id).unwrap();
+        let loaded = store.load_draft(id).unwrap();
+        assert_eq!(loaded.version, 1);
+        assert_eq!(loaded.draft, Some(draft));
+        assert!(store.holds_unsent_draft_unlocked(id).unwrap());
+    }
+
+    #[test]
+    fn a_save_on_an_older_version_is_refused_with_the_current_draft() {
+        let (_root, store, id) = store_with_session();
+        let first = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
+        store.save_draft(id, 0, Some(first.clone())).unwrap();
+        let second = serde_json::json!({"notes": [{"client_id": "b", "body": "From window two."}]});
+        match store.save_draft(id, 0, Some(second)).unwrap() {
+            DraftSave::Conflict(current) => {
+                assert_eq!(current.version, 1);
+                assert_eq!(current.draft, Some(first.clone()));
+            }
+            DraftSave::Saved { .. } => panic!("the later save replaced the other window's draft"),
+        }
+        assert_eq!(store.load_draft(id).unwrap().draft, Some(first));
+    }
+
+    #[test]
+    fn a_sent_or_discarded_draft_keeps_no_words_and_keeps_its_version() {
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Words."})))
+            .unwrap();
+        assert_eq!(
+            store
+                .save_draft(id, 1, Some(serde_json::json!({"notes": [], "instruction": " "})))
+                .unwrap(),
+            DraftSave::Saved { version: 2 }
+        );
+        let stored = store.load_draft(id).unwrap();
+        assert_eq!((stored.version, stored.draft), (2, None));
+        assert!(!store.holds_unsent_draft_unlocked(id).unwrap());
+        let raw = std::fs::read_to_string(store.draft_path(id)).unwrap();
+        assert!(!raw.contains("Words."), "the discarded words stayed on disk");
+    }
+
+    #[test]
+    fn the_draft_file_is_private_and_bounded() {
+        let (_root, store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "Private."})))
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(store.draft_path(id)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "the draft is readable by others: {mode:o}");
+        }
+        let large = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES)});
+        assert!(matches!(
+            store.save_draft(id, 1, Some(large)),
+            Err(PresentError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            store.save_draft(id, 1, Some(serde_json::json!(["not", "an", "object"]))),
+            Err(PresentError::InvalidRequest(_))
+        ));
+    }
+}

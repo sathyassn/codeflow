@@ -4225,7 +4225,7 @@ impl<'de> serde::de::Visitor<'de> for UniqueKeysVisitor {
     }
 }
 
-fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+pub(crate) fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     let metadata = fs::symlink_metadata(path).map_err(|error| match error.kind() {
         std::io::ErrorKind::NotFound => PresentError::SessionNotFound(path.display().to_string()),
         _ => PresentError::io(path, error),
@@ -4358,7 +4358,7 @@ fn cleanup_atomic_temps_in(directory: &Path, revisions: bool) -> Result<()> {
                 && &bytes[20..] == b".json"
                 && bytes[..20].iter().all(u8::is_ascii_digit)
         } else {
-            matches!(destination, "session.json" | ".updating.json")
+            matches!(destination, "session.json" | ".updating.json" | "draft.json")
         };
         if expected_destination {
             remove_file_if_regular(&entry.path())?;

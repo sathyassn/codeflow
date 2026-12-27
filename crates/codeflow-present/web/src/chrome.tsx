@@ -26,6 +26,7 @@ import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
+import { DraftSync, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
   annotatableAncestor,
   annotatableElements,
@@ -56,6 +57,8 @@ import {
 interface ChromeProps {
   readonly config: ChromeConfig;
   readonly documentRoot: HTMLElement;
+  /** The draft the service keeps for this session; null when it did not answer. */
+  readonly stored?: StoredDraft<Draft> | null;
 }
 
 interface Section {
@@ -154,13 +157,33 @@ const modeLabels: Readonly<Record<AppearanceMode, string>> = {
 const SPEECH_PATH =
   "M4 3.5A3.5 3.5 0 0 1 7.5 0h9A3.5 3.5 0 0 1 20 3.5v8A3.5 3.5 0 0 1 16.5 15H11l-4.2 3.4c-.7.55-1.8.05-1.8-.85V15H7.5A3.5 3.5 0 0 1 4 11.5v-8Z";
 
-export function Chrome({ config, documentRoot }: ChromeProps) {
+export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   const [appearance, setAppearance] = useState(initialAppearance);
-  // An unsent review (its notes, verdict and summary) survives a reload of
-  // this tab (QA defect 4), until a submit succeeds. It stays in this
-  // browser's session storage for this session, and is dropped once the
-  // service reports the session closed (B6).
-  const [draft] = useState(() => readDraft(config.session_id));
+  // An unsent review (its notes with their pictures, verdict, summary and
+  // open editor) is kept by the service with the session (A1), so it
+  // survives a reload, a closed window, `present close`, the end of the
+  // owning process and a computer that slept, until it is sent or the
+  // reviewer discards it. This tab's session storage holds a copy without
+  // pictures for when the service cannot be reached.
+  const [draft] = useState(() => chooseDraft(stored, readDraft(config.session_id)));
+  const [saveState, setSaveState] = useState<DraftSaveState>("saved");
+  const syncRef = useRef<DraftSync<Draft> | null>(null);
+  const mergeRef = useRef<(theirs: Draft | null, ours: Draft | null) => Draft | null>((_theirs, ours) => ours);
+  // The first write is what was just restored, and a merge writes back what
+  // was just saved: neither is a change to save.
+  const skipSaveRef = useRef(true);
+  if (!syncRef.current) {
+    syncRef.current = new DraftSync<Draft>(
+      stored?.version ?? 0,
+      (theirs, ours) => mergeRef.current(theirs, ours),
+      (state, conflict) => {
+        setSaveState(state);
+        if (conflict) announceNotice("This review was also changed in another window. Both sets of notes are kept.");
+        else if (state === "failed") announceNotice("Your draft is not saved. Keep this window open; it tries again with your next change.");
+        else if (state === "too_large") announceNotice("Your draft is too large to save. Send the review, or remove a picture.");
+      },
+    );
+  }
   const closedRef = useRef(false);
   const [sessionClosed, setSessionClosed] = useState(false);
   // Closure is latched once any route reports it: the poll, a refused review
@@ -169,7 +192,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     if (closedRef.current) return;
     closedRef.current = true;
     setSessionClosed(true);
-    clearDraft(config.session_id);
+    // The draft stays with the session (A1): the same review shows it again
+    // when it is opened. Only sending it or discarding it removes it.
     documentRoot.dispatchEvent(new CustomEvent<SessionEventDetail>(SESSION_EVENT, { detail: "session_closed" }));
     if (announce) announceNotice("This review session is closed.");
   };
@@ -457,15 +481,55 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     const stored = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, stored) ? { body: composerBody, editingId: edited, pin } : null;
-    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt });
+    const next: Draft = { revision: config.revision, notes: stored, verdict, instruction, editor, attempt };
+    const sync = syncRef.current!;
+    writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
+    if (!skipSaveRef.current) sync.schedule(hasDraft(next) ? next : null);
+    skipSaveRef.current = false;
   }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
+  // Another window saved first: both sets of notes are kept, this page's
+  // words win where both changed the same part, and the page shows the result.
+  mergeRef.current = (theirs, ours) => {
+    const merged = mergeDrafts(theirs, ours, config.revision);
+    if (merged && !closedRef.current) {
+      skipSaveRef.current = true;
+      notesRef.current = merged.notes;
+      setNotes(merged.notes);
+      setVerdict(merged.verdict);
+      setInstruction(merged.instruction);
+    }
+    return merged;
+  };
+  // Before the window closes the page asks only while something is not saved.
+  useEffect(() => {
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      if (closedRef.current || !syncRef.current?.unsaved) return;
+      syncRef.current.flushOnHide();
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    const onPageHide = (): void => syncRef.current?.flushOnHide();
+    const onHidden = (): void => { if (document.visibilityState === "hidden") void syncRef.current?.flush(); };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onHidden);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onHidden);
+    };
+  }, []);
   useEffect(() => {
     // A restored editor belongs to Comment mode, as it did before the reload.
     if (draft?.editor) armComment(true);
     // A restored draft is named in the notes panel, never over the editor,
     // and the notice clears itself after a few seconds.
     const notice = draftNotice(draft, config.revision);
-    if (notice) setRestoreNotice(notice);
+    // A note whose block this version no longer has keeps its text, and the
+    // notice says its place is gone.
+    const gone = draft ? draft.notes.filter((note) => !blockExists(documentRoot, note.block_id)).length : 0;
+    const placeNotice = gone ? ` The place of ${gone} ${gone === 1 ? "note" : "notes"} is gone in this version; ${gone === 1 ? "its" : "their"} text is kept.` : "";
+    if (notice) setRestoreNotice(`${notice}${placeNotice}`);
   }, []);
   useEffect(() => observeSections(documentRoot, setActiveSection), [documentRoot, config.revision]);
   // A form refused with session_closed reports it on the document root.
@@ -1402,6 +1466,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       if (editingIdRef.current) closeComposer();
       setVerdict("");
       setRemovedNote(null);
+      // What was sent leaves the stored draft at once, not after the pause,
+      // so a review opened again never shows a note that was just sent.
+      requestAnimationFrame(() => { void syncRef.current?.flush(); });
       setHistoryOpen(true);
       documentRoot.dispatchEvent(new CustomEvent(THREAD_EVENT));
       const confirmation = `${duplicate ? "Review already received" : "Review received"}.${cropNotice}`;
@@ -2411,6 +2478,8 @@ interface Draft {
   readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
   /** The number of a review that was sent and not confirmed, and the revision and words it stands for. */
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
+  /** In this tab's copy only: the service version these words are newer than. */
+  readonly unsavedSince?: number;
 }
 
 /** Whether there is anything a reload must bring back. */
@@ -2424,6 +2493,43 @@ function isUnsaved(typed: string, editingId: string | null, notes: readonly Pend
 }
 
 const draftKey = (sessionId: string): string => `cf-present-draft:${sessionId}`;
+
+/**
+ * The service's draft, unless this tab holds newer words the service has not
+ * taken (a failed save before a reload); then both are kept. The tab's copy
+ * has no pictures.
+ */
+function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): Draft | null {
+  if (!stored) return local;
+  const kept = stored.draft && Array.isArray(stored.draft.notes) && hasDraft(stored.draft) ? stored.draft : null;
+  if (local && local.unsavedSince === stored.version) return mergeDrafts(kept, local, local.revision);
+  return kept;
+}
+
+/** Both sets of notes, each by its own number; this page's words win where both changed. */
+function mergeDrafts(theirs: Draft | null, ours: Draft | null, revision: number): Draft | null {
+  if (!theirs) return ours;
+  if (!ours) return theirs;
+  const byId = new Map<string, PendingFeedback>();
+  for (const note of theirs.notes) byId.set(note.client_id, note);
+  for (const note of ours.notes) {
+    const other = byId.get(note.client_id);
+    // A picture one copy has and the other lost in a reload is kept.
+    byId.set(note.client_id, other?.excerpt?.image && !note.excerpt?.image && other.body === note.body ? other : note);
+  }
+  return {
+    revision: Math.max(theirs.revision, ours.revision, revision),
+    notes: [...byId.values()],
+    verdict: ours.verdict || theirs.verdict,
+    instruction: ours.instruction.trim() ? ours.instruction : theirs.instruction,
+    editor: ours.editor ?? theirs.editor ?? null,
+    attempt: ours.attempt ?? null,
+  };
+}
+
+function blockExists(root: HTMLElement, blockId: string): boolean {
+  return [...root.querySelectorAll<HTMLElement>("[data-cf-block-id]")].some((element) => element.dataset.cfBlockId === blockId);
+}
 
 function readDraft(sessionId: string): Draft | null {
   try {
