@@ -1,5 +1,6 @@
 import { render } from "preact";
-import { Chrome } from "./chrome";
+import { Chrome, type ReviewDraft } from "./chrome";
+import { loadServiceDraft } from "./draft-store";
 import { CHROME_ROOT_ID, DOCUMENT_ROOT_ID, readChromeConfig } from "./contracts";
 import { enhanceDocument } from "./enhance";
 import { enhanceForms } from "./forms";
@@ -18,7 +19,11 @@ if (!(chromeRoot instanceof HTMLElement) || !(documentRoot instanceof HTMLElemen
 const config = readChromeConfig(chromeRoot);
 enhanceDocument(documentRoot);
 enhanceForms(documentRoot, config);
-render(<Chrome config={config} documentRoot={documentRoot} />, chromeRoot);
+// The unsent draft the service keeps (A1) is read before the review panel
+// starts, so the panel starts with it; without an answer the panel starts
+// with this tab's copy.
+void loadServiceDraft<ReviewDraft>()
+  .then((stored) => render(<Chrome config={config} documentRoot={documentRoot} stored={stored} />, chromeRoot));
 
 if (document.querySelector("#cf-stage-measuring")) void import("./stage-measuring").then(({ measureExportStages }) => measureExportStages())
   .catch(() => { document.documentElement.dataset.cfStagesMeasured = "failed"; });

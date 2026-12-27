@@ -2169,8 +2169,10 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
         </div>
 
         <div class="ft">
-          <div class="path">
-            Draft notes are sent only when you submit this review.
+          <div class="path" role="status" data-testid="draft-save-state" data-state={saveState}>
+            {saveState === "failed" ? "Your draft is not saved yet."
+              : saveState === "too_large" ? "Your draft is too large to save."
+              : "Draft notes are sent only when you submit this review."}
           </div>
           <label class="cf-verdict">
             <span>Verdict</span>
@@ -2468,6 +2470,9 @@ function visiblePart(rect: DOMRect): DOMRect | null {
   const right = Math.min(rect.right, window.innerWidth);
   return bottom - top >= 4 && right - left >= 4 ? new DOMRect(left, top, right - left, bottom - top) : null;
 }
+
+/** The review draft as the page stores it, for the page's entry point. */
+export type ReviewDraft = Draft;
 
 interface Draft {
   readonly revision: number;
