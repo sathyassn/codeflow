@@ -475,13 +475,20 @@ pub fn epic_problem(
         )),
         // The epic is the pull request body's own text until a record
         // vouches for it, so a message names it only once one does.
-        (_, Ok(None)) => Some("`Task:` names an epic that has no epic record".to_string()),
+        (_, Ok(None)) => Some(MISSING_EPIC_RECORD.to_string()),
         (Ok(Some(status)), _) if status == "cancelled" => {
             Some(format!("`Task:` names {epic}, which is cancelled"))
         }
         _ => None,
     }
 }
+
+/// The body names an epic absent from the candidate's record inventory.
+pub const MISSING_EPIC_RECORD: &str = "`Task:` names an epic that has no epic record";
+
+/// The body names a task absent from both revisions' record inventories.
+pub const MISSING_TASK_RECORD: &str =
+    "`Task:` names a task that has no task record on the target or at the head";
 
 /// Whether a task record holds `task` on the target or at the head.
 ///
@@ -520,9 +527,7 @@ pub fn task_problem(
         Err(error) => Some(format!(
             "cannot read the task records to check the `Task:` line: {error}"
         )),
-        Ok(false) => Some(
-            "`Task:` names a task that has no task record on the target or at the head".to_string(),
-        ),
+        Ok(false) => Some(MISSING_TASK_RECORD.to_string()),
         Ok(true) => None,
     }
 }

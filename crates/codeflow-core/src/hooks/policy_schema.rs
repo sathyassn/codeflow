@@ -464,9 +464,9 @@ pub const SCHEMA: [KeySpec; 89] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "A commit at the root checkout on any branch other than git.root_branch.",
-        notes: "git-guard applies the level to agents; the git hooks apply it \
-                when a harness marker is set and only warn otherwise. \
-                Suspended in the pre-first-commit bootstrap window.",
+        notes: "Git guard applies the configured level. Git hooks apply it to \
+                marked agent sessions and warn for other users. The check starts \
+                after the first commit.",
     },
     KeySpec {
         path: "git.worktree_locations",
@@ -520,7 +520,7 @@ pub const SCHEMA: [KeySpec; 89] = [
         path: "git.commit_format",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
-        purpose: "Conventional-commit subject shape: `type(scope): description`.",
+        purpose: "The form of a conventional commit subject (`type(scope): description`).",
         notes: "Controls subject form and the blank line after it. Unknown \
                 conventional types and malformed breaking markers block. \
                 Required footers and subject length have their own checks.",
@@ -756,12 +756,8 @@ pub const SCHEMA: [KeySpec; 89] = [
         path: "git.work_records",
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
-        purpose: "Level of the adjustable work-record rules: the acceptance block bound to the reviewed commit and the journey criterion (SPC-013 R-80).",
-        notes: "There is no `off`: once work tracking is on the rules always \
-                run, at block or warn. The transition rules (a Blocker for \
-                blocked, a Closeout for cancelled, an acceptance block for \
-                complete) always block whatever this says. `codeflow update` \
-                rewrites a stale `off` to `warn` and keeps every other value.",
+        purpose: "Level of CI's evidence check for tasks serving an epic journey.",
+        notes: "Stale review, missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns.",
     },
     KeySpec {
         path: "git.work_planning",

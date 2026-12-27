@@ -1610,14 +1610,14 @@ fn integrate_merge_preserves_a_completed_tasks_acceptance_binding() {
     let policy: serde_json::Value =
         serde_json::from_slice(&std::fs::read(root.join(".codeflow/policy.json")).unwrap())
             .unwrap();
-    assert_eq!(policy["git"]["root_checkout_commits"], "block");
+    assert_eq!(policy["git"]["root_checkout_commits"], "warn");
     let linked = root.join(".worktrees/reviewed");
     git(
         &root,
         &["worktree", "add", linked.to_str().unwrap(), branch],
     );
     // Cargo blanks inherited harness markers. Set the actor explicitly so
-    // real installed hooks enforce the block policy on the merge candidate.
+    // real installed hooks judge the merge candidate as agent work.
     let landed = with_env(&mut Command::new(env!("CARGO_BIN_EXE_codeflow")))
         .args(["integrate", branch, "--into", LINE, "--merge"])
         .env("CLAUDECODE", "1")

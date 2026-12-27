@@ -264,12 +264,9 @@ fn task_line_values_the_body_selects_never_reach_the_log() {
     assert!(result.1.contains("tracked TSK-001"), "{}", result.1);
 }
 
-/// One task for each pull request is a rule of form: as shipped it prints a
-/// note that says which task the checks use, and the pull request goes on.
-/// At `block` the same body is refused. A body that names no work at all is
-/// refused at both levels, since no check could be bound to anything.
+/// Task line form warns and the branch's task supplies the work record.
 #[test]
-fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
+fn a_task_line_fault_warns_at_both_configured_levels() {
     const SHIPPED: &str = "\"product_paths\": [\"src/**\"]";
     let work = [("src/lib.rs", "pub fn r() {}\n")];
     let bodies = [
@@ -281,32 +278,28 @@ fn one_task_for_each_pull_request_warns_as_shipped_and_refuses_at_block() {
         ("Task: TSK-001, TSK-002", "not a list of distinct epics"),
         ("No line.", "no `Task:` line"),
     ];
-    for (level, code) in [("", 0), (", \"pr_one_task\": \"block\"", 1)] {
+    for level in ["", ", \"pr_one_task\": \"block\""] {
         let dir = tracked_repo(&format!("{SHIPPED}{level}"));
         let root = dir.path();
         branch_with(root, "fix/TSK-001-repair", &work);
         for (task_line, finding) in bodies {
             let (exit, out) = ci(root, "fix/TSK-001-repair", &body(task_line));
-            assert_eq!(exit, code, "{task_line}{level}: {out}");
+            assert_eq!(exit, 0, "{task_line}{level}: {out}");
             assert!(out.contains(finding), "{task_line}{level}: {out}");
             let note = out.contains("lifecycle invariant work.one_task (warn)")
                 && out.contains("judge this pull request by the task its branch carries");
-            assert_eq!(note, code == 0, "{task_line}{level}: {out}");
-            // The refusal comes from the level, so it names the command.
-            let named = out.contains(LIGHTER_RULES);
-            assert_eq!(named, code == 1, "{task_line}{level}: {out}");
+            assert!(note, "{task_line}{level}: {out}");
         }
         branch_with(root, "fix/repair", &work);
         let unnamed = ci(root, "fix/repair", &body("No line."));
-        assert_blocks(&unnamed, "work without a name", "no `Task:` line");
+        assert_blocks(&unnamed, "product work without a journey", "needs a task with a journey criterion");
+        assert!(unnamed.1.contains("work.one_task (warn)"), "{}", unnamed.1);
         assert!(!unnamed.1.contains(LIGHTER_RULES), "{}", unnamed.1);
     }
 }
 
-/// The command stands only where it helps: a second new record is refused by
-/// the level, a secret-scan exemption is refused at every level.
 #[test]
-fn only_a_refusal_by_the_one_task_level_names_the_lighter_rules() {
+fn a_second_record_warns_and_an_unbound_secret_scan_exemption_blocks() {
     let dir = tracked_repo("\"product_paths\": [\"src/**\"], \"pr_one_task\": \"block\"");
     let root = dir.path();
     let other = task("TSK-009", "fix", "todo");
@@ -319,8 +312,8 @@ fn only_a_refusal_by_the_one_task_level_names_the_lighter_rules() {
         ],
     );
     let second = ci(root, "fix/TSK-001-repair", &body("Task: TSK-001"));
-    assert_blocks(&second, "a second record", "only its own standalone task");
-    assert!(second.1.contains(LIGHTER_RULES), "{}", second.1);
+    assert_passes(&second, "a second record");
+    assert!(second.1.contains("only its own standalone task"), "{}", second.1);
 
     branch_with(root, "fix/exemption", &[(".gitleaksignore", "# notes\n")]);
     let two = body("Task: TSK-001\nTask: TSK-002");
@@ -328,15 +321,6 @@ fn only_a_refusal_by_the_one_task_level_names_the_lighter_rules() {
     assert_blocks(&exemption, "an exemption", "the body has 2 `Task:` lines");
     assert!(!exemption.1.contains(LIGHTER_RULES), "{}", exemption.1);
 
-    // The first line counts where the branch carries no task. When it is no
-    // id, `warn` refuses the pull request too, so the command would not help.
-    branch_with(root, "fix/unnamed", &[("src/lib.rs", "pub fn u() {}\n")]);
-    for (first, helps) in [("a small fix", false), ("TSK-002", true)] {
-        let lines = body(&format!("Task: {first}\nTask: TSK-001"));
-        let refused = ci(root, "fix/unnamed", &lines);
-        assert_blocks(&refused, first, "the body has 2 `Task:` lines");
-        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
-    }
 }
 
 /// TSK-1040 (Codex round 05): a task-named change confined to
@@ -513,7 +497,8 @@ fn each_class_passes_and_an_unclassified_pull_request_blocks() {
         "docs/typo",
         &body("Task: none: fix a typo in the guide"),
     );
-    assert_blocks(&direct, "unnamed docs", "is neither");
+    assert_passes(&direct, "unnamed docs");
+    assert!(direct.1.contains("is neither"), "{}", direct.1);
 
     branch_with(root, "plan/next", &[("docs/plan/next.md", "# Next\n")]);
     let planning = ci(root, "plan/next", &body("Task: EPC-001"));
@@ -817,21 +802,16 @@ fn landed_epic_line(root: &Path) -> &'static str {
     line
 }
 
-/// On an epic's own line the first epic named counts at `warn`. The refusal
-/// names the lighter rules only where that epic is the line's own, since a
-/// wrong one is refused at `warn` too.
 #[test]
-fn a_line_that_names_a_wrong_epic_first_gets_no_hint() {
+fn a_verified_line_uses_its_epic_and_warns_about_a_mismatched_task_line() {
     let dir = tracked_repo(DEFAULT_POLICY);
     let root = dir.path();
     let line = landed_epic_line(root);
-    for (lines, helps) in [
-        ("Task: EPC-002\nTask: EPC-001", false),
-        ("Task: EPC-001\nTask: EPC-002", true),
-    ] {
-        let refused = ci(root, line, &body(lines));
-        assert_blocks(&refused, lines, "the body has 2 `Task:` lines");
-        assert_eq!(refused.1.contains(LIGHTER_RULES), helps, "{}", refused.1);
+    for lines in ["Task: EPC-002\nTask: EPC-001", "Task: EPC-001\nTask: EPC-002"] {
+        let result = ci(root, line, &body(lines));
+        assert_passes(&result, lines);
+        assert!(result.1.contains("the body has 2 `Task:` lines"), "{}", result.1);
+        assert!(result.1.contains("class: epic integration line of EPC-001"), "{}", result.1);
     }
 }
 
@@ -1023,22 +1003,25 @@ fn a_pull_request_cannot_switch_tracking_off_for_itself() {
 }
 
 #[test]
-fn a_pr_that_names_no_task_or_epic_is_refused_whatever_it_touches() {
+fn an_unclassified_request_warns_and_product_work_needs_a_journey() {
     let dir = tracked_repo(DEFAULT_POLICY);
     for path in ["docs/plan/next.md", "docs/guide.md", "src/new.rs"] {
         branch_with(dir.path(), "plan/next", &[(path, "change\n")]);
         for line in ["", "Task:", "Task: none: small work"] {
-            assert_blocks(
-                &ci(dir.path(), "plan/next", &body(line)),
-                path,
-                "work.classification",
-            );
+            let result = ci(dir.path(), "plan/next", &body(line));
+            assert!(result.1.contains("class: code"), "{}", result.1);
+            assert!(result.1.contains("work.one_task (warn)"), "{}", result.1);
+            if path.starts_with("src/") {
+                assert_blocks(&result, path, "needs a task with a journey criterion");
+            } else {
+                assert_passes(&result, path);
+            }
         }
     }
 }
 
 #[test]
-fn tracking_inactive_requires_a_named_unit_and_rejects_placeholders() {
+fn tracking_inactive_warns_about_missing_or_invalid_unit_names() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -1077,9 +1060,9 @@ fn tracking_inactive_requires_a_named_unit_and_rejects_placeholders() {
         "Task: `unclosed unit",
         "Task: unclosed unit`",
     ] {
-        let refused = ci(root, "docs/unit", &body(line));
-        assert_blocks(&refused, line, "work.classification");
-        assert!(refused.1.contains(LIGHTER_RULES), "{line}: {}", refused.1);
+        let result = ci(root, "docs/unit", &body(line));
+        assert_passes(&result, line);
+        assert!(result.1.contains("work.one_task (warn)"), "{line}: {}", result.1);
     }
 }
 

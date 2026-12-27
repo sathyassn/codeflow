@@ -1373,11 +1373,7 @@ fn run_checks(args: &CiArgs) -> i32 {
             args.blocking_rules_out.as_deref(),
         );
         let body = adopter::supply_sections(adoption.profile.as_ref(), body);
-        let class = if matches!(work_class, Some(classification::Class::Code)) {
-            ChangeClass::CODE
-        } else {
-            change.unwrap_or(ChangeClass::CODE)
-        };
+        let class = change.unwrap_or(ChangeClass::CODE);
         // The hosted workflows pass the base as a commit id, so the branch
         // the pull request merges into (`--into`, or the host's PR-target
         // environment) decides protection as much as a named base does.
@@ -1635,7 +1631,6 @@ fn work_checks<'a>(
         classification::cancellation_push_check(root, branch, range_parts.as_ref(), tagged);
         classification::branch_journey(
             root,
-            git,
             branch,
             range_parts.as_ref(),
             stacked,

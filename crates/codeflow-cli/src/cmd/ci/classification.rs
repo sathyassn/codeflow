@@ -520,7 +520,6 @@ pub(super) fn bodyless_line_check(
 /// classification rules wait for the body.
 pub(super) fn branch_journey(
     root: &Path,
-    git: &GitPolicy,
     branch: &str,
     range: Option<&Range<'_>>,
     stacked: &[codeflow_core::workgraph::work_start::ReviewedPin],
@@ -574,7 +573,7 @@ pub(super) fn branch_journey(
         }
     };
     match journey_paths(root, range.base, range.head, stack.as_deref()) {
-        Ok(files) => journey(root, git, &task_id, range.head, &files, tagged),
+        Ok(files) => journey(root, &task_id, range.head, &files, tagged),
         Err(error) => push_unlisted(tagged, &error),
     }
 }
@@ -611,13 +610,12 @@ fn journey_paths(
 /// The journey rule for a pull request's task over its whole range.
 fn range_journey(
     root: &Path,
-    git: &GitPolicy,
     task_id: &str,
     range: &Range<'_>,
     tagged: &mut Vec<super::TaggedViolation>,
 ) {
     match journey_paths(root, range.base, range.head, None) {
-        Ok(paths) => journey(root, git, task_id, range.head, &paths, tagged),
+        Ok(paths) => journey(root, task_id, range.head, &paths, tagged),
         Err(error) => push_unlisted(tagged, &error),
     }
 }
@@ -738,7 +736,6 @@ pub(super) fn dispatch(
         return None;
     }
     let files: Vec<GitName> = changes.iter().map(|(_, path)| path.clone()).collect();
-    selection_check(root, branch, range, &files, tagged);
     let amendment_problem =
         |files: &[GitName]| amendment::range_problem_at(root, range.base, range.head, files);
     let epic_problem = |epic: &str| amendment::epic_problem(root, range.base, range.head, epic);
@@ -766,16 +763,42 @@ pub(super) fn dispatch(
         main_sync: &|epic: &str| main_sync(root, range, trusted, epic),
         one_task: git.pr_one_task_level(),
     };
-    if let Some(note) = one_task_note(&input) {
-        push_one_task(tagged, input.one_task, note);
-    }
-    let class = match judged_class(&input, (root, range), &changes, release) {
+    let checked = if let Some(Ok(epic)) = &input.epic_line {
+        if release.is_none() && !input.root_branch && !is_secret_scan_exemption(&files) {
+            let (named, fault) = one_task(&input);
+            if let Some(fault) = fault {
+                push_one_task(tagged, PolicyLevel::Warn, fault);
+            } else if named != Some(TaskLine::Epic(epic.clone())) {
+                push_one_task(
+                    tagged,
+                    PolicyLevel::Warn,
+                    format!("the `Task:` line does not match the verified line's {epic}"),
+                );
+            }
+            Ok(Class::EpicLine(epic.clone()))
+        } else {
+            judged_class(&input, (root, range), &changes, release)
+        }
+    } else {
+        if let Some(note) = one_task_note(&input) {
+            push_one_task(tagged, input.one_task, note);
+        }
+        judged_class(&input, (root, range), &changes, release)
+    };
+    let class = match checked {
         Ok(class) => class,
         Err(reason)
             if release.is_none()
                 && !is_secret_scan_exemption(&files)
                 && !branch.starts_with("integration/")
-                && matches!(reason.as_str(), NO_LINE | NOT_AN_ID | SEVERAL_TASKS) =>
+                && matches!(
+                    reason.as_str(),
+                    NO_LINE
+                        | NOT_AN_ID
+                        | SEVERAL_TASKS
+                        | amendment::MISSING_EPIC_RECORD
+                        | amendment::MISSING_TASK_RECORD
+                ) =>
         {
             push_one_task(
                 tagged,
@@ -794,13 +817,16 @@ pub(super) fn dispatch(
             return None;
         }
     };
+    if !matches!(&class, Class::PlanningOnly { .. }) || !branch.starts_with("plan/") {
+        selection_check(root, branch, range, &files, tagged);
+    }
+    if branch.starts_with("spike/") {
+        spike_paths(class.task_id().unwrap_or_default(), &files, tagged);
+    }
     announce(&class, epic_line.as_ref(), &task_shown(root, range, &input));
     match &class {
         Class::Code => {
-            if branch.starts_with("spike/") {
-                spike_paths("", &files, tagged);
-            }
-            range_journey(root, git, "", range, tagged);
+            range_journey(root, "", range, tagged);
         }
         Class::Tracked { task_id } | Class::SecretScanExemption(ExemptionWork::Task(task_id)) => {
             let anchor = Anchor {
@@ -813,10 +839,10 @@ pub(super) fn dispatch(
                 exemption: class.is_secret_scan_exemption(),
             };
             tracked(root, task_id, anchor, &files, &changes, tagged);
-            range_journey(root, git, task_id, range, tagged);
+            range_journey(root, task_id, range, tagged);
         }
         Class::ReleaseIntegration { task_id } => {
-            range_journey(root, git, task_id, range, tagged);
+            range_journey(root, task_id, range, tagged);
         }
         _ => {}
     }
@@ -1098,7 +1124,7 @@ fn selection_check(
     let touches_records = files
         .iter()
         .any(|file| file.starts_with(b"project-management/"));
-    if touches_records && !branch.starts_with("plan/") {
+    if touches_records {
         match codeflow_core::workgraph::readiness::selections_in_range(root, range.base, range.head)
         {
             Ok(selected) => {
@@ -1197,10 +1223,6 @@ fn tracked(
     tagged: &mut Vec<super::TaggedViolation>,
 ) {
     let Anchor { branch, head, .. } = anchor;
-    // A spike branch's scope is known even when its records cannot be read.
-    if branch.starts_with("spike/") {
-        spike_paths(task_id, files, tagged);
-    }
     task_record_additions(root, task_id, anchor, changes, tagged);
     // A range of planning records only that corrects a completed
     // standalone task, named by the Task line or followed up by the task
@@ -1344,11 +1366,10 @@ fn spike_paths(task_id: &str, files: &[GitName], tagged: &mut Vec<super::TaggedV
 }
 
 /// A range touching the adopter-facing path set belongs to a task with a
-/// journey criterion or one serving its epic's journey (R-53), at the
-/// `git.work_records` level. The task is read at the head.
+/// journey criterion or one serving its epic's journey (R-53). The task is
+/// read at the head.
 fn journey(
     root: &Path,
-    git: &GitPolicy,
     task_id: &str,
     head: &str,
     files: &[String],
@@ -1388,7 +1409,7 @@ fn journey(
             sha: None,
             violation: Violation::new(
                 JOURNEY_RULE,
-                git.work_records_level(),
+                PolicyLevel::Block,
                 message,
                 codeflow_core::remedy::JOURNEY_CRITERION
                     .with(&[("path", &format!("project-management/tasks/{task_id}.md"))]),
@@ -1695,12 +1716,10 @@ mod tests {
         assert!(tagged[0].violation.message.contains(r"caf\xe9.md"));
 
         let dir = tempfile::tempdir().unwrap();
-        let git = GitPolicy::default();
         let mut tagged = Vec::new();
         let plain_text = plain.rule_text().unwrap().to_string();
         journey(
             dir.path(),
-            &git,
             "TSK-001",
             "HEAD",
             &[plain_text],

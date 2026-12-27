@@ -109,10 +109,14 @@ fn hooked_merge_refuses_root_and_lands_from_a_linked_worktree() {
     );
     assert!(init.status.success(), "{}", text(&init));
     assert!(root.join(".codeflow/git-hooks/pre-merge-commit").is_file());
-    let policy: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(root.join(".codeflow/policy.json")).unwrap())
-            .unwrap();
-    assert_eq!(policy["git"]["root_checkout_commits"], "block");
+    let policy_path = root.join(".codeflow/policy.json");
+    let mut policy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&policy_path).unwrap()).unwrap();
+    assert_eq!(policy["git"]["root_checkout_commits"], "warn");
+    policy["git"]["root_checkout_commits"] = "block".into();
+    std::fs::write(&policy_path, serde_json::to_vec_pretty(&policy).unwrap()).unwrap();
+    git(&["add", ".codeflow/policy.json"]);
+    git(&["commit", "-m", "chore: require a worktree for agent commits"]);
     git(&["checkout", "-b", "integration/landing"]);
     git(&["checkout", "-b", "feat/reviewed"]);
     std::fs::write(root.join("feature.txt"), "reviewed\n").unwrap();

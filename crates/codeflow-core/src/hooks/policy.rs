@@ -597,13 +597,8 @@ pub struct GitPolicy {
     /// shipped policy file does not list it, so an older binary never meets
     /// the key.
     pub pr_body_max_words: u32,
-    /// The level of the adjustable work-record rules of SPC-013 R-80: the
-    /// acceptance block bound to the reviewed commit and the journey
-    /// criterion for adopter-facing ranges. Accepts `block` or `warn` only;
-    /// `off` does not exist (R-81). Default `block`. The transition rules
-    /// (Blocker, cancellation, acceptance block on completion) always block
-    /// and are not governed by this key. Read it through
-    /// [`GitPolicy::work_records_level`].
+    /// The level of CI's evidence check for tasks serving an epic journey.
+    /// Read it through [`GitPolicy::work_records_level`].
     pub work_records: PolicyLevel,
     /// The level of the planning checks `work start` and `codeflow ci` run
     /// once per task, on any work prefix (TSK-133): the visible workgraph is
