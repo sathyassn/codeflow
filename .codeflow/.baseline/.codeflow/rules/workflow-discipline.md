@@ -251,6 +251,11 @@ allows. Adopted push and CI
 gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.
 
+Before changing a name, guide or skill, search for tests that cite the old or new name,
+a quoted sentence, a line count, a checksum, or a list naming the file or function.
+This search needs no build. Run those tests before the change joins another branch.
+If a build cannot run, name the tests as owed in the handover and wait for them to pass.
+
 ## Tests and time
 
 A test must give the same answer on a fast and on a slow machine, and nobody
