@@ -459,3 +459,74 @@ fn the_refusal_names_a_way_that_passes() {
     }
     verdicts.check();
 }
+
+/// The refusal says in one sentence what was stopped and names the same file
+/// in the session's own folder, where the edit was meant to land (TSK-1836).
+#[test]
+fn the_refusal_names_the_same_file_in_the_own_folder() {
+    let f = Fixture::new();
+    let mut missing = Vec::new();
+    for (own, target, same) in [
+        // A worktree session that wrote into the main folder.
+        (&f.w, f.root.join("src/new.rs"), f.w.join("src/new.rs")),
+        // A sister worktree, in folders that do not exist yet.
+        (&f.w, f.x.join("a/b/new.rs"), f.w.join("a/b/new.rs")),
+        // A main-folder session that wrote into a worktree.
+        (&f.root, f.w.join("README.md"), f.root.join("README.md")),
+    ] {
+        let out = f.write(own, &target);
+        let err = String::from_utf8_lossy(&out.stderr);
+        let named = format!("the same file there is `{}`", same.display());
+        if out.status.code() != Some(2) || !err.contains(&named) {
+            missing.push(format!("{}: {named} missing: {err}", target.display()));
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}
+
+/// A hook input the guard cannot read refuses the edit, also in a worktree
+/// whose own files would pass (TSK-1836).
+#[test]
+fn an_input_that_cannot_be_read_refuses() {
+    let f = Fixture::new();
+    let own = f.w.join("README.md");
+    let mut verdicts = Verdicts::default();
+    verdicts.passes("readable", &f.write(&f.w, &own));
+    for (case, payload) in [
+        ("not JSON", "{\"tool_name\": \"Write\", ".to_string()),
+        ("not an object", "[]".to_string()),
+        (
+            "no tool_input",
+            json!({"tool_name": "Write", "cwd": f.w}).to_string(),
+        ),
+        (
+            "no path",
+            json!({"tool_name": "Write", "cwd": f.w, "tool_input": {"content": "x"}}).to_string(),
+        ),
+        (
+            "empty cwd",
+            json!({"tool_name": "Write", "cwd": "",
+                "tool_input": {"file_path": own, "content": "x"}})
+            .to_string(),
+        ),
+        (
+            "truncated",
+            json!({"tool_name": "Write", "cwd": f.w, "tool_input_truncated": true,
+                "tool_input": {"file_path": own, "content": "x"}})
+            .to_string(),
+        ),
+    ] {
+        let mut cmd = codeflow();
+        cmd.args(["hook", "edit-guard", "--contract", "3"])
+            .current_dir(&f.w)
+            .env("HOME", f.temp.path())
+            .env("USERPROFILE", f.temp.path())
+            .env("CLAUDE_PROJECT_DIR", &f.w);
+        let out = run_with_stdin(&mut cmd, &payload);
+        let err = String::from_utf8_lossy(&out.stderr);
+        if out.status.code() != Some(2) || !err.contains("cannot inspect edit payload") {
+            verdicts.0.push(format!("should refuse: {case}: {out:?}"));
+        }
+    }
+    verdicts.check();
+}

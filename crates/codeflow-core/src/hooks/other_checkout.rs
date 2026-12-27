@@ -49,6 +49,17 @@ pub struct Crossing {
 }
 
 impl Crossing {
+    /// The same file in the session's own checkout: the target's place in
+    /// the other checkout, under the own one.
+    #[must_use]
+    pub fn same_file(&self) -> Option<PathBuf> {
+        self.target
+            .strip_prefix(&self.other)
+            .ok()
+            .filter(|relative| !relative.as_os_str().is_empty())
+            .map(|relative| self.own.join(relative))
+    }
+
     /// The finding, at the level the shared repository's policy sets.
     #[must_use]
     pub fn violation(&self, level: PolicyLevel) -> Violation {
@@ -56,12 +67,16 @@ impl Crossing {
             self.own.display().to_string(),
             self.other.display().to_string(),
         );
+        let here = self
+            .same_file()
+            .map(|same| format!("; the same file there is `{}`", same.display()))
+            .unwrap_or_default();
         Violation::new(
             RULE,
             level,
             format!(
-                "file edit targets `{}` in `{other}`, another checkout of this repository; \
-                 this session's own work folder is `{own}`",
+                "the file edit of `{}` lands in `{other}`, another checkout of this \
+                 repository, instead of `{own}`, where this session works{here}",
                 self.target.display()
             ),
             crate::remedy::OTHER_CHECKOUT_WRITE.with(&[("other", &other), ("own", &own)]),
@@ -386,4 +401,34 @@ fn find(
         found.extend(crossing);
     }
     Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn crossing(target: &str) -> Crossing {
+        Crossing {
+            target: PathBuf::from(target),
+            other: PathBuf::from("/repo"),
+            own: PathBuf::from("/repo/.worktrees/w"),
+        }
+    }
+
+    #[test]
+    fn the_same_file_is_named_under_the_own_checkout() {
+        assert_eq!(
+            crossing("/repo/src/a/new.rs").same_file(),
+            Some(PathBuf::from("/repo/.worktrees/w/src/a/new.rs"))
+        );
+        // The other checkout itself has no file to name.
+        assert_eq!(crossing("/repo").same_file(), None);
+        let message = crossing("/repo/README.md")
+            .violation(PolicyLevel::Block)
+            .message;
+        assert!(
+            message.contains("the same file there is `/repo/.worktrees/w/README.md`"),
+            "{message}"
+        );
+    }
 }
