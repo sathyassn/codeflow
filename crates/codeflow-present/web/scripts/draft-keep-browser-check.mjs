@@ -10,8 +10,9 @@
 //               its draft, and the agent sees a `session_reopened` line
 //   owner       the owning process ends and the service closes the session;
 //               `present show` brings the draft back
-//   two windows two windows of the same review each save a note; both
-//               notes are kept and the page says so
+//   one writer  the window opened last writes; another window turns
+//               read-only at its next save or focus, keeps its words on
+//               screen and sends nothing; Edit here loads the saved draft
 //   not saved   a save that fails says so in the page, and closing then asks
 //   private     draft.json is readable by its owner only, and no log of
 //               the run holds the words
@@ -21,7 +22,8 @@
 // rule reads `SessionStore::holds_unsent_draft`, which the Rust tests cover.
 //
 // Every case runs, so one failure does not hide the next. Before A1 the
-// window, close, owner, two-window and not-saved cases fail.
+// window, close, owner and not-saved cases fail; before the one-writer
+// rule the one-writer and reload cases fail.
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -38,6 +40,7 @@ const codeflow = codeflowBinary(repoRoot);
 const QUIT_BOUND_MS = 15_000 + 25_000 + 15_000;
 const NOTE = "Kept after the window closed.";
 const SUMMARY = "Name the owner of each step.";
+const READ_ONLY_TEXT = "This review is open in another window. You can go on here with Edit here.";
 
 const runRoot = await mkdtemp(join(tmpdir(), "cfdraft-"));
 const project = join(runRoot, "project");
@@ -124,50 +127,52 @@ try {
     await expectReview(await reviewPage());
   });
 
-  await runCase("two windows of the same review", async () => {
+  // One window writes: the window that opened the review last. Before the
+  // rule, the first window's next save merged into the second window's
+  // draft; now it turns read-only, keeps its words on screen and sends
+  // nothing, and Edit here loads the saved draft.
+  await runCase("the window opened last writes, and the other turns read-only", async () => {
     const id = open(document);
     const first = await reviewPage();
-    const shown = run(codeflow, ["present", "show", id]);
-    if (!/opened a window for/u.test(shown)) throw new Error(`present show did not open a second window: ${shown}`);
-    const second = await reviewPage(first);
     await saveNote(first, "From the first window.");
-    await saveNote(second, "From the second window.");
-    await second.getByTestId("toast").filter({ hasText: "This review was also changed in another window. Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
-    await second.reload();
-    await second.locator("#cf-comment-toggle").waitFor({ state: "visible" });
-    await openNotes(second);
-    const bodies = await second.getByTestId("note-row").allInnerTexts();
-    for (const body of ["From the first window.", "From the second window."]) {
-      if (!bodies.some((row) => row.includes(body))) throw new Error(`the later save lost "${body}": ${JSON.stringify(bodies)}`);
-    }
-  });
-
-  // R5: before the repair the second window took in only the notes of the
-  // first, so its next change erased the first window's form answer.
-  await runCase("a merge keeps the other window's form answer through the next change", async () => {
-    const id = open(await formsDocument());
-    const first = await reviewPage();
+    await waitSaved(first);
     run(codeflow, ["present", "show", id]);
     const second = await reviewPage(first);
-    await first.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").fill("30");
-    await waitSaved(first);
     await saveNote(second, "From the second window.");
-    await second.getByTestId("toast").filter({ hasText: "Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
-    await saveNote(second, "A later note from the second window.");
     await waitSaved(second);
-    const kept = await serviceDraft(second);
-    if (!Object.values(kept?.forms ?? {}).some((form) => form.values?.["keep-days"] === 30)) {
-      throw new Error(`the second window's next save erased the form answer: ${JSON.stringify(kept?.forms)}`);
+    await saveNote(first, "Only in the first window.");
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
+    const rows = await first.getByTestId("note-row").allInnerTexts();
+    if (!rows.some((row) => row.includes("Only in the first window."))) throw new Error(`the read-only window lost its words: ${JSON.stringify(rows)}`);
+    if (await first.locator("#cf-review-instruction").getAttribute("readonly") === null) throw new Error("the summary can still be changed in the read-only window");
+    if (!await first.getByTestId("submit-all").isDisabled()) throw new Error("the read-only window can still send");
+    if (!await first.getByTestId("end-review").isDisabled()) throw new Error("the read-only window can still end the review");
+    await delay(1_000);
+    const kept = await serviceDraft(id);
+    const bodies = (kept?.notes ?? []).map((note) => note.body);
+    if (bodies.includes("Only in the first window.")) throw new Error(`the read-only window's words reached the draft: ${JSON.stringify(bodies)}`);
+    for (const body of ["From the first window.", "From the second window."]) {
+      if (!bodies.includes(body)) throw new Error(`the saved draft lost "${body}": ${JSON.stringify(bodies)}`);
     }
-    if (await second.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").inputValue() !== "30") {
-      throw new Error("the merged form answer is not in the second window");
-    }
+
+    // Edit here: the saved draft comes back and this window writes.
+    await first.getByTestId("edit-here").click();
+    await first.getByTestId("other-window").waitFor({ state: "detached", timeout: 10_000 });
+    const loaded = await first.getByTestId("note-row").allInnerTexts();
+    if (!loaded.some((row) => row.includes("From the second window."))) throw new Error(`Edit here did not load the saved draft: ${JSON.stringify(loaded)}`);
+    await saveNote(first, "Written after Edit here.");
+    await waitSaved(first);
+    if (!(await serviceDraft(id))?.notes?.some((note) => note.body === "Written after Edit here.")) throw new Error("the window that chose Edit here does not write");
+
+    // The second window learns it at the focus.
+    await second.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await second.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
   });
 
   // R2: before the repair one failed load at the start turned saving off
   // for the life of the page, and said nothing.
   await runCase("a failed first load is tried again, and the page says what is not saved", async () => {
-    open(document);
+    const id = open(document);
     const page = await reviewPage();
     let refused = 0;
     await page.route("**/app/api/draft/load", async (route) => {
@@ -181,7 +186,7 @@ try {
     await saveNote(page, "Written while the load failed.");
     await page.getByTestId("draft-save-state").filter({ hasText: "Draft notes are sent only when you submit this review." }).waitFor({ timeout: 20_000 });
     await waitSaved(page);
-    const kept = await serviceDraft(page);
+    const kept = await serviceDraft(id);
     if (!kept?.notes?.some((note) => note.body === "Written while the load failed.")) throw new Error(`the note never reached the service: ${JSON.stringify(kept)}`);
   });
 
@@ -203,60 +208,29 @@ try {
     await page.getByTestId("draft-save-state").filter({ hasText: "Pictures and form answers are not saved yet." }).waitFor({ timeout: 5_000 });
   });
 
-  // R3: before the repair a reload took the service's draft alone once
-  // another window had moved its version on, and dropped this window's
-  // notes that never reached the service.
-  await runCase("a reload keeps unsaved notes after another window saved", async () => {
+  // A reload of a window whose save failed, after another window saved:
+  // the words it never saved stay on screen, read-only, and nothing of
+  // either window is merged.
+  await runCase("a reload shows unsaved words read-only after another window saved", async () => {
     const id = open(document);
     const first = await reviewPage();
-    run(codeflow, ["present", "show", id]);
-    const second = await reviewPage(first);
     await first.route("**/app/api/draft/save", (route) => route.fulfill({ status: 500, contentType: "text/plain", body: "the draft could not be saved" }));
     await saveNote(first, "Not saved by the first window.");
     await first.getByTestId("draft-save-state").filter({ hasText: "Your draft is not saved yet." }).waitFor({ timeout: 10_000 });
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
     await saveNote(second, "Saved by the second window.");
     await waitSaved(second);
     await first.unroute("**/app/api/draft/save");
     await first.reload();
     await first.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     await openNotes(first);
+    await first.getByTestId("other-window").filter({ hasText: READ_ONLY_TEXT }).waitFor({ timeout: 10_000 });
     const rows = await first.getByTestId("note-row").allInnerTexts();
-    for (const body of ["Not saved by the first window.", "Saved by the second window."]) {
-      if (!rows.some((row) => row.includes(body))) throw new Error(`the reload lost "${body}": ${JSON.stringify(rows)}`);
-    }
-  });
-
-  // R4: before the repair, when both windows changed the same note or the
-  // summary, the later save kept one version and the page still said both
-  // were kept.
-  await runCase("both versions of the same note and summary are kept", async () => {
-    const id = open(document);
-    const first = await reviewPage();
-    await saveNote(first, "The shared note.");
-    await waitSaved(first);
-    run(codeflow, ["present", "show", id]);
-    const second = await reviewPage(first);
-    await openNotes(second);
-    const edit = async (page, body, summary) => {
-      await openNotes(page);
-      await page.getByTestId("note-edit").first().click();
-      await page.getByTestId("composer-text").fill(body);
-      await page.getByTestId("composer-save").click();
-      await page.getByTestId("composer").waitFor({ state: "detached" });
-      await page.locator("#cf-review-instruction").fill(summary);
-    };
-    await edit(first, "The first window's words.", "Summary from the first window.");
-    await waitSaved(first);
-    await edit(second, "The second window's words.", "Summary from the second window.");
-    await second.getByTestId("toast").filter({ hasText: "Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
-    const rows = await second.getByTestId("note-row").allInnerTexts();
-    if (!rows.some((row) => row.includes("The second window's words."))) throw new Error(`this window's words are gone: ${JSON.stringify(rows)}`);
-    const copy = rows.find((row) => row.includes("The first window's words."));
-    if (!copy) throw new Error(`the other window's words are gone: ${JSON.stringify(rows)}`);
-    if (!copy.includes("From another window")) throw new Error(`the other window's note is not marked: ${copy}`);
-    if (await second.locator("#cf-review-instruction").inputValue() !== "Summary from the second window.") throw new Error("this window's summary changed");
-    const beside = await second.getByTestId("other-instruction").innerText();
-    if (!beside.includes("Summary from the first window.")) throw new Error(`the other summary is not shown: ${beside}`);
+    if (!rows.some((row) => row.includes("Not saved by the first window."))) throw new Error(`the reload lost the unsaved words: ${JSON.stringify(rows)}`);
+    await delay(1_000);
+    const bodies = ((await serviceDraft(id))?.notes ?? []).map((note) => note.body);
+    if (bodies.join("|") !== "Saved by the second window.") throw new Error(`the saved draft changed: ${JSON.stringify(bodies)}`);
   });
 
   // R6: before the repair End review did not see a form answer that was
@@ -415,11 +389,12 @@ async function waitSaved(page) {
 }
 
 // The draft the service holds for the page's session.
-async function serviceDraft(page) {
-  return page.evaluate(async () => {
-    const response = await fetch("/app/api/draft/load", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: "{}" });
-    return (await response.json()).draft;
-  });
+// The draft as the service keeps it, read from its file: loading it through
+// the page would make the reading window the one that writes.
+async function serviceDraft(id) {
+  const file = (await find(runRoot, "draft.json")).find((path) => path.includes(id));
+  if (!file) return null;
+  return JSON.parse(await readFile(file, "utf8")).draft ?? null;
 }
 
 function open(document) {
