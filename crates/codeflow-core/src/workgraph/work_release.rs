@@ -508,9 +508,16 @@ pub fn release(
                 .map_err(|error| stopped(error, "move files aside in"))?;
             ensure_paths_still_empty(&work.path, expected_snapshot, &aside)
                 .map_err(|error| stopped(error, "look once more at"))?;
+            // Every later failure names the list, which stays with the copies.
+            let with_list = |error: String| {
+                format!(
+                    "{error}; the files moved aside are kept, and the list of moved copies is {}",
+                    crate::git::display_path(&aside.list)
+                )
+            };
             git(&work.path, &["reset", "--hard", "--quiet", "HEAD"]).map_err(|error| {
                 ReleaseError::with_state(
-                    error,
+                    with_list(error),
                     recovery_bundles.clone(),
                     completed_steps.clone(),
                     format!("reset worktree '{}'", crate::git::display_path(&work.path)),
@@ -518,7 +525,7 @@ pub fn release(
             })?;
             let left = finish_after_reset(&work.path, &aside).map_err(|error| {
                 ReleaseError::with_state(
-                    error,
+                    with_list(error),
                     recovery_bundles.clone(),
                     completed_steps.clone(),
                     format!("clean worktree '{}'", crate::git::display_path(&work.path)),
@@ -1752,10 +1759,15 @@ struct MovedAside {
     /// Each moved path (as Git names it) and where its copy is.
     moved: Vec<(Vec<u8>, PathBuf)>,
     /// Copies that differ from the snapshot: someone saved again after the
-    /// check. They stay in `dir` and are named.
+    /// check. They are named; every copy stays in `dir` in any case.
     kept: Vec<String>,
-    /// Copies equal to the snapshot; the bundle holds their content.
-    same: Vec<PathBuf>,
+    /// The name list in `dir`: for each numbered copy its original path.
+    list: PathBuf,
+}
+
+/// The name of the numbered copy at position `at` of the name list.
+fn copy_name(at: usize) -> String {
+    format!("{:06}", at + 1)
 }
 
 /// Move every file the reset would rewrite (changed tracked files) and
@@ -1784,7 +1796,7 @@ fn move_aside(
         dir: dir.to_path_buf(),
         moved: Vec::new(),
         kept: Vec::new(),
-        same: Vec::new(),
+        list: dir.join("moved-files.json"),
     };
     if expected.is_empty() {
         return Ok(aside);
@@ -1801,13 +1813,30 @@ fn move_aside(
             crate::git::display_path(dir)
         )
     })?;
-    for path in expected.keys() {
+    // The name list goes first, so every numbered copy can be traced to its
+    // path whatever fails later. It stays with the copies.
+    let list: Vec<serde_json::Value> = expected
+        .keys()
+        .enumerate()
+        .map(|(at, path)| {
+            serde_json::json!({
+                "copy": copy_name(at),
+                "path": GitName::from_bytes(path).display().to_string(),
+                "path_bytes_base64": base64::engine::general_purpose::STANDARD.encode(path),
+            })
+        })
+        .collect();
+    let list_text = serde_json::to_vec_pretty(&list)
+        .map_err(|error| format!("cannot write the list of moved files: {error}"))?;
+    write_private(&aside.list, &list_text)?;
+    let list_shown = crate::git::display_path(&aside.list);
+    for (at, path) in expected.keys().enumerate() {
         let name = GitName::from_bytes(path);
         let fail = |aside: &MovedAside, why: String| {
             let not_back = move_back(worktree, aside);
             format!(
                 "refusing to reset worktree '{shown}': {why}; nothing was reset and the moved \
-                 files are back in place{}",
+                 files are back in place{}. The list of moved copies is {list_shown}",
                 if not_back.is_empty() {
                     String::new()
                 } else {
@@ -1834,7 +1863,7 @@ fn move_aside(
                 ));
             }
         }
-        let copy = dir.join(format!("{:06}", aside.moved.len() + 1));
+        let copy = dir.join(copy_name(at));
         match std::fs::rename(worktree.join(&rel), &copy) {
             Ok(()) => aside.moved.push((path.to_vec(), copy)),
             // Removed since the check: there is nothing to keep.
@@ -1849,9 +1878,7 @@ fn move_aside(
     }
     for (path, copy) in &aside.moved {
         let saved = expected[path.as_slice()];
-        if still_as_saved(copy, saved) {
-            aside.same.push(copy.clone());
-        } else {
+        if !still_as_saved(copy, saved) {
             aside.kept.push(format!(
                 "{} (saved again after the check; its new content is kept at {})",
                 GitName::from_bytes(path).display(),
@@ -1943,7 +1970,11 @@ fn ensure_paths_still_empty(
         if not_back.is_empty() {
             String::new()
         } else {
-            format!("; not moved back: {}", not_back.join(", "))
+            format!(
+                "; not moved back: {}. The list of moved copies is {}",
+                not_back.join(", "),
+                crate::git::display_path(&aside.list)
+            )
         }
     ))
 }
@@ -1985,16 +2016,13 @@ fn place_in_the_way(worktree: &Path, path: &[u8]) -> Option<String> {
     }
 }
 
-/// After the reset: drop the copies equal to the snapshot (the bundle holds
-/// them), remove folders the moves left empty, and name what stays: copies
-/// saved again after the check and untracked entries the bundle left out.
-/// Never removes a file in the worktree, so nothing the reset wrote is
-/// touched.
+/// After the reset: remove folders the moves left empty, and name what
+/// stays: the folder of moved copies with its name list, copies saved again
+/// after the check, and untracked entries the bundle left out. No moved copy
+/// is deleted, because an editor that holds one open can still write into
+/// it; the clean-up of old recovery folders removes them later. Never
+/// removes a file in the worktree, so nothing the reset wrote is touched.
 fn finish_after_reset(worktree: &Path, aside: &MovedAside) -> Result<Vec<String>, String> {
-    for copy in &aside.same {
-        let _ = std::fs::remove_file(copy);
-    }
-    let _ = std::fs::remove_dir(&aside.dir);
     let mut parents = BTreeSet::new();
     for (path, _) in &aside.moved {
         if let Ok(rel) = GitName::from_bytes(path).os_path() {
@@ -2015,7 +2043,15 @@ fn finish_after_reset(worktree: &Path, aside: &MovedAside) -> Result<Vec<String>
         worktree,
         &["ls-files", "--others", "--exclude-standard", "--directory", "-z"],
     )?;
-    let mut named = aside.kept.clone();
+    let mut named = Vec::new();
+    if !aside.moved.is_empty() {
+        named.push(format!(
+            "the files moved aside before the reset are kept in {} (list: {})",
+            crate::git::display_path(&aside.dir),
+            crate::git::display_path(&aside.list)
+        ));
+    }
+    named.extend(aside.kept.iter().cloned());
     named.extend(
         left.split(|byte| *byte == 0)
             .filter(|slice| !slice.is_empty())
@@ -3651,7 +3687,7 @@ mod tests {
         assert_eq!(aside.kept.len(), 2, "{:?}", aside.kept);
         assert!(aside.kept.iter().any(|entry| entry.contains("src/lib.rs")));
         assert!(aside.kept.iter().any(|entry| entry.contains("notes/draft.txt")));
-        assert_eq!(aside.same, [copy_of(&aside, "notes/other.txt")]);
+        assert!(copy_of(&aside, "notes/other.txt").is_file());
         assert!(!wt.join("src/lib.rs").exists() && !wt.join("notes/draft.txt").exists());
     }
 
@@ -3676,6 +3712,68 @@ mod tests {
         );
         // The moved copy could not go back over it, and is named.
         assert!(error.contains("not moved back"), "{error}");
+    }
+
+    #[test]
+    fn a6_the_name_list_is_written_first_and_every_copy_stays() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        write_file(&wt, "notes/draft.txt", "saved\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+
+        let mut moved = outcome.recovery_bundles[0].dir.clone().into_os_string();
+        moved.push(".moved");
+        let moved = PathBuf::from(moved);
+        let list: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(moved.join("moved-files.json")).unwrap())
+                .unwrap();
+        let entries = list.as_array().unwrap();
+        for entry in entries {
+            let copy = moved.join(entry["copy"].as_str().unwrap());
+            assert!(copy.is_file(), "{copy:?} must stay after the release");
+        }
+        let draft = entries
+            .iter()
+            .find(|entry| entry["path"] == "notes/draft.txt")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(moved.join(draft["copy"].as_str().unwrap())).unwrap(),
+            "saved\n"
+        );
+        assert!(
+            outcome
+                .left_in_place
+                .iter()
+                .any(|entry| entry.contains("moved-files.json")),
+            "{:?}",
+            outcome.left_in_place
+        );
+    }
+
+    #[test]
+    fn a6_a_failed_move_names_the_list() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "saved\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        // The folder on the way turns into a file: the move must stop.
+        std::fs::remove_file(wt.join("notes/draft.txt")).unwrap();
+        std::fs::remove_dir(wt.join("notes")).unwrap();
+        write_file(&wt, "notes", "a file now\n");
+        let holder = tempfile::tempdir().unwrap();
+        let moved = holder.path().join("moved");
+
+        let error = match move_aside(&wt, &payload.snapshot, &moved) {
+            Ok(_) => panic!("the move must stop"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("moved-files.json"), "{error}");
+        assert!(moved.join("moved-files.json").is_file());
     }
 
     #[test]

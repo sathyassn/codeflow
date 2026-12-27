@@ -66,7 +66,8 @@ pub enum WorkCommand {
     /// provenance and zero commits past its claim base, saving a verified
     /// recovery bundle if any linked worktree on it is dirty, and deleting the
     /// local branch (and with `--remote`, querying origin live and deleting
-    /// the origin branch).
+    /// the origin branch). A file saved in the moment between its last look
+    /// and the reset of a dirty worktree is still overwritten.
     Release {
         /// Stable task id.
         task_id: String,
