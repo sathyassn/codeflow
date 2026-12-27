@@ -595,7 +595,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "shortcut rule",
-                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, with its owner and follow-up task",
+                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up task and its owner",
             ),
             (
                 "shortcut never weakens a security control",
@@ -1515,7 +1515,7 @@ fn the_estimate_rule_is_agent_hours_left() {
             &base.join(template),
             &[(
                 "estimate row",
-                "| give an estimate | Give agent hours left with a basis; a day only where somebody outside sets it;",
+                "| give an estimate | Agent hours left with a basis; a day only if set from outside;",
             )],
         );
     }
