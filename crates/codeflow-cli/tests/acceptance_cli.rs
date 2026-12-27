@@ -719,6 +719,43 @@ fn a_task_request_refuses_finished_work_for_an_existing_sibling() {
 }
 
 #[test]
+fn a_task_request_refuses_a_sibling_recompleted_in_the_range() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/sibling.rs", "pub fn first_version() {}\n");
+    let initial = commit(root, "feat: implement the sibling task");
+    let old = valid_block(&initial);
+    complete(root, "TSK-002", OWN_JOURNEY, &old);
+
+    git(root, &["switch", "-c", BRANCH, "main"]);
+    let archived = old.replace(
+        "acceptance:\n",
+        "acceptance_superseded:\n  reason: regression\n",
+    );
+    write(
+        root,
+        &record_path("TSK-002"),
+        &task("TSK-002", "todo", OWN_JOURNEY, &archived),
+    );
+    commit(root, "docs(records): reopen the sibling task");
+    write(root, "src/lib.rs", "pub fn work() {}\n");
+    write(root, "src/sibling.rs", "pub fn fixed() {}\n");
+    let reviewed = commit(root, "fix: repair the sibling and implement the task");
+    let closeout = valid_block(&reviewed);
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    complete(root, "TSK-002", OWN_JOURNEY, &format!("{archived}{closeout}"));
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "the request recompletes a sibling that was already complete on main",
+        &[
+            "also completes TSK-002",
+            "a pull request of its own",
+            "the epic's integration line",
+        ],
+    );
+}
+
+#[test]
 fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
     let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
     let root = dir.path();

@@ -2922,6 +2922,38 @@ fn landing_paths(
     Ok(None)
 }
 
+/// Task IDs completed in the range among the records in `candidates`.
+///
+/// # Errors
+///
+/// Returns an error when the base records or reopen history cannot be read.
+pub fn task_completions_in_range(
+    repo: &Repository,
+    base: &str,
+    head: &str,
+    candidates: &Graph,
+) -> Result<Vec<String>, String> {
+    if candidates.records.is_empty() {
+        return Ok(Vec::new());
+    }
+    let before = Graph::from_revision(repo, base)?;
+    let reopened = reopened_in_range(repo, base, Some(head), candidates)?;
+    Ok(candidates
+        .tasks()
+        .filter(|task| {
+            if task.status != "complete" {
+                return false;
+            }
+            let previous = before.records.get(&task.id);
+            previous.is_none_or(|old| old.status != "complete")
+                || reopened.contains(&task.id)
+                || (previous.is_some_and(|old| old.content != task.content)
+                    && is_recompletion(previous, task))
+        })
+        .map(|task| task.id.clone())
+        .collect())
+}
+
 /// Complete tasks whose status left `complete` inside this range, including
 /// when its endpoint block is unchanged. Historical completions without a
 /// block are also walked so they cannot re-enter the migration exception.
