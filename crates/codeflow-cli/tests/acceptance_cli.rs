@@ -649,6 +649,54 @@ fn record_form_warns_but_an_illegal_transition_blocks_in_ci() {
     );
 }
 
+#[test]
+fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
+    let ids: Vec<String> = (1..=19).map(|id| format!("TSK-{id:03}")).collect();
+    let tasks: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), OWN_JOURNEY)).collect();
+    let dir = repo(&tasks, "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    for id in &ids {
+        complete(root, id, OWN_JOURNEY, &closeout);
+    }
+    let result = ci_with(root, BRANCH, "Task: TSK-001, TSK-002");
+    assert_passes(&result, "nineteen closings after the same reviewed code");
+    write(root, "src/lib.rs", "pub fn after_review() {}\n");
+    commit(root, "fix: edit product code after review");
+    assert_blocks(
+        &ci_with(root, BRANCH, "Task: TSK-001, TSK-002"),
+        "the next code change makes the reviews stale",
+        &["between the reviewed commit", "first: src/lib.rs"],
+    );
+}
+
+#[test]
+fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let reviewed = code_change(root, BRANCH, "pub fn work() {}\n");
+    let closeout = block(
+        &reviewed,
+        &["AC-1: verified | unit", "AC-2: verified | local path"],
+        "verified | local path",
+        "none: nothing deferred",
+    );
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    let different_criteria = OWN_JOURNEY.replace("shall work.", "shall work on Linux.");
+    complete(root, "TSK-002", &different_criteria, &closeout);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "a sibling closeout that also changes criteria",
+        &["first: project-management/tasks/TSK-002.md"],
+    );
+}
+
 /// AC-1, AC-6: `task status complete` applies the same binding before it
 /// writes; `warn` completes with a warning.
 #[test]
