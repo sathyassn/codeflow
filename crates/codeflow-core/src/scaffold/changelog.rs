@@ -463,23 +463,50 @@ mod tests {
     }
 
     /// Notes saved into a cut-short changelog while the run completes it stay
-    /// as they are: the run stops and says to run it again.
+    /// as they are: the run stops and says to run it again. Notes saved
+    /// before the run looks at the file stay too: the run finds a changelog
+    /// it did not write and leaves it alone.
     #[test]
     fn notes_saved_into_a_cut_changelog_meanwhile_stay() {
         let whole = seeded_text("sample");
+        let notes = format!("{whole}\n## [1.0.0] - 2026-01-01\n\n- Own note.\n");
+
+        // While the run completes the cut text. The first write of the name
+        // is the attempt to create it, which finds it taken; the second is
+        // the completion.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CHANGELOG), &whole[..10]).unwrap();
-        let notes = format!("{whole}\n## [1.0.0] - 2026-01-01\n\n- Own note.\n");
         let saved = notes.clone();
         interruption::arm(None);
-        interruption::before_write_of(CHANGELOG, move |path| {
-            std::fs::write(path, saved).unwrap();
+        interruption::before_write_of(CHANGELOG, move |_| {
+            interruption::before_write_of(CHANGELOG, move |path| {
+                std::fs::write(path, saved).unwrap();
+            });
         });
         let error = seed_in(dir.path()).unwrap_err();
         assert!(
             matches!(error, ScaffoldError::ChangedMeanwhile { .. }),
             "{error}"
         );
+        assert_eq!(read(dir.path(), CHANGELOG), notes);
+        assert!(own_files(dir.path(), "sample").unwrap().is_empty());
+
+        // Before the run reads the cut text.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CHANGELOG), &whole[..10]).unwrap();
+        let saved = notes.clone();
+        interruption::arm(None);
+        interruption::before_write_of(CHANGELOG, move |path| {
+            std::fs::write(path, saved).unwrap();
+        });
+        let (report, written) = seed_in(dir.path()).unwrap();
+        let line = report
+            .files
+            .iter()
+            .find(|file| file.dest == CHANGELOG)
+            .expect("the report names the changelog");
+        assert_eq!(line.action, Action::Skipped);
+        assert!(written.is_empty(), "{written:?}");
         assert_eq!(read(dir.path(), CHANGELOG), notes);
         assert!(own_files(dir.path(), "sample").unwrap().is_empty());
     }
