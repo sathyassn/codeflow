@@ -124,6 +124,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("LANDING_MARKER", Excluded(HumanAuthority)),
     ("EPIC_ACCEPTANCE_BINDING", Runs),
     ("ACCEPTANCE_BOUND", Excluded(HumanAuthority)),
+    ("ACCEPTANCE_EVIDENCE_GAP", Excluded(HumanAuthority)),
     ("PLANNING_AMENDMENT", Excluded(HumanAuthority)),
     ("LINE_ADOPTION_OUTSIDE_RANGE", Excluded(HumanAuthority)),
     ("UNVERIFIED_LINE_FROZEN", Excluded(HumanAuthority)),

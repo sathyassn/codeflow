@@ -416,6 +416,9 @@ catalog! {
     /// A completion bound to its reviewed commit: evidence, not a refusal.
     ACCEPTANCE_BOUND = Step::Codeflow("codeflow ci"),
         "nothing to change: the completion is bound to its reviewed commit, which `codeflow ci` proves for binding only; a human reviewer confirms that the review the block names covers that commit";
+    /// Evidence an outside reviewer must consider before accepting a closeout.
+    ACCEPTANCE_EVIDENCE_GAP = Step::Codeflow("codeflow ci"),
+        "review the reason in Closeout and confirm the omitted evidence is acceptable; require a passing test for a criterion marked `(must)`";
     /// What a planning amendment changes, per epic (ADR-0078): evidence,
     /// not a refusal.
     PLANNING_AMENDMENT = Step::Codeflow("codeflow ci"),

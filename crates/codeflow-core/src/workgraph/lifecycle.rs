@@ -29,9 +29,9 @@ use crate::git::GitName;
 use crate::remedy::{self, Finding};
 
 use super::record_text::{
-    acceptance_blocks, check_acceptance, check_block, deferred_follow_up, historical_acceptance,
-    outcome_word, parse_blocker, parse_cancellation, parse_criteria, reopen_reasons,
-    AcceptanceBlock, CriteriaList, Criterion, FencedAcceptance,
+    acceptance_blocks, acceptance_warnings, check_acceptance, check_block, deferred_follow_up,
+    historical_acceptance, outcome_word, parse_blocker, parse_cancellation, parse_criteria,
+    reopen_reasons, AcceptanceBlock, CriteriaList, Criterion, FencedAcceptance,
 };
 use super::work_start::{record_kind_for_tree_path, RecordKind};
 use super::{is_legacy_task_format_id, is_valid_epic_format_id, is_valid_spec_format_id};
@@ -2367,6 +2367,20 @@ pub fn judge_change(
         state.retain(|problem| !problem.starts_with(NO_BLOCK));
     }
     verdict.apply(mode, &after.path, state);
+    if after.status == "complete" {
+        if let Some(block) = super::acceptance::active_block(after) {
+            verdict.warnings.extend(
+                acceptance_warnings(&block, &after.criteria.items)
+                    .into_iter()
+                    .map(|message| {
+                        Finding::new(
+                            format!("{}: {message}", after.path),
+                            remedy::ACCEPTANCE_EVIDENCE_GAP.remedy(),
+                        )
+                    }),
+            );
+        }
+    }
     verdict.apply(
         Mode::Strict,
         &after.path,
