@@ -9,9 +9,8 @@
 
 ## Concept
 
-**Work reaches `main` through one process: plan once, one pull request per
-task, one holistic review, one full gate per batch, and one pull request into
-`main` that the operator merges.**
+The operator merges reviewed pull requests into `main` after the required
+checks pass.
 
 Every piece of work attaches to a task before substantive work starts, an
 existing one or a new one.
@@ -26,6 +25,8 @@ existing one or a new one.
   one full gate.
 - When the epic is done, one pull request carries it into `main`, and only a
   person merges there.
+- An upkeep epic stays open while the operator merges each ready batch
+  from its line to `main` in a separate pull request.
 
 This page is for the operator who runs agents and wants to know what to
 approve and merge, and for a contributor landing a change. ADR-0076 retired
@@ -65,7 +66,7 @@ From request to `main`, the work passes through the actors in this order:
       |      green: the integration line moves
       |      red: diagnose first, drop a member only on evidence
       v
-  primary    proves the epic once and raises one PR into main
+  primary    proves the delivery and opens its PR into main
       |
       v
   operator   reviews and merges it; agents never merge into main
@@ -100,10 +101,10 @@ each batch.
     new head.
   - Green moves the integration line. Red is diagnosed first, and a
     member leaves the batch only when evidence attributes the failure to it.
-  - When the last batch has landed, the primary proves the epic once on the
+  - For the final delivery, the primary proves the epic on the
     integration line, closes it and raises the one pull request into `main`.
 - **The operator** settles intent at the breakdown, decides any change of
-  intent midway, and reviews and merges that one pull request into `main`.
+  intent midway, and reviews and merges the delivery into `main`.
   Agents never merge there.
 
 - A standalone pull request is its own candidate. It goes to `main`, where
