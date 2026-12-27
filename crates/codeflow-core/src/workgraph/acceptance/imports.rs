@@ -498,22 +498,66 @@ fn published_prose_repair(
     let Some(published) = record_at(repo, default_tip, record)? else {
         return Ok(false);
     };
-    let preserves_completion = |before: &RecordView| {
-        before.status == "complete"
-            && before
-                .content
-                .strip_suffix(before.body.as_str())
-                .is_some_and(|frontmatter| {
-                    record.content.strip_suffix(record.body.as_str()) == Some(frontmatter)
-                })
-            && before.criteria == record.criteria
-            && super::super::record_text::completion_text_unchanged(&before.body, &record.body)
-    };
-    if !preserves_completion(&published) {
+    if !same_completion(&published, record) {
         return Ok(false);
     }
     Ok(anchor == default_tip
-        || record_at(repo, anchor, record)?.is_some_and(|before| preserves_completion(&before)))
+        || record_at(repo, anchor, record)?.is_some_and(|before| same_completion(&before, record)))
+}
+
+/// Leave the old binding alone when the request only edits the prose of
+/// a completion it shares with the published default branch.
+pub(super) fn published_completion_prose_repair(
+    repo: &Repository,
+    record: &RecordView,
+    head: Oid,
+    introduced: Oid,
+) -> Result<bool, String> {
+    if repo.remotes().map_err(|error| error.to_string())?.is_empty() {
+        return Ok(false);
+    }
+    let default = default_target_name(repo)?;
+    let Some(tip) = home_tip(repo, &default.name)? else {
+        return Ok(false);
+    };
+    if !is_ancestor_or_same(repo, introduced, tip)? {
+        return Ok(false);
+    }
+    let shared = history::merge_base(repo, tip, head).map_err(|error| error.to_string())?;
+    let Some(before) = record_at(repo, shared, record)? else {
+        return Ok(false);
+    };
+    if before.content == record.content || !same_completion(&before, record) {
+        return Ok(false);
+    }
+    if shared != tip
+        && !record_at(repo, tip, record)?.is_some_and(|current| same_completion(&current, record))
+    {
+        return Ok(false);
+    }
+    let candidates = Graph {
+        records: BTreeMap::from([(record.id.clone(), record.clone())]),
+    };
+    Ok(super::super::lifecycle::reopened_in_range(
+        repo,
+        &shared.to_string(),
+        Some(&head.to_string()),
+        &candidates,
+    )?
+    .is_empty())
+}
+
+fn same_completion(before: &RecordView, after: &RecordView) -> bool {
+    before.status == "complete"
+        && after.status == "complete"
+        && before
+            .content
+            .strip_suffix(before.body.as_str())
+            .is_some_and(|frontmatter| {
+                after.content.strip_suffix(after.body.as_str()) == Some(frontmatter)
+            })
+        && before.criteria == after.criteria
+        && super::super::record_text::completion_text_unchanged(&before.body, &after.body)
 }
 
 /// Per-run cache of `project-management/` subtree OIDs, parent lists and

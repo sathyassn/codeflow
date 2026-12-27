@@ -4782,6 +4782,13 @@ fn completions_received_with(
                 Some(block) => introduced_at(repo, task, block, head_oid)?,
                 None => head_oid,
             };
+            // The judged base can predate a published completion the request
+            // already holds. Unreadable proof keeps the normal binding check.
+            if imports::published_completion_prose_repair(repo, task, head_oid, introduced)
+                .unwrap_or(false)
+            {
+                continue;
+            }
             // A merge carries a completion from one of its parents. One
             // that writes an acceptance block neither parent holds edited
             // the block itself, so name that edit and the merge rather than
