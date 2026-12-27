@@ -265,6 +265,78 @@ fn a_dirty_folder_is_refused() {
     assert_eq!(doc["folder"]["clean"], false);
 }
 
+/// A submodule with untracked files, then one with a new commit, makes the
+/// work folder not clean; a checked-out submodule without changes does not.
+#[test]
+fn a_changed_submodule_makes_the_folder_dirty() {
+    let fx = Fixture::new();
+    let root = fx.root();
+    let source = fx.parent.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-q", "-b", "main"]);
+    write(&source, "a.txt", "a\n");
+    git(&source, &["add", "."]);
+    git(
+        &source,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    );
+    let file = ["-c", "protocol.file.allow=always"];
+    git(
+        &root,
+        &[
+            file[0],
+            file[1],
+            "submodule",
+            "add",
+            "-q",
+            source.to_str().unwrap(),
+            "sub",
+        ],
+    );
+    git(&root, &["commit", "-qm", "build: add a submodule"]);
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    git(
+        &wt,
+        &[file[0], file[1], "submodule", "update", "--init", "-q"],
+    );
+    let (doc, code) = ask(&wt, "TSK-001");
+    assert_eq!(code, 0, "a clean submodule: {doc:#}");
+    assert_eq!(doc["folder"]["clean"], true);
+
+    write(&wt, "sub/untracked.txt", "x\n");
+    let (doc, code) = ask(&wt, "TSK-001");
+    assert_eq!(code, 1, "untracked file in a submodule: {doc:#}");
+    assert_eq!(answer(&doc, "place"), ("no".into(), "folder_dirty".into()));
+    assert_eq!(doc["folder"]["clean"], false);
+
+    std::fs::remove_file(wt.join("sub/untracked.txt")).unwrap();
+    write(&wt, "sub/a.txt", "b\n");
+    let sub = wt.join("sub");
+    git(
+        &sub,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "-qam",
+            "new",
+        ],
+    );
+    let (doc, code) = ask(&wt, "TSK-001");
+    assert_eq!(code, 1, "new commit in a submodule: {doc:#}");
+    assert_eq!(answer(&doc, "place"), ("no".into(), "folder_dirty".into()));
+}
+
 #[test]
 fn a_branch_without_a_way_to_main_is_refused() {
     let fx = Fixture::on("main", "develop");

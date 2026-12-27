@@ -665,31 +665,87 @@ fn judge_place(j: &mut Judged, repo: &Repository, root: &Path, task_id: &str) ->
         .recurse_untracked_dirs(false)
         .include_ignored(false)
         .exclude_submodules(true);
-    match repo.statuses(Some(&mut options)) {
-        Ok(statuses) => {
-            let changes = statuses
+    let files = match repo.statuses(Some(&mut options)) {
+        Ok(statuses) => Some(
+            statuses
                 .iter()
                 .filter(|entry| entry.status() != git2::Status::CURRENT)
-                .count();
-            j.changes = Some(changes);
-            if changes > 0 {
-                j.place.push(Answer::no(
-                    "folder_dirty",
-                    format!("the work folder has {changes} uncommitted change(s)"),
-                    Some("commit or remove the changes, then run this command again".to_string()),
-                ));
-            }
+                .count(),
+        ),
+        Err(error) => {
+            j.place.push(Answer::unknown(
+                "status_unreadable",
+                format!(
+                    "the state of the work folder cannot be read: {}",
+                    error.message()
+                ),
+                None,
+            ));
+            None
         }
-        Err(error) => j.place.push(Answer::unknown(
-            "status_unreadable",
+    };
+    // Submodules are judged on their own, whatever their `ignore` setting
+    // says: a submodule with new commits, changed or untracked files is a
+    // change. One that cannot be read leaves the folder unknown, never clean.
+    let submodules = match submodule_changes(repo) {
+        Ok(count) => Some(count),
+        Err(error) => {
+            j.place.push(Answer::unknown(
+                "submodules_unreadable",
+                format!("the submodules of the work folder cannot be read: {error}"),
+                None,
+            ));
+            None
+        }
+    };
+    j.changes = files
+        .zip(submodules)
+        .map(|(files, submodules)| files + submodules);
+    let files = files.unwrap_or(0);
+    let submodules = submodules.unwrap_or(0);
+    if files + submodules > 0 {
+        j.place.push(Answer::no(
+            "folder_dirty",
             format!(
-                "the state of the work folder cannot be read: {}",
-                error.message()
+                "the work folder has {files} uncommitted change(s) and {submodules} changed submodule(s)"
             ),
-            None,
-        )),
+            Some("commit or remove the changes, then run this command again".to_string()),
+        ));
     }
     branch_ok
+}
+
+/// How many submodules have new commits, staged or changed files, or
+/// untracked files, read in process with every `ignore` setting overridden.
+/// A submodule that is not checked out has no change.
+fn submodule_changes(repo: &Repository) -> Result<usize, String> {
+    use git2::SubmoduleStatus as S;
+    let changed = S::INDEX_ADDED
+        | S::INDEX_DELETED
+        | S::INDEX_MODIFIED
+        | S::WD_ADDED
+        | S::WD_DELETED
+        | S::WD_MODIFIED
+        | S::WD_INDEX_MODIFIED
+        | S::WD_WD_MODIFIED
+        | S::WD_UNTRACKED;
+    let submodules = repo
+        .submodules()
+        .map_err(|error| error.message().to_string())?;
+    let mut count = 0;
+    for submodule in &submodules {
+        let name = match std::str::from_utf8(submodule.name_bytes()) {
+            Ok(name) => name,
+            Err(error) => return Err(format!("a submodule name is not valid UTF-8: {error}")),
+        };
+        let status = repo
+            .submodule_status(name, git2::SubmoduleIgnore::None)
+            .map_err(|error| format!("submodule '{name}': {}", error.message()))?;
+        if status.intersects(changed) {
+            count += 1;
+        }
+    }
+    Ok(count)
 }
 
 /// The target line and the copies of it and of `main` this clone holds.

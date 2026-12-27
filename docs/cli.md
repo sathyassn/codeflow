@@ -726,7 +726,7 @@ each with `answer` (`yes`, `no` or `unknown`), `code`, `reason` and `next`
 | Question | Asks | Codes that are not yes |
 |---|---|---|
 | `delivery` | Do the task's records let it start: present, valid, startable status, predecessors complete, specs in force? | `records_invalid`, `task_missing`, `task_closed`, `task_blocked`, `predecessors_open`, `spec_not_ready`, `task_not_startable`, `pin_unverified`; unknown: `predecessor_unknown`, `tracking_unknown`, `policy_unreadable`, `not_judged` |
-| `place` | Is this folder where the task's work happens: a clean linked worktree on the task's branch, never the main folder? | `no_repository`, `no_work_folder`, `main_folder`, `wrong_branch`, `no_branch`, `folder_dirty`, `claim_base`, `no_merge_base`; unknown: `repository_unreadable`, `branch_unreadable`, `status_unreadable`, `claim_base_not_recorded`, `not_judged` |
+| `place` | Is this folder where the task's work happens: a clean linked worktree on the task's branch, never the main folder? | `no_repository`, `no_work_folder`, `main_folder`, `wrong_branch`, `no_branch`, `folder_dirty`, `claim_base`, `no_merge_base`; unknown: `repository_unreadable`, `branch_unreadable`, `status_unreadable`, `submodules_unreadable`, `claim_base_not_recorded`, `not_judged` |
 | `proof` | Which line the work lands on, how that line reaches `main`, and who merges it? | `no_target`, `target_diverged`, `target_mismatch`, `no_way_to_main`; unknown: `main_unknown`, `target_missing`, `target_unknown`, `copy_unreadable`, `head_unreadable`, `line_unknown`, `fetch_failed`, `not_judged` |
 
 Other fields:
@@ -737,7 +737,7 @@ Other fields:
   `criteria` (the count of acceptance criteria) and `predecessors`, each
   with `id`, `kind`, `status` and `complete`, read at `read_at` (the merge
   base of HEAD and the target when it is known, else the checkout).
-- `folder`: `path`, `repository`, `main_folder`, `clean`, `changes`.
+- `folder`: `path`, `repository`, `main_folder`, `clean` and `changes`: uncommitted files plus changed submodules (new commits, changed or untracked files, whatever their `ignore` setting says). When either cannot be read, `clean` and `changes` are null and `place` is unknown, never yes.
 - `branch`, `target_branch`, `way_to_main` (`pull_request` into `main`, or
   `epic_line` for a line bound by the records on `main`), `merge_role`
   (`operator` for `main`, `lead` for an epic line) and `main_merge_role`
