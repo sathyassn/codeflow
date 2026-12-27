@@ -954,10 +954,36 @@ pub(super) fn write_record_if_unchanged(
     bytes: &[u8],
     again: &'static str,
 ) -> Result<(), ScaffoldError> {
+    write_if_unchanged(root, rel, bytes, again, &|| {
+        Ok(read_beneath_root(root, rel)?.as_deref() == Some(read))
+    })
+}
+
+/// [`write_record_if_unchanged`] for a file whose last read need not be
+/// text: a changelog that a stopped run cut inside a character.
+pub(super) fn write_bytes_if_unchanged(
+    root: &Path,
+    rel: &str,
+    read: &[u8],
+    bytes: &[u8],
+    again: &'static str,
+) -> Result<(), ScaffoldError> {
+    write_if_unchanged(root, rel, bytes, again, &|| {
+        Ok(read_bytes_beneath_root(root, rel)?.as_deref() == Some(read))
+    })
+}
+
+fn write_if_unchanged(
+    root: &Path,
+    rel: &str,
+    bytes: &[u8],
+    again: &'static str,
+    holds_read: &dyn Fn() -> Result<bool, ScaffoldError>,
+) -> Result<(), ScaffoldError> {
     let path = guard_beneath_root(root, Path::new(rel))?;
     sync::settle_before(&path)?;
     write_file_with_mode(&path, bytes, Some(&path), &|same_permissions| {
-        let same_content = read_beneath_root(root, rel)?.as_deref() == Some(read);
+        let same_content = holds_read()?;
         #[cfg(test)]
         interruption::meanwhile();
         // The read can wait for the disk, so the permissions come after it.
@@ -1647,6 +1673,20 @@ pub(crate) fn read_beneath_root(root: &Path, rel: &str) -> Result<Option<String>
     }
 }
 
+/// [`read_beneath_root`] for bytes that need not be text. `Ok(None)` when the
+/// file is absent; a symlinked path (leaf or ancestor) is a hard error.
+pub(crate) fn read_bytes_beneath_root(
+    root: &Path,
+    rel: &str,
+) -> Result<Option<Vec<u8>>, ScaffoldError> {
+    let path = guard_beneath_root(root, Path::new(rel))?;
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(ScaffoldError::io(&path, e)),
+    }
+}
+
 /// Repo-relative write that refuses to follow a symlink (leaf or ancestor),
 /// creating parent directories as needed.
 pub(crate) fn write_beneath_root(
@@ -2317,7 +2357,10 @@ mod tests {
             .to_string();
 
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         assert!(
             error.contains("`codeflow update --lighter-rules` again"),
             "{error}"
@@ -2386,7 +2429,10 @@ mod tests {
             .to_string();
 
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), saved);
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
@@ -2418,7 +2464,10 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);
@@ -2451,7 +2500,10 @@ mod tests {
             .unwrap_err()
             .to_string();
 
-        assert!(error.contains("nothing was changed"), "{error}");
+        assert!(
+            error.contains("changed while the command ran, so the command did not write it"),
+            "{error}"
+        );
         let mode = std::fs::metadata(&policy).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(std::fs::read_to_string(&policy).unwrap(), before);

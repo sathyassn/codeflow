@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::report::{Action, Report};
 use super::state::{
-    create_file, guard_beneath_root, write_record_if_unchanged, ProjectState, INSTALLED_MANIFEST,
+    create_file, guard_beneath_root, write_bytes_if_unchanged, ProjectState, INSTALLED_MANIFEST,
 };
 use super::{path_exists, ScaffoldError, Shown};
 
@@ -84,7 +84,7 @@ pub(super) fn seed(
             // A run that stopped while it wrote the file, on a file system
             // without hard links. The whole text holds every byte of it, and
             // it is replaced only while it still holds just those.
-            write_record_if_unchanged(root, dest, &cut, content.as_bytes(), INIT_COMMAND)?;
+            write_bytes_if_unchanged(root, dest, &cut, content.as_bytes(), INIT_COMMAND)?;
             report.file_with_notes(
                 dest,
                 Action::Created,
@@ -149,18 +149,15 @@ fn holds(path: &Path, content: &str) -> Result<bool, ScaffoldError> {
     }
 }
 
-/// The text of `path` when it is an ordinary file that holds the start of
+/// The bytes of `path` when it is an ordinary file that holds the start of
 /// `content` and less than all of it: what a run that stopped while it wrote
-/// the file left there.
-fn cut_short(path: &Path, content: &str) -> Result<Option<String>, ScaffoldError> {
+/// the file left there. They are bytes, not text, because the stop can come
+/// inside a character of a project name.
+fn cut_short(path: &Path, content: &str) -> Result<Option<Vec<u8>>, ScaffoldError> {
     match entry_of(path)? {
         Some(entry) if entry.is_file() && entry.len() < content.len() as u64 => {
             let bytes = std::fs::read(path).map_err(|e| ScaffoldError::io(path, e))?;
-            if content.as_bytes().starts_with(&bytes) {
-                Ok(String::from_utf8(bytes).ok())
-            } else {
-                Ok(None)
-            }
+            Ok(content.as_bytes().starts_with(&bytes).then_some(bytes))
         }
         _ => Ok(None),
     }
@@ -462,24 +459,73 @@ mod tests {
         }
     }
 
+    /// A stop inside a character of the project name leaves bytes that are
+    /// not text. The next run still sees its own cut and completes it.
+    #[test]
+    fn a_changelog_cut_inside_a_character_is_completed() {
+        let whole = seeded_text("café");
+        let at = whole.find('é').expect("the text names the project") + 1;
+        assert!(!whole.is_char_boundary(at));
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CHANGELOG), &whole.as_bytes()[..at]).unwrap();
+        let mut report = Report::default();
+        seed(dir.path(), "café", &mut report).unwrap();
+        assert_eq!(read(dir.path(), CHANGELOG), whole);
+        let line = report
+            .files
+            .iter()
+            .find(|file| file.dest == CHANGELOG)
+            .expect("the report names the changelog");
+        assert_eq!(line.action, Action::Created);
+        assert!(line.notes[0].contains("completed"));
+        assert_eq!(own_files(dir.path(), "café").unwrap(), [CHANGELOG, KEEP]);
+    }
+
     /// Notes saved into a cut-short changelog while the run completes it stay
-    /// as they are: the run stops and says to run it again.
+    /// as they are: the run stops and says to run it again. Notes saved
+    /// before the run looks at the file stay too: the run finds a changelog
+    /// it did not write and leaves it alone.
     #[test]
     fn notes_saved_into_a_cut_changelog_meanwhile_stay() {
         let whole = seeded_text("sample");
+        let notes = format!("{whole}\n## [1.0.0] - 2026-01-01\n\n- Own note.\n");
+
+        // While the run completes the cut text. The first write of the name
+        // is the attempt to create it, which finds it taken; the second is
+        // the completion.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(CHANGELOG), &whole[..10]).unwrap();
-        let notes = format!("{whole}\n## [1.0.0] - 2026-01-01\n\n- Own note.\n");
         let saved = notes.clone();
         interruption::arm(None);
-        interruption::before_write_of(CHANGELOG, move |path| {
-            std::fs::write(path, saved).unwrap();
+        interruption::before_write_of(CHANGELOG, move |_| {
+            interruption::before_write_of(CHANGELOG, move |path| {
+                std::fs::write(path, saved).unwrap();
+            });
         });
         let error = seed_in(dir.path()).unwrap_err();
         assert!(
             matches!(error, ScaffoldError::ChangedMeanwhile { .. }),
             "{error}"
         );
+        assert_eq!(read(dir.path(), CHANGELOG), notes);
+        assert!(own_files(dir.path(), "sample").unwrap().is_empty());
+
+        // Before the run reads the cut text.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(CHANGELOG), &whole[..10]).unwrap();
+        let saved = notes.clone();
+        interruption::arm(None);
+        interruption::before_write_of(CHANGELOG, move |path| {
+            std::fs::write(path, saved).unwrap();
+        });
+        let (report, written) = seed_in(dir.path()).unwrap();
+        let line = report
+            .files
+            .iter()
+            .find(|file| file.dest == CHANGELOG)
+            .expect("the report names the changelog");
+        assert_eq!(line.action, Action::Skipped);
+        assert!(written.is_empty(), "{written:?}");
         assert_eq!(read(dir.path(), CHANGELOG), notes);
         assert!(own_files(dir.path(), "sample").unwrap().is_empty());
     }

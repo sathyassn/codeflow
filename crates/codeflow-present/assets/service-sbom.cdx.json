@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-P7TGAFGR.js.br",
-      "name": "service/app-P7TGAFGR.js.br",
+      "bom-ref": "service/app-PIQU6YUA.js.br",
+      "name": "service/app-PIQU6YUA.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "b68570482f6048a68ee0db8d08fa56d06130954b097cad6a8a821580121d0251"
+          "content": "464e49c38cd8aef721242ac44f8f0c4d80b4d31cef86a7554fe7d3a43b69f210"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-P7TGAFGR.js.gz",
-      "name": "service/app-P7TGAFGR.js.gz",
+      "bom-ref": "service/app-PIQU6YUA.js.gz",
+      "name": "service/app-PIQU6YUA.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "0351f79a1171c97936821847f2eab26ffd20fab446d2e42938a646e3c7776742"
+          "content": "fed06bee080eb5dc939e670bff47dee960479c9b4f1c8280169a4604bba20261"
         }
       ]
     },

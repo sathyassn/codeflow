@@ -511,7 +511,11 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // instead of the iframe document. No overlay can obscure neighboring prose,
   // and the browser retains clipping, transforms and scroll semantics.
   // Only frames present when mode/revision changes are managed, as before.
-  useEffect(() => {
+  // A layout effect, before the paint: the browser routes a press into a
+  // frame by the hit areas of the last drawn picture, so the frame leaves
+  // hit-testing in the same picture that first shows Comment mode. After a
+  // paint, a press with no move before it could still reach the frame.
+  useLayoutEffect(() => {
     if (!commentMode) return undefined;
     const frames = [...documentRoot.querySelectorAll("iframe")].map((frame) => {
       const value = frame.style.getPropertyValue("pointer-events");

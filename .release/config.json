@@ -13,6 +13,11 @@
       "version": "2.1.0"
     }
   },
+  "changelog": {
+    "archive": "CHANGELOG-ARCHIVE.md",
+    "archive_sha256": "3a44e76247c9c9459a81c8cf31296fae06173e85f53624c811ed80aa910ad4a3",
+    "repository": "https://github.com/sathyassn/codeflow"
+  },
   "legacy_pending_group": {
     "id": "pre-policy-v3",
     "impact": "major",

@@ -941,7 +941,7 @@
     ".agents/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "3695ae7190f83a584d49ba4349fc6f59e6ed0a8c2dfc733d8249981c05a25296",
+      "sha256": "063a9235f5ca460af7bd7c77d411d47792e806025ec5d8011ccd7b9ae1df05e8",
       "exec": false
     },
     ".agents/skills/cf-present/SKILL.md": {
@@ -2387,7 +2387,7 @@
     ".claude/skills/cf-plan/SKILL.md": {
       "src": "agents/skills/cf-plan/SKILL.md",
       "ownership": "managed",
-      "sha256": "3695ae7190f83a584d49ba4349fc6f59e6ed0a8c2dfc733d8249981c05a25296",
+      "sha256": "063a9235f5ca460af7bd7c77d411d47792e806025ec5d8011ccd7b9ae1df05e8",
       "exec": false
     },
     ".claude/skills/cf-present/SKILL.md": {
@@ -3017,7 +3017,7 @@
     ".github/workflows/codeflow-ci.yml": {
       "src": "ci/codeflow-ci.yml",
       "ownership": "managed",
-      "sha256": "876e1c9ad54618f5f16026d173e8ccdce4cd126cca38022fc082b11a89a68ba7",
+      "sha256": "f2f3f49ccf759376b102ac1a0b00452d7226bf0a263bfb7b4ff114b055f27e2d",
       "exec": false
     },
     ".github/workflows/codeflow-policy.yml": {
