@@ -1593,6 +1593,8 @@ def entry_problems(text: str) -> list[str]:
             problems.append(f"{where}: the groups {names} are repeated or out of order")
         for name, body in zip(names, parts[2::2]):
             body = release.LINK_LINE.sub("", re.sub(r"(?s)<!--.*?-->", "", body))
+            # A link definition is no entry.
+            body = re.sub(r"(?m)^ {0,3}\[[^\]\n]+\]:.*$", "", body)
             lead, *entries = re.split(r"(?m)^- ", body)
             if lead.strip():
                 problems.append(f"{where} {name}: text before the first entry: {lead.strip()[:60]}")
