@@ -240,6 +240,9 @@ struct SessionEvent {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReviewRequest {
+    /// The window that sends; one that does not write the review is refused.
+    #[serde(default)]
+    writer: Option<Uuid>,
     event_id: String,
     session_id: String,
     revision: u64,
@@ -367,7 +370,9 @@ pub async fn serve_session(project: PathBuf, session_id: Uuid) -> Result<()> {
         .route("/app/api/events/poll", post(poll_events))
         .route("/app/api/session/end", post(end_session))
         .route("/app/api/draft/load", post(load_draft))
+        .route("/app/api/draft/claim", post(claim_draft))
         .route("/app/api/draft/writer", post(draft_writer))
+        .route("/app/api/draft/release", post(release_draft))
         .route(
             "/app/api/draft/save",
             post(save_draft).layer(DefaultBodyLimit::max(
@@ -771,6 +776,9 @@ async fn submit_review(
     let Ok(session_id) = Uuid::parse_str(&request.session_id) else {
         return plain(StatusCode::BAD_REQUEST, "review session id is invalid");
     };
+    // A page sends from the window it names; while one window writes, a
+    // review from any other window, or from none, is refused.
+    let request_writer = request.writer;
     let mut notes = Vec::with_capacity(request.notes.len());
     for note in request.notes {
         let Ok(id) = Uuid::parse_str(&note.client_id) else {
@@ -802,7 +810,10 @@ async fn submit_review(
         notes,
         created_at_unix: 0,
     };
-    match state.store.append_feedback(envelope) {
+    match state
+        .store
+        .append_feedback_from(envelope, crate::draft::Caller::Window(request_writer))
+    {
         Ok(outcome) => {
             state.last_activity.store(now_unix(), Ordering::Release);
             let body = serde_json::to_vec(&ReviewResponse {
@@ -833,6 +844,7 @@ async fn submit_review(
             "session is closed",
             &serde_json::Value::Null,
         ),
+        Err(PresentError::OtherWindow) => other_window(),
         Err(PresentError::Review {
             code,
             message,
@@ -1057,33 +1069,78 @@ async fn poll_events(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndRequest {
+    /// The window that ends the review.
+    #[serde(default)]
+    writer: Option<Uuid>,
+}
+
 /// End review from the page: the page has already sent its queued notes as a
 /// review, so this closes the session as `present close` does; the monitor
 /// then quits the isolated browser and the service exits.
-async fn end_session(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
+/// While one window writes the review, only that window can end it.
+async fn end_session(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<EndRequest>,
+) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.close(state.session_id) {
+    match state
+        .store
+        .close_from(state.session_id, crate::draft::Caller::Window(request.writer))
+    {
         Ok(_) => Json(serde_json::json!({"state": "closed"})).into_response(),
+        Err(PresentError::OtherWindow) => other_window(),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 
-/// The reviewer's unsent draft as the service keeps it (A1), for a window
-/// as it loads or as the reviewer chooses "Edit here". The loading window
-/// becomes the one that writes, and gets its writer id. A closed session
-/// still answers: its draft is the reviewer's.
+/// The reviewer's unsent draft as the service keeps it (A1). Loading only
+/// reads: `free` says whether no window writes, so the page may claim.
+/// A closed session still answers: its draft is the reviewer's.
 async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.claim_draft(state.session_id) {
-        Ok((stored, writer)) => no_store_json(&serde_json::json!({
+    match state.store.load_draft(state.session_id) {
+        Ok(stored) => no_store_json(&serde_json::json!({
+            "version": stored.version,
+            "draft": stored.draft,
+            "free": stored.writer_free(now_unix()),
+        })),
+        Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftClaimRequest {
+    /// Edit here: take the writing even while another window writes.
+    force: bool,
+}
+
+/// Makes the asking window the one that writes: an opening window only
+/// when no window writes (409 `other_window` otherwise), Edit here always.
+/// Answers the draft and the window's writer id.
+async fn claim_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftClaimRequest>,
+) -> Response<Body> {
+    if let Err(response) = require_application_request(&state, &headers, true) {
+        return response;
+    }
+    match state.store.claim_draft(state.session_id, request.force) {
+        Ok(Some((stored, writer))) => no_store_json(&serde_json::json!({
             "version": stored.version,
             "draft": stored.draft,
             "writer": writer,
         })),
+        Ok(None) => other_window(),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1094,8 +1151,9 @@ struct DraftWriterRequest {
     writer: Uuid,
 }
 
-/// Whether a window still writes the draft, asked when it gets the focus:
-/// one that no longer does turns read-only.
+/// Whether a window still writes the draft, asked every 20 seconds and when
+/// it gets the focus: one that no longer does turns read-only. Asking
+/// keeps the writing of the window that has it.
 async fn draft_writer(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1104,10 +1162,37 @@ async fn draft_writer(
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
-    match state.store.is_draft_writer(state.session_id, request.writer) {
+    match state
+        .store
+        .touch_draft_writer(state.session_id, request.writer)
+    {
         Ok(writing) => no_store_json(&serde_json::json!({"writing": writing})),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
+}
+
+/// A closing window gives the writing up, so the next window writes at once.
+async fn release_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftWriterRequest>,
+) -> Response<Body> {
+    if let Err(response) = require_application_request(&state, &headers, true) {
+        return response;
+    }
+    match state
+        .store
+        .release_draft_writer(state.session_id, request.writer)
+    {
+        Ok(()) => no_store_json(&serde_json::json!({"state": "released"})),
+        Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+fn other_window() -> Response<Body> {
+    let mut response = no_store_json(&serde_json::json!({"state": "other_window"}));
+    *response.status_mut() = StatusCode::CONFLICT;
+    response
 }
 
 #[derive(Deserialize)]
@@ -1116,13 +1201,18 @@ struct DraftSaveRequest {
     writer: Uuid,
     base_version: u64,
     draft: Option<serde_json::Value>,
+    /// The event id of the review the page is about to send.
+    #[serde(default)]
+    send_id: Option<Uuid>,
 }
 
 /// Saves the page's draft over the version it was based on, from the window
-/// that writes. A save from another window, or on an older version, is
-/// refused (409 `other_window`) and that window turns read-only; nothing of
-/// either window is merged. A failed write answers 500, and the page says
-/// the draft is not saved.
+/// that writes. A save from another window is refused (409 `other_window`)
+/// and that window turns read-only; nothing of either window is merged. A
+/// save of the writer on an older version answers 409 `stale` with the
+/// current version: an earlier save arrived and its answer was lost, and
+/// the page saves again. A failed write answers 500, and the page says the
+/// draft is not saved.
 async fn save_draft(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1138,13 +1228,16 @@ async fn save_draft(
             request.writer,
             request.base_version,
             request.draft,
+            request.send_id,
         ) {
         Ok(crate::draft::DraftSave::Saved { version }) => {
             state.last_activity.store(now_unix(), Ordering::Release);
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
         }
-        Ok(crate::draft::DraftSave::OtherWindow) => {
-            let mut response = no_store_json(&serde_json::json!({"state": "other_window"}));
+        Ok(crate::draft::DraftSave::OtherWindow) => other_window(),
+        Ok(crate::draft::DraftSave::Stale { version }) => {
+            let mut response =
+                no_store_json(&serde_json::json!({"state": "stale", "version": version}));
             *response.status_mut() = StatusCode::CONFLICT;
             response
         }
@@ -1942,6 +2035,7 @@ fn change_thread(
             Json(serde_json::json!({"event_id":event_id})).into_response()
         }
         Err(PresentError::SessionClosed(_)) => plain(StatusCode::GONE, "session is closed"),
+        Err(PresentError::OtherWindow) => other_window(),
         Err(PresentError::RevisionConflict { .. }) => plain(
             StatusCode::CONFLICT,
             "revision changed; reload before changing this thread",

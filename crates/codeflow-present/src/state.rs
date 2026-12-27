@@ -1550,12 +1550,20 @@ impl SessionStore {
     }
 
     pub fn close(&self, id: Uuid) -> Result<SessionRecord> {
+        self.close_from(id, crate::draft::Caller::Agent)
+    }
+
+    /// Closes the session for End review in the window `writer` (`None`:
+    /// the agent or the command line). A window that does not write is
+    /// refused under the same lock as the close.
+    pub fn close_from(&self, id: Uuid, caller: crate::draft::Caller) -> Result<SessionRecord> {
         let _project_lease = self.prepare_control_mutation()?;
         let lock = self.lock_session(id)?;
         let mut session = self.load(id)?;
         if session.status == SessionStatus::Closed {
             return Ok(session);
         }
+        self.require_writer_unlocked(id, caller)?;
         let now = now_unix()?;
         session.status = SessionStatus::Closed;
         session.closed_at_unix = Some(now);
@@ -1683,7 +1691,21 @@ impl SessionStore {
         Ok(None)
     }
 
-    pub fn append_feedback(&self, mut envelope: FeedbackEnvelope) -> Result<FeedbackAppend> {
+    pub fn append_feedback(&self, envelope: FeedbackEnvelope) -> Result<FeedbackAppend> {
+        self.append_feedback_from(envelope, crate::draft::Caller::Agent)
+    }
+
+    /// Stores a review sent from the window `writer` (`None`: the agent or
+    /// the command line). A window that does not write is refused under the
+    /// same lock as the store. The draft that was about to send this review
+    /// goes in the same step, and a second send with the same event id
+    /// answers that it was already sent, so the words never come back to
+    /// be sent twice.
+    pub fn append_feedback_from(
+        &self,
+        mut envelope: FeedbackEnvelope,
+        caller: crate::draft::Caller,
+    ) -> Result<FeedbackAppend> {
         let id = envelope.session_id;
         let _project_lease = self.prepare_control_mutation()?;
         let _lock = self.lock_session(id)?;
@@ -1705,6 +1727,8 @@ impl SessionStore {
             }
             envelope.created_at_unix = 0;
             if normalized_existing == envelope {
+                // Already sent: a draft still holding it goes now.
+                self.take_sent_draft_unlocked(id, envelope.event_id)?;
                 return Ok(FeedbackAppend {
                     sequence,
                     created: false,
@@ -1718,6 +1742,7 @@ impl SessionStore {
         if session.status != SessionStatus::Active {
             return Err(PresentError::SessionClosed(id.to_string()));
         }
+        self.require_writer_unlocked(id, caller)?;
         let revision = self.revision(id, session.current_revision)?;
         validate_feedback(&envelope, &session, &revision.content)?;
         mark_unverified_crops(&mut envelope, &revision.content)?;
@@ -1728,12 +1753,19 @@ impl SessionStore {
             .admit_review(&crate::responses::reviews_of(&events))?;
         let ledger = FeedbackLedger::replay(&events)?;
         let sequence = ledger.next_sequence;
+        let event_id = envelope.event_id;
         let event = FeedbackEvent::Received { sequence, envelope };
         let mut candidate = events;
         candidate.push(event.clone());
         FeedbackLedger::replay(&candidate)?;
         let sends_draft = self.holds_unsent_draft_unlocked(id)?;
         self.append_events_with(id, &[event], true, sends_draft)?;
+        // The draft that sent this review goes with it, under the same lock.
+        // A failure here leaves the draft; its next send answers duplicate
+        // and takes it then.
+        if let Err(error) = self.take_sent_draft_unlocked(id, event_id) {
+            eprintln!("present: review stored, but its draft was not cleared: {error}");
+        }
         Ok(FeedbackAppend {
             sequence,
             created: true,

@@ -51,6 +51,7 @@ fn request(session: &FormsSession, target: Uuid, note: Option<Uuid>) -> ThreadRe
         target,
         note_id: note,
         revision: Some(1),
+        writer: None,
     }
 }
 

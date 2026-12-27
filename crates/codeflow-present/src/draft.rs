@@ -7,14 +7,20 @@
 //! `present close`, the end of the owning process and an idle close. The
 //! page shapes the draft; the service only bounds it and never logs it.
 //!
-//! One window writes. Loading the draft makes the loading window the writer,
-//! so the window opened last writes; a save from any other window is
-//! refused, and that window turns read-only until the reviewer chooses
-//! "Edit here", which loads the draft again. Nothing of one window is ever
-//! merged into, sent with or cleared by another. Every save also names the
-//! version it was based on, and one on an older version is refused. Once the
-//! review is sent or the reviewer discards it, the page saves an empty
-//! draft: the words go, and the version stays.
+//! One window writes. Loading only reads. A window becomes the writer when
+//! no window writes (none holds the writer, or the one that did has not
+//! been heard from for [`WRITER_LEASE_SECONDS`]), or when the reviewer
+//! chooses "Edit here", never by loading while another window still writes.
+//! A save, a review, a thread change and the end of the review from any
+//! other window are refused under the session lock, and that window turns
+//! read-only. Nothing of one window is ever merged into, sent with or
+//! cleared by another. A save on an older version from the writer itself is
+//! a save whose answer was lost: it is answered with the current version,
+//! and the page saves again. A draft names the send id of the review it is
+//! about to send; storing that review takes the draft away in the same
+//! step, so the words never come back to be sent twice. Once the review is
+//! sent or the reviewer discards it, the page saves an empty draft: the
+//! words go, and the version stays.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -45,9 +51,42 @@ pub struct StoredDraft {
     pub version: u64,
     pub saved_at_unix: u64,
     pub draft: Option<serde_json::Value>,
-    /// The window that writes: the one that loaded the draft last.
+    /// The window that writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer: Option<Uuid>,
+    /// When the writer was last heard from: a save or its check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_seen_unix: Option<u64>,
+    /// The event id of the review the page is about to send with these words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_id: Option<Uuid>,
+}
+
+/// How long a writer that is not heard from keeps the writing: a window
+/// checks every 20 seconds while open, and a hidden tab may run its timers
+/// once a minute. A closing window gives the writing up at once.
+pub const WRITER_LEASE_SECONDS: u64 = 90;
+/// A check refreshes the writer's time on disk at most this often.
+const WRITER_TOUCH_SECONDS: u64 = 10;
+
+impl StoredDraft {
+    /// Whether no window writes this draft at `now`.
+    #[must_use]
+    pub fn writer_free(&self, now: u64) -> bool {
+        self.writer.is_none()
+            || self
+                .writer_seen_unix
+                .is_none_or(|seen| now.saturating_sub(seen) > WRITER_LEASE_SECONDS)
+    }
+}
+
+/// Who asks for a change to the review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// The agent or the command line, which no window rule binds.
+    Agent,
+    /// A page, by the writer id it holds, if any.
+    Window(Option<Uuid>),
 }
 
 /// What a save did.
@@ -55,37 +94,105 @@ pub struct StoredDraft {
 pub enum DraftSave {
     /// Stored as this version.
     Saved { version: u64 },
-    /// Another window writes now, or saved after the version this save was
-    /// based on; nothing was written.
+    /// Another window writes now; nothing was written.
     OtherWindow,
+    /// This window writes, but its save was based on an older version: an
+    /// earlier save arrived and its answer was lost. Nothing was written;
+    /// the page saves again on `version`.
+    Stale { version: u64 },
 }
 
 impl SessionStore {
     /// The session's draft, or version 0 with none when nothing was saved.
+    /// Loading only reads: it never changes which window writes.
     pub fn load_draft(&self, id: Uuid) -> Result<StoredDraft> {
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         self.read_draft_unlocked(id)
     }
 
-    /// Loads the draft for a window and makes that window the writer: the
-    /// window that loads last writes. Returns the draft and the window's
-    /// writer id, which its saves carry.
-    pub fn claim_draft(&self, id: Uuid) -> Result<(StoredDraft, Uuid)> {
+    /// Makes a window the writer and returns the draft with its new writer
+    /// id, which its saves and changes carry. Without `force` (a window
+    /// that opens) it takes the writing only when no window writes, and
+    /// returns `None` otherwise; with `force` (Edit here) it always does.
+    pub fn claim_draft(&self, id: Uuid, force: bool) -> Result<Option<(StoredDraft, Uuid)>> {
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let mut stored = self.read_draft_unlocked(id)?;
+        let now = now_unix()?;
+        if !force && !stored.writer_free(now) {
+            return Ok(None);
+        }
         let writer = Uuid::new_v4();
         stored.writer = Some(writer);
+        stored.writer_seen_unix = Some(now);
         write_json_atomic(&self.draft_path(id), &stored)?;
-        Ok((stored, writer))
+        Ok(Some((stored, writer)))
     }
 
-    /// Whether `writer` is the window that writes this session's draft.
-    pub fn is_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<bool> {
+    /// Whether `writer` still writes this session's draft; when it does, it
+    /// is counted as heard from now.
+    pub fn touch_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<bool> {
         let _lock = self.lock_session(id)?;
         self.load(id)?;
-        Ok(self.read_draft_unlocked(id)?.writer == Some(writer))
+        let mut stored = self.read_draft_unlocked(id)?;
+        if stored.writer != Some(writer) {
+            return Ok(false);
+        }
+        let now = now_unix()?;
+        if stored
+            .writer_seen_unix
+            .is_none_or(|seen| now.saturating_sub(seen) >= WRITER_TOUCH_SECONDS)
+        {
+            stored.writer_seen_unix = Some(now);
+            write_json_atomic(&self.draft_path(id), &stored)?;
+        }
+        Ok(true)
+    }
+
+    /// A closing window gives the writing up, so the next window to open
+    /// writes at once.
+    pub fn release_draft_writer(&self, id: Uuid, writer: Uuid) -> Result<()> {
+        let _lock = self.lock_session(id)?;
+        self.load(id)?;
+        let mut stored = self.read_draft_unlocked(id)?;
+        if stored.writer != Some(writer) {
+            return Ok(());
+        }
+        stored.writer = None;
+        stored.writer_seen_unix = None;
+        write_json_atomic(&self.draft_path(id), &stored)
+    }
+
+    /// Refuses a change from a window that does not write, for a caller
+    /// that holds the session lock: the check and the change are one step.
+    /// A window passes when it holds the writing, or when no window does.
+    pub(crate) fn require_writer_unlocked(&self, id: Uuid, caller: Caller) -> Result<()> {
+        let Caller::Window(writer) = caller else {
+            return Ok(());
+        };
+        match self.read_draft_unlocked(id)?.writer {
+            Some(current) if Some(current) != writer => Err(PresentError::OtherWindow),
+            _ => Ok(()),
+        }
+    }
+
+    /// The review with event id `event_id` is stored: the draft that was
+    /// about to send it goes in the same step, for a caller that holds the
+    /// session lock. A draft with any other send id stays.
+    pub(crate) fn take_sent_draft_unlocked(&self, id: Uuid, event_id: Uuid) -> Result<()> {
+        let stored = self.read_draft_unlocked(id)?;
+        if stored.send_id != Some(event_id) {
+            return Ok(());
+        }
+        let taken = StoredDraft {
+            version: stored.version.saturating_add(1),
+            saved_at_unix: now_unix()?,
+            draft: None,
+            send_id: None,
+            ..stored
+        };
+        write_json_atomic(&self.draft_path(id), &taken)
     }
 
     /// Claims the draft and saves `draft` at once, for tests that play one window.
@@ -96,20 +203,24 @@ impl SessionStore {
         base_version: u64,
         draft: Option<serde_json::Value>,
     ) -> Result<DraftSave> {
-        let (_, writer) = self.claim_draft(id)?;
-        self.save_draft(id, writer, base_version, draft)
+        let (_, writer) = self
+            .claim_draft(id, true)?
+            .expect("a forced claim takes the writing");
+        self.save_draft(id, writer, base_version, draft, None)
     }
 
     /// Saves `draft` (or the empty draft for `None`) if `writer` is the
-    /// window that writes and `base_version` is the current version. A
-    /// closed session still takes a save: the words are the reviewer's, and
-    /// the same review shows them when opened again.
+    /// window that writes and `base_version` is the current version, with
+    /// the send id of the review the page is about to send. A closed
+    /// session still takes a save: the words are the reviewer's, and the
+    /// same review shows them when opened again.
     pub fn save_draft(
         &self,
         id: Uuid,
         writer: Uuid,
         base_version: u64,
         draft: Option<serde_json::Value>,
+        send_id: Option<Uuid>,
     ) -> Result<DraftSave> {
         let draft = draft.filter(has_words);
         if let Some(value) = &draft {
@@ -122,21 +233,30 @@ impl SessionStore {
         let _lock = self.lock_session(id)?;
         self.load(id)?;
         let current = self.read_draft_unlocked(id)?;
-        if current.writer != Some(writer) || current.version != base_version {
+        if current.writer != Some(writer) {
             return Ok(DraftSave::OtherWindow);
         }
+        if current.version != base_version {
+            return Ok(DraftSave::Stale {
+                version: current.version,
+            });
+        }
+        let send_id = draft.as_ref().and(send_id);
         if draft.is_none() && current.draft.is_none() {
             return Ok(DraftSave::Saved {
                 version: current.version,
             });
         }
         let version = current.version.saturating_add(1);
+        let now = now_unix()?;
         let stored = StoredDraft {
             schema_version: 1,
             version,
-            saved_at_unix: now_unix()?,
+            saved_at_unix: now,
             draft,
             writer: Some(writer),
+            writer_seen_unix: Some(now),
+            send_id,
         };
         // The bound is on the bytes of the file as written, the same bound
         // the read takes, so every draft accepted can be read back.
@@ -211,6 +331,8 @@ impl SessionStore {
                     saved_at_unix: 0,
                     draft: None,
                     writer: None,
+                    writer_seen_unix: None,
+                    send_id: None,
                 });
             }
             Err(error) => return Err(PresentError::io(&path, error)),
@@ -408,39 +530,151 @@ mod tests {
     }
 
     #[test]
-    fn the_window_that_loaded_last_writes_and_no_other() {
+    fn a_window_opened_to_look_never_takes_the_writing() {
+        // Before the repair the second window's load took the writing and
+        // the first window's next save was refused, so its words were lost.
         let (_root, store, id) = store_with_session();
-        let (_, first) = store.claim_draft(id).unwrap();
-        let (_, second) = store.claim_draft(id).unwrap();
-        assert!(!store.is_draft_writer(id, first).unwrap());
-        assert!(store.is_draft_writer(id, second).unwrap());
-
-        let earlier = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
+        let (_, first) = store.claim_draft(id, false).unwrap().expect("no window writes yet");
+        let words = serde_json::json!({"notes": [{"client_id": "a", "body": "From window one."}]});
         assert_eq!(
-            store.save_draft(id, first, 0, Some(earlier)).unwrap(),
-            DraftSave::OtherWindow,
-            "a window that no longer writes saved"
-        );
-        let later = serde_json::json!({"notes": [{"client_id": "b", "body": "From window two."}]});
-        assert_eq!(
-            store.save_draft(id, second, 0, Some(later.clone())).unwrap(),
+            store.save_draft(id, first, 0, Some(words.clone()), None).unwrap(),
             DraftSave::Saved { version: 1 }
         );
-        // A save on an older version is refused too, from the writer itself.
+        // A second window loads, and asks for the writing only if free.
+        assert_eq!(store.load_draft(id).unwrap().writer, Some(first));
+        assert!(store.claim_draft(id, false).unwrap().is_none());
+        assert!(store.touch_draft_writer(id, first).unwrap());
+        let more = serde_json::json!({"notes": [{"client_id": "a", "body": "Still window one."}]});
         assert_eq!(
-            store.save_draft(id, second, 0, Some(serde_json::json!({"instruction": "Old."}))).unwrap(),
-            DraftSave::OtherWindow
-        );
-        assert_eq!(store.load_draft(id).unwrap().draft, Some(later.clone()));
-
-        // "Edit here": the first window loads again and writes from then on.
-        let (loaded, first) = store.claim_draft(id).unwrap();
-        assert_eq!((loaded.version, loaded.draft), (1, Some(later)));
-        assert!(!store.is_draft_writer(id, second).unwrap());
-        assert_eq!(
-            store.save_draft(id, first, 1, None).unwrap(),
+            store.save_draft(id, first, 1, Some(more.clone()), None).unwrap(),
             DraftSave::Saved { version: 2 }
         );
+
+        // Edit here takes the writing; the first window is then refused.
+        let (loaded, second) = store.claim_draft(id, true).unwrap().unwrap();
+        assert_eq!((loaded.version, loaded.draft), (2, Some(more)));
+        assert!(!store.touch_draft_writer(id, first).unwrap());
+        assert_eq!(
+            store.save_draft(id, first, 2, Some(words), None).unwrap(),
+            DraftSave::OtherWindow
+        );
+
+        // A writer not heard from for the lease, or one that closed, leaves
+        // the writing free.
+        let mut stored = store.load_draft(id).unwrap();
+        stored.writer_seen_unix = Some(now_unix().unwrap() - WRITER_LEASE_SECONDS - 1);
+        write_json_atomic(&store.draft_path(id), &stored).unwrap();
+        let (_, third) = store.claim_draft(id, false).unwrap().expect("the lease ran out");
+        assert!(!store.touch_draft_writer(id, second).unwrap());
+        store.release_draft_writer(id, third).unwrap();
+        assert!(store.claim_draft(id, false).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_save_whose_answer_was_lost_is_saved_again() {
+        // Before the repair the writer's next save was called another window.
+        let (_root, store, id) = store_with_session();
+        let (_, writer) = store.claim_draft(id, false).unwrap().unwrap();
+        let first = serde_json::json!({"instruction": "First."});
+        assert_eq!(
+            store.save_draft(id, writer, 0, Some(first), None).unwrap(),
+            DraftSave::Saved { version: 1 }
+        );
+        // The answer was lost: the page still thinks version 0.
+        let next = serde_json::json!({"instruction": "First, then more."});
+        assert_eq!(
+            store.save_draft(id, writer, 0, Some(next.clone()), None).unwrap(),
+            DraftSave::Stale { version: 1 }
+        );
+        assert_eq!(
+            store.save_draft(id, writer, 1, Some(next.clone()), None).unwrap(),
+            DraftSave::Saved { version: 2 }
+        );
+        assert_eq!(store.load_draft(id).unwrap().draft, Some(next));
+    }
+
+    fn review(id: Uuid, event_id: Uuid) -> crate::state::FeedbackEnvelope {
+        crate::state::FeedbackEnvelope {
+            event_id,
+            session_id: id,
+            revision: 1,
+            actor: "operator".to_string(),
+            verdict: crate::state::FeedbackVerdict::Approve,
+            instruction: None,
+            notes: Vec::new(),
+            created_at_unix: 0,
+        }
+    }
+
+    #[test]
+    fn a_window_that_does_not_write_changes_nothing() {
+        // Before the repair a review, a thread change and the end of the
+        // review were taken from any window.
+        let (_root, store, id) = store_with_session();
+        let (_, writer) = store.claim_draft(id, false).unwrap().unwrap();
+        let other = Some(Uuid::new_v4());
+        for caller in [Caller::Window(other), Caller::Window(None)] {
+            assert!(matches!(
+                store.append_feedback_from(review(id, Uuid::new_v4()), caller),
+                Err(PresentError::OtherWindow)
+            ));
+            assert!(matches!(
+                store.close_from(id, caller),
+                Err(PresentError::OtherWindow)
+            ));
+        }
+        assert!(store.events(id).unwrap().is_empty());
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Active);
+        let sent = store
+            .append_feedback_from(review(id, Uuid::new_v4()), Caller::Window(Some(writer)))
+            .unwrap();
+        assert!(sent.created);
+        // The agent is bound by no window.
+        store.close_from(id, Caller::Agent).unwrap();
+        assert_eq!(store.load(id).unwrap().status, SessionStatus::Closed);
+    }
+
+    #[test]
+    fn a_stored_review_takes_its_draft_and_a_second_send_says_already_sent() {
+        // Before the repair the draft outlived the stored review, so a
+        // window that never heard the answer showed the words again.
+        let (_root, store, id) = store_with_session();
+        let (_, writer) = store.claim_draft(id, false).unwrap().unwrap();
+        let event_id = Uuid::new_v4();
+        store
+            .save_draft(id, writer, 0, Some(serde_json::json!({"instruction": "Once."})), Some(event_id))
+            .unwrap();
+        let caller = Caller::Window(Some(writer));
+        assert!(store.append_feedback_from(review(id, event_id), caller).unwrap().created);
+        assert_eq!(store.load_draft(id).unwrap().draft, None);
+        assert!(!store.append_feedback_from(review(id, event_id), caller).unwrap().created);
+        assert_eq!(store.events(id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn storing_the_review_takes_the_draft_that_sends_it() {
+        // Before the repair the draft outlived the stored review, so a page
+        // that never heard the answer showed the words again to send twice.
+        let (_root, store, id) = store_with_session();
+        let (_, writer) = store.claim_draft(id, false).unwrap().unwrap();
+        let send_id = Uuid::new_v4();
+        let words = serde_json::json!({"instruction": "Sent once."});
+        store
+            .save_draft(id, writer, 0, Some(words.clone()), Some(send_id))
+            .unwrap();
+        let other = Uuid::new_v4();
+        {
+            let _lock = store.lock_session(id).unwrap();
+            store.take_sent_draft_unlocked(id, other).unwrap();
+        }
+        assert_eq!(store.load_draft(id).unwrap().draft, Some(words));
+        {
+            let _lock = store.lock_session(id).unwrap();
+            store.take_sent_draft_unlocked(id, send_id).unwrap();
+        }
+        let taken = store.load_draft(id).unwrap();
+        assert_eq!((taken.version, taken.draft, taken.send_id), (2, None, None));
+        assert_eq!(taken.writer, Some(writer));
     }
 
     #[test]

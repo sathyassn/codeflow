@@ -1113,6 +1113,7 @@ fn exit_code(error: &PresentError) -> i32 {
         PresentError::UnsafePath(_) | PresentError::CorruptState(_) => 5,
         PresentError::RevisionConflict { .. } => 8,
         PresentError::SessionClosed(_)
+        | PresentError::OtherWindow
         | PresentError::PartialCleanup { .. }
         | PresentError::StateRootUnavailable { .. }
         | PresentError::Io { .. } => 1,
