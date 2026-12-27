@@ -914,6 +914,9 @@ catalog! {
     /// A headless peer run.
     HEADLESS_PEER_RUN = Step::Codeflow("codeflow delegate"),
         "run the peer as an interactive seat instead: the other family's own CLI in a named Herdr tab, a Claude seat's turns tracked with `codeflow delegate` (cf-delegate; the rule is cf-model-orchestrator's resources/routing/transport.md). Text that only mentions a peer, such as a brief, a commit message or a pull request body, goes in a file written with the editor tool and passed by path (`git commit -F <file>`, `gh pr create --body-file <file>`, `gh api … -F body=@<file>`); a heredoc or inline string that names a peer with a headless flag is flagged by design whenever the line cannot be fully parsed, and the policy level decides whether it is refused; {enforcement} (policy security.headless_peer_runs)";
+    /// A command that ends programs by name or pattern (TSK-1830).
+    PROCESS_KILL = Step::Manual("end only a process that you started, by its number"),
+        "end only a process that you started, by its number: `kill <pid>` or `kill -TERM <pid>` with the number written literally, or `pkill -P <pid>` for the children of that one process; never take the numbers from `pgrep`, `pidof`, `xargs` or a variable; {enforcement} (setting security.process_kill in `.codeflow/policy.json`: block, warn or off; a change takes effect only after the operator lands it on the default branch and fetches it)";
     /// A hook that could not evaluate and let the operation through.
     HOOK_UNEVALUATED = Step::Codeflow("codeflow doctor"),
         "fix the cause named above (a hook manager must pass git's arguments and stdin through to the codeflow shim), then rerun the git command; `codeflow doctor --check hooks` checks the hook wiring";

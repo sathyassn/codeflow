@@ -72,6 +72,13 @@ impl PolicyLevel {
         matches!(self, Self::Block | Self::Warn)
     }
 
+    /// Whether this is `block`, the default of a level written only when
+    /// it differs.
+    #[must_use]
+    pub fn is_block(&self) -> bool {
+        *self == Self::Block
+    }
+
     /// The lower of two levels, in the order block, warn, allow, off.
     #[must_use]
     pub fn lower(self, other: Self) -> Self {
@@ -1136,6 +1143,13 @@ pub struct SecuritySection {
     /// operator's choice, applies the line's rule and verifies nothing.
     #[serde(skip_serializing_if = "TextGuard::is_strict")]
     pub text_guard: TextGuard,
+    /// Commands that end programs by name or pattern (`pkill`, `killall`,
+    /// `kill` given numbers from `pgrep`, `pidof` or `xargs`), which can end
+    /// the programs of every other session of the same account (TSK-1830).
+    /// Default `block`, also when the key is absent; the default policy does
+    /// not write it, so an older binary never meets the key.
+    #[serde(skip_serializing_if = "PolicyLevel::is_block")]
+    pub process_kill: PolicyLevel,
 }
 
 /// The `security.text_guard` values.
@@ -1173,6 +1187,7 @@ impl Default for SecuritySection {
             sandbox_retry: None,
             sandbox_retry_allow: None,
             text_guard: TextGuard::Strict,
+            process_kill: PolicyLevel::Block,
         }
     }
 }

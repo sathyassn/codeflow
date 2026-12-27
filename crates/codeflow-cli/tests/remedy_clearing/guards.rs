@@ -914,6 +914,35 @@ fn clears_guard_alias() {
     git(root, &["sync", "-q"]);
 }
 
+// The remedy's way, a kill of the session's own program by its number,
+// passes the guard and ends that program. The refused line is never run;
+// the only process ended is the one this test started (TSK-1830).
+#[cfg(unix)]
+#[test]
+fn clears_process_kill() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    let printed = refused(
+        root,
+        "exec-guard",
+        "pkill -f cargo",
+        "security.process_kill",
+        "PROCESS_KILL",
+    );
+    assert!(printed.contains("`kill <pid>`"), "{printed}");
+    let mut own = Command::new("sleep").arg("300").spawn().unwrap();
+    let step = format!("kill {}", own.id());
+    assert_passes(root, "exec-guard", &step);
+    assert_passes(root, "git-guard", &step);
+    let ran = Command::new("sh")
+        .args(["-c", &step])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(ran.success(), "{step}");
+    assert!(!own.wait().unwrap().success(), "the program ended");
+}
+
 // The interactive lane the remedy names starts with `codeflow delegate
 // init`, which native Windows refuses by design (use WSL2), so the clearing
 // step exists only on Unix.

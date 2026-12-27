@@ -29234,6 +29234,41 @@ mod sed_grammar_tests {
         );
     }
 
+    /// TSK-1830 AC-4: a `sed` range to the last line (`/## Acceptance/,$p`)
+    /// reads an ordinary file, alone and with a second command on the line,
+    /// which the 4.1.0 guard refused as naming a hook file: its words did not
+    /// line up with the arguments, so the single-quoted `$p` read as a word
+    /// the shell fills in and the script as a glob. The same range that
+    /// writes a hook file, by a `w` command or in place, stays refused; a
+    /// plain read of one is allowed by design.
+    #[test]
+    fn a_sed_range_to_the_last_line_reads_an_ordinary_file() {
+        let (_dir, root) = project();
+        let tasks = root.join("project-management/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        std::fs::write(tasks.join("TSK-1741.md"), "# x\n\n## Acceptance Criteria\n").unwrap();
+        assert_allowed(
+            &[
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md",
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md | head -3",
+                "ls project-management/tasks/TSK-1741.md; sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md | head -3",
+                "sed -n '/## Acceptance/,$p' project-management/tasks/TSK-1741.md 2>/dev/null | head -40",
+                "git show HEAD:project-management/tasks/TSK-1741.md | sed -n '/## Acceptance/,$p'",
+            ],
+            &root,
+        );
+        assert_refused(
+            &[
+                "sed -n '/## Acceptance/,$w .git/hooks/pre-commit' project-management/tasks/TSK-1741.md",
+                "sed -n '/## Acceptance/,$w .git/hooks/pre-commit' project-management/tasks/TSK-1741.md | head -3",
+                "sed -i '/## Acceptance/,$d' .git/hooks/pre-commit",
+                "sed -i '' '/## Acceptance/,$d' .git/hooks/pre-commit | head -3",
+                "sed -i '/## Acceptance/,$d' .codeflow/policy.json",
+            ],
+            &root,
+        );
+    }
+
     /// TSK-1703 R1/R2 M1/M2: backup-suffix grammar pairing (GNU `-i.bak`,
     /// `--in-place=SUF`, BSD `-i SUF`/`-I SUF`, `*` suffix) and single-grammar
     /// scripts naming an enforcement path (both alone with an ordinary file
