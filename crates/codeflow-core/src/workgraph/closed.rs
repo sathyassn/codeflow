@@ -184,7 +184,25 @@ impl<'repo> TaskClosures<'repo> {
         if let Some(head) = pr_head.filter(|head| *head != source) {
             self.check_transport(&land_commit, head)?;
         }
-        let records = [&reviewed, &landed, task].map(RecordView::active_blocks);
+        let result = ClosureResult {
+            landing: candidate.clone(),
+            check: checks.check,
+            reviewer: reviewing.1,
+            criteria: Self::check_criteria(&reviewed, &landed, task)?,
+        };
+        Ok(if self.default_branch {
+            Closure::Closed(result)
+        } else {
+            Closure::LandedOnLine(result)
+        })
+    }
+
+    fn check_criteria(
+        reviewed: &RecordView,
+        landed: &RecordView,
+        task: &RecordView,
+    ) -> Result<ClosureCriteria, String> {
+        let records = [reviewed, landed, task].map(RecordView::active_blocks);
         if records.iter().any(|blocks| blocks.len() > 1) {
             return Err("a record contains more than one active acceptance block".into());
         }
@@ -204,17 +222,7 @@ impl<'repo> TaskClosures<'repo> {
         if !criteria.failed.is_empty() {
             return Err(format!("failed criteria: {}", criteria.failed.join(", ")));
         }
-        let result = ClosureResult {
-            landing: candidate.clone(),
-            check: checks.check,
-            reviewer: reviewing.1,
-            criteria,
-        };
-        Ok(if self.default_branch {
-            Closure::Closed(result)
-        } else {
-            Closure::LandedOnLine(result)
-        })
+        Ok(criteria)
     }
 
     fn review(

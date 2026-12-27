@@ -561,17 +561,8 @@ pub fn closure_checks(
         format!("the project does not name a hosted test in {FULL_TEST_CHECK_SETTING}")
     })?;
     let producer = full_test_producer(root)?;
-    let verdict = |rollup: Option<&Rollup>| match rollup.map_or(Named::Absent, |rollup| {
-        named_check(rollup, &check, producer.as_deref())
-    }) {
-        Named::Found(TestResult::Passed, _) => Ok(Some(())),
-        Named::Found(TestResult::Failed, _) => Err(format!("the newest {check} test failed")),
-        Named::Found(TestResult::Incomplete, _) => {
-            Err(format!("the newest {check} test is incomplete"))
-        }
-        Named::Absent => Ok(None),
-        Named::Unknown(reason) => Err(reason),
-    };
+    let verdict =
+        |rollup: Option<&Rollup>| closure_test_status(rollup, &check, producer.as_deref());
     let landed: Page<MainData> = parse_answer(&graphql(root, MAIN_QUERY, &[("oid", landing)])?)?;
     let object = landed
         .data
@@ -659,6 +650,22 @@ pub fn closure_checks(
         landing_green,
         request,
     })
+}
+
+fn closure_test_status(
+    rollup: Option<&Rollup>,
+    check: &str,
+    producer: Option<&str>,
+) -> Result<Option<()>, String> {
+    match rollup.map_or(Named::Absent, |rollup| named_check(rollup, check, producer)) {
+        Named::Found(TestResult::Passed, _) => Ok(Some(())),
+        Named::Found(TestResult::Failed, _) => Err(format!("the newest {check} test failed")),
+        Named::Found(TestResult::Incomplete, _) => {
+            Err(format!("the newest {check} test is incomplete"))
+        }
+        Named::Absent => Ok(None),
+        Named::Unknown(reason) => Err(reason),
+    }
 }
 
 /// The sentence the board shows for a host call that failed. The board

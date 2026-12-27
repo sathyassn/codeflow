@@ -298,44 +298,45 @@ struct Snapshot {
 }
 
 impl SessionStore {
+    fn event_snapshot(&self, id: Uuid, filter: &EventFilter) -> Result<Snapshot> {
+        let _lock = self.lock_session(id)?;
+        let session = self.load(id)?;
+        let mut events = self.read_events_unlocked(id)?;
+        let ledger = Ledger::open(self.responses_path(id)?, id)?.events;
+        crate::conversation::redact(&mut events, &ledger);
+        // Anchors need the revisions. A wait on answers reads no revision.
+        let states = States::of(&events, &ledger);
+        let reviews = events.iter().any(|event| match event {
+            FeedbackEvent::Received { envelope, .. } => filter.admits(
+                EventKind::Review,
+                envelope.revision,
+                None,
+                states.status(envelope.event_id),
+            ),
+            _ => false,
+        });
+        let (current, sources) = if reviews {
+            let revision = self.revision(id, session.current_revision)?;
+            let sources = self.source_revisions(id, &events, &revision)?;
+            (Some(revision.content), sources)
+        } else {
+            (None, SourceRevisions::new())
+        };
+        Ok(Snapshot {
+            events,
+            ledger,
+            states,
+            current_revision: session.current_revision,
+            current,
+            sources,
+        })
+    }
+
     /// The session's events as v2 feedback lines that the filter admits, in
     /// the order they were stored: by time, a review before any other kind
     /// of the same second, then by sequence. Reading changes no state.
     pub fn feedback_lines(&self, id: Uuid, filter: &EventFilter) -> Result<Vec<FeedbackLine>> {
-        let snapshot = {
-            let _lock = self.lock_session(id)?;
-            let session = self.load(id)?;
-            let mut events = self.read_events_unlocked(id)?;
-            let ledger = Ledger::open(self.responses_path(id)?, id)?.events;
-            crate::conversation::redact(&mut events, &ledger);
-            // Anchors need the revisions; only a read that lists a review
-            // loads them, so a wait on answers reads no revision.
-            let states = States::of(&events, &ledger);
-            let reviews = events.iter().any(|event| match event {
-                FeedbackEvent::Received { envelope, .. } => filter.admits(
-                    EventKind::Review,
-                    envelope.revision,
-                    None,
-                    states.status(envelope.event_id),
-                ),
-                _ => false,
-            });
-            let (current, sources) = if reviews {
-                let revision = self.revision(id, session.current_revision)?;
-                let sources = self.source_revisions(id, &events, &revision)?;
-                (Some(revision.content), sources)
-            } else {
-                (None, SourceRevisions::new())
-            };
-            Snapshot {
-                events,
-                ledger,
-                states,
-                current_revision: session.current_revision,
-                current,
-                sources,
-            }
-        };
+        let snapshot = self.event_snapshot(id, filter)?;
         let replayed = &snapshot.states;
         let mut lines = Vec::new();
         for event in &snapshot.events {

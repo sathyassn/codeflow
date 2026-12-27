@@ -1815,20 +1815,7 @@ fn move_aside(
     })?;
     // The name list goes first, so every numbered copy can be traced to its
     // path whatever fails later. It stays with the copies.
-    let list: Vec<serde_json::Value> = expected
-        .keys()
-        .enumerate()
-        .map(|(at, path)| {
-            serde_json::json!({
-                "copy": copy_name(at),
-                "path": GitName::from_bytes(path).display().to_string(),
-                "path_bytes_base64": base64::engine::general_purpose::STANDARD.encode(path),
-            })
-        })
-        .collect();
-    let list_text = serde_json::to_vec_pretty(&list)
-        .map_err(|error| format!("cannot write the list of moved files: {error}"))?;
-    write_private(&aside.list, &list_text)?;
+    write_moved_file_list(&aside.list, expected.keys().copied())?;
     let list_shown = crate::git::display_path(&aside.list);
     for (at, path) in expected.keys().enumerate() {
         let name = GitName::from_bytes(path);
@@ -1893,6 +1880,25 @@ fn move_aside(
         }
     }
     Ok(aside)
+}
+
+fn write_moved_file_list<'a>(
+    list_path: &Path,
+    paths: impl Iterator<Item = &'a [u8]>,
+) -> Result<(), String> {
+    let list: Vec<serde_json::Value> = paths
+        .enumerate()
+        .map(|(at, path)| {
+            serde_json::json!({
+                "copy": copy_name(at),
+                "path": GitName::from_bytes(path).display().to_string(),
+                "path_bytes_base64": base64::engine::general_purpose::STANDARD.encode(path),
+            })
+        })
+        .collect();
+    let list_text = serde_json::to_vec_pretty(&list)
+        .map_err(|error| format!("cannot write the list of moved files: {error}"))?;
+    write_private(list_path, &list_text)
 }
 
 /// Give `from` the second name `to` without ever replacing `to`: a hard link

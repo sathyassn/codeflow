@@ -505,6 +505,10 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
             "{tier} map still offers an unrecorded Task line"
         );
     }
+}
+
+#[test]
+fn referenced_rules_keep_the_review_fallback_and_batch_recovery() {
     let discipline = normalized(&read(
         &repo_root().join("assets/base/rules/workflow-discipline.md"),
     ));

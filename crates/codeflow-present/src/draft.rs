@@ -383,11 +383,12 @@ impl SessionStore {
 /// holds nothing.
 fn has_words(value: &serde_json::Value) -> bool {
     match value {
-        serde_json::Value::Null => false,
         serde_json::Value::Object(members) => members.values().any(has_words),
         serde_json::Value::Array(items) => !items.is_empty(),
         serde_json::Value::String(text) => !text.trim().is_empty(),
-        serde_json::Value::Bool(_) | serde_json::Value::Number(_) => false,
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            false
+        }
     }
 }
 

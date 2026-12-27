@@ -355,7 +355,16 @@ pub async fn serve_session(project: PathBuf, session_id: Uuid) -> Result<()> {
     let monitor_state = state.clone();
     let monitor = tokio::spawn(async move { monitor_session(monitor_state, owner).await });
     let shutdown = state.shutdown.clone();
-    let app = Router::new()
+    let serve_result = axum::serve(listener, session_routes(state))
+        .with_graceful_shutdown(async move { shutdown.notified().await })
+        .await
+        .map_err(|error| PresentError::ServiceUnavailable(error.to_string()));
+    monitor.abort();
+    serve_result
+}
+
+fn session_routes(state: AppState) -> Router {
+    Router::new()
         .route("/bootstrap", post(bootstrap))
         .route("/_cf-present/rebootstrap/{instance_id}", post(rebootstrap))
         .route("/_cf-present/health/{instance_id}", get(health))
@@ -381,14 +390,7 @@ pub async fn serve_session(project: PathBuf, session_id: Uuid) -> Result<()> {
         )
         .fallback(not_found)
         .layer(DefaultBodyLimit::max(limits::MAX_FEEDBACK_BYTES))
-        .with_state(state);
-
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(async move { shutdown.notified().await })
-        .await
-        .map_err(|error| PresentError::ServiceUnavailable(error.to_string()));
-    monitor.abort();
-    serve_result
+        .with_state(state)
 }
 
 fn prepare_runtime_paths(store: &SessionStore, session_id: Uuid) -> Result<(PathBuf, PathBuf)> {
@@ -2962,6 +2964,12 @@ mod tests {
         );
         // A review keeps room for its acknowledgment too: at the bound it is
         // refused as the store at its capacity, and nothing is stored.
+        assert_review_refused_at_capacity(&state, headers).await;
+        assert_eq!(lines(&state), 3);
+        lower_bounds(None, None);
+    }
+
+    async fn assert_review_refused_at_capacity(state: &AppState, headers: HeaderMap) {
         let review = serde_json::from_value::<ReviewRequest>(serde_json::json!({
             "event_id": Uuid::new_v4().to_string(),
             "session_id": state.session_id.to_string(),
@@ -2970,7 +2978,7 @@ mod tests {
             "notes": [],
         }))
         .unwrap();
-        let response = submit_review(State(state.clone()), headers.clone(), Json(review)).await;
+        let response = submit_review(State(state.clone()), headers, Json(review)).await;
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         let body: serde_json::Value = serde_json::from_slice(
             &axum::body::to_bytes(response.into_body(), usize::MAX)
@@ -2980,8 +2988,6 @@ mod tests {
         .unwrap();
         assert_eq!(body["error"], "store_unavailable", "{body}");
         assert!(state.store.events(state.session_id).unwrap().is_empty());
-        assert_eq!(lines(&state), 3);
-        lower_bounds(None, None);
     }
 
     /// R119-R2-1: the largest form the service accepts (32 choices fields of

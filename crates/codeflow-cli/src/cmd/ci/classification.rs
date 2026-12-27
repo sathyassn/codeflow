@@ -765,60 +765,7 @@ pub(super) fn dispatch(
         main_sync: &|epic: &str| main_sync(root, range, trusted, epic),
         one_task: git.pr_one_task_level(),
     };
-    let checked = if let Some(Ok(epic)) = &input.epic_line {
-        if release.is_none() && !input.root_branch && !is_secret_scan_exemption(&files) {
-            let (named, fault) = one_task(&input);
-            if let Some(fault) = fault {
-                push_one_task(tagged, PolicyLevel::Warn, fault);
-            } else if named != Some(TaskLine::Epic(epic.clone())) {
-                push_one_task(
-                    tagged,
-                    PolicyLevel::Warn,
-                    format!("the `Task:` line does not match the verified line's {epic}"),
-                );
-            }
-            Ok(Class::EpicLine(epic.clone()))
-        } else {
-            judged_class(&input, (root, range), &changes, release)
-        }
-    } else {
-        if let Some(note) = one_task_note(&input) {
-            push_one_task(tagged, input.one_task, note);
-        }
-        judged_class(&input, (root, range), &changes, release)
-    };
-    let class = match checked {
-        Ok(class) => class,
-        Err(reason)
-            if release.is_none()
-                && !is_secret_scan_exemption(&files)
-                && !branch.starts_with("integration/")
-                && matches!(
-                    reason.as_str(),
-                    NO_LINE
-                        | NOT_AN_ID
-                        | SEVERAL_TASKS
-                        | amendment::MISSING_EPIC_RECORD
-                        | amendment::MISSING_TASK_RECORD
-                ) =>
-        {
-            push_one_task(
-                tagged,
-                PolicyLevel::Warn,
-                format!("unclassified pull request: {reason}; applying the code checks"),
-            );
-            Class::Code
-        }
-        Err(reason) => {
-            push(
-                tagged,
-                RULE,
-                format!("unclassified pull request: {reason}"),
-                HINT,
-            );
-            return None;
-        }
-    };
+    let class = report_classification(&input, (root, range), &changes, release, tagged)?;
     if !matches!(&class, Class::PlanningOnly { .. }) || !branch.starts_with("plan/") {
         selection_check(root, branch, range, &files, tagged);
     }
@@ -848,6 +795,70 @@ pub(super) fn dispatch(
         }
         _ => {}
     }
+    Some(class)
+}
+
+fn report_classification(
+    input: &Input<'_>,
+    repo_range: (&Path, &Range<'_>),
+    changes: &[(String, GitName)],
+    release: Option<&ReleaseHead>,
+    tagged: &mut Vec<super::TaggedViolation>,
+) -> Option<Class> {
+    let checked = if let Some(Ok(epic)) = &input.epic_line {
+        if release.is_none() && !input.root_branch && !is_secret_scan_exemption(input.files) {
+            let (named, fault) = one_task(input);
+            if let Some(fault) = fault {
+                push_one_task(tagged, PolicyLevel::Warn, fault);
+            } else if named != Some(TaskLine::Epic(epic.clone())) {
+                push_one_task(
+                    tagged,
+                    PolicyLevel::Warn,
+                    format!("the `Task:` line does not match the verified line's {epic}"),
+                );
+            }
+            Ok(Class::EpicLine(epic.clone()))
+        } else {
+            judged_class(input, repo_range, changes, release)
+        }
+    } else {
+        if let Some(note) = one_task_note(input) {
+            push_one_task(tagged, input.one_task, note);
+        }
+        judged_class(input, repo_range, changes, release)
+    };
+    let class = match checked {
+        Ok(class) => class,
+        Err(reason)
+            if release.is_none()
+                && !is_secret_scan_exemption(input.files)
+                && !input.branch.starts_with("integration/")
+                && matches!(
+                    reason.as_str(),
+                    NO_LINE
+                        | NOT_AN_ID
+                        | SEVERAL_TASKS
+                        | amendment::MISSING_EPIC_RECORD
+                        | amendment::MISSING_TASK_RECORD
+                ) =>
+        {
+            push_one_task(
+                tagged,
+                PolicyLevel::Warn,
+                format!("unclassified pull request: {reason}; applying the code checks"),
+            );
+            Class::Code
+        }
+        Err(reason) => {
+            push(
+                tagged,
+                RULE,
+                format!("unclassified pull request: {reason}"),
+                HINT,
+            );
+            return None;
+        }
+    };
     Some(class)
 }
 
