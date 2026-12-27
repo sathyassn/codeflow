@@ -542,6 +542,21 @@ try {
       assert.ok(listed.includes(line), `changed: the draft list lacks ${JSON.stringify(line)}: ${JSON.stringify(listed)}`);
     }
     assert.deepEqual(await ledger(), before, "changed: something was stored");
+    // P2: before the repair End review took this answer for present and
+    // left it out of its question; now it names it and ends nothing.
+    {
+      const title = (await form.locator(".cf-form__title").innerText()).trim();
+      const questions = [];
+      const refuse = (dialog) => { questions.push(dialog.message()); void dialog.dismiss(); };
+      page.on("dialog", refuse);
+      await page.getByTestId("end-review").click();
+      const deadline = Date.now() + 10_000;
+      while (!questions.length && Date.now() < deadline) await new Promise((resolvePromise) => { setTimeout(resolvePromise, 100); });
+      page.off("dialog", refuse);
+      assert.ok(questions[0]?.includes(`Your answer to "${title}" belongs to a question that changed and cannot be sent. Ending discards it.`),
+        `changed: End review did not name the answer: ${JSON.stringify(questions)}`);
+      assert.equal(JSON.parse(run(["present", "list"])).find((entry) => entry.id === sessionId)?.status, "active", "changed: the review ended");
+    }
     const staleBody = JSON.parse(sent.at(-1));
     assert.equal(staleBody.revision, 3, "changed: the correction named another revision");
     passed.push(`changed question: a relabelled option at revision 4 gives "${changed.says}", no action, the draft read only and listed as text (${listed.length} lines), and nothing stored`);

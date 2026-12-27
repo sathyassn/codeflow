@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, showOtherAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, changedFormAnswers, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, showOtherAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
 import { DraftSync, LOAD_RETRY_MS, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -1621,7 +1621,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // that changed or is gone (R7). Notes the reviewer removed are not named.
     const unsentForms = unsentFormAnswers();
     const sendingForms = sendingFormAnswers();
-    const goneForms = Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label);
+    // P2: a form on this page whose question changed counts as gone too.
+    const goneForms = [...new Set([...Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label), ...changedFormAnswers()])];
     if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms))) return;
     if (sending && !await submitReview()) return;
     hold(true);

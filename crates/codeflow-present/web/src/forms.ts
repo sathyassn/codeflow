@@ -116,7 +116,17 @@ export function showOtherAnswers(others: Readonly<Record<string, FormDraft>>): v
 
 /** Whether a form on this page asks the question this key names. */
 export function hasForm(key: string): boolean {
-  return controllers.some((form) => form.key() === key);
+  // A form whose question changed in a newer version no longer asks it (P2).
+  return controllers.some((form) => form.key() === key && !form.changed());
+}
+
+/**
+ * The question of each form on this page whose question changed in a newer
+ * version while it holds an answer that was not sent (P2): the answer can
+ * no longer be sent here.
+ */
+export function changedFormAnswers(): string[] {
+  return controllers.filter((form) => form.changed() && form.heldBack()).map((form) => form.label());
 }
 
 /** Every unsent answer, by form id and digest. */
@@ -282,6 +292,16 @@ class FormController {
   public unsent(): boolean {
     if (this.closed || this.gone) return false;
     if (this.state === "submitting") return false;
+    return this.entered() !== this.baseline;
+  }
+
+  /** Whether a newer version changed this form's question (P2). */
+  public changed(): boolean {
+    return this.gone;
+  }
+
+  /** Whether the controls hold an answer that was entered and not sent, whatever the form's state. */
+  public heldBack(): boolean {
     return this.entered() !== this.baseline;
   }
 
