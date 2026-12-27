@@ -66,7 +66,8 @@ pub enum WorkCommand {
     /// provenance and zero commits past its claim base, saving a verified
     /// recovery bundle if any linked worktree on it is dirty, and deleting the
     /// local branch (and with `--remote`, querying origin live and deleting
-    /// the origin branch).
+    /// the origin branch). A file saved in the moment between its last look
+    /// and the reset of a dirty worktree is still overwritten.
     Release {
         /// Stable task id.
         task_id: String,
@@ -150,6 +151,12 @@ fn release(task_id: &str, remote: bool) -> i32 {
                 println!(
                     "  detached worktree: {}",
                     codeflow_core::git::display_path(worktree)
+                );
+            }
+            for entry in &outcome.left_in_place {
+                println!(
+                    "  left in place, not in the recovery bundle: {}",
+                    crate::cmd::shown(entry)
                 );
             }
             if outcome.local_deleted {

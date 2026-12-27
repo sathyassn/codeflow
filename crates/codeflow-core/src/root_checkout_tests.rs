@@ -1602,6 +1602,99 @@ fn prepare_branch_reuses_an_existing_branch() {
     );
 }
 
+/// A root on `main` that ignores `ignored`, holding `content` there, with a
+/// workspace branch whose tree has `tracked`.
+fn root_with_ignored_in_the_way(dir: &Path, ignored: &str, tracked: &str) -> PathBuf {
+    let root = repo_with_commit(&dir.join("u"));
+    git(&root, &["switch", "--quiet", "-c", WORKSPACE_ROOT_BRANCH]);
+    let file = root.join(tracked);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "from the branch\n").unwrap();
+    git(&root, &["add", tracked]);
+    git(&root, &["commit", "--quiet", "-m", "branch file"]);
+    git(&root, &["switch", "--quiet", "main"]);
+    std::fs::write(root.join(".gitignore"), format!("/{ignored}\n")).unwrap();
+    git(&root, &["add", ".gitignore"]);
+    git(&root, &["commit", "--quiet", "-m", "ignore"]);
+    root
+}
+
+#[test]
+fn prepare_branch_keeps_an_ignored_file_the_branch_would_write_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_with_ignored_in_the_way(dir.path(), "scratch.txt", "scratch.txt");
+    std::fs::write(root.join("scratch.txt"), "my notes\n").unwrap();
+    let err = prepare_branch(&root, &GitPolicy::default()).unwrap_err();
+    assert!(err.to_string().contains("scratch.txt"), "{err}");
+    assert!(err.0.next_step.contains("move each of them out"), "{err}");
+    assert!(!err.0.next_step.contains("force"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("scratch.txt")).unwrap(),
+        "my notes\n"
+    );
+    assert_eq!(git(&root, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn prepare_branch_keeps_an_ignored_folder_where_the_branch_has_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_with_ignored_in_the_way(dir.path(), "project", "project");
+    std::fs::create_dir_all(root.join("project/src")).unwrap();
+    std::fs::write(root.join("project/src/main.rs"), "fn main() {}\n").unwrap();
+    let err = prepare_branch(&root, &GitPolicy::default()).unwrap_err();
+    assert!(err.to_string().contains("project"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("project/src/main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    assert_eq!(git(&root, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn prepare_branch_keeps_an_ignored_file_where_the_branch_has_a_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_with_ignored_in_the_way(dir.path(), "out", "out/report.txt");
+    std::fs::write(root.join("out"), "my output\n").unwrap();
+    let err = prepare_branch(&root, &GitPolicy::default()).unwrap_err();
+    assert!(err.to_string().contains("out"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("out")).unwrap(),
+        "my output\n"
+    );
+    assert_eq!(git(&root, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn prepare_branch_keeps_an_ignored_file_whose_name_differs_only_in_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_with_ignored_in_the_way(dir.path(), "notes.txt", "Notes.txt");
+    git(&root, &["config", "core.ignoreCase", "true"]);
+    std::fs::write(root.join("notes.txt"), "my notes\n").unwrap();
+    let err = prepare_branch(&root, &GitPolicy::default()).unwrap_err();
+    assert!(err.to_string().contains("notes.txt"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "my notes\n"
+    );
+    assert_eq!(git(&root, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn prepare_branch_switches_when_an_ignored_folder_only_receives_new_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = root_with_ignored_in_the_way(dir.path(), "cache", "cache/keep.txt");
+    std::fs::create_dir_all(root.join("cache")).unwrap();
+    std::fs::write(root.join("cache/other.bin"), "kept\n").unwrap();
+    assert_eq!(
+        prepare_branch(&root, &GitPolicy::default()).unwrap(),
+        BranchStep::Reused(WORKSPACE_ROOT_BRANCH.into())
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("cache/other.bin")).unwrap(),
+        "kept\n"
+    );
+}
+
 #[test]
 fn prepare_branch_refuses_over_uncommitted_changes_and_names_them() {
     let dir = tempfile::tempdir().unwrap();

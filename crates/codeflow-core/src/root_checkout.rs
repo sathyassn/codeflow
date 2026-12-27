@@ -1788,6 +1788,7 @@ pub fn prepare_branch(root: &Path, policy: &GitPolicy) -> Result<BranchStep, Wor
     let exists = local_branch_exists(&repo, &target)
         .map_err(|error| switch_failed(&repo_label, &target, &error.to_string()))?;
     let step = if exists {
+        refuse_ignored_in_the_way(root, &repo_label, &target, &format!("refs/heads/{target}"))?;
         git_run(root, &["switch", "--quiet", &target])
             .map_err(|e| switch_failed(&repo_label, &target, &e))?;
         BranchStep::Reused(target)
@@ -1814,6 +1815,7 @@ pub fn prepare_branch(root: &Path, policy: &GitPolicy) -> Result<BranchStep, Wor
         } else {
             format!("origin/{from_text}")
         };
+        refuse_ignored_in_the_way(root, &repo_label, &target, &start)?;
         git_run(
             root,
             &["switch", "--quiet", "--no-track", "-c", &target, &start],
@@ -1825,6 +1827,48 @@ pub fn prepare_branch(root: &Path, policy: &GitPolicy) -> Result<BranchStep, Wor
         }
     };
     Ok(step)
+}
+
+/// `git switch` writes over ignored files and deletes ignored folders where
+/// the branch it switches to has an entry; in a workspace root the project
+/// folders are ignored folders. Stop before the switch when one is in the
+/// way of the tree at `start`.
+fn refuse_ignored_in_the_way(
+    root: &Path,
+    repo_label: &str,
+    target: &str,
+    start: &str,
+) -> Result<(), WorkspaceError> {
+    let planned = crate::git::ignored::Planned {
+        trees: vec![start.to_string()],
+        ranges: Vec::new(),
+    };
+    let found = crate::git::ignored::in_the_way(root, &planned).map_err(|error| {
+        stop(
+            format!(
+                "codeflow init --workspace cannot check the ignored files of {repo_label} ({error}), \
+                 so it cannot tell whether switching to '{target}' keeps them"
+            ),
+            "fix the repository state, then rerun codeflow init --workspace".to_string(),
+        )
+    })?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(stop(
+        format!(
+            "switching the root checkout of {repo_label} to '{target}' would overwrite or delete \
+             ignored entries that Git holds no copy of, so nothing was changed: {}",
+            found
+                .iter()
+                .map(crate::git::ignored::InTheWay::line)
+                .collect::<Vec<_>>()
+                .join("; ")
+        ),
+        "move each of them out of the root checkout (or commit it), then rerun codeflow init \
+         --workspace"
+            .to_string(),
+    ))
 }
 
 fn local_branch_exists(repo: &git2::Repository, name: &str) -> Result<bool, git2::Error> {

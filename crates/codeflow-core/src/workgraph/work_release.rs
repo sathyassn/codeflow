@@ -77,6 +77,10 @@ pub struct ReleaseOutcome {
     pub claim_ref_deleted: bool,
     pub detached_worktrees: Vec<PathBuf>,
     pub recovery_bundles: Vec<RecoveryBundle>,
+    /// Untracked entries that the recovery bundle does not hold, such as an
+    /// empty folder or a file that appeared after the capture. Release
+    /// leaves them where they are and names them, as `<worktree>: <path>`.
+    pub left_in_place: Vec<String>,
 }
 
 /// Structured error returned by [`release`], always preserving every recovery
@@ -431,6 +435,7 @@ pub fn release(
     // 2. Re-verify direct local ref OID, each worktree's HEAD, and its live
     //    dirty/clean state right before mutating/cleaning/detaching it.
     let mut detached_worktrees = Vec::new();
+    let mut left_in_place = Vec::new();
     for work in &matching_worktrees {
         let expected_local_oid = located.local_oid.ok_or_else(|| {
             ReleaseError::with_state(
@@ -479,22 +484,57 @@ pub fn release(
                     ),
                 )
             })?;
-            git(&work.path, &["reset", "--hard", "--quiet", "HEAD"]).map_err(|error| {
+            let stopped = |error: String, step: &str| {
                 ReleaseError::with_state(
                     error,
+                    recovery_bundles.clone(),
+                    completed_steps.clone(),
+                    format!("{step} '{}'", crate::git::display_path(&work.path)),
+                )
+            };
+            let bundle_dir = recovery_bundles
+                .iter()
+                .find(|bundle| bundle.worktree == work.path)
+                .map(|bundle| bundle.dir.clone())
+                .ok_or_else(|| {
+                    stopped(
+                        "internal error: no recovery bundle for this worktree".to_string(),
+                        "move files aside in",
+                    )
+                })?;
+            let mut moved_dir = bundle_dir.into_os_string();
+            moved_dir.push(".moved");
+            let aside = move_aside(&work.path, expected_snapshot, Path::new(&moved_dir))
+                .map_err(|error| stopped(error, "move files aside in"))?;
+            ensure_paths_still_empty(&work.path, expected_snapshot, &aside)
+                .map_err(|error| stopped(error, "look once more at"))?;
+            // Every later failure names the list, which stays with the copies.
+            let with_list = |error: String| {
+                format!(
+                    "{error}; the files moved aside are kept, and the list of moved copies is {}",
+                    crate::git::display_path(&aside.list)
+                )
+            };
+            git(&work.path, &["reset", "--hard", "--quiet", "HEAD"]).map_err(|error| {
+                ReleaseError::with_state(
+                    with_list(error),
                     recovery_bundles.clone(),
                     completed_steps.clone(),
                     format!("reset worktree '{}'", crate::git::display_path(&work.path)),
                 )
             })?;
-            git(&work.path, &["clean", "-fd", "--quiet"]).map_err(|error| {
+            let left = finish_after_reset(&work.path, &aside).map_err(|error| {
                 ReleaseError::with_state(
-                    error,
+                    with_list(error),
                     recovery_bundles.clone(),
                     completed_steps.clone(),
                     format!("clean worktree '{}'", crate::git::display_path(&work.path)),
                 )
             })?;
+            left_in_place.extend(
+                left.into_iter()
+                    .map(|entry| format!("{}: {entry}", crate::git::display_path(&work.path))),
+            );
         } else {
             verify_worktree_still_clean(&work.path).map_err(|error| {
                 ReleaseError::with_state(
@@ -593,6 +633,7 @@ pub fn release(
         claim_ref_deleted,
         detached_worktrees,
         recovery_bundles,
+        left_in_place,
     })
 }
 
@@ -1399,6 +1440,12 @@ struct WorktreeStateSnapshot {
     staged_diff_sha256: Option<String>,
     unstaged_diff_sha256: Option<String>,
     untracked: Vec<UntrackedStateEntry>,
+    /// The raw state of every changed tracked path on disk (file bytes or
+    /// link target), so a copy moved aside before the reset can be compared
+    /// with what was checked. A changed path missing from disk has none.
+    tracked: Vec<UntrackedStateEntry>,
+    /// Every changed tracked path, also those missing from disk.
+    tracked_paths: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1450,10 +1497,11 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         worktree,
         &["status", "--porcelain=v1", "--untracked-files=all", "-z"],
     )?;
+    refuse_ignored_in_the_way(worktree)?;
     // Capture index vs HEAD and working tree vs index independently so staged
     // content is never lost when a file has different or cancelling edits.
-    let staged_diff = git_bytes(worktree, &["diff", "--cached", "--binary"])?;
-    let unstaged_diff = git_bytes(worktree, &["diff", "--binary"])?;
+    let staged_diff = neutral_patch(worktree, true)?;
+    let unstaged_diff = neutral_patch(worktree, false)?;
     let untracked_raw = git_bytes(
         worktree,
         &["ls-files", "--others", "--exclude-standard", "-z"],
@@ -1577,11 +1625,24 @@ fn capture_worktree_payload(worktree: &Path) -> Result<CapturedWorktreePayload, 
         }
     }
 
+    refuse_unsaved_attributes(worktree, &untracked_paths)?;
+    let untracked_set: BTreeSet<&[u8]> = untracked_paths.iter().map(GitName::bytes).collect();
+    verify_patches_restore(worktree, &staged_diff, &unstaged_diff, &untracked_set)?;
+    let tracked_paths: Vec<Vec<u8>> = changed_tracked_paths(worktree)?.into_iter().collect();
+    let mut tracked = Vec::new();
+    for path_bytes in &tracked_paths {
+        if let Some(entry) = raw_state(worktree, path_bytes)? {
+            tracked.push(entry);
+        }
+    }
+
     let snapshot = WorktreeStateSnapshot {
         status_porcelain_sha256: sha256_hex(&status_porcelain),
         staged_diff_sha256: (!staged_diff.is_empty()).then(|| sha256_hex(&staged_diff)),
         unstaged_diff_sha256: (!unstaged_diff.is_empty()).then(|| sha256_hex(&unstaged_diff)),
         untracked: snapshot_untracked,
+        tracked,
+        tracked_paths,
     };
 
     Ok(CapturedWorktreePayload {
@@ -1606,6 +1667,420 @@ fn verify_worktree_matches_snapshot(
         ));
     }
     Ok(())
+}
+
+/// The changed tracked paths: the working tree or the index against HEAD.
+fn changed_tracked_paths(worktree: &Path) -> Result<BTreeSet<Vec<u8>>, String> {
+    let mut changed = BTreeSet::new();
+    for cached in [false, true] {
+        let mut args = vec!["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff"];
+        if cached {
+            args.push("--cached");
+        }
+        args.push("HEAD");
+        for name in run_neutral_str(worktree, None, &args)?
+            .split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty())
+        {
+            changed.insert(name.to_vec());
+        }
+    }
+    Ok(changed)
+}
+
+/// The raw state of a path on disk: a file's bytes or a link's target.
+/// `None` when nothing or a folder is there.
+fn raw_state(worktree: &Path, path_bytes: &[u8]) -> Result<Option<UntrackedStateEntry>, String> {
+    let name = GitName::from_bytes(path_bytes);
+    let rel = name
+        .os_path()
+        .map_err(|error| format!("cannot represent path '{}': {error}", name.display()))?;
+    let full = worktree.join(rel);
+    let meta = match std::fs::symlink_metadata(&full) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("cannot inspect '{}': {error}", name.display())),
+    };
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(&full)
+            .map_err(|error| format!("cannot read link '{}': {error}", name.display()))?;
+        let target_bytes = os_str_bytes(target.as_os_str());
+        return Ok(Some(UntrackedStateEntry::Symlink {
+            path_bytes: path_bytes.to_vec(),
+            target_sha256: sha256_hex(&target_bytes),
+            target_bytes,
+        }));
+    }
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&full)
+        .map_err(|error| format!("cannot read '{}': {error}", name.display()))?;
+    Ok(Some(UntrackedStateEntry::File {
+        path_bytes: path_bytes.to_vec(),
+        mode: file_mode(&meta),
+        unix_mode: exact_unix_mode(&meta),
+        sha256: sha256_hex(&bytes),
+        bytes: bytes.len(),
+    }))
+}
+
+fn entry_path(entry: &UntrackedStateEntry) -> &[u8] {
+    match entry {
+        UntrackedStateEntry::File { path_bytes, .. }
+        | UntrackedStateEntry::Symlink { path_bytes, .. } => path_bytes,
+    }
+}
+
+/// Whether the copy at `path` still holds what the snapshot recorded: the
+/// same bytes for a file, the same target for a link.
+fn still_as_saved(path: &Path, saved: &UntrackedStateEntry) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    match saved {
+        UntrackedStateEntry::File { sha256, bytes, .. } => {
+            meta.is_file()
+                && std::fs::read(path)
+                    .is_ok_and(|now| now.len() == *bytes && sha256_hex(&now) == *sha256)
+        }
+        UntrackedStateEntry::Symlink { target_bytes, .. } => {
+            meta.file_type().is_symlink()
+                && std::fs::read_link(path)
+                    .is_ok_and(|now| os_str_bytes(now.as_os_str()) == *target_bytes)
+        }
+    }
+}
+
+/// The files moved out of a worktree before its reset.
+struct MovedAside {
+    /// The folder beside the recovery bundle that holds the moved copies.
+    dir: PathBuf,
+    /// Each moved path (as Git names it) and where its copy is.
+    moved: Vec<(Vec<u8>, PathBuf)>,
+    /// Copies that differ from the snapshot: someone saved again after the
+    /// check. They are named; every copy stays in `dir` in any case.
+    kept: Vec<String>,
+    /// The name list in `dir`: for each numbered copy its original path.
+    list: PathBuf,
+}
+
+/// The name of the numbered copy at position `at` of the name list.
+fn copy_name(at: usize) -> String {
+    format!("{:06}", at + 1)
+}
+
+/// Move every file the reset would rewrite (changed tracked files) and
+/// every untracked file the bundle saved out of `worktree`, by rename into
+/// `dir`, before anything is reset. A rename takes the file whole, also
+/// when an editor saves it again a moment later, so the reset can never
+/// write over new bytes and no removal by name follows. Then compare each
+/// copy with the snapshot: a copy that differs stays in `dir` and is named.
+///
+/// # Errors
+///
+/// Moves everything back and stops when a folder on the way is no longer
+/// a folder or a rename fails (for example when `dir` is on another file
+/// system); nothing is reset then.
+fn move_aside(
+    worktree: &Path,
+    snapshot: &WorktreeStateSnapshot,
+    dir: &Path,
+) -> Result<MovedAside, String> {
+    let shown = crate::git::display_path(worktree);
+    let mut expected: BTreeMap<&[u8], &UntrackedStateEntry> = BTreeMap::new();
+    for entry in snapshot.tracked.iter().chain(&snapshot.untracked) {
+        expected.insert(entry_path(entry), entry);
+    }
+    let mut aside = MovedAside {
+        dir: dir.to_path_buf(),
+        moved: Vec::new(),
+        kept: Vec::new(),
+        list: dir.join("moved-files.json"),
+    };
+    if expected.is_empty() {
+        return Ok(aside);
+    }
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(0o700);
+    }
+    builder.create(dir).map_err(|error| {
+        format!(
+            "cannot make the folder for moved files '{}': {error}",
+            crate::git::display_path(dir)
+        )
+    })?;
+    // The name list goes first, so every numbered copy can be traced to its
+    // path whatever fails later. It stays with the copies.
+    let list: Vec<serde_json::Value> = expected
+        .keys()
+        .enumerate()
+        .map(|(at, path)| {
+            serde_json::json!({
+                "copy": copy_name(at),
+                "path": GitName::from_bytes(path).display().to_string(),
+                "path_bytes_base64": base64::engine::general_purpose::STANDARD.encode(path),
+            })
+        })
+        .collect();
+    let list_text = serde_json::to_vec_pretty(&list)
+        .map_err(|error| format!("cannot write the list of moved files: {error}"))?;
+    write_private(&aside.list, &list_text)?;
+    let list_shown = crate::git::display_path(&aside.list);
+    for (at, path) in expected.keys().enumerate() {
+        let name = GitName::from_bytes(path);
+        let fail = |aside: &MovedAside, why: String| {
+            let not_back = move_back(worktree, aside);
+            format!(
+                "refusing to reset worktree '{shown}': {why}; nothing was reset and the moved \
+                 files are back in place{}. The list of moved copies is {list_shown}",
+                if not_back.is_empty() {
+                    String::new()
+                } else {
+                    format!(" except {}", not_back.join(", "))
+                }
+            )
+        };
+        let rel = match name.os_path() {
+            Ok(rel) => rel,
+            Err(error) => {
+                return Err(fail(&aside, format!("cannot represent '{}': {error}", name.display())))
+            }
+        };
+        let components: Vec<_> = rel.components().collect();
+        let mut on_the_way = PathBuf::new();
+        for component in components.iter().take(components.len().saturating_sub(1)) {
+            on_the_way.push(component);
+            let is_folder = std::fs::symlink_metadata(worktree.join(&on_the_way))
+                .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+            if !is_folder {
+                return Err(fail(
+                    &aside,
+                    format!("'{}' is no longer a folder", crate::git::display_path(&on_the_way)),
+                ));
+            }
+        }
+        let copy = dir.join(copy_name(at));
+        match std::fs::rename(worktree.join(&rel), &copy) {
+            Ok(()) => aside.moved.push((path.to_vec(), copy)),
+            // Removed since the check: there is nothing to keep.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(fail(
+                    &aside,
+                    format!("cannot move '{}' aside ({error})", name.display()),
+                ))
+            }
+        }
+    }
+    for (path, copy) in &aside.moved {
+        let saved = expected[path.as_slice()];
+        if !still_as_saved(copy, saved) {
+            aside.kept.push(format!(
+                "{} (saved again after the check; its new content is kept at {})",
+                GitName::from_bytes(path).display(),
+                crate::git::display_path(copy)
+            ));
+        }
+    }
+    Ok(aside)
+}
+
+/// Give `from` the second name `to` without ever replacing `to`: a hard link
+/// fails when `to` exists. A link is linked as itself, not its target. The
+/// recovery copy keeps its name: this command never unlinks one.
+fn link_back(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)
+}
+
+/// Put each moved copy back where its path is still free, never over a
+/// file that appeared there, and keep the copy in the recovery folder,
+/// named in the list. Returns the paths that could not go back; on a
+/// collision both the new file and the copy stay, and both are named.
+fn move_back(worktree: &Path, aside: &MovedAside) -> Vec<String> {
+    let mut not_back = Vec::new();
+    for (path, copy) in &aside.moved {
+        let name = GitName::from_bytes(path);
+        let copy_shown = crate::git::display_path(copy);
+        let Ok(rel) = name.os_path() else {
+            not_back.push(format!("{} (its copy is at {copy_shown})", name.display()));
+            continue;
+        };
+        match link_back(copy, &worktree.join(rel)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                not_back.push(format!(
+                    "{} (a new file is there and was kept; the moved copy is at {copy_shown})",
+                    name.display()
+                ));
+            }
+            Err(error) => not_back.push(format!(
+                "{} ({error}; its copy is at {copy_shown})",
+                name.display()
+            )),
+        }
+    }
+    not_back
+}
+
+/// The last look right before the reset, over every path the reset writes:
+/// each path that differs from HEAD now. One the check did not see (a clean
+/// file someone saved while others were moved) stops the reset. A moved or
+/// changed path must still be empty (or an empty folder), and every folder
+/// on its way a real folder.
+fn ensure_paths_still_empty(
+    worktree: &Path,
+    snapshot: &WorktreeStateSnapshot,
+    aside: &MovedAside,
+) -> Result<(), String> {
+    let mut paths: BTreeSet<&[u8]> = snapshot.tracked_paths.iter().map(Vec::as_slice).collect();
+    paths.extend(aside.moved.iter().map(|(path, _)| path.as_slice()));
+    let mut occupied = Vec::new();
+    match changed_tracked_paths(worktree) {
+        Ok(now) => {
+            let mut named = BTreeSet::new();
+            for path in &now {
+                if paths.contains(path.as_slice()) {
+                    continue;
+                }
+                let name = GitName::from_bytes(path);
+                // A replaced folder on the way is named itself, once, rather
+                // than each untouched file below it.
+                let what = match name.os_path() {
+                    Ok(rel) => match folders_on_the_way(worktree, &rel) {
+                        Err(folder) => folder,
+                        Ok(_) => format!("{} (changed since the check)", name.display()),
+                    },
+                    Err(_) => name.display().to_string(),
+                };
+                if named.insert(what.clone()) {
+                    occupied.push(what);
+                }
+            }
+        }
+        Err(error) => occupied.push(format!("the paths the reset writes ({error})")),
+    }
+    for path in paths {
+        if let Some(what) = place_in_the_way(worktree, path) {
+            occupied.push(what);
+        }
+    }
+    if occupied.is_empty() {
+        return Ok(());
+    }
+    let not_back = move_back(worktree, aside);
+    Err(format!(
+        "refusing to reset worktree '{}': {} appeared after the files were moved aside, and \
+         the reset would write over it; nothing was reset{}. Rerun `codeflow work release` \
+         once the file is saved",
+        crate::git::display_path(worktree),
+        occupied.join(", "),
+        if not_back.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; not moved back: {}. The list of moved copies is {}",
+                not_back.join(", "),
+                crate::git::display_path(&aside.list)
+            )
+        }
+    ))
+}
+
+/// The folders on the way to `rel`: `Ok(true)` when each is a real folder,
+/// `Ok(false)` when one is missing, and `Err` naming the first that is a file
+/// or link, or that cannot be read.
+fn folders_on_the_way(worktree: &Path, rel: &Path) -> Result<bool, String> {
+    let components: Vec<_> = rel.components().collect();
+    let mut dir = PathBuf::new();
+    for component in components.iter().take(components.len().saturating_sub(1)) {
+        dir.push(component);
+        match std::fs::symlink_metadata(worktree.join(&dir)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "{} (a file or link where a folder belongs)",
+                    crate::git::display_path(&dir)
+                ))
+            }
+            Err(_) => return Err(crate::git::display_path(&dir)),
+        }
+    }
+    Ok(true)
+}
+
+/// What is in the way of the reset writing `path`, or `None` when its place
+/// is free: nothing there, or an empty folder. A file or link where a folder
+/// on the way belongs is in the way (`lstat` then fails with ENOTDIR, which
+/// is not absence), and so is any place that cannot be read.
+fn place_in_the_way(worktree: &Path, path: &[u8]) -> Option<String> {
+    let name = GitName::from_bytes(path);
+    let Ok(rel) = name.os_path() else {
+        return Some(name.display().to_string());
+    };
+    match folders_on_the_way(worktree, &rel) {
+        Err(what) => return Some(what),
+        // Nothing below a missing folder either.
+        Ok(false) => return None,
+        Ok(true) => {}
+    }
+    let full = worktree.join(&rel);
+    match std::fs::symlink_metadata(&full) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let empty = std::fs::read_dir(&full).is_ok_and(|mut entries| entries.next().is_none());
+            (!empty).then(|| name.display().to_string())
+        }
+        _ => Some(name.display().to_string()),
+    }
+}
+
+/// After the reset: remove folders the moves left empty, and name what
+/// stays: the folder of moved copies with its name list, copies saved again
+/// after the check, and untracked entries the bundle left out. No moved copy
+/// is deleted, because an editor that holds one open can still write into
+/// it; the clean-up of old recovery folders removes them later. Never
+/// removes a file in the worktree, so nothing the reset wrote is touched.
+fn finish_after_reset(worktree: &Path, aside: &MovedAside) -> Result<Vec<String>, String> {
+    let mut parents = BTreeSet::new();
+    for (path, _) in &aside.moved {
+        if let Ok(rel) = GitName::from_bytes(path).os_path() {
+            let mut dir = rel.parent();
+            while let Some(parent) = dir.filter(|parent| !parent.as_os_str().is_empty()) {
+                parents.insert(parent.to_path_buf());
+                dir = parent.parent();
+            }
+        }
+    }
+    let mut parents: Vec<PathBuf> = parents.into_iter().collect();
+    parents.sort_by_key(|dir| std::cmp::Reverse(dir.components().count()));
+    for dir in parents {
+        // Removes only a folder that is empty.
+        let _ = std::fs::remove_dir(worktree.join(dir));
+    }
+    let left = git_bytes(
+        worktree,
+        &["ls-files", "--others", "--exclude-standard", "--directory", "-z"],
+    )?;
+    let mut named = Vec::new();
+    if !aside.moved.is_empty() {
+        named.push(format!(
+            "the files moved aside before the reset are kept in {} (list: {})",
+            crate::git::display_path(&aside.dir),
+            crate::git::display_path(&aside.list)
+        ));
+    }
+    named.extend(aside.kept.iter().cloned());
+    named.extend(
+        left.split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty())
+            .map(|slice| GitName::from_bytes(slice).display().to_string()),
+    );
+    Ok(named)
 }
 
 fn verify_worktree_still_clean(worktree: &Path) -> Result<(), String> {
@@ -2026,6 +2501,24 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
         )
     })?;
 
+    let staged_patch_path = manifest
+        .staged_patch
+        .as_ref()
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
+    let unstaged_patch_path = manifest
+        .unstaged_patch
+        .as_ref()
+        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
+    // A new file can sit where a staged deletion removes a tracked one; the
+    // patches remove that tracked file before the new one is written.
+    let removed_by_patches = paths_removed_by_patches(
+        worktree_tree.path(),
+        &[staged_patch_path.as_deref(), unstaged_patch_path.as_deref()],
+    )?;
+    let must_be_absent = |rel_path: &Path| {
+        !removed_by_patches.contains(&os_str_bytes(rel_path.as_os_str()))
+    };
+
     // Pre-validate every untracked entry and verify no destination path or
     // parent component is a symlink or already exists BEFORE mutating anything.
     let mut seen_paths = BTreeSet::new();
@@ -2043,14 +2536,16 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree
-                    .ensure_absent_path(&rel_path)
-                    .map_err(|error| {
-                        format!(
-                            "refusing to restore '{}': {error}",
-                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                        )
-                    })?;
+                if must_be_absent(&rel_path) {
+                    worktree_tree
+                        .ensure_absent_path(&rel_path)
+                        .map_err(|error| {
+                            format!(
+                                "refusing to restore '{}': {error}",
+                                crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                            )
+                        })?;
+                }
                 let permissions = restored_file_permissions(mode, *unix_mode)?;
                 let limit = u64::try_from(*expected_len)
                     .unwrap_or(u64::MAX)
@@ -2081,14 +2576,16 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             } => {
                 let rel_path = decode_safe_relative_path(path_bytes_base64)?;
                 record_unique_restore_path(&mut seen_paths, &rel_path)?;
-                worktree_tree
-                    .ensure_absent_path(&rel_path)
-                    .map_err(|error| {
-                        format!(
-                            "refusing to restore symlink '{}': {error}",
-                            crate::git::display_path(&worktree_tree.path().join(&rel_path))
-                        )
-                    })?;
+                if must_be_absent(&rel_path) {
+                    worktree_tree
+                        .ensure_absent_path(&rel_path)
+                        .map_err(|error| {
+                            format!(
+                                "refusing to restore symlink '{}': {error}",
+                                crate::git::display_path(&worktree_tree.path().join(&rel_path))
+                            )
+                        })?;
+                }
                 let target_bytes = base64::engine::general_purpose::STANDARD
                     .decode(target_bytes_base64)
                     .map_err(|error| format!("invalid symlink target base64: {error}"))?;
@@ -2103,15 +2600,6 @@ pub fn restore_recovery_bundle(bundle_dir: &Path, worktree: &Path) -> Result<(),
             }
         }
     }
-
-    let staged_patch_path = manifest
-        .staged_patch
-        .as_ref()
-        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
-    let unstaged_patch_path = manifest
-        .unstaged_patch
-        .as_ref()
-        .map(|patch| crate::portable_path::without_verbatim(bundle_tree.path().join(&patch.file)));
 
     // Pre-check patch applicability before mutating the worktree.
     if let Some(ref staged_path) = staged_patch_path {
@@ -2376,16 +2864,94 @@ fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// `git apply` at restore, with the same neutral settings the patches were
+/// made and checked with.
 fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
+    run_neutral(dir, None, args).map(drop)
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
+    git_bytes(dir, args).map(drop)
+}
+
+/// Settings of the person or the repository that change what `git diff`
+/// writes or what `git apply` accepts. The recovery patches are made and
+/// applied with these set to Git's defaults, so a prefix, colour or
+/// whitespace rule never makes a patch that cannot be applied (loss list A6).
+const NEUTRAL_CONFIG: [&str; 14] = [
+    "-c",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "diff.relative=false",
+    "-c",
+    "color.diff=false",
+    "-c",
+    "color.ui=false",
+    "-c",
+    "apply.whitespace=nowarn",
+];
+
+/// Options that make `git diff` write a plain patch Git can apply: no
+/// external diff program, no text conversion (which can leave out the real
+/// bytes), no colour, fixed prefixes and full object names for binary
+/// content.
+const PATCH_OPTIONS: [&str; 10] = [
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--no-relative",
+    "--no-renames",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--full-index",
+    "--binary",
+    "--submodule=short",
+];
+
+/// macOS sets this attribute itself on a file that a tracked process writes,
+/// and sets it again on the file Git writes back, so a reset loses nothing
+/// the person set.
+const SYSTEM_SET_ATTRIBUTES: [&str; 1] = ["com.apple.provenance"];
+
+/// A scratch index whose new objects go to a private object folder, with
+/// the repository's own objects as its alternate. The check before the
+/// reset writes the unsent edits as blobs; they stay in the scratch folder
+/// and go with it, instead of entering the repository's object store.
+struct ScratchIndex<'a> {
+    index: &'a Path,
+    objects: &'a Path,
+    alternate: &'a Path,
+}
+
+fn run_neutral(
+    dir: &Path,
+    scratch: Option<&ScratchIndex<'_>>,
+    args: &[&OsStr],
+) -> Result<Vec<u8>, String> {
     let dir = crate::portable_path::without_verbatim(dir.to_path_buf());
-    let out = history::command()
+    let mut command = history::command();
+    command
         .arg("-C")
         .arg(&dir)
+        .args(NEUTRAL_CONFIG)
         .args(args)
+        .env_remove("GIT_EXTERNAL_DIFF")
+        .env_remove("GIT_DIFF_OPTS");
+    if let Some(scratch) = scratch {
+        command
+            .env("GIT_INDEX_FILE", scratch.index)
+            .env("GIT_OBJECT_DIRECTORY", scratch.objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", scratch.alternate);
+    }
+    let out = command
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     if out.status.success() {
-        Ok(())
+        Ok(out.stdout)
     } else {
         let stderr = GitName::from_bytes(&out.stderr).display().to_string();
         let message = stderr.strip_suffix('\n').unwrap_or(&stderr);
@@ -2393,8 +2959,430 @@ fn git_os(dir: &Path, args: &[&OsStr]) -> Result<(), String> {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<(), String> {
-    git_bytes(dir, args).map(drop)
+fn run_neutral_str(
+    dir: &Path,
+    scratch: Option<&ScratchIndex<'_>>,
+    args: &[&str],
+) -> Result<Vec<u8>, String> {
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    run_neutral(dir, scratch, &args)
+}
+
+/// An absolute path Git reports with `rev-parse --git-path`.
+fn git_path(worktree: &Path, name: &str) -> Result<PathBuf, String> {
+    let out = run_neutral_str(
+        worktree,
+        None,
+        &["rev-parse", "--path-format=absolute", "--git-path", name],
+    )?;
+    GitName::from_bytes(out.strip_suffix(b"\n").unwrap_or(&out))
+        .os_path()
+        .map_err(|error| {
+            format!(
+                "cannot represent the {name} path of '{}': {error}",
+                crate::git::display_path(worktree)
+            )
+        })
+}
+
+/// The staged (`cached`) or unstaged changes of `worktree` as a patch that
+/// does not depend on anyone's Git settings.
+fn neutral_patch(worktree: &Path, cached: bool) -> Result<Vec<u8>, String> {
+    let mut args = vec!["diff"];
+    if cached {
+        args.push("--cached");
+    }
+    args.extend(PATCH_OPTIONS);
+    run_neutral_str(worktree, None, &args)
+}
+
+fn tree_id(worktree: &Path, scratch: &ScratchIndex<'_>) -> Result<String, String> {
+    let out = run_neutral_str(worktree, Some(scratch), &["write-tree"])?;
+    Ok(String::from_utf8_lossy(&out).trim().to_string())
+}
+
+/// The tracked paths that applying `patches` (in order) to the current
+/// index removes. Worked out on a copy of the index with a private object
+/// folder, so nothing in the worktree or the repository changes.
+fn paths_removed_by_patches(
+    worktree: &Path,
+    patches: &[Option<&Path>],
+) -> Result<BTreeSet<Vec<u8>>, String> {
+    let patches: Vec<&Path> = patches.iter().flatten().copied().collect();
+    if patches.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let scratch = private_scratch()?;
+    let objects = scratch.path().join("objects");
+    std::fs::create_dir(&objects)
+        .map_err(|error| format!("cannot make a scratch object folder: {error}"))?;
+    let alternate = git_path(worktree, "objects")?;
+    let copy = scratch.path().join("index");
+    std::fs::copy(git_path(worktree, "index")?, &copy).map_err(|error| {
+        format!(
+            "cannot copy the index of '{}': {error}",
+            crate::git::display_path(worktree)
+        )
+    })?;
+    let index = ScratchIndex {
+        index: &copy,
+        objects: &objects,
+        alternate: &alternate,
+    };
+    let paths = |index: &ScratchIndex<'_>| -> Result<BTreeSet<Vec<u8>>, String> {
+        Ok(run_neutral_str(worktree, Some(index), &["ls-files", "-z"])?
+            .split(|byte| *byte == 0)
+            .filter(|slice| !slice.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    };
+    let before = paths(&index)?;
+    for patch in patches {
+        // A patch that does not apply removes nothing here; the check of
+        // each patch before the restore reports it.
+        if run_neutral(
+            worktree,
+            Some(&index),
+            &[OsStr::new("apply"), OsStr::new("--cached"), patch.as_os_str()],
+        )
+        .is_err()
+        {
+            return Ok(BTreeSet::new());
+        }
+    }
+    let after = paths(&index)?;
+    Ok(before.difference(&after).cloned().collect())
+}
+
+/// A scratch folder for the unsent edits that only this user can enter,
+/// mode 0700 from its creation.
+fn private_scratch() -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("codeflow-release-");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    builder
+        .tempdir()
+        .map_err(|error| format!("cannot make a scratch folder: {error}"))
+}
+
+/// Write `bytes` to a new file that is mode 0600 from its first byte.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|error| {
+            format!(
+                "cannot write scratch file '{}': {error}",
+                crate::git::display_path(path)
+            )
+        })
+}
+
+/// Try both patches before anything is reset: apply them with
+/// `git apply --check` and then for real to a scratch index built from
+/// HEAD, and compare the result with the real index and with the tracked
+/// working files. A patch that does not apply, or that gives back other
+/// bytes, stops the release while the work is still in place.
+fn verify_patches_restore(
+    worktree: &Path,
+    staged: &[u8],
+    unstaged: &[u8],
+    untracked: &BTreeSet<&[u8]>,
+) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let refuse = |what: &str| {
+        format!(
+            "refusing to clean worktree '{shown}': {what}; nothing was reset. Commit the \
+             changes or copy them out of the worktree, then rerun `codeflow work release`"
+        )
+    };
+    let scratch = private_scratch()?;
+    let staged_file = scratch.path().join("staged.patch");
+    let unstaged_file = scratch.path().join("unstaged.patch");
+    write_private(&staged_file, staged)?;
+    write_private(&unstaged_file, unstaged)?;
+    let objects = scratch.path().join("objects");
+    std::fs::create_dir(&objects)
+        .map_err(|error| format!("cannot make a scratch object folder: {error}"))?;
+    let alternate = git_path(worktree, "objects")?;
+    let real_index = git_path(worktree, "index")?;
+    let in_scratch = |name: &str| scratch.path().join(name);
+    let (index_path, real_copy) = (in_scratch("index"), in_scratch("real-index"));
+    let index = ScratchIndex {
+        index: &index_path,
+        objects: &objects,
+        alternate: &alternate,
+    };
+    // A copy, so neither the real index nor the object store changes.
+    std::fs::copy(&real_index, &real_copy)
+        .map_err(|error| format!("cannot copy the index of '{shown}': {error}"))?;
+    let real = ScratchIndex {
+        index: &real_copy,
+        ..index
+    };
+
+    let real_index_tree = tree_id(worktree, &real)?;
+    run_neutral_str(worktree, Some(&index), &["read-tree", "HEAD"])?;
+    let apply = |patch: &[u8], file: &Path, name: &str| -> Result<(), String> {
+        if patch.is_empty() {
+            return Ok(());
+        }
+        for check in [true, false] {
+            let mut args = vec![OsStr::new("apply"), OsStr::new("--cached")];
+            if check {
+                args.push(OsStr::new("--check"));
+            }
+            args.push(file.as_os_str());
+            run_neutral(worktree, Some(&index), &args).map_err(|error| {
+                refuse(&format!("the saved {name} patch does not apply ({error})"))
+            })?;
+        }
+        Ok(())
+    };
+    apply(staged, &staged_file, "staged")?;
+    if tree_id(worktree, &index)? != real_index_tree {
+        return Err(refuse(
+            "the saved staged patch does not give back the staged content exactly",
+        ));
+    }
+    apply(unstaged, &unstaged_file, "unstaged")?;
+    let lost = raw_bytes_not_restored(worktree, &index, untracked)?;
+    if !lost.is_empty() {
+        // Committing would normalize them too, so only a copy keeps them.
+        return Err(format!(
+            "refusing to clean worktree '{shown}': Git cannot give back the exact bytes of {} \
+             (a clean filter or a change of line ends makes what it saves differ from the \
+             file); nothing was reset. Copy these files out of the worktree, then rerun \
+             `codeflow work release`",
+            lost.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// The changed tracked files whose bytes on disk differ from what a restore
+/// would write. A restore writes each restored blob through the smudge
+/// filters and line-end rules, as `cat-file --filters` does; the reset then
+/// would destroy every byte that this round trip changes. Compared with
+/// the raw file, not with the form Git normalizes, so no filter can hide
+/// a difference.
+///
+/// A path the restored index lacks but the disk has is a new untracked file
+/// (for example after a staged deletion); the bundle of untracked files
+/// holds its bytes, so it is not lost.
+fn raw_bytes_not_restored(
+    worktree: &Path,
+    restored: &ScratchIndex<'_>,
+    untracked: &BTreeSet<&[u8]>,
+) -> Result<Vec<String>, String> {
+    let changed = changed_tracked_paths(worktree)?;
+    let listing = run_neutral_str(worktree, Some(restored), &["ls-files", "-s", "-z"])?;
+    let mut entries = BTreeMap::new();
+    for line in listing.split(|byte| *byte == 0).filter(|slice| !slice.is_empty()) {
+        // "<mode> <oid> <stage>\t<path>"
+        let Some(tab) = line.iter().position(|byte| *byte == b'\t') else {
+            return Err("cannot read the scratch index".to_string());
+        };
+        let fields: Vec<&[u8]> = line[..tab].split(|byte| *byte == b' ').collect();
+        if fields.len() != 3 {
+            return Err("cannot read the scratch index".to_string());
+        }
+        let mode = String::from_utf8_lossy(fields[0]).into_owned();
+        let oid = String::from_utf8_lossy(fields[1]).into_owned();
+        entries.insert(line[tab + 1..].to_vec(), (mode, oid));
+    }
+
+    let mut lost = Vec::new();
+    for name in changed {
+        let shown = GitName::from_bytes(&name).display().to_string();
+        let rel = GitName::from_bytes(&name)
+            .os_path()
+            .map_err(|error| format!("cannot represent path '{shown}': {error}"))?;
+        let mut path_option = OsString::from("--path=");
+        path_option.push(rel.as_os_str());
+        let full = worktree.join(rel);
+        let on_disk = std::fs::symlink_metadata(&full).ok();
+        let same = match (on_disk, entries.get(&name)) {
+            (None, None) => true,
+            (Some(_), None) => untracked.contains(name.as_slice()),
+            (None, Some(_)) => false,
+            // A submodule's own working tree is not reset here.
+            (Some(_), Some((mode, _))) if mode == "160000" => true,
+            (Some(meta), Some((mode, oid))) if meta.file_type().is_symlink() => {
+                let target = std::fs::read_link(&full)
+                    .map_err(|error| format!("cannot read link '{shown}': {error}"))?;
+                mode == "120000"
+                    && run_neutral_str(worktree, Some(restored), &["cat-file", "blob", oid])?
+                        == os_str_bytes(target.as_os_str())
+            }
+            (Some(meta), Some((mode, oid))) => {
+                let raw = std::fs::read(&full)
+                    .map_err(|error| format!("cannot read '{shown}': {error}"))?;
+                let written = run_neutral(
+                    worktree,
+                    Some(restored),
+                    &[
+                        OsStr::new("cat-file"),
+                        OsStr::new("--filters"),
+                        &path_option,
+                        OsStr::new(oid),
+                    ],
+                )?;
+                mode != "120000" && exec_matches(&meta, mode) && written == raw
+            }
+        };
+        if !same {
+            lost.push(shown);
+        }
+    }
+    Ok(lost)
+}
+
+/// Whether the executable bit on disk matches the restored mode.
+fn exec_matches(meta: &std::fs::Metadata, mode: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        (meta.permissions().mode() & 0o100 != 0) == (mode == "100755")
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (meta, mode);
+        true
+    }
+}
+
+/// `reset --hard HEAD` writes HEAD's tree. Ignored content where that tree
+/// has an entry is deleted, and the bundle leaves ignored files out.
+fn refuse_ignored_in_the_way(worktree: &Path) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let planned = crate::git::ignored::Planned {
+        trees: vec!["HEAD".to_string()],
+        ranges: Vec::new(),
+    };
+    let found = crate::git::ignored::in_the_way(worktree, &planned)
+        .map_err(|error| format!("cannot check the ignored files of worktree '{shown}': {error}"))?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to clean worktree '{shown}': {}",
+        crate::git::ignored::stop_text(&found, "the reset of this worktree")
+    ))
+}
+
+/// The bundle saves bytes and modes, not extended attributes (on macOS also
+/// resource forks). Name every file the reset or clean would rewrite or
+/// delete that carries one, before anything is reset.
+fn refuse_unsaved_attributes(worktree: &Path, untracked: &[GitName]) -> Result<(), String> {
+    let shown = crate::git::display_path(worktree);
+    let changed = run_neutral_str(
+        worktree,
+        None,
+        &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "HEAD"],
+    )?;
+    let changed: Vec<GitName> = changed
+        .split(|byte| *byte == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(GitName::from_bytes)
+        .collect();
+    let mut found = Vec::new();
+    for name in changed.iter().chain(untracked) {
+        let rel = name
+            .os_path()
+            .map_err(|error| format!("cannot represent path '{}': {error}", name.display()))?;
+        let full = worktree.join(rel);
+        if std::fs::symlink_metadata(&full).is_err() {
+            continue;
+        }
+        let attributes: Vec<String> = extended_attribute_names(&full)?
+            .into_iter()
+            .filter(|attribute| !SYSTEM_SET_ATTRIBUTES.contains(&attribute.as_str()))
+            .collect();
+        if !attributes.is_empty() {
+            found.push(format!("{} ({})", name.display(), attributes.join(", ")));
+        }
+    }
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "refusing to clean worktree '{shown}': the recovery bundle cannot save extended \
+         attributes, and the reset would drop them from: {}; nothing was reset. Copy these \
+         files out of the worktree with their attributes, or remove the attributes, then rerun \
+         `codeflow work release`",
+        found.join("; ")
+    ))
+}
+
+/// The names of the extended attributes of `path`, without following a
+/// symbolic link. A file system without attributes has none.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[allow(clippy::let_and_return)]
+fn extended_attribute_names(path: &Path) -> Result<Vec<String>, String> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let shown = crate::git::display_path(path);
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| format!("path '{shown}' holds a NUL byte"))?;
+    let list = |buffer: *mut libc::c_char, size: usize| -> isize {
+        // SAFETY: `c_path` is NUL-terminated; `buffer` is null with size 0,
+        // or points to `size` writable bytes.
+        #[cfg(target_os = "macos")]
+        let got = unsafe { libc::listxattr(c_path.as_ptr(), buffer, size, libc::XATTR_NOFOLLOW) };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let got = unsafe { libc::llistxattr(c_path.as_ptr(), buffer, size) };
+        got
+    };
+    let failed = |error: std::io::Error| {
+        format!("cannot read the extended attributes of '{shown}': {error}")
+    };
+    loop {
+        let needed = list(std::ptr::null_mut(), 0);
+        if needed < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::ENOTSUP) {
+                return Ok(Vec::new());
+            }
+            return Err(failed(error));
+        }
+        if needed == 0 {
+            return Ok(Vec::new());
+        }
+        let mut buffer = vec![0u8; needed.unsigned_abs()];
+        let got = list(buffer.as_mut_ptr().cast(), buffer.len());
+        if got < 0 {
+            let error = std::io::Error::last_os_error();
+            // The list grew between the two calls: ask again.
+            if error.raw_os_error() == Some(libc::ERANGE) {
+                continue;
+            }
+            return Err(failed(error));
+        }
+        buffer.truncate(got.unsigned_abs());
+        return Ok(buffer
+            .split(|byte| *byte == 0)
+            .filter(|name| !name.is_empty())
+            .map(|name| String::from_utf8_lossy(name).into_owned())
+            .collect());
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn extended_attribute_names(_path: &Path) -> Result<Vec<String>, String> {
+    Ok(Vec::new())
 }
 
 #[cfg(test)]
@@ -2574,6 +3562,511 @@ mod tests {
                 PathBuf::from("../src/lib.rs")
             );
         }
+    }
+
+    /// A cancelled claim on `task/TSK-001-sample` checked out in a linked
+    /// worktree, whose path is returned with the folder that holds it.
+    fn claimed_linked_worktree(root: &Path) -> (tempfile::TempDir, PathBuf) {
+        let base_sha = run_git(root, &["rev-parse", "HEAD"]);
+        run_git(root, &["branch", "task/TSK-001-sample"]);
+        record_claim_base(root, "TSK-001", "task/TSK-001-sample", &base_sha);
+        let holder = tempfile::tempdir().unwrap();
+        let wt = holder.path().join("linked");
+        run_git(
+            root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                wt.to_str().unwrap(),
+                "task/TSK-001-sample",
+            ],
+        );
+        (holder, wt)
+    }
+
+    /// Release with a staged and an unstaged edit, restore the bundle, and
+    /// check that both came back.
+    fn assert_release_round_trips(root: &Path, wt: &Path) {
+        write_file(wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        run_git(wt, &["add", "src/lib.rs"]);
+        write_file(wt, "src/lib.rs", "pub fn v() -> u32 { 3 }\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        assert_eq!(outcome.recovery_bundles.len(), 1);
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, wt).unwrap();
+
+        assert_eq!(
+            run_git(wt, &["show", ":src/lib.rs"]),
+            "pub fn v() -> u32 { 2 }"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 3 }\n"
+        );
+    }
+
+    #[test]
+    fn a6_the_patch_ignores_prefix_and_colour_settings() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        run_git(root, &["config", "diff.noprefix", "true"]);
+        run_git(root, &["config", "diff.mnemonicPrefix", "true"]);
+        run_git(root, &["config", "color.diff", "always"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_patch_ignores_an_external_diff_program() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let tool = tempfile::tempdir().unwrap();
+        let script = tool.path().join("show-diff");
+        std::fs::write(&script, "#!/bin/sh\necho 'the files differ'\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        run_git(root, &["config", "diff.external", script.to_str().unwrap()]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_patch_ignores_a_text_conversion() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/attributes", "*.rs diff=shout\n");
+        run_git(root, &["config", "diff.shout.textconv", "tr a-z A-Z <"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        assert_release_round_trips(root, &wt);
+    }
+
+    fn assert_release_stops_and_keeps(root: &Path, wt: &Path, name: &str, file: &str, kept: &str) {
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains(name), "{error}");
+        assert!(!error.contains("force"), "{error}");
+        assert_eq!(std::fs::read_to_string(wt.join(file)).unwrap(), kept);
+        assert!(!run_git(root, &["branch", "--list", "task/TSK-001-sample"]).is_empty());
+    }
+
+    #[test]
+    fn a6_an_ignored_folder_in_the_place_of_a_tracked_file_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/exclude", "/src/lib.rs/\n");
+        let (_holder, wt) = claimed_linked_worktree(root);
+        std::fs::remove_file(wt.join("src/lib.rs")).unwrap();
+        write_file(&wt, "src/lib.rs/obj.o", "built\n");
+        assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs/obj.o", "built\n");
+    }
+
+    #[test]
+    fn a6_an_ignored_file_at_a_tracked_path_stops_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        write_file(root, ".git/info/exclude", "/src/lib.rs\n");
+        let (_holder, wt) = claimed_linked_worktree(root);
+        run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "my edit\n");
+        assert_release_stops_and_keeps(root, &wt, "src/lib.rs", "src/lib.rs", "my edit\n");
+    }
+
+    /// The copy `move_aside` made of `name`.
+    fn copy_of(aside: &MovedAside, name: &str) -> PathBuf {
+        aside
+            .moved
+            .iter()
+            .find(|(path, _)| path.as_slice() == name.as_bytes())
+            .map(|(_, copy)| copy.clone())
+            .unwrap()
+    }
+
+    #[test]
+    fn a6_files_saved_again_after_the_check_keep_their_new_bytes() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        write_file(&wt, "notes/draft.txt", "first\n");
+        write_file(&wt, "notes/other.txt", "unchanged\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        // Saved again after the check, before the reset.
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 3 }\n");
+        write_file(&wt, "notes/draft.txt", "second\n");
+        let holder = tempfile::tempdir().unwrap();
+
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(copy_of(&aside, "src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 3 }\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(copy_of(&aside, "notes/draft.txt")).unwrap(),
+            "second\n"
+        );
+        assert_eq!(aside.kept.len(), 2, "{:?}", aside.kept);
+        assert!(aside.kept.iter().any(|entry| entry.contains("src/lib.rs")));
+        assert!(aside.kept.iter().any(|entry| entry.contains("notes/draft.txt")));
+        assert!(copy_of(&aside, "notes/other.txt").is_file());
+        assert!(!wt.join("src/lib.rs").exists() && !wt.join("notes/draft.txt").exists());
+    }
+
+    #[test]
+    fn a6_a_file_saved_after_the_move_stops_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // An editor writes the file again between the move and the reset.
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 4 }\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(error.contains("src/lib.rs"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 4 }\n"
+        );
+        // The moved copy could not go back over it, and is named.
+        assert!(error.contains("not moved back"), "{error}");
+    }
+
+    #[test]
+    fn a6_the_name_list_is_written_first_and_every_copy_stays() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        write_file(&wt, "notes/draft.txt", "saved\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+
+        let mut moved = outcome.recovery_bundles[0].dir.clone().into_os_string();
+        moved.push(".moved");
+        let moved = PathBuf::from(moved);
+        let list: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(moved.join("moved-files.json")).unwrap())
+                .unwrap();
+        let entries = list.as_array().unwrap();
+        for entry in entries {
+            let copy = moved.join(entry["copy"].as_str().unwrap());
+            assert!(copy.is_file(), "{copy:?} must stay after the release");
+        }
+        let draft = entries
+            .iter()
+            .find(|entry| entry["path"] == "notes/draft.txt")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(moved.join(draft["copy"].as_str().unwrap())).unwrap(),
+            "saved\n"
+        );
+        assert!(
+            outcome
+                .left_in_place
+                .iter()
+                .any(|entry| entry.contains("moved-files.json")),
+            "{:?}",
+            outcome.left_in_place
+        );
+    }
+
+    #[test]
+    fn a6_a_failed_move_names_the_list() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "saved\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        // The folder on the way turns into a file: the move must stop.
+        std::fs::remove_file(wt.join("notes/draft.txt")).unwrap();
+        std::fs::remove_dir(wt.join("notes")).unwrap();
+        write_file(&wt, "notes", "a file now\n");
+        let holder = tempfile::tempdir().unwrap();
+        let moved = holder.path().join("moved");
+
+        let error = match move_aside(&wt, &payload.snapshot, &moved) {
+            Ok(_) => panic!("the move must stop"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("moved-files.json"), "{error}");
+        assert!(moved.join("moved-files.json").is_file());
+    }
+
+    #[test]
+    fn a6_the_way_back_never_overwrites_and_names_both_copies() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "moved\n");
+        write_file(&wt, "notes/other.txt", "back\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        write_file(&wt, "notes/draft.txt", "written meanwhile\n");
+
+        let not_back = move_back(&wt, &aside);
+
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/draft.txt")).unwrap(),
+            "written meanwhile\n"
+        );
+        let copy = copy_of(&aside, "notes/draft.txt");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "moved\n");
+        assert_eq!(not_back.len(), 1, "{not_back:?}");
+        assert!(not_back[0].contains("notes/draft.txt"), "{not_back:?}");
+        assert!(not_back[0].contains(&crate::git::display_path(&copy)), "{not_back:?}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/other.txt")).unwrap(),
+            "back\n"
+        );
+        // The way back keeps the recovery copy too.
+        assert_eq!(
+            std::fs::read_to_string(copy_of(&aside, "notes/other.txt")).unwrap(),
+            "back\n"
+        );
+    }
+
+    #[test]
+    fn a6_a_clean_file_saved_while_others_move_stops_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // A file that was clean at the check is saved now.
+        let record = "project-management/tasks/TSK-001.md";
+        write_file(&wt, record, "edited in the meantime\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(error.contains(record), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join(record)).unwrap(),
+            "edited in the meantime\n"
+        );
+    }
+
+    #[test]
+    fn a6_a_replaced_folder_above_an_untouched_file_is_named() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // The folder of a file the check found clean becomes a file.
+        std::fs::remove_dir_all(wt.join("project-management/tasks")).unwrap();
+        write_file(&wt, "project-management/tasks", "a file now\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(
+            error.contains("project-management/tasks (a file or link where a folder belongs)"),
+            "{error}"
+        );
+        assert!(!error.contains("TSK-001.md"), "{error}");
+    }
+
+    #[test]
+    fn a6_a_file_in_place_of_a_folder_on_the_way_stops_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // `src` becomes a file: lstat of src/lib.rs now fails with ENOTDIR.
+        std::fs::remove_dir(wt.join("src")).unwrap();
+        write_file(&wt, "src", "a file now\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(error.contains("src"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src")).unwrap(),
+            "a file now\n"
+        );
+    }
+
+    #[test]
+    fn a6_the_reset_keeps_a_tracked_file_whose_untracked_twin_matches_head() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        // A staged deletion, and an untracked file at the path with HEAD's bytes.
+        run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
+
+        release(root, "TSK-001", false).unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "pub fn v() -> u32 { 1 }\n",
+            "the reset wrote it back and nothing removed it"
+        );
+        assert!(run_git(&wt, &["status", "--porcelain"]).is_empty());
+    }
+
+    #[test]
+    fn a6_a_staged_deletion_with_a_new_file_at_its_path_round_trips() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        run_git(&wt, &["rm", "-q", "--cached", "src/lib.rs"]);
+        write_file(&wt, "src/lib.rs", "a new file\n");
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, &wt).unwrap();
+
+        assert!(run_git(&wt, &["ls-files", "src/lib.rs"]).is_empty());
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src/lib.rs")).unwrap(),
+            "a new file\n"
+        );
+    }
+
+    #[test]
+    fn a6_release_removes_only_what_the_bundle_holds_and_names_the_rest() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "saved\n");
+        // The bundle holds files, not folders: an empty folder is not in it.
+        std::fs::create_dir_all(wt.join("kept/empty")).unwrap();
+
+        let outcome = release(root, "TSK-001", false).unwrap();
+
+        assert!(!wt.join("notes").exists(), "the saved file and its folder go");
+        assert!(wt.join("kept/empty").is_dir(), "the empty folder stays");
+        assert!(
+            outcome
+                .left_in_place
+                .iter()
+                .any(|entry| entry.contains("kept/")),
+            "{:?}",
+            outcome.left_in_place
+        );
+        restore_recovery_bundle(&outcome.recovery_bundles[0].dir, &wt).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/draft.txt")).unwrap(),
+            "saved\n"
+        );
+    }
+
+    #[test]
+    fn a6_line_ends_that_git_would_change_stop_release() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        // Git stores CRLF as LF and writes LF back, so the CR bytes would go.
+        run_git(root, &["config", "core.autocrlf", "input"]);
+        let (_holder, wt) = claimed_linked_worktree(root);
+        let raw = b"pub fn v() -> u32 { 2 }\r\n";
+        std::fs::write(wt.join("src/lib.rs"), raw).unwrap();
+
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+
+        assert!(error.contains("src/lib.rs"), "{error}");
+        assert!(error.contains("Copy these files out"), "{error}");
+        assert_eq!(std::fs::read(wt.join("src/lib.rs")).unwrap(), raw);
+    }
+
+    #[test]
+    fn a6_the_check_writes_no_unsent_edit_into_the_object_store() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        let unsent = "pub fn v() -> u32 { 424242 }\n";
+        write_file(&wt, "src/lib.rs", unsent);
+        let unsent_path = wt.join("src/lib.rs");
+        let blob = run_git(
+            root,
+            &["hash-object", "--no-filters", unsent_path.to_str().unwrap()],
+        );
+
+        release(root, "TSK-001", false).unwrap();
+
+        let present = crate::git::command()
+            .arg("-C")
+            .arg(root)
+            .args(["cat-file", "-e", &blob])
+            .output()
+            .unwrap();
+        assert!(
+            !present.status.success(),
+            "the unsent edit {blob} entered the object store"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a6_the_scratch_folder_and_its_patches_are_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let scratch = private_scratch().unwrap();
+        assert_eq!(mode(scratch.path()), 0o700);
+        let patch = scratch.path().join("staged.patch");
+        write_private(&patch, b"diff").unwrap();
+        assert_eq!(mode(&patch), 0o600);
+        assert_eq!(std::fs::read(&patch).unwrap(), b"diff");
+        // A second write never reuses a file someone else placed there.
+        assert!(write_private(&patch, b"other").is_err());
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a6_an_extended_attribute_that_cannot_be_saved_stops_release() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes.txt", "my notes\n");
+        let path = std::ffi::CString::new(wt.join("notes.txt").as_os_str().as_bytes()).unwrap();
+        let name = std::ffi::CString::new("user.codeflow-test").unwrap();
+        let value = b"kept";
+        // SAFETY: both strings are NUL-terminated and the value outlives the call.
+        #[cfg(target_os = "macos")]
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        };
+        // SAFETY: as above.
+        #[cfg(target_os = "linux")]
+        let set = unsafe {
+            libc::setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+            )
+        };
+        if set != 0 {
+            // The file system of the temporary folder holds no attributes.
+            return;
+        }
+        let error = release(root, "TSK-001", false).unwrap_err().to_string();
+        assert!(error.contains("notes.txt"), "{error}");
+        assert!(error.contains("user.codeflow-test"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes.txt")).unwrap(),
+            "my notes\n"
+        );
     }
 
     #[cfg(unix)]
