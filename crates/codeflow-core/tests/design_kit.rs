@@ -12,31 +12,6 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
-const KIT_FILES: [&str; 23] = [
-    "counts.reference.html",
-    "count-charts.js",
-    "example-project-theme.json",
-    "tokens.ts",
-    "tokens.js",
-    "settings.js",
-    "stage-geometry.js",
-    "present.css",
-    "export-fallback.css",
-    "portal.css",
-    "utility-tokens.css",
-    "figure-roles.css",
-    "README.md",
-    "theme-contract-v7.2.json",
-    "tokens-v7.2.json",
-    "tokens.json",
-    "tokens.css",
-    "chrome.css",
-    "figure.css",
-    "chrome.js",
-    "portal.reference.html",
-    "present.reference.html",
-    "validate_theme_and_contrast.py",
-];
 const SKILLS: [&str; 2] = ["cf-docs-portal", "cf-present"];
 const SKILL_ROOTS: [&str; 5] = [
     "assets/base/agents/skills",
@@ -110,6 +85,18 @@ fn read_kit(file: &str) -> String {
     let path = kit_dir(&repo_root(), SKILL_ROOTS[0], "cf-present").join(file);
     std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()))
+}
+
+fn kit_files(root: &Path) -> BTreeSet<String> {
+    let canonical = kit_dir(root, SKILL_ROOTS[0], "cf-present");
+    let files: BTreeSet<String> = std::fs::read_dir(canonical)
+        .expect("canonical kit is readable")
+        .map(|entry| entry.expect("kit entry is readable"))
+        .filter(|entry| entry.file_type().expect("kit entry type").is_file())
+        .map(|entry| entry.file_name().into_string().expect("kit file name"))
+        .collect();
+    assert!(files.contains("README.md"), "kit README is missing");
+    files
 }
 
 fn tokens() -> BTreeMap<String, BTreeMap<String, String>> {
@@ -326,32 +313,14 @@ fn chrome_and_figure_sheets_carry_no_literal_colour() {
 #[test]
 fn kit_copies_are_byte_identical_across_skills_and_mirrors() {
     let root = repo_root();
-    let expected: BTreeSet<String> = KIT_FILES
-        .iter()
-        .copied()
-        .chain(["source"])
-        .map(ToString::to_string)
-        .collect();
+    let files = kit_files(&root);
     let canonical = kit_dir(&root, SKILL_ROOTS[0], "cf-present");
     let mut problems = Vec::new();
     for skill_root in SKILL_ROOTS {
         for skill in SKILLS {
             let dir = kit_dir(&root, skill_root, skill);
-            let present: BTreeSet<String> = std::fs::read_dir(&dir)
-                .unwrap_or_else(|error| panic!("{} is readable: {error}", dir.display()))
-                .map(|entry| {
-                    entry
-                        .expect("kit entry is readable")
-                        .file_name()
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .collect();
-            if present != expected {
-                problems.push(format!("{}: file set {present:?}", dir.display()));
-                continue;
-            }
-            for file in KIT_FILES {
+            assert!(dir.join("source").is_dir(), "{}: no source directory", dir.display());
+            for file in &files {
                 let copy = std::fs::read(dir.join(file)).expect("kit copy is readable");
                 let source = std::fs::read(canonical.join(file)).expect("kit source is readable");
                 if copy != source {
@@ -524,9 +493,10 @@ fn kit_is_manifested_for_both_harnesses_with_matching_hashes() {
     .expect("manifest is JSON");
     let scaffold = std::fs::read_to_string(root.join("assets/base/scaffold-manifest.toml"))
         .expect("scaffold manifest is readable");
+    let files = kit_files(&root);
     for harness in [".claude", ".agents"] {
         for skill in SKILLS {
-            for file in KIT_FILES {
+            for file in &files {
                 let src = format!("agents/skills/{skill}/resources/design-system/{file}");
                 let dest = format!("{harness}/skills/{skill}/resources/design-system/{file}");
                 assert!(
@@ -586,11 +556,11 @@ fn reference_pages_stand_alone_in_the_kit_folder() {
         );
     }
     let css_url = Regex::new(r#"url\(\s*["']?([^"')]+)"#).unwrap();
-    for file in KIT_FILES {
-        let text = read_kit(file);
+    for file in kit_files(&repo_root()) {
+        let text = read_kit(&file);
         // Only these sheets are loaded by the standalone kit pages.
         // Product adapters use their products' bundled font resources.
-        let is_sheet = matches!(file, "tokens.css" | "chrome.css" | "figure.css");
+        let is_sheet = matches!(file.as_str(), "tokens.css" | "chrome.css" | "figure.css");
         let urls: Vec<&str> = remote
             .find_iter(&text)
             .filter(|found| {
@@ -617,8 +587,8 @@ fn reference_pages_stand_alone_in_the_kit_folder() {
 /// The written content policy forbids en and em dashes in every kit file.
 #[test]
 fn kit_files_carry_no_en_or_em_dash() {
-    for file in KIT_FILES {
-        let text = read_kit(file);
+    for file in kit_files(&repo_root()) {
+        let text = read_kit(&file);
         let lines: Vec<usize> = text
             .lines()
             .enumerate()

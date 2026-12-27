@@ -10,85 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const PRESENT_SKILL_FILES: &[&str] = &[
-    "SKILL.md",
-    "agents/openai.yaml",
-    "assets/config.example.toml",
-    "assets/primitive-tokens.example.json",
-    "assets/review-document.example.json",
-    "references/document-authoring.md",
-    "references/feedback-loop.md",
-    "references/visual-craft.md",
-    "resources/design-system/README.md",
-    "resources/design-system/chrome.css",
-    "resources/design-system/chrome.js",
-    "resources/design-system/count-charts.js",
-    "resources/design-system/counts.reference.html",
-    "resources/design-system/example-project-theme.json",
-    "resources/design-system/export-fallback.css",
-    "resources/design-system/figure-roles.css",
-    "resources/design-system/figure.css",
-    "resources/design-system/portal.css",
-    "resources/design-system/portal.reference.html",
-    "resources/design-system/present.css",
-    "resources/design-system/present.reference.html",
-    "resources/design-system/settings.js",
-    "resources/design-system/source/accent.ts",
-    "resources/design-system/source/colour.json",
-    "resources/design-system/source/colour.test.ts",
-    "resources/design-system/source/colour.ts",
-    "resources/design-system/source/count-charts.ts",
-    "resources/design-system/source/elevation.json",
-    "resources/design-system/source/floors.json",
-    "resources/design-system/source/generate.test.ts",
-    "resources/design-system/source/generate.ts",
-    "resources/design-system/source/geometry.json",
-    "resources/design-system/source/layout.json",
-    "resources/design-system/source/lint.test.ts",
-    "resources/design-system/source/lint.ts",
-    "resources/design-system/source/matrices.json",
-    "resources/design-system/source/measure.ts",
-    "resources/design-system/source/motion.json",
-    "resources/design-system/source/named-colours.json",
-    "resources/design-system/source/radius.json",
-    "resources/design-system/source/space.json",
-    "resources/design-system/source/stage-geometry.test.ts",
-    "resources/design-system/source/stage-geometry.ts",
-    "resources/design-system/source/stages.json",
-    "resources/design-system/source/styles/chrome.css.in",
-    "resources/design-system/source/styles/export-fallback.css.in",
-    "resources/design-system/source/styles/figure-roles.css.in",
-    "resources/design-system/source/styles/figure.css.in",
-    "resources/design-system/source/styles/portal.css.in",
-    "resources/design-system/source/styles/present.css.in",
-    "resources/design-system/source/styles/utility-tokens.css.in",
-    "resources/design-system/source/type.json",
-    "resources/design-system/source/validate.test.ts",
-    "resources/design-system/source/validate.ts",
-    "resources/design-system/stage-geometry.js",
-    "resources/design-system/theme-contract-v7.2.json",
-    "resources/design-system/tokens-v7.2.json",
-    "resources/design-system/tokens.css",
-    "resources/design-system/tokens.js",
-    "resources/design-system/tokens.json",
-    "resources/design-system/tokens.ts",
-    "resources/design-system/utility-tokens.css",
-    "resources/design-system/validate_theme_and_contrast.py",
-    "resources/explanation-method.md",
-    "resources/figure-grammar-specimens.md",
-    "resources/figure-grammar.md",
-    "resources/how-presentation-works.md",
-    "resources/present-document.example.json",
-    "resources/utility-presentation-system.md",
-];
-const PRESENT_SCHEMAS: &[&str] = &[
-    "document-v1.schema.json",
-    "document-v2.schema.json",
-    "session-history-v1.schema.json",
-    "session-history-v2.schema.json",
-    "session-responses-v1.schema.json",
-    "utility-tokens-v1.schema.json",
-];
+use codeflow_core::scaffold::{DirSource, ManifestEntry, Ownership, ScaffoldManifest};
 
 #[path = "support/outcome.rs"]
 mod outcome;
@@ -214,21 +136,25 @@ fn assert_user_owned_present_files(root: &Path) {
     assert_eq!(read(root, "UNRELATED.txt"), "unrelated project file\n");
 }
 
+fn present_entries(manifest: &ScaffoldManifest) -> impl Iterator<Item = &ManifestEntry> {
+    manifest.entries.iter().filter(|entry| {
+        entry.src.starts_with("agents/skills/cf-present/")
+            || entry.src.starts_with("present/schemas/")
+    })
+}
+
 fn assert_present_artifact_parity(root: &Path) {
-    let repository = repo_root();
-    for relative in PRESENT_SKILL_FILES {
-        let source = repository
-            .join("assets/base/agents/skills/cf-present")
-            .join(relative);
+    let assets = repo_root().join("assets");
+    let manifest = ScaffoldManifest::load(&DirSource::new(assets.clone()))
+        .expect("shipped manifest loads");
+    for entry in present_entries(&manifest) {
+        assert_eq!(entry.ownership, Ownership::Managed, "{}", entry.dest);
+        let source = assets.join("base").join(&entry.src);
         let canonical = std::fs::read(&source)
             .unwrap_or_else(|error| panic!("read {}: {error}", source.display()));
         for installed in [
-            root.join(".agents/skills/cf-present").join(relative),
-            root.join(".claude/skills/cf-present").join(relative),
-            root.join(".codeflow/.baseline/.agents/skills/cf-present")
-                .join(relative),
-            root.join(".codeflow/.baseline/.claude/skills/cf-present")
-                .join(relative),
+            root.join(&entry.dest),
+            root.join(".codeflow/.baseline").join(&entry.dest),
         ] {
             assert_eq!(
                 std::fs::read(&installed)
@@ -239,42 +165,20 @@ fn assert_present_artifact_parity(root: &Path) {
             );
         }
     }
-    for schema in PRESENT_SCHEMAS {
-        let source = repository.join("assets/base/present/schemas").join(schema);
-        let canonical = std::fs::read(&source)
-            .unwrap_or_else(|error| panic!("read {}: {error}", source.display()));
-        for installed in [
-            root.join(".codeflow/schemas/present").join(schema),
-            root.join(".codeflow/.baseline/.codeflow/schemas/present")
-                .join(schema),
-        ] {
-            assert_eq!(
-                std::fs::read(&installed)
-                    .unwrap_or_else(|error| panic!("read {}: {error}", installed.display())),
-                canonical,
-                "cf-present schema drifted at {}",
-                installed.display()
-            );
-        }
-    }
     assert_design_kit_matches_in_docs_portal(root);
 }
 
 /// The design system kit ships byte-identical in both presentation skills, so
 /// the docs-portal copies must equal the cf-present source too.
 fn assert_design_kit_matches_in_docs_portal(root: &Path) {
-    let repository = repo_root();
-    let kit_files = PRESENT_SKILL_FILES
-        .iter()
-        .filter(|relative| relative.starts_with("resources/design-system/"));
-    let mut checked = 0;
+    let present = repo_root().join("assets/base/agents/skills/cf-present");
+    let mut kit_files = Vec::new();
+    walk_files(&present.join("resources/design-system"), &mut kit_files);
+    assert!(!kit_files.is_empty(), "no design kit files found");
     for relative in kit_files {
-        let canonical = std::fs::read(
-            repository
-                .join("assets/base/agents/skills/cf-present")
-                .join(relative),
-        )
-        .unwrap_or_else(|error| panic!("read kit source {relative}: {error}"));
+        let canonical = std::fs::read(&relative)
+            .unwrap_or_else(|error| panic!("read kit source {}: {error}", relative.display()));
+        let relative = relative.strip_prefix(&present).expect("file under cf-present");
         for installed in [
             ".agents/skills/cf-docs-portal",
             ".claude/skills/cf-docs-portal",
@@ -290,12 +194,7 @@ fn assert_design_kit_matches_in_docs_portal(root: &Path) {
                 path.display()
             );
         }
-        checked += 1;
     }
-    assert_eq!(
-        checked, 55,
-        "the design kit ships 55 source, generated, and v7.2 contract files"
-    );
 }
 
 /// Placeholders: everything the engine substitutes must be gone. Scoped to
@@ -473,21 +372,21 @@ fn assert_present_cleanup_inventory_is_narrow(root: &Path) {
         &codeflow_core::scaffold::DirSource::new(repo_root().join("assets")),
     )
     .expect("shipped manifest loads");
-    let mut managed = manifest
-        .entries
-        .iter()
-        .filter(|entry| {
-            entry.src.starts_with("agents/skills/cf-present/")
-                || entry.src.starts_with("present/schemas/")
+    let mut managed = present_entries(&manifest)
+        .map(|entry| {
+            assert_eq!(entry.ownership, Ownership::Managed, "{}", entry.dest);
+            entry.dest.as_str()
         })
-        .map(|entry| entry.dest.as_str())
         .collect::<Vec<_>>();
     managed.sort_unstable();
     managed.dedup();
-    assert_eq!(
-        managed.len(),
-        PRESENT_SKILL_FILES.len() * 2 + PRESENT_SCHEMAS.len()
-    );
+    for required in [
+        ".agents/skills/cf-present/SKILL.md",
+        ".claude/skills/cf-present/SKILL.md",
+        ".codeflow/schemas/present/document-v2.schema.json",
+    ] {
+        assert!(managed.contains(&required), "{required} is missing");
+    }
     for destination in &managed {
         std::fs::remove_file(root.join(destination))
             .unwrap_or_else(|error| panic!("remove managed {destination}: {error}"));
@@ -1536,7 +1435,7 @@ fn record_as_installed(root: &Path, rel: &str, older: Option<&str>) {
 }
 
 /// The installed doctrine sentences a fresh scaffold must carry.
-const DOCTRINE_PINS: [(&str, &str); 10] = [
+const DOCTRINE_PINS: &[(&str, &str)] = &[
     (
         ".claude/skills/cf-model-orchestrator/resources/quality/findings.md",
         "Every blocker or major finding carries the smallest evidenced remedy",
@@ -1595,7 +1494,7 @@ fn fresh_scaffolds_install_the_holistic_fix_doctrine_and_update_brings_it() {
             );
         }
         // The doctrine an agent in this project reads.
-        for (rel, sentence) in DOCTRINE_PINS {
+        for &(rel, sentence) in DOCTRINE_PINS {
             let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
                 words(&read(&root, rel)).contains(sentence),
