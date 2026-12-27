@@ -25,8 +25,8 @@ import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
 import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, changedFormAnswers, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
-import { postJson, PresentRequestError } from "./http";
-import { DraftSync, LOAD_RETRY_MS, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
+import { isOtherWindow, postJson, PresentRequestError } from "./http";
+import { DraftSync, LOAD_RETRY_MS, claimServiceDraft, currentWriter, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
   annotatableAncestor,
   annotatableElements,
@@ -176,11 +176,15 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   const [chosen] = useState(() => chooseDraft(stored, readDraft(config.session_id)));
   const draft = chosen.draft;
   const [saveState, setSaveState] = useState<DraftSaveState>("saved");
-  // One window writes: the one that opened the review last. Another window
-  // turns read-only at its next save or when it gets the focus; its words
-  // stay on screen to read and copy, and nothing of it is saved or sent
-  // until the reviewer chooses Edit here.
-  const [readOnly, setReadOnly] = useState(chosen.readOnly);
+  // One window writes. A window opened while another writes only looks; a
+  // window whose writing another took turns read-only at its next save or
+  // when it gets the focus. Its words stay on screen to read and copy, and
+  // nothing of it is saved or sent until the reviewer chooses Edit here.
+  const startsReadOnly = chosen.readOnly || (stored !== null && stored.writer === null);
+  const [readOnly, setReadOnly] = useState(startsReadOnly);
+  // What this window showed and had not saved when Edit here loaded the
+  // saved draft (2): kept with the draft until the reviewer closes it.
+  const [notSaved, setNotSaved] = useState(draft?.notSaved ?? "");
   // Whether the service has given this page its draft, so the page saves to
   // it. After a failed first load it turns on once a later load works (R2).
   const serviceRef = useRef(Boolean(stored));
@@ -195,6 +199,8 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   if (!syncRef.current) {
     syncRef.current = new DraftSync<Draft>(
       stored,
+      // Each save names the review it is about to send (4).
+      (saved) => saved?.attempt?.eventId ?? null,
       (state) => {
         setSaveState(state);
         // The service has every word: the tab's copy is no longer newer.
@@ -206,7 +212,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         setReadOnly(true);
         announceNotice(OTHER_WINDOW_TEXT);
       },
-      chosen.readOnly,
+      startsReadOnly,
     );
   }
   const closedRef = useRef(false);
@@ -513,7 +519,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed };
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms, removed, ...(notSaved ? { notSaved } : {}) };
     const sync = syncRef.current!;
     shownDraftRef.current = next;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
@@ -522,7 +528,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // nothing: DraftSync keeps its words as unsaved.
     if (!skipSaveRef.current && serviceRef.current) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed]);
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms, removed, notSaved]);
   // A failed first load is tried again until the service answers (R2).
   // Nothing is merged: when only one side holds words, those are the draft;
   // when both do, this window shows its own words read-only, and Edit here
@@ -532,7 +538,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     let stopped = false;
     let timer = 0;
     const attemptLoad = async (): Promise<void> => {
-      const load = await loadServiceDraft<Draft>();
+      const load = await loadServiceDraft<Draft>(config.session_id);
       if (stopped || closedRef.current) return;
       if (load.state !== "loaded") {
         if (load.state === "failed") timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
@@ -544,6 +550,13 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       sync.claim(load.stored);
       serviceRef.current = true;
       setServiceReady(true);
+      // Another window writes: this one only looks (1).
+      if (load.stored.writer === null) {
+        setReadOnly(true);
+        announceNotice(OTHER_WINDOW_TEXT);
+        if (saved && !(shown && hasDraft(shown))) applyDraft(saved);
+        return;
+      }
       if (saved && shown && hasDraft(shown)) {
         sync.standAside();
         return;
@@ -571,6 +584,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     skipSaveRef.current = true;
     notesRef.current = saved?.notes ?? [];
     setNotes(saved?.notes ?? []);
+    setNotSaved(saved?.notSaved ?? "");
     setVerdict(saved?.verdict ?? "");
     setInstruction(saved?.instruction ?? "");
     setRemoved(saved?.removed ?? []);
@@ -583,17 +597,25 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     restoreFormDrafts(savedForms);
     setForms(savedForms);
   }
-  // Edit here: the saved draft is loaded, and this window writes from now on.
+  // Edit here: this window takes the writing and loads the saved draft.
+  // What it showed and had not saved goes into the block "Not saved from
+  // this window" first, so no word is dropped (2).
   const editHere = async (): Promise<void> => {
-    const load = await loadServiceDraft<Draft>();
+    const load = await claimServiceDraft<Draft>(config.session_id, true);
     if (load.state !== "loaded") {
       announceNotice("The saved draft could not be loaded. Try Edit here again.");
       return;
     }
+    const saved = usableDraft(load.stored.draft);
+    const aside = unsavedWords(shownDraftRef.current, saved);
     syncRef.current!.claim(load.stored);
     serviceRef.current = true;
     setServiceReady(true);
-    applyDraft(usableDraft(load.stored.draft));
+    applyDraft(saved);
+    const kept = [saved?.notSaved ?? "", notSaved, aside].filter(Boolean).filter((text, at, all) => all.indexOf(text) === at).join("\n");
+    setNotSaved(kept);
+    // The block is saved with the draft at once, so a reload keeps it.
+    if (kept !== (saved?.notSaved ?? "")) skipSaveRef.current = false;
     setReadOnly(false);
     setToast(null);
     setStatus("This window shows the saved draft. You can go on here.");
@@ -1560,7 +1582,16 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       const fingerprint = JSON.stringify([config.revision, chosen, sentInstruction.trim(), normalizedNotes.map(withoutPicture)]);
       const eventId = attempt?.fingerprint === fingerprint ? attempt.eventId : crypto.randomUUID();
       setAttempt({ fingerprint, eventId });
-      const request: ReviewRequest = { event_id: eventId, ...payload };
+      // The send id is in the saved draft before the review goes (4): the
+      // service takes that draft away in the same step as it stores the
+      // review, so a lost answer never brings the words back to send twice.
+      const sync = syncRef.current!;
+      if (serviceRef.current && shownDraftRef.current) {
+        sync.schedule({ ...shownDraftRef.current, attempt: { fingerprint, eventId } });
+        await sync.flush();
+        if (sync.readOnly) return false;
+      }
+      const request: ReviewRequest = { event_id: eventId, writer: currentWriter(), ...payload };
       const size = jsonBytes(request);
       if (size > config.review_limits.max_payload_bytes) {
         showReviewProblem({ field: "size", message: tooLarge(size, config.review_limits.max_payload_bytes) });
@@ -1608,6 +1639,11 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       setToast(null);
       return true;
     } catch (error) {
+      // Another window took the writing meanwhile: nothing was stored (3).
+      if (isOtherWindow(error)) {
+        syncRef.current?.standAside();
+        return false;
+      }
       // SPC-014 I3: a refused review names its reason; the pending notes stay
       // for every refusal, so the reviewer can correct and resend them.
       const { closed, reason } = refusalOf(error);
@@ -1674,10 +1710,15 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         await syncRef.current?.flush();
       }
       setStatus("Ending the review…");
-      await postJson<{ state: string }>("/app/api/session/end", {});
+      await postJson<{ state: string }>("/app/api/session/end", { writer: currentWriter() });
       closeSession(false);
       announceNotice("Review ended. This window closes now.");
     } catch (error) {
+      // Another window took the writing meanwhile: the review stays open (3).
+      if (isOtherWindow(error)) {
+        syncRef.current?.standAside();
+        return;
+      }
       const { closed, reason } = refusalOf(error);
       if (closed) closeSession(true);
       else announceNotice(`The review was not ended: ${reason}`);
@@ -2246,6 +2287,19 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
           also after a reload (A8): Undo brings back the newest each time. */}
       {/* Another window writes this review (one writer): this window's
           words stay to read and copy; Edit here loads the saved draft. */}
+      {/* What this window had not saved when Edit here loaded the saved
+          draft (2): it stays, also over a reload, until it is closed. */}
+      {notSaved ? <div class="cf-undo cf-not-saved" role="region" aria-labelledby="cf-not-saved-title" data-testid="not-saved-here">
+        <strong id="cf-not-saved-title">Not saved from this window</strong>
+        <pre class="cf-not-saved__text" tabIndex={0}>{notSaved}</pre>
+        <button type="button" data-testid="not-saved-copy" onClick={() => {
+          void navigator.clipboard.writeText(notSaved).then(
+            () => setStatus("Copied."),
+            () => setStatus("Copying did not work. Select the text and copy it."),
+          );
+        }}>Copy</button>
+        <button type="button" data-testid="not-saved-close" disabled={locked} onClick={() => setNotSaved("")}>Close</button>
+      </div> : null}
       {readOnly ? <div class="cf-undo cf-other-window" data-testid="other-window">
         {OTHER_WINDOW_TEXT}
         <button type="button" data-testid="edit-here" disabled={busy} onClick={() => void editHere()}>Edit here</button>
@@ -2657,10 +2711,12 @@ interface Draft {
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
   /** In this tab's copy only: the service version these words are newer than. */
   readonly unsavedSince?: number;
-  /** Form answers entered and not sent, by form and question (A3); never in the tab's copy. */
+  /** Form answers entered and not sent, by form and question (A3). */
   readonly forms?: Readonly<Record<string, FormDraft>>;
   /** Draft notes removed since the last review was sent, newest last (A8). */
   readonly removed?: readonly RemovedNote[];
+  /** What a window had not saved when Edit here loaded the saved draft (2). */
+  readonly notSaved?: string;
 }
 
 /** A removed draft note and the place it had in the list. */
@@ -2670,9 +2726,32 @@ interface RemovedNote {
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor, forms, removed }: Draft): boolean {
+function hasDraft({ notes, verdict, instruction, editor, forms, removed, notSaved }: Draft): boolean {
   return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor)
-    || Object.keys(forms ?? {}).length > 0 || (removed?.length ?? 0) > 0;
+    || Object.keys(forms ?? {}).length > 0 || (removed?.length ?? 0) > 0 || Boolean(notSaved);
+}
+
+/**
+ * The words a window shows that the saved draft does not hold, as plain
+ * lines to read and copy: notes, the note being written, the summary and
+ * form answers.
+ */
+function unsavedWords(shown: Draft | null, saved: Draft | null): string {
+  if (!shown) return "";
+  const savedBodies = new Set((saved?.notes ?? []).map((note) => note.body.trim()));
+  const lines: string[] = [];
+  for (const note of shown.notes) {
+    const body = note.body.trim();
+    if (body && !savedBodies.has(body)) lines.push(`Note: ${body}`);
+  }
+  const typing = shown.editor?.body.trim();
+  if (typing && !savedBodies.has(typing)) lines.push(`Note being written: ${typing}`);
+  const summary = shown.instruction.trim();
+  if (summary && summary !== (saved?.instruction ?? "").trim()) lines.push(`Summary: ${summary}`);
+  for (const [key, form] of Object.entries(shown.forms ?? {})) {
+    if (JSON.stringify(form.lines) !== JSON.stringify(saved?.forms?.[key]?.lines)) lines.push(`Answer to "${form.label}": ${form.lines.join("; ")}`);
+  }
+  return lines.join("\n");
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -2711,7 +2790,7 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
         const saved = pictures.get(note.client_id);
         return saved?.excerpt?.image && !note.excerpt?.image && saved.body === note.body ? saved : note;
       }),
-      forms: kept.forms,
+      forms: local.forms ?? kept.forms,
     },
     readOnly: false,
   };
@@ -2730,10 +2809,10 @@ function readDraft(sessionId: string): Draft | null {
   }
 }
 
-// The tab's copy keeps the reviewer's words and anchors, never a picture of
-// the page and never a form answer: the service keeps those (A1, A3).
-function writeDraft(sessionId: string, full: Draft): void {
-  const { forms: _forms, ...draft } = full;
+// The tab's copy keeps the reviewer's words, anchors and form answers, so
+// a reload after a failed save brings them back (6); never a picture of the
+// page: the service keeps those (A1).
+function writeDraft(sessionId: string, draft: Draft): void {
   if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;

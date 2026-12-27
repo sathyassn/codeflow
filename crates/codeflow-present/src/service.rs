@@ -1099,19 +1099,36 @@ async fn end_session(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftLoadRequest {
+    /// The writer id this tab held before a reload, if any.
+    #[serde(default)]
+    writer: Option<Uuid>,
+}
+
 /// The reviewer's unsent draft as the service keeps it (A1). Loading only
-/// reads: `free` says whether no window writes, so the page may claim.
+/// reads: `free` says whether no window writes, so the page may claim, and
+/// `writer` comes back when the tab still holds the writing (a reload).
 /// A closed session still answers: its draft is the reviewer's.
-async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
+async fn load_draft(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(request): Json<DraftLoadRequest>,
+) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
     match state.store.load_draft(state.session_id) {
-        Ok(stored) => no_store_json(&serde_json::json!({
-            "version": stored.version,
-            "draft": stored.draft,
-            "free": stored.writer_free(now_unix()),
-        })),
+        Ok(stored) => {
+            let mine = request.writer.filter(|writer| stored.writer == Some(*writer));
+            no_store_json(&serde_json::json!({
+                "version": stored.version,
+                "draft": stored.draft,
+                "free": stored.writer_free(now_unix()),
+                "writer": mine,
+            }))
+        }
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
