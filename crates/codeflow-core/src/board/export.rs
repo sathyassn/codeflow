@@ -174,6 +174,7 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
         }
         super::read_blob_limited(repo, entry.id())
             .map(|bytes| String::from_utf8(bytes).unwrap_or_default())
+            .map_err(|failure| fixed_git_reason(&failure))
     };
     // A folder: `Ok(None)` only when the commit has no such path. A path
     // that is a link, a file or anything else but a folder, or that cannot
@@ -184,8 +185,8 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
             Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
             Err(error) => {
                 return Err(format!(
-                    "the folder cannot be read at {commit}: {}",
-                    error.message()
+                    "the folder cannot be read at {commit} ({:?})",
+                    error.code()
                 ))
             }
         };
@@ -198,7 +199,7 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
             .to_object(repo)
             .and_then(|object| object.peel_to_tree())
             .map(Some)
-            .map_err(|error| format!("the folder cannot be read at {commit}: {}", error.message()))
+            .map_err(|error| format!("the folder cannot be read at {commit} ({:?})", error.code()))
     };
     // Each unreadable folder or entry goes into the task list as an error,
     // so it is listed as damaged and counts as an unread task of any epic.
@@ -285,7 +286,7 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
                             Ok(_) => unread.push((record, Err(format!("not a file at {commit}")))),
                             Err(error) => unread.push((
                                 record,
-                                Err(format!("cannot be read at {commit}: {}", error.message())),
+                                Err(format!("cannot be read at {commit} ({:?})", error.code())),
                             )),
                         }
                         markdown(&format!("{nested}/tasks"), &mut tasks, &mut unread);
@@ -396,6 +397,47 @@ pub enum TestSource {
 }
 
 /// A damaged entry for a record list that cannot be read.
+/// The reason a record file at `path` (in the repository) cannot be used,
+/// in fixed words. The parser's message can quote a value of the record,
+/// and an I/O or Git message a path outside the repository, so neither
+/// goes out.
+fn damaged_reason(path: &str, error: &crate::workgraph::store::StoreError) -> String {
+    use crate::workgraph::store::StoreError;
+    let why = match error {
+        StoreError::Io(error) => fixed_read_reason(&error.to_string(), error.kind()),
+        StoreError::Yaml { .. } => {
+            "the front matter is missing or is not a valid record of this kind".to_string()
+        }
+        StoreError::NotFound(_) => "the file is not there".to_string(),
+        StoreError::Invalid(_) | StoreError::Registry(_) => {
+            "the record is not a valid work record".to_string()
+        }
+    };
+    format!("{path}: {why}")
+}
+
+/// A read failure in fixed words: the size limit and a link are named,
+/// anything else by its kind only.
+fn fixed_read_reason(message: &str, kind: std::io::ErrorKind) -> String {
+    if message.contains("larger than") {
+        format!("the file is larger than {} bytes", super::FILE_LIMIT)
+    } else if message.contains("symbolic link") {
+        "a symbolic link or junction; CodeFlow never reads records through one".to_string()
+    } else {
+        format!("the file cannot be read ({kind:?})")
+    }
+}
+
+/// A failure of [`super::read_blob_limited`] in fixed words: Git's own
+/// message can hold a path outside the repository.
+fn fixed_git_reason(message: &str) -> String {
+    if message.starts_with("the file is larger than") || message.ends_with("is not a file") {
+        message.to_string()
+    } else {
+        "the file cannot be read from Git".to_string()
+    }
+}
+
 fn unread_list(folder: &str, error: &std::io::Error) -> DamagedRecord {
     DamagedRecord {
         path: folder.to_string(),
@@ -435,20 +477,24 @@ fn record_text_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<S
     let tree = repo
         .find_commit(commit)
         .and_then(|commit| commit.tree())
-        .map_err(|error| format!("cannot read {path} at {commit}: {}", error.message()))?;
+        .map_err(|error| format!("cannot read {path} at {commit} ({:?})", error.code()))?;
     let entry = match tree.get_path(Path::new(path)) {
         Ok(entry) => entry,
         Err(error) if error.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(error) => {
             return Err(format!(
-                "cannot read {path} at {commit}: {}",
-                error.message()
+                "cannot read {path} at {commit} ({:?})",
+                error.code()
             ))
         }
     };
     super::refuse_link_entry(&entry, path, commit)?;
-    let bytes = super::read_blob_limited(repo, entry.id())
-        .map_err(|failure| format!("cannot read {path} at {commit}: {failure}"))?;
+    let bytes = super::read_blob_limited(repo, entry.id()).map_err(|failure| {
+        format!(
+            "cannot read {path} at {commit}: {}",
+            fixed_git_reason(&failure)
+        )
+    })?;
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| format!("cannot read {path} at {commit}: not UTF-8 text"))
@@ -469,8 +515,52 @@ struct GateRuns {
     /// Revision -> its full runs: the run folder, `run.json`, and when that
     /// file was written on this machine (epoch seconds; the record holds no
     /// time of its own).
-    by_revision: BTreeMap<String, Vec<(String, serde_json::Value, Option<i64>)>>,
+    by_revision: BTreeMap<String, Vec<GateRun>>,
+    /// Run folders whose `run.json` exists but cannot be read: the folder,
+    /// when it was written if that can be read, and a fixed reason. Their
+    /// revision is not known, so each may be the newest run of any commit.
+    unread: Vec<(String, Option<i64>, String)>,
     unreadable: Option<String>,
+}
+
+/// One full run: its folder, its `run.json`, and when that file was
+/// written.
+type GateRun = (String, serde_json::Value, Option<i64>);
+
+/// The most run folders read from the `CodeFlow` home.
+const RUN_FOLDER_LIMIT: usize = 100_000;
+
+impl GateRuns {
+    /// The newest readable full run of `revision`. `Err` when a run whose
+    /// record cannot be read may be newer, so an older green run never
+    /// stands for it.
+    fn newest(&self, revision: &str) -> Option<Result<&GateRun, String>> {
+        let run = self.by_revision.get(revision)?.last()?;
+        let newer = self
+            .unread
+            .iter()
+            .find(|(_, written, _)| match (written, run.2) {
+                (Some(unread), Some(read)) => *unread >= read,
+                _ => true,
+            });
+        Some(match newer {
+            Some((folder, _, why)) => Err(format!(
+                "the run record in {folder} under the CodeFlow home cannot be read ({why}) and may be newer than run {}",
+                run.0
+            )),
+            None => Ok(run),
+        })
+    }
+}
+
+/// The seconds since the epoch at which `metadata` says its file was
+/// written.
+fn written_at(metadata: &std::fs::Metadata) -> Option<i64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|age| i64::try_from(age.as_secs()).ok())
 }
 
 /// The folder under `home` that holds this repository's durable full runs,
@@ -481,72 +571,106 @@ pub fn gate_runs_dir(repo_root: &Path, home: &Path) -> PathBuf {
     home.join(crate::testing::delivery::durable_relative(repo_root))
 }
 
+/// The full runs under `home`, read inside it: no part of a path is
+/// followed through a link (`crate::contained`) and no file is read past
+/// [`super::FILE_LIMIT`].
 fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
-    let Some(home) = home else {
-        return GateRuns {
-            by_revision: BTreeMap::new(),
-            unreadable: Some("no CodeFlow home on this machine".to_string()),
-        };
+    let mut runs = GateRuns {
+        by_revision: BTreeMap::new(),
+        unread: Vec::new(),
+        unreadable: None,
     };
-    let dir = gate_runs_dir(repo_root, home);
-    let mut by_revision: BTreeMap<String, Vec<(String, serde_json::Value, Option<i64>)>> =
-        BTreeMap::new();
+    let Some(home) = home else {
+        runs.unreadable = Some("no CodeFlow home on this machine".to_string());
+        return runs;
+    };
+    let relative = crate::testing::delivery::durable_relative(repo_root);
     // Only a folder that does not exist means no runs yet. Any other
     // failure, of the folder or of one entry, is named, so a test result
-    // that cannot be read never reads as no test.
-    let unreadable = |error: &std::io::Error| GateRuns {
-        by_revision: BTreeMap::new(),
-        unreadable: Some(format!(
-            "the folder of test runs cannot be read ({:?})",
-            error.kind()
-        )),
-    };
-    let entries = match std::fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return GateRuns {
-                by_revision,
-                unreadable: None,
-            };
+    // that cannot be read never reads as no test. A reason gives the kind
+    // of the error only, never a path.
+    let names = match crate::contained::Tree::open(home)
+        .and_then(|tree| Ok((tree.entries(&relative, RUN_FOLDER_LIMIT)?, tree)))
+    {
+        Ok(found) => found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return runs,
+        Err(error) => {
+            runs.unreadable = Some(format!(
+                "the folder of test runs under the CodeFlow home cannot be read ({:?}), or holds more than {RUN_FOLDER_LIMIT} runs",
+                error.kind()
+            ));
+            return runs;
         }
-        Err(error) => return unreadable(&error),
     };
-    let mut names = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) => names.push(entry.file_name()),
-            Err(error) => return unreadable(&error),
-        }
-    }
+    let (mut names, tree) = names;
     names.sort();
     for name in names {
-        let path = dir.join(&name).join("run.json");
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Some(folder) = name.to_str().map(str::to_string) else {
+            runs.unread.push((
+                "a run folder".to_string(),
+                None,
+                "a name that is not UTF-8".to_string(),
+            ));
             continue;
         };
+        let file = format!("{relative}/{folder}/run.json");
+        let read = tree.open_regular(&file).and_then(|mut opened| {
+            let written = opened.metadata().ok().as_ref().and_then(written_at);
+            Ok((
+                crate::nofollow::read_at_most(&mut opened, super::FILE_LIMIT)?,
+                written,
+            ))
+        });
+        let (bytes, written) = match read {
+            Ok(read) => read,
+            // A run folder without a record yet, or an entry that is no
+            // folder at all: no run.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                let written = tree
+                    .metadata(&format!("{relative}/{folder}"))
+                    .ok()
+                    .as_ref()
+                    .and_then(written_at);
+                runs.unread.push((
+                    folder,
+                    written,
+                    format!(
+                        "{:?}: a link, not a regular file, larger than {} bytes, or unreadable",
+                        error.kind(),
+                        super::FILE_LIMIT
+                    ),
+                ));
+                continue;
+            }
+        };
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            runs.unread
+                .push((folder, written, "the record is not valid JSON".to_string()));
             continue;
         };
         if value["mode"] != "full" {
             continue;
         }
-        let written = std::fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|age| i64::try_from(age.as_secs()).ok());
-        if let Some(revision) = value["revision"].as_str() {
-            by_revision.entry(revision.to_string()).or_default().push((
-                name.to_string_lossy().into_owned(),
-                value.clone(),
-                written,
-            ));
+        match value["revision"].as_str() {
+            Some(revision) => runs
+                .by_revision
+                .entry(revision.to_string())
+                .or_default()
+                .push((folder, value.clone(), written)),
+            None => runs
+                .unread
+                .push((folder, written, "the record names no revision".to_string())),
         }
     }
-    GateRuns {
-        by_revision,
-        unreadable: None,
+    // A commit with no readable run may have one among the unread.
+    if let Some((folder, _, why)) = runs.unread.first() {
+        runs.unreadable = Some(format!(
+            "{} run record(s) under the CodeFlow home cannot be read, first {folder} ({why})",
+            runs.unread.len()
+        ));
     }
+    runs
 }
 
 /// The head and each ancestor reached through single-parent commits that
@@ -864,7 +988,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         for (path, text) in task_texts {
             let parsed = text.and_then(|text| {
                 crate::workgraph::store::MarkdownStore::parse_task_text(&path, &text)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| damaged_reason(&path, &error))
             });
             match parsed {
                 Ok(found) => task_records.push((PathBuf::from(path), found)),
@@ -874,7 +998,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         for (path, text) in epic_texts {
             let parsed = text.and_then(|text| {
                 crate::workgraph::store::MarkdownStore::parse_epic_text(&path, &text)
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| damaged_reason(&path, &error))
             });
             match parsed {
                 Ok((epic, body)) => epics.push((PathBuf::from(path), epic, body)),
@@ -903,8 +1027,8 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                         match MarkdownStore::read_task_file(repo_root, &shown) {
                             Ok(found) => task_records.push((path, found)),
                             Err(error) => damaged.push(DamagedRecord {
+                                error: damaged_reason(&shown, &error),
                                 path: shown,
-                                error: error.to_string(),
                             }),
                         }
                     }
@@ -918,8 +1042,8 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                         match MarkdownStore::read_epic_file(repo_root, &shown) {
                             Ok((epic, body)) => epics.push((path, epic, body)),
                             Err(error) => damaged.push(DamagedRecord {
+                                error: damaged_reason(&shown, &error),
                                 path: shown,
-                                error: error.to_string(),
                             }),
                         }
                     }
@@ -997,12 +1121,12 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
         };
         // The newest local full run of any commit of the branch's own;
         // `state` decides whether it covers the head.
-        let full_test = own.as_ref().and_then(|own| {
+        // A run whose record cannot be read and may be newer leaves the
+        // test unknown, never an older green run.
+        let found = own.as_ref().and_then(|own| {
             own.iter().find_map(|commit| {
-                runs.by_revision
-                    .get(&commit.to_string())
-                    .and_then(|list| list.last())
-                    .map(|(run, value, written)| TestRun {
+                runs.newest(&commit.to_string()).map(|newest| {
+                    newest.map(|(run, value, written)| TestRun {
                         commit: commit.to_string(),
                         kind: TestKind::LocalFull,
                         result: run_result(value),
@@ -1021,8 +1145,20 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                             ),
                         },
                     })
+                })
             })
         });
+        let (full_test, full_test_unknown) = match found {
+            Some(Ok(run)) => (Some(run), None),
+            Some(Err(why)) => (None, Some((TestSource::GateRuns, why))),
+            // Runs that cannot be read leave the test unknown, never absent.
+            None => (
+                None,
+                runs.unreadable
+                    .clone()
+                    .map(|why| (TestSource::GateRuns, why)),
+            ),
+        };
         let review_time = match (&own, reviewed.as_deref()) {
             (Some(own), Some(commit)) => {
                 let own: Vec<String> = own.iter().map(Oid::to_string).collect();
@@ -1074,14 +1210,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                 by: ApprovedBy::Record,
                 time: review_time,
             })),
-            // Runs that cannot be read leave the test unknown, never absent.
-            full_test_unknown: if full_test.is_none() {
-                runs.unreadable
-                    .clone()
-                    .map(|why| (TestSource::GateRuns, why))
-            } else {
-                None
-            },
+            full_test_unknown,
             full_test,
             lookup,
             readiness_unread: readiness_unread.clone(),
@@ -1100,9 +1229,11 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     // The full run of the main commit read, for `test:` proofs.
     let main_tests = match &main {
         Some((_, tip, _)) => runs
-            .by_revision
-            .get(&tip.to_string())
-            .and_then(|list| list.last())
+            .newest(&tip.to_string())
+            .ok_or_else(|| {
+                format!("no full test run of main at {tip} under the CodeFlow home on this machine")
+            })
+            .and_then(|newest| newest)
             .map(|(_, v, _)| {
                 v["outcomes"]
                     .as_array()
@@ -1110,9 +1241,6 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
                     .flatten()
                     .filter_map(|o| Some((o["name"].as_str()?.to_string(), o["state"] == "passed")))
                     .collect()
-            })
-            .ok_or_else(|| {
-                format!("no full test run of main at {tip} under the CodeFlow home on this machine")
             }),
         None => Err("no main branch here".to_string()),
     };
@@ -1197,6 +1325,20 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
     let source = input.source.as_str();
     let state_value = state::task_state(facts);
     let (ready, ready_reasons) = state::ready_to_merge(facts);
+    // The texts may go out word for word, but never a path in a person's
+    // folder or anything the secret check refuses.
+    let mut left_out = Vec::new();
+    let mut shareable = |name: &str, text: &Option<String>| {
+        text.as_deref().map(|text| {
+            let (shown, cut) = super::shareable_text(text);
+            if cut {
+                left_out.push(name.to_string());
+            }
+            shown
+        })
+    };
+    let subject = shareable("subject", &input.subject);
+    let closeout = shareable("closeout", &input.closeout);
     TaskView {
         id: id.clone(),
         title: input.title.clone(),
@@ -1250,10 +1392,10 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                 ),
                 Err(why) => missing(ReasonKey::BranchesDisagree, why.clone(), Some("git"), None),
             },
-            subject: match (&input.head, &input.subject) {
+            subject: match (&input.head, subject) {
                 // Seen where its branch is seen, as `branch_head`.
                 (Ok(Some((name, _, _))), Some(subject)) => known(
-                    subject.clone(),
+                    subject,
                     "git",
                     if name.starts_with("refs/remotes/") {
                         Visibility::Host
@@ -1277,8 +1419,8 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                     missing(ReasonKey::BranchesDisagree, why.clone(), Some("git"), None)
                 }
             },
-            closeout: match &input.closeout {
-                Some(text) => known(text.clone(), source, Visibility::Repository),
+            closeout: match closeout {
+                Some(text) => known(text, source, Visibility::Repository),
                 None => missing(
                     ReasonKey::NoCloseout,
                     "the record has no text under its Closeout heading",
@@ -1286,6 +1428,7 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
                     Some(Visibility::Repository),
                 ),
             },
+            left_out,
             merge_on_main: match &input.lookup {
                 Lookup::Found(found) => known(
                     found.clone(),

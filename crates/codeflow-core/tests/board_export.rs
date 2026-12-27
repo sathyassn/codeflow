@@ -143,7 +143,7 @@ impl Fixture {
     }
 
     /// Record a local full test run of `revision`, as `codeflow test` does,
-    /// written at the fixture's commit time, which is the export's as_of.
+    /// written at the fixture's commit time, which is the export's `as_of`.
     fn full_run(&self, run: &str, revision: Oid, passed: bool) {
         self.full_run_at(run, revision, passed, FIXTURE_TIME);
     }
@@ -431,6 +431,71 @@ fn a_full_test_written_after_as_of_does_not_make_it_ready() {
         .iter()
         .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("after as_of")));
     assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+}
+
+/// The run folder `run` with a run.json of `bytes`, written at `seconds`.
+fn raw_run(fx: &Fixture, run: &str, bytes: &[u8], seconds: u64) {
+    let dir: PathBuf = export::gate_runs_dir(fx.root(), fx.home.path()).join(run);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("run.json");
+    std::fs::write(&path, bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+        .unwrap();
+}
+
+#[test]
+fn a_newer_run_that_cannot_be_read_leaves_no_older_green_run_standing() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("run-1", work, true, FIXTURE_TIME - 60);
+    // A later run whose record is damaged: it may be a red run of the head.
+    raw_run(&fx, "run-2", b"{ not json", FIXTURE_TIME - 30);
+    let board = fx.export();
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
+    assert!(
+        text.contains("run-2") && text.contains("cannot be read"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_older_run_that_cannot_be_read_leaves_the_newer_green_run_standing() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    raw_run(&fx, "run-1", b"{ not json", FIXTURE_TIME - 60);
+    fx.full_run_at("run-2", work, true, FIXTURE_TIME - 30);
+    let board = fx.export();
+    assert_eq!(state(&board, "TSK-8"), State::ReadyToMerge);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_record_that_is_a_link_is_never_read() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    // A green record outside the run folder, reached through a link.
+    let outside = fx.home.path().join("elsewhere.json");
+    std::fs::write(
+        &outside,
+        serde_json::to_vec(&serde_json::json!({
+            "schema_version": 2, "run_id": "run-1", "revision": work.to_string(),
+            "mode": "full", "passed": true, "complete": true, "outcomes": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let dir: PathBuf = export::gate_runs_dir(fx.root(), fx.home.path()).join("run-1");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&outside, dir.join("run.json")).unwrap();
+    let board = fx.export();
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
+    assert!(text.contains("cannot be read"), "{text}");
 }
 
 /// A reviewed branch whose closeout changes, beside the task's own record,
@@ -873,6 +938,33 @@ fn a_damaged_record_is_listed_and_hides_no_other_record() {
 }
 
 #[test]
+fn the_error_of_a_damaged_record_never_quotes_a_value_of_it() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    // A status no record may have: the parser's message names the value.
+    fx.write(
+        "project-management/tasks/TSK-11.md",
+        "---\nid: TSK-11\ntitle: t\nstatus: private-value-4711\n---\n",
+    );
+    let tip = fx.commit(&[start], "docs(records): add a damaged record");
+    fx.main_at(tip);
+    for board in [fx.export(), fx.export_at(&tip.to_string()).unwrap()] {
+        assert_eq!(
+            board.damaged_records.len(),
+            1,
+            "{:?}",
+            board.damaged_records
+        );
+        let error = &board.damaged_records[0].error;
+        assert!(!error.contains("private-value-4711"), "{error}");
+        assert!(
+            error.contains("project-management/tasks/TSK-11.md"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn a_task_shows_its_branch_subject_and_closeout_or_why_not() {
     let fx = Fixture::new();
     let start = base(&fx);
@@ -912,6 +1004,62 @@ fn a_task_shows_its_branch_subject_and_closeout_or_why_not() {
     assert_eq!(
         without.closeout.missing.as_ref().map(|r| r.key),
         Some(ReasonKey::NoCloseout)
+    );
+    assert!(with.left_out.is_empty() && without.left_out.is_empty());
+}
+
+#[test]
+fn a_path_in_a_persons_folder_or_a_secret_is_left_out_of_subject_and_closeout() {
+    use codeflow_core::board::{shareable_text, LEFT_OUT};
+    // Built here, so no secret-shaped text is written in this file.
+    let token = format!("ghp_{}", "A1b2".repeat(9));
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-30.md",
+        &task_record(
+            "TSK-30",
+            "in_progress",
+            None,
+            &format!("- ran it with {token} from ~/work\n- password = \"Zq8vLm3pXr7tWn2k\"\n- see src/home/page.rs\n"),
+        ),
+    );
+    let tip = fx.commit(&[start], "docs(records): add a record");
+    fx.main_at(tip);
+    let work = fx.commit(&[tip], "fix: read /Users/someone/notes.txt (TSK-30)");
+    fx.branch("task/TSK-30-work", work);
+    let board = fx.export();
+    let facts = &task(&board, "TSK-30").facts;
+    assert_eq!(
+        facts.subject.value.as_deref(),
+        Some("fix: read [left out] (TSK-30)")
+    );
+    let closeout = facts.closeout.value.as_deref().unwrap();
+    assert!(
+        !closeout.contains(&token) && !closeout.contains("~/work"),
+        "{closeout}"
+    );
+    assert!(!closeout.contains("Zq8vLm3pXr7tWn2k"), "{closeout}");
+    assert!(closeout.contains("src/home/page.rs"), "{closeout}");
+    assert_eq!(facts.left_out, ["subject", "closeout"]);
+
+    // The word rules alone.
+    for (text, shown) in [
+        ("C:\\Users\\someone\\x", LEFT_OUT),
+        ("/home/someone/x", LEFT_OUT),
+        ("file:///Users/someone/x", LEFT_OUT),
+        ("$HOME/x", LEFT_OUT),
+        (
+            "https://example.com/users/someone",
+            "https://example.com/users/someone",
+        ),
+        ("docs/users/guide.md", "docs/users/guide.md"),
+    ] {
+        assert_eq!(shareable_text(text).0, shown, "{text}");
+    }
+    assert_eq!(
+        shareable_text("plain text"),
+        ("plain text".to_string(), false)
     );
 }
 

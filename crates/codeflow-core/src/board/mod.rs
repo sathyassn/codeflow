@@ -82,6 +82,94 @@ pub fn refuse_link_entry(
     Ok(())
 }
 
+/// The words that replace a part of a text the board does not show.
+pub const LEFT_OUT: &str = "[left out]";
+
+/// `text` as the board may show it, and whether a part was left out. A word
+/// that is an absolute path in a person's folder, or that the secret check
+/// refuses (`coord::text::secret_shaped`), becomes [`LEFT_OUT`]; a line the
+/// secret check still refuses after that becomes [`LEFT_OUT`] whole. Words
+/// are split on spaces, quotes, backticks, brackets and commas.
+#[must_use]
+pub fn shareable_text(text: &str) -> (String, bool) {
+    let mut left_out = false;
+    let lines: Vec<String> = text
+        .split('\n')
+        .map(|line| {
+            let mut out = String::with_capacity(line.len());
+            let mut word = String::new();
+            let mut flush = |word: &mut String, out: &mut String| {
+                if !word.is_empty() {
+                    if personal_path(word) || crate::coord::text::secret_shaped(word) {
+                        out.push_str(LEFT_OUT);
+                        left_out = true;
+                    } else {
+                        out.push_str(word);
+                    }
+                    word.clear();
+                }
+            };
+            for c in line.chars() {
+                if c.is_whitespace()
+                    || matches!(
+                        c,
+                        '`' | '"' | '\'' | ',' | '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>'
+                    )
+                {
+                    flush(&mut word, &mut out);
+                    out.push(c);
+                } else {
+                    word.push(c);
+                }
+            }
+            flush(&mut word, &mut out);
+            if crate::coord::text::secret_shaped(&out) {
+                left_out = true;
+                LEFT_OUT.to_string()
+            } else {
+                out
+            }
+        })
+        .collect();
+    (lines.join("\n"), left_out)
+}
+
+/// Whether `word` holds an absolute path in a person's folder: under
+/// `/Users/`, `/home/`, `/root/` or a macOS per-user temporary folder, a
+/// Windows `X:\Users\`, or the home folder written as `~` or `$HOME`. The
+/// folder must start the path, so `src/home/page.rs` is not one. A web
+/// address is not a path.
+fn personal_path(word: &str) -> bool {
+    let lower = word.to_ascii_lowercase();
+    let path = lower.strip_prefix("file://").unwrap_or(&lower);
+    if path.contains("://") {
+        return false;
+    }
+    let path = path.replace('\\', "/");
+    let starts_a_path = |index: usize| {
+        path[..index]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')))
+    };
+    path == "~"
+        || path.starts_with("~/")
+        || path.starts_with("$home")
+        || path.starts_with("${home}")
+        || [
+            "/users/",
+            "/home/",
+            "/root/",
+            "/var/folders/",
+            "/private/var/folders/",
+        ]
+        .iter()
+        .any(|folder| {
+            path.match_indices(folder)
+                .any(|(index, _)| starts_a_path(index))
+        })
+}
+
 /// The bytes of the Git blob `oid`, under [`FILE_LIMIT`]. The size comes
 /// from the object header, so a larger blob is refused before it is read,
 /// with the same words [`read_limited`] gives for a file.

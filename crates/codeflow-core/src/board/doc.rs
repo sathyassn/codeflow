@@ -318,6 +318,10 @@ pub struct TaskFactsView {
     /// The text under the record's Closeout heading, without its HTML
     /// comment; `null` with `no_closeout` when nothing is written there.
     pub closeout: Fact<String>,
+    /// The text facts (`subject`, `closeout`) of which a part was replaced
+    /// by `[left out]`: an absolute path in a person's folder, or a word or
+    /// line the secret check refuses (`board::shareable_text`).
+    pub left_out: Vec<String>,
     pub merge_on_main: Fact<super::merge::MergeOnMain>,
     pub approved_commit: Fact<Approval>,
     pub last_full_test: Fact<TestRun>,

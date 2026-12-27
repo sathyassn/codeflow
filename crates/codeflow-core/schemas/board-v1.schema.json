@@ -340,8 +340,14 @@
         "facts": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["branch_head", "subject", "closeout", "merge_on_main", "approved_commit", "last_full_test"],
+          "required": ["branch_head", "subject", "closeout", "left_out", "merge_on_main", "approved_commit", "last_full_test"],
           "properties": {
+            "left_out": {
+              "description": "The text facts of which a part was replaced by [left out]: an absolute path in a person's folder, or a word or line the secret check refuses.",
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["subject", "closeout"] }
+            },
             "subject": {
               "description": "The first line of the message of the branch head commit; null with no_branch when there is no branch.",
               "$ref": "#/$defs/factString"

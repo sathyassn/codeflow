@@ -6,7 +6,7 @@
     "unknown": 0
   },
   "damaged_records": [],
-  "digest": "sha256:c832067352ffd8ab268b26839533b11c152d8ee0aa1013dd459547d92410bb59",
+  "digest": "sha256:716f30f52420f4c8820862f1c893b4577882c7d9fb0893e67c0f465cd2e06a0e",
   "epics": [
     {
       "blockers": {
@@ -225,6 +225,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "reviewed_commit at 1d6eb62dcf6f560d68135334e8f2f6e1ace47bbf changes only files under project-management/, so it proves no work",
@@ -353,6 +354,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "no commit on the first-parent history of main matches a rule for TSK-1740; the history was read in full",
@@ -479,6 +481,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "no commit on the first-parent history of main matches a rule for TSK-1741; the history was read in full",
@@ -607,6 +610,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "no commit on the first-parent history of main matches a rule for TSK-1742; the history was read in full",
@@ -738,6 +742,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "no commit on the first-parent history of main matches a rule for TSK-1743; the history was read in full",
@@ -872,6 +877,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": {
             "detail": "no commit on the first-parent history of main matches a rule for TSK-1744; the history was read in full",
@@ -1007,6 +1013,7 @@
           "value": null,
           "visibility": "this_machine"
         },
+        "left_out": [],
         "merge_on_main": {
           "missing": null,
           "source": "git",

@@ -479,9 +479,11 @@ const HOST_CALL_FAILED: &str = "the host could not be asked through gh";
 /// The sentence for a host answer that is not the expected JSON.
 const HOST_ANSWER_UNREADABLE: &str = "the host answer cannot be read";
 
-/// Ask the host through `gh`, with a fixed sentence for any failure.
+/// Ask the host through `gh`, with a fixed sentence for any failure. An
+/// answer longer than [`super::FILE_LIMIT`] is not read: it is a failure.
 fn ask_gh(repo_root: &Path, args: &[&str]) -> Result<String, String> {
-    crate::ceremony::host::gh(repo_root, args).map_err(|_| HOST_CALL_FAILED.to_string())
+    crate::ceremony::host::gh_at_most(repo_root, args, super::FILE_LIMIT)
+        .map_err(|_| HOST_CALL_FAILED.to_string())
 }
 
 /// Read a host answer, with a fixed sentence when it is not the expected
