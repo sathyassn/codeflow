@@ -237,7 +237,7 @@ fn compare(
                 else {
                     continue;
                 };
-                if let Some(occupied) = occupied_inside(worktree, folder_len, path) {
+                if let Some(occupied) = occupied_inside(worktree, entry, &path[folder_len + 1..]) {
                     found.push(InTheWay {
                         ignored: GitName::from_bytes(&occupied),
                         written: GitName::from_bytes(path),
@@ -250,21 +250,24 @@ fn compare(
     found
 }
 
-/// The first place on the way to `path`, below the ignored folder of
-/// `folder_len` bytes, that holds a non-folder, or `path` itself when it
-/// exists. `None` when every step is a folder or absent.
-fn occupied_inside(worktree: &Path, folder_len: usize, path: &[u8]) -> Option<Vec<u8>> {
-    let mut at = folder_len + 1;
+/// The first place on the way to `rest` inside the ignored `folder` that
+/// holds a non-folder, or the whole path when it exists. `None` when every
+/// step is a folder or absent. The folder keeps the spelling it has on disk,
+/// which can differ from the tree's in case or Unicode form.
+fn occupied_inside(worktree: &Path, folder: &[u8], rest: &[u8]) -> Option<Vec<u8>> {
+    let mut at = 0;
     loop {
-        let end = path[at..]
+        let end = rest[at..]
             .iter()
             .position(|byte| *byte == b'/')
-            .map_or(path.len(), |offset| at + offset);
-        let step = &path[..end];
-        let full = worktree.join(GitName::from_bytes(step).os_path().ok()?);
+            .map_or(rest.len(), |offset| at + offset);
+        let mut step = folder.to_vec();
+        step.push(b'/');
+        step.extend_from_slice(&rest[..end]);
+        let full = worktree.join(GitName::from_bytes(&step).os_path().ok()?);
         match std::fs::symlink_metadata(&full) {
             Err(_) => return None,
-            Ok(meta) if end == path.len() || !meta.is_dir() => return Some(step.to_vec()),
+            Ok(meta) if end == rest.len() || !meta.is_dir() => return Some(step),
             Ok(_) => at = end + 1,
         }
     }
@@ -508,10 +511,25 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_name_that_changes_length_does_not_panic() {
-        // "İ" lower-cases to two characters.
-        let found = clashes(&[entry("\u{130}x", true)], &["i\u{307}x/a.txt"], true);
-        assert!(found.is_empty(), "{found:?}");
+    fn a_folder_whose_name_differs_in_case_and_length_is_found_on_disk() {
+        // "İ" (2 bytes) lower-cases to "i" and a combining dot (3 bytes), so
+        // the folder on disk and the tree's spelling differ in length too.
+        let dir = tempfile::tempdir().unwrap();
+        let on_disk = "\u{130}\u{130}\u{130}";
+        std::fs::create_dir_all(dir.path().join(on_disk)).unwrap();
+        std::fs::write(dir.path().join(on_disk).join("a.txt"), "kept").unwrap();
+        let found = compare(
+            dir.path(),
+            &[entry(on_disk, true)],
+            &set(&["i\u{307}i\u{307}i\u{307}/a.txt"]),
+            true,
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].clash, Clash::InsideFolder);
+        assert_eq!(
+            found[0].ignored.display().to_string(),
+            format!("{on_disk}/a.txt")
+        );
     }
 
     #[test]
