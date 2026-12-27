@@ -511,6 +511,30 @@ fn a_damaged_run_in_an_old_folder_may_still_be_the_newest() {
 }
 
 #[test]
+fn an_oversized_run_keeps_its_own_time() {
+    let limit = usize::try_from(codeflow_core::board::FILE_LIMIT).unwrap();
+    let too_large = vec![b' '; limit + 1];
+    // Older than the green run: the green run stands.
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    raw_run(&fx, "run-1", &too_large, FIXTURE_TIME - 3600);
+    fx.full_run_at("run-2", work, true, FIXTURE_TIME - 30);
+    assert_eq!(state(&fx.export(), "TSK-8"), State::ReadyToMerge);
+    // Newer than the green run: the test is unknown.
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("run-1", work, true, FIXTURE_TIME - 3600);
+    raw_run(&fx, "run-2", &too_large, FIXTURE_TIME - 30);
+    let board = fx.export();
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
+    assert!(
+        text.contains("run-2") && text.contains("cannot be read"),
+        "{text}"
+    );
+}
+
+#[test]
 fn an_older_run_that_cannot_be_read_leaves_the_newer_green_run_standing() {
     let fx = Fixture::new();
     let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
@@ -1114,14 +1138,24 @@ fn a_path_in_a_persons_folder_or_a_secret_is_left_out_of_subject_and_closeout() 
     let body = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ";
     for text in [
         format!("notes\n{header}\n{body}\n-----END-----\nmore"),
-        format!("see {}\n{body}", header.to_lowercase().replace(' ', "  ")),
+        // Forms the secret check finds only after its normalisation: a
+        // zero-width space inside the header, and the header
+        // percent-encoded.
+        format!(
+            "see {}\n{body}",
+            header.replace("PRIVATE", "PRI\u{200B}VATE")
+        ),
+        format!("see {}\n{body}", header.replace(' ', "%20")),
     ] {
         assert_eq!(
             shareable_text(&text),
             (LEFT_OUT.to_string(), true),
-            "{text}"
+            "{text:?}"
         );
     }
+    // Prose that only mentions a private key stays readable.
+    let prose = "BEGIN by rotating the PRIVATE KEY of the deploy account";
+    assert_eq!(shareable_text(prose), (prose.to_string(), false));
 }
 
 #[test]

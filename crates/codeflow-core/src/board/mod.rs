@@ -106,13 +106,15 @@ pub const LEFT_OUT: &str = "[left out]";
 /// that is an absolute path in a person's folder, or that the secret check
 /// refuses (`coord::text::secret_shaped`), becomes [`LEFT_OUT`]; a line the
 /// secret check still refuses after that becomes [`LEFT_OUT`] whole. Words
-/// are split on spaces, quotes, backticks, brackets and commas. A text that
-/// holds a private-key header becomes [`LEFT_OUT`] whole: the lines of the
-/// key that follow it are not secret-shaped one by one, and no attempt is
-/// made to find where the block ends.
+/// are split on spaces, quotes, backticks, brackets and commas. A text in
+/// which the secret check, after its own normalisation, finds a private-key
+/// header (`coord::text::holds_private_key_header`) becomes [`LEFT_OUT`]
+/// whole: the lines of the key that follow it are not secret-shaped one by
+/// one, and no attempt is made to find where the block ends. Prose that
+/// only mentions a private key stays as it is.
 #[must_use]
 pub fn shareable_text(text: &str) -> (String, bool) {
-    if holds_private_key_header(text) {
+    if crate::coord::text::holds_private_key_header(text) {
         return (LEFT_OUT.to_string(), true);
     }
     let mut left_out = false;
@@ -155,37 +157,6 @@ pub fn shareable_text(text: &str) -> (String, bool) {
         })
         .collect();
     (lines.join("\n"), left_out)
-}
-
-/// Whether a line of `text` holds `BEGIN` and `PRIVATE KEY`, in any case,
-/// with every space, control and format character removed, or a line the
-/// secret check names a private key block.
-fn holds_private_key_header(text: &str) -> bool {
-    text.lines().any(|line| {
-        let squeezed = line
-            .chars()
-            .filter(|c| !c.is_whitespace() && !c.is_control() && !is_format_char(*c))
-            .collect::<String>()
-            .to_ascii_uppercase();
-        (squeezed.contains("BEGIN") && squeezed.contains("PRIVATEKEY"))
-            || crate::hooks::scan::scan_line(line) == Some("private key block")
-    })
-}
-
-/// A Unicode format character (category Cf) that can hide text, such as a
-/// zero-width space or a direction mark.
-fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-    )
 }
 
 /// Whether `word` holds an absolute path in a person's folder: under

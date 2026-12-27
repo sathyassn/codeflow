@@ -614,25 +614,27 @@ fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
             continue;
         };
         let file = format!("{relative}/{folder}/run.json");
-        let read = tree.open_regular(&file).and_then(|mut opened| {
-            let written = opened.metadata().ok().as_ref().and_then(written_at);
-            Ok((
-                crate::nofollow::read_at_most(&mut opened, super::FILE_LIMIT)?,
-                written,
-            ))
-        });
+        // The time of a record comes from the opened file itself, also when
+        // its read then fails, so an old damaged run does not hold a newer
+        // green one at unknown. Only a record that cannot be opened, or
+        // whose time cannot be read, has none: it may be the newest run of
+        // any commit. The folder's time is never the record's.
+        let (opened_time, read) = match tree.open_regular(&file) {
+            Ok(mut opened) => (
+                opened.metadata().ok().as_ref().and_then(written_at),
+                crate::nofollow::read_at_most(&mut opened, super::FILE_LIMIT),
+            ),
+            Err(error) => (None, Err(error)),
+        };
         let (bytes, written) = match read {
-            Ok(read) => read,
+            Ok(bytes) => (bytes, opened_time),
             // A run folder without a record yet, or an entry that is no
             // folder at all: no run.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            // The time of a record that cannot be read is not known; the
-            // folder's time is not the record's, so the run may be the
-            // newest of any commit.
             Err(error) => {
                 runs.unread.push((
                     folder,
-                    None,
+                    opened_time,
                     format!(
                         "{:?}: a link, not a regular file, larger than {} bytes, or unreadable",
                         error.kind(),

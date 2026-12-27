@@ -114,13 +114,32 @@ pub fn shown(value: &str) -> String {
 /// planted control character cannot hide a token from the scan.
 #[must_use]
 pub fn secret_shaped(value: &str) -> bool {
+    judged_lines(value, |hit| hit.is_some())
+}
+
+/// Whether the secret check, on the same forms of `value` that
+/// [`secret_shaped`] judges, finds a private-key header
+/// (`-----BEGIN ... PRIVATE KEY-----`). A text that only mentions a private
+/// key in words has no header.
+#[must_use]
+pub fn holds_private_key_header(value: &str) -> bool {
+    judged_lines(value, |hit| hit == Some(PRIVATE_KEY_BLOCK))
+}
+
+/// The name the secret check gives a private-key header.
+const PRIVATE_KEY_BLOCK: &str = "private key block";
+
+/// Whether `found` holds for the secret check's answer on some line of a
+/// form of `value` it judges: the value with every control and format
+/// character removed, and that text percent-decoded.
+fn judged_lines(value: &str, found: impl Fn(Option<&'static str>) -> bool) -> bool {
     let cleaned: String = value.chars().filter(|c| !refused_char(*c, false)).collect();
     let decoded = percent_decoded(&cleaned);
     std::iter::once(cleaned.as_str())
         .chain(decoded.as_deref())
         .any(|text| {
             text.lines()
-                .any(|line| crate::hooks::scan::scan_line(line).is_some())
+                .any(|line| found(crate::hooks::scan::scan_line(line)))
         })
 }
 
