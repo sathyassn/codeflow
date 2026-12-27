@@ -73,11 +73,10 @@ happens once: a brief or spec becomes an epic and its tasks, or one standalone t
    the epic owning its outcome; each merge, fold or split is a stated
    judgement. Grade tasks by judgement: most are Medium or Hard, an Easy one
    usually joins such a sibling, a Very Hard one is split before claim. Each
-   task carries its own outcome and proof. A target date says when we expect
-   to finish, never when to start: ready work starts once a place is free and
-   goes to main when ready, however early (a task of an epic, onto its line).
-   Only a named real dependency holds work: another task it needs, a machine
-   that is taken, or a person's step. When a work item is planned, started,
+   task carries its own outcome and proof. Work has an order and needs. Ready
+   work starts at once (a task of an epic, onto its line). An estimate is
+   agent hours left. A day stands only where somebody outside sets it, with
+   their name or source. When a work item is planned, started,
    blocked, completed or cancelled, follow
    [the work lifecycle](../cf-method/references/project-organization.md#the-work-lifecycle):
    its standalone test decides between an epic and a standalone task, and it

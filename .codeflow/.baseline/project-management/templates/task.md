@@ -45,12 +45,10 @@ created: {{DATE}}
 <!-- Optional, only where the project adopted the estimation time-box
      profile (`cf-estimate`, `.codeflow/estimate.json`); otherwise leave it
      out. `cf-plan` writes it at breakdown, from the rubric, and it is then
-     frozen with the profile revision. A target date says when we expect to
-     be finished. It never says when to start. Ready work starts at once when
-     a place is free, and goes to main when it is ready, however early. Only
-     a named real dependency holds work: another task it needs, a machine
-     that is taken, or a person's step. Copy it out of this comment as a
-     `## Estimate` section here:
+     frozen with the profile revision. Work has an order and needs. Ready work
+     starts at once. An estimate is agent hours left. A day stands only where
+     somebody outside sets it, with their name or source. Copy it out of this comment as a `## Estimate`
+     section here:
 
      ## Estimate
      - Drivers: S2 1, S3 3 = 4, Medium

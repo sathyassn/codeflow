@@ -398,7 +398,7 @@ is verified. A cancelled task never verifies a criterion: one that only
 cancelled tasks serve, like one no task serves, is verified in the epic's own
 acceptance block with its evidence. An `(after release)` criterion that a
 task serves is deferred there instead, as `deferred | owner: <who>; window:
-<when>; follow-up: TSK-NNN`, with the follow-up a serving task that is still
+<event or outside date>; follow-up: TSK-NNN`, with the follow-up a serving task that is still
 open and listed in `follow_ups`. File that follow-up outside the epic, which
 closes only when its own tasks are terminal. A complete serving task's
 `verified` or `waived` result still decides, and a follow-up that does not

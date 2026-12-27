@@ -81,7 +81,7 @@ assurance.
       batch, fixed in this PR, each material fix confirmed by its finder on
       the delta. That is one review, one repair and one check of the repair.
       If the check still finds a material fault, cut the work smaller or let
-      it go out with an owner and a date for the repair; privacy, security
+      it go out with an owner and a follow-up task for the repair; privacy, security
       and loss of data still hold the merge. Surface an operator-owned
       decision. If the workspace has the `hill-climbing` skill installed,
       follow its producer contract inside that one repair and keep earlier

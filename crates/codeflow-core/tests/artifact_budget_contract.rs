@@ -595,7 +595,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "shortcut rule",
-                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, with its owner and date",
+                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, with its owner and follow-up task",
             ),
             (
                 "shortcut never weakens a security control",
@@ -1283,7 +1283,7 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "missing gate",
-                "is a missing gate, never a pass: name it with its owner and date, and keep the PR draft only when the host requires that check.",
+                "is a missing gate, never a pass: name it with its owner and follow-up task, and keep the PR draft only when the host requires that check.",
             ),
             (
                 "findings in the readiness report",
@@ -2463,7 +2463,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("intake record home", "go in the PR Summary or the design note"),
             ("cause and class", "Name the mechanism with file:line and the defect class"),
             ("sibling sweep", "Search for the class wherever the rule reaches (this tree, the shipped copies adopters receive, the docs and records that state the rule) and list every site"),
-            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a date"),
+            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a follow-up task"),
             ("group by cause", "become one unit with one design before anyone branches"),
             (
                 "design first for rule mechanisms",

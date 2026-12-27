@@ -113,21 +113,20 @@ created: {{DATE}}
 <!-- Optional, only where the project adopted the estimation time-box
      profile (`cf-estimate`); otherwise leave it out. An epic is one coherent
      outcome built from meaningful Medium-to-Hard tasks, small enough that its
-     finished part reaches main within a few days through checkpoint PRs;
+     finished part reaches main as soon as it is ready, through checkpoint PRs;
      `cf-plan` gives the size rules for epics and tasks.
      `cf-plan` writes this section at breakdown; the expected mix is frozen
-     then. A target date says when we expect to be finished. It never says
-     when to start. Ready work starts at once when a place is free, and goes
-     to main when it is ready, however early. Only a named real dependency
-     holds work: another task it needs, a machine that is taken, or a
-     person's step. Copy it out of this comment as a `## Estimate` section
-     here:
+     then. Work has an order and needs. Ready work starts at once. An estimate
+     is agent hours left. A day stands only where somebody outside sets it,
+     with their name or source. Copy it out of this comment as a `## Estimate`
+     section here:
 
      ## Estimate
      - spec_pin: <SPC-NNN or source>@<commit>
      - Expected mix (frozen): <n> tasks: <n> Easy, <n> Medium, <n> Hard
-     - Milestone scenario: <date or window> from the scenario forecast;
-       basis: <rate, seats, human gates, merge windows>
+     - Remaining: <agent hours by scenario>; basis: <rate, seats, human gates>
+     - Order: <task ids on the longest path>
+     - Outside dates: <date, set by whom or what>, or none
      - Actual tasks: <TSK-NNN band, as each is planned or lands>
      - At close: expected against actual mix, scenario rate against actual
        rate, hit rate, misses and wait causes; outcome record
@@ -135,7 +134,8 @@ created: {{DATE}}
 
 ## Planning notes
 
-<!-- Tracked nits, one line each with its owner and date, and hotspot
+<!-- Tracked nits, one line each with its owner and the task or event
+     that picks it up, and hotspot
      notes: files that two tasks restructure, one writer at a time. Recorded
      nits are folded into the next breakdown or dropped with a reason at epic
      close. -->

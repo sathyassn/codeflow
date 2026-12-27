@@ -7,7 +7,7 @@ its PR body show:
   named reversible items, and for a mode without implementation the
   final research, analysis, plan or review artifact in its place;
 - every acceptance criterion not marked deferred is evidenced or has its
-  decision, with an owner and a date, under the discipline rules' "When a
+  decision, with an owner and a follow-up task, under the discipline rules' "When a
   check fails or an issue turns up", and the result
   the task exists to produce is reached: criteria that pass while that result
   is missed are a finding that returns to `cf-plan`, not a pass;

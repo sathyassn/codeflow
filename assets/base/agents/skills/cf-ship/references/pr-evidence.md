@@ -183,5 +183,5 @@ check has a completed green result of the same check at the PR head, locally
 or in a completed hosted job. Paste the local full gate summary with the head
 SHA, and name each hosted job that never ran with the reason the tool gave. A
 required check with no completed result anywhere and no local equivalent is a
-missing gate, never a pass: name it with its owner and date, and keep the PR
+missing gate, never a pass: name it with its owner and follow-up task, and keep the PR
 draft only when the host requires that check.

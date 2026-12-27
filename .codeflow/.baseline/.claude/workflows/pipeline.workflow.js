@@ -132,7 +132,7 @@ const SECURITY_VERDICT = {
 let attempts = 0; // build executions — the shared rework budget counts these
 const ctx = { analysis: '', spec: '', findings: [], buildSummary: '' };
 
-const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A check the host requires must have passed. A full test that is owed must have run to its end on exactly this version, with a decision on each failed test. Settled means a recorded decision with an owner and a date; never make it yourself. Without that, the merge waits. A release tag needs a full run that passed.';
+const SETTLED = 'Decide each failure by "When a check fails or an issue turns up" in .codeflow/rules/workflow-discipline.md. A check the host requires must have passed. A full test that is owed must have run to its end on exactly this version, with a decision on each failed test. Settled means a recorded decision with an owner and a follow-up task; never make it yourself. Without that, the merge waits. A release tag needs a full run that passed.';
 
 // Independent gate stage: evidence-required reviewer prompt mirroring the
 // validated run's reviewer shape. Defaults to the cf-reviewer role and its
@@ -325,7 +325,7 @@ while (i < PRESET.length) {
       throw new Error(`pipeline: '${name}' requested changes but the preset has no build stage to rework into — ${out.findings.join('; ')}`);
     }
     if (attempts >= MAX_REWORK) {
-      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; cut the work smaller, or let it go out with an owner and a date for the repair; privacy, security and loss of data still hold the merge; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
+      throw new Error(`pipeline: rework budget exhausted after ${attempts} build attempts; cut the work smaller, or let it go out with an owner and a follow-up task for the repair; privacy, security and loss of data still hold the merge; unresolved ${name} findings: ${JSON.stringify(out.findings)}`);
     }
     log(`rework (attempt ${attempts}, ${name}): ${out.findings.join('; ')}`);
     i = back;

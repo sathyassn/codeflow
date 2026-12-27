@@ -1,6 +1,6 @@
 ---
 name: cf-estimate
-description: Provides an optional agentic operating and estimation method for software delivery using evidence-anchored Easy/Medium/Hard/Very Hard grades, populated scenario estimates and feasible resource allocations. Use on an explicit request for agentic delivery estimates, forecasts, capacity, deadlines, or revising estimates from outcomes; a project-specific preview comes before confirmed adoption. Do not use for personal-task scoring, model-effort selection, automatic scheduling, or implementation.
+description: Provides an optional agentic operating and estimation method for software delivery using evidence-anchored Easy/Medium/Hard/Very Hard grades, populated scenario estimates and feasible resource allocations. Use on an explicit request for agentic delivery estimates, agent hours left, capacity, fit against a date set from outside, or revising estimates from outcomes; a project-specific preview comes before confirmed adoption. Do not use for personal-task scoring, model-effort selection, automatic scheduling, or implementation.
 ---
 
 # cf-estimate: estimate agent-delivered outcomes
@@ -20,13 +20,12 @@ Where the project adopted the time-box profile, each planned task's budget
 is its frozen band (the `cf-method` workflow lifecycle reference, "Planned
 work keeps to its band"), and never extrapolate from a slow pace. A task
 past its band top is a coordinator finding to act on, not a new estimate
-basis. A band top is a stop rule for one task, not a forecast: dates still
-come from the scenarios below.
+basis. A band top is a stop rule for one task, not a forecast: hours left
+come from the scenarios below, and a day only from outside.
 
-A target date says when we expect to be finished. It never says when to
-start. Ready work starts at once when a place is free, and goes to main when
-it is ready, however early. Only a named real dependency holds work: another
-task it needs, a machine that is taken, or a person's step.
+Work has an order and needs. Ready work starts at once. An estimate is
+agent hours left. A day stands only where somebody outside sets it, with
+their name or source.
 
 ## Establish the project and the decision
 
@@ -34,8 +33,8 @@ Read its purpose, current scope and acceptance, architecture, work authority,
 delivery state, existing estimation method and comparable outcomes. Inspect
 `.codeflow/estimate.json` if present and the installed checker capability. A
 missing tool is a disclosed limitation, not permission to install it. Identify
-the decision: explore an operating model, estimate work, compare a deadline or
-capacity option, revise a forecast, or assess actual outcomes.
+the decision: explore an operating model, estimate work, check fit against a date
+set from outside, compare a capacity option, revise a forecast, or assess actual outcomes.
 
 - **Not adopted:** answer the request, and with it offer a project-specific
   preview: a representative package, populated scenarios and what constrains
@@ -100,8 +99,8 @@ Lead with the forecast or decision and its basis. Show package/category or
 milestone estimates, grade anchors where graded, full-delivery boundary, resource consumption
 separately from active elapsed and calendar lead time, limiting dependencies,
 assumptions, human decisions, sensitivity and the next useful action. Use
-project-defined sessions only with a stated duration/boundary; use days or months
-when the actual agentic schedule warrants them, not human-development habit.
+project-defined sessions only with a stated duration/boundary; give agent hours
+left, and name each outside wait with its source, never human-development habit.
 Scenario labels are not probabilities or statistical confidence intervals.
 
 State what was checked, what remains judgment, missing evidence and any reduced

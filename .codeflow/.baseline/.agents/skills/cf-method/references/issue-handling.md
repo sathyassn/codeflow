@@ -27,7 +27,7 @@ report -> intake -> cause and class -> sibling sweep -> group by cause
    tree, the shipped copies adopters receive, the docs and records that
    state the rule) and list every site with file:line, or write "none found" with what was searched. Decide each
    site by the same guide; each deferred site gets its own task now, naming the class, with
-   an owner and a date.
+   an owner and a follow-up task.
 4. **Group by cause.** Issues that share a class, or that change the same
    rule, become one unit with one design before anyone branches. A defect in
    a guard, parser, matcher, policy, acceptance rule, hook or CI gets a short

@@ -245,7 +245,7 @@ verification of a required criterion belongs in Blocking.
 ### Follow-up
 
 List the other findings and deferred work with one disposition per item:
-`fix now`, `track once` with an owner and a date, or `drop` with a reason.
+`fix now`, `track once` with an owner and a follow-up task, or `drop` with a reason.
 For deferred criteria give the owner, window, and follow-up.
 
 ### Ticket-check
@@ -264,7 +264,7 @@ cite the applicable rule. Use a precedent commit only as supporting evidence.
 Count a root cause once and link its related sites.
 
 Use `approved` only when each non-deferred criterion passes on the reviewed
-head or has a recorded decision to ship, with an owner and a date, all
+head or has a recorded decision to ship, with an owner and a follow-up task, all
 required gates, including applicable scanner floors, pass there, Blocking
 is empty, and the required disclosures are present. A check the host requires must
 have passed; each other failed test needs its decision under the guide. A confirmed live secret,

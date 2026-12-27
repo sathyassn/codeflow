@@ -202,7 +202,7 @@ reviewer; another task's criteria are never changed from this PR.
                                    | no               | yes
                                    v                  v
                                  reviewed head     cut the work smaller, or let it
-                                                   go out with an owner and a date
+                                                   go out with an owner and a follow-up task
                                                    for the repair; privacy, security
                                                    and data loss hold the merge
 

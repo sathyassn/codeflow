@@ -90,7 +90,7 @@ each batch.
   fixed now is fixed in the same pull request and confirmed by its finder.
   There is one review, one repair and one check of the repair. If the check
   still finds a material fault, the work is cut smaller, or it goes out with
-  an owner and a date for the repair. Privacy, security and loss of data
+  an owner and a follow-up task for the repair. Privacy, security and loss of data
   still hold the merge.
 - **The primary** assembles reviewed heads into a small batch candidate in
   dependency order and inspects each landing merge.
