@@ -1723,14 +1723,16 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     const sendingForms = sendingFormAnswers();
     // P2: a form on this page whose question changed counts as gone too.
     const goneForms = [...new Set([...Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label), ...changedFormAnswers()])];
-    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms))) return;
+    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms, Boolean(notSaved)))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
       // Everything else was sent; ending without the answers it named is the
-      // reviewer's choice, so the stored draft goes (A3).
+      // reviewer's choice, so the stored draft goes (A3). The block "Not
+      // saved from this window" stays with the review until it is closed:
+      // `present show` opens the review again with it.
       if (serviceRef.current && (unsentForms.length || goneForms.length)) {
-        syncRef.current?.schedule(null);
+        syncRef.current?.schedule(notSaved ? { revision: config.revision, notes: [], verdict: "", instruction: "", notSaved } : null);
         await syncRef.current?.flush();
       }
       setStatus("Ending the review…");
@@ -2910,6 +2912,7 @@ function endQuestion(
   forms: readonly string[],
   sending: readonly string[] = [],
   gone: readonly string[] = [],
+  aside = false,
 ): string {
   const first = notes
     ? `Your ${notes} draft ${notes === 1 ? "note is" : "notes are"} sent first`
@@ -2925,7 +2928,9 @@ function endQuestion(
   const changed = gone.length
     ? ` Your ${one(gone, "answer", "answers")} to ${named(gone)} ${one(gone, "belongs", "belong")} to a question that changed and cannot be sent. Ending discards ${one(gone, "it", "them")}.`
     : "";
-  return `End this review?${sentence}${formsNotSent(forms, "Ending discards")}${onTheWay}${changed}`;
+  // The words Edit here kept aside are not sent, and they are not lost.
+  const kept = aside ? " The block \"Not saved from this window\" is not sent; it stays with this review until you close it." : "";
+  return `End this review?${sentence}${formsNotSent(forms, "Ending discards")}${onTheWay}${changed}${kept}`;
 }
 
 /** The Submit question when a form answer is not part of the review (A2). */
