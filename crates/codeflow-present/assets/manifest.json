@@ -14,8 +14,8 @@
   },
   "service": {
     "entrypoints": {
-      "present.app": "/app/assets/app-UGOQE3BZ.js",
-      "present.style": "/app/assets/app-6HDL7UBL.css"
+      "present.app": "/app/assets/app-FCXHAEOT.js",
+      "present.style": "/app/assets/app-QTJWWVK7.css"
     },
     "inline": {
       "present.prepaint": {
@@ -26,53 +26,21 @@
     },
     "assets": [
       {
-        "request_path": "/app/assets/app-6HDL7UBL.css",
-        "stored_path": "service/app-6HDL7UBL.css.br",
-        "media_type": "text/css; charset=utf-8",
-        "content_encoding": "br",
-        "raw_bytes": 73127,
-        "encoded_bytes": 11992,
-        "sha256": "6b4046566d040c7666678e4d4a907cca3fc36cfbf14cc09f5e832212a6854569",
-        "etag": "\"sha256-a0BGVm0EDHZmZ45NSpB8yj/DbPvxTMCfXoMiEqaFRWk=\"",
-        "imports": [
-          {
-            "request_path": "/app/assets/svg%3E",
-            "kind": "url-token"
-          }
-        ]
-      },
-      {
-        "request_path": "/app/assets/app-6HDL7UBL.css",
-        "stored_path": "service/app-6HDL7UBL.css.gz",
-        "media_type": "text/css; charset=utf-8",
-        "content_encoding": "gzip",
-        "raw_bytes": 73127,
-        "encoded_bytes": 13944,
-        "sha256": "8470bd58ce77692e305637ee058d9018f52d511f3fee563c9a0eec3b15b16271",
-        "etag": "\"sha256-hHC9WM53aS4wVjfuBY2QGPUtUR8/7lY8mg7sOxWxYnE=\"",
-        "imports": [
-          {
-            "request_path": "/app/assets/svg%3E",
-            "kind": "url-token"
-          }
-        ]
-      },
-      {
-        "request_path": "/app/assets/app-UGOQE3BZ.js",
-        "stored_path": "service/app-UGOQE3BZ.js.br",
+        "request_path": "/app/assets/app-FCXHAEOT.js",
+        "stored_path": "service/app-FCXHAEOT.js.br",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "br",
-        "raw_bytes": 128650,
-        "encoded_bytes": 38086,
-        "sha256": "395b7ac84c365611435d438834abc0e3ec7e6340fe4822e2c58f537922b6ba75",
-        "etag": "\"sha256-OVt6yEw2VhFDXUOINKvA4+x+Y0D+SCLixY9TeSK2unU=\"",
+        "raw_bytes": 145100,
+        "encoded_bytes": 42643,
+        "sha256": "5940c6d400577633657142fbcd51abb584cfded38f1be81302a9b5d0a25c095d",
+        "etag": "\"sha256-WUDG1ABXdjNlcUL7zVGrtYTP3tOPG+gTAqm10KJcCV0=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
             "kind": "import-statement"
           },
           {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
             "kind": "import-statement"
           },
           {
@@ -88,7 +56,7 @@
             "kind": "dynamic-import"
           },
           {
-            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
+            "request_path": "/app/assets/chunk-stage-measuring-OXJXYM6W.js",
             "kind": "dynamic-import"
           },
           {
@@ -98,21 +66,21 @@
         ]
       },
       {
-        "request_path": "/app/assets/app-UGOQE3BZ.js",
-        "stored_path": "service/app-UGOQE3BZ.js.gz",
+        "request_path": "/app/assets/app-FCXHAEOT.js",
+        "stored_path": "service/app-FCXHAEOT.js.gz",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "gzip",
-        "raw_bytes": 128650,
-        "encoded_bytes": 42769,
-        "sha256": "cd55fd284e838c0d450afe6be487afbce200a2b588f7f749021648c122f42c49",
-        "etag": "\"sha256-zVX9KE6DjA1FCv5r5IevvOIAorWI9/dJAhZIwSL0LEk=\"",
+        "raw_bytes": 145100,
+        "encoded_bytes": 47988,
+        "sha256": "a8dcc73526c2cc23d77e40e7ba842b9f4469bb54b72103da988f018fb63cacc1",
+        "etag": "\"sha256-qNzHNSbCzCPXfkDnuoQrn0Rpu1S3IQPamI8Bj7Y8rME=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
             "kind": "import-statement"
           },
           {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
             "kind": "import-statement"
           },
           {
@@ -128,12 +96,44 @@
             "kind": "dynamic-import"
           },
           {
-            "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
+            "request_path": "/app/assets/chunk-stage-measuring-OXJXYM6W.js",
             "kind": "dynamic-import"
           },
           {
             "request_path": "/app/assets/chunk-syntax-64CEMTPY.js",
             "kind": "dynamic-import"
+          }
+        ]
+      },
+      {
+        "request_path": "/app/assets/app-QTJWWVK7.css",
+        "stored_path": "service/app-QTJWWVK7.css.br",
+        "media_type": "text/css; charset=utf-8",
+        "content_encoding": "br",
+        "raw_bytes": 73337,
+        "encoded_bytes": 12026,
+        "sha256": "37a73f1c284b6d49bdb92a9493c3b0e93e876321e4e2e2e167c6896b8dc7de76",
+        "etag": "\"sha256-N6c/HChLbUm9uSqUk8Ow6T6HYyHk4uLhZ8aJa43H3nY=\"",
+        "imports": [
+          {
+            "request_path": "/app/assets/svg%3E",
+            "kind": "url-token"
+          }
+        ]
+      },
+      {
+        "request_path": "/app/assets/app-QTJWWVK7.css",
+        "stored_path": "service/app-QTJWWVK7.css.gz",
+        "media_type": "text/css; charset=utf-8",
+        "content_encoding": "gzip",
+        "raw_bytes": 73337,
+        "encoded_bytes": 14004,
+        "sha256": "b7ca4ceb104fe91da76afd19e5f00900a65e6394877ca04bb8d7a9ea62726e1d",
+        "etag": "\"sha256-t8pM6xBP6R2nav0Z5fAJAKZeY5SHfKBLuNep6mJybh0=\"",
+        "imports": [
+          {
+            "request_path": "/app/assets/svg%3E",
+            "kind": "url-token"
           }
         ]
       },
@@ -214,25 +214,25 @@
         "imports": []
       },
       {
-        "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
-        "stored_path": "service/chunk-chunk-OCQU5QXX.js.br",
+        "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
+        "stored_path": "service/chunk-chunk-XVMHW5TP.js.br",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "br",
-        "raw_bytes": 5277,
-        "encoded_bytes": 1635,
-        "sha256": "c6c1b69a167cdc9622889bdcbce391cc9ec5303e35c4e7ef5c2c03efe1764d4c",
-        "etag": "\"sha256-xsG2mhZ83JYiiJvcvOORzJ7FMD41xOfvXCwD7+F2TUw=\"",
+        "raw_bytes": 5374,
+        "encoded_bytes": 1670,
+        "sha256": "5da618ae275d1c1741c60d5e44630a6b52f15ffecfc06aa56532695d07f5306d",
+        "etag": "\"sha256-XaYYriddHBdBxg1eRGMKa1LxX/7PwGqlZTJpXQf1MG0=\"",
         "imports": []
       },
       {
-        "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
-        "stored_path": "service/chunk-chunk-OCQU5QXX.js.gz",
+        "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
+        "stored_path": "service/chunk-chunk-XVMHW5TP.js.gz",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "gzip",
-        "raw_bytes": 5277,
-        "encoded_bytes": 1899,
-        "sha256": "df24c4fc0bf7d175a9b50ff78a3c3d7c15093b817fb645b17cf4106c97452a54",
-        "etag": "\"sha256-3yTE/Av30XWptQ/3ijw9fBUJO4F/tkWxfPQQbJdFKlQ=\"",
+        "raw_bytes": 5374,
+        "encoded_bytes": 1942,
+        "sha256": "f1a78fbed29a4713a58cbfde6e79816281778853354942bcf05f15b09e660521",
+        "etag": "\"sha256-8aePvtKaRxOljL/ebnmBYoF3iFM1SUK88F8VsJ5mBSE=\"",
         "imports": []
       },
       {
@@ -468,14 +468,14 @@
         ]
       },
       {
-        "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
-        "stored_path": "service/chunk-stage-measuring-5AQNJYGX.js.br",
+        "request_path": "/app/assets/chunk-stage-measuring-OXJXYM6W.js",
+        "stored_path": "service/chunk-stage-measuring-OXJXYM6W.js.br",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "br",
         "raw_bytes": 2897,
-        "encoded_bytes": 1190,
-        "sha256": "7865f0b0bc48004051f41695b3c67a6b683505e4d18dbd6a3792439700f1209f",
-        "etag": "\"sha256-eGXwsLxIAEBR9BaVs8Z6a2g1BeTRjb1qN5JDlwDxIJ8=\"",
+        "encoded_bytes": 1193,
+        "sha256": "ee555d40ab4fbacd259f62f6db550fd9ba5238e70521bd02e7f65be6e2599327",
+        "etag": "\"sha256-7lVdQKtPus0ln2L221UP2bpSOOcFIb0C5/Zb5uJZkyc=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
@@ -486,20 +486,20 @@
             "kind": "import-statement"
           },
           {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
             "kind": "import-statement"
           }
         ]
       },
       {
-        "request_path": "/app/assets/chunk-stage-measuring-5AQNJYGX.js",
-        "stored_path": "service/chunk-stage-measuring-5AQNJYGX.js.gz",
+        "request_path": "/app/assets/chunk-stage-measuring-OXJXYM6W.js",
+        "stored_path": "service/chunk-stage-measuring-OXJXYM6W.js.gz",
         "media_type": "text/javascript; charset=utf-8",
         "content_encoding": "gzip",
         "raw_bytes": 2897,
         "encoded_bytes": 1412,
-        "sha256": "b5378d085c213ee0429e68a466bcb66aa68679ffa8db66259f2343907d5bf49b",
-        "etag": "\"sha256-tTeNCFwhPuBCnmikZry2aqaGef+o22YlnyNDkH1b9Js=\"",
+        "sha256": "c0279ada6d0da34fb0753577989919795c972e8ef30fea0ec571ef7e3174a8cd",
+        "etag": "\"sha256-wCea2m0No0+wdTV3mJkZeVyXLo7zD+oOxXHvfjF0qM0=\"",
         "imports": [
           {
             "request_path": "/app/assets/chunk-chunk-GOL67HMX.js",
@@ -510,7 +510,7 @@
             "kind": "import-statement"
           },
           {
-            "request_path": "/app/assets/chunk-chunk-OCQU5QXX.js",
+            "request_path": "/app/assets/chunk-chunk-XVMHW5TP.js",
             "kind": "import-statement"
           }
         ]
@@ -719,9 +719,9 @@
     "metrics": {
       "asset_count": 18,
       "representation_count": 36,
-      "raw_corpus_bytes": 1104990,
-      "brotli_corpus_bytes": 288726,
-      "gzip_corpus_bytes": 315865,
+      "raw_corpus_bytes": 1121747,
+      "brotli_corpus_bytes": 293355,
+      "gzip_corpus_bytes": 321187,
       "largest_gzip_chunk_bytes": 129480,
       "largest_raw_chunk_bytes": 181112,
       "largest_brotli_chunk_bytes": 129209
@@ -738,7 +738,7 @@
     }
   },
   "budgets": {
-    "raw_corpus_bytes": 1105000,
+    "raw_corpus_bytes": 1150000,
     "largest_raw_chunk_bytes": 205000,
     "brotli_corpus_bytes": 295000,
     "largest_brotli_chunk_bytes": 145000,
@@ -746,5 +746,5 @@
     "largest_gzip_chunk_bytes": 150000,
     "export_gzip_bytes": 295000
   },
-  "corpus_sha256": "b65da00e31fd3d083e3ddb2774886cf049f3756340bdebf5f8e81bc07bad2a86"
+  "corpus_sha256": "aab5a7eee20c76cbdc739e8c3be94b4f200d491e68f53c12d8f5df3015a8da3f"
 }
