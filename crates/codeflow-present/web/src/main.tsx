@@ -6,6 +6,7 @@ import { enhanceDocument } from "./enhance";
 import { enhanceForms } from "./forms";
 import "./styles.css";
 import "./figure.css";
+import "./review-draft.css";
 
 void import("./fonts").then(({ installFonts }) => installFonts());
 
