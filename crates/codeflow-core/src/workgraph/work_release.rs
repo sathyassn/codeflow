@@ -1883,9 +1883,11 @@ fn move_back(worktree: &Path, aside: &MovedAside) -> Vec<String> {
     not_back
 }
 
-/// The last look right before the reset: a path the reset writes must
-/// still be empty (or an empty folder), because a file saved there after
-/// the move would be overwritten.
+/// The last look right before the reset, over every path the reset writes:
+/// each path that differs from HEAD now. One the check did not see (a clean
+/// file someone saved while others were moved) stops the reset. A moved or
+/// changed path must still be empty (or an empty folder), and every folder
+/// on its way a real folder.
 fn ensure_paths_still_empty(
     worktree: &Path,
     snapshot: &WorktreeStateSnapshot,
@@ -1894,22 +1896,22 @@ fn ensure_paths_still_empty(
     let mut paths: BTreeSet<&[u8]> = snapshot.tracked_paths.iter().map(Vec::as_slice).collect();
     paths.extend(aside.moved.iter().map(|(path, _)| path.as_slice()));
     let mut occupied = Vec::new();
-    for path in paths {
-        let name = GitName::from_bytes(path);
-        let Ok(rel) = name.os_path() else {
-            occupied.push(name.display().to_string());
-            continue;
-        };
-        let full = worktree.join(rel);
-        let in_the_way = match std::fs::symlink_metadata(&full) {
-            Err(_) => false,
-            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
-                std::fs::read_dir(&full).map_or(true, |mut entries| entries.next().is_some())
+    match changed_tracked_paths(worktree) {
+        Ok(now) => {
+            for path in &now {
+                if !paths.contains(path.as_slice()) {
+                    occupied.push(format!(
+                        "{} (changed since the check)",
+                        GitName::from_bytes(path).display()
+                    ));
+                }
             }
-            Ok(_) => true,
-        };
-        if in_the_way {
-            occupied.push(name.display().to_string());
+        }
+        Err(error) => occupied.push(format!("the paths the reset writes ({error})")),
+    }
+    for path in paths {
+        if let Some(what) = place_in_the_way(worktree, path) {
+            occupied.push(what);
         }
     }
     if occupied.is_empty() {
@@ -1928,6 +1930,43 @@ fn ensure_paths_still_empty(
             format!("; not moved back: {}", not_back.join(", "))
         }
     ))
+}
+
+/// What is in the way of the reset writing `path`, or `None` when its place
+/// is free: nothing there, or an empty folder. A file or link where a folder
+/// on the way belongs is in the way (`lstat` then fails with ENOTDIR, which
+/// is not absence), and so is any place that cannot be read.
+fn place_in_the_way(worktree: &Path, path: &[u8]) -> Option<String> {
+    let name = GitName::from_bytes(path);
+    let Ok(rel) = name.os_path() else {
+        return Some(name.display().to_string());
+    };
+    let components: Vec<_> = rel.components().collect();
+    let mut dir = PathBuf::new();
+    for component in components.iter().take(components.len().saturating_sub(1)) {
+        dir.push(component);
+        match std::fs::symlink_metadata(worktree.join(&dir)) {
+            // Nothing below a missing folder either.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {}
+            Ok(_) => {
+                return Some(format!(
+                    "{} (a file or link where a folder belongs)",
+                    crate::git::display_path(&dir)
+                ))
+            }
+            Err(_) => return Some(crate::git::display_path(&dir)),
+        }
+    }
+    let full = worktree.join(&rel);
+    match std::fs::symlink_metadata(&full) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => {
+            let empty = std::fs::read_dir(&full).is_ok_and(|mut entries| entries.next().is_none());
+            (!empty).then(|| name.display().to_string())
+        }
+        _ => Some(name.display().to_string()),
+    }
 }
 
 /// After the reset: drop the copies equal to the snapshot (the bundle holds
@@ -3621,6 +3660,50 @@ mod tests {
         );
         // The moved copy could not go back over it, and is named.
         assert!(error.contains("not moved back"), "{error}");
+    }
+
+    #[test]
+    fn a6_a_clean_file_saved_while_others_move_stops_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // A file that was clean at the check is saved now.
+        let record = "project-management/tasks/TSK-001.md";
+        write_file(&wt, record, "edited in the meantime\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(error.contains(record), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join(record)).unwrap(),
+            "edited in the meantime\n"
+        );
+    }
+
+    #[test]
+    fn a6_a_file_in_place_of_a_folder_on_the_way_stops_the_reset() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "src/lib.rs", "pub fn v() -> u32 { 2 }\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        // `src` becomes a file: lstat of src/lib.rs now fails with ENOTDIR.
+        std::fs::remove_dir(wt.join("src")).unwrap();
+        write_file(&wt, "src", "a file now\n");
+
+        let error = ensure_paths_still_empty(&wt, &payload.snapshot, &aside).unwrap_err();
+
+        assert!(error.contains("src"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("src")).unwrap(),
+            "a file now\n"
+        );
     }
 
     #[test]
