@@ -433,9 +433,150 @@ fn normalized_url(url: &str) -> String {
     text
 }
 
+/// One entry of [`GitFiles`]: a folder, and its size and time of change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    folder: bool,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+/// The git files a read-only answer must leave as they are, taken before
+/// and after it (TSK-1796): the whole git folder of a linked worktree (its
+/// `HEAD`, index and reflogs), and in the common git folder `config`, and
+/// `HEAD` and `index` when the worktree is the main one, and the reflog
+/// folder. Other files of the common folder are left out, because other
+/// sessions of the same clone may write them at the same moment.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct GitFiles {
+    own: Option<std::path::PathBuf>,
+    common: std::path::PathBuf,
+    entries: std::collections::BTreeMap<std::path::PathBuf, Entry>,
+}
+
+/// Take [`GitFiles`] of `repo`.
+///
+/// # Errors
+///
+/// Returns why a file or folder cannot be read.
+pub fn git_files(repo: &Repository) -> Result<GitFiles, String> {
+    let common = repo.commondir().to_path_buf();
+    let own = (repo.path() != repo.commondir()).then(|| repo.path().to_path_buf());
+    let mut files = GitFiles {
+        own: own.clone(),
+        common: common.clone(),
+        entries: std::collections::BTreeMap::new(),
+    };
+    if let Some(own) = &own {
+        walk(own, &mut files.entries)?;
+    }
+    let mut single = vec![common.join("config")];
+    if own.is_none() {
+        single.push(common.join("HEAD"));
+        single.push(common.join("index"));
+    }
+    for path in single {
+        if let Some(metadata) = crate::absence::symlink_metadata_optional(&path)
+            .map_err(|error| format!("{} cannot be read: {error}", path.display()))?
+        {
+            files.entries.insert(path, entry(&metadata));
+        }
+    }
+    let logs = common.join("logs");
+    if crate::absence::symlink_metadata_optional(&logs)
+        .map_err(|error| format!("{} cannot be read: {error}", logs.display()))?
+        .is_some()
+    {
+        walk(&logs, &mut files.entries)?;
+    }
+    Ok(files)
+}
+
+fn entry(metadata: &std::fs::Metadata) -> Entry {
+    Entry {
+        folder: metadata.file_type().is_dir(),
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    }
+}
+
+/// Every file and folder under `dir`, links not followed.
+fn walk(
+    dir: &Path,
+    out: &mut std::collections::BTreeMap<std::path::PathBuf, Entry>,
+) -> Result<(), String> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let metadata = std::fs::symlink_metadata(&path)
+            .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+        let found = entry(&metadata);
+        if found.folder {
+            let entries = std::fs::read_dir(&path)
+                .map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+            for child in entries {
+                let child =
+                    child.map_err(|error| format!("{} cannot be read: {error}", path.display()))?;
+                stack.push(child.path());
+            }
+        }
+        out.insert(path, found);
+    }
+    Ok(())
+}
+
+impl GitFiles {
+    /// The paths this answer changed between `self` (before) and `after`.
+    /// The worktree's own git folder and the single common files count
+    /// whole. In the common reflog folder only the reflogs of `refs` count,
+    /// and a folder above one of them only when it appears or goes, since
+    /// other sessions change those folders when they make branches.
+    #[must_use]
+    pub fn changed(&self, after: &GitFiles, refs: &[String]) -> Vec<std::path::PathBuf> {
+        let logs = self.common.join("logs");
+        let reflogs: Vec<_> = refs.iter().map(|reference| logs.join(reference)).collect();
+        let mut changed = Vec::new();
+        let paths: BTreeSet<_> = self.entries.keys().chain(after.entries.keys()).collect();
+        for path in paths {
+            let (old, new) = (self.entries.get(path), after.entries.get(path));
+            if old == new {
+                continue;
+            }
+            let in_own = self.own.as_ref().is_some_and(|own| path.starts_with(own));
+            let above_a_reflog = reflogs.iter().any(|reflog| reflog.starts_with(path))
+                && old.is_some() != new.is_some();
+            let counts = in_own
+                || !path.starts_with(&logs)
+                || reflogs.iter().any(|reflog| reflog == path)
+                || above_a_reflog;
+            if counts {
+                changed.push(path.clone());
+            }
+        }
+        changed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_reflog_of_a_read_ref_is_a_change_and_another_branch_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let before = git_files(&repo).unwrap();
+        let logs = dir.path().join(".git/logs/refs/heads");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("other"), "x").unwrap();
+        let after = git_files(&repo).unwrap();
+        assert!(before
+            .changed(&after, &["refs/heads/main".to_string()])
+            .is_empty());
+        std::fs::write(logs.join("main"), "x").unwrap();
+        let after = git_files(&repo).unwrap();
+        let changed = before.changed(&after, &["refs/heads/main".to_string()]);
+        assert!(changed.contains(&logs.join("main")), "{changed:?}");
+    }
 
     const ORIGIN: &str = "/srv/origin.git";
 
