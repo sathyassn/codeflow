@@ -165,11 +165,7 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     // so the single-quoted word reads the same on every shell grammar.
     let spelled = codeflow_core::portable_path::without_verbatim(root.clone());
     let root_len = spelled.as_os_str().len();
-    let quoted_root = spelled.to_string_lossy().replace('\\', "/");
-    assert!(
-        !(cfg!(windows) && quoted_root.contains('\'')),
-        "the temporary root holds an apostrophe, which cannot go in single quotes: {quoted_root}"
-    );
+    let quoted_root = inside_single_quotes(&spelled.to_string_lossy().replace('\\', "/"));
     // The root goes in after each place's number, so a `#` in it stays.
     let one_depth = "cd '@ROOT@/d#'";
     let deepening = if cfg!(windows) {
@@ -330,4 +326,19 @@ fn the_path_measure_passes_deep_paths_and_fails_repeated_work() {
     assert!(Measure::PathSum(root).holds(80, square));
     let one_depth = [0, 1, 2].map(|at| 50_000_000 * (1 << at) + 100_000 * (80_u64 << at).pow(2));
     assert!(!Measure::Line.holds(80, one_depth), "{one_depth:?}");
+}
+
+/// `text` as it is written between single quotes in a shell word: each
+/// apostrophe closes the quotes, is given escaped, and opens them again.
+fn inside_single_quotes(text: &str) -> String {
+    text.replace('\'', "'\\''")
+}
+
+#[test]
+fn a_root_with_an_apostrophe_stays_one_quoted_word() {
+    assert_eq!(inside_single_quotes("C:/Temp/repo"), "C:/Temp/repo");
+    assert_eq!(
+        format!("cd '{}/d000'", inside_single_quotes("/tmp/it's #1/repo")),
+        "cd '/tmp/it'\\''s #1/repo/d000'"
+    );
 }
