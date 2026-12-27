@@ -1153,9 +1153,27 @@ fn a_path_in_a_persons_folder_or_a_secret_is_left_out_of_subject_and_closeout() 
             "{text:?}"
         );
     }
-    // Prose that only mentions a private key stays readable.
-    let prose = "BEGIN by rotating the PRIVATE KEY of the deploy account";
-    assert_eq!(shareable_text(prose), (prose.to_string(), false));
+    // A header reformatted when copied: lower case, and extra spaces.
+    for reformatted in [
+        format!("-----begin {} key-----", "rsa private"),
+        format!("-----  BEGIN   OPENSSH   {}   KEY  -----", "PRIVATE"),
+        format!("---Begin {} Key---", "Private"),
+    ] {
+        let text = format!("pasted:\n{reformatted}\n{body}");
+        assert_eq!(
+            shareable_text(&text),
+            (LEFT_OUT.to_string(), true),
+            "{text:?}"
+        );
+    }
+    // Prose that only mentions a private key, without the dashes, stays
+    // readable.
+    for prose in [
+        "BEGIN by rotating the PRIVATE KEY of the deploy account",
+        "begin with the private key - then the rest",
+    ] {
+        assert_eq!(shareable_text(prose), (prose.to_string(), false));
+    }
 }
 
 #[test]
