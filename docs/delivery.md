@@ -261,8 +261,9 @@ request.
    rebase also changes the reviewed commits, which breaks the acceptance
    binding.
 
-When every task has landed, the epic reaches `main` through its one pull
-request, as [epic close](#technical) describes. In CodeFlow 4.1.0 these
+When every task has landed, send the final pull request to `main` as
+[epic close](#technical) describes. An open upkeep epic sends each ready
+batch from its line to `main` in a separate pull request. In CodeFlow 4.1.0 these
 checks live in `crates/codeflow-core/src/workgraph/work_start.rs` (the line
 binding) and `crates/codeflow-core/src/workgraph/line_adoption.rs` (the
 direct-commit check).
