@@ -1848,9 +1848,14 @@ pub fn task_line_binding(
 
 /// The `integration_target` the task record at `path` declares.
 pub(crate) fn declared_work_target_at(path: &Path) -> Result<Option<String>, WorkStartError> {
-    let content = std::fs::read_to_string(path).map_err(|error| {
-        WorkStartError::InvalidGraph(format!("cannot read {}: {error}", path.display()))
-    })?;
+    let content = crate::board::read_limited(path)
+        .and_then(|bytes| {
+            String::from_utf8(bytes)
+                .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, "not UTF-8 text"))
+        })
+        .map_err(|error| {
+            WorkStartError::InvalidGraph(format!("cannot read {}: {error}", path.display()))
+        })?;
     let record = parse_record(&content, RecordKind::Task).map_err(WorkStartError::InvalidGraph)?;
     Ok(record
         .integration_target

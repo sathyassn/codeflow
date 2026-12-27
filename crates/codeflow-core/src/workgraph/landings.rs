@@ -56,6 +56,8 @@ pub(super) struct Landings<'r> {
     upstream: HashMap<Oid, HashSet<u64>>,
     /// By target: its first-parent line, `None` when it cannot be read.
     lines: HashMap<Oid, Option<HashSet<Oid>>>,
+    /// Shared target digests if a range falls back to the one-tip check.
+    fallback: HashMap<Oid, readiness::Reachable>,
 }
 
 impl<'r> Landings<'r> {
@@ -68,6 +70,7 @@ impl<'r> Landings<'r> {
             ranges: HashMap::new(),
             upstream: HashMap::new(),
             lines: HashMap::new(),
+            fallback: HashMap::new(),
         }
     }
 
@@ -140,8 +143,10 @@ impl<'r> Landings<'r> {
     /// The verdict of the one-tip check, from the shared reads where
     /// [`Self::prepare`] could make them.
     pub(super) fn landed(&mut self, tip: Oid, target: Oid) -> bool {
-        self.shared_verdict(tip, target)
-            .unwrap_or_else(|| readiness::landed(self.repo, self.repo_root, tip, target))
+        self.shared_verdict(tip, target).unwrap_or_else(|| {
+            let reachable = self.fallback.entry(target).or_default();
+            readiness::landed_within(self.repo, self.repo_root, tip, target, Some(reachable))
+        })
     }
 
     /// `None` when the shared reads do not settle it.

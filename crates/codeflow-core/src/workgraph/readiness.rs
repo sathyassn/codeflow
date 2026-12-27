@@ -473,10 +473,57 @@ pub(super) fn landed(
     tip: git2::Oid,
     target: git2::Oid,
 ) -> bool {
+    landed_within(repo, repo_root, tip, target, None)
+}
+
+/// `reachable`, when given, holds the changed-path digests of the target's
+/// whole history, shared by branches judged against that target tip.
+pub(super) fn landed_within(
+    repo: &Repository,
+    repo_root: &Path,
+    tip: git2::Oid,
+    target: git2::Oid,
+    reachable: Option<&Reachable>,
+) -> bool {
     if tip == target || history::descendant_of(repo, target, tip).unwrap_or(false) {
         return on_first_parent_line(repo, target, tip) == Some(false);
     }
-    cherry_landed_in(repo, repo_root, target, tip)
+    let reachable = reachable.and_then(|cell| {
+        cell.get_or_init(|| reachable_digests(repo, target))
+            .as_ref()
+    });
+    let (target_name, tip_name) = (target.to_string(), tip.to_string());
+    match could_be_patch_equivalent_within(repo, target, tip, reachable) {
+        Some(false) => false,
+        Some(true) => cherry_all_equivalent(repo_root, &target_name, &tip_name),
+        None => spawned_cherry_landed(repo_root, &target_name, &tip_name),
+    }
+}
+
+/// The changed-path digests of every non-merge commit reachable from one
+/// target tip, read at most once and only when a branch off the target
+/// needs them. `None` inside when the history cannot be read to the end.
+pub(super) type Reachable = std::cell::OnceCell<Option<std::collections::HashSet<u64>>>;
+
+/// The changed-path digest of every non-merge commit reachable from
+/// `target`: a superset of the digests any range `target ^tip` holds.
+/// `None` when the walk cannot be completed.
+fn reachable_digests(
+    repo: &Repository,
+    target: git2::Oid,
+) -> Option<std::collections::HashSet<u64>> {
+    let mut digests = std::collections::HashSet::new();
+    let mut walk = history::revwalk(repo).ok()?;
+    walk.push(target).ok()?;
+    for oid in walk {
+        let commit = repo.find_commit(oid.ok()?).ok()?;
+        if history::parents(repo, &commit).ok()?.len() <= 1 {
+            if let Some(paths) = changed_paths(repo, &commit) {
+                digests.insert(paths);
+            }
+        }
+    }
+    Some(digests)
 }
 
 /// Whether every commit `tip` adds over `target` is patch-equivalent there.
@@ -552,6 +599,27 @@ pub(super) fn cherry_all_equivalent(repo_root: &Path, target: &str, tip: &str) -
 /// the same. `None` when the commits cannot be read here, or a commit changes
 /// nothing: the spawned check then decides alone.
 fn could_be_patch_equivalent(repo: &Repository, target: git2::Oid, tip: git2::Oid) -> Option<bool> {
+    could_be_patch_equivalent_within(repo, target, tip, None)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test only: how many walks of `target ^tip` this thread has made.
+    static UPSTREAM_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// [`could_be_patch_equivalent`], first checked against `reachable`, the
+/// digests of the target's whole history (see [`reachable_digests`]). A
+/// commit whose digest is not there is in no range of the target either,
+/// so the walk of `target ^tip`, which on a long history costs one guarded
+/// step per commit for every branch, is made only when each digest is
+/// there. The answer is the same with or without `reachable`.
+fn could_be_patch_equivalent_within(
+    repo: &Repository,
+    target: git2::Oid,
+    tip: git2::Oid,
+    reachable: Option<&std::collections::HashSet<u64>>,
+) -> Option<bool> {
     let mut added = Vec::new();
     let mut walk = history::revwalk(repo).ok()?;
     walk.push(tip).ok()?;
@@ -566,6 +634,13 @@ fn could_be_patch_equivalent(repo: &Repository, target: git2::Oid, tip: git2::Oi
     if added.is_empty() {
         return Some(false);
     }
+    if let Some(reachable) = reachable {
+        if !added.iter().all(|paths| reachable.contains(paths)) {
+            return Some(false);
+        }
+    }
+    #[cfg(test)]
+    UPSTREAM_WALKS.with(|walks| walks.set(walks.get() + 1));
     let mut upstream = std::collections::HashSet::new();
     let mut walk = history::revwalk(repo).ok()?;
     walk.push(target).ok()?;
@@ -1055,9 +1130,16 @@ pub fn backlog_to_show(repo_root: &Path) -> Result<Backlog, String> {
 /// # Errors
 ///
 /// Returns the reason when the repository or a target tip cannot be read.
+#[allow(clippy::too_many_lines)]
 pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
+    // Readiness reads only what is here. A partial clone may lack objects
+    // that a landing check needs, and Git would fetch them; so readiness
+    // is not read there at all.
+    if let Some(why) = partial_clone(&repo) {
+        return Err(why);
+    }
     let prefixes = work_prefixes(repo_root).map_err(|error| error.to_string())?;
     let default = super::default_work_target(repo_root).map_err(|error| error.to_string())?;
     let mut out = Backlog {
@@ -1689,6 +1771,42 @@ fn git_bytes(repo_root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Why the repository is a partial clone, whose missing objects Git would
+/// fetch on demand: `extensions.partialClone`, or a remote marked
+/// `promisor`. `None` when every object is meant to be here. A config that
+/// cannot be read counts as partial, so the answer fails closed.
+fn partial_clone(repo: &Repository) -> Option<String> {
+    let Ok(config) = repo.config() else {
+        return Some("the repository config cannot be read, so readiness is not read".to_string());
+    };
+    if config.get_string("extensions.partialclone").is_ok() {
+        return Some(
+            "this is a partial clone (extensions.partialClone): objects may be missing here, so readiness is not read"
+                .to_string(),
+        );
+    }
+    let Ok(mut entries) = config.entries(Some("remote\\..*\\.promisor")) else {
+        return Some("the repository config cannot be read, so readiness is not read".to_string());
+    };
+    while let Some(entry) = entries.next() {
+        let Ok(entry) = entry else {
+            return Some(
+                "the repository config cannot be read, so readiness is not read".to_string(),
+            );
+        };
+        if entry
+            .value()
+            .is_ok_and(|value: &str| value.eq_ignore_ascii_case("true"))
+        {
+            return Some(format!(
+                "this is a partial clone ({} is true): objects may be missing here, so readiness is not read",
+                entry.name().unwrap_or("remote.<name>.promisor")
+            ));
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 thread_local! {
     /// How many Git processes landing verdicts have started on this thread.
@@ -1698,7 +1816,9 @@ thread_local! {
 fn git(repo_root: &Path, args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     SPAWNS.with(|spawns| spawns.set(spawns.get() + 1));
+    // No fetch: an object that is not here is an error, never a download.
     let out = history::command()
+        .env("GIT_NO_LAZY_FETCH", "1")
         .arg("-C")
         .arg(repo_root)
         .args(args)
@@ -4589,6 +4709,43 @@ mod tests {
                 could_be_patch_equivalent(&repo, main, oid(name)),
                 spared,
                 "{name}: in-process read"
+            );
+        }
+
+        // With the digests of main's whole history the answers stay the
+        // same, and a branch with a change main never made walks no range
+        // of main.
+        let shared = Reachable::new();
+        let reachable = reachable_digests(&repo, main).expect("main's history reads");
+        for (name, landed_here, spared, walks) in [
+            ("task/TSK-001-squash", true, Some(true), 1),
+            ("task/TSK-002-shift", true, Some(true), 1),
+            ("task/TSK-003-other", false, Some(true), 1),
+            ("task/TSK-004-open", false, Some(false), 0),
+            ("task/TSK-005-part", false, Some(false), 0),
+            ("task/TSK-006-merge", false, Some(false), 0),
+            ("task/TSK-007-empty", false, None, 0),
+        ] {
+            UPSTREAM_WALKS.with(|count| count.set(0));
+            assert_eq!(
+                could_be_patch_equivalent_within(&repo, main, oid(name), Some(&reachable)),
+                spared,
+                "{name}: in-process read with the history digests"
+            );
+            assert_eq!(
+                UPSTREAM_WALKS.with(std::cell::Cell::get),
+                walks,
+                "{name}: walks of main ^tip"
+            );
+            assert_eq!(
+                landed_within(&repo, root, oid(name), main, Some(&shared)),
+                landed_here,
+                "{name}: landed with the shared digests"
+            );
+            assert_eq!(
+                landed(&repo, root, oid(name), main),
+                landed_here,
+                "{name}: landed without them"
             );
         }
     }

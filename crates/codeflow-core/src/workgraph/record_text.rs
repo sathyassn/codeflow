@@ -690,6 +690,16 @@ pub fn outcome_line(body: &str) -> OutcomeLine {
     }
 }
 
+/// The text of the `## Closeout` section as written, without its comment
+/// lines and without blank lines at either end; `None` when the section is
+/// missing or holds nothing else.
+#[must_use]
+pub fn closeout_text(body: &str) -> Option<String> {
+    let text = section_markdown(body, "## Closeout")?;
+    let text = text.trim_matches(|c| c == '\n' || c == '\r' || c == ' ' || c == '\t');
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// The Markdown of a section as written, with its comment lines blank;
 /// inline HTML stays, so a placeholder such as `<path>` is still seen.
 fn section_markdown(body: &str, heading: &str) -> Option<String> {

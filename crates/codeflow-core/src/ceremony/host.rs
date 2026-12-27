@@ -101,7 +101,14 @@ fn first_error(value: &serde_json::Value) -> String {
 /// Run `gh` with `args` in `dir`, bounded by [`TIMEOUT`]. Its standard
 /// output is returned when it is a GraphQL answer, even on a nonzero exit,
 /// since `gh` exits nonzero for a partial answer.
-fn gh(dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn gh(dir: &Path, args: &[&str]) -> Result<String, String> {
+    gh_at_most(dir, args, u64::MAX)
+}
+
+/// [`gh`], reading at most `limit` bytes of each of its outputs. A longer
+/// answer is an error: the reader stops at the limit, which closes the
+/// pipe, so `gh` ends.
+pub(crate) fn gh_at_most(dir: &Path, args: &[&str], limit: u64) -> Result<String, String> {
     let mut child = Command::new("gh")
         .args(args)
         .current_dir(dir)
@@ -110,16 +117,27 @@ fn gh(dir: &Path, args: &[&str]) -> Result<String, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("`gh` did not start: {e}"))?;
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let out = std::thread::spawn(move || {
-        let mut text = String::new();
-        stdout.read_to_string(&mut text).map(|_| text)
-    });
-    let err = std::thread::spawn(move || {
-        let mut text = String::new();
-        stderr.read_to_string(&mut text).map(|_| text)
-    });
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stderr = child.stderr.take().expect("piped stderr");
+    let read = move |stream: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            stream
+                .take(limit.saturating_add(1))
+                .read_to_string(&mut text)
+                .and_then(|_| {
+                    if text.len() as u64 > limit {
+                        Err(std::io::Error::other(format!(
+                            "the answer is longer than {limit} bytes"
+                        )))
+                    } else {
+                        Ok(text)
+                    }
+                })
+        })
+    };
+    let out = read(Box::new(stdout));
+    let err = read(Box::new(stderr));
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {

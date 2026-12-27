@@ -114,14 +114,50 @@ pub fn shown(value: &str) -> String {
 /// planted control character cannot hide a token from the scan.
 #[must_use]
 pub fn secret_shaped(value: &str) -> bool {
+    judged_lines(value, |line| crate::hooks::scan::scan_line(line).is_some())
+}
+
+/// Whether `value` holds a private-key header: the secret check names a
+/// private key block on a form of it that [`secret_shaped`] judges, or a
+/// line of it has the header form in any case and with any spacing:
+/// dashes, `BEGIN`, any words, `PRIVATE KEY`, dashes. A text that only
+/// mentions a private key in words, without the dashes, has no header.
+#[must_use]
+pub fn holds_private_key_header(value: &str) -> bool {
+    // The lines as written, with control and format characters removed
+    // but line breaks kept, beside the forms the secret check judges.
+    let by_line: String = value.chars().filter(|c| !refused_char(*c, true)).collect();
+    judged_lines(value, |line| {
+        crate::hooks::scan::scan_line(line) == Some(PRIVATE_KEY_BLOCK) || header_form(line)
+    }) || by_line.lines().any(header_form)
+        || percent_decoded(&by_line).is_some_and(|decoded| decoded.lines().any(header_form))
+}
+
+/// The name the secret check gives a private-key header.
+const PRIVATE_KEY_BLOCK: &str = "private key block";
+
+/// Whether `line` holds a private-key header in any case and with any
+/// spacing, such as `-----begin  rsa private  key-----`.
+fn header_form(line: &str) -> bool {
+    static FORM: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    FORM.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)-{2,}\s*begin\s*(?:[a-z0-9]+\s*)*?private\s*key(?:\s*block)?\s*-{2,}",
+        )
+        .expect("valid")
+    })
+    .is_match(line)
+}
+
+/// Whether `found` holds on some line of a form of `value` the secret check
+/// judges: the value with every control and format character removed, and
+/// that text percent-decoded.
+fn judged_lines(value: &str, found: impl Fn(&str) -> bool) -> bool {
     let cleaned: String = value.chars().filter(|c| !refused_char(*c, false)).collect();
     let decoded = percent_decoded(&cleaned);
     std::iter::once(cleaned.as_str())
         .chain(decoded.as_deref())
-        .any(|text| {
-            text.lines()
-                .any(|line| crate::hooks::scan::scan_line(line).is_some())
-        })
+        .any(|text| text.lines().any(&found))
 }
 
 /// Replace every secret-shaped word of a message (split on spaces, quotes,

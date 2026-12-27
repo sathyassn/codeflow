@@ -262,15 +262,78 @@ impl MarkdownStore {
 
     fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> Result<(T, String), StoreError> {
         let content = fs::read_to_string(path)?;
-        let (yaml, body) = split_frontmatter(&content).ok_or_else(|| StoreError::Yaml {
-            path: path.display().to_string(),
+        Self::parse_record(&path.display().to_string(), &content)
+    }
+
+    fn parse_record<T: serde::de::DeserializeOwned>(
+        path: &str,
+        content: &str,
+    ) -> Result<(T, String), StoreError> {
+        let (yaml, body) = split_frontmatter(content).ok_or_else(|| StoreError::Yaml {
+            path: path.to_string(),
             message: "missing frontmatter delimiters".to_string(),
         })?;
         let record = serde_yaml::from_str(yaml).map_err(|e| StoreError::Yaml {
-            path: path.display().to_string(),
+            path: path.to_string(),
             message: e.to_string(),
         })?;
         Ok((record, body.to_string()))
+    }
+
+    /// Read one task record file, `relative` to the checkout at `root`: the
+    /// record and its body. Unlike a scan, a damaged file fails alone, so a
+    /// caller can list it and go on. An error names the file by `relative`
+    /// only.
+    ///
+    /// # Errors
+    /// When a part of the path is a link, the file cannot be read or its
+    /// front matter is not a task.
+    pub fn read_task_file(root: &Path, relative: &str) -> Result<(Task, String), StoreError> {
+        Self::read_limited_record(root, relative)
+    }
+
+    /// Read one epic record file ([`Self::read_task_file`]).
+    ///
+    /// # Errors
+    /// When a part of the path is a link, the file cannot be read or its
+    /// front matter is not an epic.
+    pub fn read_epic_file(root: &Path, relative: &str) -> Result<(Epic, String), StoreError> {
+        Self::read_limited_record(root, relative)
+    }
+
+    /// [`Self::read_record`] through `board::read_in_checkout`: no link in
+    /// any part of the path, and a file larger than the board's limit
+    /// (`board::FILE_LIMIT`) is refused before it is read to its end.
+    fn read_limited_record<T: serde::de::DeserializeOwned>(
+        root: &Path,
+        relative: &str,
+    ) -> Result<(T, String), StoreError> {
+        let shown = relative;
+        let bytes = crate::board::read_in_checkout(root, relative)?;
+        let content = String::from_utf8(bytes).map_err(|_| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            )
+        })?;
+        Self::parse_record(shown, &content)
+    }
+
+    /// Parse the text of a task record read from elsewhere, such as the tree
+    /// of a commit; `path` names it in an error.
+    ///
+    /// # Errors
+    /// When the front matter is missing or is not a task.
+    pub fn parse_task_text(path: &str, text: &str) -> Result<(Task, String), StoreError> {
+        Self::parse_record(path, text)
+    }
+
+    /// Parse the text of an epic record ([`Self::parse_task_text`]).
+    ///
+    /// # Errors
+    /// When the front matter is missing or is not an epic.
+    pub fn parse_epic_text(path: &str, text: &str) -> Result<(Epic, String), StoreError> {
+        Self::parse_record(path, text)
     }
 
     fn scan<T: serde::de::DeserializeOwned>(

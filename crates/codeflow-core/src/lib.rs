@@ -49,6 +49,7 @@ macro_rules! eprintln {
 }
 
 mod absence;
+pub mod board;
 mod bounded_file;
 pub mod capability;
 pub mod ceremony;
@@ -71,6 +72,7 @@ pub mod ledger;
 pub mod model_catalog;
 pub mod model_qualification;
 pub mod models;
+pub mod nofollow;
 pub mod portable_path;
 pub mod reading;
 pub mod recall;

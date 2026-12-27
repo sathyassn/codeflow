@@ -273,6 +273,53 @@ fn unsorted_markdown_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// The record entries that [`task_record_files`] and [`epic_record_files`]
+/// leave out because they are links: a `.md` file in a tasks or epics
+/// folder, an epic folder, a nested epic record or a nested tasks folder
+/// that is a symbolic link. A caller that must not hide a record names each
+/// as unread, so a link never makes a record disappear.
+pub(crate) fn linked_record_entries(pm_root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let is_md = |path: &Path| path.extension().is_some_and(|extension| extension == "md");
+    let mut linked = Vec::new();
+    for kind in ["tasks", "epics"] {
+        let Some(entries) = real_directory_entries(&pm_root.join(kind))? else {
+            continue;
+        };
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() && (is_md(&path) || kind == "epics") {
+                linked.push(path);
+            } else if file_type.is_dir() && kind == "epics" {
+                let Some(name) = path.file_name() else {
+                    continue;
+                };
+                let mut filename = name.to_os_string();
+                filename.push(".md");
+                for nested in [path.join(filename), path.join("tasks")] {
+                    match fs::symlink_metadata(&nested) {
+                        Ok(metadata) if metadata.file_type().is_symlink() => linked.push(nested),
+                        Ok(_) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                if let Some(tasks) = real_directory_entries(&path.join("tasks"))? {
+                    for task in tasks {
+                        let task = task?;
+                        if task.file_type()?.is_symlink() && is_md(&task.path()) {
+                            linked.push(task.path());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    linked.sort();
+    Ok(linked)
+}
+
 /// Whether `project-management` or one of its kind folders is a symbolic
 /// link, junction or other reparse point, by the test the contained walk
 /// applies. Summaries use it to name a refused records folder instead of
