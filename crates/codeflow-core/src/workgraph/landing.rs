@@ -280,9 +280,13 @@ struct TreeTaskIndex {
 /// queries in O(1) across all tasks of a run (TSK-1760).
 struct HistorySummary {
     /// True when any commit hits a shallow boundary, fails tree listing, or
-    /// holds an unreadable/broken task blob; callers fall back to the exact
+    /// holds an unreadable task blob; callers fall back to the exact
     /// per-commit walk so every refusal message is preserved verbatim.
     has_anomaly: bool,
+    /// Every task file (path and blob) in the history that does not parse.
+    /// Only a task such a file may be makes callers walk
+    /// ([`RecordStore::summary_answers`]).
+    broken: HashSet<(String, Oid)>,
     ids_seen: HashSet<Rc<str>>,
     uids_seen: HashSet<Rc<str>>,
     uids_by_id: HashMap<Rc<str>, BTreeSet<Rc<str>>>,
@@ -340,6 +344,10 @@ pub(super) struct RecordStore<'r> {
     history_summaries: HashMap<Vec<Oid>, Rc<HistorySummary>>,
     /// Outside-ref completion indexes keyed by `(head, replaced)`.
     outside_indexes: HashMap<(Oid, Option<Replaced>), Result<Rc<OutsideIndex>, String>>,
+    /// Per-task history walks started by [`Self::walk`] and
+    /// [`Self::first_holder`].
+    #[cfg(test)]
+    history_walks: usize,
 }
 
 impl<'r> RecordStore<'r> {
@@ -374,6 +382,8 @@ impl<'r> RecordStore<'r> {
             introduced: HashMap::new(),
             history_summaries: HashMap::new(),
             outside_indexes: HashMap::new(),
+            #[cfg(test)]
+            history_walks: 0,
         }
     }
 
@@ -630,10 +640,30 @@ impl<'r> RecordStore<'r> {
         summary
     }
 
+    /// Whether `summary` may answer for `task` in place of a walk: it saw
+    /// no anomaly, and no task file in that history that does not parse
+    /// may be this task. That is the test [`Self::held_at`] applies to each
+    /// such file (its own file name, or text that may spell it), so a walk
+    /// would meet no doubt from those files. One such file anywhere in the
+    /// history then no longer makes every task walk the whole history.
+    fn summary_answers(&mut self, summary: &HistorySummary, task: &Identity) -> bool {
+        if summary.has_anomaly {
+            return false;
+        }
+        summary.broken.iter().all(|(path, blob)| {
+            let own = path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&task.own_file));
+            !own && self.text(*blob).is_some_and(|text| !may_spell(&text, task))
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn build_history_summary(&mut self, tips: &[Oid]) -> HistorySummary {
         let mut summary = HistorySummary {
             has_anomaly: false,
+            broken: HashSet::new(),
             ids_seen: HashSet::new(),
             uids_seen: HashSet::new(),
             uids_by_id: HashMap::new(),
@@ -699,7 +729,11 @@ impl<'r> RecordStore<'r> {
                         }
                         true
                     }
-                    BlobMeta::Unreadable | BlobMeta::Broken => {
+                    BlobMeta::Broken => {
+                        summary.broken.insert((path.to_string(), blob));
+                        true
+                    }
+                    BlobMeta::Unreadable => {
                         summary.has_anomaly = true;
                         false
                     }
@@ -1039,7 +1073,7 @@ impl<'r> RecordStore<'r> {
         // single-pass `HistorySummary` for `push` before walking all commits.
         if hide.is_empty() && self.overlay.is_none() {
             let summary = self.history_summary(push);
-            if !summary.has_anomaly {
+            if self.summary_answers(&summary, task) {
                 let id_present = summary.ids_seen.contains(task.id.as_str());
                 let uid_present = task
                     .uid
@@ -1090,6 +1124,10 @@ impl<'r> RecordStore<'r> {
                     }
                 }
             }
+        }
+        #[cfg(test)]
+        {
+            self.history_walks += 1;
         }
         let unreadable =
             |error: git2::Error| format!("cannot read the history: {}", error.message());
@@ -1683,7 +1721,7 @@ impl<'r> RecordStore<'r> {
     ) -> Result<Option<(Oid, Oid, Rc<RecordView>)>, String> {
         if hide.is_empty() && self.overlay.is_none() {
             let summary = self.history_summary(judged);
-            if !summary.has_anomaly
+            if self.summary_answers(&summary, task)
                 && !summary.ids_seen.contains(task.id.as_str())
                 && task
                     .uid
@@ -1692,6 +1730,10 @@ impl<'r> RecordStore<'r> {
             {
                 return Ok(None);
             }
+        }
+        #[cfg(test)]
+        {
+            self.history_walks += 1;
         }
         let unreadable =
             |error: git2::Error| format!("cannot read the history: {}", error.message());
@@ -3546,5 +3588,63 @@ mod tests {
             matches!(verdict.landing, Landing::Unreadable(_)),
             "broken historical record must force Unreadable doubt"
         );
+    }
+
+    /// A task file in the history that does not parse makes only the tasks
+    /// it may be walk the history (its own file name, or text that names
+    /// it). Every other task is answered from the history summary, so the
+    /// walks of a run do not grow with the number of tasks it judges.
+    #[test]
+    fn a_broken_record_in_the_history_walks_only_for_the_tasks_it_may_be() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.email", "t@example.com"]);
+        git(root, &["config", "user.name", "t"]);
+        let tasks = root.join("project-management/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        let broken = tasks.join("TSK-999.md");
+        std::fs::write(&broken, "---\nid: TSK-999\nstatus: [broken\nsee: TSK-500\n---\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "broken record"]);
+        for n in 0..3 {
+            let id = format!("TSK-10{n}");
+            std::fs::write(
+                tasks.join(format!("{id}.md")),
+                format!("---\nid: {id}\nstatus: todo\n---\n"),
+            )
+            .unwrap();
+            git(root, &["add", "-A"]);
+            git(root, &["commit", "-q", "-m", &id]);
+        }
+        std::fs::remove_file(&broken).unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-q", "-m", "remove the broken record"]);
+        let repo = Repository::open(root).unwrap();
+        let head = repo.head().unwrap().peel_to_commit().unwrap().id();
+        let mut store = RecordStore::new(&repo);
+
+        for n in 0..40 {
+            let id = format!("TSK-2{n:03}");
+            let task = Identity::named(&id, None, &format!("{id}.md"));
+            assert!(matches!(store.recovered(&task, &[head]), Ok(None)), "{id}");
+            let walk = store.walk(&task, &[head], &[]);
+            assert!(walk.witness.is_none() && walk.doubt.is_none(), "{id}");
+        }
+        assert_eq!(store.history_walks, 0);
+
+        // The tasks the file may be still walk, and still refuse.
+        for id in ["TSK-999", "TSK-500"] {
+            let task = Identity::named(id, None, &format!("{id}.md"));
+            let before = store.history_walks;
+            let reason = store.recovered(&task, &[head]).err().unwrap_or_default();
+            assert!(reason.contains("does not parse"), "{id}: {reason}");
+            let walk = store.walk(&task, &[head], &[]);
+            assert!(
+                walk.doubt.is_some_and(|doubt| doubt.contains("does not parse")),
+                "{id}"
+            );
+            assert_eq!(store.history_walks, before + 2, "{id}");
+        }
     }
 }
