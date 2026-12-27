@@ -618,8 +618,9 @@ push their own branches. This is a selection; the
 
 - **A guard that finds no answer within 20 seconds now blocks the command; in
   Codex and Grok, a guard that does not start or is ended first still lets it
-  through, and Claude blocks then only from version 2.1.295 on.** Codex treats
-  the changed hooks as new, so approve them again in `/hooks`.
+  through.** Claude blocks then too, with the setting `onFailure: block` that
+  `codeflow update` adds and Claude Code 2.1.295 or later; Codex treats the
+  changed hooks as new, so approve them again in `/hooks`.
 
 - **The guards close several ways to change protected files or read secrets.**
   They also protect the files in which an agent program keeps its shell state,

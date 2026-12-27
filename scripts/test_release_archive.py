@@ -1563,9 +1563,8 @@ class ArchivedAssembleTests(ArchiveCase):
 
 
 GROUPS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
-# A `#` number counts at the start or after a space or an opening bracket,
-# never inside a word, a number, a path or after a closing bracket.
-RECORD_NUMBER = re.compile(r"\b(?:TSK|EPC|SPC|ADR)-\d+|\bPR \d+|(?:^|(?<=[\s(\[]))#\d+\b|\bpull request \d+")
+# A `#` number counts unless a letter or digit stands before it.
+RECORD_NUMBER = re.compile(r"\b(?:TSK|EPC|SPC|ADR)-\d+|\bPR \d+|(?<![A-Za-z0-9])#\d+\b|\bpull request \d+")
 # The newest version the archive holds: a rewrite up to it needs its original
 # there, and a later version is new text.
 REWRITE_LIMIT = "4.3.0"
@@ -1609,7 +1608,8 @@ def entry_problems(text: str) -> list[str]:
                     continue
                 # Code and the address of a link are no visible text; the
                 # text of a link is.
-                visible = re.sub(r"\]\([^)]*\)", "]", re.sub(r"`[^`]*`", "", flat))
+                # The whole address, up to its last closing bracket before a space.
+                visible = re.sub(r"\]\(\S*\)", "]", re.sub(r"`[^`]*`", "", flat))
                 if RECORD_NUMBER.search(visible):
                     problems.append(f"{where} {name}: an entry names a record or pull request: {flat[:60]}")
                 breaking = label.group(1).startswith("Breaking:")
