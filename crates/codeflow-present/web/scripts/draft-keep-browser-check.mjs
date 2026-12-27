@@ -142,6 +142,28 @@ try {
     }
   });
 
+  // R5: before the repair the second window took in only the notes of the
+  // first, so its next change erased the first window's form answer.
+  await runCase("a merge keeps the other window's form answer through the next change", async () => {
+    const id = open(await formsDocument());
+    const first = await reviewPage();
+    run(codeflow, ["present", "show", id]);
+    const second = await reviewPage(first);
+    await first.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").fill("30");
+    await waitSaved(first);
+    await saveNote(second, "From the second window.");
+    await second.getByTestId("toast").filter({ hasText: "Both sets of notes are kept." }).waitFor({ timeout: 10_000 });
+    await saveNote(second, "A later note from the second window.");
+    await waitSaved(second);
+    const kept = await serviceDraft(second);
+    if (!Object.values(kept?.forms ?? {}).some((form) => form.values?.["keep-days"] === 30)) {
+      throw new Error(`the second window's next save erased the form answer: ${JSON.stringify(kept?.forms)}`);
+    }
+    if (await second.locator("article[data-cf-form='store-choice'] [data-cf-field='keep-days'] input").inputValue() !== "30") {
+      throw new Error("the merged form answer is not in the second window");
+    }
+  });
+
   await runCase("a save that fails says so", async () => {
     open(document);
     const page = await reviewPage();
@@ -235,6 +257,29 @@ try {
 if (failures.length) {
   console.error(`${failures.length} draft case(s) failed: ${failures.join("; ")}`);
   process.exit(1);
+}
+
+// The forms fixture with a paragraph before it, written once.
+async function formsDocument() {
+  const forms = JSON.parse(await readFile(join(webRoot, "../tests/fixtures/contract-v2/documents/v2-forms.json"), "utf8"));
+  forms.blocks.unshift({ type: "narrative", id: "picture", markdown: "A paragraph to mark with an area note, so the note has a picture." });
+  const path = join(project, "forms.json");
+  await writeFile(path, `${JSON.stringify(forms, null, 2)}\n`);
+  return path;
+}
+
+// Waits until the page has saved every change, after its short pause.
+async function waitSaved(page) {
+  await delay(600);
+  await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+}
+
+// The draft the service holds for the page's session.
+async function serviceDraft(page) {
+  return page.evaluate(async () => {
+    const response = await fetch("/app/api/draft/load", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: "{}" });
+    return (await response.json()).draft;
+  });
 }
 
 function open(document) {

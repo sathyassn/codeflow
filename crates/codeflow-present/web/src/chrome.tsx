@@ -510,11 +510,17 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   mergeRef.current = (theirs, ours) => {
     const merged = mergeDrafts(theirs, ours, config.revision);
     if (merged && !closedRef.current) {
+      // The whole merged draft goes into the page before the next save (R5):
+      // what the page does not show, its next change would erase.
       skipSaveRef.current = true;
       notesRef.current = merged.notes;
       setNotes(merged.notes);
       setVerdict(merged.verdict);
       setInstruction(merged.instruction);
+      setRemoved(merged.removed ?? []);
+      const mergedForms = merged.forms ?? {};
+      restoreFormDrafts(Object.fromEntries(Object.entries(mergedForms).filter(([key]) => !(key in (ours?.forms ?? {})))));
+      setForms(mergedForms);
     }
     return merged;
   };
