@@ -165,21 +165,43 @@ impl ValidationCache {
 /// Validate every durable record and every relationship in one pass.
 #[must_use]
 pub fn validate_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
-    validate_graph(repo_root, Presentation::Required)
+    validate_graph(
+        repo_root,
+        Presentation::Required,
+        &crate::workgraph::closed::NoClosureEvidence,
+    )
 }
 
 /// Validate the complete workgraph for `validate --docs`.
 #[must_use]
 pub fn validate_docs_workgraph(repo_root: &Path) -> WorkgraphValidationReport {
-    validate_graph(repo_root, Presentation::Advisory)
+    validate_docs_with_closure_evidence(repo_root, &crate::workgraph::closed::NoClosureEvidence)
 }
 
-fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphValidationReport {
+/// Validate docs with an authenticated reader of merge-closure evidence.
+#[must_use]
+pub fn validate_docs_with_closure_evidence(
+    repo_root: &Path,
+    evidence: &impl crate::workgraph::closed::ClosureEvidence,
+) -> WorkgraphValidationReport {
+    validate_graph(repo_root, Presentation::Advisory, evidence)
+}
+
+#[allow(clippy::too_many_lines)] // Shared record and lifecycle diagnostics.
+fn validate_graph(
+    repo_root: &Path,
+    presentation: Presentation,
+    evidence: &impl crate::workgraph::closed::ClosureEvidence,
+) -> WorkgraphValidationReport {
+    use crate::workgraph::closed::{completion_assessments, describe, proved_acceptance, Closure};
+
     let pm_root = repo_root.join("project-management");
     let opts = ValidateOptions::default();
     let mut report = WorkgraphValidationReport::default();
     let mut identities = HashMap::<String, String>::new();
     let mut cache = ValidationCache::default();
+    let lifecycle = crate::workgraph::lifecycle::validate_lifecycle(repo_root);
+    let closures = completion_assessments(repo_root, None, lifecycle.problems(), evidence);
 
     let record_sets = [
         (
@@ -236,6 +258,12 @@ fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphVali
                     report.issues.extend(
                         errors
                             .into_iter()
+                            .filter(|error| {
+                                error.message != "complete task still has unchecked acceptance criteria"
+                                    || !closures.iter().any(|(path, closure)| {
+                                        path == &display && matches!(closure, Closure::Closed(..))
+                                    })
+                            })
                             .map(|error| format!("{display}: {error}")),
                     );
                     report.warnings.extend(
@@ -249,11 +277,29 @@ fn validate_graph(repo_root: &Path, presentation: Presentation) -> WorkgraphVali
         }
     }
 
-    let lifecycle = crate::workgraph::lifecycle::validate_lifecycle(repo_root);
-    let (errors, warnings) = match presentation {
-        Presentation::Advisory => docs_lifecycle_findings(lifecycle),
-        Presentation::Required => (lifecycle.errors, lifecycle.warnings),
+    report.warnings.extend(
+        closures
+            .iter()
+            .filter(|(_, closure)| !matches!(closure, Closure::Closed(..)))
+            .map(|(path, closure)| format!("{path}: {}", describe(closure)))
+            .map(|text| {
+                Finding::new(
+                    text,
+                    crate::remedy::ACCEPTANCE_BINDING
+                        .with(&[("note", crate::workgraph::acceptance::SCOPE_NOTE)]),
+                )
+            }),
+    );
+    let (mut errors, warnings) = match presentation {
+        Presentation::Advisory => docs_lifecycle_findings(lifecycle.clone()),
+        Presentation::Required => (lifecycle.errors.clone(), lifecycle.warnings.clone()),
     };
+    errors.retain(|error| {
+        !lifecycle
+            .problems()
+            .iter()
+            .any(|finding| proved_acceptance(finding, &closures) && &finding.to_string() == error)
+    });
     report.issues.extend(errors);
     report.warnings.extend(warnings);
 

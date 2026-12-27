@@ -1,4 +1,4 @@
-//! `codeflow status [--capabilities] [--delivery]` — generated views, never
+//! `codeflow status [--capabilities] [--delivery] [--closures]` — generated views, never
 //! stored.
 
 use clap::Args;
@@ -14,6 +14,10 @@ pub struct StatusArgs {
     /// open/total task counts and next actionable tasks
     #[arg(long)]
     pub delivery: bool,
+
+    /// Show merge evidence and any remaining reasons open tasks cannot close.
+    #[arg(long)]
+    pub closures: bool,
 }
 
 pub fn run(args: &StatusArgs) -> i32 {
@@ -28,6 +32,20 @@ pub fn run(args: &StatusArgs) -> i32 {
     print_block!(render_status(&view, args.capabilities));
     if args.delivery {
         print_block!(render_delivery(&view));
+    }
+    if args.closures {
+        use codeflow_core::workgraph::closed::{describe, pending_closures, NoClosureEvidence};
+        match pending_closures(&root, &NoClosureEvidence) {
+            Ok(entries) => {
+                for (id, closure) in entries {
+                    println!("{id}: {}", super::shown(&describe(&closure)));
+                }
+            }
+            Err(error) => {
+                eprintln!("error: {}", super::shown(&error));
+                return 1;
+            }
+        }
     }
     0
 }

@@ -218,6 +218,7 @@ struct Landing {
 /// The index over `main`.
 pub struct MergeIndex {
     by_task: BTreeMap<String, MergeOnMain>,
+    task_landings: BTreeMap<String, Vec<MergeOnMain>>,
     /// Commit brought in -> the first-parent commit that brought it.
     brought_by: HashMap<Oid, usize>,
     landings: Vec<Landing>,
@@ -228,6 +229,8 @@ pub struct MergeIndex {
     taken: HashMap<Oid, Vec<(String, MergeOnMain)>>,
     /// Reverted commit -> its revert, while no revert of the revert follows.
     reverted: HashMap<Oid, Oid>,
+    /// The first revert of a commit, even if a later change restored it.
+    first_reverts: HashMap<Oid, Oid>,
     /// Why the index is incomplete, when it is.
     incomplete: Option<String>,
 }
@@ -239,12 +242,14 @@ impl MergeIndex {
     pub fn build(repo: &Repository, main_tip: Oid) -> Self {
         let mut index = Self {
             by_task: BTreeMap::new(),
+            task_landings: BTreeMap::new(),
             brought_by: HashMap::new(),
             landings: Vec::new(),
             first_parent: HashSet::new(),
             unproven: BTreeMap::new(),
             taken: HashMap::new(),
             reverted: HashMap::new(),
+            first_reverts: HashMap::new(),
             incomplete: None,
         };
         if let Err(error) = index.fill(repo, main_tip) {
@@ -354,13 +359,13 @@ impl MergeIndex {
         rule: FoundBy,
         witness: Option<Oid>,
     ) -> Result<(), git2::Error> {
-        if self.by_task.contains_key(task) {
-            return Ok(()); // an older landing already proves it
-        }
         // The work is the matched commit when the landing brought it in,
         // else the landing itself.
         let work = witness.unwrap_or(self.landings[position].commit);
         if changes_only_records(repo, work)? {
+            if self.by_task.contains_key(task) {
+                return Ok(());
+            }
             self.unproven.insert(
                 task.to_string(),
                 (
@@ -376,7 +381,11 @@ impl MergeIndex {
         }
         self.unproven.remove(task);
         let proof = self.merge_at(position, rule, witness);
-        self.by_task.insert(task.to_string(), proof);
+        self.task_landings
+            .entry(task.to_string())
+            .or_default()
+            .push(proof.clone());
+        self.by_task.entry(task.to_string()).or_insert(proof);
         Ok(())
     }
 
@@ -385,6 +394,7 @@ impl MergeIndex {
     /// When `target` is itself a revert, the proofs it took come back, at
     /// this landing.
     fn revert(&mut self, revert: Oid, target: Oid, position: usize) {
+        self.first_reverts.entry(target).or_insert(revert);
         if let Some(restored) = self.taken.remove(&target) {
             self.reverted.retain(|_, by| *by != target);
             for (task, proof) in restored {
@@ -438,6 +448,13 @@ impl MergeIndex {
     #[must_use]
     pub fn reverted_by(&self, oid: Oid) -> Option<Oid> {
         self.reverted.get(&oid).copied()
+    }
+
+    /// A revert invalidates closure evidence for the original result.
+    /// Bringing it back requires proof for a new landing.
+    #[must_use]
+    pub fn first_revert_of(&self, oid: Oid) -> Option<Oid> {
+        self.first_reverts.get(&oid).copied()
     }
 
     /// Whether `oid` sits on the first-parent history of `main`.
@@ -532,6 +549,21 @@ impl MergeIndex {
     /// Every task id a rule proves, for the count of `not_proven` tasks.
     pub fn proven_tasks(&self) -> impl Iterator<Item = &str> {
         self.by_task.keys().map(String::as_str)
+    }
+
+    /// Subject matches in landing order, including later attempts to land
+    /// a reopened task. These are candidates for separate closure proof.
+    #[must_use]
+    pub fn task_landings(&self, task: &str) -> &[MergeOnMain] {
+        self.task_landings.get(task).map_or(&[], Vec::as_slice)
+    }
+
+    /// The commit was brought in by this first-parent landing.
+    #[must_use]
+    pub fn brought_by(&self, commit: Oid, landing: Oid) -> bool {
+        self.brought_by
+            .get(&commit)
+            .is_some_and(|position| self.landings[*position].commit == landing)
     }
 }
 

@@ -1280,6 +1280,36 @@ fn task_close_writes_all_passing_closeouts_and_reports_a_stale_one() {
     assert!(out.contains("Completed 0 tasks. 1 refused."), "{out}");
 }
 
+#[test]
+fn a_squash_without_trusted_evidence_remains_open() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/lib.rs", "pub fn landed() {}\n");
+    commit(root, "fix(work): make the update (TSK-001)");
+
+    for args in [["status", "--closures"], ["task", "close"]] {
+        let output = codeflow().current_dir(root).args(args).output().unwrap();
+        let out = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            out.contains("TSK-001: the whole passing gate and outside approval have not been established"),
+            "{args:?}: {out}"
+        );
+    }
+    let record = std::fs::read_to_string(root.join(record_path("TSK-001"))).unwrap();
+    assert!(record.contains("status: todo\n"), "{record}");
+
+    git(root, &["switch", "-c", "plan/close-reviewed"]);
+    complete(root, "TSK-001", OWN_JOURNEY, "Pending.");
+    let result = ci(root, "plan/close-reviewed", "TSK-001");
+    assert_ne!(result.0, 0, "{}", result.1);
+    assert!(result.1.contains("needs an acceptance block"), "{}", result.1);
+    assert!(
+        result.1.contains("whole passing gate and outside approval"),
+        "{}",
+        result.1
+    );
+}
+
 fn write_adoption(root: &Path, commit: &str) {
     write(
         root,

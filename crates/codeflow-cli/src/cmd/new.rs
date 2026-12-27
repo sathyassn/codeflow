@@ -413,6 +413,8 @@ pub fn run_task(args: &TaskArgs) -> i32 {
 }
 
 fn run_task_close(target: &TaskTarget) -> i32 {
+    use codeflow_core::workgraph::closed::{describe, pending_closures, NoClosureEvidence};
+
     let result = super::repo_root().and_then(|root| {
         codeflow_core::workgraph::status_verb::close_reviewed_tasks(
             &root,
@@ -420,9 +422,10 @@ fn run_task_close(target: &TaskTarget) -> i32 {
             target.into.clone(),
         )
         .map_err(|error| error.to_string())
+        .map(|closeouts| (root, closeouts))
     });
-    let closeouts = match result {
-        Ok(closeouts) => closeouts,
+    let (root, closeouts) = match result {
+        Ok(result) => result,
         Err(error) => {
             eprintln!("error: {error}", error = crate::cmd::shown(&error));
             return 1;
@@ -446,6 +449,17 @@ fn run_task_close(target: &TaskTarget) -> i32 {
         }
     }
     println!("Completed {written} tasks. {refused} refused.");
+    match pending_closures(&root, &NoClosureEvidence) {
+        Ok(open) => {
+            for (id, closure) in open {
+                println!("{id}: {}", crate::cmd::shown(&describe(&closure)));
+            }
+        }
+        Err(error) => eprintln!(
+            "merge closing unavailable: {}",
+            crate::cmd::shown(&error)
+        ),
+    }
     i32::from(refused > 0)
 }
 
