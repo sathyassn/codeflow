@@ -35,17 +35,23 @@ pub struct FirstMark {
 ///
 /// # Errors
 ///
-/// The reason when `place` is present but is not a non-negative whole number.
+/// The reason when `place` is present but is not a whole number from 1 to
+/// [`MAX_PLACE`].
 pub fn parse_place(value: Option<&serde_yaml::Value>) -> Result<Option<u64>, String> {
+    let refusal = || format!("place must be a whole number from 1 to {MAX_PLACE}");
     match value {
         None | Some(serde_yaml::Value::Null) => Ok(None),
         Some(serde_yaml::Value::Number(number)) => number
             .as_u64()
+            .filter(|place| (1..=MAX_PLACE).contains(place))
             .map(Some)
-            .ok_or_else(|| "place must be a whole number of 0 or more".to_string()),
-        Some(_) => Err("place must be a whole number of 0 or more".to_string()),
+            .ok_or_else(refusal),
+        Some(_) => Err(refusal()),
     }
 }
+
+/// The largest place an epic can hold.
+pub const MAX_PLACE: u64 = 1_000_000;
 
 /// A task's `first` mark: `Ok(None)` when absent or null, the mark when it
 /// holds exactly `by`, `reason` and `at` in the right form, and the reason
@@ -117,12 +123,22 @@ pub fn is_utc_timestamp(value: &str) -> bool {
         && bytes[16] == b':'
         && digits(17..19)
         && bytes[19] == b'Z';
-    shape
-        && (1..=12).contains(&number(5..7))
-        && (1..=31).contains(&number(8..10))
+    if !shape {
+        return false;
+    }
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days_in_month).contains(&day)
         && number(11..13) < 24
         && number(14..16) < 60
-        && number(17..19) < 61
+        && number(17..19) < 60
 }
 
 /// Whether a task status closes the task, which also ends its mark.
@@ -280,8 +296,8 @@ mod tests {
         assert_eq!(parse_place(None), Ok(None));
         assert_eq!(parse_place(Some(&yaml("null"))), Ok(None));
         assert_eq!(parse_place(Some(&yaml("3"))), Ok(Some(3)));
-        assert_eq!(parse_place(Some(&yaml("0"))), Ok(Some(0)));
-        for bad in ["-1", "1.5", "\"2\"", "true", "[1]"] {
+        assert_eq!(parse_place(Some(&yaml("1000000"))), Ok(Some(1_000_000)));
+        for bad in ["0", "1000001", "-1", "1.5", "\"2\"", "true", "[1]"] {
             assert!(parse_place(Some(&yaml(bad))).is_err(), "{bad}");
         }
     }
@@ -309,6 +325,28 @@ mod tests {
             "yes",
         ] {
             assert!(parse_first(Some(&yaml(bad))).is_err(), "{bad}");
+        }
+    }
+
+    /// Review point 5: `at` is a real date and time.
+    #[test]
+    fn first_at_must_be_a_real_date_and_time() {
+        for good in [
+            "2028-02-29T00:00:00Z",
+            "2026-12-31T23:59:59Z",
+            "2000-02-29T12:00:00Z",
+        ] {
+            assert!(is_utc_timestamp(good), "{good}");
+        }
+        for bad in [
+            "2026-02-30T10:00:00Z",
+            "2026-02-29T10:00:00Z",
+            "1900-02-29T10:00:00Z",
+            "2026-04-31T10:00:00Z",
+            "2026-12-27T24:00:00Z",
+            "2026-12-27T10:00:60Z",
+        ] {
+            assert!(!is_utc_timestamp(bad), "{bad}");
         }
     }
 

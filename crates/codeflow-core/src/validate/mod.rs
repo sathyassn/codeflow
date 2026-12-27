@@ -2076,8 +2076,10 @@ Criteria
         let epic = dir.path().join("EPC-022.md");
         for (value, refused) in [
             ("1", false),
-            ("0", false),
+            ("1000000", false),
             ("null", false),
+            ("0", true),
+            ("1000001", true),
             ("-1", true),
             ("\"2\"", true),
             ("1.5", true),

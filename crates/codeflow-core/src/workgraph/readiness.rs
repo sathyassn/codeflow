@@ -1024,8 +1024,9 @@ enum TaskNeeds {
     /// deduplicated predecessor ids whose edges are currently unmet.
     Unmet(Vec<String>),
     /// The task itself is invalid or at least one of its dependencies fails
-    /// with an invalid-record error (regardless of `depends_on` order).
-    Invalid,
+    /// with an invalid-record error (regardless of `depends_on` order); holds
+    /// that error.
+    Invalid(String),
 }
 
 /// Judge every dependency of `record` on `reference` with the same per-edge
@@ -1038,26 +1039,32 @@ fn eval_unmet_needs(
     records: &BTreeMap<String, Record>,
     record: &Record,
     reference: &str,
-) -> (TaskNeeds, bool) {
+) -> (TaskNeeds, Vec<String>) {
     let mut unmet = Vec::new();
-    let mut outside = false;
+    let mut outside = Vec::new();
     for dep in &record.depends_on {
         match super::work_start::check_dependency(repo, records, &record.id, reference, dep) {
             Ok(()) => {}
             Err(error) => match error.not_ready() {
                 NotReady::Waiting => {
                     // A predecessor finished on another line, or on a line
-                    // not fetched here, waits on that line, not on a task.
-                    outside |= matches!(
+                    // not fetched here, waits on that line, not on a task:
+                    // the report names that edge's own error.
+                    if matches!(
                         error,
                         WorkStartError::DependencyOnOtherLine { .. }
                             | WorkStartError::DependencyLineUnknown { .. }
-                    );
+                    ) {
+                        outside.push(error.to_string());
+                    }
                     if !unmet.contains(&dep.id) {
                         unmet.push(dep.id.clone());
                     }
                 }
-                NotReady::Invalid => return (TaskNeeds::Invalid, true),
+                NotReady::Invalid => {
+                    let reason = error.to_string();
+                    return (TaskNeeds::Invalid(reason.clone()), vec![reason]);
+                }
                 NotReady::Closed | NotReady::Blocked => {}
             },
         }
@@ -1217,7 +1224,7 @@ impl NeedGraph {
     fn new(entries: &[Entry], needs: &[TaskNeeds]) -> Self {
         let mut index = std::collections::HashMap::new();
         for (position, (entry, need)) in entries.iter().zip(needs).enumerate() {
-            if entry.state != State::Invalid && !matches!(need, TaskNeeds::Invalid) {
+            if entry.state != State::Invalid && !matches!(need, TaskNeeds::Invalid(_)) {
                 index.entry(entry.task_id.clone()).or_insert(position);
             }
         }
@@ -1261,12 +1268,8 @@ fn apply_waiting_counts(entries: &mut [Entry], needs: &[TaskNeeds]) -> usize {
 }
 
 /// The waiting counts over a built [`NeedGraph`]; also returns the
-/// entries found in a dependency cycle, which neither count nor lift.
-fn waiting_counts(
-    entries: &mut [Entry],
-    graph: &NeedGraph,
-) -> (usize, std::collections::HashSet<usize>) {
-    let mut cyclic = std::collections::HashSet::new();
+/// entries of the counted part, where a place can be lifted.
+fn waiting_counts(entries: &mut [Entry], graph: &NeedGraph) -> (usize, Vec<usize>) {
     for entry in entries.iter_mut() {
         entry.waiting_tasks = (entry.state == State::Ready).then_some(0);
     }
@@ -1277,17 +1280,14 @@ fn waiting_counts(
         .map(|(index, _)| index)
         .collect();
     if ready_with_waiters.is_empty() {
-        return (0, cyclic);
+        return (0, Vec::new());
     }
 
     let subgraph = contributing_subgraph(&ready_with_waiters, &graph.waiters, &graph.self_loops);
     let (in_cycle, scc_steps) = cycle_members(&subgraph.rev_adj, &subgraph.self_loop);
     let mut steps = subgraph.steps + scc_steps;
-    for (&global, &local) in &subgraph.local_id {
-        if in_cycle[local] {
-            cyclic.insert(global);
-        }
-    }
+    let mut reached: Vec<usize> = subgraph.local_id.keys().copied().collect();
+    reached.sort_unstable();
 
     // Count distinct non-cyclic open waiters per Ready root with a flat stamp
     // vector over the contributing subgraph only (no matrix).
@@ -1314,13 +1314,14 @@ fn waiting_counts(
         }
         entries[r].waiting_tasks = Some(count);
     }
-    (steps, cyclic)
+    (steps, reached)
 }
 
 /// The facts of one open task the order reads besides its needs.
 struct OrderInput {
-    /// The task waits on something outside the records' task graph.
-    outside: bool,
+    /// What the task waits on outside the records' task graph, one reason
+    /// per wait; empty when it waits on open tasks only.
+    outside: Vec<String>,
     /// The task's `first` mark as parsed, when it has one.
     mark: Option<Result<FirstMark, String>>,
 }
@@ -1330,31 +1331,115 @@ struct OrderInput {
 /// place (lifted by earlier features that wait on the task), then waiting
 /// work, then the id. Fills [`Entry::order`] and returns the winning mark,
 /// the ignored marks and the graph-walk steps taken. Walks only from the
-/// marked task and from Ready tasks with waiters, and only when a place or a
+/// marked tasks and from Ready tasks with waiters, and only when a place or a
 /// mark exists.
 fn apply_order(
     entries: &mut [Entry],
     needs: &[TaskNeeds],
     inputs: &[OrderInput],
     graph: &NeedGraph,
-    cyclic: &std::collections::HashSet<usize>,
+    reached: &[usize],
 ) -> (Option<MarkReport>, Vec<IgnoredMark>, usize) {
-    let mut steps = 0usize;
-    if entries.iter().any(|entry| entry.order.place.is_some()) {
-        steps += lift_places(entries, needs, inputs, graph, cyclic);
+    let has_place = entries.iter().any(|entry| entry.order.place.is_some());
+    let has_mark = inputs.iter().any(|input| input.mark.is_some());
+    if !has_place && !has_mark {
+        return (None, Vec::new(), 0);
     }
-    let (winner, ignored) = choose_mark(entries, inputs);
+    let marked: Vec<usize> = inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, input)| matches!(input.mark, Some(Ok(_))))
+        .map(|(u, _)| u)
+        .collect();
+    // Circles among the work a lift or a mark reaches and what that work
+    // needs: a circle that frees no ready task lies outside the counted part.
+    let mut starts = marked.clone();
+    if has_place {
+        starts.extend_from_slice(reached);
+    }
+    let (circles, mut steps) = circles_reached(&starts, needs, graph);
+    if has_place {
+        steps += lift_places(entries, needs, inputs, graph, &circles);
+    }
+    if !has_mark {
+        return (None, Vec::new(), steps);
+    }
+    let (winner, ignored) = choose_mark(entries, needs, inputs, &circles);
     let report = winner.map(|(w, mark)| {
-        let (report, walked) = carry_mark(entries, needs, inputs, graph, w, &mark);
+        let (report, walked) = carry_mark(entries, needs, inputs, graph, &circles, w, &mark);
         steps += walked;
         report
     });
     (report, ignored, steps)
 }
 
+/// The entries in a dependency circle among those reachable from `starts`
+/// through unmet needs, and the steps taken. Walks only that part.
+fn circles_reached(
+    starts: &[usize],
+    needs: &[TaskNeeds],
+    graph: &NeedGraph,
+) -> (std::collections::HashSet<usize>, usize) {
+    let mut steps = 0usize;
+    let mut local_id: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut globals: Vec<usize> = Vec::new();
+    let mut adj: Vec<Vec<usize>> = Vec::new();
+    let mut self_loop: Vec<bool> = Vec::new();
+    let mut queue = std::collections::VecDeque::new();
+    for &start in starts {
+        if !local_id.contains_key(&start) {
+            local_id.insert(start, globals.len());
+            globals.push(start);
+            adj.push(Vec::new());
+            self_loop.push(false);
+            queue.push_back(start);
+        }
+    }
+    while let Some(x) = queue.pop_front() {
+        steps += 1;
+        let from = local_id[&x];
+        let TaskNeeds::Unmet(ids) = &needs[x] else {
+            continue;
+        };
+        let mut edges = Vec::new();
+        for id in ids {
+            steps += 1;
+            let Some(&v) = graph.index.get(id) else {
+                continue;
+            };
+            if v == x {
+                self_loop[from] = true;
+                continue;
+            }
+            let to = if let Some(&known) = local_id.get(&v) {
+                known
+            } else {
+                let fresh = globals.len();
+                local_id.insert(v, fresh);
+                globals.push(v);
+                adj.push(Vec::new());
+                self_loop.push(false);
+                queue.push_back(v);
+                fresh
+            };
+            edges.push(to);
+        }
+        adj[from] = edges;
+    }
+    let (in_cycle, scc_steps) = cycle_members(&adj, &self_loop);
+    let circles = globals
+        .iter()
+        .zip(&in_cycle)
+        .filter(|(_, &cyclic)| cyclic)
+        .map(|(&global, _)| global)
+        .collect();
+    (circles, steps + scc_steps)
+}
+
 /// For each Ready task with waiters, the earliest place among the open tasks
 /// that wait on it, directly or through others, when every task on the way
-/// waits for nothing outside the records; set when earlier than its own.
+/// waits for nothing outside the records and on no task in a circle; set
+/// when earlier than its own.
 fn lift_places(
     entries: &mut [Entry],
     needs: &[TaskNeeds],
@@ -1362,13 +1447,20 @@ fn lift_places(
     graph: &NeedGraph,
     cyclic: &std::collections::HashSet<usize>,
 ) -> usize {
+    // A task in a circle, or one that needs a task in a circle, can never be
+    // freed by the ready task, so it lends no place.
     let inside_only = |u: usize| {
-        !inputs[u].outside
+        inputs[u].outside.is_empty()
             && entries[u].state != State::Invalid
             && !cyclic.contains(&u)
             && match &needs[u] {
-                TaskNeeds::Unmet(ids) => ids.iter().all(|id| graph.index.contains_key(id)),
-                TaskNeeds::Invalid => false,
+                TaskNeeds::Unmet(ids) => ids.iter().all(|id| {
+                    graph
+                        .index
+                        .get(id)
+                        .is_some_and(|need| !cyclic.contains(need))
+                }),
+                TaskNeeds::Invalid(_) => false,
             }
     };
     let mut steps = 0usize;
@@ -1416,12 +1508,15 @@ fn lift_places(
     steps
 }
 
-/// The one mark that counts in this repository: the latest `at` among open,
-/// valid tasks with a well-formed mark, a larger task number on equal times.
-/// Every other mark is returned as ignored, with why.
+/// The one mark that counts in this repository: the latest `at` among open
+/// tasks whose record has no error and that stand in no circle, with a
+/// well-formed mark; a larger task number on equal times. Every other mark
+/// is returned as ignored, with why.
 fn choose_mark(
     entries: &[Entry],
+    needs: &[TaskNeeds],
     inputs: &[OrderInput],
+    circles: &std::collections::HashSet<usize>,
 ) -> (Option<(usize, FirstMark)>, Vec<IgnoredMark>) {
     let mut ignored = Vec::new();
     let mut candidates: Vec<(usize, FirstMark)> = Vec::new();
@@ -1433,18 +1528,26 @@ fn choose_mark(
         if !listed.insert(entry.task_id.as_str()) {
             continue;
         }
-        match mark {
-            Err(why) => ignored.push(IgnoredMark {
+        let refusal = match (&needs[u], entry.state) {
+            (_, State::Invalid) => Some(format!("the task record has an error: {}", entry.reason)),
+            (TaskNeeds::Invalid(reason), _) => {
+                Some(format!("the task record has an error: {reason}"))
+            }
+            _ if circles.contains(&u) => Some("the task stands in a dependency circle".to_string()),
+            _ => None,
+        };
+        match (mark, refusal) {
+            (Err(why), _) => ignored.push(IgnoredMark {
                 task_id: entry.task_id.clone(),
                 mark: None,
                 why: format!("the mark is malformed: {why}"),
             }),
-            Ok(mark) if entry.state == State::Invalid => ignored.push(IgnoredMark {
+            (Ok(mark), Some(why)) => ignored.push(IgnoredMark {
                 task_id: entry.task_id.clone(),
                 mark: Some(mark.clone()),
-                why: "the task record has an error".to_string(),
+                why,
             }),
-            Ok(mark) => candidates.push((u, mark.clone())),
+            (Ok(mark), None) => candidates.push((u, mark.clone())),
         }
     }
     let key = |(u, mark): &(usize, FirstMark)| (mark.at.clone(), task_number(&entries[*u].task_id));
@@ -1453,6 +1556,7 @@ fn choose_mark(
         .max_by_key(|candidate| key(*candidate))
         .cloned()
     else {
+        ignored.sort_by_key(|mark| task_number(&mark.task_id));
         return (None, ignored);
     };
     let winner_id = &entries[winner.0].task_id;
@@ -1479,12 +1583,14 @@ fn choose_mark(
 
 /// Give the winning mark to the marked task when it is ready and to every
 /// ready task it needs, directly or through others, whatever else those wait
-/// on; a need outside the records lifts nothing and is named.
+/// on; the mark does not pass through a task in a circle, and a need outside
+/// the records lifts nothing and is named.
 fn carry_mark(
     entries: &mut [Entry],
     needs: &[TaskNeeds],
     inputs: &[OrderInput],
     graph: &NeedGraph,
+    circles: &std::collections::HashSet<usize>,
     marked: usize,
     mark: &FirstMark,
 ) -> (MarkReport, usize) {
@@ -1499,11 +1605,16 @@ fn carry_mark(
         if entries[x].state == State::Ready {
             carriers.push(x);
         }
-        if inputs[x].outside && entries[x].state != State::Ready {
-            outside.push(OutsideWait {
-                task_id: entries[x].task_id.clone(),
-                reason: entries[x].reason.clone(),
-            });
+        if entries[x].state != State::Ready {
+            for reason in &inputs[x].outside {
+                outside.push(OutsideWait {
+                    task_id: entries[x].task_id.clone(),
+                    reason: reason.clone(),
+                });
+            }
+        }
+        if circles.contains(&x) {
+            continue;
         }
         let TaskNeeds::Unmet(ids) = &needs[x] else {
             continue;
@@ -1557,20 +1668,29 @@ fn needs_for_open_task(
     reference: &str,
     raw_state: State,
     state: State,
-) -> (TaskNeeds, bool) {
+) -> (TaskNeeds, Vec<String>) {
     if state == State::Invalid {
-        return (TaskNeeds::Invalid, true);
+        return (
+            TaskNeeds::Invalid("the task record has an error".into()),
+            Vec::new(),
+        );
     }
     if matches!(raw_state, State::Ready | State::Landed | State::Active) {
-        return (TaskNeeds::Unmet(Vec::new()), false);
+        return (TaskNeeds::Unmet(Vec::new()), Vec::new());
     }
-    let held = raw_state == State::Blocked
-        || super::work_start::waits_outside_edges(repo, records, &record.id, reference);
+    let mut outside: Vec<String> =
+        super::work_start::outside_wait(repo, records, &record.id, reference)
+            .into_iter()
+            .collect();
+    if outside.is_empty() && raw_state == State::Blocked {
+        outside.push(format!("{} is blocked", record.id));
+    }
     if record.depends_on.is_empty() {
-        return (TaskNeeds::Unmet(Vec::new()), held);
+        return (TaskNeeds::Unmet(Vec::new()), outside);
     }
-    let (needs, outside) = eval_unmet_needs(repo, records, record, reference);
-    (needs, held || outside)
+    let (needs, edges) = eval_unmet_needs(repo, records, record, reference);
+    outside.extend(edges);
+    (needs, outside)
 }
 
 fn record_epic_progress(epics: &mut BTreeMap<String, EpicProgress>, record: &Record) {
@@ -1606,8 +1726,12 @@ fn sort_backlog(out: &mut Backlog) {
                         .is_some()
                         .cmp(&left.order.first.is_some())
                         .then_with(|| {
-                            let place =
-                                |entry: &Entry| entry.order.order_place().unwrap_or(u64::MAX);
+                            // No place sorts after every place, whatever
+                            // number a place holds.
+                            let place = |entry: &Entry| {
+                                let place = entry.order.order_place();
+                                (place.is_none(), place)
+                            };
                             place(left).cmp(&place(right))
                         })
                         .then_with(|| {
@@ -1896,13 +2020,13 @@ fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlo
     }
     if with_waiting_counts {
         let graph = NeedGraph::new(&out.entries, &needs_by_entry);
-        let (_, cyclic) = waiting_counts(&mut out.entries, &graph);
+        let (_, reached) = waiting_counts(&mut out.entries, &graph);
         let (first, ignored, _) = apply_order(
             &mut out.entries,
             &needs_by_entry,
             &order_inputs,
             &graph,
-            &cyclic,
+            &reached,
         );
         out.first = first;
         out.ignored_marks = ignored;
@@ -6019,7 +6143,12 @@ mod tests {
         }
 
         // 1 invalid record pointing at root_zero (must be skipped).
-        let invalid_id = push(&mut entries, &mut needs, State::Invalid, TaskNeeds::Invalid);
+        let invalid_id = push(
+            &mut entries,
+            &mut needs,
+            State::Invalid,
+            TaskNeeds::Invalid("invented".into()),
+        );
         assert_eq!(entries.len(), 1_000);
 
         let mut view = Backlog {
@@ -6329,5 +6458,244 @@ mod tests {
         assert!(shown.first.is_none());
         assert!(shown.entries.iter().all(|e| e.order == Order::default()));
         assert_eq!(ready_order(&shown), ["TSK-001", "TSK-002"]);
+    }
+
+    /// Review point 1: a marked task whose record has an error (a need that
+    /// does not exist, hidden behind an open one) or that stands in a circle
+    /// does not win; its mark is named with that reason and the next valid
+    /// mark counts.
+    #[test]
+    fn a_marked_task_with_a_record_error_or_in_a_circle_does_not_win() {
+        let dir = repo();
+        let root = dir.path();
+        task(root, "TSK-002", "todo", "[]", "");
+        task(
+            root,
+            "TSK-001",
+            "todo",
+            "[TSK-002, TSK-999]",
+            &mark("ana", "2026-12-27T12:00:00Z"),
+        );
+        task(
+            root,
+            "TSK-004",
+            "todo",
+            "[TSK-005]",
+            &mark("bo", "2026-12-27T11:00:00Z"),
+        );
+        task(root, "TSK-005", "todo", "[TSK-004]", "");
+        task(
+            root,
+            "TSK-006",
+            "todo",
+            "[]",
+            &mark("cy", "2026-12-27T10:00:00Z"),
+        );
+        commit(root, "marks on damaged and circular tasks");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-006");
+        assert_eq!(ready_order(&view)[0], "TSK-006");
+        let ignored: Vec<(&str, &str)> = view
+            .ignored_marks
+            .iter()
+            .map(|mark| (mark.task_id.as_str(), mark.why.as_str()))
+            .collect();
+        assert_eq!(ignored.len(), 2, "{ignored:?}");
+        assert_eq!(ignored[0].0, "TSK-001");
+        assert!(ignored[0].1.contains("record has an error"), "{ignored:?}");
+        assert!(ignored[0].1.contains("TSK-999"), "{ignored:?}");
+        assert_eq!(ignored[1].0, "TSK-004");
+        assert!(ignored[1].1.contains("circle"), "{ignored:?}");
+    }
+
+    /// Review point 2: a task in a circle lifts nothing. A task that needs a
+    /// circle lends no place, and the mark does not pass through a circle to
+    /// the ready work behind it.
+    #[test]
+    fn a_circle_passes_on_neither_the_place_nor_the_mark() {
+        let dir = repo();
+        let root = dir.path();
+        epic_placed(root, "EPC-001", "5");
+        epic_placed(root, "EPC-002", "1");
+        task(root, "TSK-010", "todo", "[]", "");
+        task_in(
+            root,
+            "TSK-011",
+            Some("EPC-002"),
+            "main",
+            "todo",
+            "[TSK-010, TSK-012]",
+            "",
+        );
+        task(root, "TSK-012", "todo", "[TSK-013]", "");
+        task(root, "TSK-013", "todo", "[TSK-012]", "");
+        task(
+            root,
+            "TSK-020",
+            "todo",
+            "[TSK-021]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        task(root, "TSK-021", "todo", "[TSK-022, TSK-023]", "");
+        task(root, "TSK-022", "todo", "[TSK-021]", "");
+        task(root, "TSK-023", "todo", "[]", "");
+        commit(root, "circles");
+
+        let view = backlog_for_next(root).unwrap();
+        assert_eq!(entry(&view, "TSK-010").order.lifted, None);
+        assert_eq!(view.first.clone().unwrap().task_id, "TSK-020");
+        assert_eq!(entry(&view, "TSK-023").order.first, None);
+        assert_eq!(entry(&view, "TSK-010").order.first, None);
+    }
+
+    /// Review point 3: the outside wait names the need that waits on the
+    /// other line, not the task's first readiness reason.
+    #[test]
+    fn the_outside_wait_names_the_need_on_the_other_line() {
+        let dir = repo();
+        let root = dir.path();
+        let other_line = "integration/EPC-002-other";
+        epic(root, "EPC-002", "in_progress");
+        task_in(
+            root,
+            "TSK-031",
+            Some("EPC-002"),
+            other_line,
+            "todo",
+            "[]",
+            "",
+        );
+        commit(root, "plan");
+        run(root, &["switch", "-q", "-c", other_line]);
+        task_in(
+            root,
+            "TSK-031",
+            Some("EPC-002"),
+            other_line,
+            "complete",
+            "[]",
+            "",
+        );
+        commit(root, "TSK-031 complete on its line");
+        run(root, &["switch", "-q", "main"]);
+        task(root, "TSK-030", "todo", "[]", "");
+        task(
+            root,
+            "TSK-032",
+            "todo",
+            "[TSK-030, TSK-031]",
+            &mark("ana", "2026-12-27T10:00:00Z"),
+        );
+        commit(root, "marked task needing work on another line");
+
+        let view = backlog_for_next(root).unwrap();
+        let first = view.first.clone().unwrap();
+        assert_eq!(first.task_id, "TSK-032");
+        assert!(
+            first.outside.iter().any(|wait| wait.task_id == "TSK-032"
+                && wait.reason.contains("TSK-031")
+                && wait.reason.contains(other_line)),
+            "{:?}",
+            first.outside
+        );
+        assert!(
+            !first
+                .outside
+                .iter()
+                .any(|wait| wait.reason.contains("TSK-030")),
+            "{:?}",
+            first.outside
+        );
+        assert_eq!(
+            entry(&view, "TSK-030").order.first.clone().unwrap().task_id,
+            "TSK-032"
+        );
+    }
+
+    /// Review point 4: no place sorts after every place, whatever its number.
+    #[test]
+    fn no_place_sorts_after_the_largest_place() {
+        let placed = |id: &str, place: Option<u64>, waiting: usize| Entry {
+            task_id: id.to_string(),
+            title: String::new(),
+            epic_id: None,
+            target: "main".to_string(),
+            state: State::Ready,
+            reason: String::new(),
+            branches: Vec::new(),
+            landed_branches: Vec::new(),
+            landed_branch_names: Vec::new(),
+            branch_names: Vec::new(),
+            informational_branches: Vec::new(),
+            waiting_tasks: Some(waiting),
+            order: Order {
+                place,
+                ..Order::default()
+            },
+        };
+        let mut view = Backlog {
+            entries: vec![
+                placed("TSK-001", None, 5),
+                placed("TSK-002", Some(u64::MAX), 0),
+            ],
+            ..Backlog::default()
+        };
+        sort_backlog(&mut view);
+        assert_eq!(ready_order(&view), ["TSK-002", "TSK-001"]);
+    }
+
+    /// Review point 8: the records of another line are read once per call,
+    /// not once per need: 1,000 tasks that each need a different task
+    /// finished on one other line, judged from real records.
+    #[test]
+    fn another_lines_records_are_read_once_per_call() {
+        let dir = repo();
+        let root = dir.path();
+        let other_line = "integration/EPC-002-other";
+        epic(root, "EPC-002", "in_progress");
+        for n in 0..1_000 {
+            task_in(
+                root,
+                &format!("TSK-{}", 2_000 + n),
+                Some("EPC-002"),
+                other_line,
+                "todo",
+                "[]",
+                "",
+            );
+        }
+        commit(root, "plan the line");
+        run(root, &["switch", "-q", "-c", other_line]);
+        for n in 0..1_000 {
+            task_in(
+                root,
+                &format!("TSK-{}", 2_000 + n),
+                Some("EPC-002"),
+                other_line,
+                "complete",
+                "[]",
+                "",
+            );
+        }
+        commit(root, "the line finished its tasks");
+        run(root, &["switch", "-q", "main"]);
+        for n in 0..1_000 {
+            task(
+                root,
+                &format!("TSK-{}", 4_000 + n),
+                "todo",
+                &format!("[TSK-{}]", 2_000 + n),
+                "",
+            );
+        }
+        commit(root, "work that needs the line");
+
+        let before = crate::workgraph::work_start::TREE_PARSES.with(std::cell::Cell::get);
+        let view = backlog_for_next(root).unwrap();
+        let reads = crate::workgraph::work_start::TREE_PARSES.with(std::cell::Cell::get) - before;
+        assert_eq!(view.in_state(State::Waiting).count(), 1_000);
+        assert!(reads < 20, "{reads} tree reads for 1,000 needs on one line");
     }
 }

@@ -470,10 +470,15 @@ fn mark_lines(backlog: &Backlog) -> Vec<String> {
     }
     for ignored in &backlog.ignored_marks {
         let by = ignored.mark.as_ref().map_or_else(String::new, |mark| {
-            format!(" marked by {} at {}", display_message(&mark.by), mark.at)
+            format!(
+                " marked by {} at {}: {}",
+                display_message(&mark.by),
+                mark.at,
+                display_message(&mark.reason)
+            )
         });
         lines.push(format!(
-            "Ignored mark: {}{by}: {}",
+            "Ignored mark: {}{by}; ignored because {}",
             ignored.task_id,
             display_message(&ignored.why)
         ));
@@ -973,6 +978,35 @@ mod tests {
             waiting_tasks,
             order: readiness::Order::default(),
         }
+    }
+
+    /// Review point 7: the text names an ignored mark's own reason and why
+    /// it is ignored, as the JSON does.
+    #[test]
+    fn ignored_marks_show_their_reason_and_why_in_text_and_json() {
+        use codeflow_core::workgraph::first_mark::FirstMark;
+        let backlog = Backlog {
+            ignored_marks: vec![readiness::IgnoredMark {
+                task_id: "TSK-002".into(),
+                mark: Some(FirstMark {
+                    by: "bo".into(),
+                    reason: "release blocker".into(),
+                    at: "2026-12-27T10:00:00Z".into(),
+                }),
+                why: "the later mark on TSK-003 (2026-12-27T12:00:00Z) wins".into(),
+            }],
+            ..Backlog::default()
+        };
+        assert_eq!(
+            mark_lines(&backlog),
+            ["Ignored mark: TSK-002 marked by bo at 2026-12-27T10:00:00Z: release blocker; ignored because the later mark on TSK-003 (2026-12-27T12:00:00Z) wins"]
+        );
+        let json = next_json(&backlog);
+        assert_eq!(json["ignored_marks"][0]["reason"], "release blocker");
+        assert_eq!(
+            json["ignored_marks"][0]["why"],
+            "the later mark on TSK-003 (2026-12-27T12:00:00Z) wins"
+        );
     }
 
     #[test]

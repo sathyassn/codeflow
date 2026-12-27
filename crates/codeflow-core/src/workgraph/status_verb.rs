@@ -186,6 +186,7 @@ pub fn set_status(
         return Err(vocabulary_error());
     }
     let mut warnings = verdict.warnings;
+    warnings.extend(ended_mark_warning(record, &change.target));
     if change.target == "complete" {
         bind_completion_of(repo_root, kind, &graph, &after, change, &mut warnings)?;
     }
@@ -848,6 +849,11 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
             if from == "blocked" {
                 content = remove_section(&content, "## Blocker");
             }
+            if super::first_mark::is_closed(from) {
+                // A mark ended with its task; reopening does not revive it.
+                content =
+                    super::first_mark::without_field(&content, super::first_mark::FIRST_FIELD)?;
+            }
             if from == "complete" {
                 let reason = required(change.reason.as_ref(), "--reason", "reopening")?;
                 content = match supersede_active_block(&content, reason) {
@@ -885,6 +891,29 @@ fn propose(record: &RecordView, change: &StatusChange) -> Result<String, String>
         _ => {}
     }
     set_frontmatter_value(&content, "status", &change.target)
+}
+
+/// The note that reopening a closed task takes its ended `first` mark away
+/// (TSK-1838), when the record holds one.
+fn ended_mark_warning(record: &RecordView, target: &str) -> Option<crate::remedy::Finding> {
+    let holds_mark =
+        super::first_mark::without_field(&record.content, super::first_mark::FIRST_FIELD)
+            .is_ok_and(|without| without != record.content);
+    (record.kind == RecordKind::Task
+        && target == "todo"
+        && super::first_mark::is_closed(&record.status)
+        && holds_mark)
+        .then(|| {
+            crate::remedy::Finding::new(
+                format!(
+                    "{}: the first mark ended when the task closed and is taken away on reopening",
+                    record.id
+                ),
+                crate::remedy::Remedy::sanctioned(
+                    "mark the task again with `codeflow work first` if it should still go first",
+                ),
+            )
+        })
 }
 
 /// Set one top-level frontmatter scalar, keeping an inline comment in its
@@ -1134,6 +1163,42 @@ mod tests {
         let created =
             append_to_section("---\nid: EPC-001\n---\n\n## Summary\n", "## Closeout", "x");
         assert!(created.ends_with("## Summary\n\n## Closeout\n\nx\n"));
+    }
+
+    /// Review point 6: reopening a closed task takes its ended mark away and
+    /// says so; reopening a task without a mark says nothing.
+    #[test]
+    fn reopening_a_closed_task_takes_its_ended_mark_away_and_says_so() {
+        let record = |status: &str, mark: &str| {
+            let content = format!(
+                "---\nid: TSK-001\nepic_id: EPC-001\nstandalone_reason: null\ntitle: work\nstatus: {status}\nwork_type: feat\n{mark}depends_on: []\n---\n\n# TSK-001\n\n## Closeout\n\n- cancelled: x\n- scope: dropped\n"
+            );
+            RecordView::parse(
+                RecordKind::Task,
+                "project-management/tasks/TSK-001.md",
+                &content,
+            )
+            .unwrap()
+        };
+        let mark = "first: {by: ana, reason: outage, at: \"2026-12-27T10:00:00Z\"}\n";
+        let change = StatusChange {
+            target: "todo".into(),
+            reason: Some("regression".into()),
+            ..StatusChange::default()
+        };
+        for status in ["cancelled", "complete"] {
+            let marked = record(status, mark);
+            let proposed = propose(&marked, &change).unwrap();
+            assert!(!proposed.contains("first:"), "{status}: {proposed}");
+            let warning = ended_mark_warning(&marked, "todo").expect(status);
+            assert!(
+                warning.text.contains("first mark ended"),
+                "{}",
+                warning.text
+            );
+            assert!(ended_mark_warning(&record(status, ""), "todo").is_none());
+        }
+        assert!(ended_mark_warning(&record("todo", mark), "blocked").is_none());
     }
 
     #[test]

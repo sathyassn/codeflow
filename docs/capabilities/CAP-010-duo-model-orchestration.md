@@ -432,6 +432,12 @@ only the sections the transition needs:
 - a `## Blocker` with reason, owner and revisit for a blocked task
 - Closeout lines `- cancelled:` and `- scope:` for a cancelled record
 - a fenced `yaml` acceptance block on completion
+- on reopening a closed task, the removal of its ended `first` mark, which the
+  verb reports
+
+The status verbs and `codeflow work first` check the record's hash, then
+replace the file. Known limit: a save by an editor between that check and the
+replacement can be lost.
 
 A complete task can be fixed in one PR:
 
