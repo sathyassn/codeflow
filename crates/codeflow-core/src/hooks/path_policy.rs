@@ -757,25 +757,26 @@ impl<'a> ProgressTracker<'a> {
         if processed == 0 || processed >= self.total {
             return;
         }
+        // Workers count with one atomic step and record with another, so a
+        // worker may record 51 before another records 50: the line shows the
+        // count of the worker that took the lock first, a true count. The
+        // callback runs while the lock is held, so lines leave in the order
+        // they were decided and a reader never sees the count go backwards,
+        // and a count lower than the last one shown is never shown.
         let now = Instant::now();
-        let should_emit = {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (last_count, last_time) = *guard;
-            let hit_commits = self.every_commits > 0
-                && processed.saturating_sub(last_count) >= self.every_commits;
-            let hit_duration = !self.every_duration.is_zero()
-                && now.duration_since(last_time) >= self.every_duration;
-            if hit_commits || hit_duration {
-                *guard = (processed, now);
-                true
-            } else {
-                false
-            }
-        };
-        if should_emit {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (last_count, last_time) = *guard;
+        if processed <= last_count {
+            return;
+        }
+        let hit_commits = self.every_commits > 0 && processed - last_count >= self.every_commits;
+        let hit_duration =
+            !self.every_duration.is_zero() && now.duration_since(last_time) >= self.every_duration;
+        if hit_commits || hit_duration {
+            *guard = (processed, now);
             callback(RangeProgress {
                 processed,
                 total: self.total,
@@ -1569,6 +1570,59 @@ mod tests {
     use super::super::landed_policy::{compose_paths, PathPolicySource};
     use super::*;
     use serde_json::json;
+
+    /// Two workers that record out of order (51 before 50, or a second line
+    /// decided while the first is still being written) must never show a
+    /// count lower than one already shown. The first callback waits a short
+    /// while for the second worker: when the callback ran outside the lock,
+    /// the second line was written first and the counts went backwards.
+    #[test]
+    fn progress_lines_never_go_backwards_when_workers_race() {
+        use std::sync::mpsc;
+        let seen: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        let (second_done, wait_second) = mpsc::channel::<()>();
+        let wait_second = Mutex::new(wait_second);
+        let callback = |progress: RangeProgress| {
+            if progress.processed == 50 {
+                let _ = wait_second
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_millis(300));
+            }
+            seen.lock().unwrap().push(progress.processed);
+        };
+        let options = RangeOptions {
+            timeout: None,
+            progress_every_commits: 50,
+            progress_every_duration: Duration::from_secs(3600),
+            on_progress: Some(&callback),
+        };
+        let tracker = ProgressTracker::new(200, Instant::now(), &options);
+        std::thread::scope(|scope| {
+            scope.spawn(|| tracker.record(50));
+            std::thread::sleep(Duration::from_millis(50));
+            scope.spawn(|| {
+                tracker.record(100);
+                let _ = second_done.send(());
+            });
+        });
+        assert_eq!(seen.into_inner().unwrap(), vec![50, 100]);
+
+        // A worker that records 51 first wins the line; the later 50 adds none.
+        let seen: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+        let callback = |progress: RangeProgress| seen.lock().unwrap().push(progress.processed);
+        let options = RangeOptions {
+            on_progress: Some(&callback),
+            progress_every_duration: Duration::from_secs(3600),
+            ..RangeOptions::default()
+        };
+        let tracker = ProgressTracker::new(60, Instant::now(), &options);
+        tracker.record(51);
+        tracker.record(50);
+        tracker.record(59);
+        tracker.record(60);
+        assert_eq!(seen.into_inner().unwrap(), vec![51]);
+    }
 
     fn policy(value: serde_json::Value) -> PathPolicy {
         PathPolicy::from_git(&serde_json::from_value(value).unwrap()).unwrap()
