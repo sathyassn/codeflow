@@ -2788,6 +2788,37 @@ mod tests {
         assert_eq!(ids, ["TSK-100", "TSK-999", "TSK-1000", "TSK-10000"]);
     }
 
+    /// TSK-1837: work runs by order and need. `work next` orders by state,
+    /// then id, and reads no `created`, `priority` or `estimate`: the newest
+    /// record with the lowest priority and the largest estimate still comes
+    /// first when its id is the lowest.
+    #[test]
+    fn work_next_reads_no_date_estimate_or_priority() {
+        let dir = repo();
+        let root = dir.path();
+        for (id, created, priority, estimate) in [
+            ("TSK-001", "2030-12-31", "low", "XL"),
+            ("TSK-002", "2026-01-01", "critical", "XS"),
+            ("TSK-003", "2020-06-15", "high", "S"),
+        ] {
+            fs::write(
+                root.join(format!("project-management/tasks/{id}.md")),
+                format!(
+                    "---\nid: {id}\nepic_id: EPC-001\nstandalone_reason: null\nintegration_target: main\ntitle: \"work {id}\"\nstatus: todo\nwork_type: feat\nspecs: []\ndepends_on: []\npriority: {priority}\nestimate: {estimate}\ncreated: {created}\n---\n\n# {id}\n"
+                ),
+            )
+            .unwrap();
+        }
+        commit(root, "tasks");
+        let backlog = backlog(root).unwrap();
+        let ids: Vec<&str> = backlog
+            .entries
+            .iter()
+            .map(|entry| entry.task_id.as_str())
+            .collect();
+        assert_eq!(ids, ["TSK-001", "TSK-002", "TSK-003"]);
+    }
+
     fn state(root: &Path, id: &str) -> Option<NotReady> {
         verdict(root, id).err().map(|error| error.not_ready())
     }

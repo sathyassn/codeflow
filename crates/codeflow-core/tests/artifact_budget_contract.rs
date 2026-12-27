@@ -1424,6 +1424,103 @@ fn no_shipped_text_says_that_a_push_runs_the_quick_tests() {
     assert!(!push_test_claims("The pre-push hook's\nquick run counts.").is_empty());
 }
 
+/// Phrases that plan work by a day of its own (TSK-1837).
+const OWN_DAY_PHRASES: &[&str] = &[
+    "owner and a date",
+    "owner and date",
+    "a target date says",
+    "milestone scenario:",
+    "within a few days",
+    "a named date",
+    "merge windows",
+    "a milestone date comes",
+];
+
+fn own_day_claims(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    OWN_DAY_PHRASES
+        .iter()
+        .filter(|phrase| lower.contains(*phrase))
+        .map(|phrase| (*phrase).to_string())
+        .collect()
+}
+
+/// TSK-1837: no shipped text asks for a day of its own, and the epic and
+/// task templates and the planning skills say that work runs by order.
+#[test]
+fn shipped_text_plans_by_order_not_by_a_day() {
+    let base = repo_root().join("assets/base");
+    let mut texts = BTreeMap::new();
+    shipped_texts(&base, &base, &mut texts);
+    let problems: Vec<String> = texts
+        .iter()
+        .flat_map(|(path, text)| {
+            own_day_claims(text)
+                .into_iter()
+                .map(move |claim| format!("{path}: `{claim}`"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(!own_day_claims("an owner and a\ndate").is_empty());
+    let description = read_text(&base.join("agents/skills/cf-estimate/SKILL.md"));
+    let description = description.lines().nth(2).unwrap_or_default();
+    assert!(
+        description.starts_with("description:") && !description.contains("deadlines"),
+        "{description}"
+    );
+    let order = [
+        ("order", "Work has an order and needs."),
+        ("ready", "Ready work starts at once"),
+        ("hours", "An estimate is agent hours left."),
+        (
+            "outside",
+            "A day stands only where somebody outside sets it",
+        ),
+    ];
+    for path in [
+        "pm/epic.md.tmpl",
+        "pm/task.md.tmpl",
+        "agents/skills/cf-plan/SKILL.md",
+        "claude/skills/cf-method/SKILL.md",
+        "agents/skills/cf-estimate/SKILL.md",
+    ] {
+        assert_contains_all(&base.join(path), &order);
+    }
+}
+
+/// TSK-1837: the rule for estimates and the estimate row say agent hours
+/// left, with a day only where somebody outside sets it.
+#[test]
+fn the_estimate_rule_is_agent_hours_left() {
+    let base = repo_root().join("assets/base");
+    assert_contains_all(
+        &base.join("rules/workflow-discipline.md"),
+        &[
+            (
+                "hours left",
+                "An estimate for agent-delivered work is agent hours left",
+            ),
+            (
+                "outside day",
+                "A day stands only where somebody outside sets it, with their name or source",
+            ),
+        ],
+    );
+    for template in [
+        "AGENTS.md.tmpl",
+        "AGENTS.full.md.tmpl",
+        "AGENTS.minimal.md.tmpl",
+    ] {
+        assert_contains_all(
+            &base.join(template),
+            &[(
+                "estimate row",
+                "| give an estimate | Give agent hours left with a basis; a day only where somebody outside sets it;",
+            )],
+        );
+    }
+}
+
 /// The three common rules for tests stand in the rules every tier gets, and
 /// the test and review skills point to them.
 #[test]
