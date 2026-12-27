@@ -136,6 +136,11 @@ pub struct TaskArgs {
 /// Task subcommands.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
+    /// Complete tasks whose recorded acceptance passes the completion rules.
+    Close {
+        #[command(flatten)]
+        target: TaskTarget,
+    },
     /// Redact acceptance and criteria text without changing results or review provenance.
     Redact {
         /// Task id.
@@ -318,6 +323,7 @@ pub fn run_epic(args: &EpicArgs) -> i32 {
 /// Run `codeflow task`.
 pub fn run_task(args: &TaskArgs) -> i32 {
     let (epic, standalone_reason, integration_target, title) = match &args.command {
+        TaskCommand::Close { target } => return run_task_close(target),
         TaskCommand::Redact {
             id,
             replacement,
@@ -404,6 +410,43 @@ pub fn run_task(args: &TaskArgs) -> i32 {
         integration_target.as_deref(),
         &title,
     )
+}
+
+fn run_task_close(target: &TaskTarget) -> i32 {
+    let result = super::repo_root().and_then(|root| {
+        codeflow_core::workgraph::status_verb::close_reviewed_tasks(
+            &root,
+            target.base.clone(),
+            target.into.clone(),
+        )
+        .map_err(|error| error.to_string())
+    });
+    let closeouts = match result {
+        Ok(closeouts) => closeouts,
+        Err(error) => {
+            eprintln!("error: {error}", error = crate::cmd::shown(&error));
+            return 1;
+        }
+    };
+    let mut written = 0;
+    let mut refused = 0;
+    for closeout in closeouts {
+        match closeout.result {
+            Ok(outcome) => {
+                for warning in outcome.warnings {
+                    eprintln!("warning: {}", crate::cmd::shown(&warning.to_string()));
+                }
+                println!("{} complete", closeout.id);
+                written += 1;
+            }
+            Err(error) => {
+                eprintln!("{}: {}", closeout.id, crate::cmd::shown(&error.to_string()));
+                refused += 1;
+            }
+        }
+    }
+    println!("Completed {written} tasks. {refused} refused.");
+    i32::from(refused > 0)
 }
 
 /// Write a new task record, its id issued from the registry where durable

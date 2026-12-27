@@ -1163,6 +1163,50 @@ fn a_late_completion_binds_to_the_landing_merge() {
     }
 }
 
+#[test]
+fn task_close_writes_all_passing_closeouts_and_reports_a_stale_one() {
+    let dir = line_repo_with(
+        &["TSK-001", "TSK-002", "TSK-003", "TSK-004"],
+        ", \"work_records\": \"block\"",
+    );
+    let root = dir.path();
+    let first = build(root, "task/TSK-001-work", "src/first.rs");
+    land(root, "task/TSK-001-work");
+    let second = build(root, "task/TSK-002-work", "src/second.rs");
+    land(root, "task/TSK-002-work");
+    git(root, &["switch", "-C", "plan/close-reviewed", LINE]);
+    write_done(root, "TSK-001", "todo", &first);
+    write_done(root, "TSK-002", "todo", &second);
+    write_done(root, "TSK-003", "todo", &"b".repeat(40));
+    commit(root, "docs(records): prepare the closeouts");
+
+    let close = || {
+        codeflow()
+            .current_dir(root)
+            .args(["task", "close"])
+            .output()
+            .expect("task close runs")
+    };
+    let result = close();
+    let out = String::from_utf8_lossy(&result.stdout);
+    let err = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{out}\n{err}");
+    assert!(out.contains("Completed 2 tasks. 1 refused."), "{out}\n{err}");
+    assert!(err.contains("TSK-003"), "{err}");
+    for (id, status) in [
+        ("TSK-001", "complete"),
+        ("TSK-002", "complete"),
+        ("TSK-003", "todo"),
+        ("TSK-004", "todo"),
+    ] {
+        let record = std::fs::read_to_string(root.join(record_path(id))).unwrap();
+        assert!(record.contains(&format!("status: {status}\n")), "{record}");
+    }
+    let retry = close();
+    let out = String::from_utf8_lossy(&retry.stdout);
+    assert!(out.contains("Completed 0 tasks. 1 refused."), "{out}");
+}
+
 fn write_adoption(root: &Path, commit: &str) {
     write(
         root,

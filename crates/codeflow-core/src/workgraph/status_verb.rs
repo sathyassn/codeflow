@@ -54,6 +54,13 @@ pub struct VerbOutcome {
     pub warnings: Vec<crate::remedy::Finding>,
 }
 
+/// One task considered by the repository-wide closing command.
+#[derive(Debug)]
+pub struct TaskCloseout {
+    pub id: String,
+    pub result: Result<VerbOutcome, VerbError>,
+}
+
 /// Why a verb wrote nothing.
 #[derive(Debug, Error)]
 pub enum VerbError {
@@ -148,11 +155,23 @@ pub fn set_status(
         .get(id)
         .filter(|record| record.kind == kind)
         .ok_or_else(|| VerbError::NotFound(id.to_string()))?;
-    let path = repo_root.join(&record.path);
-    let digest = Sha256::digest(record.content.as_bytes());
+    let (proposed, warnings) = prepare_status(repo_root, &graph, record, change)?;
+    if !written {
+        return Err(vocabulary_error());
+    }
+    write_status(repo_root, record, change, &proposed, warnings)
+}
+
+fn prepare_status(
+    repo_root: &Path,
+    graph: &Graph,
+    record: &RecordView,
+    change: &StatusChange,
+) -> Result<(String, Vec<crate::remedy::Finding>), VerbError> {
+    let kind = record.kind;
     if record.status == change.target {
         return Err(VerbError::NoChange {
-            id: id.to_string(),
+            id: record.id.clone(),
             status: record.status.clone(),
         });
     }
@@ -182,20 +201,72 @@ pub fn set_status(
     if !verdict.is_clean() {
         return Err(VerbError::Refused(verdict.errors));
     }
-    if !written {
-        return Err(vocabulary_error());
-    }
     let mut warnings = verdict.warnings;
     if change.target == "complete" {
-        bind_completion_of(repo_root, kind, &graph, &after, change, &mut warnings)?;
+        bind_completion_of(repo_root, kind, graph, &after, change, &mut warnings)?;
     }
-    replace_if_unchanged(repo_root, &record.path, digest.as_slice(), &proposed)?;
+    Ok((proposed, warnings))
+}
+
+fn write_status(
+    repo_root: &Path,
+    record: &RecordView,
+    change: &StatusChange,
+    content: &str,
+    warnings: Vec<crate::remedy::Finding>,
+) -> Result<VerbOutcome, VerbError> {
+    replace_if_unchanged(
+        repo_root,
+        &record.path,
+        Sha256::digest(record.content.as_bytes()).as_slice(),
+        content,
+    )?;
     Ok(VerbOutcome {
-        path,
+        path: repo_root.join(&record.path),
         from: record.status.clone(),
         to: change.target.clone(),
         warnings,
     })
+}
+
+/// Complete each task whose existing Closeout passes the status verb's
+/// current completion rules. Judge the whole batch before writing a record.
+///
+/// # Errors
+/// Returns an error if the repository's records cannot be read. Individual
+/// completion refusals or write errors are reported beside their task ids.
+pub fn close_reviewed_tasks(
+    repo_root: &Path,
+    base: Option<String>,
+    into: Option<String>,
+) -> Result<Vec<TaskCloseout>, VerbError> {
+    let graph = Graph::from_worktree(repo_root).map_err(|error| VerbError::Refused(vec![error]))?;
+    let change = StatusChange {
+        target: "complete".into(),
+        base,
+        into,
+        ..StatusChange::default()
+    };
+    let pending: Vec<_> = graph
+        .records
+        .values()
+        .filter(|record| {
+            record.kind == RecordKind::Task
+                && matches!(record.status.as_str(), "todo" | "in_progress")
+                && !record.active_blocks().is_empty()
+        })
+        .map(|record| (record, prepare_status(repo_root, &graph, record, &change)))
+        .collect();
+
+    Ok(pending
+        .into_iter()
+        .map(|(record, prepared)| TaskCloseout {
+            id: record.id.clone(),
+            result: prepared.and_then(|(content, warnings)| {
+                write_status(repo_root, record, &change, &content, warnings)
+            }),
+        })
+        .collect())
 }
 
 /// Replace only a task's acceptance and criteria wording, keeping its results.
