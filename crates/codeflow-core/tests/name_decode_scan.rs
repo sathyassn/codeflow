@@ -4172,7 +4172,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Only an unborn branch writes the Outcome marker without a commit; any other HEAD error refuses the update.
     (
         "crates/codeflow-core/src/scaffold/update.rs",
-        "record_outcome_marker",
+        "outcome_marker",
         "obtain-absent:head",
         1,
         "unproven",
@@ -4180,7 +4180,7 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     // Only an unborn branch skips the migration baseline (no commit to record); any other HEAD error refuses the update.
     (
         "crates/codeflow-core/src/scaffold/update.rs",
-        "record_work_records_baseline",
+        "work_records_baseline",
         "obtain-absent:head",
         1,
         "unproven",
@@ -7754,8 +7754,8 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/scaffold/portal.rs", "remove_transaction_tombstone", "is_dir", 1, "Type check on metadata obtained with its error propagated."),
     ("crates/codeflow-core/src/scaffold/portal.rs", "rollback_mutations", "ErrorKind::NotFound", 1, "Removing a directory this transaction created; not found under held no-follow traversal means it is already gone, the rollback goal; other errors propagate."),
     ("crates/codeflow-core/src/scaffold/portal.rs", "setup_portal", "exists", 1, "A false result returns Err(NotInitialized), so an unreadable or dangling project.toml refuses rather than proceeding."),
-    ("crates/codeflow-core/src/scaffold/portal.rs", "setup_portal_locked", "is_dir", 1, "Type check on metadata from PortalIo::inspect, which propagates every error other than a proven missing name."),
-    ("crates/codeflow-core/src/scaffold/portal.rs", "setup_portal_locked", "is_file", 1, "Type check on metadata from PortalIo::inspect, which propagates every error other than a proven missing name."),
+    ("crates/codeflow-core/src/scaffold/portal.rs", "reconcile_portal", "is_dir", 1, "Type check on metadata from PortalIo::inspect, which propagates every error other than a proven missing name."),
+    ("crates/codeflow-core/src/scaffold/portal.rs", "reconcile_portal", "is_file", 1, "Type check on metadata from PortalIo::inspect, which propagates every error other than a proven missing name."),
     ("crates/codeflow-core/src/scaffold/portal.rs", "snapshot_project_file", "ErrorKind::NotFound", 1, "PortalIo::read goes through the no-follow ConfinedRoot::read, so not found proves the file absent; other errors refuse with InvalidState."),
     ("crates/codeflow-core/src/scaffold/portal.rs", "transfer_portal", "ErrorKind::NotFound", 1, "Portal root absence is proven under a held no-follow parent; transfer only rewrites state, and per-file reads keep deletions through read_project_file."),
     ("crates/codeflow-core/src/scaffold/portal.rs", "transfer_portal", "exists", 1, "A false result returns Err(NotInitialized), a refusal."),
@@ -7789,7 +7789,8 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/scaffold/state.rs", "remove_beneath_root", "ErrorKind::NotFound", 1, "guard_beneath_root refuses links first, so not found proves the file already absent, the goal of the remove; other errors propagate."),
     ("crates/codeflow-core/src/scaffold/state.rs", "sync::device_at", "exists", 1, "Only picks which device the sync batch flushes; the write that follows fails on a parent it cannot resolve, so no allow, refuse or presence decision depends on it."),
     ("crates/codeflow-core/src/scaffold/state.rs", "write_file_with_mode", "is_file", 1, "Type check on metadata from symlink_metadata_optional, whose read errors propagate; only a proven-absent or non-file mode_from leaves the default permissions."),
-    ("crates/codeflow-core/src/scaffold/update.rs", "prune_orphans", "ErrorKind::NotFound", 1, "guard_beneath_root refuses links in the destination first, so not found is proven absence; an absent orphan only drops its record and baseline."),
+    ("crates/codeflow-core/src/scaffold/update/plan.rs", "Planner::finish", "ErrorKind::NotFound", 1, "guard_beneath_root refuses links in the path first, so not found is proven absence and the plan says add; other read errors stop the plan."),
+    ("crates/codeflow-core/src/scaffold/update.rs", "orphan_step", "ErrorKind::NotFound", 1, "guard_beneath_root refuses links in the destination first, so not found is proven absence; an absent orphan only drops its record and baseline."),
     ("crates/codeflow-core/src/scaffold/update.rs", "prune_orphans", "exists", 1, "Repeats a read that either succeeded or proved the file missing beneath a link-free path; remove_beneath_root also tolerates only not found."),
     ("crates/codeflow-core/src/security/deletion.rs", "Reader::change_dir", "is_dir", 1, "Metadata classification failure sets may_fail and preserves both shell outcomes, never removes the target candidate."),
     ("crates/codeflow-core/src/security/deletion.rs", "Reader::glob_paths", "is_dir", 1, "A failed directory listing is ignored only for proven absence or successfully obtained non-directory metadata; other failures keep expansion unproven."),

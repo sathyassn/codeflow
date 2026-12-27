@@ -97,13 +97,18 @@ impl ProjectState {
     ///
     /// IO failures, or an existing file that is not valid TOML.
     pub fn store(&self, root: &Path) -> Result<(), ScaffoldError> {
+        write_record(root, PROJECT_TOML, self.next_text(root)?.as_bytes())
+    }
+
+    /// The text [`Self::store`] writes, over the file as it is now.
+    pub(super) fn next_text(&self, root: &Path) -> Result<String, ScaffoldError> {
         let ours = toml::Table::try_from(self).map_err(|_| {
             ScaffoldError::invalid(
                 Shown::path(PROJECT_TOML),
                 Shown::fixed("the project state could not be written as TOML"),
             )
         })?;
-        // Read without following a link, as the write below refuses one.
+        // Read without following a link, as the write refuses one.
         let merged = match read_beneath_root(root, PROJECT_TOML)? {
             Some(existing) => {
                 let mut table: toml::Table = toml::from_str(&existing).map_err(|e| {
@@ -119,13 +124,12 @@ impl ProjectState {
             }
             None => ours,
         };
-        let text = state_text(&merged).map_err(|_| {
+        state_text(&merged).map_err(|_| {
             ScaffoldError::invalid(
                 Shown::path(PROJECT_TOML),
                 Shown::fixed("the project state could not be written as TOML"),
             )
-        })?;
-        write_record(root, PROJECT_TOML, text.as_bytes())
+        })
     }
 }
 
@@ -565,9 +569,14 @@ impl InstalledManifest {
     ///
     /// IO or serialization failures.
     pub fn store(&self, root: &Path) -> Result<(), ScaffoldError> {
+        write_record(root, INSTALLED_MANIFEST, self.text()?.as_bytes())
+    }
+
+    /// The text [`Self::store`] writes.
+    pub(super) fn text(&self) -> Result<String, ScaffoldError> {
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        write_record(root, INSTALLED_MANIFEST, text.as_bytes())
+        Ok(text)
     }
 }
 
@@ -581,7 +590,7 @@ impl Baseline {
     }
 
     /// Repo-relative baseline path, for the symlink guard.
-    fn rel(dest: &str) -> String {
+    pub(super) fn rel(dest: &str) -> String {
         format!("{BASELINE_DIR}/{dest}")
     }
 

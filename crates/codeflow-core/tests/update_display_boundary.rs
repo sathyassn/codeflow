@@ -174,9 +174,16 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/pr_template.rs",
-        "read_policy",
+        "policy_text",
         "path",
-        3,
+        1,
+        "the policy file",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/pr_template.rs",
+        "parse_policy",
+        "path",
+        2,
         "the policy file",
     ),
     (
@@ -213,6 +220,13 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "path",
         1,
         "a report line's destination",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/update/plan.rs",
+        "shown_path",
+        "path",
+        1,
+        "a destination or a record of the project, by its path in it",
     ),
     (
         "crates/codeflow-core/src/scaffold/update/pending.rs",
@@ -258,14 +272,14 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",
-        "record_work_records_baseline",
+        "work_records_baseline",
         "path",
         3,
         "the project state file",
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",
-        "record_outcome_marker",
+        "outcome_marker",
         "path",
         2,
         "the project state file",
@@ -279,7 +293,7 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/state.rs",
-        "store",
+        "next_text",
         "path",
         3,
         "the project state file",
@@ -331,7 +345,7 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
 /// Calls of `Shown::path` in the docs portal's transaction code, counted
 /// for the file as a whole: every one names a portal file, folder or
 /// journal path under the project root.
-const PORTAL: (&str, usize) = ("crates/codeflow-core/src/scaffold/portal.rs", 74);
+const PORTAL: (&str, usize) = ("crates/codeflow-core/src/scaffold/portal.rs", 76);
 
 /// The constructors that take runtime text.
 const RUNTIME: &[&str] = &["path", "iso_date"];
@@ -348,6 +362,7 @@ const LEAKS: &[(&str, &str, &str)] = &[(
 const ROOTS: &[&str] = &[
     "update",
     "update_portal_only",
+    "plan_update",
     "pin_release",
     "touch_registry_best_effort",
     "provision_state_root_or_warn",

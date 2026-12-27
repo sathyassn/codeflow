@@ -17,8 +17,10 @@ pub(super) struct PendingResolution {
     pub shipped: String,
 }
 
+pub(super) const PENDING_DIR: &str = ".codeflow/.pending-update";
+
 pub(super) fn path(dest: &str) -> String {
-    format!(".codeflow/.pending-update/{dest}.json")
+    format!("{PENDING_DIR}/{dest}.json")
 }
 
 fn invalid(dest: &str, detail: &Shown) -> ScaffoldError {
@@ -111,11 +113,16 @@ impl PendingResolution {
     }
 
     pub fn write(root: &Path, dest: &str, base: &str, shipped: &str) -> Result<(), ScaffoldError> {
+        write_record(root, &path(dest), &Self::bytes(base, shipped)?)
+    }
+
+    /// The record [`Self::write`] stores.
+    pub fn bytes(base: &str, shipped: &str) -> Result<Vec<u8>, ScaffoldError> {
         let pending = Self {
             old_sha256: hash::sha256_hex(base.as_bytes()),
             new_sha256: hash::sha256_hex(shipped.as_bytes()),
             shipped: shipped.to_string(),
         };
-        write_record(root, &path(dest), &serde_json::to_vec_pretty(&pending)?)
+        Ok(serde_json::to_vec_pretty(&pending)?)
     }
 }

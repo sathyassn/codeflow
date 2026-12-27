@@ -439,6 +439,19 @@ fn run(base: &Path, case: &Run) -> Outcome {
     (case.setup)(&root, &home);
     let export = dir.path().join("update.diff");
     let mut args: Vec<String> = case.args.clone();
+    if args == ["update"] {
+        for form in [&["update", "--plan"][..], &["update", "--plan", "--json"]] {
+            let out = codeflow_command(&root, &home, form)
+                .output()
+                .expect("codeflow runs");
+            let all = text(&out);
+            assert!(
+                !all.contains(CANARY),
+                "{}: {form:?} printed it:\n{all}",
+                case.name
+            );
+        }
+    }
     if !args.iter().any(|arg| arg == "--pin") {
         args.extend(["--diff".into(), export.to_string_lossy().to_string()]);
     }

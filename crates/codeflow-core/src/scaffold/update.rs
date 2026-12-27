@@ -67,6 +67,7 @@ use crate::hooks::policy_schema::DEPRECATED_KEYS;
 use crate::shown;
 
 mod pending;
+pub mod plan;
 use pending::PendingResolution;
 
 /// Options for [`update`].
@@ -328,32 +329,7 @@ fn update_writes(
         Shown::version(&opts.binary_version),
         Shown::fixed(state.tier.as_str())
     ));
-    // Validate every outstanding resolution before writing anything, including
-    // state, reports and files that precede the conflicted entry in the manifest.
-    // Include old entries so pruning cannot discard an unresolved proposal.
-    let managed: std::collections::BTreeSet<_> = installed
-        .files
-        .iter()
-        .filter(|(_, file)| file.ownership == Ownership::Managed)
-        .map(|(dest, _)| dest.as_str())
-        .chain(
-            manifest
-                .entries
-                .iter()
-                .filter(|entry| {
-                    entry.ownership == Ownership::Managed
-                        && entry.applies(state.tier, &state.permission_preset)
-                })
-                .map(|entry| entry.dest.as_str()),
-        )
-        .filter(|dest| !ignore.is_ignored(dest))
-        .collect();
-    let mut resolved = Vec::new();
-    for dest in managed {
-        if let Some(pending) = PendingResolution::read(root, dest, &installed)? {
-            resolved.push((dest.to_string(), pending));
-        }
-    }
+    let resolved = resolved_conflicts(root, &manifest, &state, &ignore, &installed)?;
     for (dest, pending) in &resolved {
         Baseline::write(root, dest, &pending.shipped)?;
         // `read` requires a manifest entry with a known shipped hash.
@@ -463,6 +439,45 @@ fn update_writes(
     }
 
     Ok(report)
+}
+
+/// The conflicts a person has resolved since the last update, by path.
+///
+/// Validates every outstanding resolution before anything is written,
+/// including state, reports and files that precede the conflicted entry in
+/// the manifest. Old entries are included, so pruning cannot discard an
+/// unresolved proposal.
+fn resolved_conflicts(
+    root: &Path,
+    manifest: &ScaffoldManifest,
+    state: &ProjectState,
+    ignore: &ScaffoldConfig,
+    installed: &InstalledManifest,
+) -> Result<Vec<(String, PendingResolution)>, ScaffoldError> {
+    let managed: std::collections::BTreeSet<_> = installed
+        .files
+        .iter()
+        .filter(|(_, file)| file.ownership == Ownership::Managed)
+        .map(|(dest, _)| dest.as_str())
+        .chain(
+            manifest
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.ownership == Ownership::Managed
+                        && entry.applies(state.tier, &state.permission_preset)
+                })
+                .map(|entry| entry.dest.as_str()),
+        )
+        .filter(|dest| !ignore.is_ignored(dest))
+        .collect();
+    let mut resolved = Vec::new();
+    for dest in managed {
+        if let Some(pending) = PendingResolution::read(root, dest, installed)? {
+            resolved.push((dest.to_string(), pending));
+        }
+    }
+    Ok(resolved)
 }
 
 /// The shipped CI workflow whose secret-scan job must run nothing but the
@@ -575,6 +590,36 @@ fn scan_order(workflow: &str) -> ScanOrder {
 /// exempt and the rules apply by transition from here. A project with no
 /// record, no commit, or a recorded baseline is left alone.
 fn record_work_records_baseline(root: &Path) -> Result<Option<Shown>, ScaffoldError> {
+    write_marker(root, work_records_baseline(root, None)?)
+}
+
+/// Writes the project state a marker step computed; returns its note.
+fn write_marker(
+    root: &Path,
+    marker: Option<(String, Shown)>,
+) -> Result<Option<Shown>, ScaffoldError> {
+    let Some((next, note)) = marker else {
+        return Ok(None);
+    };
+    write_record(root, PROJECT_TOML, next.as_bytes())?;
+    Ok(Some(note))
+}
+
+/// The project state a marker step edits: `text`, or the file when `None`.
+fn state_input(text: Option<&str>, path: &Path) -> Result<String, ScaffoldError> {
+    text.map_or_else(
+        || std::fs::read_to_string(path).map_err(|e| ScaffoldError::io(path, e)),
+        |text| Ok(text.to_string()),
+    )
+}
+
+/// The project state with the migration baseline, and the note for the
+/// report, from `text` or the file; `None` when nothing is to be recorded.
+/// Writes nothing.
+fn work_records_baseline(
+    root: &Path,
+    text: Option<&str>,
+) -> Result<Option<(String, Shown)>, ScaffoldError> {
     use crate::workgraph::lifecycle::{recorded_baseline, Graph, BASELINE_KEY};
     // The readers' own errors quote what the records and the state file
     // hold (a YAML diagnostic quotes the frontmatter), so each is named by
@@ -619,7 +664,7 @@ fn record_work_records_baseline(root: &Path) -> Result<Option<Shown>, ScaffoldEr
         .map_err(|_| ScaffoldError::Git(Shown::fixed("cannot read migration commit")))?
         .id();
     let path = ProjectState::path(root);
-    let text = std::fs::read_to_string(&path).map_err(|e| ScaffoldError::io(&path, e))?;
+    let text = state_input(text, &path)?;
     let mut table: toml::Table = toml::from_str(&text).map_err(|e| {
         ScaffoldError::invalid(
             Shown::path(&path),
@@ -636,12 +681,12 @@ fn record_work_records_baseline(root: &Path) -> Result<Option<Shown>, ScaffoldEr
             Shown::fixed("the project state could not be written as TOML"),
         )
     })?;
-    write_record(root, PROJECT_TOML, next.as_bytes())?;
-    Ok(Some(shown!(
+    let note = shown!(
         "recorded {} = {}: work-record rules apply to records changed after this commit",
         Shown::fixed(BASELINE_KEY),
         Shown::object_id(head)
-    )))
+    );
+    Ok(Some((next, note)))
 }
 
 /// The report line for the size rule's default (TSK-323): a project that
@@ -666,12 +711,21 @@ fn size_rule_note(root: &Path, state: &ProjectState) -> Option<Shown> {
 /// records only warn without the section; every later record must state
 /// it. A marker already present, in any shape, is left as written.
 pub(crate) fn record_outcome_marker(root: &Path) -> Result<Option<Shown>, ScaffoldError> {
+    write_marker(root, outcome_marker(root, None)?)
+}
+
+/// The project state with the Outcome marker, and the note for the report,
+/// from `text` or the file; `None` when it holds one. Writes nothing.
+fn outcome_marker(
+    root: &Path,
+    text: Option<&str>,
+) -> Result<Option<(String, Shown)>, ScaffoldError> {
     use crate::workgraph::outcome::{present_uids, with_marker, MARKER_KEY};
     // The readers' own errors quote record paths and what the records hold,
     // so each is named by a fixed text and the command that shows the
     // detail (TSK-1029).
     let path = ProjectState::path(root);
-    let text = std::fs::read_to_string(&path).map_err(|e| ScaffoldError::io(&path, e))?;
+    let text = state_input(text, &path)?;
     let table: toml::Table = toml::from_str(&text).map_err(|e| {
         ScaffoldError::invalid(
             Shown::path(&path),
@@ -716,14 +770,14 @@ pub(crate) fn record_outcome_marker(root: &Path) -> Result<Option<Shown>, Scaffo
                 Shown::fixed("the project state could not be written as TOML"),
             )
         })?;
-    write_record(root, PROJECT_TOML, next.as_bytes())?;
-    Ok(Some(shown!(
+    let note = shown!(
         "recorded {} with {} present record(s){}: they warn without an `## Outcome` section, and every later open task or epic must state one",
         Shown::fixed(MARKER_KEY),
         Shown::count(uids.len()),
         head.map(|head| shown!(" at {}", Shown::object_id(head)))
             .unwrap_or_default()
-    )))
+    );
+    Ok(Some((next, note)))
 }
 
 /// Policy values a released binary no longer accepts, rewritten to their
@@ -1157,11 +1211,8 @@ fn update_entry(
     Ok(())
 }
 
-/// Additive key sync for schema-versioned, user-owned JSON (policy.json):
-/// keys present in the new shipped default but absent from BOTH the user's
-/// file and the old shipped default (baseline) are added with their default
-/// values. User values are never mutated; deliberate deletions (key existed
-/// in the old default) are respected.
+/// Applies [`synced_json`]: refreshes the shipped-default baseline and the
+/// record either way, and writes the file when a key changed.
 fn sync_user_owned_json(
     root: &Path,
     entry: &ManifestEntry,
@@ -1174,11 +1225,36 @@ fn sync_user_owned_json(
     let dest_path = root.join(&entry.dest);
     let current_text =
         std::fs::read_to_string(&dest_path).map_err(|e| ScaffoldError::io(&dest_path, e))?;
-    let mut user: serde_json::Value = serde_json::from_str(&current_text)?;
+    let baseline = Baseline::read(root, &entry.dest)?;
+    let (next, notes) = synced_json(entry, &current_text, baseline.as_deref(), rendered, raw)?;
+    Baseline::write(root, &entry.dest, rendered)?;
+    record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
+    let Some(next) = next else {
+        report.file_with_notes(&entry.dest, Action::Skipped, notes);
+        return Ok(());
+    };
+    write_file(&dest_path, next.as_bytes())?;
+    push_diff(diffs, &entry.dest, &current_text, &next, rendered, raw);
+    report.file_with_notes(&entry.dest, Action::KeysAdded, notes);
+    Ok(())
+}
+
+/// Additive key sync for schema-versioned, user-owned JSON (policy.json):
+/// keys present in the new shipped default but absent from BOTH the user's
+/// file and the old shipped default (`baseline`) are added with their default
+/// values. User values are never mutated; deliberate deletions (key existed
+/// in the old default) are respected. Returns the text to write, `None` when
+/// no key changes, and the report's notes. Writes nothing.
+fn synced_json(
+    entry: &ManifestEntry,
+    current_text: &str,
+    baseline: Option<&str>,
+    rendered: &str,
+    raw: Option<Shipped<'_>>,
+) -> Result<(Option<String>, Vec<Shown>), ScaffoldError> {
+    let mut user: serde_json::Value = serde_json::from_str(current_text)?;
     let new_default: serde_json::Value = serde_json::from_str(rendered)?;
-    let old_default: Option<serde_json::Value> = Baseline::read(root, &entry.dest)?
-        .map(|t| serde_json::from_str(&t))
-        .transpose()?;
+    let old_default: Option<serde_json::Value> = baseline.map(serde_json::from_str).transpose()?;
 
     let mut added: Vec<String> = vec![];
     let mut moved: Vec<MovedDefault> = vec![];
@@ -1216,10 +1292,6 @@ fn sync_user_owned_json(
 
     let migrated = migrate_policy_values(&entry.dest, &mut user);
 
-    // Refresh the shipped-default baseline and record either way.
-    Baseline::write(root, &entry.dest, rendered)?;
-    record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
-
     if added.is_empty() && migrated.is_empty() && moved.is_empty() {
         let mut notes = vec![Shown::fixed(
             "user-owned: values never mutated; no new default keys",
@@ -1233,8 +1305,7 @@ fn sync_user_owned_json(
                 "no shipped-default baseline existed; key sync starts from this version",
             ));
         }
-        report.file_with_notes(&entry.dest, Action::Skipped, notes);
-        return Ok(());
+        return Ok((None, notes));
     }
 
     // schema_version awareness: carry the new default's schema_version when
@@ -1273,7 +1344,7 @@ fn sync_user_owned_json(
     let preserved = if migrated_any {
         None
     } else {
-        preserving_edit(&current_text, &user, &added, &moved, schema_advanced)
+        preserving_edit(current_text, &user, &added, &moved, schema_advanced)
     };
     let next = if let Some(text) = preserved {
         text
@@ -1282,10 +1353,7 @@ fn sync_user_owned_json(
         text.push('\n');
         text
     };
-    write_file(&dest_path, next.as_bytes())?;
-    push_diff(diffs, &entry.dest, &current_text, &next, rendered, raw);
-    report.file_with_notes(&entry.dest, Action::KeysAdded, notes);
-    Ok(())
+    Ok((Some(next), notes))
 }
 
 /// The report line for an update that compared with an earlier release's
@@ -1635,9 +1703,54 @@ fn prune_orphans(
     installed: &mut InstalledManifest,
     report: &mut Report,
 ) -> Result<(), ScaffoldError> {
+    for dest in orphans(manifest, ignore, installed) {
+        let step = orphan_step(root, &dest, &installed.files[&dest])?;
+        let (action, note) = match step {
+            OrphanStep::UnsafePath => {
+                report.file(&dest, Action::Skipped);
+                continue;
+            }
+            OrphanStep::Linked(note) => {
+                report.file_with_notes(&dest, Action::Skipped, vec![note]);
+                continue;
+            }
+            OrphanStep::Remove => {
+                let dest_path = root.join(&dest);
+                if dest_path.exists() {
+                    remove_beneath_root(root, &dest)?;
+                    remove_empty_ancestors(root, &dest_path);
+                }
+                (
+                    Action::Removed,
+                    "no longer shipped; unmodified managed file removed",
+                )
+            }
+            OrphanStep::KeepModified => (Action::KeptUserModified, KEPT_MODIFIED_ORPHAN),
+            OrphanStep::KeepUnowned => (Action::Skipped, KEPT_UNOWNED_ORPHAN),
+        };
+        Baseline::remove(root, &dest)?;
+        if action == Action::Removed {
+            remove_empty_ancestors(root, &Baseline::path(root, &dest));
+        }
+        installed.files.remove(&dest);
+        report.file_with_notes(&dest, action, vec![Shown::fixed(note)]);
+    }
+    Ok(())
+}
+
+const KEPT_MODIFIED_ORPHAN: &str =
+    "no longer shipped; your modified copy kept and no longer managed";
+const KEPT_UNOWNED_ORPHAN: &str = "no longer shipped; file kept (not codeflow-owned to remove)";
+
+/// The recorded files no entry of the new manifest names.
+fn orphans(
+    manifest: &ScaffoldManifest,
+    ignore: &ScaffoldConfig,
+    installed: &InstalledManifest,
+) -> Vec<String> {
     let shipped: std::collections::BTreeSet<&str> =
         manifest.entries.iter().map(|e| e.dest.as_str()).collect();
-    let orphans: Vec<String> = installed
+    installed
         .files
         .keys()
         // A path matched by `[scaffold] ignore` is the user's to manage: never
@@ -1645,78 +1758,55 @@ fn prune_orphans(
         // it — its record simply lingers, inert, until the glob is removed.
         .filter(|dest| !shipped.contains(dest.as_str()) && !ignore.is_ignored(dest))
         .cloned()
-        .collect();
+        .collect()
+}
 
-    for dest in orphans {
-        // A tampered installed manifest could carry an absolute or `..`-escaping
-        // `dest`; `root.join` on it would resolve OUTSIDE the repo, and pruning
-        // would then delete an arbitrary hash-matching file. Never touch an
-        // unsafe path — report it so the tamper is visible (codex pre-flip
-        // review: arbitrary out-of-repo deletion via a tampered manifest).
-        if !is_safe_relative_dest(&dest) {
-            report.file(&dest, Action::Skipped);
-            continue;
-        }
-        // Also refuse a dest that traverses a symlink on disk: a pre-planted
-        // leaf or ancestor link would turn an orphan prune into an out-of-repo
-        // delete. Report the tamper (visible, never silent), never follow it.
-        if let Err(e) = guard_beneath_root(root, Path::new(&dest)) {
-            report.file_with_notes(&dest, Action::Skipped, vec![Shown::from(&e)]);
-            continue;
-        }
-        let file = installed.files[&dest].clone();
-        let dest_path = root.join(&dest);
+/// What update does with one orphan. All but the first two also drop its
+/// baseline and its record.
+enum OrphanStep {
+    /// A recorded path that leaves the project; never touched.
+    UnsafePath,
+    /// A path through a symlink; never followed. Holds the reason.
+    Linked(Shown),
+    /// Unmodified, or already gone: remove what is there.
+    Remove,
+    /// Managed and modified: keep the file.
+    KeepModified,
+    /// Managed by region, or user-owned: it may hold user content outside a
+    /// codeflow block, so it is never deleted.
+    KeepUnowned,
+}
 
-        if file.ownership == Ownership::Managed {
-            let unmodified = match std::fs::read_to_string(&dest_path) {
-                Ok(current) => hash::sha256_hex(current.as_bytes()) == file.sha256,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
-                Err(e) => return Err(ScaffoldError::io(&dest_path, e)),
-            };
-            if unmodified {
-                if dest_path.exists() {
-                    remove_beneath_root(root, &dest)?;
-                    remove_empty_ancestors(root, &dest_path);
-                }
-                let baseline_path = Baseline::path(root, &dest);
-                Baseline::remove(root, &dest)?;
-                remove_empty_ancestors(root, &baseline_path);
-                installed.files.remove(&dest);
-                report.file_with_notes(
-                    &dest,
-                    Action::Removed,
-                    vec![Shown::fixed(
-                        "no longer shipped; unmodified managed file removed",
-                    )],
-                );
-                continue;
-            }
-            // User-modified: keep the file, stop managing it.
-            Baseline::remove(root, &dest)?;
-            installed.files.remove(&dest);
-            report.file_with_notes(
-                &dest,
-                Action::KeptUserModified,
-                vec![Shown::fixed(
-                    "no longer shipped; your modified copy kept and no longer managed",
-                )],
-            );
-            continue;
-        }
-
-        // managed-region / user-owned: never delete a file that may hold user
-        // content outside a codeflow block — just stop managing it.
-        Baseline::remove(root, &dest)?;
-        installed.files.remove(&dest);
-        report.file_with_notes(
-            &dest,
-            Action::Skipped,
-            vec![Shown::fixed(
-                "no longer shipped; file kept (not codeflow-owned to remove)",
-            )],
-        );
+/// Decides the step for one orphan and writes nothing.
+fn orphan_step(root: &Path, dest: &str, file: &InstalledFile) -> Result<OrphanStep, ScaffoldError> {
+    // A tampered installed manifest could carry an absolute or `..`-escaping
+    // `dest`; `root.join` on it would resolve OUTSIDE the repo, and pruning
+    // would then delete an arbitrary hash-matching file. Never touch an
+    // unsafe path — report it so the tamper is visible (codex pre-flip
+    // review: arbitrary out-of-repo deletion via a tampered manifest).
+    if !is_safe_relative_dest(dest) {
+        return Ok(OrphanStep::UnsafePath);
     }
-    Ok(())
+    // Also refuse a dest that traverses a symlink on disk: a pre-planted
+    // leaf or ancestor link would turn an orphan prune into an out-of-repo
+    // delete. Report the tamper (visible, never silent), never follow it.
+    if let Err(e) = guard_beneath_root(root, Path::new(dest)) {
+        return Ok(OrphanStep::Linked(Shown::from(&e)));
+    }
+    if file.ownership != Ownership::Managed {
+        return Ok(OrphanStep::KeepUnowned);
+    }
+    let dest_path = root.join(dest);
+    let unmodified = match std::fs::read_to_string(&dest_path) {
+        Ok(current) => hash::sha256_hex(current.as_bytes()) == file.sha256,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => return Err(ScaffoldError::io(&dest_path, e)),
+    };
+    Ok(if unmodified {
+        OrphanStep::Remove
+    } else {
+        OrphanStep::KeepModified
+    })
 }
 
 /// Removes now-empty ancestor directories of `file`, up to (not including)

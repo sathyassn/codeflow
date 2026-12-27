@@ -157,6 +157,21 @@ enum Command {
         /// on the default branch.
         #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only"])]
         lighter_rules: bool,
+        /// Only print which files an update would add, change, delete or keep
+        /// because the project changed them, one line for each and the counts
+        /// last. Nothing is written or downloaded, so it runs in a read-only
+        /// session. Exits 0 also when there is something to change or a file
+        /// conflicts, and 1 when no plan can be made.
+        #[arg(long, conflicts_with_all = ["pin", "force", "diff", "portal_only", "lighter_rules"])]
+        plan: bool,
+        /// The version the plan is for. A binary carries only the files of its
+        /// own version, so for any other the command prints no plan, names the
+        /// binary to use and exits 1.
+        #[arg(long, value_name = "VERSION", requires = "plan")]
+        to: Option<String>,
+        /// Print the plan as one JSON document.
+        #[arg(long, requires = "plan")]
+        json: bool,
     },
     /// Claude-layer hooks, wired by the settings presets (charter §3.3).
     Hook(cmd::hook::HookArgs),
@@ -314,6 +329,33 @@ fn update(
         std::process::exit(2);
     }
     Ok(())
+}
+
+/// `codeflow update --plan`: print what an update would do and write
+/// nothing. Returns the exit code.
+fn plan_update(
+    assets: &embedded::EmbeddedAssets,
+    cwd: &std::path::Path,
+    to: Option<&str>,
+    json: bool,
+) -> i32 {
+    use scaffold::update::plan;
+    let planned = match to.and_then(|to| plan::other_version(to, BINARY_VERSION)) {
+        Some(refusal) => Err(refusal),
+        None => plan::plan(assets, cwd, BINARY_VERSION).map_err(|e| scaffold::Shown::from(&e)),
+    };
+    match planned {
+        Ok(plan) if json => cmd::say(&plan.json()),
+        Ok(plan) => plan.lines().iter().for_each(cmd::say),
+        Err(error) => {
+            cmd::warn(&codeflow_core::shown!(
+                "codeflow update --plan: error: {}",
+                error
+            ));
+            return 1;
+        }
+    }
+    0
 }
 
 fn update_portal_only(
@@ -507,6 +549,27 @@ fn warn_on_version_skew(command: &Command, cwd: &std::path::Path) {
     }
 }
 
+/// The forms of `codeflow update` that leave the user registry alone; `None`
+/// for every other command. A plan writes nothing anywhere.
+fn update_without_registry(
+    command: &Command,
+    assets: &embedded::EmbeddedAssets,
+    cwd: &std::path::Path,
+) -> Option<anyhow::Result<()>> {
+    match command {
+        Command::Update {
+            portal_only: true, ..
+        } => Some(update_portal_only(assets, cwd)),
+        Command::Update {
+            plan: true,
+            to,
+            json,
+            ..
+        } => std::process::exit(plan_update(assets, cwd, to.as_deref(), *json)),
+        _ => None,
+    }
+}
+
 fn run() -> anyhow::Result<()> {
     // Lock descriptors an enclosing `codeflow reserve` handed over become
     // close-on-exec before any thread or child starts (TSK-1128).
@@ -523,14 +586,8 @@ fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let cwd = std::env::current_dir()?;
     let assets = embedded::EmbeddedAssets;
-    if matches!(
-        cli.command,
-        Command::Update {
-            portal_only: true,
-            ..
-        }
-    ) {
-        return update_portal_only(&assets, &cwd);
+    if let Some(result) = update_without_registry(&cli.command, &assets, &cwd) {
+        return result;
     }
 
     warn_on_version_skew(&cli.command, &cwd);
