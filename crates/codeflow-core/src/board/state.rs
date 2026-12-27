@@ -56,6 +56,16 @@ fn too_old(what: &str, at: Option<i64>, as_of: Option<i64>) -> Option<String> {
     }
 }
 
+/// Why evidence given at `at` cannot count against the task at `as_of`
+/// either: it is dated after `as_of`, or it is not known to be at or before
+/// it. Green or red, such evidence never decides.
+fn not_before_as_of(what: &str, at: Option<i64>, as_of: Option<i64>) -> Option<String> {
+    match (at, as_of) {
+        (Some(at), Some(now)) if at <= now => None,
+        _ => too_old(what, at, as_of),
+    }
+}
+
 /// The facts of one task that the rules read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskFacts {
@@ -207,11 +217,20 @@ pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
             }
         }
         Ok(Some(commit)) => {
-            known_no = true;
-            reasons.push(reason(
-                ReasonKey::ApprovalNotHead,
-                format!("approved {commit}, branch head {head}"),
-            ));
+            if let Some(why) = not_before_as_of(
+                &format!("the approval of {commit}"),
+                task.approved_at,
+                task.as_of,
+            ) {
+                unknown = true;
+                reasons.push(reason(ReasonKey::SourceOld, why));
+            } else {
+                known_no = true;
+                reasons.push(reason(
+                    ReasonKey::ApprovalNotHead,
+                    format!("approved {commit}, branch head {head}"),
+                ));
+            }
         }
         Ok(None) => {
             known_no = true;
@@ -233,19 +252,29 @@ pub fn ready_to_merge(task: &TaskFacts) -> (Option<bool>, Vec<Reason>) {
                 reasons.push(reason(ReasonKey::SourceOld, why));
             }
         }
-        Ok(Some(run)) if covers(&run.commit) => {
-            known_no = true;
-            reasons.push(reason(
-                ReasonKey::FullTestFailed,
-                format!("full test of {head} failed"),
-            ));
-        }
+        // A red run, or one of another commit, counts only when it is
+        // known to be at or before as_of.
         Ok(Some(run)) => {
-            known_no = true;
-            reasons.push(reason(
-                ReasonKey::FullTestNotHead,
-                format!("full test ran on {}, branch head {head}", run.commit),
-            ));
+            if let Some(why) = not_before_as_of(
+                &format!("the full test of {}", run.commit),
+                run.at,
+                task.as_of,
+            ) {
+                unknown = true;
+                reasons.push(reason(ReasonKey::SourceOld, why));
+            } else if covers(&run.commit) {
+                known_no = true;
+                reasons.push(reason(
+                    ReasonKey::FullTestFailed,
+                    format!("full test of {head} failed"),
+                ));
+            } else {
+                known_no = true;
+                reasons.push(reason(
+                    ReasonKey::FullTestNotHead,
+                    format!("full test ran on {}, branch head {head}", run.commit),
+                ));
+            }
         }
         Ok(None) => {
             known_no = true;
@@ -819,6 +848,50 @@ mod tests {
             .iter()
             .any(|r| r.key == ReasonKey::SourceOld && r.detail.contains("no time")));
         assert_eq!(task_state(&task).unwrap().value, State::Unknown);
+    }
+
+    #[test]
+    fn a_red_run_or_another_approval_after_as_of_does_not_count_either() {
+        let mut task = on_branch("bbbb");
+        task.approved = Ok(Some("bbbb".to_string()));
+        let red = |at| {
+            Ok(Some(FullTest {
+                commit: "bbbb".to_string(),
+                passed: false,
+                at,
+            }))
+        };
+        task.full_test = red(Some(NOW));
+        assert_eq!(
+            ready_to_merge(&task).0,
+            Some(false),
+            "a red run at as_of counts"
+        );
+        for at in [Some(NOW + 1), None] {
+            task.full_test = red(at);
+            let (ready, reasons) = ready_to_merge(&task);
+            assert_eq!(ready, None, "{at:?}");
+            assert!(reasons.iter().any(|r| r.key == ReasonKey::SourceOld));
+            assert!(!reasons.iter().any(|r| r.key == ReasonKey::FullTestFailed));
+        }
+        // A run of another commit, and an approval of another commit, after
+        // as_of.
+        task.full_test = Ok(Some(FullTest {
+            commit: "aaaa".to_string(),
+            passed: true,
+            at: Some(NOW + 1),
+        }));
+        assert_eq!(ready_to_merge(&task).0, None);
+        task.full_test = Ok(Some(FullTest {
+            commit: "bbbb".to_string(),
+            passed: true,
+            at: Some(NOW),
+        }));
+        task.approved = Ok(Some("aaaa".to_string()));
+        task.approved_at = Some(NOW + 1);
+        let (ready, reasons) = ready_to_merge(&task);
+        assert_eq!(ready, None);
+        assert!(!reasons.iter().any(|r| r.key == ReasonKey::ApprovalNotHead));
     }
 
     #[test]
