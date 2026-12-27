@@ -3,13 +3,14 @@
 //! `FETCH_HEAD`. `work start --no-fetch` reports it so a caller can apply
 //! its own age limit; CodeFlow sets none.
 
+use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use git2::Repository;
 
-/// The largest `FETCH_HEAD` read; a longer file is judged by its first part.
+/// The largest `FETCH_HEAD` read; a longer one leaves the age unknown.
 const FETCH_HEAD_LIMIT: u64 = 1024 * 1024;
 
 /// One branch as this clone holds it.
@@ -19,28 +20,53 @@ pub struct HeldCopy {
     pub name: String,
     /// The full ref read, such as `refs/remotes/origin/main`.
     pub reference: String,
+    /// The remote whose tracking ref this is; `None` for a local branch.
+    pub remote: Option<String>,
     /// The commit the ref names; `None` when the ref is absent.
     pub commit: Option<String>,
     /// Seconds since the Unix epoch of the ref's newest reflog entry: when
     /// this clone last changed it. `None` without a reflog.
     pub updated_at: Option<u64>,
-    /// Seconds since the Unix epoch when `FETCH_HEAD` was last written: the
-    /// last fetch of any ref. `None` when nothing was ever fetched.
+    /// Seconds since the Unix epoch when `FETCH_HEAD` was last written, read
+    /// only for a remote's tracking ref. `None` when it is not read or not
+    /// there.
     pub fetched_at: Option<u64>,
-    /// Whether that last fetch brought this branch at the commit held now.
+    /// Whether `FETCH_HEAD` holds exactly one row for this branch, from this
+    /// remote's address, at the commit the tracking ref holds now, and rows
+    /// of no other remote.
     pub fetch_named_it: bool,
+    /// Why the age is unknown although `FETCH_HEAD` is there: it names the
+    /// branch twice, holds rows of more than one remote, is cut short, or
+    /// cannot be read as text.
+    pub age_problem: Option<String>,
 }
 
 impl HeldCopy {
-    /// The age of the copy at `now` and what it is measured from: the last
-    /// fetch when that fetch named this branch at its present commit, else
-    /// the newest reflog entry, else unknown.
+    /// The age of the copy at `now` and what it is measured from: the time
+    /// `FETCH_HEAD` was written, when it names this branch as
+    /// [`HeldCopy::fetch_named_it`] says; else the newest reflog entry; else
+    /// unknown. An [`HeldCopy::age_problem`] leaves it unknown.
     #[must_use]
     pub fn age(&self, now: u64) -> (Option<u64>, Option<&'static str>) {
+        if self.age_problem.is_some() {
+            return (None, None);
+        }
         match (self.fetch_named_it, self.fetched_at, self.updated_at) {
             (true, Some(at), _) => (Some(now.saturating_sub(at)), Some("last_fetch")),
             (_, _, Some(at)) => (Some(now.saturating_sub(at)), Some("reflog")),
             _ => (None, None),
+        }
+    }
+
+    /// The time the age is measured from, for each basis of
+    /// [`HeldCopy::age`]: the modification time of the `FETCH_HEAD` file,
+    /// or the time written in the newest reflog entry.
+    #[must_use]
+    pub fn measured_from(basis: Option<&str>) -> Option<&'static str> {
+        match basis {
+            Some("last_fetch") => Some("fetch_head_file_time"),
+            Some("reflog") => Some("reflog_entry_time"),
+            _ => None,
         }
     }
 }
@@ -53,25 +79,33 @@ impl HeldCopy {
 ///
 /// # Errors
 ///
-/// Returns why the ref, its reflog or `FETCH_HEAD` cannot be read. An absent
-/// ref, reflog or `FETCH_HEAD` is no error.
+/// Returns why the ref, its reflog or `FETCH_HEAD` cannot be read, or that
+/// one of them is no regular file. An absent ref, reflog or `FETCH_HEAD` is
+/// no error.
 pub fn held_copy(repo: &Repository, name: &str) -> Result<HeldCopy, String> {
-    let reference = full_ref(repo, name)?;
+    let (reference, remote) = full_ref(repo, name)?;
     let commit = ref_commit(repo, &reference)?;
     let updated_at = newest_reflog_time(repo, &reference)?;
-    let (fetched_at, fetch_named_it) = last_fetch(
-        repo,
-        super::work_start::logical_target(name),
-        commit.as_deref(),
-    )?;
-    Ok(HeldCopy {
+    let mut copy = HeldCopy {
         name: name.to_string(),
         reference,
+        remote,
         commit,
         updated_at,
-        fetched_at,
-        fetch_named_it,
-    })
+        ..HeldCopy::default()
+    };
+    if let (Some(remote), Some(commit)) = (copy.remote.clone(), copy.commit.clone()) {
+        let branch = copy
+            .reference
+            .strip_prefix(&format!("refs/remotes/{remote}/"))
+            .unwrap_or_default()
+            .to_string();
+        let fetch = last_fetch(repo, &remote, &branch, &commit)?;
+        copy.fetched_at = fetch.at;
+        copy.fetch_named_it = fetch.named;
+        copy.age_problem = fetch.problem;
+    }
+    Ok(copy)
 }
 
 /// The part of a reflog read: its newest entry is its last line.
@@ -225,9 +259,14 @@ fn ref_commit(repo: &Repository, reference: &str) -> Result<Option<String>, Stri
     }
 }
 
-fn full_ref(repo: &Repository, name: &str) -> Result<String, String> {
+/// The full ref `name` reads and the remote it tracks, if any.
+fn full_ref(repo: &Repository, name: &str) -> Result<(String, Option<String>), String> {
+    if let Some(rest) = name.strip_prefix("refs/remotes/") {
+        let remote = rest.split_once('/').map(|(remote, _)| remote.to_string());
+        return Ok((name.to_string(), remote));
+    }
     if name.starts_with("refs/") {
-        return Ok(name.to_string());
+        return Ok((name.to_string(), None));
     }
     let local = format!("refs/heads/{name}");
     if let Some((remote, _)) = name.split_once('/') {
@@ -246,90 +285,184 @@ fn full_ref(repo: &Repository, name: &str) -> Result<String, String> {
         if configured
             || (ref_commit(repo, &local)?.is_none() && ref_commit(repo, &tracking)?.is_some())
         {
-            return Ok(tracking);
+            return Ok((tracking, Some(remote.to_string())));
         }
     }
-    Ok(local)
+    Ok((local, None))
 }
 
-/// When `FETCH_HEAD` was last written, and whether it names `branch` at
-/// `commit`. A linked worktree keeps its own `FETCH_HEAD`, so both it and
-/// the common one are read and the newer counts.
+/// What the last `FETCH_HEAD` says about one remote branch.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Fetch {
+    at: Option<u64>,
+    named: bool,
+    problem: Option<String>,
+}
+
+/// When `FETCH_HEAD` was last written, and whether it names `branch` of
+/// `remote` at `commit`. A linked worktree keeps its own `FETCH_HEAD`, so
+/// both it and the common one are read and the newer counts.
 fn last_fetch(
     repo: &Repository,
+    remote: &str,
     branch: &str,
-    commit: Option<&str>,
-) -> Result<(Option<u64>, bool), String> {
-    let mut newest: Option<(u64, std::path::PathBuf)> = None;
+    commit: &str,
+) -> Result<Fetch, String> {
+    let mut newest: Option<Read> = None;
     for dir in [repo.path(), repo.commondir()] {
-        let path = dir.join("FETCH_HEAD");
-        let Some(metadata) = crate::absence::metadata_optional(&path)
-            .map_err(|error| format!("{} cannot be read: {error}", path.display()))?
-        else {
-            continue;
-        };
-        let modified = match metadata.modified() {
-            Ok(modified) => modified,
-            Err(error) => return Err(format!("{} has no time: {error}", path.display())),
-        };
-        let at = modified
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_secs());
-        let newer = match &newest {
-            Some((seen, _)) => at > *seen,
-            None => true,
-        };
-        if newer {
-            newest = Some((at, path));
+        if let Some(read) = read_regular(&dir.join("FETCH_HEAD"), Part::Head(FETCH_HEAD_LIMIT + 1))?
+        {
+            let newer = match &newest {
+                Some(seen) => read.modified > seen.modified,
+                None => true,
+            };
+            if newer {
+                newest = Some(read);
+            }
         }
     }
-    let Some((at, path)) = newest else {
-        return Ok((None, false));
+    let Some(read) = newest else {
+        return Ok(Fetch::default());
     };
-    let Some(commit) = commit else {
-        return Ok((Some(at), false));
+    let unknown = |why: String| Fetch {
+        at: read.modified,
+        named: false,
+        problem: Some(why),
     };
-    Ok((
-        Some(at),
-        names_branch(&read_fetch_head(&path)?, branch, commit),
-    ))
-}
-
-fn read_fetch_head(path: &Path) -> Result<String, String> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) => return Err(format!("{} cannot be opened: {error}", path.display())),
-    };
-    let mut text = String::new();
-    match file.take(FETCH_HEAD_LIMIT).read_to_string(&mut text) {
-        Ok(_) => Ok(text),
-        Err(error) => Err(format!("{} cannot be read: {error}", path.display())),
+    if read.bytes.len() as u64 > FETCH_HEAD_LIMIT {
+        return Ok(unknown(format!(
+            "FETCH_HEAD is longer than {FETCH_HEAD_LIMIT} bytes"
+        )));
     }
+    let text = match std::str::from_utf8(&read.bytes) {
+        Ok(text) => text,
+        Err(error) => return Ok(unknown(format!("FETCH_HEAD is not text: {error}"))),
+    };
+    let url = match repo.find_remote(remote) {
+        Ok(found) => match found.url() {
+            Ok(url) => url.to_string(),
+            Err(error) => {
+                return Ok(unknown(format!(
+                    "the address of remote '{remote}' cannot be read as text: {}",
+                    error.message()
+                )))
+            }
+        },
+        Err(error) => {
+            return Ok(unknown(format!(
+                "remote '{remote}' cannot be read: {}",
+                error.message()
+            )))
+        }
+    };
+    Ok(match judge_rows(text, &url, branch, commit) {
+        Ok(named) => Fetch {
+            at: read.modified,
+            named,
+            problem: None,
+        },
+        Err(why) => unknown(why),
+    })
 }
 
-/// Whether a `FETCH_HEAD` text names `branch` at `commit`. Each line is
-/// `<commit> TAB [not-for-merge] TAB branch '<name>' of <url>`, the format
-/// git writes; a line of another shape names nothing.
-fn names_branch(text: &str, branch: &str, commit: &str) -> bool {
-    let wanted = format!("branch '{branch}' of ");
-    text.split('\n').any(|line| {
+/// Whether a `FETCH_HEAD` text names `branch` of the remote at `url` at
+/// `commit`. Each line is `<commit> TAB [not-for-merge] TAB <what> of <url>`
+/// or `<commit> TAB [not-for-merge] TAB <url>`, as git writes it. A row
+/// counts only when its address is the remote's and its branch is `branch`.
+///
+/// # Errors
+///
+/// Returns why the text does not tell: a line of another shape, rows of
+/// more than one remote (an appended fetch), or the branch named twice.
+fn judge_rows(text: &str, url: &str, branch: &str, commit: &str) -> Result<bool, String> {
+    let wanted_url = normalized_url(url);
+    let wanted_kind = format!("branch '{branch}'");
+    let mut urls = BTreeSet::new();
+    let mut rows = Vec::new();
+    for line in text.split('\n').filter(|line| !line.is_empty()) {
         let mut fields = line.splitn(3, '\t');
-        fields.next() == Some(commit) && fields.nth(1).is_some_and(|what| what.starts_with(&wanted))
-    })
+        let (Some(sha), Some(_), Some(what)) = (fields.next(), fields.next(), fields.next()) else {
+            return Err("FETCH_HEAD has a line of another shape".to_string());
+        };
+        let (kind, row_url) = match what.split_once(" of ") {
+            Some((kind, row_url)) => (Some(kind), row_url),
+            None => (None, what),
+        };
+        let row_url = normalized_url(row_url);
+        if kind == Some(wanted_kind.as_str()) && row_url == wanted_url {
+            rows.push(sha);
+        }
+        urls.insert(row_url);
+    }
+    if urls.len() > 1 {
+        return Err(
+            "FETCH_HEAD holds rows of more than one remote, so its time is not the time of this branch's fetch"
+                .to_string(),
+        );
+    }
+    if rows.len() > 1 {
+        return Err(format!("FETCH_HEAD names {wanted_kind} more than once"));
+    }
+    Ok(rows.first() == Some(&commit))
+}
+
+/// A remote address as git writes it into `FETCH_HEAD`: without user
+/// information, trailing slashes or a trailing `.git`.
+fn normalized_url(url: &str) -> String {
+    let mut text = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host_end = rest.find('/').unwrap_or(rest.len());
+            match rest[..host_end].rfind('@') {
+                Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+                None => url.to_string(),
+            }
+        }
+        None => match (url.find('@'), url.find(':')) {
+            (Some(at), Some(colon)) if at < colon && !url[..at].contains('/') => {
+                url[at + 1..].to_string()
+            }
+            _ => url.to_string(),
+        },
+    };
+    while let Some(shorter) = text.strip_suffix('/') {
+        text = shorter.to_string();
+    }
+    if let Some(shorter) = text.strip_suffix(".git") {
+        text = shorter.to_string();
+    }
+    text
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const ORIGIN: &str = "/srv/origin.git";
+
     #[test]
-    fn fetch_head_names_a_branch_only_at_its_commit() {
-        let text =
-            "abc\t\tbranch 'main' of /remote\ndef\tnot-for-merge\tbranch 'other' of /remote\n";
-        assert!(names_branch(text, "main", "abc"));
-        assert!(names_branch(text, "other", "def"));
-        assert!(!names_branch(text, "main", "def"));
-        assert!(!names_branch(text, "mai", "abc"));
+    fn a_row_counts_only_with_the_remote_address_branch_and_commit() {
+        let one = "abc\t\tbranch 'main' of /srv/origin\n";
+        assert_eq!(judge_rows(one, ORIGIN, "main", "abc"), Ok(true));
+        assert_eq!(judge_rows(one, ORIGIN, "main", "def"), Ok(false));
+        assert_eq!(judge_rows(one, ORIGIN, "mai", "abc"), Ok(false));
+        let elsewhere = "abc\t\tbranch 'main' of /srv/other\n";
+        assert_eq!(judge_rows(elsewhere, ORIGIN, "main", "abc"), Ok(false));
+    }
+
+    #[test]
+    fn two_remotes_or_the_branch_twice_leave_the_age_unknown() {
+        let appended = "abc\t\tbranch 'main' of /srv/origin\nabc\t\tbranch 'main' of /srv/other\n";
+        assert!(judge_rows(appended, ORIGIN, "main", "abc").is_err());
+        let twice = "abc\t\tbranch 'main' of /srv/origin\ndef\t\tbranch 'main' of /srv/origin\n";
+        assert!(judge_rows(twice, ORIGIN, "main", "abc").is_err());
+        assert!(judge_rows("abc only\n", ORIGIN, "main", "abc").is_err());
+    }
+
+    #[test]
+    fn addresses_compare_as_git_writes_them() {
+        assert_eq!(normalized_url("https://u:p@host/x.git/"), "https://host/x");
+        assert_eq!(normalized_url("git@host:x.git"), "host:x");
+        assert_eq!(normalized_url("/srv/origin.git"), "/srv/origin");
     }
 
     #[test]
@@ -349,6 +482,23 @@ mod tests {
         assert!(!dir.path().join(".git/logs/refs/heads/none").exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("FETCH_HEAD");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(read_regular(&fifo, Part::Head(16)).is_err());
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(dir.path().join("target"), &link).unwrap();
+        std::fs::write(dir.path().join("target"), "x").unwrap();
+        assert!(read_regular(&link, Part::Head(16)).is_err());
+    }
+
     #[test]
     fn age_prefers_a_fetch_that_named_the_branch() {
         let copy = HeldCopy {
@@ -360,9 +510,14 @@ mod tests {
         assert_eq!(copy.age(100), (Some(10), Some("last_fetch")));
         let unnamed = HeldCopy {
             fetch_named_it: false,
-            ..copy
+            ..copy.clone()
         };
         assert_eq!(unnamed.age(100), (Some(90), Some("reflog")));
+        let unclear = HeldCopy {
+            age_problem: Some("two remotes".into()),
+            ..copy
+        };
+        assert_eq!(unclear.age(100), (None, None));
         assert_eq!(HeldCopy::default().age(100), (None, None));
     }
 }

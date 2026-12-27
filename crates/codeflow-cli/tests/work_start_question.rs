@@ -90,6 +90,28 @@ impl Fixture {
         self.parent.path().join("repo")
     }
 
+    /// A bare `origin.git` beside the repository, added as `origin` and
+    /// fetched, so `origin/main` and `FETCH_HEAD` are there.
+    fn add_origin(&self) {
+        let root = self.root();
+        let origin = self.parent.path().join("origin.git");
+        git(
+            self.parent.path(),
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                root.to_str().unwrap(),
+                origin.to_str().unwrap(),
+            ],
+        );
+        git(
+            &root,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        git(&root, &["fetch", "-q", "origin"]);
+    }
+
     /// A linked worktree `name` on a new branch `branch` from `from`.
     fn worktree(&self, name: &str, branch: &str, from: &str) -> PathBuf {
         let folder = self.parent.path().join(name);
@@ -380,6 +402,65 @@ fn an_old_copy_of_main_reports_its_age() {
         doc["main"]["age_seconds"].as_u64().unwrap() > 5 * 365 * 86_400,
         "{doc:#}"
     );
+}
+
+/// A fetch from `origin` that names `main` at the commit held now dates the
+/// copy by the time of the `FETCH_HEAD` file, and says so.
+#[test]
+fn a_fetch_from_the_remote_dates_the_copy_by_the_file_time() {
+    let fx = Fixture::new();
+    fx.add_origin();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
+    let (doc, _) = ask(&wt, "TSK-001");
+    assert_eq!(doc["main"]["name"], "origin/main", "{doc:#}");
+    assert_eq!(doc["main"]["remote"], "origin");
+    assert_eq!(doc["main"]["age_basis"], "last_fetch", "{doc:#}");
+    assert_eq!(doc["main"]["age_measured_from"], "fetch_head_file_time");
+    assert!(doc["main"]["age_problem"].is_null());
+}
+
+/// Rows of a second remote appended to `FETCH_HEAD` leave the age unknown
+/// with a reason: the file time is no longer the time of this fetch.
+#[test]
+fn rows_of_two_remotes_leave_the_age_unknown() {
+    let fx = Fixture::new();
+    fx.add_origin();
+    let root = fx.root();
+    let sha = git(&root, &["rev-parse", "origin/main"]);
+    let fetch_head = root.join(".git/FETCH_HEAD");
+    let mut text = std::fs::read_to_string(&fetch_head).unwrap();
+    text.push_str(&format!("{sha}\t\tbranch 'main' of /elsewhere/other\n"));
+    std::fs::write(&fetch_head, text).unwrap();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
+    let (doc, _) = ask(&wt, "TSK-001");
+    assert!(doc["main"]["age_seconds"].is_null(), "{doc:#}");
+    assert!(doc["main"]["age_basis"].is_null(), "{doc:#}");
+    assert!(
+        doc["main"]["age_problem"]
+            .as_str()
+            .is_some_and(|why| why.contains("more than one remote")),
+        "{doc:#}"
+    );
+}
+
+/// A row of an identically named branch from another remote does not date
+/// the copy; the reflog does.
+#[test]
+fn a_branch_of_the_same_name_from_another_remote_does_not_count() {
+    let fx = Fixture::new();
+    fx.add_origin();
+    let root = fx.root();
+    let sha = git(&root, &["rev-parse", "origin/main"]);
+    std::fs::write(
+        root.join(".git/FETCH_HEAD"),
+        format!("{sha}\t\tbranch 'main' of /elsewhere/other\n"),
+    )
+    .unwrap();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
+    let (doc, _) = ask(&wt, "TSK-001");
+    assert_eq!(doc["main"]["last_fetch_named_it"], false, "{doc:#}");
+    assert_eq!(doc["main"]["age_basis"], "reflog", "{doc:#}");
+    assert_eq!(doc["main"]["age_measured_from"], "reflog_entry_time");
 }
 
 #[test]

@@ -149,6 +149,11 @@ fn copy_json(copy: &HeldCopy, now: u64) -> Value {
         "last_fetch_named_it": copy.fetch_named_it,
         "age_seconds": age,
         "age_basis": basis,
+        // The time the age counts from: the FETCH_HEAD file time or the
+        // time in the newest reflog entry.
+        "age_measured_from": HeldCopy::measured_from(basis),
+        "age_problem": copy.age_problem,
+        "remote": copy.remote,
     })
 }
 

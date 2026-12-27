@@ -742,11 +742,28 @@ Other fields:
   `epic_line` for a line bound by the records on `main`), `merge_role`
   (`operator` for `main`, `lead` for an epic line) and `main_merge_role`
   (`operator`).
-- `target` and `main`: `known`, `ref`, `commit`, `updated_at` (the newest
-  reflog entry), `last_fetch_at`, `last_fetch_named_it`, `age_seconds` and
-  `age_basis` (`last_fetch` when the last fetch brought this branch at its
-  present commit, else `reflog`, else null). CodeFlow sets no age limit;
-  the caller applies its own.
+- `target` and `main`: `known`, `ref`, `commit`, `remote`, `updated_at`
+  (the time in the newest reflog entry), `last_fetch_at` (the time the
+  `FETCH_HEAD` file was written), `last_fetch_named_it`, `age_seconds`,
+  `age_basis`, `age_measured_from` and `age_problem`. CodeFlow sets no age
+  limit; the caller applies its own.
+  - `age_basis` is `last_fetch` only when `FETCH_HEAD` holds exactly one
+    row for this branch, from the address of this remote, at the commit the
+    tracking ref holds now, and no row of another remote. The age is then
+    counted from the time of the `FETCH_HEAD` file, and
+    `age_measured_from` is `fetch_head_file_time`.
+  - Otherwise `age_basis` is `reflog` and the age counts from the time in
+    the newest reflog entry (`reflog_entry_time`), which says when this
+    clone last changed the ref, not when it last checked it. Without a
+    reflog both are null.
+  - When `FETCH_HEAD` names the branch more than once, holds rows of more
+    than one remote, is cut short or is not text, the age is unknown:
+    `age_seconds`, `age_basis` and `age_measured_from` are null and
+    `age_problem` says why.
+  - One limit remains: rows that `git fetch --append` added from the same
+    remote cannot always be told from the last fetch, so the file time may
+    be later than the fetch that brought this branch.
+  - A local branch without a remote is dated only by its reflog.
 - `planning_level` is the project's `git.work_planning`. The answers do not
   change with it: a finding the plain form only warns about is still `no`.
 
