@@ -287,9 +287,10 @@ struct HistorySummary {
     /// Only a task such a file may be makes callers walk
     /// ([`RecordStore::summary_answers`]).
     broken: HashSet<(String, Oid)>,
-    /// True when a directory in the history is named like a task file. A
-    /// walk reads it as an unreadable record of any task
-    /// ([`RecordStore::held_at`]); the diffs here see only the files in it.
+    /// True when an entry in the history named like a task file is not a
+    /// file, such as a directory, empty or not. A walk reads it as an
+    /// unreadable record of any task ([`RecordStore::held_at`]); the diffs
+    /// here see only the files in it. Read only when `broken` is not empty.
     record_dir: bool,
     ids_seen: HashSet<Rc<str>>,
     uids_seen: HashSet<Rc<str>>,
@@ -792,11 +793,13 @@ impl<'r> RecordStore<'r> {
         }
         // Diff only `project-management/` across commits whose `pm_tree` changed
         // relative to their first parent (or root commits).
+        let mut pms: HashSet<Oid> = HashSet::new();
         for commit_oid in commits {
             let Ok(commit_pm) = self.pm_tree_of(commit_oid) else {
                 summary.has_anomaly = true;
                 return summary;
             };
+            pms.extend(commit_pm);
             let Ok(commit) = self.repo.find_commit(commit_oid) else {
                 summary.has_anomaly = true;
                 return summary;
@@ -846,9 +849,6 @@ impl<'r> RecordStore<'r> {
                     let Some(rel_bytes) = file.path_bytes() else {
                         continue;
                     };
-                    if in_record_dir(rel_bytes) {
-                        summary.record_dir = true;
-                    }
                     match task_path_from_pm_rel(rel_bytes) {
                         TaskRelPath::NotTask => {}
                         TaskRelPath::NonUtf8Epic => {
@@ -864,7 +864,55 @@ impl<'r> RecordStore<'r> {
                 }
             }
         }
+        // Only a broken record makes the summary rely on this.
+        if !summary.broken.is_empty() {
+            match self.record_dir_in(&pms) {
+                Some(found) => summary.record_dir = found,
+                None => summary.has_anomaly = true,
+            }
+        }
         summary
+    }
+
+    /// Whether a task directory of the `project-management` trees `pms`
+    /// holds an entry named like a task file that is not a file, empty
+    /// trees included, which the diffs above cannot see. Each directory is
+    /// read once; `None` when one cannot be read, as a walk could not.
+    fn record_dir_in(&self, pms: &HashSet<Oid>) -> Option<bool> {
+        let repo = self.repo;
+        let sub = |tree: &git2::Tree<'_>, name: &str| {
+            tree.get_name(name)
+                .filter(|entry| entry.kind() == Some(git2::ObjectType::Tree))
+                .map(|entry| entry.id())
+        };
+        let (mut epics_seen, mut dirs) = (HashSet::new(), HashSet::new());
+        for pm in pms {
+            let tree = repo.find_tree(*pm).ok()?;
+            dirs.extend(sub(&tree, "tasks"));
+            if let Some(epics) = sub(&tree, "epics").filter(|id| epics_seen.insert(*id)) {
+                for epic in &repo.find_tree(epics).ok()? {
+                    if epic.kind() == Some(git2::ObjectType::Tree) && epics_seen.insert(epic.id()) {
+                        dirs.extend(sub(&repo.find_tree(epic.id()).ok()?, "tasks"));
+                    }
+                }
+            }
+        }
+        for dir in dirs {
+            for entry in &repo.find_tree(dir).ok()? {
+                if entry.kind() != Some(git2::ObjectType::Blob)
+                    && crate::git::GitName::from_bytes(entry.name_bytes())
+                        .rule_text()
+                        .is_ok_and(|name| {
+                            super::work_start::record_kind_for_tree_path(&format!(
+                                "project-management/tasks/{name}"
+                            )) == Some(RecordKind::Task)
+                        })
+                {
+                    return Some(true);
+                }
+            }
+        }
+        Some(false)
     }
 
     fn outside_index(
@@ -1974,21 +2022,6 @@ fn task_path_from_pm_rel(rel_bytes: &[u8]) -> TaskRelPath {
         }
         _ => TaskRelPath::NotTask,
     }
-}
-
-/// Whether a path relative to `project-management/` lies inside a
-/// directory that `acceptance::task_entries_in` lists as a task file.
-fn in_record_dir(rel_bytes: &[u8]) -> bool {
-    let parts: Vec<&[u8]> = rel_bytes.split(|byte| *byte == b'/').collect();
-    let depth = match parts.as_slice() {
-        [b"tasks", _, _, ..] => 2,
-        [b"epics", _, b"tasks", _, _, ..] => 4,
-        _ => return false,
-    };
-    !matches!(
-        task_path_from_pm_rel(&parts[..depth].join(&b'/')),
-        TaskRelPath::NotTask
-    )
 }
 
 /// Whether a task file may name `task`, whether it parses or not: its
@@ -3829,5 +3862,77 @@ mod tests {
         let (dir, head) = made(&histories[2].1);
         let (_, walks) = answers(dir.path(), head, "TSK-200", false);
         assert_eq!(walks, 0);
+    }
+
+    /// `git mktree` with `lines` as its input, in `root`.
+    fn mktree(root: &std::path::Path, lines: &str) -> String {
+        use std::io::Write as _;
+        let mut child = crate::git::command()
+            .args(["mktree"])
+            .current_dir(root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(lines.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "git mktree");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// An empty tree named like a record, beside an unrelated broken
+    /// record, both gone before the newest commit: no diff shows the empty
+    /// tree, yet the exact walk refuses every task there, so the summary
+    /// must not answer for one.
+    #[test]
+    fn an_empty_tree_named_like_a_record_walks_beside_a_broken_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q", "-b", "main"]);
+        git(root, &["config", "user.email", "t@example.com"]);
+        git(root, &["config", "user.name", "t"]);
+        std::fs::write(root.join("README.md"), "A fixture.\n").unwrap();
+        std::fs::write(
+            root.join("broken.md"),
+            "---\nid: TSK-999\nstatus: [broken\n---\n",
+        )
+        .unwrap();
+        let readme = git(root, &["hash-object", "-w", "README.md"]);
+        let broken = git(root, &["hash-object", "-w", "broken.md"]);
+        let empty = mktree(root, "");
+        let tasks = mktree(
+            root,
+            &format!("040000 tree {empty}\tTSK-777.md\n100644 blob {broken}\tTSK-999.md\n"),
+        );
+        let records = mktree(root, &format!("040000 tree {tasks}\ttasks\n"));
+        let with = mktree(
+            root,
+            &format!(
+                "100644 blob {readme}\tREADME.md\n040000 tree {records}\tproject-management\n"
+            ),
+        );
+        let without = mktree(root, &format!("100644 blob {readme}\tREADME.md\n"));
+        let start = git(root, &["commit-tree", &without, "-m", "start"]);
+        let held = git(root, &["commit-tree", &with, "-p", &start, "-m", "held"]);
+        let gone = git(root, &["commit-tree", &without, "-p", &held, "-m", "gone"]);
+        let head = Oid::from_str(&gone).unwrap();
+
+        for id in ["TSK-100", "TSK-200", "TSK-777", "TSK-999"] {
+            let (exact, _) = answers(root, head, id, true);
+            let (summary, _) = answers(root, head, id, false);
+            assert_eq!(summary, exact, "{id}");
+        }
+        let ((recovered, _, doubt), walks) = answers(root, head, "TSK-200", false);
+        let reason = recovered.err().unwrap_or_default();
+        assert!(reason.contains("cannot be read"), "{reason}");
+        assert!(doubt.is_some_and(|doubt| doubt.contains("cannot be read")));
+        assert_eq!(walks, 2);
     }
 }
