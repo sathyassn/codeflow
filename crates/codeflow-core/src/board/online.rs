@@ -484,6 +484,7 @@ pub struct ClosureApproval {
 pub struct ClosureRequest {
     pub head: String,
     pub body: String,
+    pub reviews_heading: String,
     pub green: Result<(), String>,
     pub approvals: Vec<ClosureApproval>,
     pub changes_requested: bool,
@@ -590,6 +591,10 @@ pub fn closure_checks(
             &[("number", &number.to_string())],
             true,
         )?)?;
+        let (policy, _) = crate::hooks::policy::Policy::load_effective(root)?;
+        let reviews_heading =
+            crate::hooks::adoption::mapped_sections(&policy.git, &["Reviews".to_string()])
+                .remove(0);
         answer
             .data
             .and_then(|data| data.repository)
@@ -631,6 +636,7 @@ pub fn closure_checks(
                 ClosureRequest {
                     head: pr.head_ref_oid,
                     body: pr.body,
+                    reviews_heading,
                     green,
                     approvals,
                     changes_requested,

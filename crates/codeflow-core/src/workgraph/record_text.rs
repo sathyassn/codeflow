@@ -594,14 +594,18 @@ fn section_text(body: &str, heading: &str) -> Option<Vec<String>> {
 
 /// The reviewer named by a visible approving row for this full commit.
 #[must_use]
-pub fn reviewer_naming_commit(body: &str, commit: &str) -> Option<String> {
+pub fn reviewer_naming_commit(body: &str, heading: &str, commit: &str) -> Option<String> {
     let lines: Vec<_> = body.lines().collect();
     let scanned = scan_record(&lines);
-    let heading = "## Reviews";
-    let (start, end) = section_span(&scanned, heading)?;
-    if section_span(&scanned[end..], heading).is_some() {
+    let mut headings = scanned
+        .iter()
+        .filter_map(|line| line.heading.as_deref())
+        .filter(|name| name.eq_ignore_ascii_case(heading));
+    let name = headings.next()?;
+    if headings.next().is_some() {
         return None;
     }
+    let (start, end) = section_span(&scanned, &format!("## {name}"))?;
     scanned[start + 1..end]
         .iter()
         .filter(|line| line.kind == LineKind::Text)

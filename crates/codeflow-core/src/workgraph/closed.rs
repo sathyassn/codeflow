@@ -127,6 +127,9 @@ impl<'repo> TaskClosures<'repo> {
         if reopened_since_landing(self.repo, landing, self.tip, task)? {
             return Err("the task reopened after this landing".into());
         }
+        if witness != landing && reopened_since_landing(self.repo, witness, landing, task)? {
+            return Err("the task reopened on the line after the matched commit".into());
+        }
         let checks = host(candidate)?;
         let landed = self.record_at(landing, task)?;
         let land_commit = self
@@ -229,9 +232,11 @@ impl<'repo> TaskClosures<'repo> {
             }) {
                 return Ok((head, approval.reviewer.clone()));
             }
-            if let Some(reviewer) =
-                super::record_text::reviewer_naming_commit(&request.body, &head.to_string())
-            {
+            if let Some(reviewer) = super::record_text::reviewer_naming_commit(
+                &request.body,
+                &request.reviews_heading,
+                &head.to_string(),
+            ) {
                 return Ok((head, reviewer));
             }
         }
@@ -412,6 +417,7 @@ mod tests {
             request: Some(ClosureRequest {
                 head: head.to_string(),
                 body: String::new(),
+                reviews_heading: "Reviews".into(),
                 green: Ok(()),
                 approvals: vec![ClosureApproval { commit: head.to_string(), reviewer: "peer".into() }],
                 changes_requested: false,
@@ -431,7 +437,13 @@ mod tests {
         request.approvals[0].commit = base.to_string();
         assert!(matches!(index.assess(&record, &|_| Ok(checks.clone())), Closure::Open(_)));
         checks.request.as_mut().unwrap().body = format!(
-            "## Reviews\n\n| Reviewer | Scope | Verdict |\n| --- | --- | --- |\n| peer | {head} | approved |\n"
+            "## Reviews\n\n```md\n| peer | {head} | approved |\n```\n"
+        );
+        assert!(matches!(index.assess(&record, &|_| Ok(checks.clone())), Closure::Open(_)));
+        let request = checks.request.as_mut().unwrap();
+        request.reviews_heading = "Review notes".into();
+        request.body = format!(
+            "## review notes\n\n| Reviewer | Scope | Verdict |\n| --- | --- | --- |\n| peer | {head} | approved |\n"
         );
         assert_eq!(describe(&index.assess(&record, &|_| Ok(checks.clone()))), expected);
         assert!(matches!(

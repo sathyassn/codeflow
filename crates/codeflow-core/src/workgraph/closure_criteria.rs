@@ -63,10 +63,12 @@ pub fn closure_criteria(
                 failed |= outcome_word(&block.journey) == "failed";
                 unshown |= outcome_word(&block.journey) == "not shown";
             }
-            unshown |= block
-                .not_verified
-                .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                .any(|word| word == criterion.id);
+            let not_verified = block.not_verified.trim();
+            if !not_verified.starts_with("none:") {
+                unshown |= not_verified
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                    .any(|word| word == criterion.id);
+            }
         }
         if failed {
             findings.failed.push(criterion.id.clone());

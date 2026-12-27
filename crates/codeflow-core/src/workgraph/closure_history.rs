@@ -110,7 +110,7 @@ mod tests {
         assert!(reopened_since_landing(&repo, landed, reclosed, &current).unwrap());
         assert!(!reopened_since_landing(&repo, reclosed, reclosed, &current).unwrap());
         assert!(reopened_since_landing(&repo, reclosed, landed, &current).is_err());
-        assert!(reopened_since_landing(&repo, Oid::zero(), reclosed, &current).is_err());
+        assert!(reopened_since_landing(&repo, Oid::ZERO_SHA1, reclosed, &current).is_err());
     }
 
     #[test]
