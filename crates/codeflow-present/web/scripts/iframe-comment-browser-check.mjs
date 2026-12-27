@@ -67,15 +67,42 @@ async function moveOntoFigure(page, { x, y }) {
  * on and presses once, with no move before the press. The press opens the
  * comment chip for the figure; a press that the embedded frame receives
  * instead fails the check. Comment mode is off at the start and at the end.
+ *
+ * Comment mode moves the page (at 1280 pixels the notes panel narrows it), so
+ * the point is taken where the frame lies both before and after the move:
+ * otherwise the pointer rests over other text once Comment starts, and the
+ * press never tests the frame.
  */
 async function firstPressWithoutMove(page, comment) {
+  // The visible part of the frame, in the viewport.
+  const frameBox = () => page.evaluate(() => {
+    const frame = document.querySelector("iframe").getBoundingClientRect();
+    const clip = document.querySelector("#frame-scroll").getBoundingClientRect();
+    return {
+      left: Math.max(frame.left, clip.left, 0), right: Math.min(frame.right, clip.right, innerWidth),
+      top: Math.max(frame.top, clip.top, 0), bottom: Math.min(frame.bottom, clip.bottom, innerHeight),
+    };
+  });
+  const frameOff = () => page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents === "none");
+  const frameOn = () => page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents !== "none");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: 900 });
     await page.locator("#frame-scroll").evaluate((el) => { el.scrollTop = 80; el.scrollIntoView({ block: "center", behavior: "instant" }); });
-    const point = await page.locator("#frame-scroll").evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + 60 };
-    });
+    // Where the frame lies with Comment mode on, then off again. The C key
+    // leaves the pointer where it is and changes nothing else.
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press("c");
+    await frameOff();
+    const on = await frameBox();
+    await page.keyboard.press("c");
+    await frameOn();
+    const off = await frameBox();
+    const both = { left: Math.max(on.left, off.left) + 4, right: Math.min(on.right, off.right) - 4, top: Math.max(on.top, off.top) + 4, bottom: Math.min(on.bottom, off.bottom) - 4 };
+    if (both.left >= both.right || both.top >= both.bottom) {
+      throw new Error(`At ${width} pixels, no point lies over the frame both with Comment mode off and on, so the first press cannot test the frame. Visible frame with Comment off: ${JSON.stringify(off)}; on: ${JSON.stringify(on)}`);
+    }
+    const point = { x: Math.round((both.left + both.right) / 2), y: Math.round((both.top + both.bottom) / 2) };
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, point), "IFRAME", `At ${width} pixels, the press point (${point.x}, ${point.y}) is not over the frame with Comment mode off`);
     // The pointer comes to rest over the figure while Comment mode is off.
     await page.mouse.move(point.x, point.y);
     // What the page saw, for the error text: a red run names its cause. The
@@ -121,12 +148,37 @@ async function firstPressWithoutMove(page, comment) {
       throw new Error(`At ${width} pixels, the first press after Comment mode started, with the pointer already over the figure and no move before it, opened no comment chip: the first click was lost. Press at (${point.x}, ${point.y}); element there before Comment mode: ${before}; ${after}`);
     });
     assert.equal((await chip.locator(".lab").innerText()).trim(), "Element");
+    // The chip belongs to the figure that holds the frame, and the point
+    // still lies over that figure with Comment mode on (checked after the
+    // press, so nothing came between Comment starting and the press).
+    const press = await page.evaluate((p) => {
+      const seen = window.__cfFirstPress;
+      return {
+        pinned: document.querySelector(".cf-hot-sel")?.id ?? "nothing",
+        under: document.elementFromPoint(p.x, p.y)?.closest("#frame-figure")?.id ?? "nothing",
+        way: seen.downs.length ? `as a pointerdown at ${seen.downs[0]}` : `only as the window blur, with ${seen.blurred ?? "no"} active`,
+      };
+    }, point);
+    assert.equal(press.pinned, "frame-figure", `At ${width} pixels, the first press pinned ${press.pinned}, not the figure that holds the frame; it reached the page ${press.way}`);
+    assert.equal(press.under, "frame-figure", `At ${width} pixels, the press point (${point.x}, ${point.y}) is not over the figure with Comment mode on`);
+    process.stdout.write(`first press at ${width} pixels, (${point.x}, ${point.y}): pinned the frame's figure; the press reached the page ${press.way}\n`);
     await page.keyboard.press("Escape");
     await chip.waitFor({ state: "detached" });
-    if (await page.getByTestId('notes-expand').isVisible() && await page.getByTestId('notes-dock').getAttribute('data-expanded') === 'true') await page.getByTestId('notes-expand').click();
+    // Switch off as a person does. With the notes sheet collapsed at phone
+    // width, the button first shows the draft notes; once they show, it says
+    // "Done commenting" and a second press ends Comment mode.
+    const done = "Done commenting (C or Esc)";
+    if (width === 320) {
+      assert.equal(await comment.getAttribute("title"), "Show draft notes", "At 320 pixels, with the notes sheet collapsed, the Comment button should offer to show the draft notes");
+      await comment.focus();
+      await page.keyboard.press("Enter");
+      await page.locator("[data-testid='notes-dock'][data-expanded='true']").waitFor();
+    }
+    assert.equal(await comment.getAttribute("title"), done, `At ${width} pixels, the Comment button should offer to end Comment mode`);
     await comment.focus();
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => getComputedStyle(document.querySelector("iframe")).pointerEvents !== "none");
+    await frameOn();
+    assert.equal(await comment.getAttribute("aria-pressed"), "false");
   }
   await page.setViewportSize({ width: 1280, height: 900 });
 }
