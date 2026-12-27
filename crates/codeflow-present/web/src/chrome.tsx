@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, unsentFormAnswers, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, unsentFormAnswers, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
 import { DraftSync, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -209,6 +209,8 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
   const [attempt, setAttempt] = useState(draft?.attempt ?? null);
   const [verdict, setVerdict] = useState<ReviewVerdict | "">(draft?.verdict ?? "");
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
+  // Form answers entered and not sent, kept with the review draft (A3).
+  const [forms, setForms] = useState<Readonly<Record<string, FormDraft>>>(draft?.forms ?? {});
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
   const [activeSection, setActiveSection] = useState<string | null>(null);
@@ -484,14 +486,24 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     const kept = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, kept) ? { body: composerBody, editingId: edited, pin } : null;
-    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt };
+    const next: Draft = { revision: config.revision, notes: kept, verdict, instruction, editor, attempt, forms };
     const sync = syncRef.current!;
     writeDraft(config.session_id, sync.unsaved || !skipSaveRef.current ? { ...next, unsavedSince: sync.version } : next);
     // A page whose service did not answer the load has nothing to save to:
     // it keeps the tab's copy only, as before A1.
     if (!skipSaveRef.current && stored) sync.schedule(hasDraft(next) ? next : null);
     skipSaveRef.current = false;
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, forms]);
+  // A form's entries are read when they change, and when an answer is stored.
+  useEffect(() => {
+    // An answer to a question no form on this page asks any more stays.
+    const onFormDraft = (): void => setForms((current) => ({
+      ...Object.fromEntries(Object.entries(current).filter(([key]) => !hasForm(key))),
+      ...formDrafts(),
+    }));
+    documentRoot.addEventListener(FORM_DRAFT_EVENT, onFormDraft);
+    return () => documentRoot.removeEventListener(FORM_DRAFT_EVENT, onFormDraft);
+  }, [documentRoot]);
   // Another window saved first: both sets of notes are kept, this page's
   // words win where both changed the same part, and the page shows the result.
   mergeRef.current = (theirs, ours) => {
@@ -534,7 +546,11 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     // notice says its place is gone.
     const gone = draft ? draft.notes.filter((note) => !blockExists(documentRoot, note.block_id)).length : 0;
     const placeNotice = gone ? ` The place of ${gone} ${gone === 1 ? "note" : "notes"} is gone in this version; ${gone === 1 ? "its" : "their"} text is kept.` : "";
-    if (notice) setRestoreNotice(`${notice}${placeNotice}`);
+    // Form answers go back in their forms; an answer whose question changed
+    // or is gone is named with its text, and stays in the draft.
+    const lost = draft?.forms ? restoreFormDrafts(draft.forms) : [];
+    const formNotice = lost.map((form) => ` Your answer to "${form.label}" belongs to a question that changed: ${form.lines.join("; ")}.`).join("");
+    if (notice) setRestoreNotice(`${notice}${placeNotice}${formNotice}`);
   }, []);
   useEffect(() => observeSections(documentRoot, setActiveSection), [documentRoot, config.revision]);
   // A form refused with session_closed reports it on the document root.
@@ -1413,8 +1429,8 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
     if (submittingRef.current) return;
     if (savesRef.current.size) await waitForSaves();
     if (heldByEditor()) return;
-    const forms = unsentFormAnswers();
-    if (forms.length && !reviewProblem() && verdict && !window.confirm(submitQuestion(forms))) return;
+    const unsentForms = unsentFormAnswers();
+    if (unsentForms.length && !reviewProblem() && verdict && !window.confirm(submitQuestion(unsentForms))) return;
     await submitReview();
   };
 
@@ -1537,11 +1553,17 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
       }
     }
     // Each part that would not be sent is named, and ending waits for an answer.
-    const forms = unsentFormAnswers();
-    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", forms))) return;
+    const unsentForms = unsentFormAnswers();
+    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
+      // Everything else was sent; ending without the answers it named is the
+      // reviewer's choice, so the stored draft goes (A3).
+      if (stored && unsentForms.length) {
+        syncRef.current?.schedule(null);
+        await syncRef.current?.flush();
+      }
       setStatus("Ending the review…");
       await postJson<{ state: string }>("/app/api/session/end", {});
       closeSession(false);
@@ -2507,11 +2529,13 @@ interface Draft {
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
   /** In this tab's copy only: the service version these words are newer than. */
   readonly unsavedSince?: number;
+  /** Form answers entered and not sent, by form and question (A3); never in the tab's copy. */
+  readonly forms?: Readonly<Record<string, FormDraft>>;
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor }: Draft): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor);
+function hasDraft({ notes, verdict, instruction, editor, forms }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor) || Object.keys(forms ?? {}).length > 0;
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -2554,6 +2578,7 @@ function mergeDrafts(theirs: Draft | null, ours: Draft | null, revision: number)
     instruction: ours.instruction.trim() ? ours.instruction : theirs.instruction,
     editor: ours.editor ?? theirs.editor ?? null,
     attempt: ours.attempt ?? null,
+    forms: { ...theirs.forms, ...ours.forms },
   };
 }
 
@@ -2570,9 +2595,10 @@ function readDraft(sessionId: string): Draft | null {
   }
 }
 
-// The stored draft keeps the reviewer's words and anchors, never a picture of
-// the page: a note restored after a reload is sent without its picture.
-function writeDraft(sessionId: string, draft: Draft): void {
+// The tab's copy keeps the reviewer's words and anchors, never a picture of
+// the page and never a form answer: the service keeps those (A1, A3).
+function writeDraft(sessionId: string, full: Draft): void {
+  const { forms: _forms, ...draft } = full;
   if (!hasDraft(draft)) {
     clearDraft(sessionId);
     return;

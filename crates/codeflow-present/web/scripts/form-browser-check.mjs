@@ -533,7 +533,7 @@ try {
     const kept = await draftOf();
     await form.locator("[data-cf-form-action='submit']").click();
     const changed = await waitState(form, "changed");
-    assert.equal(changed.says, "This question changed in revision 4. Copy your draft from the list below, then reload the page to answer the current question.");
+    assert.equal(changed.says, "This question changed in revision 4. Your draft is listed below and kept; reload the page to answer the current question.");
     assert.equal(await form.locator("[data-cf-form-action]:visible").count(), 0, "changed: an action is offered");
     assert.deepEqual(await draftOf(), kept, "changed: the draft changed");
     assert.ok(await field("keep-days").locator("input").isDisabled(), "changed: the draft is editable");

@@ -2,9 +2,10 @@
 // v2 `decision` with its controls, rules and digest; this module reads them,
 // checks the answer with the rules the server shares, and sends it to
 // `POST /app/api/answers` under the v1 request checks. The draft is the
-// controls themselves: it lives in page memory for the life of the page and
-// is never written to any browser storage. Annotating a form never changes a
-// value and never sends.
+// controls themselves. It is never written to any browser storage: an answer
+// entered and not sent goes into the review draft the service keeps with the
+// session (A3), so a reload and a reopened review bring it back. Annotating a
+// form never changes a value and never sends.
 
 import { parseServiceError, REQUEST_HEADER, type AnswerDelivery, type AnswerStateEntry, type ChromeConfig, type FormAnswerEntry, type SentAnswer } from "./contracts";
 import {
@@ -75,6 +76,50 @@ const controllers: FormController[] = [];
 /** The question of each form whose entered answer is not sent, as the reviewer reads it. */
 export function unsentFormAnswers(): string[] {
   return controllers.filter((form) => form.unsent()).map((form) => form.label());
+}
+
+/** A form changed what it holds; the chrome saves the draft again (A3). */
+export const FORM_DRAFT_EVENT = "cf-present:form-draft";
+
+/** An entered answer that is not sent, as the review draft keeps it (A3). */
+export interface FormDraft {
+  readonly values: Record<string, unknown>;
+  readonly rationales: Record<string, string>;
+  readonly reason: string;
+  readonly declining: boolean;
+  /** The question and the answer as text, for a question that changed since. */
+  readonly label: string;
+  readonly lines: readonly string[];
+}
+
+/** Whether a form on this page asks the question this key names. */
+export function hasForm(key: string): boolean {
+  return controllers.some((form) => form.key() === key);
+}
+
+/** Every unsent answer, by form id and digest. */
+export function formDrafts(): Record<string, FormDraft> {
+  const drafts: Record<string, FormDraft> = {};
+  for (const form of controllers) {
+    const draft = form.snapshot();
+    if (draft) drafts[form.key()] = draft;
+  }
+  return drafts;
+}
+
+/**
+ * Puts each kept answer back in its form. Returns the answers whose form is
+ * not on the page any more, or whose question changed, so the page can name
+ * them with their text.
+ */
+export function restoreFormDrafts(drafts: Readonly<Record<string, FormDraft>>): FormDraft[] {
+  const gone: FormDraft[] = [];
+  for (const [key, draft] of Object.entries(drafts)) {
+    const form = controllers.find((candidate) => candidate.key() === key);
+    if (form) form.restore(draft);
+    else gone.push(draft);
+  }
+  return gone;
 }
 
 export function enhanceForms(root: HTMLElement, config: ChromeConfig): void {
@@ -187,6 +232,10 @@ class FormController {
     );
     this.buttons.forEach((button, action) => button.addEventListener("click", () => this.act(action)));
     this.article.addEventListener("input", () => this.clearFieldError());
+    // Each change of an entry reaches the review draft, which the service keeps (A3).
+    const changed = (): void => { this.root.dispatchEvent(new CustomEvent(FORM_DRAFT_EVENT)); };
+    this.article.addEventListener("input", changed);
+    this.article.addEventListener("change", changed);
     // An answer stored before this page loaded: the service renders it with
     // its state, so a reload keeps showing stored, delivered or acknowledged,
     // and with what it sent, which the controls show again and a correction
@@ -212,6 +261,31 @@ class FormController {
     if (this.closed || this.gone) return false;
     if (this.state === "submitting") return false;
     return this.entered() !== this.baseline;
+  }
+
+  /** The form and the question it asks: a draft goes back only to the same question. */
+  public key(): string {
+    return `${this.id}:${this.digest}`;
+  }
+
+  /** The entered answer while it is not sent; null when nothing is unsent. */
+  public snapshot(): FormDraft | null {
+    if (!this.unsent()) return null;
+    const { values, rationales } = this.draft("submit");
+    const reason = this.declineArea?.querySelector("textarea")?.value ?? "";
+    return { values, rationales, reason, declining: this.declining, label: this.label(), lines: this.draftLines() };
+  }
+
+  /** Puts a kept answer back in the controls; nothing is sent. */
+  public restore(draft: FormDraft): void {
+    if (this.closed || this.state === "submitting") return;
+    fillSent(this.article, { outcome: draft.declining ? "decline" : "submit", values: draft.values, rationales: draft.rationales, ...(draft.reason ? { reason: draft.reason } : {}) } as SentAnswer);
+    const reason = this.declineArea?.querySelector("textarea");
+    if (reason) reason.value = draft.reason;
+    // A stored answer is corrected from the kept words, as Amend would.
+    if (this.state === "stored" || this.state === "delivered" || this.state === "acknowledged") this.amending = true;
+    this.declining = draft.declining;
+    this.render(this.amending ? AMEND_TEXT : "", "editing");
   }
 
   /** The form's question as the reviewer reads it. */
@@ -535,8 +609,8 @@ class FormController {
       item.textContent = line;
       return item;
     }));
-    // A reload empties page memory, so the list is gone after it: copy first.
-    this.render(`This question changed in revision ${revision}. Copy your draft from the list below, then reload the page to answer the current question.`, "changed");
+    // The review draft keeps this answer (A3): after a reload the page names it with its text.
+    this.render(`This question changed in revision ${revision}. Your draft is listed below and kept; reload the page to answer the current question.`, "changed");
   }
 
   // The draft as the reviewer entered it, one line per value or reason.
@@ -614,8 +688,12 @@ class FormController {
     let storedLate: string | null = null;
     const answerState = state === "stored" || state === "delivered" || state === "acknowledged" ? state : null;
     if (answerState && !this.closed) this.answered = answerState;
-    // A stored answer is what the controls show: nothing in them is unsent.
-    if (answerState === "stored") this.baseline = this.entered();
+    // A stored answer is what the controls show: nothing in them is unsent,
+    // and the review draft lets go of it (A3).
+    if (answerState === "stored") {
+      this.baseline = this.entered();
+      this.root.dispatchEvent(new CustomEvent(FORM_DRAFT_EVENT));
+    }
     if (this.closed && state !== "closed") {
       // A reply that lands after closure may still confirm a receipt, but
       // the form stays closed. The stored answer's state reads first, in

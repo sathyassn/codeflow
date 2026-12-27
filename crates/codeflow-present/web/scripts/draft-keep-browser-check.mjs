@@ -168,6 +168,47 @@ try {
     }
   });
 
+  // A3: before the repair a plain reload cleared a form answer that was not
+  // sent, and a note's picture (the tab's copy keeps none).
+  await runCase("a plain reload keeps a form answer and a note's picture", async () => {
+    const forms = JSON.parse(await readFile(join(webRoot, "../tests/fixtures/contract-v2/documents/v2-forms.json"), "utf8"));
+    forms.blocks.unshift({ type: "narrative", id: "picture", markdown: "A paragraph to mark with an area note, so the note has a picture." });
+    const formsDocument = join(project, "forms.json");
+    await writeFile(formsDocument, `${JSON.stringify(forms, null, 2)}\n`);
+    open(formsDocument);
+    const page = await reviewPage();
+    const form = page.locator("article[data-cf-form='store-choice']");
+    await form.locator("[data-cf-field='keep-days'] input").fill("30");
+    await form.locator("[data-cf-field='home'] input[value='local']").check();
+    await openNotes(page);
+    const block = page.locator("[data-cf-block-id='picture']");
+    await block.scrollIntoViewIfNeeded();
+    const box = await block.boundingBox();
+    await page.keyboard.down("Shift");
+    await page.mouse.move(box.x + 4, box.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + Math.min(200, box.width - 4), box.y + Math.min(30, box.height - 2), { steps: 10 });
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await page.getByTestId("float-comment").click();
+    await page.getByTestId("composer-text").fill("A note with a picture.");
+    await page.getByTestId("composer-save").click();
+    await page.getByTestId("composer").waitFor({ state: "detached" });
+    await page.getByTestId("draft-save-state").and(page.locator("[data-state='saved']")).waitFor({ timeout: 10_000 });
+    await delay(600);
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    if (await form.locator("[data-cf-field='keep-days'] input").inputValue() !== "30") throw new Error("the reload cleared the form answer");
+    if (!await form.locator("[data-cf-field='home'] input[value='local']").isChecked()) throw new Error("the reload cleared the chosen option");
+    const kept = await page.evaluate(async () => {
+      const response = await fetch("/app/api/draft/load", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: "{}" });
+      return (await response.json()).draft;
+    });
+    const note = kept?.notes?.find((candidate) => candidate.body === "A note with a picture.");
+    if (!note) throw new Error("the reload lost the note");
+    if (!note.excerpt?.image?.data_base64) throw new Error("the reload lost the note's picture");
+  });
+
   await runCase("a sent review leaves no draft", async () => {
     const id = open(document);
     let page = await reviewPage();
