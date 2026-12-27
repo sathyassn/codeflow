@@ -677,6 +677,39 @@ fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
 }
 
 #[test]
+fn a_task_request_refuses_finished_work_for_an_existing_sibling() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    let first = code_change(root, BRANCH, "pub fn first() {}\n");
+    let results = ["AC-1: verified | unit", "AC-2: verified | local path"];
+    let closeout = |reviewed| {
+        block(
+            reviewed,
+            &results,
+            "verified | local path",
+            "none: nothing deferred",
+        )
+    };
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout(&first));
+    assert_passes(&ci(root, BRANCH, "TSK-001"), "the named task on its own");
+
+    write(root, "src/second.rs", "pub fn second() {}\n");
+    let both = commit(root, "feat: implement the sibling task");
+    let reviewed = closeout(&both);
+    complete(root, "TSK-001", OWN_JOURNEY, &reviewed);
+    complete(root, "TSK-002", OWN_JOURNEY, &reviewed);
+    assert_blocks(
+        &ci(root, BRANCH, "TSK-001"),
+        "a single-task request includes a second finished task",
+        &[
+            "also completes TSK-002",
+            "a pull request of its own",
+            "the epic's integration line",
+        ],
+    );
+}
+
+#[test]
 fn a_sibling_closeout_cannot_hide_a_criterion_edit_after_review() {
     let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
     let root = dir.path();
