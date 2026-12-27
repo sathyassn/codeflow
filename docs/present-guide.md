@@ -89,7 +89,7 @@ when you submit them.
      browser that is still running, or launches a new one. The isolated
      browser quits 15 seconds after its last window closes.
    - What you wrote and did not send is saved with the session as you type:
-     notes with their pictures, the verdict and the summary. It comes back
+     notes with their pictures, the verdict, the summary and form answers. It comes back
      when you reopen the review, also after `codeflow present close`, after
      the agent's process ended, or after the computer slept. The page asks
      before the window closes only while something is not saved yet, and the
