@@ -339,9 +339,13 @@ Upgrade the binary once, then run `codeflow update` in each repository.
 1. Upgrade the `codeflow` on `PATH` first. The hooks run that binary. A binary
    older than a [new policy key](policy-reference.md#where-a-new-key-goes)
    rejects the policy file, which blocks every commit until you upgrade.
-2. Run `codeflow update` in the repository. Add `--diff <FILE>` to export the
+2. Run `codeflow update --plan` to see which files the update would add, change,
+   delete or keep because you changed them. It writes nothing, so an agent
+   session can run it too. It plans only the version of the binary you run it
+   with; for another version it names the binary to use.
+3. Run `codeflow update` in the repository. Add `--diff <FILE>` to export the
    changes without project values (`docs/cli.md`).
-3. Resolve each `<name>.new`, move it over the live file, then rerun `codeflow update`.
+4. Resolve each `<name>.new`, move it over the live file, then rerun `codeflow update`.
 
 | Case | What `update` does |
 |---|---|
