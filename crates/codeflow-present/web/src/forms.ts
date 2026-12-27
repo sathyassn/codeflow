@@ -68,6 +68,15 @@ interface StaleTarget {
   readonly digest: string | null;
 }
 
+// The forms of this page, so End review and Submit can name an answer that
+// was entered and not sent (A2).
+const controllers: FormController[] = [];
+
+/** The question of each form whose entered answer is not sent, as the reviewer reads it. */
+export function unsentFormAnswers(): string[] {
+  return controllers.filter((form) => form.unsent()).map((form) => form.label());
+}
+
 export function enhanceForms(root: HTMLElement, config: ChromeConfig): void {
   // Every answer state the poll reported, never moving back: a state may
   // arrive before the receipt of the answer it names.
@@ -75,6 +84,7 @@ export function enhanceForms(root: HTMLElement, config: ChromeConfig): void {
   const forms = [...root.querySelectorAll<HTMLElement>("article[data-cf-form]")]
     .filter((article) => article.querySelector("[data-cf-form-action]"))
     .map((article) => new FormController(article, config, root, delivery));
+  controllers.push(...forms);
   if (forms.length === 0) return;
   guardAnnotation(root);
   root.addEventListener(ANSWER_STATE_EVENT, (event) => {
@@ -156,6 +166,9 @@ class FormController {
   // A closure snapshot named this form's answer: its words are what a reload
   // shows. Until one does, a closed form marks its words as last known.
   private confirmed = false;
+  // What the controls held when they last matched a stored answer, or when
+  // the page loaded: an entry that differs from it is not sent (A2).
+  private baseline = "";
 
   public constructor(
     private readonly article: HTMLElement,
@@ -191,6 +204,30 @@ class FormController {
     } else {
       this.render("");
     }
+    this.baseline = this.entered();
+  }
+
+  /** Whether the reviewer entered an answer here that is not sent. */
+  public unsent(): boolean {
+    if (this.closed || this.gone) return false;
+    if (this.state === "submitting") return false;
+    return this.entered() !== this.baseline;
+  }
+
+  /** The form's question as the reviewer reads it. */
+  public label(): string {
+    const heading = this.article.querySelector<HTMLElement>("h2, h3, h4, legend, .cf-form__title");
+    return heading?.textContent?.trim()
+      || this.article.closest<HTMLElement>("[data-cf-block-label]")?.dataset.cfBlockLabel
+      || this.id;
+  }
+
+  // Everything the controls hold: the answer and its reasons, and the
+  // reason of a decline, in one comparable string.
+  private entered(): string {
+    const { values, rationales } = this.draft("submit");
+    const reason = this.declineArea?.querySelector("textarea")?.value ?? "";
+    return JSON.stringify([values, rationales, reason.trim()]);
   }
 
   public newerRevision(revision: number): void {
@@ -577,6 +614,8 @@ class FormController {
     let storedLate: string | null = null;
     const answerState = state === "stored" || state === "delivered" || state === "acknowledged" ? state : null;
     if (answerState && !this.closed) this.answered = answerState;
+    // A stored answer is what the controls show: nothing in them is unsent.
+    if (answerState === "stored") this.baseline = this.entered();
     if (this.closed && state !== "closed") {
       // A reply that lands after closure may still confirm a receipt, but
       // the form stays closed. The stored answer's state reads first, in

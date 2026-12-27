@@ -96,6 +96,19 @@ export async function checkUnsentReview(browser, origin) {
     });
   }
 
+  // A2: before the repair End review sent nothing for a verdict alone and
+  // ended the session, so the verdict was lost without a word.
+  await run("End review sends a verdict alone and names it first", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(questions, ["End this review? Your verdict is sent first, then this window closes."]);
+    assert.deepEqual(sent.map(({ step, body }) => [step, body?.verdict ?? null]), [["review", "approve"], ["end", null]],
+      "the verdict was not sent before the review ended");
+  });
+
   await run("End review without a verdict keeps the session and the note that was being saved", async (page, sent) => {
     let asked = false;
     page.on("dialog", (dialog) => { asked = true; void dialog.dismiss(); });

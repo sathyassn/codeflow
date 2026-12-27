@@ -154,6 +154,36 @@ try {
   await field("keep-days").locator("input").fill("30");
   await field("channels").locator("input[value='rail']").check();
   await field("contact").locator("input").fill("reviewer@example.org");
+  // A2: End review and Submit name an entered answer that is not sent, and
+  // go on only with an answer. Before the repair End review ended at once
+  // and the answer went with the window. Both questions are refused here.
+  {
+    const title = (await form.locator(".cf-form__title").innerText()).trim();
+    const questions = [];
+    const refuse = (dialog) => { questions.push(dialog.message()); void dialog.dismiss(); };
+    page.on("dialog", refuse);
+    const asked = async (count) => {
+      const deadline = Date.now() + 10_000;
+      while (questions.length < count) {
+        if (Date.now() >= deadline) throw new Error(`unsent answer: ${questions.length} of ${count} questions were asked: ${JSON.stringify(questions)}`);
+        await new Promise((resolvePromise) => { setTimeout(resolvePromise, 100); });
+      }
+    };
+    await page.getByTestId("end-review").click();
+    await asked(1);
+    await page.locator("#cf-comment-toggle").click();
+    await page.locator("#cf-review-verdict").selectOption("approve");
+    await page.getByTestId("submit-all").click();
+    await asked(2);
+    page.off("dialog", refuse);
+    assert.equal(questions[0], `End this review? This window closes and the session ends. Your answer to "${title}" is not sent. Ending discards it.`, "end: the question");
+    assert.equal(questions[1], `Submit this review? Your answer to "${title}" is not sent. The review does not carry it. Send it with the form's own button.`, "submit: the question");
+    assert.equal(JSON.parse(run(["present", "list"])).find((entry) => entry.id === sessionId)?.status, "active", "end: the review ended without an answer");
+    assert.equal((await stateOf(form)).state, "editing", "end: the form left editing");
+    await page.locator("#cf-review-verdict").selectOption("");
+    await page.getByTestId("comment-leave").click();
+    passed.push("unsent answer: End review and Submit name the form answer that is not sent, and a refused question ends and sends nothing");
+  }
   const storage = async (where, tab = page, texts = []) => {
     const kept = await tab.evaluate(async () => ({
       local: Object.entries(localStorage),

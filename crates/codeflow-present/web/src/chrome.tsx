@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, SESSION_EVENT, unsentFormAnswers, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
 import { DraftSync, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -1405,6 +1405,21 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
       if (problem) showReviewProblem(problem);
       return false;
     }
+    return sendReview();
+  };
+
+  // Submit names a form answer the review does not carry, and waits for an answer (A2).
+  const submitFromButton = async (): Promise<void> => {
+    if (submittingRef.current) return;
+    if (savesRef.current.size) await waitForSaves();
+    if (heldByEditor()) return;
+    const forms = unsentFormAnswers();
+    if (forms.length && !reviewProblem() && verdict && !window.confirm(submitQuestion(forms))) return;
+    await submitReview();
+  };
+
+  const sendReview = async (): Promise<boolean> => {
+    if (!verdict) return false;
     const chosen: ReviewVerdict = verdict;
     // What this review carries: exactly these notes and this instruction.
     const sentNotes = notesRef.current;
@@ -1506,23 +1521,25 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
       // The session can close while the page waits.
       if (closedRef.current) return;
     }
+    // An open note with words is named in its editor, and nothing ends.
     if (heldByEditor()) return;
     const queued = notesRef.current.length;
+    // A verdict alone is a review too (A2): it is sent first, never dropped.
+    const sending = queued > 0 || instruction.trim() !== "" || verdict !== "";
     // End review checks the review before it asks to end: it never sends a
     // verdict the reviewer did not choose or a review that would be refused.
     // A problem opens the notes at the failing field and keeps the session.
-    if (queued || instruction.trim()) {
+    if (sending) {
       const problem = reviewProblem();
       if (problem) {
         showReviewProblem(problem);
         return;
       }
     }
-    const question = queued
-      ? `End this review? Your ${queued} draft ${queued === 1 ? "note is" : "notes are"} sent first, then this window closes.`
-      : "End this review? This window closes and the session ends.";
-    if (!window.confirm(question)) return;
-    if ((queued || instruction.trim()) && !await submitReview()) return;
+    // Each part that would not be sent is named, and ending waits for an answer.
+    const forms = unsentFormAnswers();
+    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", forms))) return;
+    if (sending && !await submitReview()) return;
     hold(true);
     try {
       setStatus("Ending the review…");
@@ -2217,7 +2234,7 @@ export function Chrome({ config, documentRoot, stored = null }: ChromeProps) {
             id="submitAllBtn"
             data-testid="submit-all"
             disabled={busy || (notes.length === 0 && verdict === "approve_with_notes")}
-            onClick={() => void submitReview()}
+            onClick={() => void submitFromButton()}
           >
             {notes.length === 0 ? "Submit review" : `Submit review (${notes.length})`}
           </button>
@@ -2582,6 +2599,29 @@ function draftNotice(draft: Draft | null, revision: number): string | null {
   return draft.revision === revision
     ? `Restored ${count}.`
     : `Restored ${count} from revision ${draft.revision}. A note on a block that changed may be refused when you submit; edit or remove it then.`;
+}
+
+/**
+ * The End review question (A2): what is sent first, and each form answer
+ * that is not sent and goes when the review ends.
+ */
+function endQuestion(notes: number, summary: boolean, verdict: boolean, forms: readonly string[]): string {
+  const first = notes
+    ? `Your ${notes} draft ${notes === 1 ? "note is" : "notes are"} sent first`
+    : summary ? "Your summary and verdict are sent first" : verdict ? "Your verdict is sent first" : "";
+  const sentence = first ? ` ${first}, then this window closes.` : " This window closes and the session ends.";
+  return `End this review?${sentence}${formsNotSent(forms, "Ending discards")}`;
+}
+
+/** The Submit question when a form answer is not part of the review (A2). */
+function submitQuestion(forms: readonly string[]): string {
+  return `Submit this review?${formsNotSent(forms, "The review does not carry")} Send ${forms.length === 1 ? "it" : "them"} with the form's own button.`;
+}
+
+function formsNotSent(forms: readonly string[], lead: string): string {
+  if (!forms.length) return "";
+  const named = forms.map((form) => `"${form}"`).join(", ");
+  return ` Your ${forms.length === 1 ? "answer" : "answers"} to ${named} ${forms.length === 1 ? "is" : "are"} not sent. ${lead} ${forms.length === 1 ? "it" : "them"}.`;
 }
 
 function noteLimitMessage(limit: number): string {
