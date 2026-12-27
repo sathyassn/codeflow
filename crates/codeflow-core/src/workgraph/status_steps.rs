@@ -1703,9 +1703,7 @@ mod tests {
         let task = |id: &str, status: &str| {
             format!("---\nid: {id}\ntitle: {id}\nstatus: {status}\n---\n# {id}\n")
         };
-        let commit = |state: &std::collections::BTreeMap<String, String>,
-                      parents: &[Oid]|
-         -> Oid {
+        let commit = |state: &std::collections::BTreeMap<String, String>, parents: &[Oid]| -> Oid {
             let mut tasks = repo.treebuilder(None).unwrap();
             for (name, body) in state {
                 let blob = repo.blob(body.as_bytes()).unwrap();

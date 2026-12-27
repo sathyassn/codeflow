@@ -684,7 +684,9 @@ struct LandingRange {
 impl LandingRange {
     /// [`LandingRange::new`], built once per judgment for each
     /// `(tip, head, base)`. A walk that fails is not kept, so the next
-    /// record asks again and meets the same refusal.
+    /// record asks again and meets the same refusal. A kept set is used
+    /// only after the commit-graph check that starts every fresh walk, so a
+    /// change to that metadata within the judgment refuses as a walk would.
     fn shared(
         repo: &Repository,
         tip: Oid,
@@ -696,6 +698,7 @@ impl LandingRange {
         }
         let key = (repo.path().to_path_buf(), tip, head, base);
         if let Some(found) = LANDING_RANGES.with(|memo| memo.borrow().get(&key).cloned()) {
+            history::check(repo).map_err(|error| error.to_string())?;
             return Ok(found);
         }
         let built = std::rc::Rc::new(Self::new(repo, tip, head, base)?);
@@ -1649,5 +1652,44 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(COMPUTATIONS.with(std::cell::Cell::get), 2);
+    }
+
+    /// A landing range kept for the judgment is used only while the
+    /// commit-graph metadata it was walked under is unchanged: after a
+    /// change, the second lookup refuses with the words a fresh walk gives.
+    /// A refresh after a fetch drops the kept ranges, so the next lookup
+    /// walks again.
+    #[test]
+    fn a_kept_landing_range_refuses_after_the_commit_graph_changes() {
+        let fixture = home_tests::Fixture::new(&[]);
+        let base = fixture.oid("main");
+        fixture.direct("main", &[("README.md", "Second.\n")]);
+        let tip = fixture.land("main", &[("docs/a.md", "A.\n")]);
+        fixture.git(&["commit-graph", "write", "--reachable"]);
+        let repo = Repository::open(fixture.root()).unwrap();
+        let builds = || LANDING_RANGE_BUILDS.with(std::cell::Cell::get);
+        LANDING_RANGE_BUILDS.with(|count| count.set(0));
+        let _run = history::judgment();
+
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert_eq!(builds(), 1, "the second lookup reuses the kept range");
+
+        // The fetch path: a refresh builds the range anew.
+        history::refresh(&repo);
+        assert!(LandingRange::shared(&repo, tip, tip, Some(base)).is_ok());
+        assert_eq!(builds(), 2, "a refresh did not drop the kept range");
+
+        // The metadata changes between two lookups of one judgment.
+        fixture.direct("main", &[("README.md", "Third.\n")]);
+        fixture.git(&["commit-graph", "write", "--reachable"]);
+        let fresh = LandingRange::new(&repo, tip, tip, Some(base))
+            .err()
+            .expect("a fresh walk refuses the changed commit-graph");
+        assert!(fresh.contains("commit-graph changed"), "{fresh}");
+        let kept = LandingRange::shared(&repo, tip, tip, Some(base))
+            .err()
+            .expect("the kept range is not used after the change");
+        assert_eq!(kept, fresh);
     }
 }
