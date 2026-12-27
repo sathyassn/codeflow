@@ -213,10 +213,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const toastTimerRef = useRef(0);
   const toastStickyRef = useRef(false);
   const showToast = (message: string, opts?: { sticky?: boolean }): void => {
-    window.clearTimeout(toastTimerRef.current);
+    clearTimeout(toastTimerRef.current);
     setToast(message);
     toastStickyRef.current = Boolean(opts?.sticky);
-    if (!opts?.sticky) toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+    if (!opts?.sticky) toastTimerRef.current = setTimeout(() => setToast(null), 3400);
   };
   const announceNotice = (notice: string): void => {
     setStatus(notice);
@@ -324,8 +324,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // after the panel first shows it.
   useEffect(() => {
     if (!restoreNotice || !railVisible) return undefined;
-    const timer = window.setTimeout(() => setRestoreNotice(null), 8000);
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(() => setRestoreNotice(null), 8000);
+    return () => clearTimeout(timer);
   }, [restoreNotice, railVisible]);
   // The notes list says when more notes sit below its fold, and stops saying
   // it once the reviewer has scrolled to the last one.
@@ -346,7 +346,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // stale once the sheet is open; a sticky notice stays.
   useEffect(() => {
     if (!railVisible || !sheetLayout() || toastStickyRef.current) return;
-    window.clearTimeout(toastTimerRef.current);
+    clearTimeout(toastTimerRef.current);
     setToast(null);
   }, [railVisible]);
 
@@ -512,13 +512,14 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // instead of the iframe document. No overlay can obscure neighboring prose,
   // and the browser retains clipping, transforms and scroll semantics.
   // Only frames present when mode/revision changes are managed, as before.
-  // A layout effect, before the paint: the browser routes a press into a
-  // frame by the hit areas of the last drawn picture, so the frame leaves
-  // hit-testing in the same picture that first shows Comment mode. After a
-  // paint, a press with no move before it could still reach the frame.
+  // A layout effect, so the frame leaves hit-testing before the first paint
+  // of Comment mode. A press the browser still routes into a frame by an
+  // older picture is taken over on the window blur (onPointerCancel); focus
+  // leaves a managed frame here, so that press makes a new blur.
   useLayoutEffect(() => {
     if (!commentMode) return undefined;
     const frames = [...documentRoot.querySelectorAll("iframe")].map((frame) => {
+      if (frame === document.activeElement) focus();
       const value = frame.style.getPropertyValue("pointer-events");
       const priority = frame.style.getPropertyPriority("pointer-events");
       frame.style.setProperty("pointer-events", "none", "important");
@@ -699,7 +700,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       if (event.button !== 0) return;
       pointerHeldRef.current = true;
       pressTargetRef.current = event.target instanceof Element ? event.target : null;
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
     };
     const release = (): void => {
       pointerHeldRef.current = false;
@@ -727,7 +728,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
 
     shiftRef.current = false;
     const onSelection = (): void => {
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
       if (!commentModeRef.current || captureModeRef.current) return;
       const drag = dragGestureRef.current;
       if (drag && !drag.proseOnly && drag.region) return;
@@ -741,7 +742,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       // A press pins on release (onPointerUp), never mid-gesture: a float
       // opened under a held drag takes the rest of the drag (TSK-160).
       if (pointerHeldRef.current || dragGestureRef.current) return;
-      selectionPinTimerRef.current = window.setTimeout(() => {
+      selectionPinTimerRef.current = setTimeout(() => {
         // A composer opened since the selection (the Add text tool) owns it.
         if (!commentModeRef.current || captureModeRef.current || composerOpenRef.current) return;
         if (pointerHeldRef.current) return;
@@ -891,7 +892,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           click.stopPropagation();
         };
         window.addEventListener("click", swallow, { capture: true, once: true });
-        window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
         const captured = captureRegion(documentRoot, { x: g.x0, y: g.y0 }, { x: event.clientX, y: event.clientY });
         if (captured) {
           // Keep the marquee visible under the float/composer — it shows what
@@ -972,12 +973,14 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       // longer on a slow machine. The page then sees no press, only its window
       // losing focus to the frame, which is the active element by the next
       // task. That counts as a press on the figure holding the frame; a Tab
-      // into the frame (onShift notes it) does not. Focus comes back, so
-      // Escape and the keys reach the page.
+      // into the frame (onShift notes it), a switch to another window, or a
+      // Comment mode left meanwhile does not. Focus comes back, so Escape and
+      // the next press reach the page. A drag begun in the frame then gives
+      // the figure's chip, not an area; Escape removes it.
       const byKey = tabbing;
       setTimeout(() => {
-        const frame = document.activeElement;
-        if (byKey || !(frame instanceof HTMLIFrameElement) || !documentRoot.contains(frame)) return;
+        const frame = document.activeElement as Element;
+        if (byKey || !commentModeRef.current || captureModeRef.current || !document.hasFocus() || frame?.tagName != "IFRAME" || !documentRoot.contains(frame)) return;
         const b = frame.getBoundingClientRect();
         focus();
         pinAt(frame.parentElement, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
@@ -995,7 +998,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     return () => {
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
       dragGestureRef.current = null;
       document.removeEventListener("selectionchange", onSelection);
       documentRoot.removeEventListener("dragstart", onDragStart);
@@ -2070,7 +2073,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           <div
             class="cf-capture-tools"
             aria-label="Choose feedback target"
-            onPointerDown={() => window.clearTimeout(selectionPinTimerRef.current)}
+            onPointerDown={() => clearTimeout(selectionPinTimerRef.current)}
           >
             <button
               class="cf-secondary-action"
