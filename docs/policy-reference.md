@@ -2230,7 +2230,23 @@ The change belongs to a session started in that folder.
   directory, which `git.hook_integrity` protects.
 - **Level:** the landed policy of the repository the checkouts share.
 - **Failure:** a path or a worktree registration the guard cannot read
-  refuses the edit with the reason, like the other edit-guard checks.
+  refuses the edit with the reason, like the other edit-guard checks. So
+  does a hook input it cannot read.
+- **Message:** one sentence names the edited path, the checkout it lands
+  in and the session's own folder, then the same file in that folder, such
+  as `.worktrees/w/src/new.rs` for an edit of `src/new.rs` in the main
+  checkout. The same file is named only when an edit of it would stay in
+  the session's folder; where a link on its way leads elsewhere, the
+  message names the folder alone. The remedy names the session that may
+  make the change.
+- **Tools:** the presets send Claude Code's `Write`, `Edit`, `MultiEdit` and
+  `NotebookEdit`, Codex's `apply_patch`, `Edit` and `Write`, and Grok's
+  `write` and `search_replace` to edit-guard.
+- **Limits:** the rule judges file tools only. A shell command that writes
+  into another checkout is held only by the harness sandbox, where one
+  confines writes to the session's folder; no guard judges it under this
+  rule. A harness that does not run the project's hooks, such as Codex
+  before its `.codex/` layer is trusted, gets no check at all.
 
 ### Shell expansions and checkout paths
 
