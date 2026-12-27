@@ -530,6 +530,29 @@ fn clears_record_baseline_exempt() {
     );
 }
 
+#[test]
+fn clears_record_shape_warning() {
+    let dir = planned();
+    let root = project(&dir);
+    let base = rev(&root, "HEAD");
+    set_field(&root, TASK, "status", "blocked");
+    commit_all(&root, "docs: block the task");
+    prove(
+        "RECORD_SHAPE",
+        "a blocked task needs a `## Blocker`",
+        || codeflow(&root, &["ci", "--base", &base, "--head", "HEAD", "--branch", "feat/x"]),
+        |_| {
+            let task = read(&root, TASK);
+            write(
+                &root,
+                TASK,
+                &format!("{task}\n## Blocker\n\n- reason: wait\n- owner: maintainer\n- revisit: base update\n"),
+            );
+            commit_all(&root, "docs: explain the blocker");
+        },
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Task work in `codeflow ci`: planning landed on the target first.
 // ---------------------------------------------------------------------------

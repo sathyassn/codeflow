@@ -464,9 +464,9 @@ pub const SCHEMA: [KeySpec; 89] = [
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "A commit at the root checkout on any branch other than git.root_branch.",
-        notes: "git-guard applies the level to agents; the git hooks apply it \
-                when a harness marker is set and only warn otherwise. \
-                Suspended in the pre-first-commit bootstrap window.",
+        notes: "Git guard applies the configured level. Git hooks apply it to \
+                marked agent sessions and warn for other users. The check starts \
+                after the first commit.",
     },
     KeySpec {
         path: "git.worktree_locations",
@@ -520,29 +520,26 @@ pub const SCHEMA: [KeySpec; 89] = [
         path: "git.commit_format",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
-        purpose: "Conventional-commit subject shape: `type(scope): description`.",
-        notes: "Governs the type (commit_types), the blank line after the \
-                subject, the breaking footer and the required footers; \
-                off/allow disables them and the title lengths, whose own \
-                level is commit_length.",
+        purpose: "The form of a conventional commit subject (`type(scope): description`).",
+        notes: "Controls subject form and the blank line after it. Unknown \
+                conventional types and malformed breaking markers block. \
+                Required footers and subject length have their own checks.",
     },
     KeySpec {
         path: "git.commit_length",
         kind: KeyKind::Level,
         valid: LEVEL_VALID,
         purpose: "Level of the two title lengths, commit_desc_max_len and commit_subject_max_len.",
-        notes: "Defaults to warn: a long title is noted and the commit goes \
-                on; set block to refuse it. Never stricter than \
-                commit_format: at commit_format warn the lengths warn at \
-                most, at off/allow they are not checked. The shipped policy \
-                file does not list it, so an older binary never meets the key.",
+        notes: "An explicit level applies independently of commit_format. \
+                Without this key, the default warning is disabled when \
+                commit_format is off or allow.",
     },
     KeySpec {
         path: "git.commit_types",
         kind: KeyKind::StringList,
         valid: "an array of lower-case conventional commit types",
         purpose: "The whitelist of commit types.",
-        notes: "Enforced under commit_format.",
+        notes: "A conventional type outside this list blocks the commit.",
     },
     KeySpec {
         path: "git.commit_desc_max_len",
@@ -713,13 +710,9 @@ pub const SCHEMA: [KeySpec; 89] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "One pull request names one task: the level of the finding for more than one `Task:` line or task id, a line that differs from the task the branch carries, or another new task record than its own.",
-        notes: "Defaults to warn; set block to refuse. At warn the other \
-                checks judge the pull request by the branch's task, else by \
-                the first one named, so none is skipped. With work tracking \
-                on, a pull request that names no task or epic on a branch \
-                that carries none is still refused: nothing could be judged. \
-                There is no `off`. The shipped policy file does not list it, \
-                so an older binary never meets the key.",
+        notes: "Task line form warns. Existing policies may still contain block. \
+                The checks use the branch's task or the first named task. \
+                A secret-scan exemption still requires a valid Task line.",
     },
     KeySpec {
         path: "git.pr_breaking_level",
@@ -763,12 +756,8 @@ pub const SCHEMA: [KeySpec; 89] = [
         path: "git.work_records",
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
-        purpose: "Level of the adjustable work-record rules: the acceptance block bound to the reviewed commit and the journey criterion (SPC-013 R-80).",
-        notes: "There is no `off`: once work tracking is on the rules always \
-                run, at block or warn. The transition rules (a Blocker for \
-                blocked, a Closeout for cancelled, an acceptance block for \
-                complete) always block whatever this says. `codeflow update` \
-                rewrites a stale `off` to `warn` and keeps every other value.",
+        purpose: "Level of CI's evidence check for tasks serving an epic journey.",
+        notes: "Stale review, missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns.",
     },
     KeySpec {
         path: "git.work_planning",
@@ -2070,7 +2059,7 @@ mod tests {
     fn test_defaults_render_from_the_real_default_impl() {
         let defaults = default_policy_value();
         let get = |p: &str| render_value(lookup(&defaults, p).expect(p));
-        assert_eq!(get("git.commit_format"), "block");
+        assert_eq!(get("git.commit_format"), "warn");
         assert_eq!(get("git.force_push_unprotected"), "allow");
         assert_eq!(get("git.commit_desc_max_len"), "50");
         assert_eq!(get("git.commit_ticket_pattern"), "\"\"");

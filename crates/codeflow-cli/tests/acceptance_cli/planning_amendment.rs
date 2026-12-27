@@ -237,6 +237,28 @@ fn an_own_range_waiver_may_update_the_plan_beside_the_record() {
     );
 }
 
+#[test]
+fn a_planning_request_can_carry_its_completed_tasks_waiver() {
+    for (extra, accepted) in [(Extra::Plan, true), (Extra::Watched, false)] {
+        let dir = line_repo_with(&["TSK-001", "TSK-002"], WATCHED);
+        let root = dir.path();
+        build(root, "task/TSK-001-work", "src/work.rs");
+        land(root, "task/TSK-001-work");
+        git(root, &["switch", "-C", "plan/closeout", LINE]);
+        let amended = amendment(root, Own::Amended, extra);
+        write(root, "docs/plan/review.md", "# Review scope\n\nLinux.\n");
+        let reviewed = commit(root, "docs(plan): record the review scope");
+        write_own(root, Own::Amended, "complete", &waived_block(&reviewed, &amended));
+        commit(root, "docs(records): complete the task");
+        let result = ci_on(root, LINE, "plan/closeout", "Task: EPC-001");
+        if accepted {
+            assert_passes(&result, "amendment and closeout in one planning request");
+        } else {
+            assert_blocks(&result, "an adopter-facing change is outside a planning amendment", &["docs/plan/contract.md"]);
+        }
+    }
+}
+
 /// Fail closed on both routes: the amendment changes planning records only,
 /// as the hardened amendment classification reads them (no instruction,
 /// hidden or adopter-facing file even beneath a planning folder, and no

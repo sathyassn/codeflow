@@ -2,8 +2,8 @@
 //!
 //! The structural rules of an acceptance block live in
 //! [`super::record_text`]; this module adds what needs git: the block names
-//! the commit that was reviewed, and nothing but the record's status and
-//! Closeout changed after it. Task landings and release imports identify
+//! the commit that was reviewed. Status and Closeout edits for tasks that
+//! complete in the range can follow that commit. Task landings and release imports identify
 //! the source of that same reviewed span ([`bind_completion`]); `task status
 //! complete` and `codeflow ci` share that judge; a waiver names the planning amendment on the
 //! target or in its own reviewed range that changed that criterion. The
@@ -28,8 +28,7 @@ use super::record_text::{
 };
 use super::work_start::RecordKind;
 
-/// The acceptance block names the reviewed commit, and waivers name their
-/// amendment (R-60). Level: `git.work_records`.
+/// Binding a completion to the reviewed work and any cited amendments.
 pub const BINDING_RULE: &str = "work.acceptance_binding";
 /// Criteria changes outside the own-task or planning allowance, including
 /// changes to reopened criteria (R-52). Always blocks.
@@ -1596,7 +1595,7 @@ fn reviewed_span_problem(
         // record's status and Closeout), leading with the net change when
         // there is one and naming the commit that stopped it.
         Stacked::No(None) => {
-            later_change_finding(repo, &task.path, &completed, reviewed, at, None)
+            later_change_finding(repo, task, &completed, reviewed, at, None)
         }
         Stacked::No(Some(stop)) => {
             let detail = match stop {
@@ -1604,7 +1603,7 @@ fn reviewed_span_problem(
                 Stop::Other(why) => why,
             };
             Some(
-                later_change_finding(repo, &task.path, &completed, reviewed, at, Some(&detail))
+                later_change_finding(repo, task, &completed, reviewed, at, Some(&detail))
                     .unwrap_or_else(|| format!("the history after the reviewed commit {reviewed} does not stack on it ({detail}); review the result again")),
             )
         }
@@ -1692,7 +1691,15 @@ fn stacked(
                 let changed = match blob_at(repo, cursor, &task.path) {
                     Ok(None) => Some(format!("{} was removed", task.path)),
                     Err(error) => Some(error),
-                    Ok(Some(content)) => later_change(repo, &task.path, &content, parent, cursor),
+                    Ok(Some(content)) => later_change_judged(
+                        repo,
+                        &task.path,
+                        &content,
+                        parent,
+                        cursor,
+                        task.kind == RecordKind::Task,
+                    )
+                    .map(LaterChange::short),
                 };
                 if let Some(changed) = changed {
                     return Stacked::No(Some(Stop::Commit {
@@ -2352,10 +2359,7 @@ pub(super) fn later_change(
     reviewed: Oid,
     head: Oid,
 ) -> Option<String> {
-    later_change_judged(repo, path, completed, reviewed, head).map(|later| match later {
-        LaterChange::Paths { first, .. } => format!("{first} changed"),
-        LaterChange::Other(problem) => problem,
-    })
+    later_change_judged(repo, path, completed, reviewed, head, false).map(LaterChange::short)
 }
 
 /// What [`later_change_judged`] found beyond the record's status and
@@ -2367,6 +2371,15 @@ enum LaterChange {
     Other(String),
 }
 
+impl LaterChange {
+    fn short(self) -> String {
+        match self {
+            Self::Paths { first, .. } => format!("{first} changed"),
+            Self::Other(problem) => problem,
+        }
+    }
+}
+
 /// The finding for a completion whose reviewed span is more than its
 /// record's status and Closeout, ending "; review the result again". It
 /// says what it compared and how much (TSK-433 AC-8, issue #320): the count
@@ -2374,7 +2387,7 @@ enum LaterChange {
 /// `detail` names the commit that stopped a stack, when one did.
 fn later_change_finding(
     repo: &Repository,
-    path: &str,
+    task: &RecordView,
     completed: &str,
     reviewed: Oid,
     at: Oid,
@@ -2383,7 +2396,15 @@ fn later_change_finding(
     let detail = detail
         .map(|detail| format!(" ({detail})"))
         .unwrap_or_default();
-    later_change_judged(repo, path, completed, reviewed, at).map(|later| match later {
+    later_change_judged(
+        repo,
+        &task.path,
+        completed,
+        reviewed,
+        at,
+        task.kind == RecordKind::Task,
+    )
+    .map(|later| match later {
         LaterChange::Paths { count, first } => format!(
             "{count} {} changed between the reviewed commit {reviewed} and {at}, first: {first}{detail}; review the result again",
             if count == 1 { "path" } else { "paths" }
@@ -2400,6 +2421,7 @@ fn later_change_judged(
     completed: &str,
     reviewed: Oid,
     head: Oid,
+    allow_other_closeouts: bool,
 ) -> Option<LaterChange> {
     let tree = |oid: Oid| repo.find_commit(oid).and_then(|commit| commit.tree()).ok();
     let (Some(before), Some(after)) = (tree(reviewed), tree(head)) else {
@@ -2411,6 +2433,12 @@ fn later_change_judged(
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
         .filter(|changed| changed.bytes() != path.as_bytes())
+        .filter(|changed| {
+            !allow_other_closeouts
+                || !changed
+                    .rule_text()
+                    .is_ok_and(|path| only_closes_task(repo, &before, &after, path))
+        })
         .map(|changed| changed.display().to_string())
         .collect();
     if let Some(first) = other.first() {
@@ -2427,6 +2455,43 @@ fn later_change_judged(
     (reviewed_part(&then) != reviewed_part(completed)).then(|| {
         LaterChange::Other("the record changed outside its status and Closeout".to_string())
     })
+}
+
+/// A regular task record changes only its status and Closeout as it completes.
+/// The range still judges that task's own acceptance and review separately.
+fn only_closes_task(
+    repo: &Repository,
+    before: &git2::Tree<'_>,
+    after: &git2::Tree<'_>,
+    path: &str,
+) -> bool {
+    if super::work_start::record_kind_for_tree_path(path) != Some(RecordKind::Task) {
+        return false;
+    }
+    let path = std::path::Path::new(path);
+    let (Ok(old), Ok(new)) = (before.get_path(path), after.get_path(path)) else {
+        return false;
+    };
+    if old.filemode() != 0o100644 || new.filemode() != old.filemode() {
+        return false;
+    }
+    let (Ok(old), Ok(new)) = (repo.find_blob(old.id()), repo.find_blob(new.id())) else {
+        return false;
+    };
+    let (Ok(old), Ok(new)) = (std::str::from_utf8(old.content()), std::str::from_utf8(new.content()))
+    else {
+        return false;
+    };
+    let (Ok((old_id, old_status)), Ok((new_id, new_status))) = (
+        RecordView::parse_id_and_status(RecordKind::Task, old),
+        RecordView::parse_id_and_status(RecordKind::Task, new),
+    ) else {
+        return false;
+    };
+    old_id == new_id
+        && matches!(old_status.as_str(), "todo" | "in_progress")
+        && new_status == "complete"
+        && reviewed_part(old) == reviewed_part(new)
 }
 
 /// The tip of the line `task` belongs to: its declared integration target
@@ -4619,8 +4684,9 @@ fn completions_received_with(
 ) -> Result<Vec<Finding>, String> {
     let _judgment = history::judgment();
     let amendable = criteria.amends();
-    // The task a task pull request is for may waive a criterion by a
-    // planning amendment in its own range (TSK-184); no other record may.
+    // A planning request can carry both the amendment and the completion.
+    // The waiver still binds to the amendment seen by that task's review.
+    let planning_request = matches!(criteria, Criteria::Amendment(_));
     let own_task = match criteria {
         Criteria::OwnTask(id) => Some(id.as_str()),
         _ => None,
@@ -4760,7 +4826,7 @@ fn completions_received_with(
                 default_target,
                 Transport::TaskLanding,
                 Some(source_base.unwrap_or(anchor)),
-                (own_task == Some(task.id.as_str())).then_some(anchor),
+                (planning_request || own_task == Some(task.id.as_str())).then_some(anchor),
                 &with_own_line(run.stacking(), line, task, amendable.then_some(head_oid)),
                 &judged_line(
                     repo,

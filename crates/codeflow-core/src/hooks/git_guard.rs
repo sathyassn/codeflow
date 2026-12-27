@@ -15042,19 +15042,26 @@ fn check_gh_pr_body(rest: &[&str], policy: &GitPolicy, out: &mut Vec<Violation>)
             std::fs::read_to_string(path)
                 .map_err(|error| format!("cannot read PR body {path}: {error}"))
         };
+        let levels = [
+            policy.ai_attribution,
+            policy.commit_emoji,
+            policy.policy_characters,
+        ];
         match body {
             Ok(body) => scan_pr_body(&body, policy, out),
-            Err(error)
-                if policy.ai_attribution.is_active()
-                    || policy.commit_emoji.is_active()
-                    || policy.policy_characters.is_active() =>
-            {
-                // A body that cannot be read is unscanned, whatever level
-                // the scans it would have run hold: a fixed block (R-80).
-                out.push(Violation::always_blocking(
+            Err(error) if levels.iter().any(|level| level.is_active()) => {
+                let level = if levels.contains(&PolicyLevel::Block) {
+                    PolicyLevel::Block
+                } else {
+                    PolicyLevel::Warn
+                };
+                out.push(Violation::new(
                     "git.pr_body",
+                    level,
                     error,
-                    "use a readable UTF-8 body file or an inline body",
+                    crate::remedy::Remedy::sanctioned(
+                        "use a readable UTF-8 body file or an inline body",
+                    ),
                 ));
             }
             Err(_) => {}
@@ -20938,28 +20945,34 @@ mod tests {
     }
 
     #[test]
-    fn r16_missing_sed_script_and_unreadable_pr_stdin_refuse() {
+    fn r16_missing_sed_script_still_refuses() {
         let policy = default_policy();
-        for command in [
+        assert!(blocks(&evaluate(
             "sed -i -f /no/such/script.sed README.md",
-            "gh pr create --body-file -",
-        ] {
-            assert!(
-                blocks(&evaluate(command, &ctx(&policy, "feat/x"))),
-                "{command}"
-            );
-        }
+            &ctx(&policy, "feat/x"),
+        )));
     }
 
     #[test]
-    fn test_pr_body_file_missing_refuses() {
-        // An unreadable publication body cannot be certified.
-        let p = default_policy();
-        let cmd = "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'";
-        let violations = evaluate(cmd, &ctx(&p, "feat/x"));
-        assert!(violations
-            .iter()
-            .any(|v| v.rule == "git.pr_body" && v.message.contains("cannot read")));
+    fn unreadable_pr_body_follows_the_strongest_enabled_scan() {
+        for level in [PolicyLevel::Warn, PolicyLevel::Block] {
+            let policy = GitPolicy {
+                commit_emoji: level,
+                ..default_policy()
+            };
+            for cmd in [
+                "gh pr create --body-file -",
+                "gh pr create -t 'feat: x' --body-file '/no/such/body/file.md'",
+            ] {
+                let violations = evaluate(cmd, &ctx(&policy, "feat/x"));
+                assert!(violations.iter().any(|violation| {
+                    violation.rule == "git.pr_body"
+                        && violation.level == level
+                        && violation.message.contains("cannot read")
+                }));
+                assert_eq!(blocks(&violations), level == PolicyLevel::Block);
+            }
+        }
     }
 
     // -- gh pr merge (ADR-0007) --

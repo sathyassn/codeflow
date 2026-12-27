@@ -626,10 +626,8 @@ fn planning_amendment_range(root: &Path, range: &Range<'_>) -> Result<bool, Stri
 /// (R-80, ADR-0078); the binding and journey rules take the
 /// `git.work_records` level.
 /// A criterion `found` names (`<task> <criterion>`) that a task removes
-/// from its own record (TSK-451): the pull request body gives the reason on
-/// a visible line naming the criterion and its removal, or the removal is
-/// refused, so weakening a criterion stays visible to the review. A push
-/// has no body yet and is judged on its pull request.
+/// from its own record (TSK-451). Print every removal and warn when the body
+/// gives no reason. A push has no body yet.
 fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation> {
     let (task, criterion) = found.message.split_once(' ')?;
     let Some(body) = body else {
@@ -646,10 +644,11 @@ fn removal(body: Option<&str>, found: &Finding) -> Option<super::TaggedViolation
     }
     Some(super::TaggedViolation {
         sha: None,
-        violation: Violation::always_blocking(
+        violation: Violation::new(
             REMOVAL_RULE,
+            PolicyLevel::Warn,
             format!("{task} removes its criterion {criterion}, and the PR body gives no reason for it"),
-            "give the reason in the PR body on a line naming the criterion, for example `- AC-2 removed: <why the remaining criteria suffice>`, or keep the criterion",
+            codeflow_core::remedy::CRITERIA_DELTA.remedy(),
         ),
     })
 }
@@ -682,7 +681,12 @@ fn violation(git: &GitPolicy, found: Finding) -> super::TaggedViolation {
             None if is_landing_marker(&found) => codeflow_core::remedy::LANDING_MARKER.remedy(),
             None => codeflow_core::remedy::ACCEPTANCE_BINDING.with(&[("note", SCOPE_NOTE)]),
         };
-        Violation::new(found.rule, git.work_records_level(), found.message, remedy)
+        let level = if found.rule == BINDING_RULE {
+            PolicyLevel::Block
+        } else {
+            git.work_records_level()
+        };
+        Violation::new(found.rule, level, found.message, remedy)
     };
     super::TaggedViolation {
         sha: None,

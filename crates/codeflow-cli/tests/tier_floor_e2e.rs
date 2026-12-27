@@ -250,10 +250,10 @@ fn init_minimal_installs_the_four_plane_floor_and_not_the_method() {
     // form at warn.
     let policy = read(&root, ".codeflow/policy.json");
     for (rule, level) in [
-        ("commit_format", "block"),
+        ("commit_format", "warn"),
         ("secret_scan", "block"),
-        ("ai_attribution", "block"),
-        ("commit_emoji", "block"),
+        ("ai_attribution", "warn"),
+        ("commit_emoji", "warn"),
         ("branch_naming", "warn"),
         ("commit_body", "warn"),
         ("pr_sections", "warn"),
@@ -434,17 +434,16 @@ fn update_from_old_minimal_installs_the_newly_in_tier_files() {
 }
 
 /// A real enforcement outcome at the floor: after `init --minimal`, the
-/// commit-msg hook rejects a non-conventional message under the block policy —
-/// both as a direct hook invocation and as a real `git commit` on a feature
-/// branch (the wired hook fires and blocks the commit).
+/// An unknown conventional type blocks in both a direct hook invocation
+/// and a real commit on a feature branch.
 #[test]
-fn minimal_floor_blocks_a_non_conventional_commit() {
+fn minimal_floor_blocks_an_unknown_commit_type() {
     let (_tmp, root) = project();
     init(&root, "--minimal");
 
     // Direct hook invocation: bad message -> non-zero, good message -> zero.
     let bad = root.join("bad-msg.txt");
-    std::fs::write(&bad, "this is not a conventional subject\n").unwrap();
+    std::fs::write(&bad, "unknown: add a feature\n").unwrap();
     let bad_out = codeflow(&root, &["git-hook", "commit-msg", bad.to_str().unwrap()]);
     let bad_msg = format!(
         "{}{}",
@@ -453,7 +452,7 @@ fn minimal_floor_blocks_a_non_conventional_commit() {
     );
     assert!(
         !bad_out.status.success(),
-        "commit-msg hook accepted a non-conventional message: {bad_msg}"
+        "commit-msg hook accepted an unknown type: {bad_msg}"
     );
     assert!(
         bad_msg.contains("commit_format"),
@@ -475,10 +474,10 @@ fn minimal_floor_blocks_a_non_conventional_commit() {
         .success());
     std::fs::write(root.join("newfile.txt"), "hello\n").unwrap();
     assert!(git(&root, &["add", "newfile.txt"]).status.success());
-    let commit = git(&root, &["commit", "-m", "not conventional at all"]);
+    let commit = git(&root, &["commit", "-m", "unknown: add a file"]);
     assert!(
         !commit.status.success(),
-        "a non-conventional commit was accepted by the wired commit-msg hook"
+        "an unknown commit type was accepted by the wired commit-msg hook"
     );
     let combined = format!(
         "{}{}",

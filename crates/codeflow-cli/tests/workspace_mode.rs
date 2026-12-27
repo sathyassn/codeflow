@@ -314,19 +314,19 @@ fn journey_the_root_checkout_rule_through_the_real_hooks_and_doctor() {
         both(&ok)
     );
 
-    // At the root on a feature branch, an agent-marked commit is refused.
+    // An agent-marked commit at the root on a feature branch warns by default.
     git(&root, &["switch", "--quiet", "-c", "feat/x"]);
     std::fs::write(root.join("b.txt"), "b\n").unwrap();
     git(&root, &["add", "b.txt"]);
-    let refused = git_as(
+    let warned = git_as(
         &root,
         Some("CODEX_THREAD_ID"),
         &["commit", "-m", "feat: add b"],
     );
-    let said = both(&refused);
-    assert!(!refused.status.success(), "{said}");
+    let said = both(&warned);
+    assert!(warned.status.success(), "{said}");
     assert!(
-        said.contains("BLOCKED \u{2014} policy rule git.root_checkout_commits (block)"),
+        said.contains("warning \u{2014} policy rule git.root_checkout_commits (warn)"),
         "{said}"
     );
     assert!(
@@ -342,8 +342,12 @@ fn journey_the_root_checkout_rule_through_the_real_hooks_and_doctor() {
     );
     assert!(said.contains("`git switch main`"), "{said}");
 
-    // Unmarked, the same commit proceeds with a warning.
-    let warned = git_as(&root, None, &["commit", "-m", "feat: add b"]);
+    // Without an agent marker, the hook still warns.
+    let warned = git_as(
+        &root,
+        None,
+        &["commit", "--allow-empty", "-m", "test: check the root warning"],
+    );
     let said = both(&warned);
     assert!(warned.status.success(), "{said}");
     assert!(
