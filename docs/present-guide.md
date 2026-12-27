@@ -63,10 +63,10 @@ repository's sessions.
 |---|---|
 | `codeflow present open <DOCUMENT>` | Validates the JSON document, starts the session's service, opens the isolated browser window and prints `opened <session-id>`. `--no-launch` starts the service and prints the bootstrap file to open instead |
 | `codeflow present list` | Prints this repository's sessions as JSON |
-| `codeflow present show <SESSION_ID>` | Reopens an active session, restarting its service if it stopped, and opens a window in its running browser or launches a new one. For a closed session it prints the session record. `--no-launch` prints where to open it |
+| `codeflow present show <SESSION_ID>` | Reopens an active session, restarting its service if it stopped, and opens a window in its running browser or launches a new one. A closed session that holds an unsent draft opens again, and the agent sees a `session_reopened` event; for any other closed session it prints the session record. `--no-launch` prints where to open it |
 | `codeflow present update <SESSION_ID> <DOCUMENT>` | Adds a validated, immutable revision to an active session |
 | `codeflow present feedback <SESSION_ID>` | Delivers pending reviews as JSON lines to whoever runs it, usually the agent. `--follow` keeps delivering until the session closes |
-| `codeflow present responses list <SESSION_ID>` | Lists stored events with their status without delivering them. `--revision`, `--form`, `--status` (`pending`, `delivered`, `acknowledged`) and `--kind` (`review`, `answer`, `amendment`, `reopen`, `tombstone`) combine with AND |
+| `codeflow present responses list <SESSION_ID>` | Lists stored events with their status without delivering them. `--revision`, `--form`, `--status` (`pending`, `delivered`, `acknowledged`) and `--kind` (`review`, `answer`, `amendment`, `reopen`, `tombstone`, `session_reopened`) combine with AND |
 | `codeflow present ack <SESSION_ID> <EVENT_ID>` | Acknowledges a delivered event. Acknowledging again changes nothing |
 | `codeflow present resolve <SESSION_ID> <EVENT_ID>` | Marks one delivered review as handled. Needs `--event-version <N>` and `--status addressed` or `--status dismissed` |
 | `codeflow present history <SESSION_ID>` | Prints the session's full feedback history as JSON |
@@ -88,6 +88,13 @@ when you submit them.
      `codeflow present show <session-id>`: it opens a new window in the
      browser that is still running, or launches a new one. The isolated
      browser quits 15 seconds after its last window closes.
+   - What you wrote and did not send is saved with the session as you type:
+     notes with their pictures, the verdict and the summary. It comes back
+     when you reopen the review, also after `codeflow present close`, after
+     the agent's process ended, or after the computer slept. The page asks
+     before the window closes only while something is not saved yet, and the
+     notes rail says "Your draft is not saved yet." when a save fails. Two
+     windows of the same review keep both sets of notes.
    - `show --no-launch` prints the session's address.
    - When you are done, click **End review** in the header. It sends any
      queued notes first, then ends the session and quits the browser, as
