@@ -554,7 +554,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     let stopped = false;
     let timer = 0;
     const attemptLoad = async (): Promise<void> => {
-      const load = await loadServiceDraft<Draft>(config.session_id);
+      const load = await loadServiceDraft<Draft>();
       if (stopped || closedRef.current) return;
       if (load.state !== "loaded") {
         if (load.state === "failed") timer = window.setTimeout(() => { void attemptLoad(); }, LOAD_RETRY_MS);
@@ -617,7 +617,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // What it showed and had not saved goes into the block "Not saved from
   // this window" first, so no word is dropped (2).
   const editHere = async (): Promise<void> => {
-    const load = await claimServiceDraft<Draft>(config.session_id, true);
+    const load = await claimServiceDraft<Draft>(true);
     if (load.state !== "loaded") {
       announceNotice("The saved draft could not be loaded. Try Edit here again.");
       return;

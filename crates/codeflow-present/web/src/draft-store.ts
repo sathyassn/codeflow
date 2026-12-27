@@ -7,8 +7,11 @@
 //
 // One window writes. Loading only reads. A window takes the writing when no
 // window writes, or when the reviewer chooses Edit here; never by loading
-// while another window still writes. The writer is heard from every 20
-// seconds, and a tab keeps its writer id over a reload. Every save, review,
+// while another window still writes. A writer id belongs to one living
+// page: each load gets a new one, and none is kept in the tab's storage, so
+// a duplicated tab only looks. The writer is heard from every 20 seconds;
+// a page that goes says goodbye with its last save, or gives the writing
+// up, so the reloaded page writes at once. Every save, review,
 // thread change and end of the review names the writer, and the service
 // refuses one from any other window: that window turns read-only, its
 // words stay on screen and nothing of it is saved, merged or sent. A save
@@ -57,50 +60,23 @@ export function currentWriter(): string | null {
   return activeWriter;
 }
 
-const writerKey = (sessionId: string): string => `cf-present-writer:${sessionId}`;
-
-function rememberWriter(sessionId: string, writer: string | null): void {
-  activeWriter = writer;
-  try {
-    if (writer) sessionStorage.setItem(writerKey(sessionId), writer);
-    else sessionStorage.removeItem(writerKey(sessionId));
-  } catch {
-    // Storage unavailable: a reload asks for the writing again.
-  }
-}
-
-function rememberedWriter(sessionId: string): string | null {
-  try {
-    return sessionStorage.getItem(writerKey(sessionId));
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Loads the draft the service holds. The window writes when it held the
- * writing before a reload, or when no window writes and its claim works;
- * otherwise it gets the draft with no writer and shows it read-only. A
- * load or claim that takes over 5 seconds takes nothing.
+ * Loads the draft the service holds. The window writes when no window
+ * writes and its claim works; otherwise it gets the draft with no writer
+ * and shows it read-only. A load or claim that takes over 5 seconds takes
+ * nothing.
  */
-export async function loadServiceDraft<T>(sessionId: string): Promise<DraftLoad<T>> {
-  const held = rememberedWriter(sessionId);
-  const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown; writer?: unknown }>(
-    "/app/api/draft/load", held ? { writer: held } : {},
-  );
+export async function loadServiceDraft<T>(): Promise<DraftLoad<T>> {
+  const loaded = await timed<{ version?: unknown; draft?: unknown; free?: unknown }>("/app/api/draft/load", {});
   if (loaded.state !== "ok") return loaded.state === "absent" ? { state: "absent" } : { state: "failed" };
   const body = loaded.body;
   if (typeof body.version !== "number") return { state: "failed" };
   const draft = (body.draft ?? null) as T | null;
-  if (typeof body.writer === "string") {
-    rememberWriter(sessionId, body.writer);
-    return { state: "loaded", stored: { version: body.version, draft, writer: body.writer } };
-  }
   if (body.free === true) {
-    const claimed = await claimServiceDraft<T>(sessionId, false);
+    const claimed = await claimServiceDraft<T>(false);
     if (claimed.state === "loaded") return claimed;
   }
-  rememberWriter(sessionId, null);
+  activeWriter = null;
   return { state: "loaded", stored: { version: body.version, draft, writer: null } };
 }
 
@@ -108,12 +84,12 @@ export async function loadServiceDraft<T>(sessionId: string): Promise<DraftLoad<
  * Takes the writing: an opening window only while no window writes, and
  * Edit here (`force`) always. Answers the draft as it is now.
  */
-export async function claimServiceDraft<T>(sessionId: string, force: boolean): Promise<DraftLoad<T>> {
+export async function claimServiceDraft<T>(force: boolean): Promise<DraftLoad<T>> {
   const claimed = await timed<{ version?: unknown; draft?: unknown; writer?: unknown }>("/app/api/draft/claim", { force });
   if (claimed.state !== "ok") return { state: "failed" };
   const body = claimed.body;
   if (typeof body.version !== "number" || typeof body.writer !== "string") return { state: "failed" };
-  rememberWriter(sessionId, body.writer);
+  activeWriter = body.writer;
   return { state: "loaded", stored: { version: body.version, draft: (body.draft ?? null) as T | null, writer: body.writer } };
 }
 
@@ -257,7 +233,8 @@ export class DraftSync<T> {
       if (this.inFlight === null) keepalive("/app/api/draft/release", JSON.stringify({ writer: this.writer }));
       return;
     }
-    const body = this.body(this.wanted);
+    // The last save says goodbye: once it is in, the writing is free.
+    const body = this.body(this.wanted, true);
     if (new TextEncoder().encode(body).byteLength > KEEPALIVE_BYTES) {
       void this.flush();
       return;
@@ -265,9 +242,9 @@ export class DraftSync<T> {
     keepalive("/app/api/draft/save", body);
   }
 
-  private body(draft: T | null): string {
+  private body(draft: T | null, goodbye = false): string {
     const sendId = this.sendIdOf(draft);
-    return JSON.stringify({ writer: this.writer, base_version: this.savedVersion, draft, ...(sendId ? { send_id: sendId } : {}) });
+    return JSON.stringify({ writer: this.writer, base_version: this.savedVersion, draft, ...(sendId ? { send_id: sendId } : {}), ...(goodbye ? { goodbye: true } : {}) });
   }
 
   private async save(draft: T | null): Promise<SaveResult> {

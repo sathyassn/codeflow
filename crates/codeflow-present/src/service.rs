@@ -1099,36 +1099,23 @@ async fn end_session(
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct DraftLoadRequest {
-    /// The writer id this tab held before a reload, if any.
-    #[serde(default)]
-    writer: Option<Uuid>,
-}
-
 /// The reviewer's unsent draft as the service keeps it (A1). Loading only
-/// reads: `free` says whether no window writes, so the page may claim, and
-/// `writer` comes back when the tab still holds the writing (a reload).
-/// A closed session still answers: its draft is the reviewer's.
-async fn load_draft(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<DraftLoadRequest>,
-) -> Response<Body> {
+/// reads: `free` says whether no window writes, so the page may claim. A
+/// writer id belongs to one living page and is never handed back: a
+/// reloaded page gets a new one once the old page has said goodbye (its
+/// last save or a release) or has been silent for the lease, and a
+/// duplicated tab with a copied id only looks. A closed session still
+/// answers: its draft is the reviewer's.
+async fn load_draft(State(state): State<AppState>, headers: HeaderMap) -> Response<Body> {
     if let Err(response) = require_application_request(&state, &headers, true) {
         return response;
     }
     match state.store.load_draft(state.session_id) {
-        Ok(stored) => {
-            let mine = request.writer.filter(|writer| stored.writer == Some(*writer));
-            no_store_json(&serde_json::json!({
-                "version": stored.version,
-                "draft": stored.draft,
-                "free": stored.writer_free(now_unix()),
-                "writer": mine,
-            }))
-        }
+        Ok(stored) => no_store_json(&serde_json::json!({
+            "version": stored.version,
+            "draft": stored.draft,
+            "free": stored.writer_free(now_unix()),
+        })),
         Err(error) => plain(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -1221,6 +1208,10 @@ struct DraftSaveRequest {
     /// The event id of the review the page is about to send.
     #[serde(default)]
     send_id: Option<Uuid>,
+    /// The page is going (a reload or a closed window): once saved, it
+    /// gives the writing up, so the next page writes at once.
+    #[serde(default)]
+    goodbye: bool,
 }
 
 /// Saves the page's draft over the version it was based on, from the window
@@ -1249,6 +1240,15 @@ async fn save_draft(
         ) {
         Ok(crate::draft::DraftSave::Saved { version }) => {
             state.last_activity.store(now_unix(), Ordering::Release);
+            if request.goodbye {
+                if let Err(error) = state
+                    .store
+                    .release_draft_writer(state.session_id, request.writer)
+                {
+                    // The words are saved; the writing goes when the lease ends.
+                    eprintln!("present: the draft was saved, but the writing was not given up: {error}");
+                }
+            }
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
         }
         Ok(crate::draft::DraftSave::AlreadySent { version }) => {

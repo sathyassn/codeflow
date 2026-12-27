@@ -22,7 +22,7 @@ enhanceForms(documentRoot, config);
 // The unsent draft the service keeps (A1) is read before the review panel
 // starts, so the panel starts with it. After a failed load the panel starts
 // with this tab's copy and loads again until the service answers (R2).
-void loadServiceDraft<ReviewDraft>(config.session_id).then((load) => render(
+void loadServiceDraft<ReviewDraft>().then((load) => render(
   <Chrome config={config} documentRoot={documentRoot}
     stored={load.state === "loaded" ? load.stored : null} loadFailed={load.state === "failed"} />,
   chromeRoot,
