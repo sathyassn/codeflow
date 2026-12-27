@@ -1732,7 +1732,8 @@ impl SessionStore {
         let mut candidate = events;
         candidate.push(event.clone());
         FeedbackLedger::replay(&candidate)?;
-        self.append_events_unlocked(id, &[event], true)?;
+        let sends_draft = self.holds_unsent_draft_unlocked(id)?;
+        self.append_events_with(id, &[event], true, sends_draft)?;
         Ok(FeedbackAppend {
             sequence,
             created: true,
@@ -2363,6 +2364,20 @@ impl SessionStore {
         events: &[FeedbackEvent],
         preserve_control_reserve: bool,
     ) -> Result<()> {
+        self.append_events_with(id, events, preserve_control_reserve, false)
+    }
+
+    /// Appends `events`. A review sent from a saved draft (`sends_draft`)
+    /// takes no project room check: the draft it sends already holds that
+    /// room, so sending a saved draft is never refused for room (P3). The
+    /// per-session event-log bound holds for every event.
+    fn append_events_with(
+        &self,
+        id: Uuid,
+        events: &[FeedbackEvent],
+        preserve_control_reserve: bool,
+        sends_draft: bool,
+    ) -> Result<()> {
         if events.is_empty() {
             return Ok(());
         }
@@ -2393,8 +2408,17 @@ impl SessionStore {
                 "feedback history reached its bounded event-log capacity".to_string(),
             ));
         }
-        self.enforce_retention_unlocked()?;
-        self.ensure_project_capacity_unlocked(encoded.len() as u64, preserve_control_reserve)?;
+        match self.enforce_retention_unlocked() {
+            // Over the bound with nothing left to remove: a saved draft is
+            // sent all the same.
+            Err(PresentError::ServiceUnavailable(_)) if sends_draft => {}
+            other => {
+                other?;
+            }
+        }
+        if !sends_draft {
+            self.ensure_project_capacity_unlocked(encoded.len() as u64, preserve_control_reserve)?;
+        }
         file.write_all(&encoded)
             .map_err(|error| PresentError::io(&path, error))?;
         file.sync_data()

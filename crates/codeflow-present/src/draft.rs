@@ -297,6 +297,32 @@ mod tests {
             .any(|line| line.kind == crate::delivery::EventKind::SessionReopened));
     }
 
+    /// P3: before the repair a review opened again over the room bound
+    /// could not send its draft: the project room check refused the review.
+    #[test]
+    fn a_saved_draft_is_sent_with_no_room_left() {
+        let (_root, mut store, id) = store_with_session();
+        store
+            .save_draft(id, 0, Some(serde_json::json!({"instruction": "x".repeat(400_000)})))
+            .unwrap();
+        store.close(id).unwrap();
+        let used = crate::state::directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
+        store.set_max_project_bytes(used / 2);
+        assert!(store.reopen_for_draft(id).unwrap());
+
+        let sent = store.append_feedback(crate::state::FeedbackEnvelope {
+            event_id: Uuid::new_v4(),
+            session_id: id,
+            revision: 1,
+            actor: "operator".to_string(),
+            verdict: crate::state::FeedbackVerdict::Approve,
+            instruction: Some("Sent from the draft.".to_string()),
+            notes: Vec::new(),
+            created_at_unix: 0,
+        });
+        assert!(sent.is_ok(), "the saved draft was refused for room: {sent:?}");
+    }
+
     /// P4: the reopening line keeps the ledger's hard bound, so the ledger
     /// stays readable, and every other line leaves room for it.
     #[test]
