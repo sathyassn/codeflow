@@ -82,6 +82,23 @@ pub fn refuse_link_entry(
     Ok(())
 }
 
+/// A Git failure in fixed words. Git's message can hold a path outside the
+/// repository, so it is never shown; a shallow clone and a history overlay,
+/// which the guarded history refuses, are named, and anything else by its
+/// error code.
+#[must_use]
+pub fn git_reason(error: &git2::Error) -> String {
+    let message = error.message();
+    if message.contains("is shallow") {
+        "this clone is shallow; fetch its full history".to_string()
+    } else if message.contains("overlays its recorded history") {
+        "this clone overlays its recorded history; remove it or judge from a clean clone"
+            .to_string()
+    } else {
+        format!("Git cannot read it ({:?})", error.code())
+    }
+}
+
 /// The words that replace a part of a text the board does not show.
 pub const LEFT_OUT: &str = "[left out]";
 
@@ -89,9 +106,15 @@ pub const LEFT_OUT: &str = "[left out]";
 /// that is an absolute path in a person's folder, or that the secret check
 /// refuses (`coord::text::secret_shaped`), becomes [`LEFT_OUT`]; a line the
 /// secret check still refuses after that becomes [`LEFT_OUT`] whole. Words
-/// are split on spaces, quotes, backticks, brackets and commas.
+/// are split on spaces, quotes, backticks, brackets and commas. A text that
+/// holds a private-key header becomes [`LEFT_OUT`] whole: the lines of the
+/// key that follow it are not secret-shaped one by one, and no attempt is
+/// made to find where the block ends.
 #[must_use]
 pub fn shareable_text(text: &str) -> (String, bool) {
+    if holds_private_key_header(text) {
+        return (LEFT_OUT.to_string(), true);
+    }
     let mut left_out = false;
     let lines: Vec<String> = text
         .split('\n')
@@ -132,6 +155,37 @@ pub fn shareable_text(text: &str) -> (String, bool) {
         })
         .collect();
     (lines.join("\n"), left_out)
+}
+
+/// Whether a line of `text` holds `BEGIN` and `PRIVATE KEY`, in any case,
+/// with every space, control and format character removed, or a line the
+/// secret check names a private key block.
+fn holds_private_key_header(text: &str) -> bool {
+    text.lines().any(|line| {
+        let squeezed = line
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control() && !is_format_char(*c))
+            .collect::<String>()
+            .to_ascii_uppercase();
+        (squeezed.contains("BEGIN") && squeezed.contains("PRIVATEKEY"))
+            || crate::hooks::scan::scan_line(line) == Some("private key block")
+    })
+}
+
+/// A Unicode format character (category Cf) that can hide text, such as a
+/// zero-width space or a direction mark.
+fn is_format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
 }
 
 /// Whether `word` holds an absolute path in a person's folder: under
@@ -181,7 +235,7 @@ pub fn read_blob_limited(repo: &git2::Repository, oid: git2::Oid) -> Result<Vec<
     let (size, kind) = repo
         .odb()
         .and_then(|odb| odb.read_header(oid))
-        .map_err(|failure| failure.message().to_string())?;
+        .map_err(|failure| format!("the file cannot be read from Git ({:?})", failure.code()))?;
     if kind != git2::ObjectType::Blob {
         return Err(format!("{oid} is not a file"));
     }
@@ -190,7 +244,7 @@ pub fn read_blob_limited(repo: &git2::Repository, oid: git2::Oid) -> Result<Vec<
     }
     repo.find_blob(oid)
         .map(|blob| blob.content().to_vec())
-        .map_err(|failure| failure.message().to_string())
+        .map_err(|failure| format!("the file cannot be read from Git ({:?})", failure.code()))
 }
 
 /// The epoch seconds of `text` in the one time form the board writes,

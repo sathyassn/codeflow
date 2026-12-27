@@ -301,7 +301,17 @@ pub fn parse(text: &str) -> Result<GoalRecord, Vec<GoalError>> {
         vec![error(
             GoalErrorKey::Parse,
             "record",
-            format!("the front matter is not valid YAML: {failure}"),
+            // The parser's own message can quote a value of the record.
+            failure.location().map_or_else(
+                || "the front matter is not valid YAML".to_string(),
+                |at| {
+                    format!(
+                        "the front matter is not valid YAML at line {}, column {}",
+                        at.line(),
+                        at.column()
+                    )
+                },
+            ),
         )]
     })?;
     if !value.is_mapping() {
@@ -327,10 +337,15 @@ pub fn parse(text: &str) -> Result<GoalRecord, Vec<GoalError>> {
         } else {
             GoalErrorKey::Parse
         };
+        // Fixed words: the parser's message can quote a value.
         vec![error(
             key,
             "record",
-            format!("the goal record does not have its form: {text}"),
+            if key == GoalErrorKey::UnknownField {
+                "the goal record has a field its form does not know"
+            } else {
+                "the goal record does not have its form"
+            },
         )]
     })
 }
@@ -379,8 +394,11 @@ impl Records {
                         .join("/"),
                     Err(_) => path.display().to_string(),
                 };
-                let bytes =
-                    super::read_in_checkout(root, &shown).map_err(|failure| failure.to_string());
+                // Fixed words: an I/O message can hold a path outside the
+                // repository.
+                let bytes = super::read_in_checkout(root, &shown).map_err(|failure| {
+                    super::export::fixed_read_reason(&failure.to_string(), failure.kind())
+                });
                 records.add(&shown, bytes, is_task);
             }
         }
@@ -406,7 +424,9 @@ impl Records {
 
     fn add(&mut self, shown: &str, bytes: Result<Vec<u8>, String>, is_task: bool) {
         let parsed = bytes.and_then(|bytes| {
-            crate::validate::parse_frontmatter_map(&bytes).map_err(|failure| failure.to_string())
+            // Fixed words: the parser's message can quote a value.
+            crate::validate::parse_frontmatter_map(&bytes)
+                .map_err(|_| "the front matter is missing or is not a valid record".to_string())
         });
         let map = match parsed {
             Ok(map) => map,
@@ -1069,13 +1089,18 @@ fn goal_blob(repo: &Repository, commit: Oid) -> Result<Option<Oid>, String> {
     let tree = repo
         .find_commit(commit)
         .and_then(|commit| commit.tree())
-        .map_err(|failure| format!("cannot read the tree of {commit}: {}", failure.message()))?;
+        .map_err(|failure| {
+            format!(
+                "cannot read the tree of {commit}: {}",
+                super::git_reason(&failure)
+            )
+        })?;
     match tree.get_path(Path::new(GOAL_PATH)) {
         Ok(entry) => Ok(Some(entry.id())),
         Err(failure) if failure.code() == git2::ErrorCode::NotFound => Ok(None),
         Err(failure) => Err(format!(
             "cannot read {GOAL_PATH} at {commit}: {}",
-            failure.message()
+            super::git_reason(&failure)
         )),
     }
 }
@@ -1116,27 +1141,27 @@ fn approval(repo: &Repository, main_name: &str, main: Oid) -> Fact<GoalApproval>
         missing: Some(reason(key, detail)),
     };
     let found = (|| -> Result<Option<(git2::Commit<'_>, Oid)>, String> {
-        history::check(repo).map_err(|failure| failure.message().to_string())?;
+        history::check(repo).map_err(|failure| super::git_reason(&failure))?;
         let Some(version) = goal_blob(repo, main)? else {
             return Ok(None);
         };
-        let mut walk = history::revwalk(repo).map_err(|failure| failure.message().to_string())?;
+        let mut walk = history::revwalk(repo).map_err(|failure| super::git_reason(&failure))?;
         walk.push(main)
-            .map_err(|failure| failure.message().to_string())?;
+            .map_err(|failure| super::git_reason(&failure))?;
         walk.simplify_first_parent()
-            .map_err(|failure| failure.message().to_string())?;
+            .map_err(|failure| super::git_reason(&failure))?;
         for next in walk {
             let oid = next.map_err(|failure| {
                 format!(
                     "the history of {main_name} could not be read: {}",
-                    failure.message()
+                    super::git_reason(&failure)
                 )
             })?;
             let commit = repo
                 .find_commit(oid)
-                .map_err(|failure| failure.message().to_string())?;
+                .map_err(|failure| super::git_reason(&failure))?;
             let parent = history::parents(repo, &commit)
-                .map_err(|failure| failure.message().to_string())?
+                .map_err(|failure| super::git_reason(&failure))?
                 .first()
                 .copied();
             let before = match parent {
@@ -1172,7 +1197,7 @@ fn approval(repo: &Repository, main_name: &str, main: Oid) -> Fact<GoalApproval>
     // `tests/history_read_scan.rs`.
     let parents = match history::parents(repo, &commit) {
         Ok(parents) => parents.len(),
-        Err(failure) => return missing(ReasonKey::ShallowHistory, failure.message().to_string()),
+        Err(failure) => return missing(ReasonKey::ShallowHistory, super::git_reason(&failure)),
     };
     let pr = if parents > 1 {
         merge_pr(&subject)
@@ -1446,14 +1471,19 @@ fn file_at(repo: &Repository, commit: Oid, path: &str) -> Result<Option<Vec<u8>>
     let tree = repo
         .find_commit(commit)
         .and_then(|commit| commit.tree())
-        .map_err(|failure| format!("cannot read the tree of {commit}: {}", failure.message()))?;
+        .map_err(|failure| {
+            format!(
+                "cannot read the tree of {commit}: {}",
+                super::git_reason(&failure)
+            )
+        })?;
     let entry = match tree.get_path(Path::new(path)) {
         Ok(entry) => entry,
         Err(failure) if failure.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(failure) => {
             return Err(format!(
                 "cannot read {path} at {commit}: {}",
-                failure.message()
+                super::git_reason(&failure)
             ))
         }
     };
@@ -1526,10 +1556,14 @@ fn count_view(repo: &Repository, main: Oid, count: &Count, as_of: &str) -> Count
     };
     let file: CountFile = match crate::strict_json::parse_strict_json(&bytes) {
         Ok(file) => file,
-        Err(failure) => {
+        // Fixed words: the parser's message can quote the file.
+        Err(_) => {
             return unknown(
                 ReasonKey::NoCount,
-                format!("{} is not a count file: {failure}", count.file),
+                format!(
+                    "{} is not a count file: not the expected strict JSON form",
+                    count.file
+                ),
             )
         }
     };

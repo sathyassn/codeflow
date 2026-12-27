@@ -418,7 +418,7 @@ fn damaged_reason(path: &str, error: &crate::workgraph::store::StoreError) -> St
 
 /// A read failure in fixed words: the size limit and a link are named,
 /// anything else by its kind only.
-fn fixed_read_reason(message: &str, kind: std::io::ErrorKind) -> String {
+pub(super) fn fixed_read_reason(message: &str, kind: std::io::ErrorKind) -> String {
     if message.contains("larger than") {
         format!("the file is larger than {} bytes", super::FILE_LIMIT)
     } else if message.contains("symbolic link") {
@@ -626,15 +626,13 @@ fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
             // A run folder without a record yet, or an entry that is no
             // folder at all: no run.
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            // The time of a record that cannot be read is not known; the
+            // folder's time is not the record's, so the run may be the
+            // newest of any commit.
             Err(error) => {
-                let written = tree
-                    .metadata(&format!("{relative}/{folder}"))
-                    .ok()
-                    .as_ref()
-                    .and_then(written_at);
                 runs.unread.push((
                     folder,
-                    written,
+                    None,
                     format!(
                         "{:?}: a link, not a regular file, larger than {} bytes, or unreadable",
                         error.kind(),
@@ -649,8 +647,16 @@ fn gate_runs(repo_root: &Path, home: Option<&Path>) -> GateRuns {
                 .push((folder, written, "the record is not valid JSON".to_string()));
             continue;
         };
-        if value["mode"] != "full" {
-            continue;
+        // Only a record that names another mode is not a full run; one that
+        // names none, or not as text, is damaged.
+        match value["mode"].as_str() {
+            Some("full") => {}
+            Some(_) => continue,
+            None => {
+                runs.unread
+                    .push((folder, written, "the record names no mode".to_string()));
+                continue;
+            }
         }
         match value["revision"].as_str() {
             Some(revision) => runs
@@ -1074,7 +1080,15 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     } else {
         match crate::workgraph::readiness::backlog(repo_root) {
             Ok(backlog) => (Some(backlog), None),
-            Err(why) => (None, Some(format!("readiness cannot be read: {why}"))),
+            // Fixed words: the reader's message can hold a path or a
+            // value of a record.
+            Err(_) => (
+                None,
+                Some(
+                    "readiness cannot be read: a record or the history it reads is damaged or unreadable"
+                        .to_string(),
+                ),
+            ),
         }
     };
     let suffix = if dirty { "+uncommitted" } else { "" };

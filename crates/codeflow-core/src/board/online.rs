@@ -846,11 +846,13 @@ fn apply_merge(
                             ),
                         };
                     }
+                    // A fixed reason: Git's message can hold a path
+                    // outside the repository.
                     Err(error) => {
                         input.lookup = Lookup::Unknown(format!(
                             "the merge {oid} of pull request #{} could not be read: {}",
                             pr.number,
-                            error.message()
+                            super::git_reason(&error)
                         ));
                         return;
                     }
@@ -859,10 +861,15 @@ fn apply_merge(
             None => behind = Some((pr.number, commit.to_string())),
         }
     }
-    if let (Lookup::NotFound, Some((number, commit))) = (&input.lookup, behind) {
-        input.lookup = Lookup::Unknown(format!(
-            "the host reports pull request #{number} merged at {commit}, which main here does not hold; fetch main"
-        ));
+    // A merge main here does not hold may be the landing that proves the
+    // work, so neither no merge nor a records-only or reverted merge stands
+    // until it can be checked.
+    if let Some((number, commit)) = behind {
+        if matches!(input.lookup, Lookup::NotFound | Lookup::NotProven { .. }) {
+            input.lookup = Lookup::Unknown(format!(
+                "the host reports pull request #{number} merged at {commit}, which main here does not hold; fetch main"
+            ));
+        }
     }
 }
 

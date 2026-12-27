@@ -248,7 +248,12 @@ impl MergeIndex {
             incomplete: None,
         };
         if let Err(error) = index.fill(repo, main_tip) {
-            index.incomplete = Some(error.message().to_string());
+            // A fixed reason: Git's message can hold a path outside the
+            // repository.
+            index.incomplete = Some(format!(
+                "the history of main cannot be read in full: {}",
+                super::git_reason(&error)
+            ));
         }
         index
     }
@@ -512,7 +517,7 @@ impl MergeIndex {
                 Err(error) => {
                     return Lookup::Unknown(format!(
                         "the merge {landing} could not be read: {}",
-                        error.message()
+                        super::git_reason(&error)
                     ))
                 }
             }

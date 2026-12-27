@@ -464,6 +464,53 @@ fn a_newer_run_that_cannot_be_read_leaves_no_older_green_run_standing() {
 }
 
 #[test]
+fn a_newer_run_record_without_a_mode_is_a_damaged_run() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("run-1", work, true, FIXTURE_TIME - 60);
+    let record = serde_json::json!({
+        "schema_version": 2, "run_id": "run-2", "revision": work.to_string(),
+        "passed": false, "complete": true, "outcomes": [],
+    });
+    raw_run(
+        &fx,
+        "run-2",
+        &serde_json::to_vec(&record).unwrap(),
+        FIXTURE_TIME - 30,
+    );
+    let board = fx.export();
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
+    assert!(text.contains("names no mode"), "{text}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_damaged_run_in_an_old_folder_may_still_be_the_newest() {
+    let fx = Fixture::new();
+    let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
+    fx.full_run_at("run-1", work, true, FIXTURE_TIME - 30);
+    // A record that is a link: its own time cannot be read, and its
+    // folder's time is older than the green run.
+    let dir: PathBuf = export::gate_runs_dir(fx.root(), fx.home.path()).join("run-0");
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = fx.home.path().join("elsewhere.json");
+    std::fs::write(&target, b"{}").unwrap();
+    std::os::unix::fs::symlink(&target, dir.join("run.json")).unwrap();
+    std::fs::File::open(&dir)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(FIXTURE_TIME - 3600))
+        .unwrap();
+    let board = fx.export();
+    assert_ne!(state(&board, "TSK-8"), State::ReadyToMerge);
+    let text = serde_json::to_string(task(&board, "TSK-8")).unwrap();
+    assert!(
+        text.contains("run-0") && text.contains("cannot be read"),
+        "{text}"
+    );
+}
+
+#[test]
 fn an_older_run_that_cannot_be_read_leaves_the_newer_green_run_standing() {
     let fx = Fixture::new();
     let (_, work, _) = reviewed_branch(&fx, "TSK-8", false);
@@ -1061,6 +1108,46 @@ fn a_path_in_a_persons_folder_or_a_secret_is_left_out_of_subject_and_closeout() 
         shareable_text("plain text"),
         ("plain text".to_string(), false)
     );
+
+    // A private-key header leaves the whole text out, body and all.
+    let header = format!("-----BEGIN {} KEY-----", "OPENSSH PRIVATE");
+    let body = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ";
+    for text in [
+        format!("notes\n{header}\n{body}\n-----END-----\nmore"),
+        format!("see {}\n{body}", header.to_lowercase().replace(' ', "  ")),
+    ] {
+        assert_eq!(
+            shareable_text(&text),
+            (LEFT_OUT.to_string(), true),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_subject_or_closeout_with_a_private_key_header_is_left_out_whole() {
+    let header = format!("-----BEGIN {} KEY-----", "RSA PRIVATE");
+    let body = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gunVTLw";
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-30.md",
+        &task_record(
+            "TSK-30",
+            "in_progress",
+            None,
+            &format!("- the key was\n{header}\n{body}\n"),
+        ),
+    );
+    let tip = fx.commit(&[start], "docs(records): add a record");
+    fx.main_at(tip);
+    let work = fx.commit(&[tip], &format!("fix: {header} (TSK-30)"));
+    fx.branch("task/TSK-30-work", work);
+    let board = fx.export();
+    let facts = &task(&board, "TSK-30").facts;
+    assert_eq!(facts.subject.value.as_deref(), Some("[left out]"));
+    assert_eq!(facts.closeout.value.as_deref(), Some("[left out]"));
+    assert_eq!(facts.left_out, ["subject", "closeout"]);
 }
 
 #[cfg(unix)]
@@ -1402,6 +1489,65 @@ fn a_host_merge_that_changes_only_records_proves_no_work_online_either() {
     );
     assert!(t.not_proven);
     assert_ne!(state(&online, "TSK-14"), State::Done);
+}
+
+/// Merged pull requests of TSK-14: each a number and its merge commit.
+struct MergedPrs(Vec<(u64, String)>);
+impl BoardHost for MergedPrs {
+    fn read(&self, root: &Path, main: Option<&str>) -> Result<HostAnswer, String> {
+        let mut answer = OneMergedPr(Oid::from_bytes(&[0; 20]).unwrap()).read(root, main)?;
+        let template = answer.pull_requests.remove(0);
+        answer.pull_requests = self
+            .0
+            .iter()
+            .map(|(number, commit)| HostPr {
+                number: *number,
+                merge_commit: Some(commit.clone()),
+                ..template.clone()
+            })
+            .collect();
+        Ok(answer)
+    }
+}
+
+#[test]
+fn a_records_only_merge_does_not_hide_a_later_merge_not_yet_fetched() {
+    let fx = Fixture::new();
+    let start = base(&fx);
+    fx.write(
+        "project-management/tasks/TSK-14.md",
+        &task_record("TSK-14", "complete", None, ""),
+    );
+    let squash = fx.commit(&[start], "docs(records): close it (#21)");
+    fx.main_at(squash);
+    let mut options = fx.options();
+    options.offline = false;
+    // #22 merged later, at a commit this clone has not fetched.
+    let host = MergedPrs(vec![(21, squash.to_string()), (22, "b".repeat(40))]);
+    let online =
+        export::collect_with(fx.root(), &options, Some(&host), "2026-12-26T00:00:00Z").unwrap();
+    let t = task(&online, "TSK-14");
+    let missing = t.facts.merge_on_main.missing.as_ref().unwrap();
+    // Every unknown lookup carries this key today.
+    assert_eq!(missing.key, ReasonKey::ShallowHistory, "{missing:?}");
+    assert!(!t.not_proven);
+    assert!(missing.detail.contains("#22"), "{missing:?}");
+    assert_ne!(state(&online, "TSK-14"), State::Done);
+}
+
+#[test]
+fn a_git_failure_is_named_without_its_message() {
+    use codeflow_core::board::git_reason;
+    let failure =
+        git2::Error::from_str("failed to read object '/Users/someone/repo/.git/objects/ab/cd'");
+    let shown = git_reason(&failure);
+    assert!(!shown.contains("/Users/"), "{shown}");
+    assert!(shown.contains("Git cannot read it"), "{shown}");
+    let shallow = git2::Error::from_str("cannot verify history: this clone is shallow at abc");
+    assert_eq!(
+        git_reason(&shallow),
+        "this clone is shallow; fetch its full history"
+    );
 }
 
 #[test]
