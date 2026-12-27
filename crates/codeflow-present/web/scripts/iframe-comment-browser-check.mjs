@@ -151,15 +151,22 @@ async function firstPressWithoutMove(page, comment) {
     // The chip belongs to the figure that holds the frame, and the point
     // still lies over that figure with Comment mode on (checked after the
     // press, so nothing came between Comment starting and the press).
+    // The figure has no text and no label of its own, so its capture is
+    // named "Unnamed part of Embedded view" (selection.ts resolveFrom); in
+    // this block the heading is named "Embedded view", and the scroll box,
+    // being no target, resolves to the block, also "Embedded view".
+    const figureName = "Unnamed part of Embedded view";
     const press = await page.evaluate((p) => {
       const seen = window.__cfFirstPress;
       return {
-        pinned: document.querySelector(".cf-hot-sel")?.id ?? "nothing",
+        quote: document.querySelector("[data-testid='float-chip'] .q")?.textContent?.trim() ?? "nothing",
+        status: document.querySelector(".cf-status")?.textContent?.trim() ?? "nothing",
         under: document.elementFromPoint(p.x, p.y)?.closest("#frame-figure")?.id ?? "nothing",
         way: seen.downs.length ? `as a pointerdown at ${seen.downs[0]}` : `only as the window blur, with ${seen.blurred ?? "no"} active`,
       };
     }, point);
-    assert.equal(press.pinned, "frame-figure", `At ${width} pixels, the first press pinned ${press.pinned}, not the figure that holds the frame; it reached the page ${press.way}`);
+    assert.equal(press.quote, figureName, `At ${width} pixels, the first press opened a chip for "${press.quote}", not for the figure that holds the frame; it reached the page ${press.way}`);
+    assert.equal(press.status, `Captured: Element: ${figureName}`, `At ${width} pixels, the status names "${press.status}", not the figure that holds the frame`);
     assert.equal(press.under, "frame-figure", `At ${width} pixels, the press point (${point.x}, ${point.y}) is not over the figure with Comment mode on`);
     process.stdout.write(`first press at ${width} pixels, (${point.x}, ${point.y}): pinned the frame's figure; the press reached the page ${press.way}\n`);
     await page.keyboard.press("Escape");
