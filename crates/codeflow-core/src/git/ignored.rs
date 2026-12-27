@@ -16,9 +16,11 @@
 //! - it is an ignored folder that holds a file or a non-folder at a place
 //!   the new state writes.
 //!
-//! When `core.ignoreCase` is true the names compare case-folded, so `Build`
-//! and `build` are the same place, as they are on a case-insensitive file
-//! system. Unicode normalisation (NFC against NFD) is not folded.
+//! When `core.ignoreCase` is true, or the file system finds `.git` also as
+//! `.GIT`, the names compare case-folded, so `Build` and `build` are the same
+//! place. On macOS names also compare in Unicode NFC, as the file system does.
+//! A symbolic link is an entry of its own and is never followed: an ignored
+//! link where the new state has a file or needs a folder is in the way.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -103,7 +105,9 @@ pub fn in_the_way(worktree: &Path, planned: &Planned) -> Result<Vec<InTheWay>, S
     if ignored.is_empty() {
         return Ok(Vec::new());
     }
-    let fold_case = ignore_case(worktree)?;
+    // A case-insensitive file system folds case also when the repository
+    // says otherwise (a copied `.git`, a changed volume).
+    let fold_case = ignore_case(worktree)? || case_insensitive(worktree);
     let mut written = BTreeSet::new();
     for tree in &planned.trees {
         for path in split_nul(
@@ -222,7 +226,18 @@ fn compare(
                 if !folded.starts_with(&prefix) {
                     break;
                 }
-                if let Some(occupied) = occupied_inside(worktree, entry.len(), path) {
+                // The folder's length in the tree's own spelling: folding
+                // can change the byte length of a name.
+                let Some(folder_len) = path
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, byte)| **byte == b'/')
+                    .map(|(at, _)| at)
+                    .find(|at| fold(&path[..*at]) == key)
+                else {
+                    continue;
+                };
+                if let Some(occupied) = occupied_inside(worktree, folder_len, path) {
                     found.push(InTheWay {
                         ignored: GitName::from_bytes(&occupied),
                         written: GitName::from_bytes(path),
@@ -298,16 +313,36 @@ fn ignore_case(worktree: &Path) -> Result<bool, String> {
     }
 }
 
-/// Case-folded when asked: Unicode lower case for a UTF-8 name, ASCII lower
-/// case for any other. Folding more than the file system does only makes
-/// the check stop more often, never less.
+/// Whether the file system under `worktree` finds `.git` also as `.GIT`.
+/// Every working tree has a `.git` entry, so the probe writes nothing.
+fn case_insensitive(worktree: &Path) -> bool {
+    std::fs::symlink_metadata(worktree.join(".git")).is_ok()
+        && std::fs::symlink_metadata(worktree.join(".GIT")).is_ok()
+}
+
+/// The name as the file system compares it. On macOS a name is one place in
+/// its composed and decomposed Unicode forms, so a UTF-8 name is put in NFC
+/// there. Case-folded when asked: Unicode lower case for a UTF-8 name, ASCII
+/// lower case for any other. Folding more than the file system does only
+/// makes the check stop more often, never less.
 fn fold_name(bytes: &[u8], fold_case: bool) -> Vec<u8> {
-    if !fold_case {
-        return bytes.to_vec();
-    }
-    match std::str::from_utf8(bytes) {
-        Ok(text) => text.to_lowercase().into_bytes(),
-        Err(_) => bytes.to_ascii_lowercase(),
+    use unicode_normalization::UnicodeNormalization as _;
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return if fold_case {
+            bytes.to_ascii_lowercase()
+        } else {
+            bytes.to_vec()
+        };
+    };
+    let text = if cfg!(target_os = "macos") {
+        text.nfc().collect::<String>()
+    } else {
+        text.to_string()
+    };
+    if fold_case {
+        text.to_lowercase().into_bytes()
+    } else {
+        text.into_bytes()
     }
 }
 
@@ -434,6 +469,49 @@ mod tests {
             .collect();
         names.sort();
         assert_eq!(names, ["target/file", "target/sub/a.txt"]);
+    }
+
+    #[test]
+    fn an_ignored_link_where_the_new_state_needs_a_folder_is_in_the_way() {
+        // `ls-files` lists a link without a slash, also one to a folder.
+        assert_eq!(
+            clashes(&[entry("deps", false)], &["deps/lib.rs"], false),
+            [("deps".to_string(), Clash::FileOverFolder)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_an_ignored_folder_is_not_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("cache")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("cache/sub")).unwrap();
+        let found = compare(
+            dir.path(),
+            &[entry("cache", true)],
+            &set(&["cache/sub/a.txt"]),
+            false,
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].ignored.display().to_string(), "cache/sub");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn composed_and_decomposed_names_are_one_place_on_macos() {
+        // "é" composed (U+00E9) against "e" with a combining accent.
+        assert_eq!(
+            clashes(&[entry("caf\u{e9}.txt", false)], &["cafe\u{301}.txt"], false).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_folded_name_that_changes_length_does_not_panic() {
+        // "İ" lower-cases to two characters.
+        let found = clashes(&[entry("\u{130}x", true)], &["i\u{307}x/a.txt"], true);
+        assert!(found.is_empty(), "{found:?}");
     }
 
     #[test]

@@ -7,9 +7,10 @@
   now compare the ignored files with every state they will write, before they
   change anything, and stop with the name of each one in the way. That covers
   an ignored folder where a file goes, an ignored file where a folder goes,
-  and, when `core.ignoreCase` is true, a name that differs only in case. Move
-  the named files out of the working tree, or commit them, and run the command
-  again. Names that differ only in Unicode normalisation are not compared.
+  an ignored link, and a name that differs only in case when `core.ignoreCase`
+  is true or the file system ignores case; on macOS also a name that differs
+  only in its Unicode form. Move the named files out of the working tree, or
+  commit them, and run the command again.
 
 <!-- codeflow:release-impact patch -->
 - **`codeflow work release` saves patches that Git can apply, whatever your
