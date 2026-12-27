@@ -438,7 +438,7 @@ key = "findings"
 group = "delivery"
 tiers = ["full"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes and have the finder check the repair once. A material fault still there: cut the work smaller, or let it go out with an owner and a repair task. Privacy, security and data loss hold the merge."
+action = "Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with one follow-up task with an owner. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -446,7 +446,7 @@ key = "findings"
 group = "delivery"
 tiers = ["standard"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes and have the finder check the repair once. A material fault still there: cut the work smaller, or let it go out with an owner and a repair task. Privacy, security and data loss hold the merge."
+action = "Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with one follow-up task with an owner. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "When a check fails or an issue turns up" }, { target = "cf-model-orchestrator/resources/quality/findings.md", section = "Review rounds" }]
 
 [[moment]]
@@ -454,7 +454,7 @@ key = "findings"
 group = "delivery"
 tiers = ["minimal"]
 when = "receive findings"
-action = "Decide each one first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or let it go out with an owner and a repair task. Privacy, security and data loss hold the merge."
+action = "Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with one follow-up task with an owner. Privacy, security and data loss hold the merge."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Review verdicts" }]
 
 [[moment]]
@@ -638,7 +638,7 @@ key = "estimate"
 group = "situation"
 tiers = ["standard", "full"]
 when = "give an estimate"
-action = "Agent hours left with a basis; a day only if set from outside; never human weeks, sprints or person-days or AI multipliers."
+action = "Agent hours left; a day only if the user or an outsider sets it; never human weeks, sprints or person-days or AI multipliers."
 see = ["cf-estimate"]
 
 [[moment]]
@@ -646,7 +646,7 @@ key = "estimate"
 group = "situation"
 tiers = ["minimal"]
 when = "give an estimate"
-action = "Agent hours left with a basis; a day only if set from outside; never human weeks, sprints or person-days or AI multipliers."
+action = "Agent hours left; a day only if the user or an outsider sets it; never human weeks, sprints or person-days or AI multipliers."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Durations" }]
 
 [[moment]]

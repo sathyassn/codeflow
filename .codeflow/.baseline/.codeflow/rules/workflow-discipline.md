@@ -82,8 +82,7 @@ during development, not only before a merge. Take the points in order; 5 and
    goes on. A show stopper never gets these options.
 4. **Everything else ships and is fixed after,** once the fault is known to
    be small; until then point 6 applies. The lead (the primary) decides, and
-   the reviewer checks the decision. Before the merge it gets a task with an
-   owner and a follow-up task, and one plain line in the pull request, plus one in the
+   the reviewer checks the decision. Before the merge it gets one follow-up task with an owner, and one plain line in the pull request, plus one in the
    release notes if users can notice it.
 5. **The environment failed, not the product:** a browser that does not
    start, no runner, a full disk. Run the check elsewhere and repair the
@@ -486,10 +485,9 @@ a gate or a review needs explicit approval and the normal reviewed PR.
 
 An estimate for agent-delivered work is agent hours left, with its basis,
 taken from the task's band where the project adopted the time-box profile
-(at the standard and full tiers, `cf-estimate` owns the method). A day
-stands only where somebody outside sets it, with their name or source:
-another team, a usage limit's reset, a sitting with a person, a legal or
-public date. Never give human-team weeks, sprints
+(at the standard and full tiers, `cf-estimate` owns the method). A day stands only where the user sets it, or an outside party does; name
+who set it. An outside party is another team, a usage limit's reset, a
+sitting with a person, or a legal or public date. Never give human-team weeks, sprints
 or person-days, never scale a human estimate by an AI speed multiplier, and
 never extrapolate from a slow pace. Estimation is optional: offer it only
 when asked or when a capacity or deadline decision needs it.

@@ -121,8 +121,8 @@ sibling that shares its cause, code path or proof, and a Very Hard task is
 split before claim. Every task carries its own outcome and proof.
 
 Work has an order and needs. Ready work starts at once. An estimate is
-agent hours left. A day stands only where somebody outside sets it, with
-their name or source.
+agent hours left. A day stands only where the user sets it, or an outside
+party does; name who set it.
 
 For an explicit estimate, capacity or deadline request, use
 `cf-estimate`. For a durable repository guide, `cf-docs-portal` owns the

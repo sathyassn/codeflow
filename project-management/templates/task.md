@@ -47,8 +47,8 @@ created: {{DATE}}
      out. `cf-plan` writes it at breakdown, from the rubric, and it is then
      frozen with the profile revision. Work has an order and needs. Ready work
      starts at once. An estimate is agent hours left. A day stands only where
-     somebody outside sets it, with their name or source. Copy it out of this comment as a `## Estimate`
-     section here:
+     the user sets it, or an outside party does; name who set it. Copy it out
+     of this comment as a `## Estimate` section here:
 
      ## Estimate
      - Drivers: S2 1, S3 3 = 4, Medium

@@ -425,7 +425,7 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "fresh-context independent review",
         "self-review is not review",
         "one review, one repair, one check of the repair",
-        "let it go out with an owner and a repair task",
+        "ship it with one follow-up task with an owner",
         "Privacy, security and data loss hold the merge",
         "Only the operator adds process.",
         "Plan once, at the breakdown.",

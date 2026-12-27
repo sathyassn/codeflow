@@ -75,8 +75,8 @@ happens once: a brief or spec becomes an epic and its tasks, or one standalone t
    usually joins such a sibling, a Very Hard one is split before claim. Each
    task carries its own outcome and proof. Work has an order and needs. Ready
    work starts at once (a task of an epic, onto its line). An estimate is
-   agent hours left. A day stands only where somebody outside sets it, with
-   their name or source. When a work item is planned, started,
+   agent hours left. A day stands only where the user sets it, or an outside
+   party does; name who set it. When a work item is planned, started,
    blocked, completed or cancelled, follow
    [the work lifecycle](../cf-method/references/project-organization.md#the-work-lifecycle):
    its standalone test decides between an epic and a standalone task, and it

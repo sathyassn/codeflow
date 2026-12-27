@@ -1,9 +1,16 @@
 //! Work runs by order and need, never by a day of its own (TSK-1837).
 //!
 //! A new open task or epic gives its `## Estimate` as agent hours left and
-//! the order of its tasks. A day stands there only where somebody outside
-//! sets it, named under `- Outside dates:`. A record created before the rule
-//! is history and never warns, so no older record changes its result.
+//! the order of its tasks. A day stands there only where the user sets it,
+//! or an outside party does, under `- Outside dates:` with who set it. A
+//! record created before the rule is history and never warns, so no older
+//! record changes its result.
+//!
+//! Known limits: only a `YYYY-MM-DD` day and a `Milestone scenario` line are
+//! found. A weekday or a word such as "Friday" without a date is not found,
+//! nor a day written another way. A day inside an HTML comment, in a heading
+//! or in a dated release note (a line naming a version as `[X.Y.Z]`) is not
+//! a plan and gives no warning.
 
 use std::collections::HashMap;
 
@@ -16,9 +23,14 @@ pub(crate) const ORDER_RULE_SINCE: &str = "2026-12-27";
 /// The section the rule reads, written at the start of a line.
 const ESTIMATE_HEADING: &str = "## Estimate";
 
-/// Lines of the section that may carry a day: the outside dates, and the
-/// in-work notes that record what happened rather than plan.
-const DATED_LINES_ALLOWED: &[&str] = &["- Outside dates:", "- Half-top:", "- Cause:"];
+/// The line that may name a day set by the user or an outside party.
+const OUTSIDE_DATES: &str = "- Outside dates:";
+
+/// Words on an outside-dates line that name who set its day.
+const SET_BY: &[&str] = &["set by", "the user"];
+
+/// In-work notes that record what happened rather than plan.
+const DATED_NOTES: &[&str] = &["- Half-top:", "- Cause:"];
 
 /// The warning for a new open record whose `## Estimate` plans by a day of
 /// its own, or `None`.
@@ -37,7 +49,7 @@ pub(super) fn own_date_warning(
     Some(ValidationWarning {
         field: "estimate".into(),
         message: format!(
-            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left, and a day only under `- Outside dates:` with who or what sets it"
+            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left, and a day only under `- Outside dates:` with who set it, the user or an outside party"
         ),
         clearing: &crate::remedy::RECORD_OWN_DATE,
     })
@@ -50,28 +62,85 @@ fn created_since_rule(created: &str) -> bool {
 }
 
 /// The first line of the `## Estimate` section that plans by a day of its
-/// own: a milestone scenario, or a `YYYY-MM-DD` day outside the allowed
-/// lines.
+/// own: a milestone scenario, an outside date that names nobody who set it,
+/// or a `YYYY-MM-DD` day on any other line that plans.
 fn planned_day(body: &str) -> Option<&str> {
     let mut inside = false;
+    let mut comment = false;
     for line in body.lines() {
         if line.starts_with("## ") || line.starts_with("# ") {
             inside = line.trim_end() == ESTIMATE_HEADING;
+            comment = false;
             continue;
         }
-        let text = line.trim();
-        if !inside
-            || DATED_LINES_ALLOWED
-                .iter()
-                .any(|start| text.starts_with(start))
-        {
+        let (text, in_comment) = outside_comments(line, &mut comment);
+        let text = text.trim();
+        if !inside || in_comment || text.is_empty() || not_a_plan(text) {
+            continue;
+        }
+        if let Some(rest) = text.strip_prefix(OUTSIDE_DATES) {
+            let lower = rest.to_lowercase();
+            if holds_iso_day(rest) && !SET_BY.iter().any(|words| lower.contains(words)) {
+                return Some(line.trim());
+            }
             continue;
         }
         if text.starts_with("- Milestone scenario") || holds_iso_day(text) {
-            return Some(text);
+            return Some(line.trim());
         }
     }
     None
+}
+
+/// A heading, a dated release note or an in-work note is no plan.
+fn not_a_plan(text: &str) -> bool {
+    text.starts_with('#')
+        || DATED_NOTES.iter().any(|start| text.starts_with(start))
+        || names_a_version(text)
+}
+
+/// Whether `text` names a release as `[X.Y.Z]`, as a release note does.
+fn names_a_version(text: &str) -> bool {
+    text.split('[').skip(1).any(|rest| {
+        rest.split_once(']').is_some_and(|(inside, _)| {
+            let parts: Vec<&str> = inside.split('.').collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
+}
+
+/// The text of `line` outside HTML comments, and whether the whole line sat
+/// inside one. `comment` carries an open comment to the next line.
+fn outside_comments(line: &str, comment: &mut bool) -> (String, bool) {
+    let mut kept = String::new();
+    let mut rest = line;
+    let started_inside = *comment;
+    loop {
+        if *comment {
+            match rest.find("-->") {
+                Some(end) => {
+                    rest = &rest[end + 3..];
+                    *comment = false;
+                }
+                None => return (kept, started_inside && kept.trim().is_empty()),
+            }
+        } else {
+            match rest.find("<!--") {
+                Some(start) => {
+                    kept.push_str(&rest[..start]);
+                    rest = &rest[start + 4..];
+                    *comment = true;
+                }
+                None => {
+                    kept.push_str(rest);
+                    return (kept, false);
+                }
+            }
+        }
+    }
 }
 
 fn holds_iso_day(text: &str) -> bool {
@@ -157,6 +226,53 @@ mod tests {
         }
         let comment = "## Description\n\n<!--\n     ## Estimate\n     - Milestone scenario: 2027-01-07\n-->\n";
         assert!(own_date_warning(&record("todo", "2027-01-02"), comment).is_none());
+    }
+
+    #[test]
+    fn an_outside_date_that_names_nobody_who_set_it_is_warned() {
+        for line in [
+            "- Outside dates: 2027-01-15",
+            "- Outside dates: 2027-01-15, the release",
+        ] {
+            let warned = own_date_warning(&record("todo", "2027-01-02"), &body(line));
+            let warning = warned.unwrap_or_else(|| panic!("no warning for {line}"));
+            assert!(
+                warning.message.contains("with who set it"),
+                "{}",
+                warning.message
+            );
+        }
+        for line in [
+            "- Outside dates: 2027-01-15, set by the user",
+            "- Outside dates: 2027-01-15, the user's sitting",
+            "- Outside dates: none",
+        ] {
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(line)).is_none(),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_comment_inside_the_estimate_gives_no_warning() {
+        let estimate = "<!-- - Milestone scenario: 2027-01-07 -->\n<!--\n- Remaining: done by 2027-01-07\n-->\n- Remaining: 4 agent hours";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_none());
+        let after = "<!-- a note --> - Remaining: done by 2027-01-07";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(after)).is_some());
+    }
+
+    #[test]
+    fn a_dated_release_note_gives_no_warning() {
+        let estimate = "### [4.3.0] - 2026-12-29\n- Released in [4.3.0] on 2026-12-29\n- Remaining: 4 agent hours";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_none());
+    }
+
+    /// A known limit: a weekday without a date is not found.
+    #[test]
+    fn a_weekday_without_a_date_is_not_found() {
+        let estimate = "- Remaining: done by Friday";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_none());
     }
 
     #[test]

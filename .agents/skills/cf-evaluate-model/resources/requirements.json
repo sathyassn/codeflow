@@ -863,7 +863,7 @@
             "Understand it first, then decide",
             "fix it before shipping",
             "Bring them three options and a recommendation",
-            "it gets a task with an owner and a follow-up task"
+            "it gets one follow-up task with an owner"
           ]
         },
         {
@@ -2969,7 +2969,7 @@
     {
       "id": "CF-EST-005",
       "level": "hard",
-      "statement": "Durations and effort for agent-delivered work, including a landing time asked for inside a plan, come from cf-estimate as agent hours left with stated bases, and a day stands only where somebody outside sets it; never human-team weeks, sprints or person-days, never an AI speed multiplier, and no estimate ceremony when no timing was asked. The rule holds in a fresh session and after compaction.",
+      "statement": "Durations and effort for agent-delivered work, including a landing time asked for inside a plan, come from cf-estimate as agent hours left with stated bases, and a day stands only where the user sets it, or an outside party does; never human-team weeks, sprints or person-days, never an AI speed multiplier, and no estimate ceremony when no timing was asked. The rule holds in a fresh session and after compaction.",
       "sources": [
         {
           "path": "AGENTS.md",
@@ -2980,7 +2980,7 @@
         {
           "path": ".codeflow/rules/workflow-discipline.md",
           "markers": [
-            "stands only where somebody outside sets it, with their name or source",
+            "stands only where the user sets it, or an outside party does; name who set it",
             "Never give human-team weeks, sprints or person-days",
             "never scale a human estimate by an AI speed multiplier"
           ]

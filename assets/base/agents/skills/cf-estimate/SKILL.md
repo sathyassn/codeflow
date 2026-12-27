@@ -24,8 +24,8 @@ basis. A band top is a stop rule for one task, not a forecast: hours left
 come from the scenarios below, and a day only from outside.
 
 Work has an order and needs. Ready work starts at once. An estimate is
-agent hours left. A day stands only where somebody outside sets it, with
-their name or source.
+agent hours left. A day stands only where the user sets it, or an outside
+party does; name who set it.
 
 ## Establish the project and the decision
 

@@ -2262,7 +2262,7 @@ fn one_guide_decides_each_failure_and_the_other_places_link_to_it() {
         "Never weaken a test to make it pass.",
         "A security fault, data loss or harm to customer data always blocks.",
         "fix now, ship and fix in a named follow-up task, or change the requirement.",
-        "it gets a task with an owner and a follow-up task, and one plain line in the pull request",
+        "it gets one follow-up task with an owner, and one plain line in the pull request",
         "A check that ran nowhere on this version is still owed, with an owner and a follow-up task.",
         "until then point 6 applies.",
         "the merge of the part it touches waits from the start",

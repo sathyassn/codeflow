@@ -1436,13 +1436,38 @@ const OWN_DAY_PHRASES: &[&str] = &[
     "a milestone date comes",
 ];
 
-fn own_day_claims(text: &str) -> Vec<String> {
+fn own_day_phrases(text: &str) -> Vec<String> {
     let lower = normalized(text).to_lowercase();
     OWN_DAY_PHRASES
         .iter()
         .filter(|phrase| lower.contains(*phrase))
         .map(|phrase| (*phrase).to_string())
         .collect()
+}
+
+/// The phrases and the instructions that start, plan, hold or sort work by a
+/// clock time or a weekday ("start this task on Friday", "at 09:00"). A
+/// time reported after a past check ("last probed at 14:05") and a day with
+/// who set it ("set by the release owner") pass, as does a named outside day
+/// with no time or weekday ("a named date for the public release").
+fn own_day_claims(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    let mut claims = own_day_phrases(text);
+    let by_day = regex::Regex::new(
+        r"\b(?:at|from|until|by|on|every|next|this)\s+(?:(?:[01]?\d|2[0-3]):[0-5]\d\b|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
+    )
+    .expect("pattern");
+    for found in by_day.find_iter(&lower) {
+        let before = &lower[lower[..found.start()]
+            .char_indices()
+            .rev()
+            .nth(40)
+            .map_or(0, |(at, _)| at)..found.start()];
+        if !before.contains("last ") && !before.contains("set by") {
+            claims.push(found.as_str().to_string());
+        }
+    }
+    claims
 }
 
 /// TSK-1837: no shipped text asks for a day of its own, and the epic and
@@ -1455,13 +1480,37 @@ fn shipped_text_plans_by_order_not_by_a_day() {
     let problems: Vec<String> = texts
         .iter()
         .flat_map(|(path, text)| {
-            own_day_claims(text)
+            // Scenario data in the eval fixtures states times as facts; only
+            // instruction texts are read for a planned day.
+            let instructions = [".md", ".tmpl", ".toml"]
+                .iter()
+                .any(|end| path.ends_with(end));
+            let claims = if instructions {
+                own_day_claims(text)
+            } else {
+                own_day_phrases(text)
+            };
+            claims
                 .into_iter()
                 .map(move |claim| format!("{path}: `{claim}`"))
         })
         .collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(!own_day_claims("an owner and a\ndate").is_empty());
+    for planned in [
+        "Start this task on Friday.",
+        "Begin the allocation at 09:00.",
+        "Hold the merge until Monday.",
+    ] {
+        assert!(!own_day_claims(planned).is_empty(), "{planned}");
+    }
+    for allowed in [
+        "Use a named date for the public release.",
+        "Codex unverified, last probed at 14:05.",
+        "A sitting set by the release owner at 13:00.",
+    ] {
+        assert!(own_day_claims(allowed).is_empty(), "{allowed}");
+    }
     let description = read_text(&base.join("agents/skills/cf-estimate/SKILL.md"));
     let description = description.lines().nth(2).unwrap_or_default();
     assert!(
@@ -1474,7 +1523,7 @@ fn shipped_text_plans_by_order_not_by_a_day() {
         ("hours", "An estimate is agent hours left."),
         (
             "outside",
-            "A day stands only where somebody outside sets it",
+            "A day stands only where the user sets it, or an outside party does",
         ),
     ];
     for path in [
@@ -1502,7 +1551,7 @@ fn the_estimate_rule_is_agent_hours_left() {
             ),
             (
                 "outside day",
-                "A day stands only where somebody outside sets it, with their name or source",
+                "A day stands only where the user sets it, or an outside party does; name who set it",
             ),
         ],
     );
@@ -1515,7 +1564,7 @@ fn the_estimate_rule_is_agent_hours_left() {
             &base.join(template),
             &[(
                 "estimate row",
-                "| give an estimate | Agent hours left with a basis; a day only if set from outside;",
+                "| give an estimate | Agent hours left; a day only if the user or an outsider sets it;",
             )],
         );
     }

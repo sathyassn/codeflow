@@ -117,16 +117,16 @@ created: {{DATE}}
      `cf-plan` gives the size rules for epics and tasks.
      `cf-plan` writes this section at breakdown; the expected mix is frozen
      then. Work has an order and needs. Ready work starts at once. An estimate
-     is agent hours left. A day stands only where somebody outside sets it,
-     with their name or source. Copy it out of this comment as a `## Estimate`
-     section here:
+     is agent hours left. A day stands only where the user sets it, or an
+     outside party does; name who set it. Copy it out of this comment as a
+     `## Estimate` section here:
 
      ## Estimate
      - spec_pin: <SPC-NNN or source>@<commit>
      - Expected mix (frozen): <n> tasks: <n> Easy, <n> Medium, <n> Hard
      - Remaining: <agent hours by scenario>; basis: <rate, seats, human gates>
      - Order: <task ids on the longest path>
-     - Outside dates: <date, set by whom or what>, or none
+     - Outside dates: <date>, set by <the user or the outside party>, or none
      - Actual tasks: <TSK-NNN band, as each is planned or lands>
      - At close: expected against actual mix, scenario rate against actual
        rate, hit rate, misses and wait causes; outcome record
