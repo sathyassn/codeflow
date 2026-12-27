@@ -1862,22 +1862,38 @@ fn move_aside(
     Ok(aside)
 }
 
-/// Put each moved copy back where its path is still empty. Returns the
-/// paths that could not go back, with where their copy is.
+/// Move `from` to `to` without ever replacing `to`: a hard link fails when
+/// `to` exists, and only then is the old name removed. A link is linked as
+/// itself, not its target.
+fn move_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)?;
+    std::fs::remove_file(from)
+}
+
+/// Put each moved copy back where its path is still free, never over a
+/// file that appeared there. Returns the paths that could not go back; on a
+/// collision both the new file and the copy stay, and both are named.
 fn move_back(worktree: &Path, aside: &MovedAside) -> Vec<String> {
     let mut not_back = Vec::new();
     for (path, copy) in &aside.moved {
         let name = GitName::from_bytes(path);
-        let back = name.os_path().ok().map(|rel| worktree.join(rel));
-        let done = back.is_some_and(|back| {
-            std::fs::symlink_metadata(&back).is_err() && std::fs::rename(copy, &back).is_ok()
-        });
-        if !done {
-            not_back.push(format!(
-                "{} (its copy is at {})",
-                name.display(),
-                crate::git::display_path(copy)
-            ));
+        let copy_shown = crate::git::display_path(copy);
+        let Ok(rel) = name.os_path() else {
+            not_back.push(format!("{} (its copy is at {copy_shown})", name.display()));
+            continue;
+        };
+        match move_no_replace(copy, &worktree.join(rel)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                not_back.push(format!(
+                    "{} (a new file is there and was kept; the moved copy is at {copy_shown})",
+                    name.display()
+                ));
+            }
+            Err(error) => not_back.push(format!(
+                "{} ({error}; its copy is at {copy_shown})",
+                name.display()
+            )),
         }
     }
     not_back
@@ -3660,6 +3676,35 @@ mod tests {
         );
         // The moved copy could not go back over it, and is named.
         assert!(error.contains("not moved back"), "{error}");
+    }
+
+    #[test]
+    fn a6_the_way_back_never_overwrites_and_names_both_copies() {
+        let dir = repo_fixture("cancelled");
+        let root = dir.path();
+        let (_holder, wt) = claimed_linked_worktree(root);
+        write_file(&wt, "notes/draft.txt", "moved\n");
+        write_file(&wt, "notes/other.txt", "back\n");
+        let payload = capture_worktree_payload(&wt).unwrap();
+        let holder = tempfile::tempdir().unwrap();
+        let aside = move_aside(&wt, &payload.snapshot, &holder.path().join("moved")).unwrap();
+        write_file(&wt, "notes/draft.txt", "written meanwhile\n");
+
+        let not_back = move_back(&wt, &aside);
+
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/draft.txt")).unwrap(),
+            "written meanwhile\n"
+        );
+        let copy = copy_of(&aside, "notes/draft.txt");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "moved\n");
+        assert_eq!(not_back.len(), 1, "{not_back:?}");
+        assert!(not_back[0].contains("notes/draft.txt"), "{not_back:?}");
+        assert!(not_back[0].contains(&crate::git::display_path(&copy)), "{not_back:?}");
+        assert_eq!(
+            std::fs::read_to_string(wt.join("notes/other.txt")).unwrap(),
+            "back\n"
+        );
     }
 
     #[test]
