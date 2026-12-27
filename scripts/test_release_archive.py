@@ -1563,7 +1563,12 @@ class ArchivedAssembleTests(ArchiveCase):
 
 
 GROUPS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
-RECORD_NUMBER = re.compile(r"\b(?:TSK|EPC|SPC|ADR)-\d+|\bPR \d+|#\d+\b|\bpull request \d+")
+# A `#` number counts at the start or after a space or an opening bracket,
+# never inside a word, a number, a path or after a closing bracket.
+RECORD_NUMBER = re.compile(r"\b(?:TSK|EPC|SPC|ADR)-\d+|\bPR \d+|(?:^|(?<=[\s(\[]))#\d+\b|\bpull request \d+")
+# The newest version the archive holds: a rewrite up to it needs its original
+# there, and a later version is new text.
+REWRITE_LIMIT = "4.3.0"
 
 
 def entry_problems(text: str) -> list[str]:
@@ -1634,13 +1639,13 @@ class ThisRepositoryTests(unittest.TestCase):
                 section.version
                 for section in release.changelog_sections(logs.archive, name=release.ARCHIVE_PATH)
             }
-            # The archive never changes, so only a version up to its newest
-            # one is a rewrite that needs its original there.
-            newest = max(originals, key=release.semver)
+            # The archive never changes, so only a version up to the limit is
+            # a rewrite that needs its original there.
+            self.assertIn(REWRITE_LIMIT, originals, f"{release.ARCHIVE_PATH} lacks {REWRITE_LIMIT}")
             written = {
                 section.version
                 for section in release.changelog_sections(logs.text)
-                if release.semver(section.version) <= release.semver(newest)
+                if release.semver(section.version) <= release.semver(REWRITE_LIMIT)
             }
             self.assertEqual(written - originals, set(), "a version without its original in the archive")
             release.validate_standard(logs, originals)

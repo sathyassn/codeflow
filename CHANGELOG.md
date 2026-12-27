@@ -31,9 +31,9 @@ setup script, scripts that read status words, and your own audit date checks.
   else; a plain `codeflow update` only names the rules and the command.** It
   prints one line for each rule it moves and leaves `git.commit_body` at
   `block` when a commit without a footer your project requires would otherwise
-  only warn; commit the changed `.codeflow/policy.json` and bring it to
-  `main`, because CI reads the policy from a pull request's target branch and
-  the hooks from the default branch.
+  only warn; commit the changed `.codeflow/policy.json`, which counts for CI
+  once it is on a pull request's target branch and for the hooks once it is on
+  the repository's default branch.
 
 <!-- codeflow:release-impact minor -->
 - **A new project starts with a changelog.** The first `codeflow init` writes an
@@ -465,9 +465,10 @@ push their own branches. This is a selection; the
 ### Changed
 
 - **Breaking: the guard refuses many commands that contain a variable, such as
-  `echo "$HOME"`.** Write the value itself, or land `"text_guard": "relaxed"`
-  under `security` in the policy on your default branch and fetch it; a sandbox
-  retry and native Windows stay strict.
+  `echo "$HOME"`.** Write the value itself, or set `"text_guard": "relaxed"`
+  under `security` in the policy of the default branch and fetch that branch,
+  and for Claude also in the policy of the session's project; native Windows
+  and retries marked as unsandboxed stay strict.
 
 - **Breaking: a command whose program name is a variable, such as `$TOOL run`,
   can be refused even if you relaxed the guards.** Write the program name
@@ -475,8 +476,8 @@ push their own branches. This is a selection; the
 
 - **Breaking: agents can no longer start commands through `parallel`, `watch`,
   `flock` and similar programs, nor Git, `sed -i`, `rg` or `sort` through
-  `xargs`, nor `sed`, `rg` or Git through `find -exec`.** Run the command
-  directly, with its files on the line.
+  `xargs`, nor `sed`, `rg` or Git with `{}` through `find -exec`.** Run the
+  command directly, with its files on the line.
 
 - **Breaking: a Git command can be refused when a variable or program in front
   of it changes its settings.** Run Git without such changes, and repair Git
@@ -617,22 +618,24 @@ push their own branches. This is a selection; the
 
 - **A guard that finds no answer within 20 seconds now blocks the command; in
   Codex and Grok, a guard that does not start or is ended first still lets it
-  through.** Codex treats the changed hooks as new, so approve them again in
-  `/hooks`.
+  through, and Claude blocks then only from version 2.1.295 on.** Codex treats
+  the changed hooks as new, so approve them again in `/hooks`.
 
 - **The guards close several ways to change protected files or read secrets.**
   They also protect the files in which an agent program keeps its shell state,
   temporary writes refuse planted links, base branches are read by their exact
-  ref, and remote branch names are printed escaped.
+  ref, and remote branch names are printed escaped; some lines of output for
+  people gained labels, so a script that reads them should use `--json` where
+  the command has it.
 
 - **An `except_under` entry of `git.blocked_names` and an `allow` entry of
   `git.protected_paths` now match only their exact spelling, case included.**
   Correct an entry that relied on another case or form.
 
-- **Only a GitHub App keeps a forged verdict check out of a pull request.** Set
-  up the App and run `codeflow remote protect --check-app <id>`; with GitHub
-  Actions alone, a workflow that runs later can still satisfy a `trusted:`
-  check.
+- **A GitHub App can be the only producer whose check satisfies a required
+  verdict.** Set up the App in the `codeflow-authority` environment and run
+  `codeflow remote protect --check-app <id>`; with GitHub Actions alone, a
+  later workflow can still satisfy a `trusted:` check.
 
 - **The guard also protects files such as `id_rsa` in the main folder of a
   repository, and the secret scan also reads merges that Git concludes by
@@ -1110,9 +1113,9 @@ every change.
   a changed file list could make `codeflow update` delete files outside the
   project, and the secret scan could miss a password next to a comment.
 
-- **The secret scan before a commit now also sees files added by `git commit
-  -a` or `git commit <path>`, and refuses the commit when it cannot read
-  them.**
+- **The secret scan before a commit now reads the index that `git commit -a`
+  and `git commit <path>` record, and refuses the commit when it cannot read
+  that index.**
 
 - **A commit whose message only begins with `Merge` is now checked like every
   other commit.**
