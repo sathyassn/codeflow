@@ -734,6 +734,14 @@ pub fn closeout_text(body: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Preserve the criteria, outcome and results as written, including legacy
+/// closeout text and superseded acceptance blocks.
+pub(crate) fn completion_text_unchanged(before: &str, after: &str) -> bool {
+    ["## Acceptance Criteria", "## Outcome", "## Closeout", "## Reviews"]
+        .iter()
+        .all(|heading| section_markdown(before, heading) == section_markdown(after, heading))
+}
+
 /// The Markdown of a section as written, with its comment lines blank;
 /// inline HTML stays, so a placeholder such as `<path>` is still seen.
 fn section_markdown(body: &str, heading: &str) -> Option<String> {

@@ -453,6 +453,9 @@ fn home_source(
         {
             return Ok(HomeSource::None);
         }
+        if published_prose_repair(repo, record, default_tip, anchor).map_err(unread)? {
+            return Ok(HomeSource::None);
+        }
         return Err(HomeRefusal::Record(format!("{}: blocks come from target history, but home `{home}` is unavailable and no exact record landing is proven on published default `{default}`; fetch the home or default target and its full history, then rerun the range", record.id)));
     };
     let receiving = is_ancestor_or_same(repo, tip, anchor).map_err(unread)?
@@ -476,6 +479,41 @@ fn home_source(
     )
     .map(|_| HomeSource::Line(tip))
     .map_err(HomeRefusal::Line)
+}
+
+/// A prose repair of an already published completion needs no source from
+/// its retired line. Leave it in the receiving range for the normal checks.
+fn published_prose_repair(
+    repo: &Repository,
+    record: &RecordView,
+    default_tip: Oid,
+    anchor: Oid,
+) -> Result<bool, String> {
+    if record.kind != RecordKind::Task
+        || record.status != "complete"
+        || repo.remotes().map_err(|error| error.to_string())?.is_empty()
+    {
+        return Ok(false);
+    }
+    let Some(published) = record_at(repo, default_tip, record)? else {
+        return Ok(false);
+    };
+    let preserves_completion = |before: &RecordView| {
+        before.status == "complete"
+            && before
+                .content
+                .strip_suffix(before.body.as_str())
+                .is_some_and(|frontmatter| {
+                    record.content.strip_suffix(record.body.as_str()) == Some(frontmatter)
+                })
+            && before.criteria == record.criteria
+            && super::super::record_text::completion_text_unchanged(&before.body, &record.body)
+    };
+    if !preserves_completion(&published) {
+        return Ok(false);
+    }
+    Ok(anchor == default_tip
+        || record_at(repo, anchor, record)?.is_some_and(|before| preserves_completion(&before)))
 }
 
 /// Per-run cache of `project-management/` subtree OIDs, parent lists and
