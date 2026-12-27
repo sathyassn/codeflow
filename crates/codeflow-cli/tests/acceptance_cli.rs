@@ -666,7 +666,16 @@ fn closing_nineteen_tasks_keeps_each_review_bound_until_code_changes() {
         complete(root, id, OWN_JOURNEY, &closeout);
     }
     let result = ci_with(root, BRANCH, "Task: TSK-001, TSK-002");
-    assert_passes(&result, "nineteen closings after the same reviewed code");
+    assert_blocks(
+        &result,
+        "the request packages work for several tasks",
+        &["also completes TSK-002"],
+    );
+    assert!(
+        !result.1.contains("between the reviewed commit"),
+        "record-only closeouts must keep the review current: {}",
+        result.1
+    );
     write(root, "src/lib.rs", "pub fn after_review() {}\n");
     commit(root, "fix: edit product code after review");
     assert_blocks(

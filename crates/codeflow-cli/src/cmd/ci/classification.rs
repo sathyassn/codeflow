@@ -9,6 +9,7 @@
 //! names (ADR-0074): it collects small workspace edits and carries no
 //! `Task:` line.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use codeflow_core::git::GitName;
@@ -19,7 +20,9 @@ use codeflow_core::workgraph::classify::{
     is_secret_scan_exemption, is_spike_path, path_sets, validate_secret_scan_exemption_entry,
     ProjectPaths,
 };
+use codeflow_core::workgraph::lifecycle::Graph;
 use codeflow_core::workgraph::line_adoption::AdoptionReport;
+use codeflow_core::workgraph::work_start::RecordKind;
 use codeflow_core::workgraph::{
     check_epic_line, check_epic_line_with_adoptions, durable_work_tracking_enabled,
     durable_work_tracking_enabled_at, resolve_work_target_checked, task_id_from_branch,
@@ -1348,6 +1351,69 @@ fn task_record_additions(
             "a task PR may add only its own standalone task record; put the other records in the epic amendment".into(),
         );
     }
+    if !anchor.exemption
+        && changes
+            .iter()
+            .any(|(_, path)| !is_added_work_record(path.bytes()))
+    {
+        match sibling_completions(root, task_id, anchor, changes, &imported_paths) {
+            Ok(siblings) => {
+                for sibling in siblings {
+                    push(
+                        tagged,
+                        "work.one_task",
+                        format!("the request for {task_id} also completes {sibling}"),
+                        "give the sibling a pull request of its own, or merge the finished tasks into the epic's integration line and send the line in one pull request",
+                    );
+                }
+            }
+            Err(error) => push(
+                tagged,
+                "work.one_task",
+                format!("cannot check which tasks this request completes: {error}"),
+                "make the base and head records readable, then check the pull request again",
+            ),
+        }
+    }
+}
+
+/// Another completed record in a task request that also changes work.
+/// Record-only closeouts and records imported from proven history keep
+/// their existing review and acceptance checks.
+fn sibling_completions(
+    root: &Path,
+    task_id: &str,
+    anchor: Anchor<'_>,
+    changes: &[(String, GitName)],
+    imported_paths: &[String],
+) -> Result<Vec<String>, String> {
+    let other_paths: HashSet<&str> = changes
+        .iter()
+        .filter_map(|(_, path)| path.rule_text().ok())
+        .filter(|path| is_added_work_record(path) && !is_record_of(path, task_id))
+        .collect();
+    if other_paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let repo = git2::Repository::discover(root).map_err(|error| error.to_string())?;
+    let before = Graph::from_revision(&repo, anchor.base)?;
+    let after = Graph::from_revision(&repo, anchor.head)?;
+    Ok(after
+        .records
+        .into_values()
+        .filter(|record| {
+            record.kind == RecordKind::Task
+                && record.id != task_id
+                && record.status == "complete"
+                && other_paths.contains(record.path.as_str())
+                && !imported_paths.contains(&record.path)
+                && before
+                    .records
+                    .get(&record.id)
+                    .is_none_or(|previous| previous.status != "complete")
+        })
+        .map(|record| record.id)
+        .collect())
 }
 
 fn spike_paths(task_id: &str, files: &[GitName], tagged: &mut Vec<super::TaggedViolation>) {
