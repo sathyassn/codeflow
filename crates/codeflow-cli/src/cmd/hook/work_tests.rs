@@ -160,12 +160,29 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
         r#"{"git":{"protected_branches":["main"],"root_checkout_commits":"off"}}"#,
     )
     .unwrap();
-    let mut failures = Vec::new();
     // As the guard spells the root: without a verbatim prefix, and with `/`
     // so the single-quoted word reads the same on every shell grammar.
     let spelled = codeflow_core::portable_path::without_verbatim(root.clone());
     let root_len = spelled.as_os_str().len();
     let quoted_root = inside_single_quotes(&spelled.to_string_lossy().replace('\\', "/"));
+    let failures = judge_chains(&root, &quoted_root, chains(root_len));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// One chain: the guards it runs through, the command, what joins it, the
+/// command after the chain, the shortest count and the measure of its growth.
+type Chain = (
+    &'static [&'static str],
+    &'static str,
+    &'static str,
+    &'static str,
+    usize,
+    Measure,
+);
+
+/// The chains measured from a root spelled in `root_len` bytes, with the
+/// Windows row of places of one depth.
+fn chains(root_len: usize) -> Vec<Chain> {
     // The root goes in after each place's number, so a `#` in it stays.
     let one_depth = "cd '@ROOT@/d#'";
     let deepening = if cfg!(windows) {
@@ -236,16 +253,23 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     if cfg!(windows) {
         cases.push((BOTH, one_depth, " && ", "rm -rf $PWD/x", 80, Measure::Line));
     }
+    cases
+}
+
+/// Counts the work of each chain at its count, twice and four times it, and
+/// returns the cases whose growth breaks their measure.
+fn judge_chains(root: &Path, quoted_root: &str, cases: Vec<Chain>) -> Vec<String> {
+    let mut failures = Vec::new();
     for (guards, part, join, tail, count, measure) in cases {
         for guard in guards {
             let [short, middle, long] = [count, 2 * count, 4 * count].map(|count| {
                 let chain: Vec<_> = (0..count)
                     .map(|at| {
                         part.replace('#', &format!("{at:03}"))
-                            .replace("@ROOT@", &quoted_root)
+                            .replace("@ROOT@", quoted_root)
                     })
                     .collect();
-                work(&root, guard, &format!("{}; {tail}", chain.join(join)))
+                work(root, guard, &format!("{}; {tail}", chain.join(join)))
             });
             let case = format!(
                 "{guard}, `{part}` joined by `{join}`, `{tail}`: {short}, {middle}, {long} bytes"
@@ -256,7 +280,7 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
             }
         }
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    failures
 }
 
 /// What a chain's growth in work is measured against.
