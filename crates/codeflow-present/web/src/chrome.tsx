@@ -2755,7 +2755,7 @@ function hasDraft({ notes, verdict, instruction, editor, forms, removed, notSave
 
 /**
  * The words a window shows that the saved draft does not hold, as plain
- * lines to read and copy: notes, the note being written, the summary and
+ * lines to read and copy: notes, removed notes still in Undo, the note being written, the summary and
  * form answers.
  */
 function unsavedWords(shown: Draft | null, saved: Draft | null): string {
@@ -2765,6 +2765,13 @@ function unsavedWords(shown: Draft | null, saved: Draft | null): string {
   for (const note of shown.notes) {
     const body = note.body.trim();
     if (body && !savedBodies.has(body)) lines.push(`Note: ${body}`);
+  }
+  // A note that stands in Undo is the reviewer's too: it comes along,
+  // marked as removed, unless the saved draft holds it.
+  const savedRemoved = new Set((saved?.removed ?? []).map(({ note }) => note.body.trim()));
+  for (const { note } of shown.removed ?? []) {
+    const body = note.body.trim();
+    if (body && !savedBodies.has(body) && !savedRemoved.has(body)) lines.push(`Removed note: ${body}`);
   }
   const typing = shown.editor?.body.trim();
   if (typing && !savedBodies.has(typing)) lines.push(`Note being written: ${typing}`);
