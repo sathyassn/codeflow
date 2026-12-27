@@ -162,6 +162,9 @@ const FORM_SEND_WAIT_MS = 10_000;
 /** What End review says when the block of unsaved words could not be saved (F1). */
 const END_BLOCKED_TEXT = "The review was not ended, because this text could not be saved.";
 
+/** What a window says when it shows an old copy of a draft the service moved on from (F2). */
+const STALE_COPY_TEXT = "This copy is older than the saved draft. Another window changed it or sent it. Choose Edit here to go on with the saved draft; these words stay to copy.";
+
 /** What a window says once another window writes the review. */
 const OTHER_WINDOW_TEXT = "This review is open in another window. You can go on here with Edit here.";
 
@@ -184,6 +187,9 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   // when it gets the focus. Its words stay on screen to read and copy, and
   // nothing of it is saved or sent until the reviewer chooses Edit here.
   const startsReadOnly = chosen.readOnly || (stored !== null && stored.writer === null);
+  // This window shows an old copy of a draft the service moved on from:
+  // another window changed or sent it (F2).
+  const [staleCopy, setStaleCopy] = useState(chosen.staleCopy);
   const [readOnly, setReadOnly] = useState(startsReadOnly);
   // What this window showed and had not saved when Edit here loaded the
   // saved draft (2): kept with the draft until the reviewer closes it.
@@ -638,6 +644,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
     // The block is saved with the draft at once, so a reload keeps it.
     if (kept !== (saved?.notSaved ?? "")) skipSaveRef.current = false;
     setReadOnly(false);
+    setStaleCopy(false);
     setToast(null);
     setStatus("This window shows the saved draft. You can go on here.");
   };
@@ -2348,7 +2355,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         {endBlocked ? <button type="button" data-testid="end-without-text" disabled={locked} onClick={() => { setEndBlocked(false); void endReview(true); }}>End without this text</button> : null}
       </div> : null}
       {readOnly ? <div class="cf-undo cf-other-window" data-testid="other-window">
-        {OTHER_WINDOW_TEXT}
+        {staleCopy ? STALE_COPY_TEXT : OTHER_WINDOW_TEXT}
         <button type="button" data-testid="edit-here" disabled={busy} onClick={() => void editHere()}>Edit here</button>
       </div> : null}
       {removed.length ? <div class="cf-undo" role="status" data-testid="undo-bar">
@@ -2830,20 +2837,21 @@ function usableDraft(draft: Draft | null): Draft | null {
  * The service's draft, unless this tab holds words the service never took
  * (a failed save before a reload). Nothing is merged. When no window saved
  * since, this tab's words are the draft, with the pictures and form answers
- * the service kept. When another window saved since, this window shows its
- * own words read-only, and Edit here loads the saved draft. The tab's copy
- * has no pictures.
+ * the service kept. When the service moved on since (another window saved,
+ * sent or discarded the draft, also from a duplicated tab), the copy is an
+ * old copy: shown read-only, never as unsent work, so it is never sent a
+ * second time (F2); Edit here loads the saved draft and keeps the copy's
+ * words in the block "Not saved from this window". The tab's copy has no
+ * pictures.
  */
-function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { readonly draft: Draft | null; readonly readOnly: boolean } {
-  if (!stored) return { draft: local, readOnly: false };
+function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { readonly draft: Draft | null; readonly readOnly: boolean; readonly staleCopy: boolean } {
+  if (!stored) return { draft: local, readOnly: false, staleCopy: false };
   const kept = usableDraft(stored.draft);
-  // A copy with no mark was saved, or written before the service kept
-  // drafts; it counts only while the service has none.
   // A copy with no mark was saved; once the service has a version, a draft
   // it no longer holds was sent or discarded, and does not come back (4).
-  if (!local || local.unsavedSince === undefined) return { draft: kept ?? (stored.version === 0 ? local : null), readOnly: false };
-  if (local.unsavedSince !== stored.version) return { draft: local, readOnly: kept !== null };
-  if (!kept) return { draft: local, readOnly: false };
+  if (!local || local.unsavedSince === undefined) return { draft: kept ?? (stored.version === 0 ? local : null), readOnly: false, staleCopy: false };
+  if (local.unsavedSince !== stored.version) return { draft: local, readOnly: true, staleCopy: true };
+  if (!kept) return { draft: local, readOnly: false, staleCopy: false };
   const pictures = new Map(kept.notes.map((note) => [note.client_id, note]));
   return {
     draft: {
@@ -2855,6 +2863,7 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
       forms: local.forms ?? kept.forms,
     },
     readOnly: false,
+    staleCopy: false,
   };
 }
 
