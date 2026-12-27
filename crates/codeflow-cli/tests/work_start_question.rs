@@ -513,6 +513,31 @@ fn no_repository_at_all_is_answered_in_json() {
     assert_eq!(answer(&doc, "delivery").0, "unknown");
 }
 
+/// `--json` without `--no-fetch` in a clone with no remote: nothing is
+/// fetched and nothing written, and the document says so.
+#[test]
+fn json_without_a_remote_reports_no_fetch_and_no_write() {
+    let fx = Fixture::new();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    let out = cli(&wt, &["work", "start", "TSK-001", "--json"]);
+    let doc = document(&out);
+    assert_eq!(doc["fetched"], false, "{doc:#}");
+    assert_eq!(doc["wrote"], false, "{doc:#}");
+}
+
+/// `--json` without `--no-fetch` with an `origin`: the fetch runs and
+/// writes, and the document says so.
+#[test]
+fn json_with_a_fetch_reports_the_fetch_and_the_write() {
+    let fx = Fixture::new();
+    fx.add_origin();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
+    let out = cli(&wt, &["work", "start", "TSK-001", "--json"]);
+    let doc = document(&out);
+    assert_eq!(doc["fetched"], true, "{doc:#}");
+    assert_eq!(doc["wrote"], true, "{doc:#}");
+}
+
 /// Run `work start TSK-001 --no-fetch --json` in `dir`, killed and failed
 /// when it takes longer than `seconds`.
 #[cfg(unix)]

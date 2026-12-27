@@ -2068,6 +2068,17 @@ fn claim_target(root: &Path, task_id: &str) -> Result<Option<String>, String> {
 /// Reports target or fetch errors without creating a claim. A task with no
 /// visible record is not an error here: its caller reports that finding.
 pub fn refresh_claim(repo_root: &Path, task_id: &str) -> Result<(), String> {
+    refresh_claim_counted(repo_root, task_id).map(|_| ())
+}
+
+/// [`refresh_claim`], returning how many remotes it fetched, so a caller
+/// can report whether a fetch ran (TSK-1796).
+///
+/// # Errors
+/// As [`refresh_claim`]. A fetch that fails part of the way returns its
+/// error, and how much was fetched before it is not known.
+pub fn refresh_claim_counted(repo_root: &Path, task_id: &str) -> Result<usize, String> {
+    let mut fetched = 0usize;
     // OS text rule (issue 79): a remote is fetched by name, and a name that is
     // not valid UTF-8 cannot be given to git as text, so claim refresh refuses
     // before it fetches anything, never fetching a lookalike remote.
@@ -2092,13 +2103,14 @@ pub fn refresh_claim(repo_root: &Path, task_id: &str) -> Result<(), String> {
     {
         for remote in &remotes {
             fetch_for_admission(repo_root, remote)?;
+            fetched += 1;
         }
     }
     // No visible record: every remote was fetched above. The missing record
     // is a planning finding the caller reports at its policy level; `claim`
     // refuses it and `start` follows `git.work_planning` (AC-2).
     let Some(declared) = claim_target(repo_root, task_id)? else {
-        return Ok(());
+        return Ok(fetched);
     };
     let has_origin = remotes.iter().any(|remote| remote == "origin");
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
@@ -2113,6 +2125,7 @@ pub fn refresh_claim(repo_root: &Path, task_id: &str) -> Result<(), String> {
     let mut refreshed: BTreeSet<_> = fetch.iter().map(|r| (*r).to_string()).collect();
     for remote in fetch {
         fetch_for_admission(repo_root, remote)?;
+        fetched += 1;
     }
     // Discover code sources from the freshly fetched target, never the ledger.
     let (_, tip) = super::claim_base::source(&repo, &declared)?;
@@ -2132,11 +2145,12 @@ pub fn refresh_claim(repo_root: &Path, task_id: &str) -> Result<(), String> {
             if let Some(remote) = target_fetch_remote(&repo, line)? {
                 if remotes.contains(&remote) && refreshed.insert(remote.clone()) {
                     fetch_for_admission(repo_root, &remote)?;
+                    fetched += 1;
                 }
             }
         }
     }
-    Ok(())
+    Ok(fetched)
 }
 
 fn fetch_for_admission(root: &Path, remote: &str) -> Result<(), String> {

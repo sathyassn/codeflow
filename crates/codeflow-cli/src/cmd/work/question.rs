@@ -178,6 +178,11 @@ fn read_copy(j: &mut Judged, repo: &Repository, name: &str) -> Option<HeldCopy> 
 struct Judged {
     task_id: String,
     no_fetch: bool,
+    /// Whether a fetch ran; `None` when one failed part of the way.
+    fetched: Option<bool>,
+    /// Whether this run wrote: a fetch or a renewed claim base; `None` when
+    /// a step that writes failed part of the way or the run timed out.
+    wrote: Option<bool>,
     error: Option<String>,
     folder: Option<PathBuf>,
     repository: Option<bool>,
@@ -291,8 +296,8 @@ impl Judged {
             "verdict": verdict,
             "exit_code": code,
             "message": self.message(&settled, verdict),
-            "fetched": !self.no_fetch,
-            "wrote": false,
+            "fetched": self.fetched,
+            "wrote": self.wrote,
             // Not read at all: whether the task exists is not known.
             "task": self.task.clone().unwrap_or_else(|| json!({"id": self.task_id, "found": null})),
             "folder": {
@@ -436,6 +441,8 @@ fn judge_within(
             let judged = Judged {
                 task_id: task_id.to_string(),
                 no_fetch: true,
+                fetched: Some(false),
+                wrote: None,
                 error: Some(format!(
                     "the answer was not ready within {} seconds ({error}); a file it reads may be a FIFO or a device that blocks",
                     limit.as_secs()
@@ -462,6 +469,8 @@ pub(super) fn folder_gone(task_id: &str, no_fetch: bool, error: &std::io::Error)
     let judged = Judged {
         task_id: task_id.to_string(),
         no_fetch,
+        fetched: Some(false),
+        wrote: Some(false),
         error: Some(format!("cannot resolve the current directory: {error}")),
         ..Judged::default()
     };
@@ -476,6 +485,8 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
     let mut j = Judged {
         task_id: task_id.to_string(),
         no_fetch,
+        fetched: Some(false),
+        wrote: Some(false),
         ..Judged::default()
     };
     if no_fetch {
@@ -572,12 +583,21 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
     }
 
     if !no_fetch {
-        if let Err(error) = readiness::refresh_claim(&root, task_id) {
-            j.proof.push(Answer::unknown(
-                "fetch_failed",
-                format!("the fetch failed: {error}"),
-                None,
-            ));
+        match readiness::refresh_claim_counted(&root, task_id) {
+            Ok(remotes) => {
+                j.fetched = Some(remotes > 0);
+                j.wrote = Some(remotes > 0);
+            }
+            Err(error) => {
+                // A fetch may have run part of the way before the error.
+                j.fetched = None;
+                j.wrote = None;
+                j.proof.push(Answer::unknown(
+                    "fetch_failed",
+                    format!("the fetch failed: {error}"),
+                    None,
+                ));
+            }
         }
     }
     let pins = if no_fetch || on.is_empty() {
@@ -631,13 +651,21 @@ fn judge(task_id: &str, target: Option<&str>, on: &[String], no_fetch: bool) -> 
             match codeflow_core::workgraph::claim_base::renew_reviewed(
                 &root, task_id, &branch, &target, &pins,
             ) {
-                Ok(Some(note)) => j.base_note = Some(note),
+                Ok(Some(note)) => {
+                    j.base_note = Some(note);
+                    j.wrote = Some(true);
+                }
                 Ok(None) => {}
-                Err(error) => j.place.push(Answer::unknown(
-                    "claim_base_not_recorded",
-                    format!("recording the reviewed claim base failed: {error}"),
-                    None,
-                )),
+                Err(error) => {
+                    if j.wrote != Some(true) {
+                        j.wrote = None;
+                    }
+                    j.place.push(Answer::unknown(
+                        "claim_base_not_recorded",
+                        format!("recording the reviewed claim base failed: {error}"),
+                        None,
+                    ));
+                }
             }
         }
     }

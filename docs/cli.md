@@ -740,6 +740,10 @@ Other fields:
 
 - `ok` is true only when all three answers are yes; `verdict` is `ready`,
   `refused`, `unknown` or `error`; `message` states the answers in one line.
+- `fetched` is true only when a fetch ran, and `wrote` is true when this
+  run wrote: a fetch, or a renewed claim base. Both are false with
+  `--no-fetch`. Either is null when a step failed part of the way, so what
+  it did is not known.
 - `task`: `id`, `found`, `status`, `epic`, `integration_target`,
   `criteria` (the count of acceptance criteria) and `predecessors`, each
   with `id`, `kind`, `status` and `complete`, read at `read_at` (the merge
