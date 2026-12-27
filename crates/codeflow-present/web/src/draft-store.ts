@@ -140,6 +140,7 @@ type SaveResult = "saved" | "again" | "stopped";
 /**
  * Saves the newest draft after a pause, one request at a time, while this
  * window writes. `sendIdOf` names the review a draft is about to send;
+ * `onAlreadySent` hears that the service had stored that review already;
  * `onState` hears whether everything typed is saved; `onOtherWindow` hears
  * once that another window writes now.
  */
@@ -157,6 +158,7 @@ export class DraftSync<T> {
     private readonly sendIdOf: (draft: T | null) => string | null,
     private readonly onState: (state: DraftSaveState) => void,
     private readonly onOtherWindow: () => void,
+    private readonly onAlreadySent: () => void,
     readOnly = false,
   ) {
     this.savedVersion = stored?.version ?? 0;
@@ -301,8 +303,11 @@ export class DraftSync<T> {
       this.setState(response.status === 413 || response.status === 422 ? "too_large" : "failed");
       return "stopped";
     }
-    const saved = await response.json().catch(() => null) as { version?: number } | null;
+    const saved = await response.json().catch(() => null) as { version?: number; state?: string } | null;
     if (typeof saved?.version === "number") this.savedVersion = saved.version;
+    // The review these words were about to send is stored: the service kept
+    // none of them, and the page clears them as sent (4).
+    if (saved?.state === "already_sent") this.onAlreadySent();
     this.setState(this.wanted === undefined ? "saved" : "saving");
     return "saved";
   }

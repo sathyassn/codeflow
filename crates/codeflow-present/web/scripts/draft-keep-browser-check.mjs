@@ -213,11 +213,8 @@ try {
     await page.reload();
     await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
     await openNotes(page);
-    if ((await page.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Sent once."))) {
-      // A tab copy may still show them; sending again must not store a second review.
-      await page.getByTestId("submit-all").click();
-      await delay(2_000);
-    }
+    await delay(1_000);
+    if ((await page.getByTestId("note-row").allInnerTexts()).some((row) => row.includes("Sent once."))) throw new Error("the stored review came back after the reload");
     const reviews = run(codeflow, ["present", "responses", "list", id, "--kind", "review"]).trim().split("\n").filter(Boolean);
     if (reviews.length !== 1) throw new Error(`the review was stored ${reviews.length} times`);
   });

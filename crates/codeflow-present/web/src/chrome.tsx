@@ -199,8 +199,13 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
   if (!syncRef.current) {
     syncRef.current = new DraftSync<Draft>(
       stored,
-      // Each save names the review it is about to send (4).
-      (saved) => saved?.attempt?.eventId ?? null,
+      // A save names the review it is about to send (4), while its words are
+      // still exactly that review's: the service then drops the whole draft
+      // once the review is stored, so a draft that also holds other words
+      // (an open editor, form answers, the block of unsaved words) names none.
+      (saved) => saved?.attempt && saved.verdict && !saved.editor && !Object.keys(saved.forms ?? {}).length && !saved.notSaved
+        && saved.attempt.fingerprint === reviewFingerprint(config.revision, saved.verdict, saved.instruction, saved.notes)
+        ? saved.attempt.eventId : null,
       (state) => {
         setSaveState(state);
         // The service has every word: the tab's copy is no longer newer.
@@ -211,6 +216,17 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       () => {
         setReadOnly(true);
         announceNotice(OTHER_WINDOW_TEXT);
+      },
+      () => {
+        // The service had stored this review already and kept none of it.
+        skipSaveRef.current = true;
+        notesRef.current = [];
+        setNotes([]);
+        setInstruction("");
+        setVerdict("");
+        setAttempt(null);
+        setRemoved([]);
+        announceNotice("This review was already received. Its notes are cleared here.");
       },
       startsReadOnly,
     );
@@ -1579,7 +1595,7 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
       // The revision and the words make it the same review: a reload drops the
       // pictures, and a second try after it must carry the number of the first.
       // The stored draft belongs to one session, so its number does too.
-      const fingerprint = JSON.stringify([config.revision, chosen, sentInstruction.trim(), normalizedNotes.map(withoutPicture)]);
+      const fingerprint = reviewFingerprint(config.revision, chosen, sentInstruction, sentNotes);
       const eventId = attempt?.fingerprint === fingerprint ? attempt.eventId : crypto.randomUUID();
       setAttempt({ fingerprint, eventId });
       // The send id is in the saved draft before the review goes (4): the
@@ -2725,6 +2741,12 @@ interface RemovedNote {
   readonly index: number;
 }
 
+/** What makes two sends the same review: the revision, the verdict and the words, without pictures. */
+function reviewFingerprint(revision: number, verdict: ReviewVerdict, instruction: string, notes: readonly PendingFeedback[]): string {
+  const normalized = notes.map(({ target_summary: _s, ...note }) => ({ ...note, body: note.body.trim() }));
+  return JSON.stringify([revision, verdict, instruction.trim(), normalized.map(withoutPicture)]);
+}
+
 /** Whether there is anything a reload must bring back. */
 function hasDraft({ notes, verdict, instruction, editor, forms, removed, notSaved }: Draft): boolean {
   return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor)
@@ -2779,7 +2801,9 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
   const kept = usableDraft(stored.draft);
   // A copy with no mark was saved, or written before the service kept
   // drafts; it counts only while the service has none.
-  if (!local || local.unsavedSince === undefined) return { draft: kept ?? local, readOnly: false };
+  // A copy with no mark was saved; once the service has a version, a draft
+  // it no longer holds was sent or discarded, and does not come back (4).
+  if (!local || local.unsavedSince === undefined) return { draft: kept ?? (stored.version === 0 ? local : null), readOnly: false };
   if (local.unsavedSince !== stored.version) return { draft: local, readOnly: kept !== null };
   if (!kept) return { draft: local, readOnly: false };
   const pictures = new Map(kept.notes.map((note) => [note.client_id, note]));

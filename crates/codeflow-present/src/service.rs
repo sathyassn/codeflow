@@ -1251,6 +1251,9 @@ async fn save_draft(
             state.last_activity.store(now_unix(), Ordering::Release);
             no_store_json(&serde_json::json!({"state": "saved", "version": version}))
         }
+        Ok(crate::draft::DraftSave::AlreadySent { version }) => {
+            no_store_json(&serde_json::json!({"state": "already_sent", "version": version}))
+        }
         Ok(crate::draft::DraftSave::OtherWindow) => other_window(),
         Ok(crate::draft::DraftSave::Stale { version }) => {
             let mut response =

@@ -100,6 +100,9 @@ pub enum DraftSave {
     /// earlier save arrived and its answer was lost. Nothing was written;
     /// the page saves again on `version`.
     Stale { version: u64 },
+    /// The review this save was about to send is stored already, so its
+    /// words were not kept: the draft is empty at `version`.
+    AlreadySent { version: u64 },
 }
 
 impl SessionStore {
@@ -241,8 +244,26 @@ impl SessionStore {
                 version: current.version,
             });
         }
-        let send_id = draft.as_ref().and(send_id);
+        let mut draft = draft;
+        let mut send_id = draft.as_ref().and(send_id);
+        // The review these words were about to send is stored already: its
+        // answer was lost. They are not kept to be sent a second time.
+        let already_sent = match send_id {
+            Some(event_id) => self.read_events_unlocked(id)?.iter().any(|event| {
+                matches!(event, crate::state::FeedbackEvent::Received { envelope, .. } if envelope.event_id == event_id)
+            }),
+            None => false,
+        };
+        if already_sent {
+            draft = None;
+            send_id = None;
+        }
         if draft.is_none() && current.draft.is_none() {
+            if already_sent {
+                return Ok(DraftSave::AlreadySent {
+                    version: current.version,
+                });
+            }
             return Ok(DraftSave::Saved {
                 version: current.version,
             });
@@ -267,6 +288,9 @@ impl SessionStore {
             )));
         }
         write_json_atomic(&self.draft_path(id), &stored)?;
+        if already_sent {
+            return Ok(DraftSave::AlreadySent { version });
+        }
         Ok(DraftSave::Saved { version })
     }
 
@@ -649,6 +673,14 @@ mod tests {
         assert_eq!(store.load_draft(id).unwrap().draft, None);
         assert!(!store.append_feedback_from(review(id, event_id), caller).unwrap().created);
         assert_eq!(store.events(id).unwrap().len(), 1);
+        // A later save of the same words, with the same send id, keeps nothing.
+        assert_eq!(
+            store
+                .save_draft(id, writer, 2, Some(serde_json::json!({"instruction": "Once."})), Some(event_id))
+                .unwrap(),
+            DraftSave::AlreadySent { version: 2 }
+        );
+        assert_eq!(store.load_draft(id).unwrap().draft, None);
     }
 
     #[test]
