@@ -399,6 +399,7 @@ fn run_configured(
         }
     }
     let before = delivery::tracked(project_dir)?;
+    let before_git_tree = super::evidence::git_tree(project_dir);
     let raw = crate::testing::runner::run_dependency_targets_with_admission(
         &targets,
         &effective_mode,
@@ -414,6 +415,8 @@ fn run_configured(
     let tree = delivery::digest(&serde_json::to_vec(&after)?);
     let generation_unchanged = before == after;
     let revision = delivery::revision(project_dir).unwrap_or_default();
+    let git_tree = super::evidence::git_tree(project_dir)
+        .filter(|tree| before_git_tree.as_ref() == Some(tree));
 
     if raw.is_empty() && selection.skipped.is_empty() && ci_skipped.is_empty() {
         return Ok(GateOutcome::NoTargets {
@@ -535,7 +538,7 @@ fn run_configured(
     let artifact = serde_json::json!({
         "schema_version": 2, "run_id": run_id, "revision": revision,
         "outcomes": outcomes,
-        "git_tree": super::evidence::git_tree(project_dir), "target_evidence": target_evidence,
+        "git_tree": git_tree, "target_evidence": target_evidence,
         "tree": tree, "config_digest": config_digest, "mode": effective_mode,
         "selection": selection, "passed": passed, "complete": complete, "clean": clean,
         "ci_skipped": ci_skipped,
@@ -744,7 +747,7 @@ fn resolve_output(output: &str, root: &Path, target_dir: &Path) -> std::path::Pa
 
 /// The largest file and the most names in one folder that the durable copy
 /// takes; a run folder beyond either is refused, never truncated.
-const EVIDENCE_FILE_LIMIT: u64 = 1 << 30;
+pub(super) const EVIDENCE_FILE_LIMIT: u64 = 1 << 30;
 const EVIDENCE_ENTRY_LIMIT: usize = 100_000;
 
 /// Copy the run folder `from`, beneath the evidence anchor `anchor`, to the
