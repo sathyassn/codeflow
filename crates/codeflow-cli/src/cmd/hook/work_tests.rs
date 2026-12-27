@@ -165,7 +165,13 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
     // so the single-quoted word reads the same on every shell grammar.
     let spelled = codeflow_core::portable_path::without_verbatim(root.clone());
     let root_len = spelled.as_os_str().len();
-    let one_depth = format!("cd '{}/d#'", spelled.to_string_lossy().replace('\\', "/"));
+    let quoted_root = spelled.to_string_lossy().replace('\\', "/");
+    assert!(
+        !(cfg!(windows) && quoted_root.contains('\'')),
+        "the temporary root holds an apostrophe, which cannot go in single quotes: {quoted_root}"
+    );
+    // The root goes in after each place's number, so a `#` in it stays.
+    let one_depth = "cd '@ROOT@/d#'";
     let deepening = if cfg!(windows) {
         Measure::PathSum(root_len)
     } else {
@@ -232,20 +238,16 @@ fn a_long_chain_costs_the_whole_guard_no_quadratic_work() {
         ),
     ];
     if cfg!(windows) {
-        cases.push((
-            BOTH,
-            one_depth.as_str(),
-            " && ",
-            "rm -rf $PWD/x",
-            80,
-            Measure::Line,
-        ));
+        cases.push((BOTH, one_depth, " && ", "rm -rf $PWD/x", 80, Measure::Line));
     }
     for (guards, part, join, tail, count, measure) in cases {
         for guard in guards {
             let [short, middle, long] = [count, 2 * count, 4 * count].map(|count| {
                 let chain: Vec<_> = (0..count)
-                    .map(|at| part.replace('#', &format!("{at:03}")))
+                    .map(|at| {
+                        part.replace('#', &format!("{at:03}"))
+                            .replace("@ROOT@", &quoted_root)
+                    })
                     .collect();
                 work(&root, guard, &format!("{}; {tail}", chain.join(join)))
             });
