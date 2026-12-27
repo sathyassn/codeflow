@@ -741,8 +741,7 @@ pub(crate) fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, ScaffoldErr
             .open(at);
         let mut file = match opened {
             Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
-            Err(error) => return Err(error),
+            Err(error) => return name_taken(at, error).map(|()| false),
         };
         let written = file
             .write_all(bytes)
@@ -766,7 +765,14 @@ pub(crate) fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, ScaffoldErr
             .and_then(|name| name.to_str())
             .unwrap_or("file");
         let temp_path = parent.join(format!(".{name}.{}.tmp", ulid::Ulid::new()));
-        create(&temp_path).map_err(|e| ScaffoldError::io(&temp_path, e))?;
+        // A fresh name; were it taken, the link below would publish
+        // someone else's file under `path`.
+        if !create(&temp_path).map_err(|e| ScaffoldError::io(&temp_path, e))? {
+            return Err(ScaffoldError::io(
+                &temp_path,
+                std::io::Error::new(ErrorKind::AlreadyExists, "temporary name is taken"),
+            ));
+        }
         // A link, unlike a rename, fails when the name is taken.
         let linked = std::fs::hard_link(&temp_path, path);
         let _ = std::fs::remove_file(&temp_path);
@@ -788,6 +794,21 @@ pub(crate) fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, ScaffoldErr
         sync::directory_now(parent)?;
     }
     Ok(true)
+}
+
+/// Reads a refused create-new of `at`: `Ok` when the name is taken, else the
+/// error. "Already exists" means taken. Windows answers a create over a
+/// folder with "access denied" instead, so for that answer the name is read
+/// without following a link: something there means taken; nothing there, or
+/// a name that cannot be read, keeps the error, so a real lack of rights is
+/// never reported as a taken name.
+fn name_taken(at: &Path, error: std::io::Error) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::AlreadyExists => Ok(()),
+        ErrorKind::PermissionDenied if std::fs::symlink_metadata(at).is_ok() => Ok(()),
+        _ => Err(error),
+    }
 }
 
 /// Serializes a project state as `toml::to_string_pretty` does, in the form
@@ -2131,6 +2152,63 @@ mod tests {
                 assert_eq!(names(), ["file", "folder", "link", "new"]);
             }
         }
+    }
+
+    /// Windows refuses a create over a folder with "access denied". The name
+    /// counts as taken only when something is there, read without following
+    /// a link; a refusal with nothing there stays an error.
+    #[test]
+    fn a_refused_create_is_taken_only_when_something_holds_the_name() {
+        use std::io::{Error, ErrorKind};
+        let dir = tempfile::tempdir().unwrap();
+        let denied = || Error::from(ErrorKind::PermissionDenied);
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        std::fs::write(dir.path().join("file"), "").unwrap();
+        assert!(name_taken(&dir.path().join("folder"), denied()).is_ok());
+        assert!(name_taken(&dir.path().join("file"), denied()).is_ok());
+        let missing = name_taken(&dir.path().join("missing"), denied()).unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::PermissionDenied);
+        let other = Error::from(ErrorKind::InvalidInput);
+        let kept = name_taken(&dir.path().join("folder"), other).unwrap_err();
+        assert_eq!(kept.kind(), ErrorKind::InvalidInput);
+        assert!(name_taken(
+            &dir.path().join("missing"),
+            Error::from(ErrorKind::AlreadyExists)
+        )
+        .is_ok());
+        #[cfg(unix)]
+        {
+            // A link to nothing holds the name; it is not followed.
+            std::os::unix::fs::symlink(dir.path().join("nowhere"), dir.path().join("link"))
+                .unwrap();
+            assert!(name_taken(&dir.path().join("link"), denied()).is_ok());
+        }
+    }
+
+    /// A folder the process may not write to: a new name there is a real
+    /// lack of rights and stays an error, for the empty file and the file
+    /// written through a temporary name and a hard link alike.
+    #[cfg(unix)]
+    #[test]
+    fn create_file_keeps_a_real_lack_of_rights_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // A process that may write anyway (root) cannot show the refusal.
+        let probe = locked.join(".probe");
+        if std::fs::write(&probe, "").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            return;
+        }
+        for bytes in [b"new".as_slice(), b""] {
+            let error = create_file(&locked.join("new"), bytes)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("permission denied"), "{error}");
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     #[test]
