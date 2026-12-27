@@ -24,7 +24,7 @@ import { parseServiceError } from "./contracts";
 import type { EntitySelector } from "./contracts";
 import { ThreadRail, THREAD_EVENT, verdictWords } from "./threads";
 import { followSessionEvents } from "./events";
-import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, showOtherAnswers, unsentFormAnswers, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
+import { ANSWER_STATE_EVENT, FORM_ANSWERS_EVENT, FORM_DRAFT_EVENT, SESSION_EVENT, formDrafts, hasForm, restoreFormDrafts, sendingFormAnswers, showOtherAnswers, unsentFormAnswers, waitForFormSends, type FormDraft, type AnswerStateDetail, type FormAnswersDetail, type SessionEventDetail } from "./forms";
 import { postJson, PresentRequestError } from "./http";
 import { DraftSync, LOAD_RETRY_MS, loadServiceDraft, type DraftSaveState, type StoredDraft } from "./draft-store";
 import {
@@ -155,6 +155,9 @@ const modeLabels: Readonly<Record<AppearanceMode, string>> = {
   dark: "Dark",
   system: "System",
 };
+
+/** How long End review waits for a form answer's receipt before naming it (R6). */
+const FORM_SEND_WAIT_MS = 10_000;
 
 const SPEECH_PATH =
   "M4 3.5A3.5 3.5 0 0 1 7.5 0h9A3.5 3.5 0 0 1 20 3.5v8A3.5 3.5 0 0 1 16.5 15H11l-4.2 3.4c-.7.55-1.8.05-1.8-.85V15H7.5A3.5 3.5 0 0 1 4 11.5v-8Z";
@@ -1601,15 +1604,31 @@ export function Chrome({ config, documentRoot, stored = null, loadFailed = false
         return;
       }
     }
-    // Each part that would not be sent is named, and ending waits for an answer.
+    // A form answer on its way gets its receipt first (R6); one still
+    // without a receipt after the wait is named.
+    if (sendingFormAnswers().length) {
+      hold(true);
+      setStatus("Waiting for your form answers to be stored…");
+      try {
+        await waitForFormSends(FORM_SEND_WAIT_MS);
+      } finally {
+        hold(false);
+      }
+      if (closedRef.current) return;
+    }
+    // Each part that would not be sent is named, and ending waits for an
+    // answer: an entered answer, one still on its way, and one to a question
+    // that changed or is gone (R7). Notes the reviewer removed are not named.
     const unsentForms = unsentFormAnswers();
-    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms))) return;
+    const sendingForms = sendingFormAnswers();
+    const goneForms = Object.entries(forms).filter(([key]) => !hasForm(key)).map(([, form]) => form.label);
+    if (!window.confirm(endQuestion(queued, instruction.trim() !== "", verdict !== "", unsentForms, sendingForms, goneForms))) return;
     if (sending && !await submitReview()) return;
     hold(true);
     try {
       // Everything else was sent; ending without the answers it named is the
       // reviewer's choice, so the stored draft goes (A3).
-      if (serviceRef.current && unsentForms.length) {
+      if (serviceRef.current && (unsentForms.length || goneForms.length)) {
         syncRef.current?.schedule(null);
         await syncRef.current?.flush();
       }
@@ -2767,12 +2786,29 @@ function draftNotice(draft: Draft | null, revision: number): string | null {
  * The End review question (A2): what is sent first, and each form answer
  * that is not sent and goes when the review ends.
  */
-function endQuestion(notes: number, summary: boolean, verdict: boolean, forms: readonly string[]): string {
+function endQuestion(
+  notes: number,
+  summary: boolean,
+  verdict: boolean,
+  forms: readonly string[],
+  sending: readonly string[] = [],
+  gone: readonly string[] = [],
+): string {
   const first = notes
     ? `Your ${notes} draft ${notes === 1 ? "note is" : "notes are"} sent first`
     : summary ? "Your summary and verdict are sent first" : verdict ? "Your verdict is sent first" : "";
   const sentence = first ? ` ${first}, then this window closes.` : " This window closes and the session ends.";
-  return `End this review?${sentence}${formsNotSent(forms, "Ending discards")}`;
+  const named = (list: readonly string[]): string => list.map((form) => `"${form}"`).join(", ");
+  const one = (list: readonly string[], single: string, many: string): string => (list.length === 1 ? single : many);
+  // R6: an answer still on its way, after the page waited for its receipt.
+  const onTheWay = sending.length
+    ? ` Your ${one(sending, "answer", "answers")} to ${named(sending)} ${one(sending, "has", "have")} no receipt yet. Ending may lose ${one(sending, "it", "them")}.`
+    : "";
+  // R7: an answer kept for a question this version no longer asks.
+  const changed = gone.length
+    ? ` Your ${one(gone, "answer", "answers")} to ${named(gone)} ${one(gone, "belongs", "belong")} to a question that changed and cannot be sent. Ending discards ${one(gone, "it", "them")}.`
+    : "";
+  return `End this review?${sentence}${formsNotSent(forms, "Ending discards")}${onTheWay}${changed}`;
 }
 
 /** The Submit question when a form answer is not part of the review (A2). */

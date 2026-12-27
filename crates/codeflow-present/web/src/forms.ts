@@ -78,6 +78,19 @@ export function unsentFormAnswers(): string[] {
   return controllers.filter((form) => form.unsent()).map((form) => form.label());
 }
 
+/** The question of each form whose answer is being sent and has no receipt yet (R6). */
+export function sendingFormAnswers(): string[] {
+  return controllers.filter((form) => form.sending()).map((form) => form.label());
+}
+
+/** Waits until no form is sending, or until `timeoutMs` has passed. */
+export async function waitForFormSends(timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (controllers.some((form) => form.sending()) && Date.now() < deadline) {
+    await new Promise((resolvePromise) => { setTimeout(resolvePromise, 100); });
+  }
+}
+
 /** A form changed what it holds; the chrome saves the draft again (A3). */
 export const FORM_DRAFT_EVENT = "cf-present:form-draft";
 
@@ -312,6 +325,11 @@ class FormController {
       this.article.querySelector(".cf-form__actions")?.before(shown);
     }
     shown.textContent = `From another window: ${draft.lines.join("; ")}`;
+  }
+
+  /** Whether this form's answer is on its way and has no receipt yet. */
+  public sending(): boolean {
+    return !this.closed && this.state === "submitting";
   }
 
   /** The form's question as the reviewer reads it. */

@@ -241,6 +241,51 @@ try {
     if (!beside.includes("Summary from the first window.")) throw new Error(`the other summary is not shown: ${beside}`);
   });
 
+  // R6: before the repair End review did not see a form answer that was
+  // still on its way, and ended without naming it.
+  await runCase("End review waits for a form answer on its way, then names it", async () => {
+    open(await formsDocument());
+    const page = await reviewPage();
+    await page.route("**/app/api/answers", () => { /* held: no receipt arrives */ });
+    const form = page.locator("article[data-cf-form='store-choice']");
+    await form.locator("[data-cf-field='home'] input[value='local']").check();
+    await form.locator("[data-cf-field='keep-days'] input").fill("30");
+    await form.locator("[data-cf-field='channels'] input[value='rail']").check();
+    await form.locator("[data-cf-field='contact'] input").fill("reviewer@example.org");
+    await form.locator("button[data-cf-form-action='submit']").click();
+    const asked = [];
+    page.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
+    await page.getByTestId("end-review").click();
+    const deadline = Date.now() + 20_000;
+    while (!asked.length && Date.now() < deadline) await delay(250);
+    const title = (await form.locator(".cf-form__title").innerText()).trim();
+    if (!asked[0]?.includes(`Your answer to "${title}" has no receipt yet. Ending may lose it.`)) throw new Error(`End review did not name the answer on its way: ${JSON.stringify(asked)}`);
+  });
+
+  // R7: before the repair End review did not name an answer kept for a
+  // question that changed, and ending dropped it without a word.
+  await runCase("End review names an answer to a question that changed", async () => {
+    open(await formsDocument());
+    const page = await reviewPage();
+    await page.evaluate(async () => {
+      const call = (path, body) => fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CF-Present": "1" }, body: JSON.stringify(body) });
+      const { version } = await (await call("/app/api/draft/load", {})).json();
+      await call("/app/api/draft/save", { base_version: version, draft: { revision: 1, notes: [], verdict: "", instruction: "", forms: {
+        "store-choice:an-older-question": { values: { "keep-days": 7 }, rationales: {}, reason: "", declining: false, label: "An older question", lines: ["Days to keep: 7"] },
+      } } });
+    });
+    await page.reload();
+    await page.locator("#cf-comment-toggle").waitFor({ state: "visible" });
+    const asked = [];
+    page.on("dialog", (dialog) => { asked.push(dialog.message()); void dialog.dismiss(); });
+    await page.getByTestId("end-review").click();
+    const deadline = Date.now() + 10_000;
+    while (!asked.length && Date.now() < deadline) await delay(250);
+    if (!asked[0]?.includes("Your answer to \"An older question\" belongs to a question that changed and cannot be sent. Ending discards it.")) {
+      throw new Error(`End review did not name the answer to the changed question: ${JSON.stringify(asked)}`);
+    }
+  });
+
   await runCase("a save that fails says so", async () => {
     open(document);
     const page = await reviewPage();
