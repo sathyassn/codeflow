@@ -158,6 +158,7 @@ const ROWS: &[(&str, Proof)] = &[
     // The step is the refused line's own commands, one call each.
     ("COPY_THEN_RUN", Runs),
     ("WORKTREE_DELETE", Runs),
+    ("OTHER_CHECKOUT_WRITE", Runs),
     ("JUDGE_SOURCE_DRIFT", Excluded(HumanAuthority)),
     ("COMMIT_TYPE", Runs),
     ("COMMIT_LENGTH", Runs),

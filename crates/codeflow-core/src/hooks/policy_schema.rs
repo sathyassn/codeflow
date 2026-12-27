@@ -163,7 +163,7 @@ const LEVEL_VALID: &str = "off | warn | allow | block";
 /// The complete key schema: every leaf key the [`Policy`] structs deserialize,
 /// in file order (top-level, then `git`, `security` and `guidance`). A drift-guard test
 /// pins this table to the serde fields in both directions.
-pub const SCHEMA: [KeySpec; 90] = [
+pub const SCHEMA: [KeySpec; 91] = [
     // ---- top-level -------------------------------------------------------
     KeySpec {
         path: "schema_version",
@@ -1021,6 +1021,15 @@ pub const SCHEMA: [KeySpec; 90] = [
                 can resolve, and an unquoted brace group in a discard command \
                 refuses, since the shell can expand it into an option such as \
                 `-D`.",
+    },
+    KeySpec {
+        path: "git.other_checkout_writes",
+        kind: KeyKind::Level,
+        valid: LEVEL_VALID,
+        purpose: "A file edit in an agent session that lands in another checkout of the same repository.",
+        notes: "Default block. edit-guard judges the file tools of Claude Code, Codex \
+                and Grok. The shipped policy file does not list it, so an older \
+                binary never meets the key.",
     },
     KeySpec {
         path: "git.clean_regenerable",

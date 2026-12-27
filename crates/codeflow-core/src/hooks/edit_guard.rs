@@ -30,6 +30,11 @@ impl std::error::Error for EditError {}
 pub struct EditRequest {
     pub cwd: Option<PathBuf>,
     pub paths: Vec<PathBuf>,
+    /// A Claude Code file tool made the call, so `CLAUDE_PROJECT_DIR` is this
+    /// session's. A seat of another harness can inherit the variable.
+    pub claude: bool,
+    /// The input names the subagent that made the call (`agent_id`).
+    pub subagent: bool,
 }
 
 /// Runtime authority supplied by the CLI adapter, never by `tool_input`.
@@ -112,7 +117,17 @@ pub fn parse_payload(input: &str) -> Result<Option<EditRequest>, EditError> {
             .ok_or_else(|| EditError("file edit input must name its path".into()))?;
         vec![checked_path(path)?]
     };
-    Ok(Some(EditRequest { cwd, paths }))
+    Ok(Some(EditRequest {
+        cwd,
+        paths,
+        // Grok's payload carries `hookEventName`, whatever the tool's name.
+        claude: matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+            && !object.contains_key("hookEventName"),
+        subagent: object
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty()),
+    }))
 }
 
 // Refuse conflicting aliases: choosing the first can inspect a different target
@@ -224,6 +239,8 @@ pub(crate) fn enforcement_path(
     let request = EditRequest {
         cwd: None,
         paths: vec![checked_path(path).map_err(|e| e.to_string())?],
+        claude: false,
+        subagent: false,
     };
     // A shell startup file refuses under its own rule; it is not an
     // enforcement path, so the interpreter check must not call it one.
@@ -236,7 +253,7 @@ pub(crate) fn enforcement_path(
         .map_err(|e| e.to_string())
 }
 
-fn absolute_target(path: &Path, cwd: &Path, home: &Path) -> PathBuf {
+pub(super) fn absolute_target(path: &Path, cwd: &Path, home: &Path) -> PathBuf {
     if let Ok(relative) = path.strip_prefix("~") {
         return home.join(relative);
     }

@@ -849,6 +849,35 @@ fn clears_worktree_delete() {
 }
 
 #[test]
+fn clears_other_checkout_write() {
+    let dir = ci_repo(DEFAULTS);
+    let root = dir.path();
+    git(
+        root,
+        &["worktree", "add", "-q", ".worktrees/w", "-b", "feat/w"],
+    );
+    let linked = root.join(".worktrees/w");
+    let edit = |cwd: &Path| {
+        let payload = serde_json::json!({
+            "tool_name": "Write",
+            "tool_input": {"file_path": linked.join("seed.txt"), "content": "x"},
+            "cwd": cwd,
+        })
+        .to_string();
+        hook_with_stdin(cwd, &["hook", "edit-guard"], payload.as_bytes())
+    };
+    let before = edit(root);
+    let printed = block(&before, "git.other_checkout_writes").to_string();
+    assert_prints_row(&printed, "OTHER_CHECKOUT_WRITE");
+    let step = printed_command(&printed, "OTHER_CHECKOUT_WRITE", None);
+    assert_passes(root, "git-guard", &step);
+    assert!(run_printed(root, &step, &[], &[]).contains("feat/w"));
+    // The session the remedy names, in the folder it names.
+    let after = edit(&linked);
+    assert!(!after.contains("git.other_checkout_writes"), "{after}");
+}
+
+#[test]
 fn clears_guard_unclassifiable() {
     let dir = with_origin();
     let root = dir.path();

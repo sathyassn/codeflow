@@ -19,6 +19,9 @@ mod git_child_limit;
 mod host_isolation;
 use host_isolation::{git_command, isolate_clone, isolate_git};
 
+#[path = "hooks_cli/other_checkout_write.rs"]
+mod other_checkout_write;
+
 #[path = "hooks_cli/path_writers.rs"]
 mod path_writers;
 

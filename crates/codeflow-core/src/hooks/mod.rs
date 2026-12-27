@@ -44,6 +44,7 @@ pub mod guidance;
 pub mod landed_policy;
 pub mod limits;
 pub mod orient;
+pub mod other_checkout;
 pub mod path_policy;
 pub mod policy;
 pub mod policy_schema;
@@ -321,6 +322,7 @@ pub const LEVEL_KEYS: &[&str] = &[
     "security_review",
     "dep_audit",
     "discard_uncommitted",
+    "other_checkout_writes",
 ];
 
 /// The rules of form, by their `git` level key and in words (ADR-0020, notes

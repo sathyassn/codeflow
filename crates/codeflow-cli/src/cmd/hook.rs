@@ -29,7 +29,8 @@ use std::sync::Arc;
 
 use clap::{ArgGroup, Args};
 use codeflow_core::hooks::{
-    delegate_turn, edit_guard, exec_guard, git_guard, guidance, orient, session_summary,
+    delegate_turn, edit_guard, exec_guard, git_guard, guidance, orient, other_checkout,
+    session_summary,
 };
 
 // Large enough for the maximum decoded terminal message even when every byte
@@ -903,7 +904,17 @@ fn edit_guard(stdin: &str) -> i32 {
         git_common_dir: repo.as_ref().map(|repo| repo.common_dir.as_path()),
         level: policy.git.hook_integrity,
     };
-    match edit_guard::evaluate(&request, &context) {
+    let evaluated = edit_guard::evaluate(&request, &context).and_then(|mut findings| {
+        findings.extend(other_checkout_findings(
+            &request,
+            &cwd,
+            &root,
+            &home,
+            policy.git.other_checkout_writes,
+        )?);
+        Ok(findings)
+    });
+    match evaluated {
         Ok(findings) => {
             if !findings.is_empty() {
                 eprintln!("policy source: {}", authority.source);
@@ -922,6 +933,47 @@ fn edit_guard(stdin: &str) -> i32 {
             2
         }
     }
+}
+
+/// The edits that land in another checkout of the session's repository. The
+/// level is that repository's landed policy: `level` when it is the one at
+/// `root`, and read from the session's own checkout when the working
+/// directory has left it, so a policy elsewhere cannot lower the rule.
+fn other_checkout_findings(
+    request: &edit_guard::EditRequest,
+    cwd: &std::path::Path,
+    root: &std::path::Path,
+    home: &std::path::Path,
+    level: codeflow_core::hooks::policy::PolicyLevel,
+) -> Result<Vec<codeflow_core::hooks::Violation>, edit_guard::EditError> {
+    let started = request
+        .claude
+        .then(codeflow_core::hooks::sandbox_state::session_start)
+        .flatten();
+    if started.is_none() && !level.is_active() {
+        return Ok(Vec::new());
+    }
+    let session = other_checkout::Session {
+        started: started.as_deref(),
+        cwd,
+        subagent: request.subagent,
+    };
+    let mut findings = Vec::new();
+    for crossing in other_checkout::crossings(request, &session, root, home)? {
+        let level = if crossing.own == root {
+            level
+        } else {
+            codeflow_core::hooks::landed_policy::load(&crossing.own)
+                .map_err(edit_guard::EditError)?
+                .policy
+                .git
+                .other_checkout_writes
+        };
+        if level.is_active() {
+            findings.push(crossing.violation(level));
+        }
+    }
+    Ok(findings)
 }
 
 /// Resolve a `gh pr merge <arg>` target to its base branch via `gh pr view`
