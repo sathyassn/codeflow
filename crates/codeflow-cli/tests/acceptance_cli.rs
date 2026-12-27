@@ -1289,9 +1289,8 @@ fn prose_edit_to_a_completed_record_passes_after_its_line_is_removed() {
     assert_passes(&result, "prose repair of the published record");
 }
 
-#[test]
-fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
-    let dir = repo(&[("TSK-001", OWN_JOURNEY)], "");
+fn stale_landing(tasks: &[(&str, &str)]) -> (tempfile::TempDir, String, String, String) {
+    let dir = repo(tasks, "");
     let root = dir.path();
     let reviewed = code_change(root, BRANCH, "pub fn reviewed() {}\n");
     write(root, "src/lib.rs", "pub fn changed_after_review() {}\n");
@@ -1302,6 +1301,22 @@ fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
         &["merge", "--no-ff", "-m", "chore: deliver the task", BRANCH],
     );
     let landing = head(root);
+    (dir, reviewed, task_head, landing)
+}
+
+fn repair_task_description(root: &Path, id: &str) {
+    let path = record_path(id);
+    let old = std::fs::read_to_string(root.join(&path)).unwrap();
+    let edited = old.replace("Work.\n", "Work in the repository.\n");
+    assert_ne!(edited, old);
+    write(root, &path, &edited);
+    commit(root, "docs(records): repair the description");
+}
+
+#[test]
+fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
     let _remote = with_origin(root, "main");
 
     let closing = "plan/close-task";
@@ -1324,15 +1339,50 @@ fn a_prose_repair_does_not_rebind_a_completion_already_on_main() {
     git(root, &["fetch", "-q", "origin"]);
     let repair = "plan/repair-record";
     git(root, &["switch", "-c", repair, "main"]);
-    let path = record_path("TSK-001");
-    let old = std::fs::read_to_string(root.join(&path)).unwrap();
-    let edited = old.replace("Work.\n", "Work in the repository.\n");
-    assert_ne!(edited, old);
-    write(root, &path, &edited);
-    commit(root, "docs(records): repair the description");
+    repair_task_description(root, "TSK-001");
     assert_passes(
         &ci_on(root, &landing, repair, ""),
         "the published completion stays settled during a prose repair",
+    );
+}
+
+#[test]
+fn a_prose_repair_into_a_line_without_the_completion_still_checks_its_binding() {
+    let (dir, reviewed, task_head, landing) = stale_landing(&[("TSK-001", OWN_JOURNEY)]);
+    let root = dir.path();
+    git(root, &["branch", LINE, &landing]);
+    complete(root, "TSK-001", OWN_JOURNEY, &valid_block(&reviewed));
+    let _remote = with_origin(root, LINE);
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+
+    assert_blocks(
+        &ci_on(root, LINE, repair, ""),
+        "a prose repair still introduces the completion to its receiving line",
+        &[
+            "work.acceptance_binding",
+            &format!("the landing merge {landing} brings {task_head}"),
+        ],
+    );
+}
+
+#[test]
+fn a_prose_repair_does_not_rebind_an_untouched_completion_on_main() {
+    let (dir, reviewed, _, landing) =
+        stale_landing(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)]);
+    let root = dir.path();
+    let closeout = valid_block(&reviewed);
+    complete(root, "TSK-001", OWN_JOURNEY, &closeout);
+    complete(root, "TSK-002", OWN_JOURNEY, &closeout);
+    let _remote = with_origin(root, "main");
+    let repair = "plan/repair-record";
+    git(root, &["switch", "-c", repair, "main"]);
+    repair_task_description(root, "TSK-001");
+
+    assert_passes(
+        &ci_on(root, &landing, repair, ""),
+        "neither published completion is new to the receiving branch",
     );
 }
 
