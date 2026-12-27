@@ -511,10 +511,12 @@ fn schema_rejects_invalid_declarations_and_keeps_new_keys_out_of_shipped_policy(
     for key in ["path_policy", "blocked_names", "protected_paths"] {
         assert!(shipped["git"].get(key).is_none());
     }
-    let changelog = include_str!("../../../CHANGELOG.md").replace("\r\n", "\n");
+    // The original 4.0.0 notes, which name every default, stand unchanged in
+    // the archive; the rewritten CHANGELOG.md gives only examples.
+    let changelog = include_str!("../../../CHANGELOG-ARCHIVE.md").replace("\r\n", "\n");
     let v4 = changelog
         .split_once("\n## [4.0.0]\n")
-        .expect("CHANGELOG.md must hold the assembled 4.0.0 section")
+        .expect("CHANGELOG-ARCHIVE.md must hold the assembled 4.0.0 section")
         .1;
     let v4 = v4.split_once("\n## [").map_or(v4, |(section, _)| section);
     let security = v4
