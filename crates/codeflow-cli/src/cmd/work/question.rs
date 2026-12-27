@@ -393,7 +393,11 @@ pub(super) fn start(
     no_fetch: bool,
     json_out: bool,
 ) -> i32 {
-    let judged = judge(task_id, target, on, no_fetch);
+    let judged = if no_fetch {
+        judge_within(task_id, target, on, ANSWER_LIMIT)
+    } else {
+        judge(task_id, target, on, false)
+    };
     if json_out {
         print_json(&judged)
     } else {
@@ -402,6 +406,44 @@ pub(super) fn start(
             println!("{line}");
         }
         code
+    }
+}
+
+/// The longest the read-only answer may take. Agent Fleet stops CodeFlow
+/// after 30 seconds; the document must come before that.
+const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The read-only judgment, given at most `limit`. The files CodeFlow reads
+/// itself are opened without following a link or blocking; a record,
+/// policy or state file the shared readers open could still be a FIFO or a
+/// device that blocks. Then the answer is an error document within
+/// `limit`, and the exit ends the blocked read.
+fn judge_within(
+    task_id: &str,
+    target: Option<&str>,
+    on: &[String],
+    limit: std::time::Duration,
+) -> Judged {
+    let (send, receive) = std::sync::mpsc::channel();
+    let (task, wanted, pins) = (task_id.to_string(), target.map(str::to_string), on.to_vec());
+    std::thread::spawn(move || {
+        // The receiver is gone only after a timeout, when nobody waits.
+        let _ = send.send(judge(&task, wanted.as_deref(), &pins, true));
+    });
+    match receive.recv_timeout(limit) {
+        Ok(judged) => judged,
+        Err(error) => {
+            let judged = Judged {
+                task_id: task_id.to_string(),
+                no_fetch: true,
+                error: Some(format!(
+                    "the answer was not ready within {} seconds ({error}); a file it reads may be a FIFO or a device that blocks",
+                    limit.as_secs()
+                )),
+                ..Judged::default()
+            };
+            not_judged_all(judged, "the answer did not finish in time")
+        }
     }
 }
 

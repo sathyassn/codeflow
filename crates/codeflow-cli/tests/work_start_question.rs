@@ -513,6 +513,76 @@ fn no_repository_at_all_is_answered_in_json() {
     assert_eq!(answer(&doc, "delivery").0, "unknown");
 }
 
+/// Run `work start TSK-001 --no-fetch --json` in `dir`, killed and failed
+/// when it takes longer than `seconds`.
+#[cfg(unix)]
+fn ask_within(dir: &Path, seconds: u64) -> Output {
+    use std::process::Stdio;
+    let binary = std::env::var_os("CODEFLOW_TEST_BINARY")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_codeflow").into());
+    let mut child = Command::new(binary)
+        .current_dir(dir)
+        .args(["work", "start", "TSK-001", "--no-fetch", "--json"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(seconds) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("work start did not finish within {seconds} seconds");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[cfg(unix)]
+fn mkfifo(path: &Path) {
+    let made = Command::new("mkfifo").arg(path).status().unwrap();
+    assert!(made.success(), "mkfifo {}", path.display());
+}
+
+/// `FETCH_HEAD` is a named pipe: it is refused without blocking, and the
+/// copy's age is unknown.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_as_fetch_head_never_blocks() {
+    let fx = Fixture::new();
+    fx.add_origin();
+    let root = fx.root();
+    let fetch_head = root.join(".git/FETCH_HEAD");
+    std::fs::remove_file(&fetch_head).unwrap();
+    mkfifo(&fetch_head);
+    let wt = fx.worktree("wt", "task/TSK-001-work", "origin/main");
+    let out = ask_within(&wt, 15);
+    let doc = document(&out);
+    assert_eq!(out.status.code(), Some(3), "{doc:#}");
+    assert_eq!(
+        answer(&doc, "proof"),
+        ("unknown".into(), "copy_unreadable".into()),
+        "{doc:#}"
+    );
+}
+
+/// A record the shared readers open is a named pipe: the answer is still a
+/// document, an error within the time limit.
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_among_the_records_ends_in_a_document_in_time() {
+    let fx = Fixture::new();
+    let wt = fx.worktree("wt", "task/TSK-001-work", "main");
+    mkfifo(&wt.join("project-management/tasks/TSK-009.md"));
+    let out = ask_within(&wt, 40);
+    let doc = document(&out);
+    assert!(matches!(out.status.code(), Some(1..=3)), "{doc:#}");
+    assert_eq!(doc["ok"], false, "{doc:#}");
+}
+
 /// The working directory is removed before CodeFlow starts in it: the
 /// document still comes, with exit 2.
 #[cfg(unix)]

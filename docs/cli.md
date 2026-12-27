@@ -713,6 +713,13 @@ anything (TSK-1796). Run it in the task's work folder.
   cache, file or ref. It judges from the refs this clone holds and reports
   how old they are. It refuses `--on`, whose review check needs the
   network.
+- `--no-fetch` starts no `git` process. A check that would need one, such
+  as the landing look of `git cherry` or `git rev-list`, makes `delivery`
+  unknown (`needs_git_process`).
+- `--no-fetch` opens the reflogs and `FETCH_HEAD` without following a link
+  or blocking, and refuses anything but a regular file. When the whole
+  answer takes longer than 20 seconds, for example because a record file
+  is a named pipe, it is an error document with exit 2.
 - `--json` prints exactly one JSON document on stdout in every case,
   a refusal and a usage error included. Nothing else goes to stdout.
 - `--json` without `--no-fetch` fetches and records the claim base as the
@@ -725,7 +732,7 @@ each with `answer` (`yes`, `no` or `unknown`), `code`, `reason` and `next`
 
 | Question | Asks | Codes that are not yes |
 |---|---|---|
-| `delivery` | Do the task's records let it start: present, valid, startable status, predecessors complete, specs in force? | `records_invalid`, `task_missing`, `task_closed`, `task_blocked`, `predecessors_open`, `spec_not_ready`, `task_not_startable`, `pin_unverified`; unknown: `predecessor_unknown`, `tracking_unknown`, `policy_unreadable`, `not_judged` |
+| `delivery` | Do the task's records let it start: present, valid, startable status, predecessors complete, specs in force? | `records_invalid`, `task_missing`, `task_closed`, `task_blocked`, `predecessors_open`, `spec_not_ready`, `task_not_startable`, `pin_unverified`; unknown: `predecessor_unknown`, `needs_git_process`, `tracking_unknown`, `policy_unreadable`, `not_judged` |
 | `place` | Is this folder where the task's work happens: a clean linked worktree on the task's branch, never the main folder? | `no_repository`, `no_work_folder`, `main_folder`, `wrong_branch`, `no_branch`, `folder_dirty`, `claim_base`, `no_merge_base`; unknown: `repository_unreadable`, `branch_unreadable`, `status_unreadable`, `submodules_unreadable`, `claim_base_not_recorded`, `not_judged` |
 | `proof` | Which line the work lands on, how that line reaches `main`, and who merges it? | `no_target`, `target_diverged`, `target_mismatch`, `no_way_to_main`; unknown: `main_unknown`, `target_missing`, `target_unknown`, `copy_unreadable`, `head_unreadable`, `line_unknown`, `fetch_failed`, `not_judged` |
 
