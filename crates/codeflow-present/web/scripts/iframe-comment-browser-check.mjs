@@ -78,6 +78,20 @@ async function firstPressWithoutMove(page, comment) {
     });
     // The pointer comes to rest over the figure while Comment mode is off.
     await page.mouse.move(point.x, point.y);
+    // What the page saw, for the error text: a red run names its cause. The
+    // look comes before Comment mode starts, so nothing stands between the
+    // frame leaving hit-testing and the press.
+    const before = await page.evaluate((p) => {
+      const seen = { downs: [] };
+      window.__cfFirstPress = seen;
+      addEventListener("pointerdown", (event) => {
+        const t = event.target;
+        seen.downs.push(`(${event.clientX}, ${event.clientY}) on ${t?.id || t?.tagName}`);
+      }, { capture: true });
+      addEventListener("blur", () => { seen.blurred = document.activeElement?.tagName ?? "none"; }, { once: true });
+      const at = document.elementFromPoint(p.x, p.y);
+      return `${at?.id || at?.tagName || "nothing"} (pointer-events ${at ? getComputedStyle(at).pointerEvents : "none"})`;
+    }, point);
     // The key, unlike a click on the button, leaves the pointer where it is.
     await comment.focus();
     await page.keyboard.press("Enter");
@@ -85,8 +99,26 @@ async function firstPressWithoutMove(page, comment) {
     await page.mouse.down();
     await page.mouse.up();
     const chip = page.getByTestId("float-chip");
-    await chip.waitFor({ timeout: 2000 }).catch(() => {
-      throw new Error(`At ${width} pixels, the first press after Comment mode started, with the pointer already over the figure and no move before it, opened no comment chip: the first click was lost`);
+    await chip.waitFor({ timeout: 2000 }).catch(async () => {
+      const after = await page.evaluate((p) => {
+        const frame = document.querySelector("iframe");
+        const box = frame.getBoundingClientRect();
+        const at = document.elementFromPoint(p.x, p.y);
+        const chips = [...document.querySelectorAll("[data-testid='float-chip']")].map((el) => {
+          const r = el.getBoundingClientRect();
+          return `${getComputedStyle(el).visibility} ${getComputedStyle(el).display} at (${Math.round(r.left)}, ${Math.round(r.top)}) ${Math.round(r.width)}x${Math.round(r.height)}`;
+        });
+        const seen = window.__cfFirstPress ?? { downs: [] };
+        return [
+          `element at the point now: ${at?.id || at?.tagName || "nothing"}`,
+          `frame pointer-events ${getComputedStyle(frame).pointerEvents}, box (${Math.round(box.left)}, ${Math.round(box.top)}) ${Math.round(box.width)}x${Math.round(box.height)}`,
+          `pointerdown received by the page: ${seen.downs.length ? seen.downs.join("; ") : "none"}`,
+          `window blur: ${seen.blurred ? `yes, active element then ${seen.blurred}` : "no"}`,
+          `active element: ${document.activeElement?.id || document.activeElement?.tagName || "none"}`,
+          `chips in the page: ${chips.length ? chips.join("; ") : "none"}`,
+        ].join("; ");
+      }, point).catch((error) => `the page did not answer: ${error.message}`);
+      throw new Error(`At ${width} pixels, the first press after Comment mode started, with the pointer already over the figure and no move before it, opened no comment chip: the first click was lost. Press at (${point.x}, ${point.y}); element there before Comment mode: ${before}; ${after}`);
     });
     assert.equal((await chip.locator(".lab").innerText()).trim(), "Element");
     await page.keyboard.press("Escape");

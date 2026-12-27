@@ -114,6 +114,7 @@ const PRESS_OWNERS = "button, a, input, textarea, select, summary, label, [role=
 
 // The one instruction the hint, the empty rail and the status line share.
 const COMMENT_INSTRUCTION = "Select words, click any part, or drag a box; hold Shift to start a box on words.";
+const BUBBLE_PATH = "M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 1 1 18 0Z";
 const TOUCH_INSTRUCTION = "Select words, tap a part, or use Select area to drag a box.";
 /** The instruction for this screen: a phone or touch screen has no Shift key. */
 function commentInstruction(): string {
@@ -212,10 +213,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const toastTimerRef = useRef(0);
   const toastStickyRef = useRef(false);
   const showToast = (message: string, opts?: { sticky?: boolean }): void => {
-    window.clearTimeout(toastTimerRef.current);
+    clearTimeout(toastTimerRef.current);
     setToast(message);
     toastStickyRef.current = Boolean(opts?.sticky);
-    if (!opts?.sticky) toastTimerRef.current = window.setTimeout(() => setToast(null), 3400);
+    if (!opts?.sticky) toastTimerRef.current = setTimeout(() => setToast(null), 3400);
   };
   const announceNotice = (notice: string): void => {
     setStatus(notice);
@@ -323,8 +324,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // after the panel first shows it.
   useEffect(() => {
     if (!restoreNotice || !railVisible) return undefined;
-    const timer = window.setTimeout(() => setRestoreNotice(null), 8000);
-    return () => window.clearTimeout(timer);
+    const timer = setTimeout(() => setRestoreNotice(null), 8000);
+    return () => clearTimeout(timer);
   }, [restoreNotice, railVisible]);
   // The notes list says when more notes sit below its fold, and stops saying
   // it once the reviewer has scrolled to the last one.
@@ -345,7 +346,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // stale once the sheet is open; a sticky notice stays.
   useEffect(() => {
     if (!railVisible || !sheetLayout() || toastStickyRef.current) return;
-    window.clearTimeout(toastTimerRef.current);
+    clearTimeout(toastTimerRef.current);
     setToast(null);
   }, [railVisible]);
 
@@ -511,13 +512,14 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // instead of the iframe document. No overlay can obscure neighboring prose,
   // and the browser retains clipping, transforms and scroll semantics.
   // Only frames present when mode/revision changes are managed, as before.
-  // A layout effect, before the paint: the browser routes a press into a
-  // frame by the hit areas of the last drawn picture, so the frame leaves
-  // hit-testing in the same picture that first shows Comment mode. After a
-  // paint, a press with no move before it could still reach the frame.
+  // A layout effect, so the frame leaves hit-testing before the first paint
+  // of Comment mode. A press the browser still routes into a frame by an
+  // older picture is taken over on the window blur (onPointerCancel); focus
+  // leaves a managed frame here, so that press makes a new blur.
   useLayoutEffect(() => {
     if (!commentMode) return undefined;
     const frames = [...documentRoot.querySelectorAll("iframe")].map((frame) => {
+      if (frame === document.activeElement) focus();
       const value = frame.style.getPropertyValue("pointer-events");
       const priority = frame.style.getPropertyPriority("pointer-events");
       frame.style.setProperty("pointer-events", "none", "important");
@@ -698,7 +700,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       if (event.button !== 0) return;
       pointerHeldRef.current = true;
       pressTargetRef.current = event.target instanceof Element ? event.target : null;
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
     };
     const release = (): void => {
       pointerHeldRef.current = false;
@@ -726,21 +728,21 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
 
     shiftRef.current = false;
     const onSelection = (): void => {
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
       if (!commentModeRef.current || captureModeRef.current) return;
       const drag = dragGestureRef.current;
       if (drag && !drag.proseOnly && drag.region) return;
       const selected = captureSelection(documentRoot);
       if (!selected?.selector) return;
       if (selected.selector.exact.length > config.review_limits.max_selector_utf16) {
-        setStatus(`Selected text is too long. Select at most ${config.review_limits.max_selector_utf16} characters.`);
+        selectionTooLong();
         return;
       }
       setHintMode("text");
       // A press pins on release (onPointerUp), never mid-gesture: a float
       // opened under a held drag takes the rest of the drag (TSK-160).
       if (pointerHeldRef.current || dragGestureRef.current) return;
-      selectionPinTimerRef.current = window.setTimeout(() => {
+      selectionPinTimerRef.current = setTimeout(() => {
         // A composer opened since the selection (the Add text tool) owns it.
         if (!commentModeRef.current || captureModeRef.current || composerOpenRef.current) return;
         if (pointerHeldRef.current) return;
@@ -757,6 +759,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     };
 
     const onShift = (event: KeyboardEvent): void => {
+      // Focus moves on the keydown, so the blur comes before the keyup.
+      if (event.key === "Tab") tabbing = event.type === "keydown";
       if (event.key !== "Shift") return;
       shiftRef.current = event.type === "keydown";
       if (commentModeRef.current && !dragGestureRef.current) {
@@ -795,6 +799,20 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         proseOnly: textual,
         releasedText,
       };
+    };
+
+    let tabbing = false;
+    const pinPart = (captured: CapturedTarget, element: Element, x: number, y: number): void => {
+      setHintMode("element");
+      setHot(null);
+      setHotSel(element);
+      pinCapture(captured, x, y, { openComposer: false, element });
+    };
+    const pinAt = (target: Element | null, x: number, y: number): void => {
+      const point = { x, y };
+      const resolved = target && annotatableAncestor(documentRoot, target, point);
+      const captured = target && resolved && captureElement(documentRoot, target, point);
+      if (captured && resolved) pinPart(captured, resolved, x, y);
     };
 
     const onPointerMove = (event: PointerEvent): void => {
@@ -874,7 +892,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           click.stopPropagation();
         };
         window.addEventListener("click", swallow, { capture: true, once: true });
-        window.setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
+        setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
         const captured = captureRegion(documentRoot, { x: g.x0, y: g.y0 }, { x: event.clientX, y: event.clientY });
         if (captured) {
           // Keep the marquee visible under the float/composer — it shows what
@@ -910,10 +928,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           setStatus("That selection cannot take a note. Select text inside one review block, or click the part.");
           return;
         }
-        setHintMode("element");
-        setHot(null);
-        setHotSel(labelled.element);
-        pinCapture(pinned, event.clientX, event.clientY, { openComposer: false, element: labelled.element });
+        pinPart(pinned, labelled.element, event.clientX, event.clientY);
         return;
       }
 
@@ -938,14 +953,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
         (under && documentRoot.contains(under) && !under.closest(".cf-marker, .cf-marker-layer") ? under : null) ??
         (event.target instanceof Element ? event.target : null);
       if (!target || target.closest(".cf-marker, .cf-marker-layer")) return;
-      const point = { x: event.clientX, y: event.clientY };
-      const resolved = annotatableAncestor(documentRoot, target, point);
-      const captured = captureElement(documentRoot, target, point);
-      if (!captured || !resolved) return;
-      setHintMode("element");
-      setHot(null);
-      setHotSel(resolved);
-      pinCapture(captured, event.clientX, event.clientY, { openComposer: false, element: resolved });
+      pinAt(target, event.clientX, event.clientY);
     };
 
     // An image's native drag would take the pointer (dragstart, then
@@ -960,6 +968,23 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       setRegionDraft(null);
       // A cancelled or abandoned drag has no release to pin its selection.
       onSelection();
+      // The browser can route a press into an embedded frame by the hit
+      // areas of an earlier picture, after the frame left hit-testing, for
+      // longer on a slow machine. The page then sees no press, only its window
+      // losing focus to the frame, which is the active element by the next
+      // task. That counts as a press on the figure holding the frame; a Tab
+      // into the frame (onShift notes it), a switch to another window, or a
+      // Comment mode left meanwhile does not. Focus comes back, so Escape and
+      // the next press reach the page. A drag begun in the frame then gives
+      // the figure's chip, not an area; Escape removes it.
+      const byKey = tabbing;
+      setTimeout(() => {
+        const frame = document.activeElement as Element;
+        if (byKey || !commentModeRef.current || captureModeRef.current || !document.hasFocus() || frame?.tagName != "IFRAME" || !documentRoot.contains(frame)) return;
+        const b = frame.getBoundingClientRect();
+        focus();
+        pinAt(frame.parentElement, (b.left + b.right) / 2, (b.top + b.bottom) / 2);
+      });
     };
     document.addEventListener("selectionchange", onSelection);
     documentRoot.addEventListener("dragstart", onDragStart);
@@ -973,7 +998,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
     return () => {
-      window.clearTimeout(selectionPinTimerRef.current);
+      clearTimeout(selectionPinTimerRef.current);
       dragGestureRef.current = null;
       document.removeEventListener("selectionchange", onSelection);
       documentRoot.removeEventListener("dragstart", onDragStart);
@@ -1021,6 +1046,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     if (pendingPin) return;
     setStatus((current) => (current.startsWith("Captured: ") ? (commentModeRef.current ? commentInstruction() : "Ready for review.") : current));
   }, [pendingPin]);
+
+  function selectionTooLong(): void {
+    setStatus(`Selected text is too long. Select at most ${config.review_limits.max_selector_utf16} characters.`);
+  }
 
   /* ─── Pin → float → composer (qualified Comment flow) ─── */
   function pinCapture(captured: CapturedTarget, clientX: number, clientY: number, opts?: PinOptions): void {
@@ -1260,7 +1289,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       return;
     }
     if (selected.selector.exact.length > config.review_limits.max_selector_utf16) {
-      setStatus(`Selected text is too long. Select at most ${config.review_limits.max_selector_utf16} characters.`);
+      selectionTooLong();
       return;
     }
     setHintMode("text");
@@ -1554,6 +1583,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
   }
 
+  const dismissSent = <button type="button" aria-label="Dismiss sent confirmation" onClick={() => setSentReview(null)}>Dismiss</button>;
+
   return (
     <div class="cf-chrome-frame" data-commenting={commentMode ? "true" : "false"} data-rail={railVisible ? "open" : "closed"}>
       {commentMode && markerLayer
@@ -1677,7 +1708,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           >
             <span class="cf-dot" aria-hidden="true">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 1 1 18 0Z" />
+                <path d={BUBBLE_PATH} />
               </svg>
             </span>
             <span>Comment</span>
@@ -1840,7 +1871,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           <button type="button" class="main" data-testid="float-comment" onClick={openComposerFromFloat}>
             <span class="ico" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 1 1 18 0Z" />
+                <path d={BUBBLE_PATH} />
               </svg>
             </span>
             <span class="lab">{kindLabels[targetKindOf(pendingPin.captured)]}</span>
@@ -1953,7 +1984,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       {sentReview && railVisible && !(sheetLayout() && !sheetExpanded) ? (
         <div class="cf-review-sent in-rail" role="status" data-testid="review-sent">
           <span>{sentReview} It is listed under Earlier feedback below.</span>
-          <button type="button" aria-label="Dismiss sent confirmation" onClick={() => setSentReview(null)}>Dismiss</button>
+          {dismissSent}
         </div>
       ) : null}
 
@@ -2042,7 +2073,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           <div
             class="cf-capture-tools"
             aria-label="Choose feedback target"
-            onPointerDown={() => window.clearTimeout(selectionPinTimerRef.current)}
+            onPointerDown={() => clearTimeout(selectionPinTimerRef.current)}
           >
             <button
               class="cf-secondary-action"
@@ -2161,7 +2192,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       {sentReview && (!railVisible || (sheetLayout() && !sheetExpanded)) ? (
         <div class="cf-review-sent" role="status" data-testid="review-sent">
           <span>{sentReview} Turn on Comment to see it under Earlier feedback.</span>
-          <button type="button" aria-label="Dismiss sent confirmation" onClick={() => setSentReview(null)}>Dismiss</button>
+          {dismissSent}
         </div>
       ) : null}
 
