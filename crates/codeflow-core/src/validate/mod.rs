@@ -11,6 +11,7 @@
 //! D22).
 
 pub mod docs;
+mod own_date;
 pub mod portal;
 
 use std::collections::HashMap;
@@ -767,6 +768,7 @@ fn validate_task_frontmatter(
     }
 
     warns.extend(deliverables_warning(&data, &body_text));
+    warns.extend(own_date::own_date_warning(&data, &body_text));
     let repo_root = record_repo_root(path);
     let (outcome_errors, outcome_warnings) = outcome_findings(
         &data,
@@ -1151,6 +1153,7 @@ fn validate_epic_frontmatter(
     );
     errs.extend(outcome_errors);
     warns.extend(outcome_warnings);
+    warns.extend(own_date::own_date_warning(&data, &body_text));
 
     (errs, warns)
 }

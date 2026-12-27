@@ -94,6 +94,7 @@ const ROWS: &[(&str, Proof)] = &[
     ("DUAL_IDENTITY", Runs),
     ("STANDALONE_SPLIT", Runs),
     ("TASK_DELIVERABLES", Runs),
+    ("RECORD_OWN_DATE", Runs),
     ("RECORD_OUTCOME", Runs),
     ("EPIC_DELIVERABLES", Runs),
     ("DOCS_LAYER_ABSENT", Runs),
@@ -1690,6 +1691,44 @@ fn clears_record_outcome() {
                 "{printed}"
             );
             state_outcome(&root, TASK);
+        },
+    );
+}
+
+/// TSK-1837: a new open task whose `## Estimate` plans by a day of its own
+/// warns until the day moves under `- Outside dates:` with its source.
+#[test]
+fn clears_record_own_date() {
+    let dir = planned();
+    let root = project(&dir);
+    set_field(&root, TASK, "created", "2027-01-02");
+    let estimate = |lines: &str| {
+        read(&root, TASK).replacen(
+            "\n## Acceptance Criteria\n",
+            &format!("\n## Estimate\n{lines}\n\n## Acceptance Criteria\n"),
+            1,
+        )
+    };
+    write(
+        &root,
+        TASK,
+        &estimate("- Milestone scenario: 2027-01-07 from the scenario forecast"),
+    );
+    prove(
+        "RECORD_OWN_DATE",
+        "plans by a day of its own",
+        || validate(&root),
+        |printed| {
+            assert!(
+                printed.contains(&format!("in {TASK}, give the `## Estimate`")),
+                "{printed}"
+            );
+            let planned = read(&root, TASK).replacen(
+                "- Milestone scenario: 2027-01-07 from the scenario forecast",
+                "- Remaining: 4 agent hours\n- Order: TSK-001\n- Outside dates: 2027-01-07, set by the release owner's sitting",
+                1,
+            );
+            write(&root, TASK, &planned);
         },
     );
 }
