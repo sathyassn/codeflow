@@ -719,6 +719,39 @@ fn a_task_request_refuses_finished_work_for_an_existing_sibling() {
 }
 
 #[test]
+fn a_task_request_does_not_complete_a_sibling_reopened_on_main() {
+    let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
+    let root = dir.path();
+    write(root, "src/sibling.rs", "pub fn sibling() {}\n");
+    let reviewed = commit(root, "feat: implement the sibling task");
+    let old = valid_block(&reviewed);
+    complete(root, "TSK-002", OWN_JOURNEY, &old);
+
+    code_change(root, BRANCH, "pub fn work() {}\n");
+    assert_passes(&ci(root, BRANCH, "TSK-001"), "the code-only request");
+    git(root, &["switch", "main"]);
+    let archived = old.replace(
+        "acceptance:\n",
+        "acceptance_superseded:\n  reason: regression\n",
+    );
+    write(
+        root,
+        &record_path("TSK-002"),
+        &task("TSK-002", "todo", OWN_JOURNEY, &archived),
+    );
+    commit(root, "docs(records): reopen the sibling task on main");
+    git(root, &["switch", BRANCH]);
+    assert_eq!(
+        git_out(root, &["diff", "--name-only", "main...HEAD"]),
+        "src/lib.rs"
+    );
+    assert_passes(
+        &ci(root, BRANCH, "TSK-001"),
+        "main reopened the sibling after the request forked",
+    );
+}
+
+#[test]
 fn a_task_request_refuses_a_sibling_recompleted_in_the_range() {
     let dir = repo(&[("TSK-001", OWN_JOURNEY), ("TSK-002", OWN_JOURNEY)], "");
     let root = dir.path();

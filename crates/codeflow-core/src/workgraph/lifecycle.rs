@@ -2922,11 +2922,11 @@ fn landing_paths(
     Ok(None)
 }
 
-/// Task IDs completed in the range among the records in `candidates`.
+/// Task IDs the request completes from its merge base with the target.
 ///
 /// # Errors
 ///
-/// Returns an error when the base records or reopen history cannot be read.
+/// Returns an error when the merge base, its records or reopen history cannot be read.
 pub fn task_completions_in_range(
     repo: &Repository,
     base: &str,
@@ -2936,8 +2936,17 @@ pub fn task_completions_in_range(
     if candidates.records.is_empty() {
         return Ok(Vec::new());
     }
-    let before = Graph::from_revision(repo, base)?;
-    let reopened = reopened_in_range(repo, base, Some(head), candidates)?;
+    let commit = |revision: &str| {
+        repo.revparse_single(revision)
+            .and_then(|object| object.peel_to_commit())
+            .map(|commit| commit.id())
+            .map_err(|error| format!("{revision}: {}", error.message()))
+    };
+    let anchor = history::merge_base(repo, commit(base)?, commit(head)?)
+        .map_err(|error| format!("no merge-base of {base} and {head}: {}", error.message()))?
+        .to_string();
+    let before = Graph::from_revision(repo, &anchor)?;
+    let reopened = reopened_in_range(repo, &anchor, Some(head), candidates)?;
     Ok(candidates
         .tasks()
         .filter(|task| {
