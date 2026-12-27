@@ -910,6 +910,27 @@ mod tests {
         }
     }
 
+    /// TSK-1830 third read, point 1: the comment rules come from the
+    /// interpreter the line starts. A `//` comment after code is text under
+    /// `node`; the same `//` under `python3` or `perl` is code, also when
+    /// the program holds JavaScript words, and under `node` a `/` that may
+    /// open a regular expression keeps the rest of its line code.
+    #[test]
+    fn the_comment_rules_come_from_the_interpreter_the_line_starts() {
+        let allowed =
+            "node -e \"require('child_process').execSync('ls'); // execSync('pkill -f cargo')\"";
+        let found = process_kill_findings(allowed, PolicyLevel::Block);
+        assert!(found.is_empty(), "{allowed}: {found:?}");
+        for line in [
+            "python3 -c \"s = 'const let require('; n = 7 // 2; import os; os.system('pkill -f cargo')\"",
+            "perl -e 'my $s = \"let\"; my $x = $a // 1; system(\"pkill -f cargo\");'",
+            "node -e \"const r = /a\\/\\//; require('child_process').execSync('pkill -f cargo')\"",
+        ] {
+            let found = process_kill_findings(line, PolicyLevel::Block);
+            assert_eq!(found.len(), 1, "{line}: {found:?}");
+        }
+    }
+
     /// TSK-1830 AC-2: `kill` with literal numbers and `pkill -P <pid>` are
     /// allowed at every level.
     #[test]

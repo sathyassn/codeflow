@@ -191,10 +191,14 @@ const PREFIXED_CALLS: &[(&str, &[&str])] = &[("run", &["subprocess."]), ("call",
 /// variable or a formatted string, may run any command, so the program is
 /// then judged by all its words ([`raw_kill`]). Text that only holds the
 /// word, with no such call, is no kill.
+///
+/// `javascript`: a JavaScript interpreter (`node`, `deno`) runs the code,
+/// which decides its comment rules ([`code_positions`]); the caller takes
+/// it from the program started, never from the code's words.
 #[must_use]
-pub fn inline_kill(code: &str) -> Option<ProcessKill> {
+pub fn inline_kill(code: &str, javascript: bool) -> Option<ProcessKill> {
     let mut unread = false;
-    for launch in launch_arguments(code) {
+    for launch in launch_arguments(code, javascript) {
         let line = match launch {
             Some(Launch::Shell(text)) => Some(text),
             Some(Launch::Call(text)) => call_line(&text),
@@ -356,9 +360,9 @@ fn literal_keyword(item: &str) -> bool {
 /// A call written inside a string literal or a comment, such as a log
 /// message or documentation that shows one, is text and starts nothing
 /// ([`code_positions`]).
-fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
+fn launch_arguments(code: &str, javascript: bool) -> Vec<Option<Launch>> {
     let bytes = code.as_bytes();
-    let Some(is_code) = code_positions(code) else {
+    let Some(is_code) = code_positions(code, javascript) else {
         return vec![None];
     };
     let mut out = Vec::new();
@@ -426,22 +430,23 @@ fn launch_arguments(code: &str) -> Vec<Option<Launch>> {
 }
 
 /// Which bytes of inline code are code, as opposed to the inside of a
-/// string literal or a comment, read the way the languages inline code is
-/// written in read them:
+/// string literal or a comment. Where the reader is not sure, the text is
+/// code, so a call is refused rather than missed:
 /// - `'...'`, `"..."` and Python's `'''...'''` and `"""..."""`, with
 ///   backslash escapes, are string literals;
-/// - `#` followed by a blank, another `#` or the line end starts a comment
-///   to the line end (Python, Ruby, Perl, PHP), but not after `$`, where
-///   Perl's `$#` names an array's last index; a `#` before a name is
-///   JavaScript's private field and stays code;
-/// - `//` and `/*` start a comment at the start of a line, and after code
-///   too in a JavaScript program ([`javascript`]); elsewhere `//` can be
-///   Python's division or Perl's defined-or, so there it stays code;
+/// - in a program `javascript` names (its interpreter is `node` or
+///   `deno`), `//` and `/*` start a comment at the start of a line, and
+///   after code only while no other `/` stands earlier on that line, since
+///   such a `/` may open a regular expression that holds `//`;
+/// - in any other program, `#` at the start of a line starts a comment to
+///   the line end (Python, Ruby, Perl, PowerShell); a `#` after code stays
+///   code, since it can stand inside a regular expression or a quote-like
+///   form of Perl or Ruby;
 /// - backticks hold shell text, which stays code ([`launch_arguments`]).
 ///
 /// `None` when a string, a backtick or a `/*` comment does not close, so the
 /// reader cannot tell text from code.
-fn code_positions(code: &str) -> Option<Vec<bool>> {
+fn code_positions(code: &str, javascript: bool) -> Option<Vec<bool>> {
     let bytes = code.as_bytes();
     let mut is_code = vec![true; bytes.len()];
     let line_start = |at: usize| {
@@ -451,11 +456,18 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
             .take_while(|b| **b != b'\n')
             .all(|b| matches!(b, b' ' | b'\t'))
     };
-    let trailing = javascript(code);
+    // A `/` on this line that may open a regular expression.
+    let mut slash = false;
     let mut at = 0;
     while at < bytes.len() {
         let c = bytes[at];
+        let comment_here = javascript && (line_start(at) || !slash);
         let end = match c {
+            b'\n' => {
+                slash = false;
+                at += 1;
+                continue;
+            }
             b'`' => {
                 at += 1 + code[at + 1..].find('`')? + 1;
                 continue;
@@ -474,18 +486,19 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
                     }
                 }
             }
-            b'#' if (at == 0 || bytes[at - 1] != b'$')
-                && bytes
-                    .get(at + 1)
-                    .is_none_or(|b| b.is_ascii_whitespace() || *b == b'#') =>
-            {
+            b'#' if !javascript && line_start(at) => {
                 code[at..].find('\n').map_or(bytes.len(), |end| at + end)
             }
-            b'/' if (trailing || line_start(at)) && bytes.get(at + 1) == Some(&b'/') => {
+            b'/' if comment_here && bytes.get(at + 1) == Some(&b'/') => {
                 code[at..].find('\n').map_or(bytes.len(), |end| at + end)
             }
-            b'/' if (trailing || line_start(at)) && bytes.get(at + 1) == Some(&b'*') => {
+            b'/' if comment_here && bytes.get(at + 1) == Some(&b'*') => {
                 at + 2 + code[at + 2..].find("*/")? + 2
+            }
+            b'/' => {
+                slash = true;
+                at += 1;
+                continue;
             }
             _ => {
                 at += 1;
@@ -497,23 +510,6 @@ fn code_positions(code: &str) -> Option<Vec<bool>> {
         at = end;
     }
     Some(is_code)
-}
-
-/// Whether inline code is a JavaScript program, where `//` and `/*` start a
-/// comment anywhere outside a string: it loads `child_process` or another
-/// module with `require(`, or uses `console.`, `process.`, `const ` or
-/// `let `, none of which a Python, Perl or Ruby program writes as code.
-fn javascript(code: &str) -> bool {
-    [
-        "child_process",
-        "require(",
-        "console.",
-        "process.",
-        "const ",
-        "let ",
-    ]
-    .iter()
-    .any(|marker| code.contains(marker))
 }
 
 /// The argument from `at`: inside balanced brackets when it opens one,
@@ -1308,7 +1304,9 @@ mod tests {
             "import subprocess; subprocess.run('pkill -f cargo', shell=True)",
             "import subprocess; subprocess.run(['pkill -f cargo'], shell=use_shell)",
         ] {
-            assert!(inline_kill(code).is_some(), "not found: {code}");
+            for javascript in [false, true] {
+                assert!(inline_kill(code, javascript).is_some(), "not found: {code}");
+            }
         }
         for code in [
             "print('pkill is refused')",
@@ -1324,7 +1322,9 @@ mod tests {
             "import subprocess; subprocess.run(['echo skill'], shell=True)",
             "import subprocess; subprocess.run(['kill 12345'], shell=True)",
         ] {
-            assert_eq!(inline_kill(code), None, "found: {code}");
+            for javascript in [false, true] {
+                assert_eq!(inline_kill(code, javascript), None, "found: {code}");
+            }
         }
     }
 
@@ -1358,35 +1358,96 @@ mod tests {
 
     /// TSK-1830 second read, point 2: a call written inside a string
     /// literal or a comment, as documentation or a log line shows one, is
-    /// text; the same call as code still refuses.
+    /// text; the same call as code still refuses. The comment rules come
+    /// from the program that runs the code (`javascript`), never from its
+    /// words, and where a `/` or `#` may stand inside a regular expression
+    /// the text stays code.
     #[test]
     fn a_call_inside_a_string_or_a_comment_is_text() {
+        // Any program: strings.
         for code in [
             "print(\"run os.system('pkill -f cargo') to end it\")",
             "log.info(\"subprocess.run(['killall', 'node']) failed\")",
             "import logging; logging.warning('never os.system(\"pkill -f cargo\")')",
-            "# os.system('pkill -f cargo')\nprint('ok')",
-            "x = 1  # subprocess.run(['pkill', 'x'])",
             "\"\"\"Never call os.system(\"pkill -f cargo\") here.\"\"\"\nimport os",
             "'''Do not run os.system('killall node').'''\nprint(1)",
-            "// execSync('pkill -f cargo')\nconsole.log('ok')",
-            "/* require('child_process').execSync('killall node') */\nconsole.log(1)",
             "console.log(\"execSync('pkill -f cargo') is refused\")",
-            "const cp = require('child_process'); cp.execSync('ls'); // cp.execSync('pkill -f cargo')",
-            "console.log(1); /* execSync('killall node') */",
             "print 'system(\"killall node\")';",
         ] {
-            assert_eq!(inline_kill(code), None, "found: {code}");
+            for javascript in [false, true] {
+                assert_eq!(inline_kill(code, javascript), None, "found: {code}");
+            }
         }
+        // Python, Perl and Ruby: a `#` comment that starts a line.
         for code in [
-            "print('stop'); import os; os.system('pkill -f cargo')  # end it",
-            "n = 7 // 2; import os; os.system('pkill -f cargo')",
-            "const cp = require('child_process'); // note\ncp.execSync('pkill -f cargo')",
-            "class A { #x = 1; run() { require('child_process').execSync('pkill a') } }",
-            "print(\"unclosed); import os; os.system('pkill -f cargo')",
-            "# a note\nimport os; os.system('killall node')",
+            "# os.system('pkill -f cargo')\nprint('ok')",
+            "import os\n    # os.system('killall node')\nprint(1)",
         ] {
-            assert!(inline_kill(code).is_some(), "not found: {code}");
+            assert_eq!(inline_kill(code, false), None, "found: {code}");
+        }
+        // Under node: `//` and `/*` comments, at a line start and after code.
+        for code in [
+            "// execSync('pkill -f cargo')\nconsole.log('ok')",
+            "/* require('child_process').execSync('killall node') */\nconsole.log(1)",
+            "const cp = require('child_process'); cp.execSync('ls'); // cp.execSync('pkill -f cargo')",
+            "console.log(1); /* execSync('killall node') */",
+        ] {
+            assert_eq!(inline_kill(code, true), None, "found: {code}");
+        }
+        // Refused: a call after `//` in Python or Perl text that holds
+        // JavaScript words, a call after a `#` that follows code, a
+        // regular expression with `//` in JavaScript, and calls as code.
+        for (code, javascript) in [
+            (
+                "s = 'const let require('; n = 7 // 2; import os; os.system('pkill -f cargo')",
+                false,
+            ),
+            (
+                "# const x\nn = 7 // 2; import os; os.system('pkill -f cargo')",
+                false,
+            ),
+            (
+                "my $s = \"let it be\"; my $x = $a // 1; system(\"pkill -f cargo\");",
+                false,
+            ),
+            (
+                "my $s = 'require('; $x = $y // system(\"killall node\");",
+                false,
+            ),
+            (
+                "print('stop'); import os; os.system('pkill -f cargo')  # end it",
+                false,
+            ),
+            ("x = 1  # subprocess.run(['pkill', 'x'])", false),
+            ("$x =~ m# x#; system('pkill -f cargo');", false),
+            (
+                "const r = /https?:\\/\\//; require('child_process').execSync('pkill -f cargo')",
+                true,
+            ),
+            (
+                "if (/a//.test(s)) require('child_process').execSync('killall node')",
+                true,
+            ),
+            (
+                "const n = a / 2; // x\nrequire('child_process').execSync('pkill a')",
+                true,
+            ),
+            (
+                "const cp = require('child_process'); // note\ncp.execSync('pkill -f cargo')",
+                true,
+            ),
+            (
+                "class A { #x = 1; run() { require('child_process').execSync('pkill a') } }",
+                true,
+            ),
+            ("# note\nrequire('child_process').execSync('pkill a')", true),
+            (
+                "print(\"unclosed); import os; os.system('pkill -f cargo')",
+                false,
+            ),
+            ("# a note\nimport os; os.system('killall node')", false),
+        ] {
+            assert!(inline_kill(code, javascript).is_some(), "not found: {code}");
         }
     }
 
