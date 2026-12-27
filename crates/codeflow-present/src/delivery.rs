@@ -687,6 +687,15 @@ fn answer_line(kind: EventKind, record: &AnswerRecord, status: DeliveryStatus) -
     }
 }
 
+/// Whether the ledger holds an answer, amendment or other v2 event the
+/// agent has not fetched, for automatic retention (A4).
+pub(crate) fn holds_pending_answer(ledger: &[ResponseEvent]) -> bool {
+    let states = States::of(&[], ledger);
+    answer_ids(ledger)
+        .into_iter()
+        .any(|answer| states.status(answer) == DeliveryStatus::Pending)
+}
+
 fn answer_ids(ledger: &[ResponseEvent]) -> HashSet<Uuid> {
     ledger
         .iter()

@@ -1608,6 +1608,9 @@ impl SessionStore {
         let mut closed_count = closed.len();
         let mut total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
         let mut removed = Vec::new();
+        // A closed review that holds words nobody has fetched, or a draft
+        // the reviewer has not sent, is never deleted by itself (A4).
+        let mut kept = Vec::new();
         for session in closed {
             let expired = session.closed_at_unix.is_some_and(|closed_at| {
                 now.saturating_sub(closed_at)
@@ -1617,6 +1620,10 @@ impl SessionStore {
                 && closed_count <= self.retention.max_closed_sessions
                 && total_bytes <= self.retention.max_project_bytes
             {
+                continue;
+            }
+            if let Some(reason) = self.unfetched_work(session.id)? {
+                kept.push((session, reason));
                 continue;
             }
             if matches!(
@@ -1629,13 +1636,51 @@ impl SessionStore {
             }
         }
         total_bytes = directory_size_bounded(&self.root, self.retention.max_project_bytes)?;
-        if total_bytes > self.retention.max_project_bytes {
+        let over_size = total_bytes > self.retention.max_project_bytes;
+        if !kept.is_empty() && (over_size || closed_count > self.retention.max_closed_sessions) {
+            // Said every time the limit is passed, and nothing of these goes.
+            eprintln!(
+                "{}",
+                retention_kept_notice(total_bytes, self.retention.max_project_bytes, &kept)
+            );
+            return Ok(removed);
+        }
+        if over_size {
             return Err(PresentError::ServiceUnavailable(format!(
                 "presentation state uses {total_bytes} bytes and no unlocked closed state remains eligible for the {} byte project bound",
                 self.retention.max_project_bytes
             )));
         }
         Ok(removed)
+    }
+
+    /// Why automatic retention keeps a closed session (A4): it holds a draft
+    /// the reviewer has not sent, or a review or answer the agent has not
+    /// fetched. `None` when neither holds; a session whose lock another
+    /// operation holds is kept by `clear_one` anyway, so it is not read here.
+    fn unfetched_work(&self, id: Uuid) -> Result<Option<&'static str>> {
+        let Some(_lock) = self.lock_session_nonblocking_raw(id)? else {
+            return Ok(None);
+        };
+        if self.holds_unsent_draft_unlocked(id)? {
+            return Ok(Some("it holds a draft that was not sent"));
+        }
+        let events = self.read_events_unlocked(id)?;
+        let ledger = FeedbackLedger::replay(&events)?;
+        let unfetched_review = events.iter().any(|event| {
+            matches!(event, FeedbackEvent::Received { envelope, .. }
+                if ledger
+                    .state(envelope.event_id)
+                    .is_some_and(|state| state.lifecycle == FeedbackLifecycle::Received))
+        });
+        if unfetched_review {
+            return Ok(Some("it holds a review nobody fetched"));
+        }
+        let responses = crate::responses::Ledger::open(self.responses_path(id)?, id)?.events;
+        if crate::delivery::holds_pending_answer(&responses) {
+            return Ok(Some("it holds an answer nobody fetched"));
+        }
+        Ok(None)
     }
 
     pub fn append_feedback(&self, mut envelope: FeedbackEnvelope) -> Result<FeedbackAppend> {
@@ -4267,6 +4312,21 @@ pub(crate) fn read_state_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The notice when the retention limits are passed and the reviews that
+/// would go hold unfetched work (A4): it names each review and why it stays.
+fn retention_kept_notice(total_bytes: u64, max_bytes: u64, kept: &[(SessionRecord, &str)]) -> String {
+    let mut notice = format!(
+        "present: the limit for closed reviews is reached ({total_bytes} of {max_bytes} bytes); these reviews are kept and nothing of them was deleted:"
+    );
+    for (session, reason) in kept {
+        let _ = write!(notice, "\n  {} \"{}\": {reason}", session.id, session.title);
+    }
+    notice.push_str(
+        "\nFetch their feedback with `codeflow present feedback <id>`, or raise the limits under [retention] in .codeflow/present/config.toml.",
+    );
+    notice
+}
+
 pub(crate) fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let parent = path
         .parent()
@@ -5848,6 +5908,63 @@ mod tests {
             directory_size_bounded(store.root(), store.retention.max_project_bytes).unwrap()
                 <= store.retention.max_project_bytes
         );
+    }
+
+    /// A4: before the repair the count limit deleted the oldest closed
+    /// reviews, fetched or not; now only a fetched review with no draft goes.
+    #[test]
+    fn retention_keeps_unfetched_reviews_and_unsent_drafts() {
+        let (_temp, mut store) = store();
+        store.retention.max_closed_sessions = 0;
+        let unfetched = store.create(parsed()).unwrap();
+        store
+            .append_feedback(feedback(unfetched.id, Uuid::new_v4()))
+            .unwrap();
+        let drafted = store.create(parsed()).unwrap();
+        store
+            .save_draft(drafted.id, 0, Some(serde_json::json!({"instruction": "Not sent."})))
+            .unwrap();
+        let fetched = store.create(parsed()).unwrap();
+        let event = Uuid::new_v4();
+        store.append_feedback(feedback(fetched.id, event)).unwrap();
+        store.mark_delivered(fetched.id, &[event]).unwrap();
+        for id in [unfetched.id, drafted.id, fetched.id] {
+            store.close(id).unwrap();
+        }
+
+        let removed = store.enforce_retention().unwrap();
+        assert_eq!(removed, vec![fetched.id], "retention deleted unfetched work");
+        assert_eq!(store.load(unfetched.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(store.load(drafted.id).unwrap().status, SessionStatus::Closed);
+        assert_eq!(
+            store.load_draft(drafted.id).unwrap().draft,
+            Some(serde_json::json!({"instruction": "Not sent."}))
+        );
+    }
+
+    /// A4: with only unfetched work left over the size limit, retention
+    /// names the reviews it keeps, deletes none of them and does not fail.
+    #[test]
+    fn retention_over_size_names_the_reviews_it_keeps() {
+        let (_temp, mut store) = store();
+        let session = store.create(parsed()).unwrap();
+        store
+            .append_feedback(feedback(session.id, Uuid::new_v4()))
+            .unwrap();
+        store.close(session.id).unwrap();
+        let current = directory_size_bounded(store.root(), u64::MAX - 1).unwrap();
+        store.retention.max_project_bytes = current.saturating_sub(1);
+
+        assert_eq!(store.enforce_retention().unwrap(), Vec::<Uuid>::new());
+        assert_eq!(store.load(session.id).unwrap().status, SessionStatus::Closed);
+        let notice = retention_kept_notice(
+            current,
+            current.saturating_sub(1),
+            &[(store.load(session.id).unwrap(), "it holds a review nobody fetched")],
+        );
+        assert!(notice.contains(&session.id.to_string()), "{notice}");
+        assert!(notice.contains("\"Review\": it holds a review nobody fetched"), "{notice}");
+        assert!(notice.contains("nothing of them was deleted"), "{notice}");
     }
 
     #[cfg(unix)]
