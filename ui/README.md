@@ -116,7 +116,7 @@ The sheets read every type size, weight, line height, letter spacing, space, siz
 | `look/depth.css` | Tones, lines, shades and shadows, made from the theme roles. Its sections 4 to 9 are rules. |
 | `look/icon/*.svg` | The four app icons, which cannot read a token. |
 
-Then run `npm run look`. It makes `look/themes.css`, the corners in `look/radius.json`, the colours in `look/terminal.json` and the paper colours in `look/scale.css` from the theme files (the last two from Clear), and writes both checksum lists. `npm run look -- --check` only reports what is not current.
+Then run `node scripts/look.mjs` in `ui/`. It makes `look/themes.css`, the corners in `look/radius.json`, the colours in `look/terminal.json` and the paper colours in `look/scale.css` from the theme files (the last two from Clear), and writes both checksum lists. `node scripts/look.mjs --check` only reports what is not current.
 
 `npm test` must be green, above all `parts/tests/look.test.mjs` (the made files and the checksums are current) and `parts/tests/sheet.test.mjs` (no sheet writes a design value as a literal, every token read is defined, and the load order holds).
 
@@ -150,7 +150,7 @@ The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
 | `npm run build` | Writes the JavaScript and the type files to `dist/`. |
 | `npm test` | Runs the tests. The tests of the parts read `dist/`, so the build runs first. |
 | `npm run page` | Writes the page of all parts to `parts/reference/out/`. |
-| `npm run look` | Makes the files that follow from the theme files and writes both checksum lists. |
+| `node scripts/look.mjs` | Makes the files that follow from the theme files and writes both checksum lists. |
 
 ## Limits of this version
 

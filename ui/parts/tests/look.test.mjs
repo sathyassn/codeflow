@@ -1,4 +1,4 @@
-// The command that follows an exchange of the token files: `npm run look` (scripts/look.mjs).
+// The command that follows an exchange of the token files: `node scripts/look.mjs` in ui/.
 // These tests never name a design value; they change one relative to what the theme holds.
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { drift, writeLook } from '../../scripts/look.mjs';
 const ui = fileURLToPath(new URL('../../', import.meta.url));
 
 test('the files made from the theme files and both checksum lists are current', () => {
-  assert.deepEqual(drift(ui), [], 'run npm run look');
+  assert.deepEqual(drift(ui), [], 'run node scripts/look.mjs in ui/');
 });
 
 test('a changed theme file reaches themes.css, radius.json, the terminal and paper colours and both checksum lists', () => {

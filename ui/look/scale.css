@@ -47,6 +47,6 @@
   --cf-mix-1: 3.5%; --cf-mix-2: 4%; --cf-mix-3: 5%; --cf-mix-4: 7%; --cf-mix-5: 28%; --cf-mix-6: 38%; --cf-mix-7: 48%;
   /* The top bar in its solid form, and the pressed dark button. */
   --cf-on-bar: #fff; --cf-on-bar-line: rgb(255 255 255 / .5); --cf-shade-press: rgb(0 0 0 / .3);
-  /* Paper: Clear in light, whatever the screen shows. npm run look takes them from themes/clear.json. */
+  /* Paper: Clear in light, whatever the screen shows. scripts/look.mjs takes them from themes/clear.json. */
   --cf-print-ground: #fff; --cf-print-text: #14161a; --cf-print-accent-ink: #4338ca; --cf-print-positive: #227848; --cf-print-warning: #955200; --cf-print-warning-soft: #fdf1d8; --cf-print-danger: #c02b25; --cf-print-danger-soft: #fde9e7; --cf-print-info: #1c5bd0; --cf-print-info-soft: #e5edfd;
 }

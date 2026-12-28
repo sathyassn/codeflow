@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Run after an exchange of the token files: `npm run look`, or `npm run look -- --check` to only report.
+// Run in ui/ after an exchange of the token files: `node scripts/look.mjs`, or add `--check` to only report.
 // It makes from look/themes/*.json: look/themes.css, the corners in look/radius.json, the colours in
 // look/terminal.json and the paper colours in look/scale.css (both from Clear). Then it writes the
 // checksums of look/MANIFEST.json and MANIFEST.json. It holds no design value of its own.
@@ -38,7 +38,7 @@ function themesOf(root) {
 }
 
 function themesCss(themes) {
-  const lines = ['/* Made by scripts/look.mjs from themes/*.json. Change the theme file, then run npm run look. */'];
+  const lines = ['/* Made by scripts/look.mjs from themes/*.json. Change the theme file, then run node scripts/look.mjs. */'];
   for (const theme of themes) {
     for (const mode of ['light', 'dark']) {
       const props = [
