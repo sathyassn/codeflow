@@ -60,15 +60,16 @@ pub(crate) fn evaluate_ruled(
     } else {
         command.to_owned()
     };
-    let mut codes = outward::interpreter_bodies(&visible);
-    codes.extend(
-        outward::interpreter_calls_with_home(command, cwd, home)
-            .into_iter()
-            .flat_map(|call| call.code),
-    );
+    let languages = code_languages(command, &visible, cwd, home);
+    let mut codes: Vec<String> = languages.keys().cloned().collect();
     codes.sort();
-    codes.dedup();
     for code in codes {
+        let fields = languages
+            .get(&code)
+            .copied()
+            .flatten()
+            .map(|language| field_accesses(&code, language))
+            .unwrap_or_default();
         if code == "__unresolved_shell_code" && levels.secret_reads.is_active() {
             violations.push(Violation::new(
                 "security.secret_reads",
@@ -89,7 +90,7 @@ pub(crate) fn evaluate_ruled(
             }
         }
         for word in outward::literal_words(&code) {
-            if levels.secret_reads.is_active() {
+            if levels.secret_reads.is_active() && !fields.contains(&word) {
                 // An error is a check that could not finish: it refuses and
                 // names its cause, never reads as "not a secret".
                 let message = match secret_path_result(&word, cwd, home, None) {
@@ -142,9 +143,223 @@ pub(crate) fn evaluate_ruled(
         }
     }
     if levels.secret_reads.is_active() {
-        violations.extend(code_reads_where_calls_run(command, cwd, home, levels));
+        violations.extend(code_reads_where_calls_run(
+            command, cwd, home, levels, &languages,
+        ));
     }
     violations
+}
+
+/// Every interpreter code body on the line, each with the language whose
+/// program text it is alone (see [`outward::interpreter_bodies_with_language`]),
+/// or `None` where any reading of it is something else.
+fn code_languages(
+    command: &str,
+    visible: &str,
+    cwd: &Path,
+    home: Option<&Path>,
+) -> std::collections::HashMap<String, Option<&'static str>> {
+    let mut languages: std::collections::HashMap<String, Option<&'static str>> =
+        std::collections::HashMap::new();
+    for (code, language) in outward::interpreter_bodies_with_language(visible) {
+        languages
+            .entry(code)
+            .and_modify(|known| {
+                if *known != language {
+                    *known = None;
+                }
+            })
+            .or_insert(language);
+    }
+    // A call carries a heredoc body without its closing line: it is the
+    // start of that body, read from the same first character, so it takes
+    // the body's language when every body it begins has the same one.
+    let bodies: Vec<(String, Option<&'static str>)> = languages
+        .iter()
+        .map(|(code, language)| (code.clone(), *language))
+        .collect();
+    for call in outward::interpreter_calls_with_home(command, cwd, home) {
+        for code in call.code {
+            let mut begun = bodies
+                .iter()
+                .filter(|(body, _)| !code.is_empty() && body.starts_with(code.as_str()))
+                .map(|(_, language)| *language);
+            let language = match begun.next() {
+                Some(first) if begun.all(|other| other == first) => first,
+                _ => None,
+            };
+            languages
+                .entry(code)
+                .and_modify(|known| {
+                    if *known != language {
+                        *known = None;
+                    }
+                })
+                .or_insert(language);
+        }
+    }
+    languages
+}
+
+/// The dotted names `code`, program text of `language` (`python`, `node`
+/// or `ruby`), uses as field accesses (`theme.key`): an identifier and one
+/// or more `.identifier`, outside every string literal and comment, not
+/// beside a quote, and not the first argument of a call whose name opens,
+/// reads, loads or runs something (`open(server.key)`). Such a name is an
+/// expression, never a file name, so the secret-name check skips it. A name
+/// in a string, a path with a slash or a leading dot, and any word the
+/// reader cannot place outside a string keep the check (false match of 28
+/// December 2026).
+///
+/// The exception is judged by position: a name is returned only when every
+/// place it stands in `code` (each word [`outward::literal_words`] gives)
+/// is such a field access. A real field access never takes the finding
+/// away from the same name quoted, in a comment or in an open call
+/// elsewhere in the program (repair round of 28 December 2026).
+fn field_accesses(code: &str, language: &str) -> std::collections::HashSet<String> {
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for word in outward::literal_words(code) {
+        *counts.entry(word).or_default() += 1;
+    }
+    field_access_counts(code, language)
+        .into_iter()
+        .filter(|(word, seen)| counts.get(word) == Some(seen))
+        .map(|(word, _)| word)
+        .collect()
+}
+
+/// How many times each dotted name stands as a field access in `code`
+/// ([`field_accesses`]).
+fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<String, usize> {
+    let chars: Vec<char> = code.chars().collect();
+    let mut fields: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut at = 0;
+    // The character that ends the string being read, if any.
+    let mut closing: Option<char> = None;
+    while at < chars.len() {
+        let c = chars[at];
+        if let Some(close) = closing {
+            if c == '\\' {
+                at += 2;
+                continue;
+            }
+            if c == close {
+                closing = None;
+            }
+            at += 1;
+            continue;
+        }
+        let next = chars.get(at + 1).copied();
+        let line_comment = match language {
+            "node" => c == '/' && next == Some('/'),
+            _ => c == '#',
+        };
+        if line_comment {
+            while at < chars.len() && chars[at] != '\n' {
+                at += 1;
+            }
+            continue;
+        }
+        if language == "node" && c == '/' && next == Some('*') {
+            at += 2;
+            while at < chars.len() && !(chars[at] == '*' && chars.get(at + 1) == Some(&'/')) {
+                at += 1;
+            }
+            at += 2;
+            continue;
+        }
+        if matches!(c, '\'' | '"' | '`') {
+            closing = Some(c);
+            at += 1;
+            continue;
+        }
+        // Ruby's percent literals: `%q(...)`, `%w[...]`, `%(...)`.
+        if language == "ruby" && c == '%' {
+            let mut open = at + 1;
+            if chars
+                .get(open)
+                .is_some_and(|kind| "qQwWiIrsx".contains(*kind))
+            {
+                open += 1;
+            }
+            let close = match chars.get(open).copied() {
+                Some('(') => Some(')'),
+                Some('[') => Some(']'),
+                Some('{') => Some('}'),
+                Some('<') => Some('>'),
+                Some(delim @ ('|' | '!' | '/')) => Some(delim),
+                _ => None,
+            };
+            if let Some(close) = close {
+                closing = Some(close);
+                at = open + 1;
+                continue;
+            }
+        }
+        if !outward::path_char(c) {
+            at += 1;
+            continue;
+        }
+        // A whole word as `outward::literal_words` splits it.
+        let start = at;
+        while at < chars.len() && outward::path_char(chars[at]) {
+            at += 1;
+        }
+        let word: String = chars[start..at].iter().collect();
+        let beside_quote = |c: Option<&char>| c.is_some_and(|c| matches!(c, '\'' | '"' | '`'));
+        if dotted_name(&word)
+            && !beside_quote(start.checked_sub(1).and_then(|before| chars.get(before)))
+            && !beside_quote(chars.get(at))
+            && !opening_call_argument(&chars[..start])
+        {
+            *fields.entry(word).or_default() += 1;
+        }
+    }
+    fields
+}
+
+/// Whether `word` is an identifier followed by one or more `.identifier`.
+fn dotted_name(word: &str) -> bool {
+    let identifier = |part: &str| {
+        part.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    };
+    let mut parts = word.split('.');
+    parts.next().is_some_and(identifier) && {
+        let rest: Vec<&str> = parts.collect();
+        !rest.is_empty() && rest.into_iter().all(identifier)
+    }
+}
+
+/// Whether the text `before` a word ends in the opening parenthesis of a
+/// call whose name opens, reads, loads or runs something, so the word is
+/// that call's first argument.
+fn opening_call_argument(before: &[char]) -> bool {
+    let mut end = before.len();
+    while end > 0 && before[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    if end == 0 || before[end - 1] != '(' {
+        return false;
+    }
+    let mut start = end - 1;
+    while start > 0
+        && (before[start - 1].is_alphanumeric() || matches!(before[start - 1], '_' | '$' | '.'))
+    {
+        start -= 1;
+    }
+    let callee: String = before[start..end - 1].iter().collect();
+    let name = callee.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    [
+        "open", "read", "load", "file", "path", "exec", "spawn", "system", "run", "require",
+        "import", "source", "eval",
+    ]
+    .iter()
+    .any(|verb| name.contains(verb))
 }
 
 /// Code runs in the directory its call runs in: one a launcher moves to
@@ -157,6 +372,7 @@ fn code_reads_where_calls_run(
     cwd: &Path,
     home: Option<&Path>,
     levels: &SecuritySection,
+    languages: &std::collections::HashMap<String, Option<&'static str>>,
 ) -> Vec<Violation> {
     let mut violations = Vec::new();
     for call in outward::interpreter_calls_with_home(command, cwd, home) {
@@ -201,7 +417,16 @@ fn code_reads_where_calls_run(
             continue;
         };
         for code in &call.code {
+            let fields = languages
+                .get(code)
+                .copied()
+                .flatten()
+                .map(|language| field_accesses(code, language))
+                .unwrap_or_default();
             for word in outward::literal_words(code) {
+                if fields.contains(&word) {
+                    continue;
+                }
                 let message = match secret_path_result(&word, &dir, home, None) {
                     Ok(false) => continue,
                     Ok(true) => format!(
@@ -2248,6 +2473,8 @@ fn conservative_read_roots(
     }
     let roots: Vec<String> = if let Some(copy) = copy.filter(|_| !unknown) {
         copy.sources
+    } else if let Some(roots) = (name == "opa").then(|| opa_test_roots(rest)).flatten() {
+        roots
     } else if let Some(program_args) = &program_args {
         program_args
             .iter()
@@ -2321,6 +2548,74 @@ fn remote_endpoint(path: &str) -> bool {
     path.split_once(':').is_some_and(|(host, tail)| {
         !(host.contains(['/', '\\']) || (host.len() == 1 && tail.starts_with(['/', '\\'])))
     })
+}
+
+/// The paths `opa test` reads, by its own options (OPA 1.x `opa test
+/// --help`): the operands after `test`, and the value of each option that
+/// reads a file (`-s`/`--schema`, `--capabilities`, `-d`/`--data`). The
+/// value of another valued option, such as the test-name pattern of
+/// `-r`/`--run` or the `--timeout` duration, is no path, and nor is the
+/// word `test` (false match of 28 December 2026; repair round of the same
+/// day). `None` for another subcommand or an option this list does not
+/// know, so the caller keeps reading every word as a possible root.
+fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
+    const VALUED: &[&str] = &[
+        "-r",
+        "--run",
+        "--timeout",
+        "-t",
+        "--target",
+        "-f",
+        "--format",
+        "--threshold",
+        "--count",
+        "-p",
+        "--parallel",
+        "--ignore",
+    ];
+    const FILE_VALUED: &[&str] = &["--capabilities", "-s", "--schema", "-d", "--data"];
+    const FLAGS: &[&str] = &[
+        "-v",
+        "--verbose",
+        "-c",
+        "--coverage",
+        "-b",
+        "--bundle",
+        "-z",
+        "--exit-zero-on-skipped",
+        "--var-values",
+        "--benchmark",
+        "--fail",
+        "--v0-compatible",
+        "--v1-compatible",
+    ];
+    let (subcommand, words) = rest.split_first()?;
+    if subcommand != "test" {
+        return None;
+    }
+    let mut roots = Vec::new();
+    let mut words = words.iter();
+    let mut operands = false;
+    while let Some(word) = words.next() {
+        if operands || !word.starts_with('-') || word == "-" {
+            roots.push(word.clone());
+        } else if word == "--" {
+            operands = true;
+        } else if VALUED.contains(&word.as_str()) {
+            words.next()?;
+        } else if FILE_VALUED.contains(&word.as_str()) {
+            roots.push(words.next()?.clone());
+        } else if let Some((option, value)) = word.split_once('=') {
+            if FILE_VALUED.contains(&option) {
+                roots.push(value.to_string());
+            } else if !VALUED.contains(&option) && !FLAGS.contains(&option) {
+                return None;
+            }
+        } else if !FLAGS.contains(&word.as_str()) {
+            return None;
+        }
+    }
+    Some(roots)
 }
 
 fn archive_syntax(flags: &[String]) -> bool {

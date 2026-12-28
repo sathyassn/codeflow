@@ -21,7 +21,9 @@
 //! Each is a closed form over the line as written, like
 //! [`super::ref_authority::recovery_fetch`]: the line holds only plain word
 //! characters, blanks and, for a push, `:`, so a quote, an expansion, an
-//! assignment, a launcher, a redirection or a second command fails it. The
+//! assignment, a launcher, a redirection or a second command fails it. Its
+//! output alone may go through text filters that run nothing and write no
+//! file (`2>&1 | grep -v x | tail -15`, the filters `TEXT_FILTERS` lists). The
 //! repository the line names must have exactly one remote, `origin`, with
 //! one URL that no rewrite changes, on a transport whose programs are
 //! accounted for (`https://` or a local absolute path), equal byte for byte
@@ -138,9 +140,90 @@ struct Line<'a> {
     form: Form<'a>,
 }
 
+/// The programs a closed form's output may go through: each reads text and
+/// writes text to its standard output, and runs no program and writes no
+/// file whatever its options.
+const TEXT_FILTERS: &[&str] = &["grep", "egrep", "fgrep", "head", "tail", "wc"];
+
+/// `command` without a tail its output goes through: an optional `2>&1`,
+/// then one or more `| <filter> <words>` stages, each filter in
+/// [`TEXT_FILTERS`] and each word plain or quoted text without an
+/// expansion. The filters receive the output and nothing else; the
+/// command they leave is read as a closed form as before. `None` when the
+/// tail is anything else: a redirection to a file, a second command, a
+/// background job, an expansion or another program (false match of 28
+/// December 2026: `git push origin <branch> 2>&1 | grep -v ... | tail -15`).
+fn without_output_filters(command: &str) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || " \t._/-:".contains(c);
+    let Some(end) = command.find(|c: char| !plain(c)) else {
+        return Some(command);
+    };
+    let (mut head, mut tail) = command.split_at(end);
+    if let Some(rest) = tail.strip_prefix(">&1") {
+        head = head
+            .strip_suffix(" 2")
+            .or_else(|| head.strip_suffix("\t2"))?;
+        tail = rest;
+    }
+    let mut tail = tail.trim_start_matches([' ', '\t']);
+    if tail.is_empty() {
+        return Some(head);
+    }
+    while let Some(stage) = tail.strip_prefix('|') {
+        let (words, rest) = filter_stage(stage)?;
+        let program = words.first()?;
+        if !TEXT_FILTERS.contains(&program.as_str()) {
+            return None;
+        }
+        tail = rest;
+        if tail.is_empty() {
+            return Some(head);
+        }
+    }
+    None
+}
+
+/// One pipeline stage at the start of `text`: its words, read as plain
+/// words or single- or double-quoted text with no expansion, and the text
+/// after it, from the next `|`. `None` on any other shell syntax.
+fn filter_stage(text: &str) -> Option<(Vec<String>, &str)> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/-:=,+@%^".contains(c);
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut chars = text.char_indices();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            ' ' | '\t' => words.extend(word.take()),
+            '|' => {
+                words.extend(word.take());
+                // `||` is a second command.
+                return (!text[at + 1..].starts_with('|')).then_some((words, &text[at..]));
+            }
+            '\'' | '"' => {
+                let current = word.get_or_insert_with(String::new);
+                loop {
+                    let (_, inner) = chars.next()?;
+                    if inner == c {
+                        break;
+                    }
+                    if c == '"' && matches!(inner, '$' | '`' | '\\' | '!') {
+                        return None;
+                    }
+                    current.push(inner);
+                }
+            }
+            c if plain(c) => word.get_or_insert_with(String::new).push(c),
+            _ => return None,
+        }
+    }
+    words.extend(word);
+    Some((words, ""))
+}
+
 /// The line read as one of the closed forms.
 fn line(command: &str) -> Option<Line<'_>> {
     let plain = |c: char| c.is_ascii_alphanumeric() || " \t._/-:".contains(c);
+    let command = without_output_filters(command)?;
     if !command.chars().all(plain) {
         return None;
     }

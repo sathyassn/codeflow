@@ -28,7 +28,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `git.agent_push_refused_branches` | string list | `["integration","integration/*"]` | an array of branch names or `*` patterns (e.g. integration/*), matched as `git.protected_branches` is matched; an empty array refuses none | Branches an agent never pushes: git-guard and exec-guard refuse an agent push that updates or deletes one, in any push form and whatever credential Git uses. | Read only from the landed policy at the remote's default branch, like every guard key, so an uncommitted or branch-local edit has no effect until it lands there. A fixed floor stays refused whatever the list holds: the default branch the policy is read at, `main` and `master`. An empty list lets agents push the lines it would name where the credential allows; the GitHub CLI credential admission still never admits an `integration/` name. The guards read a value that is not an array of non-empty strings without a space or control character as the default list, and validation reports a value that is not an array of strings. A push of every branch (`--all`, `--branches`, `--mirror`, a wildcard) is refused, as is a push whose destination the guard does not read: `git send-pack`, `git http-push`, `git subtree push`, a remote helper run by hand, and a push that leaves its destination to `push.default` other than `simple` or `current` or to a `remote.<name>.push` mapping. The git hooks do not read the key, so the operator's own pushes are unaffected. Landing a reviewed pull request with `gh pr merge` is a separate rule, `git.pr_merge_to_protected`, which this key does not change. |
 | `git.agent_remote_urls` | string list | `[]` | an array of remote URLs, each `https://` or a local absolute path, written exactly as `git remote get-url origin` prints it; an empty array admits none | The `origin` URLs for which the guards let an agent's fetch or push use the GitHub CLI credential helper. | Read only from the landed policy at the remote's default branch, so an uncommitted or branch-local edit, or a URL set by hand with `git remote set-url`, has no effect until a reviewed policy naming it lands there. `origin`'s configured URL must equal an entry byte for byte: a trailing slash, a missing `.git` or a change of case is a different URL. Unset or empty, agents' fetches and pushes that reach the helper keep the account finding. The guards read a value that is not an array of non-empty strings as empty, and validation reports a value that is not an array of strings. The git hooks do not read the key. |
 | `git.local_ref_protection` | Level | `block` | off \| warn \| allow \| block | Any local update of a protected ref that did not come from the remote. | The reference-transaction backstop (ADR-0007): catches fast-forward merges, reset --hard, and branch -D that classic client hooks miss. In session, git-guard also refuses a forced branch move aimed at a protected branch (`git branch -f`, `-M` or `-C`, `git checkout -B`, `git switch -C`, `git worktree add -B`, flag clusters and abbreviations included), resolving `@{-N}` and `@{upstream}` in the target repository and refusing one it cannot resolve or that an earlier git command on the line may change. |
-| `git.hook_integrity` | Level | `block` | off \| warn \| allow \| block | Tampering with the enforcement plane itself (hooksPath flips, hook-skip envs, hook/policy writes). | Agent guards (ADR-0009). A write to Git's alternate object lists (`objects/info/alternates`, `objects/info/http-alternates`, in the common directory a linked worktree shares) refuses like a write to hooks, refs or config, since an alternate store adds objects Git reads as its own; reading them stays allowed. Local-edit relief never disables protection of remote-tracking refs, packed-refs or Git config authority metadata. git-guard refuses a `sed`, `find`, `xargs` or `parallel` that can change files when its command line names an enforcement path in any spelling the file system reads as one (a search pattern in the command an `xargs` or `find` runs names nothing), a recursive `rm` or a `chmod` or `chown` of a directory holding enforcement files, and a recursive `rm`, `trash`, `find -delete` or `git clean -ff` of a registered worktree, a directory holding one, or a target it cannot resolve where worktrees live. exec-guard refuses an interpreter (`python`, `python3`, `node`, `nodejs`, `perl`, `ruby`, a version suffix included) whose inline code or arguments name an enforcement path: a script's arguments, every word after inline code or stdin `-`, a `--name=value` option or an attached short value in a cluster (`-oFILE`, `-voFILE`), and string literals in its code. It judges every directory the line may run the interpreter in: the session directory and every one any directory change may reach, success or not. Within the modeled grammar (`cd`, `chdir`, `pushd`, `popd`; the launchers `command`, `builtin`, `exec`, `nohup`, `nice`, `timeout`, `stdbuf`, `time`, `env`, `xargs`, `caffeinate`, `xcrun` and `ionice` with their options, GNU-prefixed names such as `genv` and `gtimeout` and every `env -C` spelling included; the zsh precommands `noglob`, `nocorrect` and `-`; `git -C`; composed `ruby -C`; `find -execdir` from every directory in the set, a file start in its parent, `-path` against find's own spelling) the set is exact. Anything outside it (`source`, `.`, `sudo`, `env -S`, an option it does not list, or any other word followed by `cd`, `chdir`, `pushd`, `popd`, or `-C` or `--chdir` after an env-like word) makes the directory unknown, and so does an unknown program that launches a modeled launcher or an interpreter later in its words (after a `--` too), and a script string an unknown program is given, a `-c` or `-e` value or any quoted word (`expect -c`, `osascript -e`, `ssh host '...'`), which is read as a command line; `echo` and `printf` operands stay data. Resolved builtin output, shell here-strings and sourced process substitutions are also read as code. When an interpreter takes code from an external producer the guard cannot read, or a shell or interpreter takes its code from anything other than a literal argument or a heredoc body the guard reads (a pipe, a here-string, a descriptor such as `/dev/stdin` or `/dev/fd/N`, a process substitution, or a `-c`/`-e` value holding a substitution), every word on the line is judged by its trailing components. On a line where a shell (`source` and `.` included) or an interpreter runs, every quoted string anywhere on the line is judged as possible code the same way, so a line that mixes an interpreter with an unrelated quoted protected path refuses; unquoted operands of other programs stay data. Quoted strings are read as the shell builds them: `$'...'` decoded, adjacent quoted pieces joined, and a `printf` of `%s` pieces read as the value it joins. A composed text (a `printf` escape or `%b`/`%q`, an `echo -e` or `print` decode, or a join of on-line assignments) is resolved exactly where the guard can and judged by the tail rule, and on a running line a composing construct it cannot resolve refuses as cannot-verify, naming it. That reading is closed-world: a value is resolved only when every input is a literal read exactly through a construct the guard models and the result equals what bash and zsh produce; any other construct feeding it is unresolved, named by its family. The output of a program other than the modelled builtins is outside text, judged by its trailing components as an unassigned variable is, and also as if empty, the spelled pieces around it joined. A word is also read without one surrounding `{}` pair; every known word is then judged by its trailing components at the same levels: it never fails open on grammar it does not understand. The model is conservative, so an odd shape like `cd .claude && cd .. && python3 tool.py settings.json`, and a repo-root `find . -execdir python3 lint.py notes.txt`, which can really run in a hook directory, are refused. An operand naming policy authority metadata refuses in every form whatever the level. It reads an enforcement file passed as an argument as a possible write, so read one with `cat`, `jq` or `grep`, or redirect it into the interpreter's stdin. An argument it cannot read (a variable, a substitution, a directory after a `cd` it cannot follow) refuses when its spelled part could name an enforcement path or the line names one, as git-guard judges a writer's operands. It also refuses a protected path that interpreter code joins from several texts. A guard does not replace reading a command; the OS sandbox's write denies are the backstop. |
+| `git.hook_integrity` | Level | `block` | off \| warn \| allow \| block | Tampering with the enforcement plane itself (hooksPath flips, hook-skip envs, hook/policy writes). | Agent guards (ADR-0009). A write to Git's alternate object lists (`objects/info/alternates`, `objects/info/http-alternates`, in the common directory a linked worktree shares) refuses like a write to hooks, refs or config, since an alternate store adds objects Git reads as its own; reading them stays allowed. Local-edit relief never disables protection of remote-tracking refs, packed-refs or Git config authority metadata. git-guard refuses a `sed`, `find`, `xargs` or `parallel` that can change files when its command line names an enforcement path in any spelling the file system reads as one (a search pattern in the command an `xargs` or `find` runs names nothing), a recursive `rm` or a `chmod` or `chown` of a directory holding enforcement files, and a recursive `rm`, `trash`, `find -delete` or `git clean -ff` of a registered worktree, a directory holding one, or a target it cannot resolve where worktrees live. exec-guard refuses an interpreter (`python`, `python3`, `node`, `nodejs`, `perl`, `ruby`, a version suffix included) whose inline code or arguments name an enforcement path: a script's arguments, every word after inline code or stdin `-`, a `--name=value` option or an attached short value in a cluster (`-oFILE`, `-voFILE`), and string literals in its code. It judges every directory the line may run the interpreter in: the session directory and every one any directory change may reach, success or not. Within the modeled grammar (`cd`, `chdir`, `pushd`, `popd`; the launchers `command`, `builtin`, `exec`, `nohup`, `nice`, `timeout`, `stdbuf`, `time`, `env`, `xargs`, `caffeinate`, `xcrun` and `ionice` with their options, GNU-prefixed names such as `genv` and `gtimeout` and every `env -C` spelling included; the zsh precommands `noglob`, `nocorrect` and `-`; `git -C`; composed `ruby -C`; `find -execdir` from every directory in the set, a file start in its parent, `-path` against find's own spelling) the set is exact. Anything outside it (`source`, `.`, `sudo`, `env -S`, an option it does not list, or any other word followed by `cd`, `chdir`, `pushd`, `popd`, or `-C` or `--chdir` after an env-like word) makes the directory unknown, and so does an unknown program that launches a modeled launcher or an interpreter later in its words (after a `--` too), and a script string an unknown program is given, a `-c` or `-e` value or any quoted word (`expect -c`, `osascript -e`, `ssh host '...'`), which is read as a command line; `echo` and `printf` operands, `sed` script text that both its grammars read (its GNU `e` commands are read in its place), and the text option values of the message programs listed under [command launchers](#command-launchers-the-guards-model) stay data. Resolved builtin output, shell here-strings and sourced process substitutions are also read as code. When an interpreter takes code from an external producer the guard cannot read, or a shell or interpreter takes its code from anything other than a literal argument or a heredoc body the guard reads (a pipe, a here-string, a descriptor such as `/dev/stdin` or `/dev/fd/N`, a process substitution, or a `-c`/`-e` value holding a substitution), every word on the line is judged by its trailing components. On a line where a shell (`source` and `.` included) or an interpreter runs, every quoted string anywhere on the line is judged as possible code the same way, so a line that mixes an interpreter with an unrelated quoted protected path refuses; unquoted operands of other programs stay data. Quoted strings are read as the shell builds them: `$'...'` decoded, adjacent quoted pieces joined, and a `printf` of `%s` pieces read as the value it joins. A composed text (a `printf` escape or `%b`/`%q`, an `echo -e` or `print` decode, or a join of on-line assignments) is resolved exactly where the guard can and judged by the tail rule, and on a running line a composing construct it cannot resolve refuses as cannot-verify, naming it. That reading is closed-world: a value is resolved only when every input is a literal read exactly through a construct the guard models and the result equals what bash and zsh produce; any other construct feeding it is unresolved, named by its family. The output of a program other than the modelled builtins is outside text, judged by its trailing components as an unassigned variable is, and also as if empty, the spelled pieces around it joined. A word is also read without one surrounding `{}` pair; every known word is then judged by its trailing components at the same levels: it never fails open on grammar it does not understand. The model is conservative, so an odd shape like `cd .claude && cd .. && python3 tool.py settings.json`, and a repo-root `find . -execdir python3 lint.py notes.txt`, which can really run in a hook directory, are refused. An operand naming policy authority metadata refuses in every form whatever the level. It reads an enforcement file passed as an argument as a possible write, so read one with `cat`, `jq` or `grep`, or redirect it into the interpreter's stdin. An argument it cannot read (a variable, a substitution, a directory after a `cd` it cannot follow) refuses when its spelled part could name an enforcement path or the line names one, as git-guard judges a writer's operands. It also refuses a protected path that interpreter code joins from several texts. A guard does not replace reading a command; the OS sandbox's write denies are the backstop. |
 | `git.line_sync_interval` | uint | `0` | days; 0 disables reminders | Orient flags integration lines past this interval since their last sync or evidenced creation. | Unknown creation without a sync and lines with no own commits are never flagged. The shipped policy file does not list it, so an older binary never meets the key. |
 | `git.remote_query_timeout_seconds` | uint | `30` | a whole number of seconds, at least 1; no ceiling beyond what the number can hold | How long one `git ls-remote` attempt may take when the pre-push hook, `codeflow ci`, `task status` or the id sync asks a destination what it holds. | Default 30: GitHub answered the default-branch lookup in 11.3 s and 11.6 s, over the earlier fixed 10 s (TSK-1301). A destination that does not answer in time still refuses the push or run (ci.destination_unavailable), naming the limits and the measured time. The pre-push hook, `task status` and the id sync read it from the default branch's committed policy, never from a pushed head; `codeflow ci` reads it from the authority its caller or range selects, as it does every rule. A very large value means effectively no limit: a silent destination is then waited on until something stops the run. The session guards never use it: they wait at most 10 s for each such lookup, their 20 s deadline bounds the whole command, and they refuse naming `git fetch <remote>`, after which they read local refs and need no network. Zero, a negative or fractional number and a value over 18446744073709551615 refuse at load. The shipped policy file does not list it, so an older binary never meets the key. |
 | `git.remote_query_attempts` | uint | `3` | a whole number of attempts, at least 1; no ceiling beyond what the number can hold | How many attempts a timed-out `git ls-remote` gets, the first included; any other failure is final at once. | Default 3. The worst wait is this times git.remote_query_timeout_seconds. The pre-push hook, `task status` and the id sync read it from the default branch's committed policy, never from a pushed head; `codeflow ci` reads it from the authority its caller or range selects, as it does every rule. A very large value means effectively no limit: a silent destination is then waited on until something stops the run. Zero, a negative or fractional number and a value over 18446744073709551615 refuse at load. The shipped policy file does not list it, so an older binary never meets the key. |
@@ -100,7 +100,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.privilege_escalation` | Level | `block` | off \| warn \| allow \| block | Privilege escalation the exec-guard catches (Unix sudo/su/doas/pkexec, Windows gsudo/runas/elevated PowerShell, LD_PRELOAD/PATH injection). | Default block (ADR-0075 D5): the presets deny the plain forms without a prompt, the guard refuses the wrapped ones, and the operator runs privileged commands. `codeflow update` moves a project still at the old warn default to block. |
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
-| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The shipped policy file does not list it, so an older binary never meets the key. |
+| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The exit status `$?` (or `${?}`) is a number and reads nothing: a line whose only run-time value is `$?`, printed by `echo` or `printf` with no redirection, passes the strict rule (`make; echo exit=$?`). The shell reader must find at least one expansion that is exactly `$?` or `${?}`, and every `$?` spelled on the line must be one: a `$?` in single quotes, after a backslash or in a here-document is text, and the line keeps the strict rule. Any other variable, a tilde, a redirection or another program keeps it. The shipped policy file does not list it, so an older binary never meets the key. |
 | `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
@@ -315,6 +315,18 @@ Search patterns remain text: `rg 'id_rsa' README.md` and
 `grep -n id_rsa docs/x.md` pass. The existing search-option grammar identifies
 pattern text and file values; an unknown option earns no text exemption.
 
+In Python, Node and Ruby code, a dotted name outside every string and
+comment is a field access, not a file name: `print(theme.key)` passes.
+The same name in a string (`'server.key'`), as the first argument of a call
+that opens, reads, loads or runs something (`open(server.key)`), or in shell
+code (`sh -c 'cat server.key'`) is still judged as a file name. The
+exception goes by position: a name passes only when every place it stands
+in the program is a field access, so `k = theme.key; open("theme.key")`
+is refused for the quoted one. The reader
+tracks quotes and comments by each language's plain syntax; a construct it
+does not model, such as a regular expression literal holding a quote, can
+make it place a word wrongly.
+
 Hard-secret names are protected wherever they occur, including inside the
 workspace. The `**/` rule includes zero directories, so `id_rsa`,
 `./id_rsa`, nested and absolute spellings receive the same refusal. The
@@ -363,7 +375,13 @@ options and Git metadata arguments retain their own roles; an explicit
 secret path passed to a metadata command still refuses.
 
 Recursive readers inspect their roots even without a glob selector. This
-includes recursive search, copy and archive input trees. Search selectors
+includes recursive search, copy and archive input trees. `opa test` is read
+by its own options: its folder operands and the value of each option that
+reads a file (`-s`/`--schema`, `--capabilities`, `-d`/`--data`) are
+roots, while its subcommand word and other option values, such as the
+test-name pattern of `-r`/`--run` and the `--timeout` duration, are not;
+an option the guard does not list keeps
+every word a possible root. Search selectors
 such as `rg -g`, `--glob`, `--iglob` and `grep --include` select actual names
 under the parsed roots. A negated selector cannot clear an otherwise
 selected secret. Ignored and hidden entries are inspected too: the guard
@@ -829,6 +847,28 @@ equal.
 A program outside this list that moves the command it runs to another
 directory, or hands it paths it finds, is outside the text guard's
 promise; the qualified shell parser (TSK-1073, 4.0.0) owns that residual.
+
+An argument of a program outside this list that holds a blank or a shell
+operator is read as a command line the program may run. Two kinds of
+argument are text and are not read that way:
+
+- the value of a text option of a message program: `--body`, `--subject`,
+  `--question` and `--note` of `orca orchestration send`, `ask`, `reply`
+  and `task-update`, and `--body`, `-b`, `--title` and `-t` of
+  `gh pr create`, `comment`, `edit` and `review` and `gh issue create`,
+  `comment` and `edit`. The
+  options are read in order with the number of values each takes, so a
+  word is text only when the option before it is one of these and every
+  word before it parses; an option the guard does not list, a positional
+  the subcommand does not take or `--` ends the exception and the whole
+  line is read as before;
+- the script text of `sed`, when the GNU and the BSD grammar both read the
+  script and class every argument the same way. The commands the script
+  runs (GNU `e` and the `e` flag of `s`) are read in its place. A script
+  either grammar cannot read, and a line the two grammars class
+  differently, are still read whole: `sed -i '' 's/a/b/' file` is a
+  script `''` to GNU `sed` and a backup suffix to BSD `sed`, so write
+  `sed -i '' -e 's/a/b/' file` or `sed -i.bak 's/a/b/' file`.
 
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
@@ -1648,6 +1688,12 @@ closed forms:
 - `git [-C <path>] push [-u] [-q] origin <src>:refs/heads/<name>`, or the
   short forms that push the current branch to its own name.
 
+Either form's output may go through text filters: an optional `2>&1`,
+then `| grep`, `| egrep`, `| fgrep`, `| head`, `| tail` or `| wc` stages
+whose words are plain or quoted text, as in
+`git push origin <name> 2>&1 | grep -v x | tail -15`. Any other program, a
+redirection to a file, a second command or an expansion keeps the finding.
+
 The repository must have one remote, `origin`, with one URL that no rewrite
 changes, no push, mirror or submodule setting that widens the call, and no
 `.gitmodules`. The URL must use a transport whose programs the guard
@@ -1675,7 +1721,10 @@ HTTPS URL), every helper the call may start must be the GitHub CLI helper.
 Any read that fails keeps the finding. git-guard still refuses a push to a
 protected branch on its own rule. Other calls that contact a remote, such as
 `git remote update`, `git remote prune`, `git remote show` and
-`git maintenance`, start the helper too and keep the finding. The identity
+`git maintenance`, start the helper too and keep the finding, as does
+`git archive --remote`. A `git archive` without `--remote` (or a prefix of
+it Git accepts) contacts no remote, so the guards read no helper for it;
+its `tar.<format>.command` filters are still read. The identity
 the helper serves is the operator's setup; see
 [Mode A setup (operator)](#mode-a-setup-operator).
 
@@ -1919,7 +1968,11 @@ level:
 - a redirect, copy, link, move, in-place edit, `tee`, `dd` or interpreter
   call that names a file of the class, in any spelling the guard expands
   (`~`, `$HOME`, `${HOME}`, `$ZDOTDIR`, braces, globs, case) and through
-  symbolic links;
+  symbolic links. A glob below a literal folder with no `..`
+  (`"<dir>/src/**/*.test.mts"`) that has more entries than the guard lists
+  is judged by that folder: it passes when no file or directory the class
+  or the guards protect lies anywhere below the folder and no link leaves
+  it, and otherwise refuses naming the folder;
 - a write, removal, copy or extraction that reaches the saved shell state
   of Claude Code, Codex or herdr-core (the saved shell state below);
 - an archive, sync, download or checkout that writes into the home, `/etc`
@@ -2513,13 +2566,24 @@ Configuration or refs supplied as data through variables or xargs, such as
 When an agent command runs a script file through a shell (`sh`, `bash`, `zsh`,
 `dash`, `source`, `.`), a supported non-shell interpreter (`python`, `python3`,
 `perl`, `ruby`, `node`), or a direct executable path, `git-guard` inspects the
-script body (up to 256 KiB and nesting depth 4) and refuses under
+script body (up to 1 MiB and nesting depth 4) and refuses under
 `git.policy_authority` if the script sets or exports `GIT_CONFIG`,
 `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`,
 `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` or `GIT_CONFIG_PARAMETERS`, or exceeds
 the inspection size or depth cap. Setting `core.hooksPath` through
 `GIT_CONFIG_*` remains a `git.hook_integrity` finding. `GIT_CONFIG_NOSYSTEM`,
 `unset`, `env -u`, and bare `export VAR` without an assignment are allowed.
+
+The guard judges the program the command starts and the scripts it names.
+It does not judge a file that program loads on its own: a module a Python
+script imports, a file a test runner finds, a library a script sources by a
+path it builds at run time. A setting made there is outside what the guard
+reads.
+
+A script over 1 MiB is refused with the limit named: keep the script within
+1 MiB, or run the Git operation directly. On a debug build under load, a
+1 MiB shell script is judged in about 2.2 seconds and a 1 MiB Python script
+in about 0.1 seconds, against the guard's 20 second deadline.
 
 Four narrow cases do not trip `git.policy_authority`:
 
@@ -2550,7 +2614,7 @@ Four narrow cases do not trip `git.policy_authority`:
   "GLOBAL"`) and simple variable aliases (`key = "GIT_CONFIG_GLOBAL";
   os.environ[key] = ...`) are resolved and still refused.
 - **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file read
-  completely within the 256 KiB cap (matching a test filename such as
+  completely within the 1 MiB cap (matching a test filename such as
   `test_*.py`, `*_test.py`, `test_*.sh`, `*_test.sh`, `*.bats`, `*.test.js`,
   `*_spec.rb`, or `*.t` and containing test definitions) that creates and binds
   an isolated temporary repository (`tempfile.TemporaryDirectory`, `mkdtemp`,
@@ -2565,6 +2629,13 @@ Four narrow cases do not trip `git.policy_authority`:
   paths, unbound `git` calls, overrides targeting a home, system, repository,
   shared `/tmp`, or opaque path, any other `GIT_CONFIG*` variable, and
   non-test scripts borrowing a test-like path remain refused.
+
+On a command line, a `GIT_CONFIG*` name in an inline program is judged as
+before, also where the program only holds it as data. Setting
+`GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to `/dev/null` in a script is
+refused as before, outside the isolated-test case above. A
+`GIT_CONFIG_COUNT` list of keys and values is refused as before; an
+allow-list of harmless keys is not in this version.
 
 Command-local reader environment entries are limited to `GIT_CONFIG_*`,
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `XDG_CONFIG_HOME` and
