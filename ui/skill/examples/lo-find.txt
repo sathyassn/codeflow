@@ -1,0 +1,14 @@
+$ lore find "night ferry"
+
+3 documents, best first
+
+prices/night.md             checked 20 Dec
+  A child pays 4.20 on the night ferry
+
+timetable/winter.md         checked 12 Dec
+  The night ferry leaves at 23:10
+
+old/2024-prices.md          △ due since 1 Nov
+  Night ferry, 3.90 for a child
+
+Open  lore open 1

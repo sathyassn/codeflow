@@ -3350,3 +3350,489 @@ src = "agents/skills/cf-docs-portal/resources/design-system/validate_theme_and_c
 dest = ".claude/skills/cf-docs-portal/resources/design-system/validate_theme_and_contrast.py"
 ownership = "managed"
 tiers = ["standard", "full"]
+
+# --- cf-ui: shared look, parts, page templates and check (TSK-1841) ---------
+# Opt-in via `[ui] parts = ["skill"]` in `.codeflow/project.toml`.
+# Both agent folders receive only the pointer SKILL.md (with baseline).
+# The 58-file small edition (generated from `ui/skill/` by `ui/skill/small.py`)
+# installs once under `.codeflow/ui/cf-ui/` with checksum-only tracking
+# (`binary = true`: no baseline copy, no line merge). The shared look files
+# (32 files) install once under `.codeflow/ui/look/` via TSK-1842.
+
+[[entry]]
+src = "agents/cf-ui-SKILL.md"
+dest = ".claude/skills/cf-ui/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/cf-ui-SKILL.md"
+dest = ".agents/skills/cf-ui/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/SKILL.md"
+dest = ".codeflow/ui/cf-ui/SKILL.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/VERSION"
+dest = ".codeflow/ui/cf-ui/VERSION"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/accessibility.md"
+dest = ".codeflow/ui/cf-ui/references/accessibility.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/answers.md"
+dest = ".codeflow/ui/cf-ui/references/answers.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/charts.md"
+dest = ".codeflow/ui/cf-ui/references/charts.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/components.md"
+dest = ".codeflow/ui/cf-ui/references/components.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/copy.md"
+dest = ".codeflow/ui/cf-ui/references/copy.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/data.md"
+dest = ".codeflow/ui/cf-ui/references/data.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/dates-priority.md"
+dest = ".codeflow/ui/cf-ui/references/dates-priority.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/information.md"
+dest = ".codeflow/ui/cf-ui/references/information.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/layout-depth.md"
+dest = ".codeflow/ui/cf-ui/references/layout-depth.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/marks-words.md"
+dest = ".codeflow/ui/cf-ui/references/marks-words.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/module.md"
+dest = ".codeflow/ui/cf-ui/references/module.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/principles.md"
+dest = ".codeflow/ui/cf-ui/references/principles.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/settings.md"
+dest = ".codeflow/ui/cf-ui/references/settings.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-account-switcher.md"
+dest = ".codeflow/ui/cf-ui/references/tool-account-switcher.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-agent-fleet.md"
+dest = ".codeflow/ui/cf-ui/references/tool-agent-fleet.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-cf-present.md"
+dest = ".codeflow/ui/cf-ui/references/tool-cf-present.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-codeflow.md"
+dest = ".codeflow/ui/cf-ui/references/tool-codeflow.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-docs-portal.md"
+dest = ".codeflow/ui/cf-ui/references/tool-docs-portal.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-lore.md"
+dest = ".codeflow/ui/cf-ui/references/tool-lore.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-own-pages.md"
+dest = ".codeflow/ui/cf-ui/references/tool-own-pages.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/tool-workstation-kit.md"
+dest = ".codeflow/ui/cf-ui/references/tool-workstation-kit.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/references/writing.md"
+dest = ".codeflow/ui/cf-ui/references/writing.md"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/scripts/bundle.py"
+dest = ".codeflow/ui/cf-ui/scripts/bundle.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/scripts/check.py"
+dest = ".codeflow/ui/cf-ui/scripts/check.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/scripts/look.py"
+dest = ".codeflow/ui/cf-ui/scripts/look.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/scripts/new.py"
+dest = ".codeflow/ui/cf-ui/scripts/new.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/scripts/theme_css.py"
+dest = ".codeflow/ui/cf-ui/scripts/theme_css.py"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/board.html"
+dest = ".codeflow/ui/cf-ui/templates/board.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/closed.html"
+dest = ".codeflow/ui/cf-ui/templates/closed.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/compare.html"
+dest = ".codeflow/ui/cf-ui/templates/compare.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/create.html"
+dest = ".codeflow/ui/cf-ui/templates/create.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/decision-record.html"
+dest = ".codeflow/ui/cf-ui/templates/decision-record.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/decision.html"
+dest = ".codeflow/ui/cf-ui/templates/decision.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/diff.html"
+dest = ".codeflow/ui/cf-ui/templates/diff.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/docs-front.html"
+dest = ".codeflow/ui/cf-ui/templates/docs-front.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/epic.html"
+dest = ".codeflow/ui/cf-ui/templates/epic.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/estimate.html"
+dest = ".codeflow/ui/cf-ui/templates/estimate.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/explainer.html"
+dest = ".codeflow/ui/cf-ui/templates/explainer.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/form.html"
+dest = ".codeflow/ui/cf-ui/templates/form.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/guide.html"
+dest = ".codeflow/ui/cf-ui/templates/guide.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/health.html"
+dest = ".codeflow/ui/cf-ui/templates/health.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/home.html"
+dest = ".codeflow/ui/cf-ui/templates/home.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/list.html"
+dest = ".codeflow/ui/cf-ui/templates/list.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/plan.html"
+dest = ".codeflow/ui/cf-ui/templates/plan.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/question-sent.html"
+dest = ".codeflow/ui/cf-ui/templates/question-sent.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/reference.html"
+dest = ".codeflow/ui/cf-ui/templates/reference.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/report.html"
+dest = ".codeflow/ui/cf-ui/templates/report.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/repository.html"
+dest = ".codeflow/ui/cf-ui/templates/repository.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/review.html"
+dest = ".codeflow/ui/cf-ui/templates/review.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/revision.html"
+dest = ".codeflow/ui/cf-ui/templates/revision.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/search.html"
+dest = ".codeflow/ui/cf-ui/templates/search.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/session.html"
+dest = ".codeflow/ui/cf-ui/templates/session.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/state.html"
+dest = ".codeflow/ui/cf-ui/templates/state.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/status.html"
+dest = ".codeflow/ui/cf-ui/templates/status.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/terminal.txt"
+dest = ".codeflow/ui/cf-ui/templates/terminal.txt"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]
+
+[[entry]]
+src = "agents/skills/cf-ui/templates/test.html"
+dest = ".codeflow/ui/cf-ui/templates/test.html"
+ownership = "managed"
+tiers = ["standard", "full"]
+merge = false
+ui_parts = ["skill"]

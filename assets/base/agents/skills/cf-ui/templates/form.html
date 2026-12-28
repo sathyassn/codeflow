@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: form. It answers: Which facts are missing?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Form}}</b><span class="cfc-quiet cfc-grow">{{subject}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{What we need from you}}</h1><p class="cfc-quiet">{{Why the page cannot find it alone}}</p></div>
+<section class="cfc-card" data-pad><div class="cfc-field"><label for="field-1">{{Name of the field}}</label><input class="cfc-input" id="field-1"><small>{{An example, or why we ask}}</small></div><span class="cfc-row"><button type="button" class="cfc-btn" data-variant="primary">Send</button><span class="cfc-sample"><i class="cfc-mark" data-state="inactive" aria-hidden="true"></i>Sample. Nothing is sent.</span></span></section>
+</main>
+</body>
+</html>

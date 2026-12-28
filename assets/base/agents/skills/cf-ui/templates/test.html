@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: test. It answers: Did it pass, and what do I run next?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">{{Full test, run 000}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{Two of nine checks failed}}</h1><p class="cfc-quiet">{{Is the change at fault, or main?}}</p></div>
+<section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">Failed checks</h2><span class="cfc-count">{{2}}</span></div><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="failed" role="img" aria-label="Failed"></i><span>{{The check, and what it found}}</span><span class="cfc-row" data-gap="s"><code>{{src/file.ts:48}}</code></span></li>
+</ul>
+</div><div style="padding:0 var(--cf-pad) 14px"><dl class="cfc-facts"><dt>Expected</dt><dd>{{value}}</dd><dt>Got</dt><dd>{{value}}</dd></dl>
+</div></section>
+<section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">All checks</h2></div><div style="padding:0 var(--cf-pad) 14px"><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Check</th><th scope="col">Result</th><th scope="col" data-num>Time</th><th scope="col" data-num>Tests</th></tr>
+</thead><tbody><tr><th scope="row">{{Types}}</th><td><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>passed</span></td><td data-num>0:41</td><td data-num>0</td></tr>
+<tr><th scope="row">{{Unit tests}}</th><td><span class="cfc-st"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>1 failed</span></td><td data-num>3:12</td><td data-num>1,204</td></tr>
+</tbody></table>
+</div></div></section>
+<section class="cfc-card" data-level="flat" data-pad><span class="cfc-row"><b class="cfc-strong">Next</b><code>{{the command that runs only what failed}}</code></span></section>
+</main>
+</body>
+</html>

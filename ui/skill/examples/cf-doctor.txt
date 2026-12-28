@@ -1,0 +1,13 @@
+$ codeflow doctor
+
+✓ Version               4.3.0, the newest
+✓ Records               412 read, all valid
+✓ Hooks                 3 of 3 in place
+· Pages                 cf-ui 8.0.0, unchanged
+△ Priority              389 tasks have none
+✕ Main                  not protected on GitHub
+
+1 problem, 1 hint, 4 OK
+
+Next  codeflow protect main
+      shows the change first, needs your yes

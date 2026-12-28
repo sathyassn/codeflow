@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: create. It answers: How do I set this up?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="lanes" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">{{New what}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<ol class="cfc-steps" aria-label="Steps"><li data-at="done">{{First}}<small>{{3 found}}</small></li>
+<li data-at="now" aria-current="step">{{Second}}<small>you are here</small></li>
+<li>{{Third}}</li>
+<li>Look and start</li>
+</ol>
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{The question of this step}}</h1><p class="cfc-quiet">{{What happens if you leave it as it is}}</p></div>
+<section class="cfc-card"><ul class="cfc-list"><li class="cfc-item"><input type="checkbox" class="cfc-check" aria-label="{{Choice}}" checked><span class="cfc-grow"><b>{{Choice}}</b><small>{{what it means}}</small></span><span class="cfc-chip" data-line>Recommended</span></li>
+</ul>
+</section>
+<div class="cfc-row"><button type="button" class="cfc-btn">Back</button><span class="cfc-grow"></span><span class="cfc-quiet cfc-small">Nothing starts before the last step</span><button type="button" class="cfc-btn" data-variant="primary">Next</button></div>
+</main>
+</body>
+</html>

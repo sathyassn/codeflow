@@ -1,0 +1,10 @@
+$ cf-acct switch account-2
+
+✕ Not switched. You stay on account-1.
+
+Why   2 sessions are writing now
+      a switch would cut them off
+When  about 12:58, both finish then
+
+Now   cf-acct switch account-2 --when-idle
+      switches by itself when they are done

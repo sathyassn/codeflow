@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A right page</title>
+<link rel="icon" href="assets/icon/page.svg">
+<link rel="stylesheet" href="assets/cf-ui.css">
+<script src="assets/settings.js"></script>
+<script src="assets/cf-ui.js" defer></script>
+<style>.own { color: var(--cf-text-muted) }</style>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="stack" aria-hidden="true"></span><b>Ferry app</b><span class="cfc-grow"></span><button type="button" class="cfc-ib" data-cf-settings aria-label="Settings"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-h2">One step is overdue</h1>
+<section class="cfc-card" data-level="up" data-pad><ul class="cfc-points"><li><i class="cfc-mark" data-state="overdue" aria-hidden="true"></i><span>The winter timetable is not read yet</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="overdue">2 days overdue</span></span></li></ul></section>
+<section class="cfc-card" data-pad><p class="own">Four trips a day in winter.</p><div class="cfc-days" role="img" aria-label="Trips: 4, 9"><span>4<i style="--v:12"></i>19</span><span>9<i style="--v:27"></i>20</span></div><details class="cfc-twin"><summary>Show as table</summary><table class="cfc-tbl"><tr><th scope="col">Day</th><th scope="col">Trips</th></tr><tr><td>19 Dec</td><td>4</td></tr><tr><td>20 Dec</td><td>9</td></tr></table></details></section>
+<section class="cfc-card" data-pad><div class="cfc-cells" role="img" aria-label="4 days, 2 done"><i data-k="done"></i><i data-k="done"></i><i></i><i></i></div><figure class="cfc-prog"><div class="cfc-prog-row"><span>All tasks</span><span class="cfc-stackbar" role="img" aria-label="All tasks: 22 done, 8 to do"><i data-k="done" style="--v:22"></i><i data-k="to-do" style="--v:8"></i></span><span>22 of 30</span></div><details class="cfc-twin"><summary>Show as table</summary><table class="cfc-tbl"><tr><th scope="col">Project</th><th scope="col">Done</th><th scope="col">To do</th></tr><tr><th scope="row">All tasks</th><td>22</td><td>8</td></tr></table></details></figure></section>
+<section class="cfc-card cfc-ask" id="q-1" data-pad><h2 class="cfc-h3">Round up or down?</h2><div data-when="open"><button type="button" class="cfc-btn" data-cf-answer="Up">Up</button></div><span class="cfc-sample">Sample. Nothing is sent.</span></section>
+</main>
+</body>
+</html>

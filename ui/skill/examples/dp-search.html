@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search, Ferry docs</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>Ferry docs</b><span class="cfc-quiet cfc-grow">Search</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">Ferry docs, Search</h1>
+<input class="cfc-input" type="search" aria-label="Search" placeholder="Search" value="refund"><span class="cfc-quiet cfc-ui">5 results for "refund"</span><details class="cfc-fold" id="ds-guides" open><summary><b>Guides</b><span class="cfc-count">2</span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="book-open-text" aria-hidden="true"></i><span class="cfc-grow"><b>Refund a ticket</b><small>Give the money back within one day, step by step</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+<li class="cfc-item"><i class="cfc-icon" data-icon="book-open-text" aria-hidden="true"></i><span class="cfc-grow"><b>Your first ticket</b><small>Step 4: undo the test and refund it</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+</ul>
+</details>
+<details class="cfc-fold" id="ds-commands" open><summary><b>Commands</b><span class="cfc-count">2</span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="hash" aria-hidden="true"></i><span class="cfc-grow"><b>ferry refund</b><small>Gives back one ticket by its number</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+<li class="cfc-item"><i class="cfc-icon" data-icon="hash" aria-hidden="true"></i><span class="cfc-grow"><b>ferry sell --test</b><small>No money moves, no refund needed</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+</ul>
+</details>
+<details class="cfc-fold" id="ds-decisions" open><summary><b>Decisions</b><span class="cfc-count">1</span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="scale" aria-hidden="true"></i><span class="cfc-grow"><b>ADR-0010</b><small>Refunds go to the card that paid</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+</ul>
+</details>
+</main>
+</body>
+</html>

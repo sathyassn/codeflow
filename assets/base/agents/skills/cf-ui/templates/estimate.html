@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: estimate. It answers: How long will it take, and how sure is that?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>{{Estimate}}</b><span class="cfc-quiet cfc-grow">{{subject}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{Ready between this day and that day, most likely on this one}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-level="up" data-pad><dl class="cfc-facts"><dt>Due date</dt><dd><span class="cfc-date" data-due="later">{{15 Jan}}</span></dd><dt>Most likely</dt><dd><b class="cfc-strong">{{21 Jan}}</b></dd><dt>Safe to promise</dt><dd><b class="cfc-strong">{{27 Jan}}</b>, {{9 of 10 runs}}</dd><dt>Counted from</dt><dd>{{27 tasks left, one a day so far}}</dd></dl>
+</section>
+<section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">Uncertainty</h2></div><ul class="cfc-list"><li class="cfc-item"><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i><span class="cfc-grow"><b>{{What may take longer}}</b><small>{{how many days it adds}}</small></span></li>
+</ul>
+</section>
+</main>
+</body>
+</html>

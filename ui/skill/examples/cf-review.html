@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One finding stops the merge, CodeFlow</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>CodeFlow</b><span class="cfc-quiet cfc-grow">Review / Pay with a saved card</span><span class="cfc-chip" data-state="waiting"><i class="cfc-mark" data-state="waiting" aria-hidden="true"></i>Changes requested</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">One finding stops the merge</h1><p class="cfc-quiet">Reviewed by a second model at commit <code>4b19e0c</code>, 25 Dec 11:20.</p></div><div class="cfc-cols" data-cols="wide-side" data-align="start"><section class="cfc-card"><div class="cfc-card-h"><h2>Findings</h2><span class="cfc-count">3</span></div><div class="cfc-stack" style="padding:4px 12px 14px;gap:10px"><div class="cfc-note"><span class="cfc-n">1</span><div><b class="cfc-strong">A card is charged twice when the network drops</b><div class="cfc-quiet"><span class="cfc-row" data-gap="s"><span class="cfc-chip" data-state="failed"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>Stops the merge</span><code>pay.ts:112</code></span><div class="cfc-diff" tabindex="0" role="group" aria-label="Change, line by line"><div><span>111</span><span aria-hidden="true"> </span><span>const id = newId()</span></div><div data-kind="del"><span>112</span><span aria-hidden="true">-</span><span><span class="cfc-vh">removed </span>await charge(card, id)</span></div><div data-kind="add"><span>112</span><span aria-hidden="true">+</span><span><span class="cfc-vh">added </span>await charge(card, order.id)</span></div></div></div></div></div><div class="cfc-note"><span class="cfc-n" data-open>2</span><div><b class="cfc-strong">The refund test uses the clock of the machine</b><div class="cfc-quiet"><span class="cfc-row" data-gap="s"><span class="cfc-chip" data-line>Fix now or later</span><code>refund.test.ts:9</code></span></div></div></div><div class="cfc-note"><span class="cfc-n" data-open>3</span><div><b class="cfc-strong">Two names for the same amount</b><div class="cfc-quiet"><span class="cfc-row" data-gap="s"><span class="cfc-chip" data-line>Small</span><code>price.ts:20</code></span></div></div></div></div></section>
+<div class="cfc-stack"><section class="cfc-card" data-pad><dl class="cfc-facts"><dt>Change</dt><dd>214 lines in 6 files</dd><dt>Checks</dt><dd><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>9 of 9 passed</span></dd><dt>Reviewer</dt><dd>not the author, other model</dd><dt>Rounds</dt><dd>1 of 2</dd></dl>
+</section>
+<section class="cfc-card"><div class="cfc-card-h"><h2>Next steps</h2></div><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span>The author fixes finding 1</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">due today</span></span></li>
+<li><i class="cfc-mark" data-state="planned" role="img" aria-label="Planned"></i><span>The same reviewer confirms it</span></li>
+</ul>
+</div></section>
+</div></div>
+</main>
+</body>
+</html>

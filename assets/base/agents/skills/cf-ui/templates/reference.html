@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: reference. It answers: What exactly does this take and give?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>{{Docs}}</b><span class="cfc-quiet cfc-grow">{{Look up / name}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-doc-l"><nav class="cfc-toc" aria-label="Pages"><b>Commands</b><span aria-current="page">{{this one}}</span></nav><article class="cfc-doc"><h1>{{name}}</h1><p>{{What it does, in one sentence}}</p><pre tabindex="0"><code>{{name --option &lt;value&gt;}}</code></pre><h2 class="cfc-h3">Options</h2><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Name</th><th scope="col">What it does</th><th scope="col">Default</th></tr>
+</thead><tbody><tr><th scope="row"><code>{{--option}}</code></th><td>{{what it does}}</td><td>{{off}}</td></tr>
+</tbody></table>
+</div><h2 class="cfc-h3">Errors</h2><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Code</th><th scope="col">Why</th><th scope="col">What to do</th></tr>
+</thead><tbody><tr><th scope="row"><code>{{E12}}</code></th><td>{{why}}</td><td>{{what to do}}</td></tr>
+</tbody></table>
+</div></article>
+</div>
+</main>
+</body>
+</html>

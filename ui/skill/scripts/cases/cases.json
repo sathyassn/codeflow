@@ -1,0 +1,496 @@
+[
+ {
+  "rule": "gear",
+  "why": "a page without the gear",
+  "change": [
+   [
+    "<button type=\"button\" class=\"cfc-ib\" data-cf-settings aria-label=\"Settings\"><i class=\"cfc-icon\" data-icon=\"settings\" aria-hidden=\"true\"></i></button>",
+    ""
+   ]
+  ]
+ },
+ {
+  "rule": "gear",
+  "why": "settings.js that waits, so the page flashes",
+  "change": [
+   [
+    "settings.js\"></script>",
+    "settings.js\" defer></script>"
+   ]
+  ]
+ },
+ {
+  "rule": "gear",
+  "why": "a second gear",
+  "change": [
+   [
+    "<h1",
+    "<button type=\"button\" class=\"cfc-ib\" data-cf-settings aria-label=\"Settings\"></button><h1"
+   ]
+  ]
+ },
+ {
+  "rule": "outside",
+  "why": "a font from another address",
+  "change": [
+   [
+    "<style>",
+    "<link rel=\"stylesheet\" href=\"https://fonts.example.com/a.css\"><style>"
+   ]
+  ]
+ },
+ {
+  "rule": "outside",
+  "why": "a script that reads from another address",
+  "change": [
+   [
+    "</main>",
+    "</main><script>fetch(\"https://example.com/a.json\")</script>"
+   ]
+  ]
+ },
+ {
+  "rule": "outside",
+  "why": "a picture on one computer",
+  "change": [
+   [
+    "</main>",
+    "<img src=\"/tmp/a.png\" alt=\"A boat\"></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "colour",
+  "why": "a literal colour in a style",
+  "change": [
+   [
+    "var(--cf-text-muted) }",
+    "#667085 }"
+   ]
+  ]
+ },
+ {
+  "rule": "colour",
+  "why": "a literal colour in a drawing",
+  "change": [
+   [
+    "</h1>",
+    "</h1><svg aria-hidden=\"true\"><rect fill=\"tomato\"></rect></svg>"
+   ]
+  ]
+ },
+ {
+  "rule": "colour",
+  "why": "an own corner",
+  "change": [
+   [
+    "<main class=\"cfc-main\">",
+    "<main class=\"cfc-main\" style=\"border-radius:7px\">"
+   ]
+  ]
+ },
+ {
+  "rule": "text",
+  "why": "a paragraph over two lines",
+  "change": [
+   [
+    "Four trips a day in winter.",
+    "The boat leaves at eight, it takes the long way round the island because the tide is low in the morning, and it comes back at noon when the water is high again and all people are on board."
+   ]
+  ]
+ },
+ {
+  "rule": "points",
+  "why": "a point with too many words",
+  "change": [
+   [
+    "<span>The winter timetable is not read yet</span>",
+    "<span>The winter timetable is not read yet because the office sent it as a picture and not as a table</span>"
+   ]
+  ]
+ },
+ {
+  "rule": "points",
+  "why": "six points in one list",
+  "change": [
+   [
+    "</li></ul>",
+    "</li><li><i class=\"cfc-mark\" data-state=\"inactive\" aria-hidden=\"true\"></i><span>One more</span></li><li><i class=\"cfc-mark\" data-state=\"inactive\" aria-hidden=\"true\"></i><span>One more</span></li><li><i class=\"cfc-mark\" data-state=\"inactive\" aria-hidden=\"true\"></i><span>One more</span></li><li><i class=\"cfc-mark\" data-state=\"inactive\" aria-hidden=\"true\"></i><span>One more</span></li><li><i class=\"cfc-mark\" data-state=\"inactive\" aria-hidden=\"true\"></i><span>One more</span></li></ul>"
+   ]
+  ]
+ },
+ {
+  "rule": "table",
+  "why": "a chart without its table",
+  "change": [
+   [
+    "<details class=\"cfc-twin\"><summary>Show as table</summary>",
+    "<details><summary>More</summary>"
+   ]
+  ]
+ },
+ {
+  "rule": "theme",
+  "why": "a page without a look",
+  "change": [
+   [
+    " data-cf-look=\"clear\"",
+    ""
+   ]
+  ]
+ },
+ {
+  "rule": "theme",
+  "why": "a role that does not exist",
+  "change": [
+   [
+    "var(--cf-text-muted)",
+    "var(--cf-text-pale)"
+   ]
+  ]
+ },
+ {
+  "rule": "theme",
+  "why": "a page that repaints a role itself",
+  "change": [
+   [
+    ".own { color: var(--cf-text-muted) }",
+    ".own { --cf-text: var(--cf-accent) }"
+   ]
+  ]
+ },
+ {
+  "rule": "theme",
+  "why": "a theme that is hard to read",
+  "change": [
+   [
+    "<style>",
+    "<style>/* Made by theme_css.py. */\n[data-cf-look=\"pale\"][data-cf-theme=\"light\"]{--cf-text:#999999;--r-canvas:#ffffff}</style><style>"
+   ]
+  ]
+ },
+ {
+  "rule": "theme",
+  "why": "a look in the panel that is not loaded",
+  "change": [
+   [
+    "<style>",
+    "<meta name=\"cf-looks\" content=\"clear=Clear,harvest=Harvest\"><style>"
+   ]
+  ]
+ },
+ {
+  "rule": "module",
+  "why": "a part that does not exist",
+  "change": [
+   [
+    "<h1 class=\"cfc-h2\">",
+    "<h1 class=\"cfc-headline\">"
+   ]
+  ]
+ },
+ {
+  "rule": "module",
+  "why": "an icon that does not exist",
+  "change": [
+   [
+    "data-icon=\"settings\"",
+    "data-icon=\"gear\""
+   ]
+  ]
+ },
+ {
+  "rule": "name",
+  "why": "a button without a name",
+  "change": [
+   [
+    ">Up</button>",
+    "></button>"
+   ]
+  ]
+ },
+ {
+  "rule": "name",
+  "why": "an id used twice",
+  "change": [
+   [
+    "<h1 ",
+    "<h1 id=\"q-1\" "
+   ]
+  ]
+ },
+ {
+  "rule": "raised",
+  "why": "two raised parts",
+  "change": [
+   [
+    "class=\"cfc-card\" data-pad",
+    "class=\"cfc-card\" data-level=\"up\" data-pad"
+   ]
+  ]
+ },
+ {
+  "rule": "act",
+  "why": "a button that merges",
+  "change": [
+   [
+    ">Up</button>",
+    ">Merge now</button>"
+   ]
+  ]
+ },
+ {
+  "rule": "sample",
+  "why": "answers that go nowhere, unsaid",
+  "change": [
+   [
+    "<span class=\"cfc-sample\">Sample. Nothing is sent.</span>",
+    ""
+   ]
+  ]
+ },
+ {
+  "rule": "slot",
+  "why": "a slot left from the template",
+  "change": [
+   [
+    "One step is overdue",
+    "{{Headline}}"
+   ]
+  ]
+ },
+ {
+  "rule": "dash",
+  "why": "a long dash",
+  "change": [
+   [
+    "One step is overdue",
+    "One step — overdue"
+   ]
+  ]
+ },
+ {
+  "rule": "dash",
+  "why": "a dash as punctuation",
+  "change": [
+   [
+    "One step is overdue",
+    "One step - overdue"
+   ]
+  ]
+ },
+ {
+  "rule": "module",
+  "why": "a changed file in the copied assets",
+  "file": "parts.css",
+  "add": "\n.cfc-btn { padding: 0 }\n"
+ },
+ {
+  "rule": "module",
+  "why": "a mark for the source that does not exist",
+  "change": [
+   [
+    "</main>",
+    "<span class=\"cfc-basis\" data-basis=\"proven\"><b>Proven</b> own Git, 12:54</span></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "module",
+  "why": "verified without its source and time",
+  "change": [
+   [
+    "</main>",
+    "<span class=\"cfc-basis\" data-basis=\"verified\"><i class=\"cfc-mark\" data-basis=\"verified\" aria-hidden=\"true\"></i><b>Verified</b></span></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "module",
+  "why": "a source mark without its word",
+  "change": [
+   [
+    "</main>",
+    "<span class=\"cfc-basis\" data-basis=\"reported\"><i class=\"cfc-mark\" data-basis=\"reported\" aria-hidden=\"true\"></i>Ferry app lead, 11:20</span></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "head",
+  "why": "no main heading",
+  "change": [
+   [
+    "<h1 class=\"cfc-h2\">One step is overdue</h1>",
+    "<p class=\"cfc-h2\">One step is overdue</p>"
+   ]
+  ]
+ },
+ {
+  "rule": "head",
+  "why": "a heading level left out",
+  "change": [
+   [
+    "<h2 class=\"cfc-h3\">Round up or down?</h2>",
+    "<h4 class=\"cfc-h3\">Round up or down?</h4>"
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "cells that do not match their label",
+  "change": [
+   [
+    "aria-label=\"4 days, 2 done\"",
+    "aria-label=\"9 days, 2 done\""
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "a bar that does not match its table",
+  "change": [
+   [
+    "--v:22",
+    "--v:2"
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "two parts of a bar swapped",
+  "change": [
+   [
+    "--v:22",
+    "--v:8"
+   ],
+   [
+    "data-k=\"to-do\" style=\"--v:8\"",
+    "data-k=\"to-do\" style=\"--v:22\""
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "a day bar with the wrong height",
+  "change": [
+   [
+    "--v:12",
+    "--v:27"
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "a day whose number is not in the table",
+  "change": [
+   [
+    "<td>4</td>",
+    "<td>5</td>"
+   ]
+  ]
+ },
+ {
+  "rule": "numbers",
+  "why": "one cell more done than the label says",
+  "change": [
+   [
+    "<i></i><i></i></div>",
+    "<i data-k=\"done\"></i><i></i></div>"
+   ]
+  ]
+ },
+ {
+  "rule": "sample",
+  "why": "a button that does nothing",
+  "change": [
+   [
+    "<span class=\"cfc-sample\">Sample. Nothing is sent.</span></section>",
+    "</section>"
+   ],
+   [
+    "data-cf-answer=\"Up\"",
+    "data-kind=\"up\""
+   ]
+  ]
+ },
+ {
+  "rule": "points",
+  "why": "a step with a very long name",
+  "change": [
+   [
+    "<h1 ",
+    "<ol class=\"cfc-plan\"><li><b>one more word one more word one more word one more word one more word </b></li></ol><h1 "
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a date block that filters nothing",
+  "change": [
+   [
+    "</main>",
+    "<div class=\"cfc-strip\" role=\"group\" aria-label=\"Tasks by date\"><button type=\"button\" data-due=\"overdue\" aria-pressed=\"false\"><span>Overdue</span><b>1</b></button></div></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a date block for a list that is not there",
+  "change": [
+   [
+    "</main>",
+    "<div class=\"cfc-strip\" role=\"group\" aria-label=\"Tasks by date\"><button type=\"button\" data-due=\"overdue\" aria-pressed=\"false\" data-cf-filter=\"work\" data-by=\"due\" data-v=\"overdue\"><span>Overdue</span><b>1</b></button></div></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a filter for a fact that no row has",
+  "change": [
+   [
+    "</main>",
+    "<button type=\"button\" class=\"cfc-filter\" data-cf-filter=\"work\" data-by=\"pri\" data-v=\"1\" aria-pressed=\"false\">Queue P1</button><ul class=\"cfc-list\" id=\"work\"><li class=\"cfc-item\" data-cf-row data-due=\"overdue\">Read the timetable</li></ul></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a menu button without a menu",
+  "change": [
+   [
+    "</main>",
+    "<button type=\"button\" class=\"cfc-btn\">Project<i class=\"cfc-icon\" data-icon=\"chevron-down\" aria-hidden=\"true\"></i></button></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a menu that opens and is empty",
+  "change": [
+   [
+    "</main>",
+    "<details class=\"cfc-pop\"><summary class=\"cfc-btn\">Project</summary><div class=\"cfc-menu\"></div></details></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "a group by for a fact that no row has",
+  "change": [
+   [
+    "</main>",
+    "<button type=\"button\" class=\"cfc-btn\" data-cf-group=\"work\" data-v=\"epic\" aria-pressed=\"false\">Epic</button><ul class=\"cfc-list\" id=\"work\"><li class=\"cfc-item\" data-cf-row data-due=\"overdue\">Read the timetable</li></ul></main>"
+   ]
+  ]
+ },
+ {
+  "rule": "control",
+  "why": "Board and List with only the list",
+  "change": [
+   [
+    "</main>",
+    "<span class=\"cfc-seg\" role=\"group\" aria-label=\"View\" data-cf-view=\"views\"><button type=\"button\" data-v=\"board\" aria-pressed=\"false\">Board</button><button type=\"button\" data-v=\"list\" aria-pressed=\"true\">List</button></span><div id=\"views\"><div data-in=\"list\">Tasks</div></div></main>"
+   ]
+  ]
+ }
+]

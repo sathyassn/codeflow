@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: review. It answers: May it go in?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/cf-review.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="flow" aria-hidden="true"></span><b>{{Tool}}</b><span class="cfc-quiet cfc-grow">{{Review of what}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{The verdict: one finding stops it}}</h1><p class="cfc-quiet">{{Who read it, at which commit, when}}</p></div>
+<div class="cfc-cols" data-cols="wide-side" data-align="start"><section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">Findings</h2><span class="cfc-count">{{2}}</span></div><div class="cfc-stack" style="padding:0 12px 14px"><div class="cfc-note"><span class="cfc-n">1</span><div><b class="cfc-strong">{{What goes wrong, for whom}}</b><div class="cfc-row" data-gap="s"><span class="cfc-chip" data-state="failed"><i class="cfc-mark" data-state="failed" aria-hidden="true"></i>Stops the merge</span><code>{{file.ts:112}}</code></div></div></div><div class="cfc-note"><span class="cfc-n" data-open>2</span><div><b class="cfc-strong">{{What could be better}}</b><div class="cfc-row" data-gap="s"><span class="cfc-chip" data-line>Small</span><code>{{file.ts:112}}</code></div></div></div></div></section>
+<div class="cfc-stack"><section class="cfc-card" data-pad><dl class="cfc-facts"><dt>Change</dt><dd>{{214 lines in 6 files}}</dd><dt>Checks</dt><dd><span class="cfc-st"><i class="cfc-mark" data-state="approved" aria-hidden="true"></i>{{9 of 9 passed}}</span></dd><dt>Reviewer</dt><dd>{{not the author}}</dd><dt>Rounds</dt><dd>{{1 of 2}}</dd></dl>
+</section>
+<section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">Next steps</h2></div><div style="padding:0 var(--cf-pad) 14px"><ul class="cfc-points"><li><i class="cfc-mark" data-state="running" role="img" aria-label="Running"></i><span>{{Who fixes what}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">{{due today}}</span></span></li>
+</ul>
+</div></section>
+</div></div>
+</main>
+</body>
+</html>

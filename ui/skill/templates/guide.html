@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: guide. It answers: How do I get this done?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/dp-guide.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>{{Docs}}</b><span class="cfc-quiet cfc-grow">{{Learn / title}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-doc-l"><nav class="cfc-toc" aria-label="Pages"><b>Learn</b><span aria-current="page">{{This page}}</span><span>{{Next page}}</span></nav><article class="cfc-doc"><h1>{{What you have at the end}}</h1><p class="cfc-quiet">{{How long it takes, what you need}}</p><h2 class="cfc-h3">1. {{First act}}</h2><pre tabindex="0"><code>{{command}}</code></pre><section class="cfc-card" data-level="flat" data-pad><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What you see when it worked}}</span></li>
+<li><i class="cfc-mark" data-state="at-risk" role="img" aria-label="At risk"></i><span>{{What to do when it did not}}</span></li>
+</ul>
+</section>
+</article>
+</div>
+</main>
+</body>
+</html>

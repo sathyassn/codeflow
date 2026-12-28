@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/page.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: revision. It answers: What is different in the new version?
+     Fill every {{slot}}. Delete a part you have no facts for.
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="spark" aria-hidden="true"></span><b>{{Page}}</b><span class="cfc-quiet cfc-grow">{{version 2}}</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<div class="cfc-stack" data-gap="s"><h1 class="cfc-h2">{{What came in after your comments, and what is open}}</h1><p class="cfc-quiet">{{One sentence: what stands behind it}}</p></div>
+<section class="cfc-card" data-level="up" data-pad><ul class="cfc-points"><li><i class="cfc-mark" data-state="approved" role="img" aria-label="Approved"></i><span>{{What changed}}</span><span class="cfc-row" data-gap="s"><span class="cfc-quiet ">{{your comment 1}}</span></span></li>
+<li><i class="cfc-mark" data-state="needs-you" role="img" aria-label="Waiting for you"></i><span>{{What is still open}}</span><span class="cfc-row" data-gap="s"><span class="cfc-date" data-due="today">{{today}}</span></span></li>
+</ul>
+</section>
+<section class="cfc-card"><div class="cfc-card-h"><h2 class="cfc-h4">What changed on the page</h2></div><div style="padding:0 var(--cf-pad) 14px"><div class="cfc-diff" tabindex="0" role="group" aria-label="Change, line by line"><div data-kind="del"><span>2</span><span aria-hidden="true">-</span><span><span class="cfc-vh">removed </span>{{old line}}</span></div><div data-kind="add"><span>2</span><span aria-hidden="true">+</span><span><span class="cfc-vh">added </span>{{new line}}</span></div></div></div></section>
+</main>
+</body>
+</html>

@@ -1,0 +1,11 @@
+$ wskit undo last
+
+Takes back the run of 25 Dec, 14:31
+
+✓ 3 files         come back as they were
+✓ 2 programs      are removed
+△ 1 setting       stays, you changed it
+✕ Old logs        are gone, no copy kept
+
+Nothing is changed yet.
+ Undo it? [y] yes  [n] no 

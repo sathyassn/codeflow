@@ -1492,7 +1492,7 @@ fn every_skill_src_ships_to_both_harness_mirrors() {
     let mut dests_by_src: std::collections::BTreeMap<&str, Vec<&str>> =
         std::collections::BTreeMap::new();
     for entry in &manifest.entries {
-        if entry.src.split('/').any(|part| part == "skills") {
+        if entry.dest.starts_with(".claude/skills/") || entry.dest.starts_with(".agents/skills/") {
             dests_by_src
                 .entry(entry.src.as_str())
                 .or_default()

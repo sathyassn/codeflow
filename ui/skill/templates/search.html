@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{Title of the page}}</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<!-- cf-ui template: search. It answers: Where is it?
+     Fill every {{slot}}. Delete a part you have no facts for. Finished example: ../examples/dp-search.html
+     The mark in the bar: the one of your tool, see references/marks-words.md. -->
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>{{Docs}}</b><span class="cfc-quiet cfc-grow">Search</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">{{Docs}}, Search</h1>
+<input class="cfc-input" type="search" aria-label="Search" value="{{word}}">
+<span class="cfc-quiet ">{{5}} results</span>
+<details class="cfc-fold" id="r-guides" open><summary><b>Guides</b><span class="cfc-count">{{2}}</span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="book-open-text" aria-hidden="true"></i><span class="cfc-grow"><b>{{Title}}</b><small>{{the line that matches}}</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+</ul>
+</details>
+<details class="cfc-fold" id="r-commands" open><summary><b>Commands</b><span class="cfc-count">{{1}}</span></summary><ul class="cfc-list"><li class="cfc-item"><i class="cfc-icon" data-icon="hash" aria-hidden="true"></i><span class="cfc-grow"><b>{{Title}}</b><small>{{the line that matches}}</small></span><i class="cfc-icon" data-icon="arrow-right" aria-hidden="true"></i></li>
+</ul>
+</details>
+</main>
+</body>
+</html>

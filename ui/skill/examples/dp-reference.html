@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-cf-look="clear" data-cf-theme="light" data-cf-sample>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ferry sell, Ferry docs</title>
+<link rel="icon" href="../assets/icon/docs.svg">
+<link rel="stylesheet" href="../assets/cf-ui.css">
+<script src="../assets/settings.js"></script>
+<script src="../assets/cf-ui.js" defer></script>
+</head>
+<body class="cfc-page">
+<header class="cfc-bar"><span class="cfc-tool" data-mark="compass" aria-hidden="true"></span><b>Ferry docs</b><span class="cfc-quiet cfc-grow">Look up / ferry sell</span><span class="cfc-chip" data-line>2.0</span><button type="button" class="cfc-ib" aria-label="Settings" data-tip="Settings" data-cf-settings data-tip-side="end"><i class="cfc-icon" data-icon="settings" aria-hidden="true"></i></button></header>
+<main class="cfc-main">
+<h1 class="cfc-vh">Ferry docs, Look up / ferry sell</h1>
+<div class="cfc-doc-l"><nav class="cfc-toc" aria-label="Pages"><b>Commands</b><span aria-current="page">ferry sell</span><span>ferry refund</span><span>ferry check</span><b>Settings</b><span>Prices</span><span>Harbours</span></nav><article class="cfc-doc"><h2>ferry sell</h2><p>Sells one ticket and prints its number.</p><pre tabindex="0"><code>ferry sell --from &lt;harbour&gt; --to &lt;harbour&gt; [--test]</code></pre><h3>Options</h3><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Name</th><th scope="col">What it does</th><th scope="col">Default</th></tr>
+</thead><tbody><tr><th scope="row"><code>--from</code></th><td>harbour of departure</td><td>must be given</td></tr>
+<tr><th scope="row"><code>--to</code></th><td>harbour of arrival</td><td>must be given</td></tr>
+<tr><th scope="row"><code>--test</code></th><td>no money moves</td><td>off</td></tr>
+</tbody></table>
+</div><h3>Errors</h3><div class="cfc-scroll"><table class="cfc-tbl"><thead><tr><th scope="col">Code</th><th scope="col">Why</th><th scope="col">What to do</th></tr>
+</thead><tbody><tr><th scope="row"><code>E12</code></th><td>no such harbour</td><td><code>ferry harbours</code> lists them</td></tr>
+<tr><th scope="row"><code>E40</code></th><td>the card was refused</td><td>ask for another card</td></tr>
+</tbody></table>
+</div></article>
+</div>
+</main>
+</body>
+</html>

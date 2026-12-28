@@ -119,18 +119,21 @@ fn each_tier_selects_its_own_rendered_contract() {
     );
 }
 
-/// The manifest `SKILL.md` sources, keyed by skill name.
+/// The manifest `SKILL.md` sources installed into agent skill trees, keyed by skill name.
 fn manifest_skills(manifest: &ScaffoldManifest) -> BTreeMap<String, String> {
     manifest
         .entries
         .iter()
-        .filter(|entry| entry.src.ends_with("/SKILL.md"))
+        .filter(|entry| {
+            (entry.dest.starts_with(".claude/skills/") || entry.dest.starts_with(".agents/skills/"))
+                && entry.dest.ends_with("/SKILL.md")
+        })
         .map(|entry| {
-            let name = Path::new(&entry.src)
+            let name = Path::new(&entry.dest)
                 .parent()
                 .and_then(Path::file_name)
                 .and_then(|name| name.to_str())
-                .expect("skill source has a UTF-8 parent name")
+                .expect("skill dest has a UTF-8 parent name")
                 .to_string();
             (name, entry.src.clone())
         })
