@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use super::super::state::{interruption, InstalledManifest, ProjectState, PROJECT_TOML};
 use super::super::{DirSource, ScaffoldError, Tier};
 use super::{
-    update, Report, UpdateOptions, FOUND_NOTE, KEPT_NOT_A_FILE_ORPHAN, KEPT_PREEXISTING_ORPHAN,
+    update, Action, Report, UpdateOptions, FOUND_NOTE, KEPT_NOT_A_FILE_ORPHAN,
+    KEPT_PREEXISTING_ORPHAN,
 };
 
 const KEEP: &str = "keep.md";
@@ -313,7 +314,26 @@ fn an_install_cut_off_at_any_write_ends_clean_whether_the_part_stays_or_goes() {
                 record.preexisting
             );
             assert_eq!(read(&root, KEEP), "keep\n", "{context}");
-            second_run_changes_nothing(&source, &root, &[ONE, TWO, THREE], &context);
+            if keep {
+                // A kept part's files are listed as unchanged on every run,
+                // like every managed file; they gain no note and no change.
+                let before = snapshot(&root);
+                let again = run(&source, &root).unwrap_or_else(|e| panic!("{context}: {e}"));
+                assert_eq!(snapshot(&root), before, "{context}: the second run wrote");
+                for dest in [ONE, TWO, THREE] {
+                    assert!(
+                        again
+                            .files
+                            .iter()
+                            .filter(|file| file.dest.as_str() == dest)
+                            .all(|file| matches!(file.action, Action::Unchanged)
+                                && file.notes.is_empty()),
+                        "{context}: {dest} named again: {again:?}"
+                    );
+                }
+            } else {
+                second_run_changes_nothing(&source, &root, &[ONE, TWO, THREE], &context);
+            }
         }
     }
 }
