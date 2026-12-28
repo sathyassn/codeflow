@@ -30,11 +30,11 @@ const ESTIMATE_HEADING: &str = "## Estimate";
 /// The words of giving that name who set a day, each followed by at least
 /// one word: `set by <who>`, `given by <who>` and the like.
 const GIVEN_BY: &[&str] = &[
-    "set by ",
-    "given by ",
-    "asked for by ",
-    "requested by ",
-    "chosen by ",
+    "set by",
+    "given by",
+    "asked for by",
+    "requested by",
+    "chosen by",
 ];
 
 /// The user as the one who set a day: `from the user`, `the user's <day>`,
@@ -161,35 +161,35 @@ fn released_in_a_version(text: &str) -> bool {
 fn names_who_set_it(rest: &str) -> bool {
     let lower = rest.to_lowercase();
     let given_by = GIVEN_BY.iter().any(|giving| {
-        lower.match_indices(giving).any(|(at, found)| {
-            starts_a_word(&lower, at)
-                && lower[at + found.len()..]
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|word| word.chars().any(char::is_alphanumeric))
+        whole_phrase_tails(&lower, giving).any(|tail| {
+            tail.split_whitespace()
+                .next()
+                .is_some_and(|word| word.chars().any(char::is_alphanumeric))
         })
     });
-    let from_user = lower
-        .match_indices(FROM_THE_USER)
-        .any(|(at, _)| starts_a_word(&lower, at));
-    let user_gives = lower.match_indices(THE_USER).any(|(at, found)| {
-        let after = &lower[at + found.len()..];
-        starts_a_word(&lower, at)
-            && THE_USER_GIVES.iter().any(|verb| {
-                after
-                    .strip_prefix(verb)
-                    .is_some_and(|tail| !tail.chars().next().is_some_and(char::is_alphanumeric))
-            })
+    let from_user = whole_phrase_tails(&lower, FROM_THE_USER).next().is_some();
+    let user_gives = whole_phrase_tails(&lower, THE_USER).any(|after| {
+        THE_USER_GIVES.iter().any(|verb| {
+            after
+                .strip_prefix(verb)
+                .is_some_and(|tail| !tail.chars().next().is_some_and(char::is_alphanumeric))
+        })
     });
     given_by || from_user || user_gives
 }
 
-/// Whether the text at byte `at` of `text` starts a word.
-fn starts_a_word(text: &str, at: usize) -> bool {
-    !text[..at]
-        .chars()
-        .next_back()
-        .is_some_and(char::is_alphanumeric)
+/// The text after each place where `phrase` stands in `text` as whole
+/// words: no letter or digit of any script touches it on either side.
+fn whole_phrase_tails<'a>(text: &'a str, phrase: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+    text.match_indices(phrase).filter_map(move |(at, found)| {
+        let tail = &text[at + found.len()..];
+        let free_before = !text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        let free_after = !tail.chars().next().is_some_and(char::is_alphanumeric);
+        (free_before && free_after).then_some(tail)
+    })
 }
 
 /// The text of `line` outside HTML comments, and whether the whole line sat
@@ -513,6 +513,31 @@ mod tests {
                 warning.message.contains("on any estimate line"),
                 "{}",
                 warning.message
+            );
+        }
+    }
+
+    /// Every attribution phrase stands as whole words on both sides.
+    #[test]
+    fn an_attribution_is_whole_words_on_both_sides() {
+        for line in [
+            "- Outside dates: 2027-01-07, from the username field",
+            "- Outside dates: 2027-01-07, from the userbase",
+            "- Outside dates: 2027-01-07, reset by the job",
+            "- Outside dates: 2027-01-07, set byline",
+        ] {
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(line)).is_some(),
+                "{line}"
+            );
+        }
+        for line in [
+            "- Outside dates: 2027-01-07, from the user",
+            "- Outside dates: 2027-01-07, the user's sitting",
+        ] {
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(line)).is_none(),
+                "{line}"
             );
         }
     }
