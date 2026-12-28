@@ -115,12 +115,23 @@ test('the sample data and the page name no real path, host or mail address', () 
 /** The text of a sheet without comments, url(...) and var(...); the start of what is checked. */
 const bare = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
 const closeOf = (s, i) => { let d = 1; while (i < s.length && d) { d += s[i] === '(' ? 1 : s[i] === ')' ? -1 : 0; i++; } return i; };
+/** A value without url(...) and var(...); the fallback of a var(...) stays, because it is shown when the token is not set. */
 const withoutCalls = (value) => {
   let out = '', i = 0;
   for (const m of value.matchAll(/\b(?:url|var)\(/g)) {
     if (m.index < i) continue;
     out += value.slice(i, m.index) + ' ';
-    i = closeOf(value, m.index + m[0].length);
+    const from = m.index + m[0].length;
+    i = closeOf(value, from);
+    if (m[0] === 'var(') {
+      const inner = value.slice(from, i - 1);
+      let depth = 0, comma = -1;
+      for (let k = 0; k < inner.length && comma < 0; k++) {
+        depth += inner[k] === '(' ? 1 : inner[k] === ')' ? -1 : 0;
+        if (inner[k] === ',' && depth === 0) comma = k;
+      }
+      if (comma >= 0) out += withoutCalls(inner.slice(comma + 1)) + ' ';
+    }
   }
   return out + value.slice(i);
 };

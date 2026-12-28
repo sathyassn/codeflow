@@ -37,10 +37,10 @@
   --cf-size-25: 36px; --cf-size-26: 38px; --cf-size-27: 40px; --cf-size-28: 42px; --cf-size-29: 44px; --cf-size-30: 46px; --cf-size-31: 48px; --cf-size-32: 52px;
   --cf-size-33: 56px; --cf-size-34: 64px; --cf-size-35: 74px; --cf-size-36: 76px; --cf-size-37: 80px; --cf-size-38: 88px; --cf-size-39: 96px; --cf-size-40: 116px;
   --cf-size-41: 118px; --cf-size-42: 120px; --cf-size-43: 132px; --cf-size-44: 134px; --cf-size-45: 136px; --cf-size-46: 150px; --cf-size-47: 164px; --cf-size-48: 190px;
-  --cf-size-49: 200px; --cf-size-50: 210px; --cf-size-51: 220px; --cf-size-52: 230px; --cf-size-53: 404px; --cf-size-54: 440px; --cf-size-55: 860px; --cf-size-56: 1320px;
+  --cf-size-49: 200px; --cf-size-50: 210px; --cf-size-51: 220px; --cf-size-52: 230px; --cf-size-53: 404px; --cf-size-54: 440px; --cf-size-55: 560px; --cf-size-56: 860px; --cf-size-57: 1320px;
   --cf-size-pct-1: 64%; --cf-size-pct-2: 78%; --cf-size-pct-3: 84%; --cf-size-pct-4: 92%;
   --cf-size-ch-1: 1ch; --cf-size-ch-2: 54ch; --cf-size-ch-3: 62ch; --cf-size-ch-4: 66ch;
-  --cf-size-vh-1: 85vh; --cf-size-vh-2: 86vh;
+  --cf-size-vh-1: 70vh; --cf-size-vh-2: 85vh; --cf-size-vh-3: 86vh;
   --cf-radius-x-1: 1px; --cf-radius-x-2: 1.5px; --cf-radius-x-3: 2px; --cf-radius-x-4: 3px; --cf-radius-x-5: 4px; --cf-radius-x-6: 5px; --cf-radius-x-7: 6px;
   --cf-stroke-1: 1.5px; --cf-stroke-2: 1.6px; --cf-stroke-3: 1.75px;
   --cf-shadow-x-1: 1px; --cf-shadow-x-2: 1.5px; --cf-shadow-x-3: 2px; --cf-shadow-x-4: 3px;
