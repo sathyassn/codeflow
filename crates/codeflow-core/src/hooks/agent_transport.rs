@@ -145,18 +145,276 @@ struct Line<'a> {
 /// file whatever its options.
 const TEXT_FILTERS: &[&str] = &["grep", "egrep", "fgrep", "head", "tail", "wc"];
 
-/// `command` without a tail its output goes through: an optional `2>&1`,
-/// then one or more `| <filter> <words>` stages, each filter in
-/// [`TEXT_FILTERS`] and each word plain or quoted text without an
-/// expansion. The filters receive the output and nothing else; the
-/// command they leave is read as a closed form as before. `None` when the
-/// tail is anything else: a redirection to a file, a second command, a
-/// background job, an expansion or another program (false match of 28
-/// December 2026: `git push origin <branch> 2>&1 | grep -v ... | tail -15`).
-fn without_output_filters(command: &str) -> Option<&str> {
+/// Result of classifying one piped filter stage in [`TEXT_FILTERS`].
+enum FilterCheck<'a> {
+    /// Reads standard input only (no file operands, no file-reading options).
+    StdinOnly,
+    /// Supplies a file operand or file-reading option, so it reads a file
+    /// instead of filtering transport output alone.
+    ReadsFile(&'a str),
+    /// Outside the modelled pure-stdin filter grammar.
+    Unmodelled,
+}
+
+fn is_count(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_unsigned(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Classify a [`TEXT_FILTERS`] stage: only pure standard-input filtering is
+/// admitted; any file operand or file-reading option (`-f`/`--file`,
+/// `--files0-from`) is reported as [`FilterCheck::ReadsFile`].
+fn classify_filter_stage(words: &[String]) -> FilterCheck<'_> {
+    let Some((program, args)) = words.split_first() else {
+        return FilterCheck::Unmodelled;
+    };
+    match program.as_str() {
+        "head" | "tail" => classify_head_tail(program, args),
+        "wc" => classify_wc(args),
+        "grep" | "egrep" | "fgrep" => classify_grep(args),
+        _ => FilterCheck::Unmodelled,
+    }
+}
+
+fn classify_head_tail<'a>(program: &str, args: &'a [String]) -> FilterCheck<'a> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            return args.get(i + 1).map_or(FilterCheck::Unmodelled, |file| {
+                FilterCheck::ReadsFile(file.as_str())
+            });
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            return FilterCheck::ReadsFile(arg);
+        }
+        if matches!(arg, "-n" | "-c" | "--lines" | "--bytes") {
+            let Some(val) = args.get(i + 1) else {
+                return FilterCheck::Unmodelled;
+            };
+            if !is_count(val) {
+                return FilterCheck::Unmodelled;
+            }
+            i += 2;
+        } else if let Some(val) = arg
+            .strip_prefix("--lines=")
+            .or_else(|| arg.strip_prefix("--bytes="))
+        {
+            if !is_count(val) {
+                return FilterCheck::Unmodelled;
+            }
+            i += 1;
+        } else if let Some(rest) = arg
+            .strip_prefix("-n")
+            .or_else(|| arg.strip_prefix("-c"))
+            .filter(|rest| !rest.is_empty())
+        {
+            if !is_count(rest) {
+                return FilterCheck::Unmodelled;
+            }
+            i += 1;
+        } else if (arg.len() > 1 && arg[1..].bytes().all(|b| b.is_ascii_digit()))
+            || matches!(arg, "-q" | "--quiet" | "--silent" | "-v" | "--verbose")
+            || (program == "tail" && arg == "-r")
+        {
+            i += 1;
+        } else {
+            return FilterCheck::Unmodelled;
+        }
+    }
+    FilterCheck::StdinOnly
+}
+
+fn classify_wc(args: &[String]) -> FilterCheck<'_> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" || arg == "--files0-from" {
+            return args.get(i + 1).map_or(FilterCheck::Unmodelled, |file| {
+                FilterCheck::ReadsFile(file.as_str())
+            });
+        }
+        if let Some(file) = arg.strip_prefix("--files0-from=") {
+            return FilterCheck::ReadsFile(file);
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            return FilterCheck::ReadsFile(arg);
+        }
+        if matches!(
+            arg,
+            "--lines" | "--words" | "--bytes" | "--chars" | "--max-line-length"
+        ) || (!arg.starts_with("--")
+            && arg.len() > 1
+            && arg[1..].chars().all(|c| "lwcmL".contains(c)))
+        {
+            i += 1;
+        } else {
+            return FilterCheck::Unmodelled;
+        }
+    }
+    FilterCheck::StdinOnly
+}
+
+fn classify_grep(args: &[String]) -> FilterCheck<'_> {
+    let mut has_explicit_pattern = false;
+    let mut positionals = 0usize;
+    let mut after_dd = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if after_dd || !arg.starts_with('-') || arg == "-" {
+            if has_explicit_pattern || positionals >= 1 {
+                return FilterCheck::ReadsFile(arg);
+            }
+            positionals += 1;
+            i += 1;
+        } else if arg == "--" {
+            after_dd = true;
+            i += 1;
+        } else if matches!(arg, "-f" | "--file" | "--exclude-from") {
+            return args.get(i + 1).map_or(FilterCheck::Unmodelled, |file| {
+                FilterCheck::ReadsFile(file.as_str())
+            });
+        } else if let Some(file) = arg
+            .strip_prefix("--file=")
+            .or_else(|| arg.strip_prefix("--exclude-from="))
+        {
+            return FilterCheck::ReadsFile(file);
+        } else if matches!(arg, "-e" | "--regexp") {
+            if args.get(i + 1).is_none() {
+                return FilterCheck::Unmodelled;
+            }
+            has_explicit_pattern = true;
+            i += 2;
+        } else if arg.starts_with("--regexp=") {
+            has_explicit_pattern = true;
+            i += 1;
+        } else if matches!(
+            arg,
+            "-m" | "--max-count"
+                | "-A"
+                | "--after-context"
+                | "-B"
+                | "--before-context"
+                | "-C"
+                | "--context"
+        ) {
+            let Some(val) = args.get(i + 1) else {
+                return FilterCheck::Unmodelled;
+            };
+            if !is_unsigned(val) {
+                return FilterCheck::Unmodelled;
+            }
+            i += 2;
+        } else if let Some(val) = arg
+            .strip_prefix("--max-count=")
+            .or_else(|| arg.strip_prefix("--after-context="))
+            .or_else(|| arg.strip_prefix("--before-context="))
+            .or_else(|| arg.strip_prefix("--context="))
+        {
+            if !is_unsigned(val) {
+                return FilterCheck::Unmodelled;
+            }
+            i += 1;
+        } else if is_grep_long_flag(arg) {
+            i += 1;
+        } else if !arg.starts_with("--") && arg.len() > 1 {
+            match classify_grep_short_cluster(arg, args.get(i + 1).map(String::as_str)) {
+                Ok((sets_pattern, consumed_next)) => {
+                    has_explicit_pattern |= sets_pattern;
+                    i += if consumed_next { 2 } else { 1 };
+                }
+                Err(check) => return check,
+            }
+        } else {
+            return FilterCheck::Unmodelled;
+        }
+    }
+    if has_explicit_pattern || positionals == 1 {
+        FilterCheck::StdinOnly
+    } else {
+        FilterCheck::Unmodelled
+    }
+}
+
+fn is_grep_long_flag(arg: &str) -> bool {
+    matches!(
+        arg,
+        "--invert-match"
+            | "--ignore-case"
+            | "--extended-regexp"
+            | "--fixed-strings"
+            | "--basic-regexp"
+            | "--word-regexp"
+            | "--line-regexp"
+            | "--count"
+            | "--line-number"
+            | "--only-matching"
+            | "--quiet"
+            | "--silent"
+            | "--no-messages"
+            | "--text"
+            | "--color"
+            | "--colour"
+    ) || arg.starts_with("--color=")
+        || arg.starts_with("--colour=")
+}
+
+fn classify_grep_short_cluster<'a>(
+    arg: &'a str,
+    next: Option<&'a str>,
+) -> Result<(bool, bool), FilterCheck<'a>> {
+    let mut sets_pattern = false;
+    let mut consumed_next = false;
+    for (offset, ch) in arg[1..].char_indices() {
+        let rest = &arg[1 + offset + ch.len_utf8()..];
+        match ch {
+            'f' => {
+                if rest.is_empty() {
+                    return Err(next.map_or(FilterCheck::Unmodelled, FilterCheck::ReadsFile));
+                }
+                return Err(FilterCheck::ReadsFile(rest));
+            }
+            'e' => {
+                sets_pattern = true;
+                if rest.is_empty() {
+                    if next.is_none() {
+                        return Err(FilterCheck::Unmodelled);
+                    }
+                    consumed_next = true;
+                }
+                break;
+            }
+            'm' | 'A' | 'B' | 'C' => {
+                if rest.is_empty() {
+                    let Some(val) = next else {
+                        return Err(FilterCheck::Unmodelled);
+                    };
+                    if !is_unsigned(val) {
+                        return Err(FilterCheck::Unmodelled);
+                    }
+                    consumed_next = true;
+                } else if !is_unsigned(rest) {
+                    return Err(FilterCheck::Unmodelled);
+                }
+                break;
+            }
+            c if "viEFGPwxcnoqsHhaI".contains(c) => {}
+            _ => return Err(FilterCheck::Unmodelled),
+        }
+    }
+    Ok((sets_pattern, consumed_next))
+}
+
+/// Split `command` into its head and optional `2>&1` plus piped filter stages.
+fn split_output_filters(command: &str, allow_tilde: bool) -> Option<(&str, Vec<Vec<String>>)> {
     let plain = |c: char| c.is_ascii_alphanumeric() || " \t._/-:".contains(c);
     let Some(end) = command.find(|c: char| !plain(c)) else {
-        return Some(command);
+        return Some((command, Vec::new()));
     };
     let (mut head, mut tail) = command.split_at(end);
     if let Some(rest) = tail.strip_prefix(">&1") {
@@ -167,27 +425,72 @@ fn without_output_filters(command: &str) -> Option<&str> {
     }
     let mut tail = tail.trim_start_matches([' ', '\t']);
     if tail.is_empty() {
-        return Some(head);
+        return Some((head, Vec::new()));
     }
+    let mut stages = Vec::new();
     while let Some(stage) = tail.strip_prefix('|') {
-        let (words, rest) = filter_stage(stage)?;
+        let (words, rest) = filter_stage(stage, allow_tilde)?;
         let program = words.first()?;
         if !TEXT_FILTERS.contains(&program.as_str()) {
             return None;
         }
+        stages.push(words);
         tail = rest;
         if tail.is_empty() {
-            return Some(head);
+            return Some((head, stages));
         }
     }
     None
 }
 
+/// `command` without a tail its output goes through: an optional `2>&1`,
+/// then one or more `| <filter> <words>` stages, each filter in
+/// [`TEXT_FILTERS`], reading standard input alone (no file operand and no
+/// file-reading option) and each word plain or quoted text without an
+/// expansion. The filters receive the output and nothing else; the
+/// command they leave is read as a closed form as before. `None` when the
+/// tail is anything else: a file operand on a filter, a redirection to a
+/// file, a second command, a background job, an expansion or another
+/// program (false match of 28 December 2026: `git push origin <branch>
+/// 2>&1 | grep -v ... | tail -15`).
+fn without_output_filters(command: &str) -> Option<&str> {
+    let (head, stages) = split_output_filters(command, false)?;
+    if stages
+        .iter()
+        .all(|words| matches!(classify_filter_stage(words), FilterCheck::StdinOnly))
+    {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+/// When `command` is a closed-form Git fetch or push piped through
+/// [`TEXT_FILTERS`] where a filter stage names a file operand or
+/// file-reading option (e.g. `tail -15 .env`, `grep -f .env x`), return
+/// `(filter_program, operand)` so exec-guard refuses the unexpected file
+/// read under `security.secret_reads` as well as withholding admission.
+#[must_use]
+pub(crate) fn filter_file_operand(command: &str) -> Option<(String, String)> {
+    let (head, stages) = split_output_filters(command, true)?;
+    if stages.is_empty() || closed_head(head).is_none() {
+        return None;
+    }
+    stages
+        .iter()
+        .find_map(|words| match classify_filter_stage(words) {
+            FilterCheck::ReadsFile(operand) => Some((words[0].clone(), operand.to_string())),
+            FilterCheck::StdinOnly | FilterCheck::Unmodelled => None,
+        })
+}
+
 /// One pipeline stage at the start of `text`: its words, read as plain
 /// words or single- or double-quoted text with no expansion, and the text
 /// after it, from the next `|`. `None` on any other shell syntax.
-fn filter_stage(text: &str) -> Option<(Vec<String>, &str)> {
-    let plain = |c: char| c.is_ascii_alphanumeric() || "._/-:=,+@%^".contains(c);
+fn filter_stage(text: &str, allow_tilde: bool) -> Option<(Vec<String>, &str)> {
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric() || "._/-:=,+@%^".contains(c) || (allow_tilde && c == '~')
+    };
     let mut words = Vec::new();
     let mut word: Option<String> = None;
     let mut chars = text.char_indices();
@@ -222,8 +525,13 @@ fn filter_stage(text: &str) -> Option<(Vec<String>, &str)> {
 
 /// The line read as one of the closed forms.
 fn line(command: &str) -> Option<Line<'_>> {
+    let head = without_output_filters(command)?;
+    closed_head(head)
+}
+
+/// The head command (without output filters) read as one of the closed forms.
+fn closed_head(command: &str) -> Option<Line<'_>> {
     let plain = |c: char| c.is_ascii_alphanumeric() || " \t._/-:".contains(c);
-    let command = without_output_filters(command)?;
     if !command.chars().all(plain) {
         return None;
     }

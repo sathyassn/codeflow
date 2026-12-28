@@ -581,6 +581,60 @@ impl Class {
         })
     }
 
+    /// Whether the last component of `pattern` (ignoring trailing slashes) can
+    /// match any name of this class, or holds syntax whose reach the guard
+    /// cannot prove disjoint from class names (`*`, `**`, `.*`, braces,
+    /// expansions or extended globs).
+    pub(crate) fn pattern_may_match_name(&self, pattern: &Path) -> bool {
+        let Some(last) = pattern
+            .components()
+            .next_back()
+            .and_then(|c| c.as_os_str().to_str())
+        else {
+            return true;
+        };
+        if last.is_empty()
+            || last.chars().all(|c| c == '*')
+            || last.contains([
+                '{', '}', '$', '`', '\u{1}', '\u{2}', '(', ')', '#', '~', '^', '<', '>', '\\', '!',
+            ])
+        {
+            return true;
+        }
+        let lower = last.to_lowercase();
+        if self.named_in(&lower).is_some() || self.knows_name(&lower) {
+            return true;
+        }
+        let Ok(compiled) = glob::Pattern::new(&lower) else {
+            return true;
+        };
+        let options = glob::MatchOptions {
+            case_sensitive: false,
+            require_literal_separator: true,
+            require_literal_leading_dot: false,
+        };
+        let matches =
+            |name: &str| !name.is_empty() && compiled.matches_with(&name.to_lowercase(), options);
+        let entry_matches = self.entries.iter().any(|entry| match entry {
+            Entry::At { readings, .. } => readings.iter().any(|p| {
+                p.trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(matches)
+            }),
+            Entry::Name(n) => matches(n),
+        });
+        entry_matches
+            || self.needles.iter().any(|needle| {
+                let leaf = needle
+                    .trim_end_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("");
+                matches(leaf)
+            })
+    }
+
     /// The startup file `text` names, as a path or a file name, in any
     /// letter case and with either slash. A name inside a longer name
     /// (`user.profile`, `my.zshrc.txt` before the dot) does not count.

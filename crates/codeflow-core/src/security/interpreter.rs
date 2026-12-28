@@ -234,16 +234,26 @@ fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<
     let chars: Vec<char> = code.chars().collect();
     let mut fields: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     let mut at = 0;
-    // The character that ends the string being read, if any.
-    let mut closing: Option<char> = None;
+    // The character that ends the string being read, and whether it is a
+    // Python triple-quoted delimiter (`"""` or `'''`).
+    let mut closing: Option<(char, bool)> = None;
     while at < chars.len() {
         let c = chars[at];
-        if let Some(close) = closing {
+        if let Some((close, triple)) = closing {
             if c == '\\' {
                 at += 2;
                 continue;
             }
-            if c == close {
+            if triple {
+                if c == close
+                    && chars.get(at + 1) == Some(&close)
+                    && chars.get(at + 2) == Some(&close)
+                {
+                    closing = None;
+                    at += 3;
+                    continue;
+                }
+            } else if c == close {
                 closing = None;
             }
             at += 1;
@@ -269,30 +279,24 @@ fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<
             continue;
         }
         if matches!(c, '\'' | '"' | '`') {
-            closing = Some(c);
-            at += 1;
+            if language == "python"
+                && matches!(c, '\'' | '"')
+                && chars.get(at + 1) == Some(&c)
+                && chars.get(at + 2) == Some(&c)
+            {
+                closing = Some((c, true));
+                at += 3;
+            } else {
+                closing = Some((c, false));
+                at += 1;
+            }
             continue;
         }
         // Ruby's percent literals: `%q(...)`, `%w[...]`, `%(...)`.
         if language == "ruby" && c == '%' {
-            let mut open = at + 1;
-            if chars
-                .get(open)
-                .is_some_and(|kind| "qQwWiIrsx".contains(*kind))
-            {
-                open += 1;
-            }
-            let close = match chars.get(open).copied() {
-                Some('(') => Some(')'),
-                Some('[') => Some(']'),
-                Some('{') => Some('}'),
-                Some('<') => Some('>'),
-                Some(delim @ ('|' | '!' | '/')) => Some(delim),
-                _ => None,
-            };
-            if let Some(close) = close {
-                closing = Some(close);
-                at = open + 1;
+            if let Some((close, next_at)) = ruby_percent_literal(&chars, at) {
+                closing = Some((close, false));
+                at = next_at;
                 continue;
             }
         }
@@ -316,6 +320,27 @@ fn field_access_counts(code: &str, language: &str) -> std::collections::HashMap<
         }
     }
     fields
+}
+
+/// Ruby percent literal opener at `at` (`%q(...)`, `%w[...]`, `%(...)`):
+/// returns `(closing_delimiter, index_after_opener)`.
+fn ruby_percent_literal(chars: &[char], at: usize) -> Option<(char, usize)> {
+    let mut open = at + 1;
+    if chars
+        .get(open)
+        .is_some_and(|kind| "qQwWiIrsx".contains(*kind))
+    {
+        open += 1;
+    }
+    let close = match chars.get(open).copied() {
+        Some('(') => ')',
+        Some('[') => ']',
+        Some('{') => '}',
+        Some('<') => '>',
+        Some(delim @ ('|' | '!' | '/')) => delim,
+        _ => return None,
+    };
+    Some((close, open + 1))
 }
 
 /// Whether `word` is an identifier followed by one or more `.identifier`.
@@ -2463,7 +2488,7 @@ fn conservative_read_roots(
     let unknown = effects
         .as_ref()
         .is_some_and(|effects| effects.read.unknown.is_some());
-    let archive = archive_syntax(flags) || unknown;
+    let archive = archive_syntax(flags) || unknown || name == "opa";
     if matches!(name, "cp" | "scp" | "rsync") && !archive {
         return None;
     }
@@ -2608,7 +2633,9 @@ fn opa_test_roots(rest: &[String]) -> Option<Vec<String>> {
         } else if let Some((option, value)) = word.split_once('=') {
             if FILE_VALUED.contains(&option) {
                 roots.push(value.to_string());
-            } else if !VALUED.contains(&option) && !FLAGS.contains(&option) {
+            } else if !(VALUED.contains(&option)
+                || (FLAGS.contains(&option) && matches!(value, "true" | "false" | "1" | "0")))
+            {
                 return None;
             }
         } else if !FLAGS.contains(&word.as_str()) {

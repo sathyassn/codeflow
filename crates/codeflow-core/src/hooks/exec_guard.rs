@@ -548,6 +548,19 @@ fn runner_violations(
                 })
                 .flatten()
                 .map(|body| fetch_program_violation(levels.outward_actions, &body.command));
+            let filter_read = (!admitted && levels.secret_reads.is_active())
+                .then(|| super::agent_transport::filter_file_operand(command))
+                .flatten()
+                .map(|(filter, operand)| {
+                    Violation::new(
+                        "security.secret_reads",
+                        levels.secret_reads,
+                        format!(
+                            "output filter `{filter}` on a Git transport line names `{operand}`, reading a file instead of filtering transport output"
+                        ),
+                        crate::remedy::SECRET_SELECTION.remedy(),
+                    )
+                });
             bodies
                 .iter()
                 .flat_map(|body| {
@@ -567,6 +580,7 @@ fn runner_violations(
                     findings
                 })
                 .chain(fetch_program)
+                .chain(filter_read)
                 .chain(fetch_environment_violation(command, cwd, levels))
                 .collect()
         }

@@ -2661,6 +2661,13 @@ fn admitted_transport_output_through_text_filters_passes() {
         "git push origin task/agent-work 2>&1 | wc -l .netrc",
         "git fetch origin 2>&1 | head -5 ~/.aws/credentials",
         "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
+        "git push origin task/agent-work 2>&1 | grep -v '^remote:' .env",
+        "git push origin task/agent-work 2>&1 | grep -f .env '^remote:'",
+        "git push origin task/agent-work 2>&1 | grep -e '^remote:' .env",
+        "git push origin task/agent-work 2>&1 | head -5 .env",
+        "git push origin task/agent-work 2>&1 | wc -l .env",
+        "git push origin task/agent-work 2>&1 | wc --files0-from=.env",
+        "git push origin task/agent-work 2>&1 | tail -15 -- .env",
     ] {
         let found = verdict(&f.root, row);
         if !found
@@ -2732,6 +2739,7 @@ fn a_local_archive_runs_no_credential_helper() {
                 "git archive --remote origin -o x.tar HEAD",
                 "git archive --rem=origin HEAD > x.tar",
                 "git archive -o x.tar --remote=https://localhost/example/project.git HEAD",
+                "git archive \"$OPT\" HEAD > x.tar",
             ]),
             &mut wrong,
         );

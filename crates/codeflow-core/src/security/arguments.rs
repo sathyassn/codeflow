@@ -267,10 +267,7 @@ fn evaluate_rule(
                 && outward::interpreter_bodies(line).is_empty()
                 && (super::strict_readonly::certifies(spelled)
                     || super::readonly_probes::certifies_text_guard(spelled));
-            // The exception needs the run-time value itself to be the exit
-            // status: a `$?` only in quoted text never fills in a value.
-            let is_exit_status = word.text.contains("$?") || word.text.contains("${?}");
-            if !readonly_certified && !(is_exit_status && prints_exit_status_only(spelled)) {
+            if !readonly_certified {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
                     word.text
@@ -343,50 +340,6 @@ fn evaluate_rule(
         ));
     }
     reaches
-}
-
-/// Whether the only value the line fills in at run time is the exit status
-/// `$?` (or `${?}`), printed by `echo` or `printf` without a redirection:
-/// it is a number and reads nothing (false match of 28 December 2026,
-/// `make; echo exit=$?`). With the status taken out the line holds no other
-/// expansion, substitution or tilde, and every segment that uses it runs
-/// `echo` or `printf` as its first word with no `<` or `>`.
-fn prints_exit_status_only(line: &str) -> bool {
-    if !line.contains("$?") && !line.contains("${?}") {
-        return false;
-    }
-    if line
-        .replace("${?}", "0")
-        .replace("$?", "0")
-        .contains(['$', '`', '~'])
-    {
-        return false;
-    }
-    // The shell lexer must read at least one expansion that is exactly the
-    // status, and every spelling of `$?` on the line must be one: a `$?`
-    // in quotes, after a backslash or in a here-document is text, and the
-    // line is then judged as before (repair round of 28 December 2026).
-    let lexed = super::shell_lex::lex(line);
-    if lexed.opaque || lexed.current_shell {
-        return false;
-    }
-    let real: usize = lexed.commands.iter().flatten().map(|t| t.statuses).sum();
-    let spelled = line.matches("$?").count() + line.matches("${?}").count();
-    if real == 0 || real != spelled {
-        return false;
-    }
-    let segments: Vec<String> = crate::hooks::git_guard::expand_commands(line)
-        .into_iter()
-        .filter(|segment| segment.contains("$?") || segment.contains("${?}"))
-        .collect();
-    !segments.is_empty()
-        && segments.iter().all(|segment| {
-            let words = crate::hooks::git_guard::command_argv(segment);
-            words
-                .first()
-                .is_some_and(|program| matches!(program.as_str(), "echo" | "printf"))
-                && !segment.contains(['<', '>'])
-        })
 }
 
 /// What the quoted strings of a line reach where a shell or interpreter runs,
@@ -2012,32 +1965,44 @@ impl ProtectedNames {
 mod tests {
     use super::*;
 
-    /// Case 13, repair round: the exit-status exception holds only when the
-    /// shell lexer reads at least one expansion that is exactly `$?` and
-    /// every spelling of `$?` on the line is one. A `$?` in single quotes,
-    /// after a backslash, in an escaped double-quoted form or in a
-    /// here-document is text, so the parser gives no such expansion.
+    /// Case 13, repair round: exit-status echo/printf stays inside the
+    /// closed-world read-only certifier, so standalone and read-only-checked
+    /// `$?` / `${?}` pass while arbitrary preceding commands (`sort -o`,
+    /// `python3`, `make`, `chmod`, `mv`, `sed -i`, `printf -v`, `%b`) stay
+    /// refused.
     #[test]
     fn the_exit_status_exception_needs_a_real_status() {
         for line in [
             "echo exit=$?",
             "echo \"exit=$?\"",
             "echo \"exit=${?}\"",
-            "make; echo exit=$?",
+            "ls ui; echo exit=$?",
             "printf 'exit=%s\\n' $?",
         ] {
-            assert!(prints_exit_status_only(line), "should pass: {line}");
+            assert!(
+                super::super::strict_readonly::certifies(line),
+                "should pass: {line}"
+            );
         }
         for line in [
-            "echo '$?'",
-            "echo \\$?",
-            "echo \"\\$?\"",
-            "echo '${?}'",
-            "echo '$?' $?",
+            "echo \\$? `pwd`",
+            "echo '$?' ${PWD}",
+            "echo \"\\$?\" $(pwd)",
             "cat <<EOF\n$?\nEOF",
-            "true",
+            "make; echo exit=$?",
+            "python3 tool.py; echo exit=$?",
+            "sort -o .claude/settings.json Cargo.toml; echo $?",
+            "chmod 777 .claude/settings.json; echo $?",
+            "mv a .claude/settings.json; echo $?",
+            "sed -i 's/a/b/' .claude/settings.json; echo $?",
+            "printf -v X '%s' $?",
+            "git status; printf '%b' '\\x2eclaude' $?",
+            "echo() { python3 evil.py; }; true; echo $?",
         ] {
-            assert!(!prints_exit_status_only(line), "should refuse: {line}");
+            assert!(
+                !super::super::strict_readonly::certifies(line),
+                "should refuse: {line}"
+            );
         }
     }
 

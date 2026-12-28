@@ -157,13 +157,22 @@ fn sed_replacement_text_is_not_a_command_line() {
     );
     // The two grammars class an argument differently: GNU `sed` reads `''`
     // as the script and the replacement text as a file, BSD `sed` reads
-    // `''` as the backup suffix and the text as the script. The text is
-    // then read as before (repair round, 28 December 2026).
+    // `''` as the backup suffix and the text as the script. Putting an
+    // option (`-e`, `-f`, `-i`, `--expression`, `--file`, `--in-place`)
+    // after a non-option operand is similarly split across GNU and BSD
+    // `sed`, so it is refused.
     expect_blocked(
         &r.root,
         &[
             r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
             r"sed 's#x#node scripts/look.mjs#' -e p ui/package.json",
+            r"sed 's/a/b/' -ep ui/package.json",
+            r"sed 's/a/b/' --expression=p ui/package.json",
+            r"sed 's/a/b/' -f script.sed ui/package.json",
+            r"sed 's/a/b/' --file=script.sed ui/package.json",
+            r"sed 's/a/b/' -i ui/package.json",
+            r"sed 's/a/b/' --in-place ui/package.json",
+            r"sed 'w .git/hooks/pre-commit' -e p ui/package.json",
         ],
         &mut wrong,
     );
@@ -229,6 +238,8 @@ fn a_field_access_in_program_text_is_not_a_secret_file() {
             "node -e 'const k = theme.key; require(\"fs\").readFileSync(\"theme.key\")'",
             "ruby -e 'k = theme.key; puts File.read(\"theme.key\")'",
             "python3 - <<'EOF'\nk = theme.key\ns = open('theme.key').read()\nEOF",
+            // Triple-quoted Python string containing an inner quote before the name.
+            r#"python3 -c 's = """a " theme.key " b"""'"#,
         ],
         &mut wrong,
     );
@@ -335,6 +346,13 @@ fn a_test_pattern_below_a_contained_folder_passes() {
         format!("node --test \"{root}/conf/**/*.test.mts\""),
         // The last part names a startup file.
         format!("node --test \"{root}/src/**/.zshrc\""),
+        // Oversized recursive globs whose last segment can match startup names.
+        "rm -rf src/**".to_string(),
+        "rm -rf src/**/*".to_string(),
+        "rm -rf src/**/*rc".to_string(),
+        "rm -rf src/**/*.fish".to_string(),
+        "rm -rf src/**/*.ps1".to_string(),
+        "rm -rf src/**/.[ebz]*".to_string(),
     ];
     let refused: Vec<&str> = refused.iter().map(String::as_str).collect();
     expect_refused(&r.root, "security.shell_startup", &refused, &mut wrong);
@@ -357,9 +375,10 @@ fn a_test_pattern_below_a_contained_folder_passes() {
 
 #[test]
 fn echo_of_the_exit_status_passes_the_strict_text_rule() {
-    // Case 13: `$?` printed by echo or printf is a number and reads nothing.
-    // Every other variable, a redirection and any other program keep the
-    // strict text rule.
+    // Case 13: `$?` / `${?}` printed by echo or printf passes when standalone
+    // or preceded only by certified read-only checks. Any uncertified
+    // preceding command (including interpreters and writers), any other
+    // variable, a redirection or unsafe printf flag keeps the strict rule.
     let r = repo();
     let mut wrong = Vec::new();
     for row in [
@@ -367,7 +386,6 @@ fn echo_of_the_exit_status_passes_the_strict_text_rule() {
         "echo \"exit=$?\"",
         "echo \"exit=${?}\"",
         "ls ui; echo exit=$?",
-        "python3 tool.py; echo exit=$?",
         "printf 'exit=%s\\n' $?",
     ] {
         let found = exec_strict(&r.root, row);
@@ -383,6 +401,17 @@ fn echo_of_the_exit_status_passes_the_strict_text_rule() {
         "echo ~+ $?",
         "python3 tool.py $?",
         "echo exit=$?; cat $PWD/x",
+        // Returned to refused: cannot allow arbitrary preceding commands
+        // without opening a hole in the strict text rule.
+        "python3 tool.py; echo exit=$?",
+        "make; echo exit=$?",
+        "sort -o .claude/settings.json Cargo.toml; echo $?",
+        "chmod 777 .claude/settings.json; echo $?",
+        "mv a .claude/settings.json; echo $?",
+        "sed -i 's/a/b/' .claude/settings.json; echo $?",
+        "printf -v X '%s' $?",
+        "git status; printf '%b' '\\x2eclaude' $?",
+        "echo() { python3 evil.py; }; true; echo $?",
         // Repair round: a `$?` that is only quoted or escaped text is no
         // exit status; the run-time value must be the status itself.
         "echo \\$? `pwd`",
@@ -441,6 +470,18 @@ fn opa_test_reads_only_its_folders() {
             "opa test policies/opa -d secrets/opa",
             "opa test -v policies/opa --data secrets/opa/id_rsa -r x",
             "opa test policies/opa --data=secrets/opa",
+            // Neighbours: recursive directory reads without `-r`, attached
+            // short options, unknown options alongside file options, and
+            // other `opa` subcommands.
+            "opa test secrets/opa",
+            "opa test -v policies/opa -s secrets/opa",
+            "opa test policies/opa -ssecrets/opa",
+            "opa test policies/opa -dsecrets/opa",
+            "opa test policies/opa --capabilities=secrets/opa",
+            "opa test policies/opa --bundle=secrets/opa",
+            "opa test policies/opa --schema=secrets/opa --unknown",
+            "opa eval -d secrets/opa 'data'",
+            "opa check secrets/opa",
         ],
         &mut wrong,
     );

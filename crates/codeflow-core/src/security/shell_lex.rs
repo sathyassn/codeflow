@@ -48,10 +48,6 @@ pub(crate) struct Token {
     /// The word runs straight into a `(`: a zsh or ksh pattern group
     /// (`pyth(o)n3`, `@(a|b)`) or a function name, never plain text.
     pub(crate) grouped: bool,
-    /// How many expansions in the word are exactly the exit status, `$?`
-    /// or `${?}`, as the lexer reads them: quoted or escaped text that
-    /// spells `$?` is not counted.
-    pub(crate) statuses: usize,
 }
 
 impl Token {
@@ -666,9 +662,6 @@ impl Lexer {
             {
                 self.at += 1;
                 token.complex = true;
-                if c == '?' {
-                    token.statuses += 1;
-                }
                 token.text.push('$');
                 token.text.push(c);
             }
@@ -720,9 +713,6 @@ impl Lexer {
                         token.params.push(name.to_string());
                     } else {
                         token.complex = true;
-                        if body == "?" {
-                            token.statuses += 1;
-                        }
                     }
                     token.text.push_str("${");
                     token.text.push_str(&body);

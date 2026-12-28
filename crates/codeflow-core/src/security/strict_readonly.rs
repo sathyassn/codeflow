@@ -431,6 +431,10 @@ fn parse_dollar(chars: &[char], at: &mut usize) -> Option<Atom> {
         }
         '{' => {
             *at += 1;
+            if chars.get(*at) == Some(&'?') && chars.get(*at + 1) == Some(&'}') {
+                *at += 2;
+                return Some(Atom::ExitStatus);
+            }
             let name = parse_ident(chars, at)?;
             if chars.get(*at) != Some(&'}') {
                 return None;
@@ -668,6 +672,9 @@ impl<'a> Parser<'a> {
             "echo" => {
                 self.validate_echo(args, in_for_body, in_pipeline, prev_sep, at_final_command)
             }
+            "printf" => {
+                self.validate_printf(args, in_for_body, in_pipeline, prev_sep, at_final_command)
+            }
             other if !in_for_body => validate_readonly_check(other, args),
             _ => false,
         }
@@ -724,7 +731,10 @@ impl<'a> Parser<'a> {
         if in_pipeline && any_exit_status {
             return false;
         }
-        if !in_for_body && any_exit_status && (!at_final_command || prev_sep != Some(Sep::Semi)) {
+        if !in_for_body
+            && any_exit_status
+            && (!at_final_command || !matches!(prev_sep, None | Some(Sep::Semi)))
+        {
             return false;
         }
         if args.first().is_some_and(|word| word.starts_with_dash()) {
@@ -750,6 +760,76 @@ impl<'a> Parser<'a> {
         }
         true
     }
+
+    fn validate_printf(
+        &self,
+        args: &[&Word],
+        in_for_body: bool,
+        in_pipeline: bool,
+        prev_sep: Option<Sep>,
+        at_final_command: bool,
+    ) -> bool {
+        let Some((format, rest)) = args.split_first() else {
+            return false;
+        };
+        let Some(format_text) = format.literal_text() else {
+            return false;
+        };
+        if format_text.starts_with('-') || !safe_printf_format(&format_text) {
+            return false;
+        }
+        let any_exit_status = rest.iter().any(|word| word.has_exit_status());
+        if in_pipeline && any_exit_status {
+            return false;
+        }
+        if !in_for_body
+            && any_exit_status
+            && (!at_final_command || !matches!(prev_sep, None | Some(Sep::Semi)))
+        {
+            return false;
+        }
+        for arg in rest {
+            let has_exit = arg.has_exit_status();
+            for atom in &arg.atoms {
+                match atom {
+                    Atom::Var(name) => {
+                        if !self.active_for_vars.iter().any(|active| active == name) {
+                            return false;
+                        }
+                    }
+                    Atom::ExitStatus => {}
+                    Atom::Bare(s) | Atom::Single(s) | Atom::DoubleLiteral(s) => {
+                        if has_exit && (s.contains('/') || s.contains('\\')) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+}
+
+/// Safe `printf` format strings: plain text, `%%`, `%s`, `%d`, `%i`, `%u`,
+/// and `\n` / `\t` escapes only (rejects `%b`, `%q`, `%n`, `\x`, octal, etc.).
+fn safe_printf_format(fmt: &str) -> bool {
+    let mut chars = fmt.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => {
+                if !matches!(chars.next(), Some('%' | 's' | 'd' | 'i' | 'u')) {
+                    return false;
+                }
+            }
+            '\\' => {
+                if !matches!(chars.next(), Some('n' | 't')) {
+                    return false;
+                }
+            }
+            _ => {}
+        }
+    }
+    true
 }
 
 fn valid_for_var(name: &str) -> bool {

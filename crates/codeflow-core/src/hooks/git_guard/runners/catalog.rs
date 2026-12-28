@@ -49,8 +49,11 @@ const LOCAL_ARCHIVE: &str = "archive:local";
 /// December 2026). Anything else reads as contacting.
 fn archive_stays_local(rest: &[String]) -> bool {
     !rest.iter().any(|word| {
+        if crate::hooks::git_guard::unresolved_word(word) {
+            return true;
+        }
         let option = word.split_once('=').map_or(word.as_str(), |(name, _)| name);
-        option.len() > 2 && "--remote".starts_with(option)
+        option.len() > 2 && ("--remote".starts_with(option) || "--exec".starts_with(option))
     })
 }
 
