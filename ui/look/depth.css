@@ -19,6 +19,11 @@
   --cf-tone-control-hover: color-mix(in oklab, var(--r-surface-raised), var(--r-text-muted) 5%);
   --cf-tone-control-press: color-mix(in oklab, var(--r-surface-raised), var(--r-text-muted) 14%);
   --cf-press-in: color-mix(in srgb, var(--cf-text) 8%, transparent);
+  /* The menu is a step deeper than the page. The place you are in is a pale step of the main colour. */
+  --cf-menu-step: 5%;
+  --cf-tone-menu: color-mix(in oklab, var(--cf-tone-ground), var(--r-text-muted) var(--cf-menu-step));
+  --cf-tone-here: color-mix(in oklab, var(--cf-tone-menu), var(--cf-accent) 13%);
+  --cf-dots: color-mix(in srgb, var(--cf-line-strong) 45%, transparent);
   /* In: a veil, so a well goes in on whatever it is cut into. The solid twin is for things that scroll over others. */
   --cf-tone-in:       color-mix(in srgb, var(--r-text-muted) 9%, transparent);
   --cf-tone-in-solid: color-mix(in oklab, var(--r-surface-subtle), var(--r-text-muted) 5%);
@@ -44,11 +49,11 @@
   --cf-lip:  rgb(255 255 255 / .7);
   --cf-edge-ink: rgb(255 255 255 / .16);
   /* Shade: near black with a trace of the theme's ink. The four parts below are all the shadow there is. */
-  --cf-shade: color-mix(in oklab, var(--cf-text) 40%, #000);
-  --cf-shade-1: color-mix(in srgb, var(--cf-shade) 5%, transparent);
-  --cf-shade-2: color-mix(in srgb, var(--cf-shade) 8%, transparent);
-  --cf-shade-3: color-mix(in srgb, var(--cf-shade) 13%, transparent);
-  --cf-shade-4: color-mix(in srgb, var(--cf-shade) 21%, transparent);
+  --cf-shade: color-mix(in oklab, var(--r-text-muted) 62%, #000);
+  --cf-shade-1: color-mix(in srgb, var(--cf-shade) 4%, transparent);
+  --cf-shade-2: color-mix(in srgb, var(--cf-shade) 6%, transparent);
+  --cf-shade-3: color-mix(in srgb, var(--cf-shade) 9%, transparent);
+  --cf-shade-4: color-mix(in srgb, var(--cf-shade) 13%, transparent);
 
   --cf-scrim-side:  color-mix(in srgb, var(--cf-shade) 24%, transparent);
   --cf-scrim-block: color-mix(in srgb, var(--cf-shade) 42%, transparent);
@@ -87,9 +92,11 @@
   --cf-tone-control-hover: color-mix(in srgb, var(--cf-text) 9%, transparent);
   --cf-tone-control-press: rgb(0 0 0 / .2);
   --cf-press-in: rgb(0 0 0 / .2);
+  --cf-tone-menu: color-mix(in oklab, var(--r-canvas), #000 15%);
+  --cf-tone-here: color-mix(in oklab, var(--r-canvas), var(--cf-accent) 17%);
   --cf-tone-in:       rgb(0 0 0 / .24);
   --cf-tone-in-solid: color-mix(in oklab, var(--r-canvas), #000 17%);
-  --cf-tone-track:    rgb(0 0 0 / .42);
+  --cf-tone-track:    color-mix(in srgb, var(--r-text-muted) 24%, transparent);
   --cf-tone-input:    rgb(0 0 0 / .26);
 
   --cf-line:         color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 25%);
@@ -101,11 +108,14 @@
   --cf-edge: rgb(255 255 255 / .07);
   --cf-lip:  rgb(255 255 255 / .05);
   --cf-edge-ink: rgb(255 255 255 / 0);
-  --cf-shade: #000;
-  --cf-shade-1: rgb(0 0 0 / .28); --cf-shade-2: rgb(0 0 0 / .36); --cf-shade-3: rgb(0 0 0 / .46); --cf-shade-4: rgb(0 0 0 / .6);
+  --cf-shade: color-mix(in oklab, var(--r-canvas) 45%, #000);
+  --cf-shade-1: color-mix(in srgb, var(--cf-shade) 22%, transparent); --cf-shade-2: color-mix(in srgb, var(--cf-shade) 28%, transparent); --cf-shade-3: color-mix(in srgb, var(--cf-shade) 36%, transparent); --cf-shade-4: color-mix(in srgb, var(--cf-shade) 46%, transparent);
   --cf-shadow-track: inset 0 0 0 1px color-mix(in srgb, var(--cf-text) 11%, transparent);
   --cf-scrim-side: rgb(0 0 0 / .46); --cf-scrim-block: rgb(0 0 0 / .64);
 }
+
+/* The ground of Clear is paler than that of the other themes, so its menu goes a step further. */
+[data-cf-look="clear"][data-cf-theme="light"] { --cf-menu-step: 7.5%; }
 
 /* ---------- 3. The names every screen uses today. Set on body, so the theme's own values above stay the source. ---------- */
 [data-cf-theme] {
@@ -142,7 +152,7 @@
 .cf-side  { background: var(--cf-tone-float); box-shadow: var(--cf-shadow-side); }
 .cf-block { background: var(--cf-tone-block); box-shadow: var(--cf-shadow-block); }
 .cf-ctl   { background: var(--cf-tone-control); box-shadow: var(--cf-shadow-control); border: 0; }
-.cf-ink   { background: var(--cf-text); color: var(--cf-tone-card); box-shadow: var(--cf-shadow-ink); border: 0; }
+.cf-ink   { background: var(--cf-fill); color: var(--cf-tone-card); box-shadow: var(--cf-shadow-ink); border: 0; }
 .cf-seat  { background: var(--cf-tone-up); box-shadow: var(--cf-shadow-seat); }
 .cf-scrim-side { background: var(--cf-scrim-side); } .cf-scrim-block { background: var(--cf-scrim-block); }
 /* The chosen part of a switch stands up out of its track and stays there. */
@@ -189,7 +199,7 @@
 /* ---------- 9. Paper is flat ---------- */
 @media print {
   [data-cf-theme][data-cf-theme][data-cf-theme] {
-    --cf-tone-ground: #fff; --cf-tone-flat: #fff; --cf-tone-card: #fff; --cf-tone-up: #fff; --cf-tone-float: #fff; --cf-tone-block: #fff;
+    --cf-tone-ground: #fff; --cf-tone-flat: #fff; --cf-tone-card: #fff; --cf-tone-up: #fff; --cf-tone-float: #fff; --cf-tone-block: #fff; --cf-tone-menu: #fff; --cf-tone-here: #f3f4f6; --cf-dots: transparent;
     --cf-tone-control: #fff; --cf-tone-input: #fff; --cf-tone-in: #f3f4f6; --cf-tone-in-solid: #f3f4f6; --cf-tone-track: #d9dce1;
     --cf-line: #d5d8dd; --cf-line-strong: #b4b9c1; --cf-line-control: #757c88; --cf-ring: #c9ccd2; --cf-ring-up: #c9ccd2; --cf-ink-muted: #4c5563;
     --cf-shadow-in: none; --cf-shadow-well: none; --cf-shadow-track: none; --cf-shadow-input: 0 0 0 1px #757c88; --cf-shadow-flat: 0 0 0 1px #c9ccd2; --cf-shadow-card: 0 0 0 1px #c9ccd2; --cf-shadow-up: 0 0 0 1px #757c88;
@@ -197,5 +207,5 @@
     --cf-shadow-seat: none; --cf-shadow-ink: none; --cf-shadow-bar: none; --cf-scrim-side: transparent; --cf-scrim-block: transparent;
   }
   /* Clear in light, whatever the screen shows; a tool that has no print rules of its own is readable too. */
-  [data-cf-theme][data-cf-theme][data-cf-theme] { --cf-text: var(--cf-print-text); --cf-accent-ink: var(--cf-print-accent-ink); --cf-positive: var(--cf-print-positive); --cf-warning: var(--cf-print-warning); --cf-warning-soft: var(--cf-print-warning-soft); --cf-danger: var(--cf-print-danger); --cf-danger-soft: var(--cf-print-danger-soft); --cf-info: var(--cf-print-info); --cf-info-soft: var(--cf-print-info-soft); }
+  [data-cf-theme][data-cf-theme][data-cf-theme] { --cf-text: var(--cf-print-text); --cf-fill: var(--cf-print-text); --cf-accent-ink: var(--cf-print-accent-ink); --cf-positive: var(--cf-print-positive); --cf-warning: var(--cf-print-warning); --cf-warning-soft: var(--cf-print-warning-soft); --cf-danger: var(--cf-print-danger); --cf-danger-soft: var(--cf-print-danger-soft); --cf-info: var(--cf-print-info); --cf-info-soft: var(--cf-print-info-soft); }
 }

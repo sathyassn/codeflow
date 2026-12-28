@@ -10,6 +10,8 @@
   --cf-fs-5: calc(22px * var(--cf-tx, 1)); --cf-fs-6: calc(26px * var(--cf-tx, 1)); --cf-fs-7: calc(32px * var(--cf-tx, 1)); --cf-fs-8: calc(46px * var(--cf-tx, 1));
   --cf-dur-1: 140ms; --cf-dur-2: 220ms; --cf-ease: cubic-bezier(.2, .7, .2, 1);
   --cf-row: 44px; --cf-pad: 18px; --cf-gap: 14px;
+  /* Between two groups: a step more than between two things in one group. It follows the density. */
+  --cf-gap-group: calc(var(--cf-gap) + 6px);
   --cf-chosen-face: var(--cf-tone-up); --cf-chosen-shadow: 0 1px 2px var(--cf-shade-3), 0 2px 5px -1px var(--cf-shade-2);
 }
 [data-cf-theme="dark"] { --cf-chosen-face: color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 30%); }
@@ -19,7 +21,7 @@
 /* The values the sheets wrote as literals until now, one token each, today's value. On :root too, so that
    spacing and sizes hold on a page that sets no theme. */
 :root, [data-cf-theme] {
-  --cf-fw-regular: 400; --cf-fw-medium: 500; --cf-fw-semibold: 600; --cf-fw-bold: 700;
+  --cf-fw-regular: 400; --cf-fw-medium: 430; --cf-fw-semibold: 500; --cf-fw-bold: 700;
   --cf-fs-x-1: 10px; --cf-fs-x-2: 13px; --cf-fs-x-3: 13.5px; --cf-fs-x-4: 28px; --cf-fs-x-5: 46px;
   --cf-fs-x-em-1: .92em;
   --cf-fs-x-vw-1: 4.4vw;
@@ -48,5 +50,5 @@
   /* The top bar in its solid form, and the pressed dark button. */
   --cf-on-bar: #fff; --cf-on-bar-line: rgb(255 255 255 / .5); --cf-shade-press: rgb(0 0 0 / .3);
   /* Paper: Clear in light, whatever the screen shows. scripts/look.mjs takes them from themes/clear.json. */
-  --cf-print-ground: #fff; --cf-print-text: #14161a; --cf-print-accent-ink: #4338ca; --cf-print-positive: #227848; --cf-print-warning: #955200; --cf-print-warning-soft: #fdf1d8; --cf-print-danger: #c02b25; --cf-print-danger-soft: #fde9e7; --cf-print-info: #1c5bd0; --cf-print-info-soft: #e5edfd;
+  --cf-print-ground: #fff; --cf-print-text: #1c2d34; --cf-print-accent-ink: #2a6d89; --cf-print-positive: #227848; --cf-print-warning: #955200; --cf-print-warning-soft: #fdf1d8; --cf-print-danger: #c02b25; --cf-print-danger-soft: #fde9e7; --cf-print-info: #256d8b; --cf-print-info-soft: #ddeef7;
 }

@@ -24,12 +24,12 @@
   "mark": 8
  },
  "light": {
-  "surface-subtle": "#efede6",
-  "canvas": "#f7f5ef",
-  "surface": "#fbfaf6",
+  "surface-subtle": "#faf9f5",
+  "canvas": "#fcfbf9",
+  "surface": "#fdfdfb",
   "surface-raised": "#ffffff",
   "surface-overlay": "#ffffff",
-  "text": "#1a1c18",
+  "text": "#232621",
   "text-muted": "#5a6052",
   "border": "#e6e3d9",
   "border-strong": "#d0ccbe",
@@ -74,6 +74,7 @@
   "warning-fill": "#e89611",
   "danger-fill": "#dc3b34",
   "info-fill": "#2f6fe4",
+  "fill": "#232621",
   "bar": "#8b2a66"
  },
  "dark": {
@@ -82,7 +83,7 @@
   "surface": "#151815",
   "surface-raised": "#181b18",
   "surface-overlay": "#1f231f",
-  "text": "#ecefe9",
+  "text": "#e6eae3",
   "text-muted": "#a6ad9f",
   "border": "#272b26",
   "border-strong": "#3b413a",
@@ -127,6 +128,7 @@
   "warning-fill": "#e9a02a",
   "danger-fill": "#ef5d54",
   "info-fill": "#5a94f5",
+  "fill": "#e6eae3",
   "bar": "#5c1a44"
  }
 }
