@@ -3660,7 +3660,7 @@ FINDING = re.compile(
 CI_RANGE = re.compile(r"^codeflow ci: range \S+ \(.*\) \u2014 \d+ non-merge commit", re.MULTILINE)
 CI_CLEAN = re.compile(r"^codeflow ci: (?:clean \u2014 |ok Passed: )", re.MULTILINE)
 CI_WARNINGS = re.compile(
-    r"^codeflow ci: (?:! Warning: )?(\d+) warning\(s\) only (?:\u2014 |; )proceeding",
+    r"^codeflow ci: (?:! Warning: )?(\d+) warning\(s\) only(?: \u2014 |; )proceeding",
     re.MULTILINE,
 )
 CI_FAILED = re.compile(
