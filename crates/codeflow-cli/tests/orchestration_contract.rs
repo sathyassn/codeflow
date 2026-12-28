@@ -1400,7 +1400,7 @@ fn quality_contract_pins_evidence_coverage_and_ui() {
         "failing or missing gate cannot be overridden by model consensus",
         "A **gate** is the verification check",
         "missing *job* evidence, not a failed check",
-        // TSK-184: one parallel field list; the batch candidate is gated once.
+        // TSK-184: one parallel field list; the full gate is not per batch.
         "PARALLEL_TASKS:",
         "OWNER_BRANCH_WORKTREE:",
         "HOTSPOT_OWNER:",

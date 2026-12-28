@@ -121,9 +121,8 @@ alone cannot establish behavior, risk, or completeness. For a code change,
 commands, paste their real summaries, and state their scope. A builder
 pastes its targeted tests and its `codeflow test --mode quick` run,
 targeted meaning the checks that read what changed, each with revision and
-command. A push runs no test, so it is never this evidence. The full gate runs once on the landing candidate:
-the primary links it in each member's PR when the batch lands, and a
-standalone PR runs it as its own candidate. Cite a gate run by its run id
+command. A push runs no test, so it is never this evidence. The full gate runs nightly and before the merge into `main`, never for
+each candidate: the pull request into `main` cites it. Cite a gate run by its run id
 and revision from its durable home (the CodeFlow home's `gate-runs`
 directory, outside any worktree), so the citation still resolves after the
 worktree and its `target/` are removed. Report measured coverage TOTALs,

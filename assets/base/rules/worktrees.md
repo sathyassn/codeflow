@@ -227,11 +227,11 @@ heads on a candidate from the line tip in dependency order, returns a head
 that conflicts to its task, and inspects each landing merge: a clean merge
 does not reopen unit
 review; a hand-resolved product hunk returns its task to a whole-unit
-review at its new head (cf-method "Land in batches" where installed). Then
-one full gate runs on the exact candidate
-and is attached to the PRs it covers; a standalone PR is its own
-candidate. Decide a red gate by "When a check fails or an issue turns up"
-(`workflow-discipline.md`). On green the line moves to a tree equal to the
-gated candidate. Generated files are regenerated, never hand-merged. Rebase task branches,
+review at its new head (cf-method "Land in batches" where installed). The candidate
+lands on each member's targeted tests, quick gate and review;
+the full gate runs nightly and before the merge into `main`, never for each candidate.
+Decide a red check by "When a check fails or an issue turns up"
+(`workflow-discipline.md`). The line then moves to a tree equal to the
+candidate. Generated files are regenerated, never hand-merged. Rebase task branches,
 never a shared integration branch; use `codeflow integrate` where no PR
 path exists.

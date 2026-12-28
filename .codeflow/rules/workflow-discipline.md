@@ -243,9 +243,7 @@ mutation testing, or project-owned architecture fitness checks only from the
 orchestrator's evidence triggers; `none selected` is valid and is written
 nowhere per task, and normal scenario coverage remains mandatory. Builders
 run targeted tests as they go and `codeflow test --mode quick` once before
-ready, and cite them with the revision and the command; the full gate runs once on each exact landing candidate,
-which carries every PR ready when its line lands, and a standalone PR is its
-own candidate. Gates, full ones included, run in parallel as host capacity
+ready, and cite them with the revision and the command; the full gate runs nightly and before the merge into `main`, never for each candidate. Gates, full ones included, run in parallel as host capacity
 allows. Adopted push and CI
 gates still run, and no run reuses the result of an earlier one.
 The project's policy sets a gate's level.

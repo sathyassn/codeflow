@@ -352,7 +352,7 @@ key = "build"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "build"
-action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. The full gate belongs to the landing candidate."
+action = "Honor the task band. Prove fixes fail before and pass after. Mark breaking commits. Merge in the target before review. Run targeted tests and `codeflow test --mode quick`. Full gates run nightly and before merges to main."
 see = [
   { target = "cf-develop", must_open = true, reason = "build, verification and naming" },
   { target = "cf-method/references/workflow-lifecycle.md", section = "Planned work keeps to its band" },
@@ -363,7 +363,7 @@ key = "build"
 group = "delivery"
 tiers = ["minimal"]
 when = "build"
-action = "Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full gate belongs to the landing candidate."
+action = "Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. Full gates run nightly and before merges to main."
 see = [{ target = ".codeflow/rules/workflow-discipline.md", section = "Write only what earns its keep" }]
 
 [[moment]]
@@ -462,7 +462,7 @@ key = "land"
 group = "delivery"
 tiers = ["standard", "full"]
 when = "land a batch"
-action = "One ordered batch of all ready PRs per line. Re-review hand-resolved product hunks. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it."
+action = "One ordered batch of all ready PRs per line. Re-review hand-resolved product hunks. No full gate per batch. Red: diagnose first; drop a member only when evidence blames it."
 see = [{ target = "cf-method", section = "Managing a body of work", must_open = true, reason = "landing modes and drift control" }]
 
 [[moment]]
@@ -470,7 +470,7 @@ key = "land"
 group = "delivery"
 tiers = ["minimal"]
 when = "land a batch"
-action = "One batch per line, all ready PRs in order. Gate the exact candidate. Red: diagnose first; drop a member only when evidence blames it."
+action = "One batch per line, all ready PRs in order. No full gate per batch. Red: diagnose first; drop a member only when evidence blames it."
 see = [{ target = ".codeflow/rules/git-rules.md", section = "Bodies of work" }]
 
 [[moment]]

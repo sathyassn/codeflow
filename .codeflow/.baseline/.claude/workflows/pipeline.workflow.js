@@ -264,7 +264,7 @@ const STAGES = {
       'Run the affected targeted checks, then `codeflow test --mode essential --strict` when a target in `.codeflow/test-config.json` defines an `essential` mode, else `codeflow test --mode quick --strict`; say which ran and report the exact exit code as a finding; a nonzero exit is changes_requested unless each failed test is settled. `--strict` makes a NoTargets run (the loud "nothing to run" banner — zero tests executed) exit non-zero: a no-op is not-verified, report it as changes_requested, never approved.',
       `Then check every acceptance criterion one by one, citing evidence per criterion in findings:\n${CRITERIA}`,
       SETTLED,
-      "Verdict 'approved' only when targeted checks and that gate ran green or each failure is settled (never on a NoTargets/no-op run) and every criterion is met or settled. The primary runs the full gate once on the exact landing candidate.",
+      "Verdict 'approved' only when targeted checks and that gate ran green or each failure is settled (never on a NoTargets/no-op run) and every criterion is met or settled. The full gate runs nightly and before the merge into `main`, never for each candidate.",
     ].filter(Boolean).join('\n\n'),
   },
 };

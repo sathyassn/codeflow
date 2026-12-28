@@ -91,7 +91,7 @@ assurance.
       `codeflow test --mode essential --only <target>`),
       `codeflow test --mode quick` once before ready (a push runs
       no test) and `codeflow validate --docs`, each cited with revision and
-      command. The full gate runs once on the landing candidate. Run a
+      command. The full gate runs nightly and before the merge into `main`. Run a
       property, mutation or fitness check only where verification-selection
       earns it.
 6. Report completion: first the result for its consumer and what still
