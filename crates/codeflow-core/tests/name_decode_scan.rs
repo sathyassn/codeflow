@@ -835,6 +835,14 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
+    // The config entry name only words the reason readiness is not read; the entry already counted as a promisor remote, and a name that is not UTF-8 shows the generic remote.<name>.promisor.
+    (
+        "codeflow-core/src/workgraph/readiness.rs",
+        "partial_clone",
+        "name",
+        1,
+        "display",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -7232,6 +7240,30 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         1,
         "display",
+    ),
+    // A commit that cannot be read here gives None, which hands the verdict to the spawned git cherry; the in-process walk only rules ranges out and never proves a landing.
+    (
+        "crates/codeflow-core/src/workgraph/readiness.rs",
+        "could_be_patch_equivalent_within",
+        "obtain-absent:find_commit",
+        2,
+        "unproven",
+    ),
+    // An ancestry read that fails is taken as not an ancestor, so the tip must still be proven landed by git cherry; a failed read never makes a tip landed.
+    (
+        "crates/codeflow-core/src/workgraph/readiness.rs",
+        "landed_within",
+        "obtain-absent:descendant_of",
+        1,
+        "unproven",
+    ),
+    // A history that cannot be read to the end gives no shared digests, and the range is then walked in full; the verdict is the same either way.
+    (
+        "crates/codeflow-core/src/workgraph/readiness.rs",
+        "reachable_digests",
+        "obtain-absent:find_commit",
+        1,
+        "unproven",
     ),
 ];
 
