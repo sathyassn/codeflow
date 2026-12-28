@@ -2,8 +2,8 @@
 
 This is the one narrative of how work moves from a request to `main`: plan
 once when a brief or spec is broken down, one PR per task with its record,
-one holistic review, continuous landing in batches, and the full gate
-nightly and before the merge into `main`. The rule map, the stage skills and the rule files point here instead
+one holistic review, continuous landing in batches, each checked as the combined version,
+and the full test nightly. The rule map, the stage skills and the rule files point here instead
 of restating the flow. Where durable tracking is not active (the standard and
 minimal tiers), the same flow runs with the harness's tracked unit in place
 of the task record.
@@ -217,7 +217,7 @@ reviewer; another task's criteria are never changed from this PR.
  a hand-resolved product hunk returns its task to review
        |
        v
- <each member's checks and review hold>
+ <the combined candidate is checked>
        | green                          | red
        v                                v
  integration line advances        diagnose first
@@ -243,16 +243,18 @@ reviewer; another task's criteria are never changed from this PR.
   command, in the task PR. The pace of planned work is set in
   [the workflow lifecycle](workflow-lifecycle.md) "Planned work moves at
   speed".
-  The full gate runs nightly and before the merge into `main`, never for
-  each candidate; the pull request into `main` cites it.
+  The candidate, the combined version itself, is checked before the line
+  moves (`codeflow integrate`, or the line pull request's hosted checks);
+  the members' own checks do not replace that. No full test is owed for
+  each candidate; the full test runs nightly.
 - Before review, merge the latest head of the task's declared target into its
   branch and resolve conflicts on the task branch
   (`.codeflow/rules/worktrees.md` "Where a branch starts").
 - Batch landing (candidate order, the red-gate diagnosis, which merges
   reopen review) is stated once in the `cf-method` skill, "Managing a body
   of work".
-- The pull request into `main` cites the full gate by its run id and
-  revision from its durable home, and the review verdict lives on the PR, so the evidence survives the
+- A pull request cites each gate it owes by its run id and revision from
+  its durable home, and the review verdict lives on the PR, so the evidence survives the
   cleanup of worktrees and build directories.
 - Nothing polls by default. A builder's PR carries its cited evidence and the
   primary reads hosted results once at batch assembly. A bounded wait applies
@@ -320,7 +322,7 @@ a material finding and a nit.
                 task record with status and criteria,       (with the security lens when
                 acceptance block, PR body with evidence      hooks, guards, policy, CI,
                                                              credentials or deps change)
- land           candidate SHA, each member's check          primary; other lineage when
+ land           candidate SHA, the candidate's check        primary; other lineage when
                 evidence, landing merge on the line,        a hand-resolved product hunk
                 cleanup with merge proof                     returns the task to a whole-
                                                              unit review; a path two

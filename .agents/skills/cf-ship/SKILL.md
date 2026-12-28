@@ -88,9 +88,10 @@ description: Land finished work (docs and capability updates, then a PR through 
    [PR checks](references/pr-checks.md#red-or-stuck-checks). The primary merges a
    green, reviewed PR into an `integration/` branch no protected-branch policy
    covers (`main`, `master`, `.codeflow/policy.json` globs) without fast
-   forward or with `codeflow integrate <branch> --into <target>`, once each member's targeted tests,
-   quick gate and review are green; the full gate runs nightly and before
-   the merge into `main`, never for each batch. A protected
+   forward or with `codeflow integrate <branch> --into <target>`, once the candidate's own checks are
+   green on its exact head (`codeflow integrate` runs every target; a pull
+   request runs its required checks); no full test is owed for each batch
+   beyond them. A protected
    target, including a protected `integration/` glob, is reported ready (on local evidence only as `pr-evidence.md`
    allows) and **merged by a human**, through the PR or
    `codeflow integrate`. An agent never merges into a protected target: no

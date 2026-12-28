@@ -34,6 +34,5 @@ its PR body show:
   evidence required in
   [irreversible actions](irreversible.md); without it, the action was not executed.
 
-Apply only the gates relevant to the mode. A batch lands on each member's targeted tests, quick gate and review; the
-full gate runs nightly and before the merge into `main`, never for each
-batch.
+Apply only the gates relevant to the mode. A batch lands only when the candidate, the combined version itself, passes
+its checks; green task branches alone are not enough.

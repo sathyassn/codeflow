@@ -430,7 +430,7 @@ fn the_failed_in_practice_rules_are_pinned_always_rules() {
         "Only the operator adds process.",
         "Plan once, at the breakdown.",
         "CodeFlow ADR-0076",
-        "full gates run nightly and before merges to main",
+        "the full test runs nightly, not per batch",
         "red: diagnose first; drop a member only when evidence blames it",
         "the PR stays draft until its required evidence exists",
         "work-start check first (identity, intent-match, currency)",

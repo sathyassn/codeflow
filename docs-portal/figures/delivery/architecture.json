@@ -38,12 +38,12 @@
     ],
     "facts": [
       {
-        "claim": "a batch candidate lands on each member's checks and review",
+        "claim": "the primary checks the candidate as the combined version",
         "source": "docs/delivery.md#architecture",
         "derive": "the primary bullet",
         "check": {
           "kind": "contains",
-          "text": "The candidate lands on each member's targeted tests, quick gate and review;"
+          "text": "It checks the candidate, the combined version itself"
         },
         "value": true
       },
@@ -640,7 +640,7 @@
         [
           "gate",
           "the primary",
-          "checks each member's targeted tests, quick gate and review; no full gate runs for a batch; red is diagnosed before any member is dropped"
+          "checks the candidate as the combined version; red is diagnosed before any member is dropped"
         ],
         [
           "line moves",

@@ -46,12 +46,12 @@ Delivery, in the order work moves:
 | plan work | Plan once, with criteria and dependencies. | `workflow-discipline.md` "Planning" for sizing; `git-rules.md` "Bodies of work" |
 | settle design | Settle direction before building. | `workflow-discipline.md` "Challenge decisions" |
 | start work | Work-start check first (identity, intent-match, currency). Use one worktree per session, outside root. Branch only where the rule allows. | `worktrees.md` "Where a branch starts"; `worktrees.md` "Work-start check"; MUST OPEN `git-rules.md` (the commit rules) |
-| build | Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. Full gates run nightly and before merges to main. | `workflow-discipline.md` "Write only what earns its keep" |
+| build | Keep the change small. Prove fixes fail before and pass after. Sync before review and push once at ready. The full test runs nightly, not per batch. | `workflow-discipline.md` "Write only what earns its keep" |
 | verify | Exercise the real journey and disclose gaps. | `workflow-discipline.md` "Prove it at every surface" |
 | open a PR | One PR with code, tests, docs and criteria changes with reasons. Update stale truth. The PR stays draft until its required evidence exists. the `Task:` line names the tracked unit. | MUST OPEN `git-rules.md` "PR bodies" (CI evidence) |
 | review | Cite criteria, gates, findings and gaps. Effort never lowers severity. Look harder when hooks, guards, policy, CI, credentials, untrusted input or dependencies change. | `workflow-discipline.md` "Review verdicts" |
 | receive findings | Decide each first. Batch the fixes; the finder checks the repair once. If a material fault stays, cut the work smaller or ship it with one follow-up task with an owner. Privacy, security and data loss hold the merge. | `workflow-discipline.md` "Review verdicts" |
-| land a batch | One batch per line, all ready PRs in order. No full gate per batch. Red: diagnose first; drop a member only when evidence blames it. | `git-rules.md` "Bodies of work" |
+| land a batch | One batch per line, all ready PRs in order. Check the combined candidate. Red: diagnose first; drop a member only when evidence blames it. | `git-rules.md` "Bodies of work" |
 | close the body of work | Prove the final candidate. The operator merges the one PR to main. | `git-rules.md` "Protected branches" |
 | assess or release | Follow the project's release authority. Agents never publish or move tags. | `git-rules.md` "Enforcement" its release-policy paragraph |
 | clean up a landing | Cleanup needs merge proof, inactive ownership and clean work. | MUST OPEN `worktrees.md` "Cleanup" (merge proof) |

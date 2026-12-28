@@ -657,8 +657,8 @@ For active CodeFlow durable work, the flow is on
 
 - one planning change at the breakdown
 - one pull request per task from `task/TSK-NNN-<slug>`
-- reviewed heads landing in small batches; the full gate runs nightly and
-  before the merge into `main`
+- reviewed heads landing in small checked batches; the full test runs
+  nightly
 - the operator merging `main`
 
 CodeFlow is the natural authority for finite repo-local gated work. Project
@@ -741,8 +741,8 @@ At each batch landing:
 - The primary inspects each landing merge: a clean merge does not reopen
   unit review; a hand-resolved product hunk returns its task to a whole-unit
   review at its new head.
-- The candidate lands on each member's targeted tests, quick gate and review; no full
-  gate runs for a batch.
+- The primary checks the candidate, the combined version itself, before
+  the line moves; the members' own checks do not replace that.
 
 Missing seats degrade legibly to solo, and a mid-run failure blocks and
 escalates. Deterministic gates and the human-merged PR remain authoritative.
