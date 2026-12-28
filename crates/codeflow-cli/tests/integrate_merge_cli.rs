@@ -147,7 +147,7 @@ fn hooked_merge_refuses_root_and_lands_from_a_linked_worktree() {
         true,
     );
     assert!(output.status.success(), "{}", text(&output));
-    assert!(text(&output).contains("test gate: passed"));
+    assert!(text(&output).contains("test gate: ok Passed"));
     assert_eq!(git(&["rev-parse", "integration/landing^1"]), line);
     assert_eq!(git(&["rev-parse", "integration/landing^2"]), reviewed);
     assert_eq!(

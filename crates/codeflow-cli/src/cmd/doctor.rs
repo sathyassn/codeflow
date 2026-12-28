@@ -124,7 +124,12 @@ pub fn run(args: &DoctorArgs) -> i32 {
         remote_profile: args.profile.clone(),
         ..Options::default()
     };
-    run_with(args, &opts, &mut std::io::stdout())
+    run_with(
+        args,
+        &opts,
+        &mut std::io::stdout(),
+        codeflow_core::terminal::stdout_style(),
+    )
 }
 
 /// Where the orchestrator's seat catalog is installed, in reading order.
@@ -610,22 +615,33 @@ fn preflight_report(
     (lines, failed)
 }
 
-/// The testable core of [`run`]: explicit options and output sink, no
-/// process-global state except deduplication of unsupported-policy notices.
-fn run_with(args: &DoctorArgs, opts: &Options, out: &mut dyn Write) -> i32 {
+/// The testable core of [`run`]: explicit options, output sink, and terminal
+/// style, no process-global state except deduplication of unsupported-policy
+/// notices.
+fn run_with(
+    args: &DoctorArgs,
+    opts: &Options,
+    out: &mut dyn Write,
+    style: codeflow_core::terminal::Style,
+) -> i32 {
+    use codeflow_core::terminal::{Line, Sign};
     if args.list {
         for name in doctor::check_names() {
             let _ = term_writeln!(out, "{name}");
         }
         return 0;
     }
+    let note_tok = Sign::Waiting.with_word("Note", style);
     for note in codeflow_core::hooks::policy_schema::deprecation_warnings(std::path::Path::new(
         &opts.project_dir,
     ))
     .into_iter()
     .filter(|note| codeflow_core::hooks::policy_schema::first_unsupported_warning(&note.text))
     {
-        let _ = term_writeln!(out, "note  policy: {}", note.text);
+        let mut line = Line::new();
+        line.token(&note_tok);
+        line.text(&format!("  policy: {}", note.text));
+        let _ = term_writeln_line!(out, line);
         let _ = term_writeln!(out, "      clear it: {}", note.remedy);
     }
     let results = if let Some(name) = &args.check {
@@ -652,22 +668,20 @@ fn run_with(args: &DoctorArgs, opts: &Options, out: &mut dyn Write) -> i32 {
     let mut failed = false;
     for r in &results {
         let badge = match r.status {
-            Status::Pass => "ok  ",
-            Status::Warn(_) => "warn",
-            Status::Note(_) => "note",
+            Status::Pass => Sign::Approved.with_word("Passed", style),
+            Status::Warn(_) => Sign::NeedsYou.with_word("Warning", style),
+            Status::Note(_) => Sign::Waiting.with_word("Note", style),
             Status::Fail => {
                 failed = true;
-                "FAIL"
+                Sign::Failed.token(style)
             }
         };
-        let _ = term_writeln!(
-            out,
-            "{badge}  {name}: {message}",
-            name = r.name,
-            // A check message can quote a policy value, a ref or a path;
-            // the sink rule keeps each further line indented (TSK-388).
-            message = r.message
-        );
+        let mut line = Line::new();
+        line.token(&badge);
+        // A check message can quote a policy value, a ref or a path;
+        // `Line::text` applies `display_print`, keeping further lines indented (TSK-388).
+        line.text(&format!("  {}: {}", r.name, r.message));
+        let _ = term_writeln_line!(out, line);
         match &r.status {
             Status::Warn(remedy) => {
                 let _ = term_writeln!(out, "      clear it: {}", remedy);
@@ -697,7 +711,7 @@ mod tests {
 
     fn run_to_string(a: &DoctorArgs, opts: &Options) -> (i32, String) {
         let mut buf = Vec::new();
-        let code = run_with(a, opts, &mut buf);
+        let code = run_with(a, opts, &mut buf, codeflow_core::terminal::Style::Plain);
         (code, String::from_utf8(buf).unwrap())
     }
 
@@ -755,7 +769,7 @@ mod tests {
         let (_dir, opts) = initialized_project();
         let (code, out) = run_to_string(&args(Some("config"), false), &opts);
         assert_eq!(code, 0, "valid config must be healthy: {out}");
-        assert!(out.starts_with("ok  "), "got: {out}");
+        assert!(out.starts_with("ok Passed  "), "got: {out}");
         assert!(out.contains("config:"), "got: {out}");
         assert_eq!(out.lines().count(), 1, "single check renders one line");
     }
@@ -766,7 +780,7 @@ mod tests {
         std::fs::write(dir.path().join(".codeflow/manifest.json"), "{broken").unwrap();
         let (code, out) = run_to_string(&args(Some("config"), false), &opts);
         assert_eq!(code, 1);
-        assert!(out.contains("FAIL"), "got: {out}");
+        assert!(out.contains("x Failed"), "got: {out}");
         assert!(out.contains("manifest.json"), "names the offender: {out}");
     }
 
@@ -780,7 +794,7 @@ mod tests {
         };
         let (code, out) = run_to_string(&args(Some("config"), false), &opts);
         assert_eq!(code, 0, "a warning never fails doctor: {out}");
-        assert!(out.starts_with("warn  config:"), "got: {out}");
+        assert!(out.starts_with("! Warning  config:"), "got: {out}");
         assert!(
             out.contains("\n      clear it: run `codeflow init` in the project root"),
             "got: {out}"
@@ -839,7 +853,7 @@ mod tests {
         opts.exec_command = Some(|_, _| Err("boom".into()));
         let (code, out) = run_to_string(&args(None, false), &opts);
         assert_eq!(code, 1);
-        assert!(out.contains("FAIL  hooks:"), "got: {out}");
+        assert!(out.contains("x Failed  hooks:"), "got: {out}");
         // Failure of one check never hides the others.
         assert!(out.contains("config:"), "got: {out}");
         assert!(out.contains("permissions:"), "got: {out}");

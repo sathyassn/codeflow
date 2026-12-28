@@ -80,7 +80,16 @@ pub fn run(args: &ValidateArgs) -> i32 {
         for warning in &warnings {
             eprintln!("{}", warning.line("validate --docs", "warning"));
         }
-        eprintln!("validate --docs: {} warning(s)", warnings.len());
+        let err_style = codeflow_core::terminal::stderr_style();
+        let mut summary = codeflow_core::terminal::Line::new();
+        if warnings.is_empty() {
+            summary.token(&codeflow_core::terminal::Sign::Approved.with_word("Passed", err_style));
+        } else {
+            summary
+                .token(&codeflow_core::terminal::Sign::NeedsYou.with_word("Warning", err_style));
+        }
+        summary.text(&format!("  validate --docs: {} warning(s)", warnings.len()));
+        eprintln_line!(summary);
     }
 
     i32::from(failed)
@@ -97,13 +106,27 @@ fn run_portal_validation(root: &Path, portal: &Path) -> bool {
         eprintln!("validate --portal: error: {issue}");
     }
     if report.is_clean() {
-        println!("validate --portal: {} page(s) clean", report.checked_pages);
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
+        );
+        line.text(&format!(
+            "  validate --portal: {} page(s) clean",
+            report.checked_pages
+        ));
+        println_line!(line);
         true
     } else {
-        eprintln!(
-            "validate --portal: {} integrity error(s)",
-            report.issues.len()
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
         );
+        line.text(&format!(
+            "  validate --portal: {} integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
         false
     }
 }
@@ -118,13 +141,29 @@ fn run_workgraph_validation(root: &Path, warnings: &mut Vec<Finding>) -> bool {
     }
     let clean = report.is_clean();
     if clean {
-        println!("validate: {} record(s) clean", report.checked_records);
-        println!("validate --docs: doc graph clean");
+        let out_style = codeflow_core::terminal::stdout_style();
+        let pass_tok = codeflow_core::terminal::Sign::Approved.with_word("Passed", out_style);
+        let mut l1 = codeflow_core::terminal::Line::new();
+        l1.token(&pass_tok);
+        l1.text(&format!(
+            "  validate: {} record(s) clean",
+            report.checked_records
+        ));
+        println_line!(l1);
+        let mut l2 = codeflow_core::terminal::Line::new();
+        l2.token(&pass_tok);
+        l2.text("  validate --docs: doc graph clean");
+        println_line!(l2);
     } else {
-        eprintln!(
-            "validate --docs: {} workgraph integrity error(s)",
-            report.issues.len()
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
         );
+        line.text(&format!(
+            "  validate --docs: {} workgraph integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
     }
     warnings.extend(report.warnings);
     clean
@@ -160,7 +199,13 @@ fn run_transition_validation(
                 );
             }
             if errors.is_empty() {
-                println!("validate --since {since}: record transitions clean");
+                let mut line = codeflow_core::terminal::Line::new();
+                line.token(
+                    &codeflow_core::terminal::Sign::Approved
+                        .with_word("Passed", codeflow_core::terminal::stdout_style()),
+                );
+                line.text(&format!("  validate --since {since}: record transitions clean"));
+                println_line!(line);
             }
             errors.is_empty()
         }
@@ -190,9 +235,15 @@ fn validate_policy(root: &Path, warnings: Option<&mut Vec<Finding>>) -> bool {
                 }
             }
             if root.join(".codeflow").join("policy.json").exists() {
-                println!("validate: .codeflow/policy.json clean");
+                let mut line = codeflow_core::terminal::Line::new();
+                line.token(
+                    &codeflow_core::terminal::Sign::Approved
+                        .with_word("Passed", codeflow_core::terminal::stdout_style()),
+                );
+                line.text("  validate: .codeflow/policy.json clean");
+                println_line!(line);
             } else {
-                println!("validate: no .codeflow/policy.json — built-in policy defaults apply");
+                println!("validate: no .codeflow/policy.json; built-in policy defaults apply");
             }
             true
         }
@@ -200,9 +251,13 @@ fn validate_policy(root: &Path, warnings: Option<&mut Vec<Finding>>) -> bool {
             for e in &errors {
                 eprintln!("validate: error: policy: {e}", e = crate::cmd::shown(&e));
             }
-            eprintln!(
-                "validate: .codeflow/policy.json is invalid — see `codeflow policy explain` for every key's valid values"
+            let mut line = codeflow_core::terminal::Line::new();
+            line.token(
+                &codeflow_core::terminal::Sign::Failed
+                    .token(codeflow_core::terminal::stderr_style()),
             );
+            line.text("  validate: .codeflow/policy.json is invalid; see `codeflow policy explain` for every key's valid values");
+            eprintln_line!(line);
             if let Some(hint) =
                 policy_schema::upgrade_order_hint(&errors, env!("CARGO_PKG_VERSION"))
             {
@@ -327,7 +382,13 @@ fn validate_records(
     }
 
     if clean {
-        println!("validate: {checked} record(s) clean");
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
+        );
+        line.text(&format!("  validate: {checked} record(s) clean"));
+        println_line!(line);
     }
     clean
 }
@@ -367,12 +428,23 @@ fn run_docs_lint(root: &Path, warnings: &mut Vec<Finding>) -> bool {
 
     let clean = report.is_clean();
     if clean {
-        println!("validate --docs: doc graph clean");
-    } else {
-        eprintln!(
-            "validate --docs: {} dangling reference(s) / integrity error(s)",
-            report.issues.len()
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Approved
+                .with_word("Passed", codeflow_core::terminal::stdout_style()),
         );
+        line.text("  validate --docs: doc graph clean");
+        println_line!(line);
+    } else {
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(
+            "  validate --docs: {} dangling reference(s) / integrity error(s)",
+            report.issues.len()
+        ));
+        eprintln_line!(line);
     }
     warnings.extend(report.warnings);
     clean

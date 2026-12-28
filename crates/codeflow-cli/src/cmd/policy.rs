@@ -100,6 +100,9 @@ fn explain() -> i32 {
 /// `codeflow policy show` — the effective policy: each key's current value and
 /// source, with invalid values flagged loudly. Exit 1 when the file is invalid.
 fn show(root: &Path) -> i32 {
+    use codeflow_core::terminal::{stderr_style, stdout_style, Line, Sign};
+    let out_style = stdout_style();
+    let err_style = stderr_style();
     let path = root.join(".codeflow").join("policy.json");
     let errors = match policy_schema::validate_policy(root) {
         Ok(()) => Vec::new(),
@@ -114,7 +117,7 @@ fn show(root: &Path) -> i32 {
     match Policy::source(root) {
         PolicySource::Absent => {
             println!(
-                "codeflow policy: no .codeflow/policy.json — every key is at its built-in default"
+                "codeflow policy: no .codeflow/policy.json; every key is at its built-in default"
             );
         }
         PolicySource::ProjectFile => {
@@ -128,7 +131,10 @@ fn show(root: &Path) -> i32 {
             return 1;
         }
         PolicySource::MalformedFile => {
-            println!("codeflow policy: .codeflow/policy.json DOES NOT PARSE — enforcement refuses this policy");
+            let mut line = Line::new();
+            line.token(&Sign::Failed.token(out_style));
+            line.text("  codeflow policy: .codeflow/policy.json does not parse; enforcement refuses this policy");
+            println_line!(line);
         }
     }
     for e in &errors {
@@ -145,26 +151,42 @@ fn show(root: &Path) -> i32 {
             println!("{group}");
         }
         let file_value = file.as_ref().and_then(|f| lookup(f, spec.path));
-        let (tag, value) = match file_value {
-            Some(v) if errors.iter().any(|e| e.key == spec.path) => ("INVALID", render_value(v)),
-            Some(v) if spec.is_unsupported() => ("UNSUPPORTED", render_value(v)),
-            Some(v) => ("project", render_value(v)),
+        let (token, value) = match file_value {
+            Some(v) if errors.iter().any(|e| e.key == spec.path) => (
+                Sign::Failed.with_word("Invalid", out_style),
+                render_value(v),
+            ),
+            Some(v) if spec.is_unsupported() => (
+                Sign::NeedsYou.with_word("Unsupported", out_style),
+                render_value(v),
+            ),
+            Some(v) => (
+                Sign::Approved.with_word("Project", out_style),
+                render_value(v),
+            ),
             None => (
-                "default",
+                Sign::Inactive.with_word("Default", out_style),
                 lookup(&defaults, spec.path).map_or_else(|| "absent".to_string(), render_value),
             ),
         };
-        println!("  {tag:>7}  {:<30}  {value}", spec.path);
+        let mut line = Line::new();
+        line.text("  ");
+        line.token_padded(&token, 14);
+        line.text(&format!("  {:<30}  {value}", spec.path));
+        println_line!(line);
     }
 
     if errors.is_empty() {
         0
     } else {
         eprintln!();
-        eprintln!(
-            "codeflow policy: {} invalid finding(s) — fix the key(s) above (see `codeflow policy explain` for valid values)",
+        let mut line = Line::new();
+        line.token(&Sign::Failed.token(err_style));
+        line.text(&format!(
+            "  codeflow policy: {} invalid finding(s); fix the key(s) above (see `codeflow policy explain` for valid values)",
             errors.len()
-        );
+        ));
+        eprintln_line!(line);
         1
     }
 }

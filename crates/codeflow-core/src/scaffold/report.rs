@@ -56,6 +56,26 @@ impl Action {
             Self::Removed => "removed",
         }
     }
+    /// The cf-ui sign for this scaffold action.
+    #[must_use]
+    pub fn sign(self) -> crate::terminal::Sign {
+        use crate::terminal::Sign;
+        match self {
+            Self::Created | Self::Added | Self::KeysAdded => Sign::Done,
+            Self::Changed => Sign::InProgress,
+            Self::Merged => Sign::Merged,
+            Self::Conflicted => Sign::Failed,
+            Self::Skipped | Self::Unchanged | Self::Removed => Sign::Inactive,
+            Self::MissingAsset | Self::Forced => Sign::NeedsYou,
+            Self::KeptUserModified => Sign::Waiting,
+        }
+    }
+
+    /// The cf-ui terminal token (sign beside word) for this scaffold action.
+    #[must_use]
+    pub fn token(self, style: crate::terminal::Style) -> crate::terminal::Token {
+        self.sign().with_word(self.label(), style)
+    }
 }
 
 /// Report line for one destination file.
@@ -149,6 +169,83 @@ impl Report {
         let mut block = crate::git::TextBlock::new();
         let _ = self.write_block(&mut block);
         block
+    }
+
+    /// The report styled for a terminal with cf-ui signs and colours for
+    /// `style`. Built strictly from the report's `Shown` fields, preserving
+    /// the `update_display_boundary` and TSK-388 guarantees.
+    #[must_use]
+    pub fn styled_block(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
+        use crate::terminal::{Sign, StyledBlock};
+        let mut out = StyledBlock::new();
+        let _ = writeln!(out, "{}", self.title);
+        for file in &self.files {
+            out.line(|line| {
+                line.text("  ");
+                line.token_padded(&file.action.token(style), 24);
+                line.text(&format!(" {}", file.dest));
+            });
+            for note in &file.notes {
+                let _ = writeln!(out, "      - {note}");
+            }
+        }
+        if !self.notes.is_empty() {
+            let _ = writeln!(out);
+            let note_tok = Sign::Waiting.with_word("note", style);
+            for note in &self.notes {
+                out.line(|line| {
+                    line.text("  ");
+                    line.token(&note_tok);
+                    line.text(&format!(": {note}"));
+                });
+            }
+        }
+        if !self.warnings.is_empty() {
+            let _ = writeln!(out);
+            let warn_tok = Sign::NeedsYou.with_word("warning", style);
+            for warning in &self.warnings {
+                out.line(|line| {
+                    line.text("  ");
+                    line.token(&warn_tok);
+                    line.text(&format!(": {warning}"));
+                });
+            }
+        }
+        let summary = [
+            Action::Created,
+            Action::Added,
+            Action::Changed,
+            Action::Merged,
+            Action::Conflicted,
+            Action::KeysAdded,
+            Action::Skipped,
+            Action::MissingAsset,
+            Action::KeptUserModified,
+            Action::Forced,
+            Action::Removed,
+            Action::Unchanged,
+        ];
+        let parts: Vec<(Action, usize)> = summary
+            .into_iter()
+            .map(|action| (action, self.count(action)))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        let _ = writeln!(out);
+        if parts.is_empty() {
+            let _ = writeln!(out, "  no changes");
+        } else {
+            out.line(|line| {
+                line.text("  ");
+                for (idx, (action, n)) in parts.iter().enumerate() {
+                    if idx > 0 {
+                        line.text(", ");
+                    }
+                    line.text(&format!("{n} "));
+                    line.token(&action.token(style));
+                }
+            });
+        }
+        out
     }
 
     fn write_block(&self, f: &mut crate::git::TextBlock) -> fmt::Result {

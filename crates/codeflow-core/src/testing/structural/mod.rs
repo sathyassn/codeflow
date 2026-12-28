@@ -398,41 +398,61 @@ fn refuse_names_that_are_not_text(project_dir: &Path, pattern: &str) -> Result<(
 // Human-readable formatting
 // ---------------------------------------------------------------------------
 
-/// Render a structural result as a human-readable summary.
+/// Render a structural result as a plain human-readable summary (zero escape bytes).
 #[must_use]
 pub fn format_human(result: &StructuralResult) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::new();
+    format_human_styled(result, crate::terminal::Style::Plain).into_string()
+}
+
+/// Render a structural result with cf-ui signs, state words, and colours for `style`.
+#[must_use]
+pub fn format_human_styled(
+    result: &StructuralResult,
+    style: crate::terminal::Style,
+) -> crate::terminal::StyledBlock {
+    use crate::terminal::{Sign, StyledBlock};
+
+    let pass_tok = Sign::Approved.with_word("Passed", style);
+    let fail_tok = Sign::Failed.token(style);
+    let mut out = StyledBlock::new();
+    let _ = writeln!(out, "target: {}", result.target);
     let _ = writeln!(
         out,
-        "target: {}\n  sources scanned: {} (excluded: {})\n  tests scanned:   {} (excluded: {})",
-        result.target,
-        result.sources_scanned,
-        result.sources_excluded,
-        result.tests_scanned,
-        result.tests_excluded,
+        "  sources scanned: {} (excluded: {})",
+        result.sources_scanned, result.sources_excluded
+    );
+    let _ = writeln!(
+        out,
+        "  tests scanned:   {} (excluded: {})",
+        result.tests_scanned, result.tests_excluded
     );
     if result.missing.is_empty() {
-        out.push_str("  direction 1 (source→test): PASS\n");
+        out.line(|line| {
+            line.text("  direction 1 (source->test): ");
+            line.token(&pass_tok);
+        });
     } else {
-        let _ = writeln!(
-            out,
-            "  direction 1 (source→test): FAIL — {} missing",
-            result.missing.len()
-        );
+        out.line(|line| {
+            line.text("  direction 1 (source->test): ");
+            line.token(&fail_tok);
+            line.text(&format!(": {} missing", result.missing.len()));
+        });
         for finding in &result.missing {
             let expected = finding.expected_test.as_deref().unwrap_or("<unmapped>");
-            let _ = writeln!(out, "    MISSING: {} → {}", finding.source, expected);
+            let _ = writeln!(out, "    MISSING: {} -> {}", finding.source, expected);
         }
     }
     if result.orphans.is_empty() {
-        out.push_str("  direction 2 (test→source): PASS\n");
+        out.line(|line| {
+            line.text("  direction 2 (test->source): ");
+            line.token(&pass_tok);
+        });
     } else {
-        let _ = writeln!(
-            out,
-            "  direction 2 (test→source): FAIL — {} orphaned",
-            result.orphans.len()
-        );
+        out.line(|line| {
+            line.text("  direction 2 (test->source): ");
+            line.token(&fail_tok);
+            line.text(&format!(": {} orphaned", result.orphans.len()));
+        });
         for finding in &result.orphans {
             let _ = writeln!(out, "    ORPHAN: {}", finding.test);
         }
@@ -440,19 +460,30 @@ pub fn format_human(result: &StructuralResult) -> String {
     out
 }
 
-/// Render multiple results as a single human block.
+/// Render multiple results as a single plain human block.
 #[must_use]
 pub fn format_human_all(results: &[StructuralResult]) -> String {
-    use std::fmt::Write as _;
+    format_human_all_styled(results, crate::terminal::Style::Plain).into_string()
+}
+
+/// Render multiple results with cf-ui signs, state words, and colours for `style`.
+#[must_use]
+pub fn format_human_all_styled(
+    results: &[StructuralResult],
+    style: crate::terminal::Style,
+) -> crate::terminal::StyledBlock {
+    use crate::terminal::StyledBlock;
+
+    let mut out = StyledBlock::new();
     if results.is_empty() {
-        return "no targets declare structural checks\n".to_string();
+        let _ = writeln!(out, "no targets declare structural checks");
+        return out;
     }
-    let mut out = String::new();
     let total_missing: usize = results.iter().map(|r| r.missing.len()).sum();
     let total_orphans: usize = results.iter().map(|r| r.orphans.len()).sum();
     for r in results {
-        out.push_str(&format_human(r));
-        out.push('\n');
+        out.push_styled(&format_human_styled(r, style));
+        let _ = writeln!(out);
     }
     let _ = writeln!(
         out,
@@ -813,7 +844,7 @@ mod tests {
         let out = format_human(&result);
         assert!(out.contains("MISSING: src/alpha.sh"));
         assert!(out.contains("ORPHAN: tests/ghost.sh"));
-        assert!(out.contains("FAIL"));
+        assert!(out.contains("x Failed"));
     }
 
     #[test]

@@ -590,6 +590,11 @@ impl StyledBlock {
         self.push_line(&line);
     }
 
+    /// Append an already-safe [`StyledBlock`] preserving its tokens.
+    pub fn push_styled(&mut self, other: &StyledBlock) {
+        self.0.push_str(&other.0);
+    }
+
     /// Append an already-safe [`crate::git::TextBlock`] without re-indenting
     /// its column-0 lines.
     pub fn push_block(&mut self, block: &crate::git::TextBlock) {

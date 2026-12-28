@@ -315,7 +315,7 @@ esac
     assert!(out.status.success(), "a warning never fails doctor: {text}");
     assert!(
         text.contains(
-            "warn  remote-perimeter: o/r: main requires status checks but not that a branch be up to date (ruleset 7)"
+            "! Warning  remote-perimeter: o/r: main requires status checks but not that a branch be up to date (ruleset 7)"
         ),
         "{text}"
     );

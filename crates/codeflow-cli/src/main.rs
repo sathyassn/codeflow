@@ -491,10 +491,10 @@ fn print_workspace_hint(root: &std::path::Path) {
     }
 }
 
-/// Prints an init or update report: its block is built from the report's
-/// `Shown` lines.
+/// Prints an init or update report: its styled block is built strictly from
+/// the report's `Shown` fields with cf-ui signs for stdout's terminal style.
 fn say_report(report: &scaffold::Report) {
-    print_block!(report.block());
+    print_styled!(report.styled_block(codeflow_core::terminal::stdout_style()));
 }
 
 /// `init --workspace` switches the root checkout before anything is
@@ -700,7 +700,7 @@ fn run() -> anyhow::Result<()> {
             if !yes {
                 decide_pr_template(&cwd, &mut report)?;
             }
-            print_block!(report.block());
+            say_report(&report);
             cmd::present::provision_state_root_or_warn();
             report_workspace(&cwd, workspace_step)?;
         }

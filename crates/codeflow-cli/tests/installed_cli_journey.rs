@@ -301,7 +301,7 @@ fn a_project_without_a_remote_runs_from_plan_to_a_green_ci_offline() {
     let plan = ci(&root, LINE, "plan/offline", None);
     ok(&plan, "ci on the planning branch");
     let plan = text(&plan);
-    assert!(plan.contains("codeflow ci: clean"), "{plan}");
+    assert!(plan.contains("codeflow ci: ok Passed"), "{plan}");
     git(&root, &["switch", "-q", LINE]);
     git(
         &root,

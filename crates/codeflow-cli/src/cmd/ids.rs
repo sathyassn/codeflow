@@ -289,23 +289,38 @@ fn run_admit(root: &std::path::Path, record: &str) -> i32 {
 
 /// Print a report; exit 1 when it blocks.
 pub fn render(report: &Report) -> i32 {
+    use codeflow_core::terminal::{stderr_style, stdout_style, Line, Sign};
+    let out_style = stdout_style();
+    let err_style = stderr_style();
     for line in &report.info {
         println!("codeflow ids check: {line}");
     }
     for line in &report.warns {
-        eprintln!("codeflow ids check: warn: {line}");
+        let mut l = Line::new();
+        l.text("codeflow ids check: ");
+        l.token(&Sign::NeedsYou.with_word("Warning", err_style));
+        l.text(&format!(": {line}"));
+        eprintln_line!(l);
     }
     for line in &report.blocks {
-        eprintln!("codeflow ids check: block: {line}");
+        let mut l = Line::new();
+        l.text("codeflow ids check: ");
+        l.token(&Sign::Failed.token(err_style));
+        l.text(&format!(": {line}"));
+        eprintln_line!(l);
     }
     if report.passed() {
-        println!("codeflow ids check: pass");
+        let mut l = Line::new();
+        l.text("codeflow ids check: ");
+        l.token(&Sign::Approved.with_word("Passed", out_style));
+        println_line!(l);
         0
     } else {
-        eprintln!(
-            "codeflow ids check: FAIL ({} finding(s))",
-            report.blocks.len()
-        );
+        let mut l = Line::new();
+        l.text("codeflow ids check: ");
+        l.token(&Sign::Failed.token(err_style));
+        l.text(&format!(" ({} finding(s))", report.blocks.len()));
+        eprintln_line!(l);
         1
     }
 }

@@ -1335,11 +1335,11 @@ fn clears_ci_workflow_changed() {
         assert!(!after.contains("ci.workflow_change"), "{after}");
         let clean = after
             .lines()
-            .find(|line| line.starts_with("codeflow ci: clean — "))
+            .find(|line| line.starts_with("codeflow ci: ok Passed: "))
             .unwrap_or_else(|| panic!("no clean report in:\n{after}"));
         assert!(
             clean
-                .split(['—', ','])
+                .split([':', ','])
                 .any(|check| check.trim().starts_with("workflow-change")),
             "the workflow check did not run: {clean}"
         );

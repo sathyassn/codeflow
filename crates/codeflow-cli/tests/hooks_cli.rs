@@ -11873,7 +11873,7 @@ fn doctor_reports_where_it_looked_for_gitleaks_and_the_pin() {
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     let found = codeflow_core::hooks::gitleaks::file_sha256(&fake.path().join("gitleaks")).unwrap();
     for expected in [
-        "FAIL  secret-engine",
+        "x Failed  secret-engine",
         &format!("searched {}, /usr/bin, /bin", fake.path().display()),
         &format!("sha256 {found}"),
         "gitleaks 8.30.1 for",
@@ -11887,7 +11887,7 @@ fn doctor_reports_where_it_looked_for_gitleaks_and_the_pin() {
     let out = doctor(dir.path());
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("warn  secret-engine"), "{stdout}");
+    assert!(stdout.contains("! Warning  secret-engine"), "{stdout}");
 }
 
 /// Wire the pre-commit and commit-msg hooks to this binary under the

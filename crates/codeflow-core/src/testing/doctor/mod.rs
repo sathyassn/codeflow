@@ -370,25 +370,32 @@ fn run_with_timeout(cmd: &str, args: &[&str], timeout: Duration) -> ProbeResult 
     }
 }
 
-/// Format checks as human-readable output.
+/// Format checks as human-readable output in plain form (zero escape bytes).
 #[must_use]
 pub fn format_human(checks: &[DoctorCheck]) -> String {
-    use std::fmt::Write;
+    format_human_styled(checks, crate::terminal::Style::Plain).into_string()
+}
 
-    let mut out = String::new();
+/// Format checks with cf-ui signs, state words, and colours for `style`.
+#[must_use]
+pub fn format_human_styled(
+    checks: &[DoctorCheck],
+    style: crate::terminal::Style,
+) -> crate::terminal::StyledBlock {
+    use crate::terminal::{Sign, StyledBlock};
+
+    let mut out = StyledBlock::new();
     for (i, check) in checks.iter().enumerate() {
-        let label = match check.status {
-            CheckStatus::Pass => "PASS",
-            CheckStatus::Warn => "WARN",
-            CheckStatus::Fail => "FAIL",
+        let token = match check.status {
+            CheckStatus::Pass => Sign::Approved.with_word("Passed", style),
+            CheckStatus::Warn => Sign::NeedsYou.with_word("Warning", style),
+            CheckStatus::Fail => Sign::Failed.token(style),
         };
-        let _ = writeln!(
-            out,
-            "  {}. [{label}] {}: {}",
-            i + 1,
-            check.name,
-            check.message
-        );
+        out.line(|line| {
+            line.text(&format!("  {}. [", i + 1));
+            line.token(&token);
+            line.text(&format!("] {}: {}", check.name, check.message));
+        });
     }
     out
 }
@@ -872,7 +879,7 @@ mod tests {
             message: "ok".to_string(),
         }];
         let out = format_human(&checks);
-        assert!(out.contains("[PASS]"));
+        assert!(out.contains("[ok Passed]"));
         assert!(out.contains("config-exists"));
     }
 

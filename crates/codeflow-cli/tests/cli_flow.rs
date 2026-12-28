@@ -163,7 +163,7 @@ fn test_command_configured_stack_runs_and_gates() {
     assert_eq!(pass.status.code(), Some(0), "stderr: {}", stderr(&pass));
     let out = stdout(&pass);
     assert!(out.contains("gate: ok"), "per-target line: {out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(
         !stderr(&pass).contains("WARNING"),
         "configured stack must not warn"
@@ -576,7 +576,7 @@ fn integrate_lands_branch_and_prints_report() {
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
     let out = stdout(&output);
     assert!(out.contains("integrated 'feat/x' into 'main'"), "{out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(dir.path().join("feature.txt").exists(), "merge landed");
 }
 

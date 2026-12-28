@@ -144,73 +144,87 @@ impl std::fmt::Display for IntegrateOutcome {
 }
 
 impl IntegrateOutcome {
-    /// The text as a block for a terminal: each `writeln!` is one line
-    /// under the block rule, so a quoted value cannot start a line of its
-    /// own (TSK-388).
+    /// The text as a block for a terminal in plain form (zero escape bytes):
+    /// each line passes the block rule (TSK-388).
     #[must_use]
     pub fn block(&self) -> crate::git::TextBlock {
-        let mut block = crate::git::TextBlock::new();
-        let _ = self.write_block(&mut block);
-        block
+        self.styled_block(crate::terminal::Style::Plain)
+            .to_text_block()
     }
 
-    fn write_block(&self, f: &mut crate::git::TextBlock) -> std::fmt::Result {
+    /// The outcome styled with cf-ui signs, state words, and colours for
+    /// `style`.
+    #[must_use]
+    pub fn styled_block(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
         // Branch and target names, test target names, reasons and the
         // checkout are fields: each stays on its line (TSK-388).
         use crate::git::{display_line, display_text};
-        writeln!(
-            f,
+        use crate::terminal::{Sign, StyledBlock};
+        let mut out = StyledBlock::new();
+        let _ = writeln!(
+            out,
             "integrated '{}' into '{}'",
             display_text(&self.branch),
             display_text(&self.target)
-        )?;
-        writeln!(
-            f,
+        );
+        let _ = writeln!(
+            out,
             "  target:    {} -> {} ({} commit{})",
             self.old_target,
             self.new_target,
             self.commits_landed,
             if self.commits_landed == 1 { "" } else { "s" }
-        )?;
-        writeln!(
-            f,
+        );
+        let _ = writeln!(
+            out,
             "  protected: {}",
             if self.target_protected {
                 "yes (landed via the integrate gate token)"
             } else {
                 "no"
             }
-        )?;
+        );
         match &self.test_gate {
             TestGateSummary::SkippedNoTargets { reason } => {
-                writeln!(
-                    f,
-                    "  test gate: SKIPPED (executed 0; skipped 0; not complete): {}",
-                    display_line(reason)
-                )?;
-                writeln!(
-                    f,
-                    "             WARNING: no tests ran; this merge is NOT test-verified"
-                )?;
+                out.line(|line| {
+                    line.text("  test gate: ");
+                    line.token(&Sign::NeedsYou.with_word("Warning", style));
+                    line.text(&format!(
+                        " skipped (executed 0; skipped 0; not complete): {}",
+                        display_line(reason)
+                    ));
+                });
+                out.line(|line| {
+                    line.text("             ");
+                    line.token(&Sign::NeedsYou.with_word("Warning", style));
+                    line.text(": no tests ran; this merge is NOT test-verified");
+                });
             }
             TestGateSummary::Passed { targets } => {
-                writeln!(
-                    f,
-                    "  test gate: passed (executed {}; skipped 0; {})",
-                    targets.len(),
-                    targets
-                        .iter()
-                        .map(|name| display_text(name))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )?;
+                out.line(|line| {
+                    line.text("  test gate: ");
+                    line.token(&Sign::Approved.with_word("Passed", style));
+                    line.text(&format!(
+                        " (executed {}; skipped 0; {})",
+                        targets.len(),
+                        targets
+                            .iter()
+                            .map(|name| display_text(name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ));
+                });
             }
         }
-        writeln!(f, "  checkout:  {}", display_text(&self.final_checkout))?;
+        let _ = writeln!(out, "  checkout:  {}", display_text(&self.final_checkout));
         for warning in &self.warnings {
-            writeln!(f, "  WARNING:   {}", display_line(warning))?;
+            out.line(|line| {
+                line.text("  ");
+                line.token(&Sign::NeedsYou.with_word("Warning", style));
+                line.text(&format!(": {}", display_line(warning)));
+            });
         }
-        Ok(())
+        out
     }
 }
 

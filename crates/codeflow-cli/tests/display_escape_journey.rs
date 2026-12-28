@@ -537,7 +537,7 @@ fn the_test_gate_names_a_target_escaped() {
     expect(
         "codeflow test stdout",
         &stdout,
-        &[&format!("{shown}: ok (exit 0")],
+        &[&format!("{shown}: ok Passed (exit 0")],
     );
     // Codex round 2, F-4: the artifact keeps the exact name.
     let artifact = err

@@ -226,7 +226,7 @@ fn clears_work_classification() {
         "{after}"
     );
     assert!(!after.contains("work.criteria_frozen"), "{after}");
-    assert!(after.contains("codeflow ci: clean"), "{after}");
+    assert!(after.contains("codeflow ci: ok Passed"), "{after}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1220,7 +1220,7 @@ fn clears_epic_acceptance_binding() {
     );
     let after = hosted.ci("plan/outcome", &[]);
     // The corrected completed epic is clean under every records check.
-    assert!(after.contains("codeflow ci: clean"), "{after}");
+    assert!(after.contains("codeflow ci: ok Passed"), "{after}");
 
     // An open epic: the verb refuses the block and prints the route; the
     // printed command closes it with the corrected block.
