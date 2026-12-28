@@ -1,6 +1,6 @@
 //! A task's record follows its work (TSK-XXXX).
 //!
-//! CodeFlow closes a task by itself only when its record says it is
+//! `CodeFlow` closes a task by itself only when its record says it is
 //! finished (one filled acceptance block and no open line), the reviewed
 //! commit that block names is on the default branch and is the task's own
 //! work, and the reviewed work is still there. A complete task whose record says work goes on opens
@@ -1634,7 +1634,7 @@ impl Target<'_> {
         let bytes = tree.read(self.path, u64::MAX).map_err(|e| e.to_string())?;
         let digest = Sha256::digest(&bytes).to_vec();
         let text = String::from_utf8(bytes).map_err(|_| "its record is not UTF-8".to_string())?;
-        let record = super::work_start::parse_record(&text, kind).map_err(|e| e.to_string())?;
+        let record = super::work_start::parse_record(&text, kind)?;
         if record.id != self.id {
             return Err(format!("{} holds {} now", self.path, record.id));
         }
@@ -1714,8 +1714,7 @@ fn close_task(
 /// Whether the record as read now still says the task is finished, by the
 /// same block the listing found.
 fn still_closable(text: &str, reviewed: &str) -> Result<(), String> {
-    let record =
-        super::work_start::parse_record(text, RecordKind::Task).map_err(|e| e.to_string())?;
+    let record = super::work_start::parse_record(text, RecordKind::Task)?;
     if task_closed(&record) {
         return Err(format!("it is {} now", record.status));
     }
@@ -1799,8 +1798,7 @@ fn tasks_read_back_closed(repo_root: &Path, tasks: &[(String, String)]) -> Resul
     for (id, path) in tasks.iter().filter(|(_, path)| !path.is_empty()) {
         let bytes = tree.read(path, u64::MAX).map_err(|e| e.to_string())?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{id}'s record is not UTF-8"))?;
-        let record =
-            super::work_start::parse_record(&text, RecordKind::Task).map_err(|e| e.to_string())?;
+        let record = super::work_start::parse_record(&text, RecordKind::Task)?;
         if !task_closed(&record) {
             return Err(format!("its task {id} is still {}", record.status));
         }
