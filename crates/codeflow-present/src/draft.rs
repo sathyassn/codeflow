@@ -835,11 +835,15 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o077, 0, "the draft is readable by others: {mode:o}");
         }
-        let large = serde_json::json!({"instruction": "x".repeat(MAX_DRAFT_BYTES)});
+        // The bound is on the file as written, envelope included (7b9fabe5b).
+        let large = serde_json::json!({
+            "instruction": "x".repeat(usize::try_from(MAX_DRAFT_FILE_BYTES).unwrap())
+        });
         assert!(matches!(
             store.save_draft_claimed(id, 1, Some(large)),
             Err(PresentError::InvalidRequest(_))
         ));
+        assert_eq!(store.load_draft(id).unwrap().version, 1);
         assert!(matches!(
             store.save_draft_claimed(id, 1, Some(serde_json::json!(["not", "an", "object"]))),
             Err(PresentError::InvalidRequest(_))
