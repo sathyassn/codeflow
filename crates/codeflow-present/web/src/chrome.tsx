@@ -185,7 +185,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   // or from a draft that names none, it is chosen again.
   const [verdict, setVerdict] = useState<ReviewVerdict | "">((draft?.revision === config.revision && draft.verdict) || "");
   // A verdict cleared that way is named until another one is chosen.
-  const [verdictCleared, setVerdictCleared] = useState(Boolean(draft?.verdict) && draft?.revision !== config.revision);
+  // The mark is stored with the draft, so later reloads still name it.
+  const [verdictCleared, setVerdictCleared] = useState(Boolean(draft?.verdictCleared) || (Boolean(draft?.verdict) && draft?.revision !== config.revision));
   // Its notice shows at once, also with the notes closed, until a verdict is
   // chosen or the reviewer dismisses it; the question before the end stays.
   const [verdictNotice, setVerdictNotice] = useState(() => verdictCleared);
@@ -471,8 +472,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     const stored = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, stored) ? { body: composerBody, editingId: edited, pin } : null;
-    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt });
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
+    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt, ...(verdictCleared ? { verdictCleared } : {}) });
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, verdictCleared]);
   useEffect(() => {
     // A restored editor belongs to Comment mode, as it did before the reload.
     if (draft?.editor) armComment(true);
@@ -2478,11 +2479,13 @@ interface Draft {
   readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
   /** The number of a review that was sent and not confirmed, and the revision and words it stands for. */
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
+  /** A verdict for an earlier revision was cleared and none chosen since; never the old verdict. */
+  readonly verdictCleared?: boolean;
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor }: Draft): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor);
+function hasDraft({ notes, verdict, instruction, editor, verdictCleared }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor) || Boolean(verdictCleared);
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -2523,7 +2526,8 @@ function clearDraft(sessionId: string): void {
   }
 }
 
-const VERDICT_CLEARED = "The document has changed, so the verdict you chose before was cleared and is not sent.";
+// True whether or not the service holds a review sent for the earlier revision.
+const VERDICT_CLEARED = "Your verdict for the earlier version does not count for this one.";
 const VERDICT_AGAIN = ` ${VERDICT_CLEARED} Choose it again.`;
 
 function draftNotice(draft: Draft | null, revision: number): string | null {
@@ -2531,12 +2535,12 @@ function draftNotice(draft: Draft | null, revision: number): string | null {
   // A draft that names no revision counts as older.
   const older = draft.revision !== revision;
   const from = older && Number.isSafeInteger(draft.revision) ? ` from revision ${draft.revision}` : "";
-  const again = older && draft.verdict ? VERDICT_AGAIN : "";
+  const again = (older && draft.verdict) || draft.verdictCleared ? VERDICT_AGAIN : "";
   if (!draft.notes.length) return `Restored your unsent review${from}.${again}`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
   return older
     ? `Restored ${count}${from}. A note on a block that changed may be refused when you submit; edit or remove it then.${again}`
-    : `Restored ${count}.`;
+    : `Restored ${count}.${again}`;
 }
 
 function noteLimitMessage(limit: number): string {

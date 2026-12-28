@@ -179,8 +179,8 @@ export async function checkUnsentReview(browser, origin) {
   // The page is at revision 1; a draft from revision 0, or one that names no
   // revision, was written for an older document.
   for (const { name, revision, notice } of [
-    { name: "an older revision", revision: 0, notice: "Restored your unsent review from revision 0. The document has changed, so the verdict you chose before was cleared and is not sent. Choose it again." },
-    { name: "no revision", revision: undefined, notice: "Restored your unsent review. The document has changed, so the verdict you chose before was cleared and is not sent. Choose it again." },
+    { name: "an older revision", revision: 0, notice: "Restored your unsent review from revision 0. Your verdict for the earlier version does not count for this one. Choose it again." },
+    { name: "no revision", revision: undefined, notice: "Restored your unsent review. Your verdict for the earlier version does not count for this one. Choose it again." },
   ]) {
     await run(`a verdict from a draft of ${name} is chosen again, and the summary stays`, async (page) => {
       await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
@@ -195,7 +195,50 @@ export async function checkUnsentReview(browser, origin) {
 
   // A reviewer who chose only a verdict learns that it was cleared without
   // opening Comment, and again before the session ends unsent.
-  const CLEARED = "The document has changed, so the verdict you chose before was cleared and is not sent.";
+  const CLEARED = "Your verdict for the earlier version does not count for this one.";
+  const AGAIN = `${CLEARED} Choose it again.`;
+  const storedDraft = async (page) => JSON.parse(await page.evaluate((key) => sessionStorage.getItem(key), DRAFT_KEY) ?? "null");
+
+  // The mark of a cleared verdict is stored with the draft, never the old
+  // verdict, so a second reload still names it.
+  await run("a verdict cleared for a draft with only a verdict is named after two reloads", async (page, sent) => {
+    const questions = [];
+    page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ revision: 0, notes: [], verdict: "approve", instruction: "" }),
+    });
+    await reload(page);
+    await reload(page);
+    assert.equal((await shownReview(page)).verdict, "", "the old verdict came back as chosen");
+    assert.equal(await page.locator("[data-testid=verdict-cleared] span").first().textContent(), CLEARED);
+    const kept = await storedDraft(page);
+    assert.deepEqual({ verdict: kept?.verdict, mark: kept?.verdictCleared }, { verdict: "", mark: true }, "the draft lost the mark or kept the old verdict");
+    await page.getByTestId("end-review").click();
+    await page.getByTestId("toast").getByText("Review ended. This window closes now.").waitFor();
+    assert.deepEqual(questions, [`End this review? ${CLEARED} This window closes and the session ends.`]);
+    assert.deepEqual(sent.map(({ step }) => step), ["end"]);
+    assert.equal(await storedDraft(page), null, "the mark outlived the session");
+  });
+
+  await run("a verdict cleared for a draft with notes is named after two reloads, until one is chosen", async (page) => {
+    await saveDocumentNote(page, "A saved note.");
+    const draft = await storedDraft(page);
+    await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), {
+      key: DRAFT_KEY,
+      value: JSON.stringify({ ...draft, revision: 0, verdict: "approve" }),
+    });
+    await reload(page);
+    await reload(page);
+    assert.deepEqual(await shownReview(page), { verdict: "", summary: "", notes: ["A saved note."] });
+    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(), `Restored 1 unsent note. ${AGAIN}`);
+    assert.equal((await storedDraft(page))?.verdictCleared, true);
+    await page.locator("#cf-review-verdict").selectOption("approve_with_notes");
+    assert.equal((await storedDraft(page))?.verdictCleared, undefined, "a chosen verdict kept the mark");
+    await reload(page);
+    assert.equal(await page.locator("[data-testid=verdict-cleared]").count(), 0, "the notice came back after a verdict was chosen");
+  });
+
   await run("a cleared verdict is named at once and in the question before the end", async (page, sent) => {
     const questions = [];
     page.on("dialog", (dialog) => { questions.push(dialog.message()); void dialog.accept(); });
@@ -639,6 +682,10 @@ export async function checkUnsentReview(browser, origin) {
     });
     await reload(page);
     assert.match(await page.locator(".cf-revision").innerText(), /2$/, "the page did not load the newer revision");
+    // The service may hold the earlier review: the words claim nothing about it.
+    assert.equal(await page.getByTestId("restore-notice").locator("span").textContent(),
+      "Restored your unsent review from revision 1. Your verdict for the earlier version does not count for this one. Choose it again.");
+    assert.equal((await page.locator("body").innerText()).includes("not sent"), false, "the page says the earlier review was not sent");
     // The verdict was cleared with the newer revision: Submit asks for it.
     await page.getByTestId("submit-all").click();
     await page.getByTestId("verdict-error").waitFor();
