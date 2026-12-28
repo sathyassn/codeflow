@@ -1458,6 +1458,17 @@ fn shipped_text_plans_by_order_not_by_a_day() {
     let base = repo_root().join("assets/base");
     let mut texts = BTreeMap::new();
     shipped_texts(&base, &base, &mut texts);
+    // Exactly these claims are allowed, each by file and claim; no file or
+    // folder is exempt as a whole, and an entry that no longer matches fails.
+    let allowed: [(&str, &str); 2] = [
+        // An example of what a page with saved data says: the time of the
+        // reading, a fact, not a planned day.
+        ("agents/skills/cf-ui/references/data.md", "from 12:54"),
+        // An example of what a status message says to its reader: the
+        // operator's deadline today, not a plan by a day.
+        ("agents/skills/cf-ui/references/information.md", "by 17:00"),
+    ];
+    let mut allowed_seen = [false; 2];
     let problems: Vec<String> = texts
         .iter()
         .flat_map(|(path, text)| {
@@ -1471,12 +1482,29 @@ fn shipped_text_plans_by_order_not_by_a_day() {
             } else {
                 own_day_phrases(text)
             };
-            claims
-                .into_iter()
-                .map(move |claim| format!("{path}: `{claim}`"))
+            claims.into_iter().map(move |claim| (path.clone(), claim))
         })
+        .filter(|(path, claim)| {
+            match allowed
+                .iter()
+                .position(|(file, words)| path.as_str() == *file && claim.as_str() == *words)
+            {
+                Some(index) => {
+                    allowed_seen[index] = true;
+                    false
+                }
+                None => true,
+            }
+        })
+        .map(|(path, claim)| format!("{path}: `{claim}`"))
         .collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+    for (seen, (file, words)) in allowed_seen.iter().zip(allowed) {
+        assert!(
+            seen,
+            "the allowed claim `{words}` in {file} no longer matches"
+        );
+    }
     assert!(!own_day_claims("an owner and a\ndate").is_empty());
     for planned in [
         "Start this task on Friday.",
