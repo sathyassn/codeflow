@@ -787,6 +787,46 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "format-contract",
     ),
+    // The checked-out branch only labels the repository stamp of the board; a name that is not UTF-8 leaves the label empty and no state is read from it.
+    (
+        "codeflow-core/src/board/export.rs",
+        "gather",
+        "shorthand",
+        1,
+        "display",
+    ),
+    // A tree entry whose name is not UTF-8 is pushed as an unread record of its folder, so the board names it as damaged; the second walk of the epics folder skips it because the first walk of that folder already named it.
+    (
+        "codeflow-core/src/board/export.rs",
+        "records_at",
+        "name",
+        2,
+        "schema-reject-only",
+    ),
+    // HEAD's branch is only compared with the ASCII word main; a name that is not UTF-8 is not main, so goal check makes the fuller comparison with the approved goal.
+    (
+        "codeflow-core/src/board/goal.rs",
+        "current_branch",
+        "shorthand",
+        1,
+        "ascii-marker",
+    ),
+    // A commit subject is only matched with ASCII patterns (merge source, task branch, squash suffix, pull request number); a replaced byte is never ASCII, so it neither makes nor breaks a match, and the commit id is the witness.
+    (
+        "codeflow-core/src/board/merge.rs",
+        "first_line",
+        "from_utf8_lossy",
+        1,
+        "format-contract",
+    ),
+    // Only the ASCII line git revert writes, with 40 hex digits, is matched; a replaced byte can never be part of it.
+    (
+        "codeflow-core/src/board/merge.rs",
+        "reverted_commit",
+        "from_utf8_lossy",
+        1,
+        "format-contract",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -6950,6 +6990,233 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "prose",
     ),
+    // Board export (4.4.0). The time a run record was written comes from the opened file; a time that cannot be read is unknown, and an unknown time counts as possibly newer, so an older green run never stands for the head.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "gate_runs",
+        "obtain-absent:metadata",
+        1,
+        "unproven",
+    ),
+    // The subject of the branch head is shown on the task's card only; a head that cannot be read shows no subject.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "gather",
+        "obtain-absent:find_commit",
+        1,
+        "display",
+    ),
+    // A reviewed value on main that is not an object id gives the merge lookup no reviewed commit, so the lookup can only find fewer landings and the task is not proven by it.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "gather",
+        "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
+    // HEAD read again at the end: one that cannot be read differs from the commit read at the start, so the whole export is refused.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "gather",
+        "obtain-absent:head",
+        1,
+        "unproven",
+    ),
+    // Any error reading the remote-tracking main moves on to the local main, and the stamp names the ref read, so a fallback is visible; with neither, every landing fact reads unknown.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "main_ref",
+        "obtain-absent:find_reference",
+        1,
+        "unproven",
+    ),
+    // A main that does not peel to a commit gives the board no main, and every landing fact then reads unknown with that reason, never found.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "main_ref",
+        "obtain-absent:peel_to_commit",
+        1,
+        "unproven",
+    ),
+    // The review time only says when a review was given: each id comes from Oid::to_string and always parses, and a commit that cannot be read leaves the time missing, never a later commit's time.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "record_review_time",
+        "obtain-absent:find_commit",
+        1,
+        "display",
+    ),
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "record_review_time",
+        "obtain-absent:from_str",
+        2,
+        "display",
+    ),
+    // A record blob that is not UTF-8 becomes empty text, which has no front matter, so the record reader names it as damaged.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "records_at",
+        "obtain-absent:from_utf8",
+        1,
+        "schema-reject-only",
+    ),
+    // Front matter lines end at a line feed, a carriage return before it dropped; a lone carriage return keeps the status inside a longer line, which gives no status, the unknown side.
+    (
+        "crates/codeflow-core/src/board/export.rs",
+        "status_of",
+        "lines",
+        1,
+        "grammar:yaml-front-matter",
+    ),
+    // An unread HEAD or a detached one is not main, so goal check compares the goal with the approved version, the fuller check.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "current_branch",
+        "obtain-absent:head",
+        1,
+        "unproven",
+    ),
+    // Each white space test here only decides a refusal: an empty record, text below the front matter, or front matter without keys; every other text goes on to the YAML parser, which decides.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "front_matter",
+        "lines",
+        1,
+        "schema-reject-only",
+    ),
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "front_matter",
+        "trim",
+        3,
+        "schema-reject-only",
+    ),
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "front_matter",
+        "trim_start",
+        1,
+        "schema-reject-only",
+    ),
+    // A due date move whose reason is only white space is refused as a move without a reason.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "items_and_dates",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
+    // A statement, condition text or delivery outcome that is only white space is refused as empty; the text itself is kept as written.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "problems",
+        "trim",
+        3,
+        "schema-reject-only",
+    ),
+    // The pull request number of a squash subject only words the approval reason, which says by which commit the goal is on main; no approval is read from it.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "squash_pr",
+        "trim_end",
+        1,
+        "display",
+    ),
+    // A key that is not a string cannot be a device or state word, and the typed read that follows refuses a field its form does not know.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "walk_keys",
+        "obtain-absent:as_str",
+        1,
+        "schema-reject-only",
+    ),
+    // The working copy of the goal is only the proposal shown beside the goal read from main; one that is not UTF-8 shows no proposal and changes no state.
+    (
+        "crates/codeflow-core/src/board/goal.rs",
+        "working_text",
+        "obtain-absent:from_utf8",
+        1,
+        "display",
+    ),
+    // A subject is its first line; trailing white space after a squash suffix is not text a reader sees, and the task id must still be the ASCII (TSK-n) at the end.
+    (
+        "crates/codeflow-core/src/board/merge.rs",
+        "first_line",
+        "lines",
+        1,
+        "grammar:git-subject",
+    ),
+    (
+        "crates/codeflow-core/src/board/merge.rs",
+        "first_line",
+        "trim_end",
+        1,
+        "grammar:git-subject",
+    ),
+    // The capture is 40 hex digits by the pattern, so the parse cannot fail.
+    (
+        "crates/codeflow-core/src/board/merge.rs",
+        "reverted_commit",
+        "obtain-absent:from_str",
+        1,
+        "format-contract",
+    ),
+    // The pull request number is digits by the pattern; the only caller reads the task and drops the number.
+    (
+        "crates/codeflow-core/src/board/merge.rs",
+        "squash_task",
+        "obtain-absent:as_str",
+        1,
+        "format-contract",
+    ),
+    // Text shared from the board is split into words only to leave out personal paths and secrets; splitting at every white space only makes words shorter, so a secret beside a no-break space is still a word of its own.
+    (
+        "crates/codeflow-core/src/board/mod.rs",
+        "shareable_text",
+        "is_whitespace",
+        1,
+        "prose",
+    ),
+    // A proof with white space around it is refused; the proof text is never trimmed.
+    (
+        "crates/codeflow-core/src/board/model.rs",
+        "Proof::parse",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
+    // A merge commit from the host that is not an object id is treated as one main does not hold, so the lookup becomes unknown, never found.
+    (
+        "crates/codeflow-core/src/board/online.rs",
+        "apply_merge",
+        "obtain-absent:from_str",
+        1,
+        "unproven",
+    ),
+    // A setting that is only white space is refused; the name itself is used as written.
+    (
+        "crates/codeflow-core/src/board/online.rs",
+        "full_test_check",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
+    (
+        "crates/codeflow-core/src/board/online.rs",
+        "full_test_producer",
+        "trim",
+        1,
+        "schema-reject-only",
+    ),
+    // A $ref that is not a string resolves to nothing, and the schema check fails that value.
+    (
+        "crates/codeflow-core/src/board/schema.rs",
+        "resolve",
+        "obtain-absent:as_str",
+        1,
+        "schema-reject-only",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
@@ -7859,6 +8126,8 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/coord/store.rs", "private_dir", "is_dir", 1, "TSK-422: Type check on symlink_metadata; a link or any other non-directory refuses the write."),
     ("crates/codeflow-core/src/coord/store.rs", "read", "ErrorKind::NotFound", 2, "TSK-422: Only NotFound reads as an empty ledger; any other error is reported as unavailable, never as empty."),
     ("crates/codeflow-core/src/coord/store.rs", "read_counters", "ErrorKind::NotFound", 1, "TSK-422: Runs under the lock: NotFound starts the counters at zero, and the log's own highest ids still bound every new number from below; other errors refuse."),
+    ("crates/codeflow-core/src/board/export.rs", "gate_runs", "ErrorKind::NotFound", 2, "Reads through contained::Tree, which follows no link: NotFound of the runs folder means no full run was recorded here, and of one run.json a folder whose run has not written its record; every other error is named as an unread run, which leaves the test unknown, never absent."),
+    ("crates/codeflow-core/src/board/goal.rs", "check", "ErrorKind::NotFound", 1, "NotFound only words the refusal that there is no goal record; goal check fails either way, and no other error reads as a missing record."),
 ];
 
 #[test]

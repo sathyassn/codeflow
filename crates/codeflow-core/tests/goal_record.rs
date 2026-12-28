@@ -505,6 +505,52 @@ fn the_change_line_names_added_and_removed_deliveries_and_a_first_record() {
     );
 }
 
+#[test]
+fn a_main_that_exists_but_names_no_commit_stops_the_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(dir.path()).unwrap();
+    std::fs::create_dir_all(dir.path().join("project-management")).unwrap();
+    std::fs::write(dir.path().join(goal::GOAL_PATH), GOOD).unwrap();
+    // Before, a main that could not be read was passed over, and the check
+    // ran without the comparison with the approved goal.
+    let blob = repo.blob(b"not a commit").unwrap();
+    repo.reference("refs/remotes/origin/main", blob, true, "test")
+        .unwrap();
+    let refusal = goal::check(dir.path(), None).unwrap_err();
+    assert!(
+        refusal.starts_with("refs/remotes/origin/main does not name a commit"),
+        "{refusal}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_record_whose_file_name_is_not_utf8_is_named_as_damaged() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let tasks = dir.path().join("project-management/tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    // Some file systems and sandbox profiles cannot create the name.
+    if std::fs::write(
+        tasks.join(std::ffi::OsStr::from_bytes(b"TSK-001\xff.md")),
+        "---\nid: TSK-001\n---\n",
+    )
+    .is_err()
+    {
+        return;
+    }
+    let records = Records::read(dir.path()).unwrap();
+    assert!(records.tasks.is_empty(), "{:?}", records.tasks);
+    assert_eq!(
+        records.damaged,
+        vec![
+            "project-management/tasks/TSK-001\\xff.md: the file name is not UTF-8; \
+             CodeFlow reads a record only by a name it can match"
+                .to_string()
+        ]
+    );
+}
+
 /// Builds the condition variant of [`GOOD`] with one extra key.
 struct GoalRecordText;
 

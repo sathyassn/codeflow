@@ -314,30 +314,35 @@ fn records_at(repo: &Repository, commit: Oid) -> Result<(RecordTexts, RecordText
     Ok((tasks, epics))
 }
 
-/// Every task branch, local and remote-tracking, by the `merge` naming rule.
-/// The value is `(full ref name, short branch name, head)`.
+/// Every task branch, local and remote-tracking, by the `merge` naming rule,
+/// read from the bytes of each name, so a branch whose name is not UTF-8
+/// after its task is still that task's branch. The value is `(full ref
+/// name, short branch name, head)`, both names in their display form.
 fn task_branches(repo: &Repository) -> BTreeMap<String, Vec<(String, String, Oid)>> {
     let mut found: BTreeMap<String, Vec<(String, String, Oid)>> = BTreeMap::new();
     let Ok(branches) = repo.branches(None) else {
         return found;
     };
     for (branch, kind) in branches.flatten() {
-        let Ok(full) = branch.get().name().map(str::to_string) else {
-            continue; // a name that is not UTF-8 names no task
-        };
+        let full = crate::git::name::reference_name(branch.get());
         let short = match kind {
-            BranchType::Local => full.trim_start_matches("refs/heads/").to_string(),
+            BranchType::Local => full.strip_prefix(b"refs/heads/"),
             // refs/remotes/<remote>/<branch>; CHECK: remotes with a slash
-            BranchType::Remote => full
-                .trim_start_matches("refs/remotes/")
-                .split_once('/')
-                .map(|(_, rest)| rest.to_string())
-                .unwrap_or_default(),
+            BranchType::Remote => full.strip_prefix(b"refs/remotes/").and_then(|rest| {
+                let slash = rest.bytes().iter().position(|byte| *byte == b'/')?;
+                Some(crate::git::GitName::from_bytes(&rest.bytes()[slash + 1..]))
+            }),
         };
-        let (Some(task), Some(oid)) = (merge::task_of_branch(&short), branch.get().target()) else {
+        let Some(short) = short else { continue };
+        let (Some(task), Some(oid)) = (merge::task_of_branch_name(&short), branch.get().target())
+        else {
             continue;
         };
-        found.entry(task).or_default().push((full, short, oid));
+        found.entry(task).or_default().push((
+            full.display().to_string(),
+            short.display().to_string(),
+            oid,
+        ));
     }
     for heads in found.values_mut() {
         heads.sort();
@@ -366,13 +371,21 @@ fn branch_head(
     }
 }
 
-/// The record status as text, from a record's front matter.
+/// The record status as text, from a record's front matter. The value is
+/// trimmed of spaces and tabs only, as YAML trims a plain scalar, so a value
+/// padded with another white space character reads as no status here just
+/// as the record reader refuses it.
 fn status_of(text: &str) -> Option<RecordStatus> {
     text.lines()
         .skip(1)
         .take_while(|line| *line != "---")
         .find_map(|line| line.strip_prefix("status:"))
-        .map(|rest| rest.split('#').next().unwrap_or_default().trim())
+        .map(|rest| {
+            rest.split('#')
+                .next()
+                .unwrap_or_default()
+                .trim_matches([' ', '\t'])
+        })
         .and_then(|word| match word {
             "todo" => Some(RecordStatus::Todo),
             "blocked" => Some(RecordStatus::Blocked),
@@ -976,15 +989,11 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     // others. An error names the file by its path in the repository.
     let pm = repo_root.join("project-management");
     // A path from the tree of a named commit is already relative.
-    // Joined with `/` on every system, as the contained walk reads it.
-    let relative = |path: &Path| match path.strip_prefix(repo_root) {
-        Ok(inside) => inside
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("/"),
-        Err(_) => path.display().to_string(),
-    };
+    // Joined with `/` on every system, as the contained walk reads it. A
+    // name that is not UTF-8 is shown, and its file is named as damaged
+    // before any read, so it is never read through another file's name.
+    let relative = |path: &Path| super::checkout_relative(repo_root, path);
+    let shown = |path: &Path| relative(path).unwrap_or_else(|shown| shown);
     let mut damaged = Vec::new();
     let mut task_records = Vec::new();
     let mut epics = Vec::new();
@@ -1030,7 +1039,16 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             match layout::task_record_files(&pm) {
                 Ok(paths) => {
                     for path in paths {
-                        let shown = relative(&path);
+                        let shown = match relative(&path) {
+                            Ok(shown) => shown,
+                            Err(shown) => {
+                                damaged.push(DamagedRecord {
+                                    path: shown,
+                                    error: super::NAME_NOT_UTF8.to_string(),
+                                });
+                                continue;
+                            }
+                        };
                         match MarkdownStore::read_task_file(repo_root, &shown) {
                             Ok(found) => task_records.push((path, found)),
                             Err(error) => damaged.push(DamagedRecord {
@@ -1045,7 +1063,16 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             match layout::epic_record_files(&pm) {
                 Ok(paths) => {
                     for path in paths {
-                        let shown = relative(&path);
+                        let shown = match relative(&path) {
+                            Ok(shown) => shown,
+                            Err(shown) => {
+                                damaged.push(DamagedRecord {
+                                    path: shown,
+                                    error: super::NAME_NOT_UTF8.to_string(),
+                                });
+                                continue;
+                            }
+                        };
                         match MarkdownStore::read_epic_file(repo_root, &shown) {
                             Ok((epic, body)) => epics.push((path, epic, body)),
                             Err(error) => damaged.push(DamagedRecord {
@@ -1061,7 +1088,7 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             match layout::linked_record_entries(&pm) {
                 Ok(paths) => damaged.extend(paths.iter().map(|path| {
                     DamagedRecord {
-                        path: relative(path),
+                        path: shown(path),
                         error: "a symbolic link or junction; CodeFlow never reads records \
                             through one"
                             .to_string(),
@@ -1097,7 +1124,9 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
     let mut tasks = BTreeMap::new();
     for (path, (task, body)) in task_records {
         let id = task.id.clone();
-        let rel = relative(&path);
+        // Read above by this name, so it is UTF-8; a record from the tree of
+        // a named commit is already relative.
+        let rel = shown(&path);
         let head = branch_head(branches.get(&id));
         let head_oid = head.as_ref().ok().cloned().flatten().map(|(_, _, oid)| oid);
         let own_commits = match (head_oid, &index) {
@@ -1809,4 +1838,49 @@ fn release_tags(repo: &Repository, index: Option<&MergeIndex>) -> Result<Vec<Str
     }
     tags.sort();
     Ok(tags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_is_trimmed_of_spaces_and_tabs_only() {
+        let record = |value: &str| format!("---\nid: TSK-1\nstatus:{value}\n---\nbody\n");
+        assert_eq!(
+            status_of(&record(" complete \t# done")),
+            Some(RecordStatus::Complete)
+        );
+        // The record reader refuses a status padded with a no-break space,
+        // so the board reads no status at the head either.
+        assert_eq!(status_of(&record(" complete\u{a0}")), None);
+    }
+
+    #[test]
+    fn a_task_branch_whose_name_is_not_utf8_is_still_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repository::init(dir.path()).unwrap();
+        let signature = git2::Signature::now("Board", "board@example.invalid").unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let commit = repo
+            .commit(None, &signature, &signature, "start", &tree, &[])
+            .unwrap();
+        // A ref name is bytes: packed-refs holds one that is not UTF-8 on
+        // every file system.
+        let mut packed = format!("{commit} refs/heads/task/TSK-12-caf").into_bytes();
+        packed.extend_from_slice(b"\xe9\n");
+        std::fs::write(dir.path().join(".git/packed-refs"), packed).unwrap();
+        let found = task_branches(&repo);
+        let heads = found.get("TSK-12").expect("the branch of TSK-12 is found");
+        assert_eq!(
+            heads,
+            &vec![(
+                "refs/heads/task/TSK-12-caf\\xe9".to_string(),
+                "task/TSK-12-caf\\xe9".to_string(),
+                commit
+            )]
+        );
+    }
 }

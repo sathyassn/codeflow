@@ -171,6 +171,29 @@ pub fn task_of_branch(branch: &str) -> Option<String> {
         .then(|| found[2].to_string())
 }
 
+/// The task a branch name carries, read from its bytes by the rule of
+/// [`task_of_branch`]: `<prefix>/TSK-<digits>`, then `-` or the end. The
+/// rule is ASCII, so a name that is not UTF-8 after it still carries its
+/// task, and a byte that is not `-` right after the digits carries none.
+#[must_use]
+pub fn task_of_branch_name(branch: &crate::git::GitName) -> Option<String> {
+    let bytes = branch.bytes();
+    let slash = bytes.iter().position(|byte| *byte == b'/')?;
+    if !WORK_PREFIXES
+        .iter()
+        .any(|prefix| prefix.as_bytes() == &bytes[..slash])
+    {
+        return None;
+    }
+    let digits = bytes[slash + 1..].strip_prefix(b"TSK-")?;
+    let count = digits.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if count == 0 || !matches!(digits.get(count), None | Some(b'-')) {
+        return None;
+    }
+    let number: String = digits[..count].iter().map(|digit| char::from(*digit)).collect();
+    Some(format!("TSK-{number}"))
+}
+
 /// The source branch a merge subject names, and the pull request number.
 /// A merge of `main` (or any branch) *into* a task branch names `main` as
 /// its source, so it yields no task.
@@ -587,6 +610,36 @@ mod tests {
         );
         assert_eq!(task_of_branch("plan/TSK-1434-drop-dependency"), None);
         assert_eq!(task_of_branch("docs/public-plan-20261224"), None);
+    }
+
+    #[test]
+    fn a_branch_name_is_read_from_its_bytes_by_the_same_rule() {
+        use crate::git::GitName;
+        for text in [
+            "fix/TSK-1368-policy-check",
+            "task/TSK-7",
+            "plan/TSK-1434-drop-dependency",
+            "docs/public-plan-20261224",
+            "task/TSK-",
+            "task/TSK-12x",
+            "Task/TSK-12",
+        ] {
+            assert_eq!(
+                task_of_branch_name(&GitName::from_text(text)),
+                task_of_branch(text),
+                "{text}"
+            );
+        }
+        // Bytes that are not UTF-8 after the task still carry it; right
+        // after the digits they carry none, as for any other character.
+        assert_eq!(
+            task_of_branch_name(&GitName::from_bytes(b"task/TSK-12-caf\xe9")).as_deref(),
+            Some("TSK-12")
+        );
+        assert_eq!(
+            task_of_branch_name(&GitName::from_bytes(b"task/TSK-12\xff")),
+            None
+        );
     }
 
     #[test]
