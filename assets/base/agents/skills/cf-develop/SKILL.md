@@ -93,7 +93,11 @@ assurance.
       no test) and `codeflow validate --docs`, each cited with revision and
       command. The full gate runs once on the landing candidate. Run a
       property, mutation or fitness check only where verification-selection
-      earns it.
+      earns it. A passing test is the proof and needs no paper beside it; a
+      fault of form alone (spelling, wording, order, layout or a count in a
+      text, where nothing a user, program or contract relies on changes) is a
+      remark and never stops a merge, while every other check before a merge
+      stays.
 6. Report completion: first the result for its consumer and what still
    depends on other work, then the evidence (test output, review verdict,
    file:line for each criterion). Write the report plainly: simple,
