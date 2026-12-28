@@ -655,7 +655,11 @@ pub const SCHEMA: [KeySpec; 91] = [
         notes: "Defaults to warn; set block to refuse. An unreadable \
                 --body-file on gh pr create or gh pr edit follows the \
                 strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters.",
+                git.commit_emoji and git.policy_characters. \
+                It only warns where every active one is warn. The hosted \
+                policy check reads the body itself and fails when it cannot \
+                read it, whatever these levels; a body it can read is judged \
+                by these levels there too, so at warn it only warns.",
     },
     KeySpec {
         path: "git.commit_emoji",
@@ -665,7 +669,11 @@ pub const SCHEMA: [KeySpec; 91] = [
         notes: "Defaults to warn; set block to refuse. An unreadable \
                 --body-file on gh pr create or gh pr edit follows the \
                 strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters.",
+                git.commit_emoji and git.policy_characters. \
+                It only warns where every active one is warn. The hosted \
+                policy check reads the body itself and fails when it cannot \
+                read it, whatever these levels; a body it can read is judged \
+                by these levels there too, so at warn it only warns.",
     },
     KeySpec {
         path: "git.policy_characters",
@@ -680,7 +688,11 @@ pub const SCHEMA: [KeySpec; 91] = [
                 whole-file managed asset this binary ships for that path. \
                 An unreadable --body-file on gh pr create or gh pr edit \
                 follows the strongest active level among git.ai_attribution, \
-                git.commit_emoji and git.policy_characters.",
+                git.commit_emoji and git.policy_characters. \
+                It only warns where every active one is warn. The hosted \
+                policy check reads the body itself and fails when it cannot \
+                read it, whatever these levels; a body it can read is judged \
+                by these levels there too, so at warn it only warns.",
     },
     // ---- git: PR-body structure --------------------------------------------
     KeySpec {
@@ -719,7 +731,10 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "One pull request names one task: the level of the finding for more than one `Task:` line or task id, a line that differs from the task the branch carries, or another new task record than its own.",
-        notes: "Task line form warns. Existing policies may still contain block. \
+        notes: "Task line form warns, and block, which existing policies may \
+                still contain, only warns since 4.4.0. A pull request whose \
+                class cannot be worked out is judged as code, the strictest \
+                class. \
                 The checks use the branch's task or the first named task. \
                 A secret-scan exemption still requires a valid Task line.",
     },
@@ -766,7 +781,7 @@ pub const SCHEMA: [KeySpec; 91] = [
         kind: KeyKind::Enum(&["block", "warn"]),
         valid: "block | warn",
         purpose: "Level of CI's evidence check for tasks serving an epic journey.",
-        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. TSK-1822 adds off, which skips acceptance binding and records `binding: not checked`.",
+        notes: "A stale review blocks task completion at block, warn and the default. Missing journey criteria on adopter-facing work and invalid transitions block. Missing Blocker or cancellation prose warns. TSK-1822 adds off, which skips acceptance binding and records `binding: not checked`. Taking an acceptance criterion out of a task without a reason in the pull request body only warns (`work.criteria_removal`), at every level; the reviewer decides on the scope.",
     },
     KeySpec {
         path: "git.work_planning",

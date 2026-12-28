@@ -34,6 +34,15 @@
 //! `user-owned`) is kept and merely unmanaged. Without this, a stale orphan
 //! lingers and can collide with its renamed replacement.
 //!
+//! Update deletes only what it wrote. A file found at its path with the
+//! shipped bytes and no record is recorded as found
+//! (`InstalledManifest::preexisting`) and is never deleted; a record without
+//! that mark, as every record before 4.4.0, counts as written by codeflow.
+//! Before update creates a managed file it saves the record of it, so a run
+//! cut off at any write leaves no written file without a record. An orphan
+//! with an open `.new` proposal, a folder or link in its place, or a file
+//! the delete is refused for stays; each is named once, as its record goes.
+//!
 //! A project may opt individual managed files out of all of the above via a
 //! `[scaffold] ignore = ["glob", ...]` list in `.codeflow/project.toml`: any
 //! managed file whose repo-relative dest matches an ignore glob is skipped
@@ -66,6 +75,8 @@ use super::{hash, pr_template, should_skip_initial_stack_adr, ScaffoldError, Sho
 use crate::hooks::policy_schema::DEPRECATED_KEYS;
 use crate::shown;
 
+#[cfg(test)]
+mod owned_tests;
 mod pending;
 pub mod plan;
 use pending::PendingResolution;
@@ -366,6 +377,7 @@ fn update_writes(
 ) -> Result<Report, ScaffoldError> {
     let mut state = ProjectState::load(root)?;
     check_write_version(&state.scaffold_version, &opts.binary_version, "update")?;
+    let from_version = state.scaffold_version.clone();
     let ignore = ScaffoldConfig::load(root)?;
     let ui = UiConfig::load(root)?;
     let manifest = ScaffoldManifest::load(source)?;
@@ -468,7 +480,11 @@ fn update_writes(
     if let Some(note) = size_rule_note(root, &state) {
         report.notes.push(note);
     }
-    report.notes.extend(super::lighter_rules::notes(root));
+    // The version the run started from: the one-time line is for the run
+    // that crosses to 4.4.0, until that run is saved.
+    report
+        .notes
+        .extend(super::lighter_rules::notes(root, &from_version));
     // The brownfield hook choice stays visible until the adopter makes it.
     if super::detect::configured_hooks_path(root)?.as_deref()
         == Some(super::detect::CODEFLOW_HOOKS_PATH)
@@ -498,7 +514,11 @@ fn update_writes(
 /// Validates every outstanding resolution before anything is written,
 /// including state, reports and files that precede the conflicted entry in
 /// the manifest. Old entries are included, so pruning cannot discard an
-/// unresolved proposal.
+/// unresolved proposal. The one exception is a file this run stops
+/// managing (no entry ships it any more, or its `[ui]` part is no longer
+/// selected) whose `.new` proposal is still open: nothing is left to
+/// resolve, so it does not stop the update, and pruning keeps both files
+/// ([`OrphanStep::KeepProposal`]).
 fn resolved_conflicts(
     root: &Path,
     manifest: &ScaffoldManifest,
@@ -524,13 +544,27 @@ fn resolved_conflicts(
         )
         .filter(|dest| !ignore.is_ignored(dest))
         .collect();
+    let dropped: std::collections::BTreeSet<String> = orphans(manifest, ignore, ui, installed)
+        .into_iter()
+        .collect();
     let mut resolved = Vec::new();
     for dest in managed {
+        if dropped.contains(dest) && proposal_open(root, dest)? {
+            continue;
+        }
         if let Some(pending) = PendingResolution::read(root, dest, installed)? {
             resolved.push((dest.to_string(), pending));
         }
     }
     Ok(resolved)
+}
+
+/// Whether `<dest>.new`, a conflict proposal, stands beside `dest`.
+fn proposal_open(root: &Path, dest: &str) -> Result<bool, ScaffoldError> {
+    if guard_beneath_root(root, Path::new(dest)).is_err() {
+        return Ok(false);
+    }
+    Ok(read_bytes_beneath_root(root, &format!("{dest}.new"))?.is_some())
 }
 
 /// The shipped CI workflow whose secret-scan job must run nothing but the
@@ -863,6 +897,37 @@ fn record(installed: &mut InstalledManifest, entry: &ManifestEntry, sha256: Stri
     );
 }
 
+/// Records a file update found at its path with the shipped bytes. With no
+/// record before, codeflow did not write it, so it is marked as found and
+/// never deleted; returns whether it was newly marked. A recorded file
+/// keeps the mark it has.
+fn record_found(installed: &mut InstalledManifest, entry: &ManifestEntry, sha256: String) -> bool {
+    let newly = !installed.files.contains_key(&entry.dest);
+    if newly {
+        installed.preexisting.insert(entry.dest.clone());
+    }
+    record(installed, entry, sha256);
+    newly
+}
+
+/// Records a managed file update is about to create and saves the record
+/// before the file is written. A run cut off after this leaves a record
+/// for a file that is missing or that update wrote, never a file update
+/// wrote with no record: pruning reaches only recorded files.
+fn record_before_create(
+    root: &Path,
+    installed: &mut InstalledManifest,
+    entry: &ManifestEntry,
+    sha256: String,
+) -> Result<(), ScaffoldError> {
+    record(installed, entry, sha256);
+    installed.store(root)
+}
+
+/// The note on a file update found already there and now records.
+const FOUND_NOTE: &str =
+    "the file was already here with the shipped content; recorded, and codeflow never deletes it";
+
 /// A manifest `dest` is trusted only when it is a normal project-relative path:
 /// not absolute, no `..` traversal, no root/prefix component. A tampered
 /// manifest could otherwise point `dest` outside the repo, and `root.join`
@@ -1000,15 +1065,23 @@ fn update_managed_no_merge(
     };
     match managed_no_merge_step(current, shipped, recorded.as_deref(), opts.force) {
         ManagedNoMergeStep::Add => {
+            record_before_create(root, installed, entry, hash::sha256_hex(shipped))?;
             write_dest_bytes(root, entry, shipped)?;
-            record(installed, entry, hash::sha256_hex(shipped));
             Baseline::remove(root, &entry.dest)?;
             report.file(&entry.dest, Action::Added);
         }
         ManagedNoMergeStep::Adopt => {
-            record(installed, entry, hash::sha256_hex(shipped));
+            let found = record_found(installed, entry, hash::sha256_hex(shipped));
             Baseline::remove(root, &entry.dest)?;
-            report.file(&entry.dest, Action::Unchanged);
+            if found {
+                report.file_with_notes(
+                    &entry.dest,
+                    Action::Unchanged,
+                    vec![Shown::fixed(FOUND_NOTE)],
+                );
+            } else {
+                report.file(&entry.dest, Action::Unchanged);
+            }
         }
         ManagedNoMergeStep::Replace => {
             write_dest_bytes(root, entry, shipped)?;
@@ -1325,16 +1398,29 @@ fn update_entry(
             ) {
                 ManagedStep::Add => {
                     // New manifest entry (or deleted file): install it.
+                    record_before_create(
+                        root,
+                        installed,
+                        entry,
+                        hash::sha256_hex(rendered.as_bytes()),
+                    )?;
                     write_dest(root, entry, &rendered)?;
-                    record(installed, entry, hash::sha256_hex(rendered.as_bytes()));
                     Baseline::write(root, &entry.dest, &rendered)?;
                     report.file(&entry.dest, Action::Added);
                 }
                 ManagedStep::Adopt => {
                     // Already at the new version (however it got there): adopt.
-                    record(installed, entry, hash::sha256_hex(old.as_bytes()));
+                    let found = record_found(installed, entry, hash::sha256_hex(old.as_bytes()));
                     Baseline::write(root, &entry.dest, &rendered)?;
-                    report.file(&entry.dest, Action::Unchanged);
+                    if found {
+                        report.file_with_notes(
+                            &entry.dest,
+                            Action::Unchanged,
+                            vec![Shown::fixed(FOUND_NOTE)],
+                        );
+                    } else {
+                        report.file(&entry.dest, Action::Unchanged);
+                    }
                 }
                 ManagedStep::Replace => {
                     write_dest(root, entry, &rendered)?;
@@ -2049,36 +2135,68 @@ fn prune_orphans(
     report: &mut Report,
 ) -> Result<(), ScaffoldError> {
     for dest in orphans(manifest, ignore, ui, installed) {
-        let step = orphan_step(root, &dest, &installed.files[&dest])?;
+        let step = orphan_step(
+            root,
+            &dest,
+            &installed.files[&dest],
+            installed.is_preexisting(&dest),
+        )?;
         let (action, note) = match step {
             OrphanStep::UnsafePath => {
                 report.file(&dest, Action::Skipped);
                 continue;
             }
             OrphanStep::Linked(note) => {
+                // Never followed: the record goes, so the path is named
+                // once, and the baseline copy only where no link leads to it.
+                if guard_beneath_root(root, Path::new(&Baseline::rel(&dest))).is_ok() {
+                    Baseline::remove(root, &dest)?;
+                }
+                installed.forget(&dest);
                 report.file_with_notes(&dest, Action::Skipped, vec![note]);
                 continue;
             }
             OrphanStep::Remove => {
                 let dest_path = root.join(&dest);
-                if dest_path.exists() {
-                    remove_beneath_root(root, &dest)?;
-                    remove_empty_ancestors(root, &dest_path);
+                let present = dest_path.exists();
+                match remove_beneath_root(root, &dest) {
+                    Ok(()) => {
+                        if present {
+                            remove_empty_ancestors(root, &dest_path);
+                        }
+                        (
+                            Action::Removed,
+                            Shown::fixed("no longer shipped; unmodified managed file removed"),
+                        )
+                    }
+                    // A file update cannot delete stays, named once: its
+                    // record goes, so a later run does not try again.
+                    Err(error) => (
+                        Action::Skipped,
+                        shown!(
+                            "no longer shipped; update could not delete it ({}), so it stays and is no longer managed; delete it yourself when you no longer need it",
+                            Shown::from(&error)
+                        ),
+                    ),
                 }
-                (
-                    Action::Removed,
-                    "no longer shipped; unmodified managed file removed",
-                )
             }
-            OrphanStep::KeepModified => (Action::KeptUserModified, KEPT_MODIFIED_ORPHAN),
-            OrphanStep::KeepUnowned => (Action::Skipped, KEPT_UNOWNED_ORPHAN),
+            OrphanStep::KeepModified => {
+                (Action::KeptUserModified, Shown::fixed(KEPT_MODIFIED_ORPHAN))
+            }
+            OrphanStep::KeepUnowned => (Action::Skipped, Shown::fixed(KEPT_UNOWNED_ORPHAN)),
+            OrphanStep::KeepPreexisting => (Action::Skipped, Shown::fixed(KEPT_PREEXISTING_ORPHAN)),
+            OrphanStep::KeepProposal => {
+                remove_beneath_root(root, &pending::path(&dest))?;
+                (Action::KeptUserModified, kept_proposal_note(&dest))
+            }
+            OrphanStep::NotAFile => (Action::Skipped, Shown::fixed(KEPT_NOT_A_FILE_ORPHAN)),
         };
         Baseline::remove(root, &dest)?;
         if action == Action::Removed {
             remove_empty_ancestors(root, &Baseline::path(root, &dest));
         }
-        installed.files.remove(&dest);
-        report.file_with_notes(&dest, action, vec![Shown::fixed(note)]);
+        installed.forget(&dest);
+        report.file_with_notes(&dest, action, vec![note]);
     }
     Ok(())
 }
@@ -2086,6 +2204,19 @@ fn prune_orphans(
 const KEPT_MODIFIED_ORPHAN: &str =
     "no longer shipped; your modified copy kept and no longer managed";
 const KEPT_UNOWNED_ORPHAN: &str = "no longer shipped; file kept (not codeflow-owned to remove)";
+const KEPT_PREEXISTING_ORPHAN: &str = "no longer shipped; the file was here before codeflow recorded it, so it stays and is no longer managed";
+const KEPT_NOT_A_FILE_ORPHAN: &str =
+    "no longer shipped; something other than a file stands at this path, so it stays as it is and is no longer managed";
+
+/// The note on a dropped file whose `.new` proposal was still open.
+fn kept_proposal_note(dest: &str) -> Shown {
+    let proposal = format!("{dest}.new");
+    shown!(
+        "no longer shipped; your file and the open proposal {} stay and are no longer managed; delete {} when you no longer need it",
+        Shown::path(&proposal),
+        Shown::path(&proposal)
+    )
+}
 
 /// The recorded files no entry of the new manifest (for the repository's
 /// selected `[ui] parts`) names.
@@ -2126,10 +2257,24 @@ enum OrphanStep {
     /// Managed by region, or user-owned: it may hold user content outside a
     /// codeflow block, so it is never deleted.
     KeepUnowned,
+    /// Found at its path when codeflow first recorded it: codeflow did not
+    /// write it, so it is never deleted.
+    KeepPreexisting,
+    /// Its `.new` conflict proposal is still open: the file holds the
+    /// project's change, so it stays, and so does the proposal; only the
+    /// pending record goes.
+    KeepProposal,
+    /// A folder or another non-file stands at the path: never removed.
+    NotAFile,
 }
 
 /// Decides the step for one orphan and writes nothing.
-fn orphan_step(root: &Path, dest: &str, file: &InstalledFile) -> Result<OrphanStep, ScaffoldError> {
+fn orphan_step(
+    root: &Path,
+    dest: &str,
+    file: &InstalledFile,
+    preexisting: bool,
+) -> Result<OrphanStep, ScaffoldError> {
     // A tampered installed manifest could carry an absolute or `..`-escaping
     // `dest`; `root.join` on it would resolve OUTSIDE the repo, and pruning
     // would then delete an arbitrary hash-matching file. Never touch an
@@ -2147,7 +2292,19 @@ fn orphan_step(root: &Path, dest: &str, file: &InstalledFile) -> Result<OrphanSt
     if file.ownership != Ownership::Managed {
         return Ok(OrphanStep::KeepUnowned);
     }
+    if preexisting {
+        return Ok(OrphanStep::KeepPreexisting);
+    }
+    if proposal_open(root, dest)? {
+        return Ok(OrphanStep::KeepProposal);
+    }
     let dest_path = root.join(dest);
+    match std::fs::symlink_metadata(&dest_path) {
+        Ok(meta) if !meta.is_file() => return Ok(OrphanStep::NotAFile),
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(ScaffoldError::io(&dest_path, e)),
+    }
     let unmodified = match std::fs::read(&dest_path) {
         Ok(current) => hash::sha256_hex(&current) == file.sha256,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,

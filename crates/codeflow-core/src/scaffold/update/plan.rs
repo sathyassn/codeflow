@@ -11,10 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::{
-    hash, is_plain_text, managed_no_merge_step, managed_step, merge_json_region, orphan_step,
-    orphans, outcome_marker, pending, pr_template, record, render_entry_asset, skip_note,
-    synced_json, update_context, work_records_baseline, ManagedNoMergeStep, ManagedStep,
-    OrphanStep, PendingResolution, RenderedAsset, KEPT_MODIFIED_ORPHAN, KEPT_UNOWNED_ORPHAN,
+    hash, is_plain_text, kept_proposal_note, managed_no_merge_step, managed_step,
+    merge_json_region, orphan_step, orphans, outcome_marker, pending, pr_template, record,
+    record_found, render_entry_asset, skip_note, synced_json, update_context,
+    work_records_baseline, ManagedNoMergeStep, ManagedStep, OrphanStep, PendingResolution,
+    RenderedAsset, KEPT_MODIFIED_ORPHAN, KEPT_NOT_A_FILE_ORPHAN, KEPT_PREEXISTING_ORPHAN,
+    KEPT_UNOWNED_ORPHAN,
 };
 use crate::scaffold::manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest};
 use crate::scaffold::state::{
@@ -380,6 +382,23 @@ impl Planner<'_> {
         self.remove(&Baseline::rel(&entry.dest));
     }
 
+    /// A file found with the shipped text: recorded as `update` records it
+    /// (marked as found when it had no record), with its baseline.
+    fn found(&mut self, entry: &ManifestEntry, shipped: &str) {
+        record_found(
+            &mut self.installed,
+            entry,
+            hash::sha256_hex(shipped.as_bytes()),
+        );
+        self.write(&Baseline::rel(&entry.dest), shipped.as_bytes().to_vec());
+    }
+
+    /// A file found with the shipped bytes, with no baseline copy.
+    fn found_no_baseline(&mut self, entry: &ManifestEntry, shipped: &[u8]) {
+        record_found(&mut self.installed, entry, hash::sha256_hex(shipped));
+        self.remove(&Baseline::rel(&entry.dest));
+    }
+
     /// One shipped file, by the arms of `update_entry`.
     #[allow(clippy::too_many_lines)]
     fn entry(
@@ -531,7 +550,7 @@ impl Planner<'_> {
                 self.write(dest, rendered);
                 self.adopt(entry, rendered);
             }
-            ManagedStep::Adopt => self.adopt(entry, rendered),
+            ManagedStep::Adopt => self.found(entry, rendered),
             ManagedStep::Merge(merged) => {
                 self.write(dest, merged);
                 self.because(dest, "merged with your change");
@@ -573,7 +592,7 @@ impl Planner<'_> {
                 self.write(dest, shipped.to_vec());
                 self.adopt_no_baseline(entry, shipped);
             }
-            ManagedNoMergeStep::Adopt => self.adopt_no_baseline(entry, shipped),
+            ManagedNoMergeStep::Adopt => self.found_no_baseline(entry, shipped),
             ManagedNoMergeStep::Kept => {
                 self.keep(
                     dest,
@@ -615,7 +634,8 @@ impl Planner<'_> {
         ui: &UiConfig,
     ) -> Result<(), ScaffoldError> {
         for dest in orphans(manifest, ignore, ui, &self.installed) {
-            match orphan_step(self.root, &dest, &self.installed.files[&dest])? {
+            let preexisting = self.installed.is_preexisting(&dest);
+            match orphan_step(self.root, &dest, &self.installed.files[&dest], preexisting)? {
                 OrphanStep::UnsafePath => {
                     self.keep(
                         &dest,
@@ -625,6 +645,11 @@ impl Planner<'_> {
                 }
                 OrphanStep::Linked(note) => {
                     self.keep(&dest, note);
+                    let baseline = Baseline::rel(&dest);
+                    if guard_beneath_root(self.root, Path::new(&baseline)).is_ok() {
+                        self.remove(&baseline);
+                    }
+                    self.installed.forget(&dest);
                     continue;
                 }
                 OrphanStep::Remove => {
@@ -639,9 +664,21 @@ impl Planner<'_> {
                         self.keep(&dest, Shown::fixed(KEPT_UNOWNED_ORPHAN));
                     }
                 }
+                OrphanStep::KeepPreexisting => {
+                    if path_exists(&self.root.join(&dest))? {
+                        self.keep(&dest, Shown::fixed(KEPT_PREEXISTING_ORPHAN));
+                    }
+                }
+                OrphanStep::KeepProposal => {
+                    self.keep(&dest, kept_proposal_note(&dest));
+                    self.remove(&pending::path(&dest));
+                }
+                OrphanStep::NotAFile => {
+                    self.keep(&dest, Shown::fixed(KEPT_NOT_A_FILE_ORPHAN));
+                }
             }
             self.remove(&Baseline::rel(&dest));
-            self.installed.files.remove(&dest);
+            self.installed.forget(&dest);
         }
         Ok(())
     }

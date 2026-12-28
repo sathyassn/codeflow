@@ -691,6 +691,9 @@ fn install_entry(
                                 )],
                             );
                         } else {
+                            // Init did not write it, so no later update
+                            // deletes it when it is no longer shipped.
+                            installed.preexisting.insert(entry.dest.clone());
                             report.file_with_notes(
                                 &entry.dest,
                                 Action::Unchanged,
