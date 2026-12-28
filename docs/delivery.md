@@ -36,8 +36,9 @@ two things without lowering any quality floor:
 It also removed the cap on review rounds. Its note of 2026-12-23 sets one
 review, one repair and one check of the repair for this stage.
 
-A standalone pull request into `main` needs its own checks green on its
-exact head before its merge. Where
+Every pull request into `main`, a standalone one included, owes a green full
+run on its exact commit; the only exception is a pull request that holds
+records only. Where
 durable tracking is inactive (the standard and minimal tiers), the same flow
 runs with the harness's tracked unit in place of the task record.
 
@@ -184,7 +185,7 @@ or CI runs.**
 | Review | Every criterion not marked deferred has evidence on the reviewed revision or its decision, the required checks are green and every finding has a disposition | The other-lineage reviewer |
 | Landing | Each completion is bound to its reviewed commit. A merge from the first-parent line of the target tip the run is judged against (CI's base, never a local branch), whose recorded result equals the conflict-free automatic merge of its parents, keeps the binding, so the builder can take a moved target without a new review; any other later change unbinds it. Predecessors are complete at the merge base | `codeflow ci`, `codeflow task status complete` |
 | Batch landing | The candidate, the combined version itself, is checked before the line moves: `codeflow integrate` runs every target on it, and a pull request into the line runs its hosted checks. The members' targeted tests, quick gates and reviews do not replace that check, and no full test is owed for a batch beyond it. A red gate is diagnosed before any member is dropped | The primary |
-| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test. The run counts only for that exact tip; a changed tip needs a new run. The nightly full run and the test a release owes are separate ([releasing](releasing.md)), and a pull request that changes only records runs the short checks | `codeflow epic status`, `codeflow ci` |
+| Epic close | Every task terminal, every criterion verified, every consumed spec implemented or still consumed. One local full gate runs every target (`codeflow test --all`) on the line tip before the epic's pull request into `main`, and its result goes in that pull request's body with the decision on each failed test. The run counts only for that exact tip; a changed tip needs a new run. It is the green full run every pull request into `main` owes on its exact commit. The nightly full run and the test a release owes are separate ([releasing](releasing.md)), and a pull request that holds records only runs the short checks | `codeflow epic status`, `codeflow ci` |
 | Release impact | Required only on a pull request into a protected branch or one that carries a breaking commit; elsewhere optional and checked when present | `codeflow ci` |
 
 Nothing polls by default: the builder's pull request carries its cited

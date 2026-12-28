@@ -27,10 +27,34 @@ pub(crate) const ORDER_RULE_SINCE: &str = "2026-12-27";
 /// The section the rule reads, written at the start of a line.
 const ESTIMATE_HEADING: &str = "## Estimate";
 
-/// The valid forms of who set an outside day: `set by <who>`, with at least
-/// one word after it, or `the user`.
-const SET_BY: &str = "set by";
+/// The words of giving that name who set a day, each followed by at least
+/// one word: `set by <who>`, `given by <who>` and the like.
+const GIVEN_BY: &[&str] = &[
+    "set by ",
+    "given by ",
+    "asked for by ",
+    "requested by ",
+    "chosen by ",
+];
+
+/// The user as the one who set a day: `from the user`, `the user's <day>`,
+/// or `the user` with a verb of giving after it. `for the user` is no source.
+const FROM_THE_USER: &str = "from the user";
 const THE_USER: &str = "the user";
+const THE_USER_GIVES: &[&str] = &[
+    "'s",
+    " wants",
+    " wanted",
+    " asked",
+    " asks",
+    " set",
+    " sets",
+    " gave",
+    " gives",
+    " chose",
+    " picked",
+    " requested",
+];
 
 /// In-work notes that record what happened rather than plan.
 const DATED_NOTES: &[&str] = &["- Half-top:", "- Cause:"];
@@ -52,7 +76,7 @@ pub(super) fn own_date_warning(
     Some(ValidationWarning {
         field: "estimate".into(),
         message: format!(
-            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left, and a day only under `- Outside dates:` with who set it, as `set by <who>` or `the user`"
+            "the `## Estimate` plans by a day of its own (`{line}`); give the order and agent hours left; a day stands only with who set it beside it, as `set by <who>`, `given by <who>` or `the user asked`, on any estimate line, usually `- Outside dates:`"
         ),
         clearing: &crate::remedy::RECORD_OWN_DATE,
     })
@@ -130,17 +154,42 @@ fn released_in_a_version(text: &str) -> bool {
     })
 }
 
-/// Whether an outside-dates line names who set its day: `set by <who>` with
-/// at least one word after it, or `the user`.
+/// Whether `rest` attributes its day to who set it: a word of giving with a
+/// word after it (`set by <who>`, `given by <who>`), or the user as its
+/// giver (`from the user`, `the user's`, `the user asked`). A mere mention of
+/// the user, such as `for the user`, attributes nothing.
 fn names_who_set_it(rest: &str) -> bool {
     let lower = rest.to_lowercase();
-    lower.contains(THE_USER)
-        || lower.match_indices(SET_BY).any(|(at, found)| {
-            lower[at + found.len()..]
-                .split_whitespace()
-                .next()
-                .is_some_and(|word| word.chars().any(char::is_alphanumeric))
+    let given_by = GIVEN_BY.iter().any(|giving| {
+        lower.match_indices(giving).any(|(at, found)| {
+            starts_a_word(&lower, at)
+                && lower[at + found.len()..]
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|word| word.chars().any(char::is_alphanumeric))
         })
+    });
+    let from_user = lower
+        .match_indices(FROM_THE_USER)
+        .any(|(at, _)| starts_a_word(&lower, at));
+    let user_gives = lower.match_indices(THE_USER).any(|(at, found)| {
+        let after = &lower[at + found.len()..];
+        starts_a_word(&lower, at)
+            && THE_USER_GIVES.iter().any(|verb| {
+                after
+                    .strip_prefix(verb)
+                    .is_some_and(|tail| !tail.chars().next().is_some_and(char::is_alphanumeric))
+            })
+    });
+    given_by || from_user || user_gives
+}
+
+/// Whether the text at byte `at` of `text` starts a word.
+fn starts_a_word(text: &str, at: usize) -> bool {
+    !text[..at]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric)
 }
 
 /// The text of `line` outside HTML comments, and whether the whole line sat
@@ -172,21 +221,28 @@ fn holds_iso_day(text: &str) -> bool {
     !day_starts(text).is_empty()
 }
 
-/// Where each real day in `text` starts, with nothing glued to it: no letter,
-/// digit, `-`, `_`, `/` or `@` touches it, and a `.` or `:` before it, or one
-/// after it that a letter or digit follows, counts as glued too.
+/// Where each real day in `text` starts, with nothing glued to it: no letter
+/// or digit of any script, `-`, `_`, `/` or `@` touches it, and a `.` or `:`
+/// before it, or one after it that a letter or digit follows, counts as glued
+/// too.
 fn day_starts(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let joins = |byte: u8| byte.is_ascii_alphanumeric() || b"-_/@".contains(&byte);
-    (0..bytes.len().saturating_sub(9))
+    let joins = |c: char| c.is_alphanumeric() || "-_/@".contains(c);
+    text.char_indices()
+        .map(|(at, _)| at)
         .filter(|&at| {
-            let glued_before = at > 0 && (joins(bytes[at - 1]) || b".:".contains(&bytes[at - 1]));
-            let glued_after = bytes.get(at + 10).is_some_and(|&next| {
+            let Some(day) = text.get(at..at + 10).filter(|day| is_iso_day(day)) else {
+                return false;
+            };
+            let glued_before = text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| joins(c) || ".:".contains(c));
+            let mut after = text[at + day.len()..].chars();
+            let glued_after = after.next().is_some_and(|next| {
                 joins(next)
-                    || (b".:".contains(&next)
-                        && bytes.get(at + 11).is_some_and(u8::is_ascii_alphanumeric))
+                    || (".:".contains(next) && after.next().is_some_and(char::is_alphanumeric))
             });
-            !glued_before && !glued_after && text.get(at..at + 10).is_some_and(is_iso_day)
+            !glued_before && !glued_after
         })
         .collect()
 }
@@ -427,6 +483,54 @@ mod tests {
             own_date_warning(&record("todo", "2027-01-02"), &body(glued)).is_some(),
             "the first day has no source of its own"
         );
+    }
+
+    /// Only an attribution names who set a day; a mere mention of the user
+    /// does not.
+    #[test]
+    fn only_an_attribution_names_who_set_a_day() {
+        for line in [
+            "- Outside dates: 2027-01-07, given by the board",
+            "- Outside dates: 2027-01-07, asked for by the user",
+            "- Outside dates: 2027-01-07, from the user",
+            "- Outside dates: 2027-01-07, the user wants the demo then",
+            "- Remaining: 4 agent hours; demo 2027-01-07, the user asked for it",
+        ] {
+            assert!(
+                own_date_warning(&record("todo", "2027-01-02"), &body(line)).is_none(),
+                "{line}"
+            );
+        }
+        for line in [
+            "- Remaining: finish the work for the user by 2027-01-07",
+            "- Outside dates: 2027-01-07 for the user",
+            "- Outside dates: 2027-01-07, the username field",
+            "- Outside dates: 2027-01-07, reset by the job",
+        ] {
+            let warning = own_date_warning(&record("todo", "2027-01-02"), &body(line))
+                .unwrap_or_else(|| panic!("no warning for {line}"));
+            assert!(
+                warning.message.contains("on any estimate line"),
+                "{}",
+                warning.message
+            );
+        }
+    }
+
+    /// A letter or digit of any script glued to a day makes it no day.
+    #[test]
+    fn a_day_glued_to_a_letter_of_any_script_is_no_day() {
+        for not_a_day in [
+            "build é2027-01-07",
+            "build 2027-01-07ü",
+            "版2027-01-07",
+            "2027-01-07٣",
+        ] {
+            assert!(!holds_iso_day(not_a_day), "{not_a_day}");
+        }
+        assert!(holds_iso_day("am 2027-01-07 fällig"));
+        let estimate = "- Remaining: 4 agent hours, build é2027-01-07";
+        assert!(own_date_warning(&record("todo", "2027-01-02"), &body(estimate)).is_none());
     }
 
     /// The warning shows the line as read, without its HTML comment.
