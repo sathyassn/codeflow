@@ -43,12 +43,21 @@
   --cf-size-pct-1: 64%; --cf-size-pct-2: 78%; --cf-size-pct-3: 84%; --cf-size-pct-4: 92%;
   --cf-size-ch-1: 1ch; --cf-size-ch-2: 54ch; --cf-size-ch-3: 62ch; --cf-size-ch-4: 66ch;
   --cf-size-vh-1: 70vh; --cf-size-vh-2: 85vh; --cf-size-vh-3: 86vh;
+  /* Flex bases: the width below which a part in a wrapping row moves to a line of its own. */
+  --cf-basis-1: 160px; --cf-basis-2: 240px; --cf-basis-pct-1: 60%;
+  /* How far a part moves: a carried card or a mark lifts, a sheet slides in. */
+  --cf-move-1: 2px; --cf-move-2: 24px;
   --cf-radius-x-1: 1px; --cf-radius-x-2: 1.5px; --cf-radius-x-3: 2px; --cf-radius-x-4: 3px; --cf-radius-x-5: 4px; --cf-radius-x-6: 5px; --cf-radius-x-7: 6px;
   --cf-stroke-1: 1.5px; --cf-stroke-2: 1.6px; --cf-stroke-3: 1.75px;
   --cf-shadow-x-1: 1px; --cf-shadow-x-2: 1.5px; --cf-shadow-x-3: 2px; --cf-shadow-x-4: 3px;
   --cf-mix-1: 3.5%; --cf-mix-2: 4%; --cf-mix-3: 5%; --cf-mix-4: 7%; --cf-mix-5: 28%; --cf-mix-6: 38%; --cf-mix-7: 48%;
+  /* More contrast: how much of the text colour each line and the muted ink take. */
+  --cf-mix-more-line: 40%; --cf-mix-more-line-strong: 62%; --cf-mix-more-line-control: 80%; --cf-mix-more-ink-muted: 55%;
   /* The top bar in its solid form, and the pressed dark button. */
   --cf-on-bar: #fff; --cf-on-bar-line: rgb(255 255 255 / .5); --cf-shade-press: rgb(0 0 0 / .3);
   /* Paper: Clear in light, whatever the screen shows. scripts/look.mjs takes them from themes/clear.json. */
   --cf-print-ground: #fff; --cf-print-text: #1c2d34; --cf-print-accent-ink: #2a6d89; --cf-print-positive: #227848; --cf-print-warning: #955200; --cf-print-warning-soft: #fdf1d8; --cf-print-danger: #c02b25; --cf-print-danger-soft: #fde9e7; --cf-print-info: #256d8b; --cf-print-info-soft: #ddeef7;
+  /* Paper tones, lines and rings: flat greys that hold on any printer. look.mjs leaves them as they are. */
+  --cf-paper-in: #f3f4f6; --cf-paper-track: #d9dce1; --cf-paper-line: #d5d8dd; --cf-paper-line-strong: #b4b9c1;
+  --cf-paper-line-control: #757c88; --cf-paper-ring: #c9ccd2; --cf-paper-ink-muted: #4c5563;
 }
