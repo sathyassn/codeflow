@@ -171,9 +171,31 @@ fn code_languages(
             })
             .or_insert(language);
     }
+    // A call carries a heredoc body without its closing line: it is the
+    // start of that body, read from the same first character, so it takes
+    // the body's language when every body it begins has the same one.
+    let bodies: Vec<(String, Option<&'static str>)> = languages
+        .iter()
+        .map(|(code, language)| (code.clone(), *language))
+        .collect();
     for call in outward::interpreter_calls_with_home(command, cwd, home) {
         for code in call.code {
-            languages.entry(code).or_insert(None);
+            let mut begun = bodies
+                .iter()
+                .filter(|(body, _)| !code.is_empty() && body.starts_with(code.as_str()))
+                .map(|(_, language)| *language);
+            let language = match begun.next() {
+                Some(first) if begun.all(|other| other == first) => first,
+                _ => None,
+            };
+            languages
+                .entry(code)
+                .and_modify(|known| {
+                    if *known != language {
+                        *known = None;
+                    }
+                })
+                .or_insert(language);
         }
     }
     languages
