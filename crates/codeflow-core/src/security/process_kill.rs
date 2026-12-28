@@ -529,7 +529,7 @@ fn launch_arguments(code: &str, text_apart: bool) -> Vec<Option<Launch>> {
 /// - `'...'`, `"..."` and Python's `'''...'''` and `"""..."""`, with
 ///   backslash escapes, are string literals;
 /// - `#` at the start of a line starts a comment to the line end (Python,
-///   Ruby, Perl, PowerShell); a `#` after code stays code, since it can
+///   Ruby, Perl, `PowerShell`); a `#` after code stays code, since it can
 ///   stand inside a regular expression or a quote-like form of Perl or
 ///   Ruby;
 /// - backticks hold shell text, which stays code ([`launch_arguments`]).
