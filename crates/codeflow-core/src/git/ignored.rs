@@ -252,8 +252,10 @@ fn compare(
 
 /// The first place on the way to `rest` inside the ignored `folder` that
 /// holds a non-folder, or the whole path when it exists. `None` when every
-/// step is a folder or absent. The folder keeps the spelling it has on disk,
-/// which can differ from the tree's in case or Unicode form.
+/// step is a folder or proven absent. A place that cannot be read, or whose
+/// name this system cannot represent, is in the way: it may hold an ignored
+/// file the command would overwrite. The folder keeps the spelling it has
+/// on disk, which can differ from the tree's in case or Unicode form.
 fn occupied_inside(worktree: &Path, folder: &[u8], rest: &[u8]) -> Option<Vec<u8>> {
     let mut at = 0;
     loop {
@@ -264,11 +266,14 @@ fn occupied_inside(worktree: &Path, folder: &[u8], rest: &[u8]) -> Option<Vec<u8
         let mut step = folder.to_vec();
         step.push(b'/');
         step.extend_from_slice(&rest[..end]);
-        let full = worktree.join(GitName::from_bytes(&step).os_path().ok()?);
-        match std::fs::symlink_metadata(&full) {
-            Err(_) => return None,
-            Ok(meta) if end == rest.len() || !meta.is_dir() => return Some(step),
-            Ok(_) => at = end + 1,
+        let Ok(relative) = GitName::from_bytes(&step).os_path() else {
+            return Some(step);
+        };
+        match crate::absence::symlink_metadata_optional(&worktree.join(relative)) {
+            Ok(None) => return None,
+            Ok(Some(meta)) if end == rest.len() || !meta.is_dir() => return Some(step),
+            Ok(Some(_)) => at = end + 1,
+            Err(_) => return Some(step),
         }
     }
 }
@@ -483,6 +488,33 @@ mod tests {
         assert_eq!(
             clashes(&[entry("deps", false)], &["deps/lib.rs"], false),
             [("deps".to_string(), Clash::FileOverFolder)]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_place_that_cannot_be_read_inside_an_ignored_folder_is_in_the_way() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("target/locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("a.txt"), "kept").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A user who can still read the folder (root) sees the file itself.
+        let readable = std::fs::read_dir(&locked).is_ok();
+        let found = compare(
+            dir.path(),
+            &[entry("target", true)],
+            &set(&["target/locked/a.txt"]),
+            false,
+        );
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Before, a place whose metadata could not be read was taken as
+        // empty, so the command could overwrite the ignored file there.
+        assert_eq!(found.len(), 1, "readable as this user: {readable}");
+        assert_eq!(
+            found[0].ignored.display().to_string(),
+            "target/locked/a.txt"
         );
     }
 

@@ -1076,22 +1076,29 @@ fn declared_targets(
     for path in crate::workgraph::layout::task_record_files(&repo_root.join("project-management"))
         .map_err(|error| error.to_string())?
     {
-        let first = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .is_some_and(|stem| ids.insert(stem.to_string()));
-        if first {
+        let shown = || {
+            crate::git::name::display_path(path.strip_prefix(repo_root).unwrap_or(&path))
+                .replace('\\', "/")
+        };
+        // A record whose name is not UTF-8 may still declare a target, so it
+        // is named as skipped, never left out without a word.
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            skipped.push(SkippedRecord {
+                path: shown(),
+                at: "working tree".to_string(),
+                reason: "the file name is not UTF-8, so the record is not read".to_string(),
+                may_hide_target: true,
+            });
+            continue;
+        };
+        if ids.insert(stem.to_string()) {
             match super::work_start::declared_work_target_at(&path) {
                 Ok(Some(target)) => {
                     targets.insert(target);
                 }
                 Ok(None) => {}
                 Err(error) => skipped.push(SkippedRecord {
-                    path: path
-                        .strip_prefix(repo_root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/"),
+                    path: shown(),
                     at: "working tree".to_string(),
                     reason: match error {
                         WorkStartError::InvalidGraph(reason) => reason,
@@ -3999,6 +4006,38 @@ pub fn is_live_integration_line(repo_root: &Path, branch: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_task_record_whose_name_is_not_utf8_is_named_as_skipped() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        Repository::init(dir.path()).unwrap();
+        let tasks = dir.path().join("project-management/tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        // Some file systems and sandbox profiles cannot create the name.
+        if std::fs::write(
+            tasks.join(std::ffi::OsStr::from_bytes(b"TSK-1\xff.md")),
+            "---\nid: TSK-1\nwork_target: integration/EPC-001-x\n---\n",
+        )
+        .is_err()
+        {
+            return;
+        }
+        let mut skipped = Vec::new();
+        declared_targets(dir.path(), &mut skipped).unwrap();
+        // Before, the record was left out without a word, so a target it
+        // declares could go unread with nothing to say the list is short.
+        assert_eq!(
+            skipped,
+            vec![SkippedRecord {
+                path: "project-management/tasks/TSK-1\\xff.md".to_string(),
+                at: "working tree".to_string(),
+                reason: "the file name is not UTF-8, so the record is not read".to_string(),
+                may_hide_target: true,
+            }]
+        );
+    }
 
     #[test]
     fn r22_target_fetch_remote_refuses_malformed_local_ref() {

@@ -386,13 +386,16 @@ impl Records {
             .map_err(|failure| format!("cannot list the epic records: {failure}"))?;
         for (files, is_task) in [(tasks, true), (epics, false)] {
             for path in files {
-                let shown = match path.strip_prefix(root) {
-                    Ok(inside) => inside
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                    Err(_) => path.display().to_string(),
+                // A name that is not UTF-8 is named as damaged and never
+                // read through a decoded name, which could be another file.
+                let shown = match super::checkout_relative(root, &path) {
+                    Ok(shown) => shown,
+                    Err(shown) => {
+                        records
+                            .damaged
+                            .push(format!("{shown}: {}", super::NAME_NOT_UTF8));
+                        continue;
+                    }
                 };
                 // Fixed words: an I/O message can hold a path outside the
                 // repository.
@@ -1062,12 +1065,30 @@ pub fn check(root: &Path, base: Option<&str>) -> Result<CheckReport, String> {
     };
     let records = Records::read(&workdir)?;
     let names: Vec<&str> = base.map_or_else(|| MAIN_REFS.to_vec(), |name| vec![name]);
-    let found = names.iter().find_map(|name| {
-        repo.revparse_single(name)
-            .ok()
-            .and_then(|object| object.peel_to_commit().ok())
-            .map(|commit| (*name, commit.id()))
-    });
+    // Only a name that does not exist moves on to the next; a main that
+    // exists but cannot be read is an error, so the check never drops the
+    // comparison with the approved goal because of a damaged ref.
+    let mut found = None;
+    for name in &names {
+        let object = match repo.revparse_single(name) {
+            Ok(object) => object,
+            Err(failure) if failure.code() == git2::ErrorCode::NotFound => continue,
+            Err(failure) => {
+                return Err(format!(
+                    "cannot read {name}: {}",
+                    super::git_reason(&failure)
+                ))
+            }
+        };
+        let commit = object.peel_to_commit().map_err(|failure| {
+            format!(
+                "{name} does not name a commit: {}",
+                super::git_reason(&failure)
+            )
+        })?;
+        found = Some((*name, commit.id()));
+        break;
+    }
     let (name, oid) = match (found, base) {
         (Some(found), _) => found,
         (None, Some(name)) => return Err(format!("the base {name} does not exist")),

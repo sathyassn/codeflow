@@ -64,6 +64,35 @@ pub fn read_in_checkout(root: &std::path::Path, relative: &str) -> std::io::Resu
     crate::nofollow::read_at_most(&mut file, FILE_LIMIT)
 }
 
+/// Why a record file is not read: its name is not UTF-8.
+pub(crate) const NAME_NOT_UTF8: &str =
+    "the file name is not UTF-8; CodeFlow reads a record only by a name it can match";
+
+/// The path of `path` inside `root`, joined with `/` as the contained walk
+/// reads it. `Err` holds the shown form of a path with a part that is not
+/// UTF-8: such a file is named as damaged and never read through a decoded
+/// name, which could be the name of another file. A path outside `root` is
+/// returned as it displays.
+///
+/// # Errors
+/// When a part of the path inside `root` is not UTF-8.
+pub(crate) fn checkout_relative(
+    root: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<String, String> {
+    let Ok(inside) = path.strip_prefix(root) else {
+        return Ok(path.display().to_string());
+    };
+    let mut parts = Vec::new();
+    for part in inside.components() {
+        match part.as_os_str().to_str() {
+            Some(text) => parts.push(text),
+            None => return Err(crate::git::name::display_path(inside).replace('\\', "/")),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
 /// Refuse a tree entry at `path` on `commit` that is a symbolic link: its
 /// blob holds the link's target, never the record.
 ///
@@ -312,5 +341,23 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_record_path_that_is_not_utf8_is_refused_never_decoded() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::path::Path::new("/repo");
+        assert_eq!(
+            checkout_relative(root, &root.join("project-management/tasks/TSK-1.md")),
+            Ok("project-management/tasks/TSK-1.md".to_string())
+        );
+        let odd = root
+            .join("project-management/tasks")
+            .join(std::ffi::OsStr::from_bytes(b"TSK-1\xff.md"));
+        assert_eq!(
+            checkout_relative(root, &odd),
+            Err("project-management/tasks/TSK-1\\xff.md".to_string())
+        );
     }
 }

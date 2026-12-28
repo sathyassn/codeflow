@@ -324,6 +324,16 @@ pub fn read(ledger_dir: &Path) -> Result<Log, LedgerError> {
     let mut fragments = Vec::new();
     for name in tree.entries(files::REFUSALS, FOLDER_LIMIT)? {
         let Some(name) = name.to_str() else {
+            // CodeFlow names its refusal files in ASCII. One whose name is
+            // not UTF-8 but starts like them cannot be read by that name,
+            // so the log is not complete: say so, never count it as none.
+            if name.as_encoded_bytes().starts_with(files::REFUSALS.as_bytes()) {
+                return Err(LedgerError::Corrupt(format!(
+                    "{}/{} has a name that is not UTF-8, so its refusals cannot be read",
+                    files::REFUSALS,
+                    crate::git::name::display_path(Path::new(&name))
+                )));
+            }
             continue;
         };
         if name == base_name {
@@ -586,6 +596,27 @@ mod tests {
 
     /// TSK-1845 fault 6: a line that is not valid UTF-8 is one broken line;
     /// the lines around it are read.
+    #[cfg(unix)]
+    #[test]
+    fn a_refusal_file_whose_name_is_not_utf8_makes_the_log_unreadable() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ledger = dir.path().join("ledger");
+        write_lines(&ledger, "refusals.jsonl", b"");
+        let odd = ledger
+            .join("refusals")
+            .join(std::ffi::OsStr::from_bytes(b"refusals-ses-\xff.jsonl"));
+        // Some file systems and sandbox profiles cannot create the name.
+        if std::fs::write(&odd, b"").is_err() {
+            return;
+        }
+        // Before, the file was passed over and its refusals read as none.
+        let Err(LedgerError::Corrupt(message)) = read(&ledger) else {
+            panic!("a refusal file that cannot be read by name must stop the read");
+        };
+        assert!(message.contains("refusals-ses-\\xff.jsonl"), "{message}");
+    }
+
     #[test]
     fn a_line_of_broken_utf8_is_counted_and_the_rest_is_read() {
         let (_dir, ledger) = ledger();
