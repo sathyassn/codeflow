@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use codeflow_core::hooks::git_guard::SCRIPT_INSPECT_LIMIT;
+
 use super::{codeflow, git, guard_payload, init_repo, run_with_stdin};
 
 fn shell_path(path: &Path) -> String {
@@ -419,7 +421,7 @@ import subprocess\n\
 subprocess.run([\"echo\", \"GIT_CONFIG_GLOBAL=/tmp/evil\", \"git\", \"status\"], executable=\"/usr/bin/env\")\n",
     );
 
-    // H-1: oversized isolated test with inert padding (>256 KiB) must be refused.
+    // H-1: oversized isolated test with inert padding (> SCRIPT_INSPECT_LIMIT) must be refused.
     let mut big_py = "#!/usr/bin/env python3\n\
 import os, subprocess, tempfile\n\
 def test_oversized():\n\
@@ -427,8 +429,35 @@ def test_oversized():\n\
         env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
         subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
         .to_string();
-    big_py.push_str(&"# padding\n".repeat(27_000));
+    big_py.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+    assert!(big_py.len() > SCRIPT_INSPECT_LIMIT);
     write_script(dir.path(), "tests/test_oversized_isolated.py", &big_py);
+
+    // Between 256 KiB and SCRIPT_INSPECT_LIMIT: a harmless isolated test passes,
+    // while a same-sized file with a forbidden assignment near its end refuses.
+    let mid_padding = "# padding\n".repeat(SCRIPT_INSPECT_LIMIT / 30);
+    let mut mid_ok_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mid_ok():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+        .to_string();
+    mid_ok_py.push_str(&mid_padding);
+    assert!(mid_ok_py.len() > 256 * 1024 && mid_ok_py.len() < SCRIPT_INSPECT_LIMIT);
+    write_script(dir.path(), "tests/test_mid_isolated_ok.py", &mid_ok_py);
+
+    let mut mid_bad_py = "#!/usr/bin/env python3\n\
+import os, subprocess, tempfile\n\
+def test_mid_bad():\n\
+    with tempfile.TemporaryDirectory() as tmp:\n\
+        env = {**os.environ, \"GIT_CONFIG_GLOBAL\": os.devnull}\n\
+        subprocess.run([\"git\", \"init\", tmp], env=env, check=True)\n"
+        .to_string();
+    mid_bad_py.push_str(&mid_padding);
+    mid_bad_py.push_str("os.environ[\"GIT_CONFIG_GLOBAL\"] = \"/tmp/evil.cfg\"\n");
+    assert!(mid_bad_py.len() > 256 * 1024 && mid_bad_py.len() < SCRIPT_INSPECT_LIMIT);
+    write_script(dir.path(), "tests/test_mid_forbidden_tail.py", &mid_bad_py);
 
     // H-2: unproven temp path expression, unbound git call, work-tree-only, and outside separate-git-dir must be refused.
     write_script(
@@ -522,6 +551,7 @@ test_bad() {\n\
 
     for allowed in [
         "python3 tests/test_owner_preparation.py",
+        "python3 tests/test_mid_isolated_ok.py",
         "python3 tests/test_isolated_separate_git_dir.py",
         "sh tests/test_isolated_separate_git_dir.sh",
         "python3 tools/repo/checks/tests/test_merge_queue_contract.py",
@@ -541,6 +571,7 @@ test_bad() {\n\
     for refused in [
         "python3 tests/test_bad_home.py",
         "python3 tests/test_oversized_isolated.py",
+        "python3 tests/test_mid_forbidden_tail.py",
         "python3 tests/test_unproven_temp.py",
         "python3 tests/test_unbound_git.py",
         "python3 tests/test_work_tree_only.py",
@@ -575,10 +606,10 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
     let dir = tempfile::tempdir().unwrap();
     init_repo(dir.path(), "task/tsk-1751");
 
-    // Plain non-executable >256 KiB data file (no shebang).
+    // Plain non-executable >SCRIPT_INSPECT_LIMIT data file (no shebang).
     let big_data = dir.path().join("big_data.txt");
-    let data_body = "plain log line\n".repeat(20_000);
-    assert!(data_body.len() > 256 * 1024);
+    let data_body = "plain log line\n".repeat((SCRIPT_INSPECT_LIMIT / 15) + 100);
+    assert!(data_body.len() > SCRIPT_INSPECT_LIMIT);
     std::fs::write(&big_data, &data_body).unwrap();
     #[cfg(unix)]
     {
@@ -587,16 +618,18 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
     }
     let big_data_s = shell_path(&big_data);
 
-    // Oversized executable shell script (>256 KiB).
+    // Oversized executable shell script (>SCRIPT_INSPECT_LIMIT).
     let mut big_sh_body = "#!/bin/sh\n".to_string();
-    big_sh_body.push_str(&"# padding\n".repeat(30_000));
+    big_sh_body.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+    assert!(big_sh_body.len() > SCRIPT_INSPECT_LIMIT);
     let big_sh = write_script(dir.path(), "big.sh", &big_sh_body);
     let big_sh_s = shell_path(&big_sh);
 
-    // Oversized Python script (>256 KiB, non-executable).
+    // Oversized Python script (>SCRIPT_INSPECT_LIMIT, non-executable).
     let big_py = dir.path().join("big.py");
     let mut big_py_body = "print('ok')\n".to_string();
-    big_py_body.push_str(&"# padding\n".repeat(30_000));
+    big_py_body.push_str(&"# padding\n".repeat((SCRIPT_INSPECT_LIMIT / 10) + 50));
+    assert!(big_py_body.len() > SCRIPT_INSPECT_LIMIT);
     std::fs::write(&big_py, &big_py_body).unwrap();
     #[cfg(unix)]
     {
@@ -605,7 +638,25 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
     }
     let big_py_s = shell_path(&big_py);
 
-    // Direct grep/egrep/fgrep/rg with unquoted `$` regex anchors pass with exit 0.
+    // Between 256 KiB and SCRIPT_INSPECT_LIMIT: a harmless script passes, while
+    // a same-sized script with a forbidden command near its end refuses.
+    let mid_padding = "# padding\n".repeat(SCRIPT_INSPECT_LIMIT / 30);
+    let mut mid_ok_sh_body = "#!/bin/sh\n".to_string();
+    mid_ok_sh_body.push_str(&mid_padding);
+    mid_ok_sh_body.push_str("echo ok\n");
+    assert!(mid_ok_sh_body.len() > 256 * 1024 && mid_ok_sh_body.len() < SCRIPT_INSPECT_LIMIT);
+    let mid_ok_sh = write_script(dir.path(), "mid_ok.sh", &mid_ok_sh_body);
+    let mid_ok_sh_s = shell_path(&mid_ok_sh);
+
+    let mut mid_bad_sh_body = "#!/bin/sh\n".to_string();
+    mid_bad_sh_body.push_str(&mid_padding);
+    mid_bad_sh_body.push_str("GIT_CONFIG_GLOBAL=/tmp/evil.cfg git status\n");
+    assert!(mid_bad_sh_body.len() > 256 * 1024 && mid_bad_sh_body.len() < SCRIPT_INSPECT_LIMIT);
+    let mid_bad_sh = write_script(dir.path(), "mid_bad.sh", &mid_bad_sh_body);
+    let mid_bad_sh_s = shell_path(&mid_bad_sh);
+
+    // Direct grep/egrep/fgrep/rg with unquoted `$` regex anchors and a harmless
+    // mid-sized script pass with exit 0.
     for allowed in [
         format!("grep foo$ {big_data_s}"),
         format!("grep -E ^foo|bar$ {big_data_s}"),
@@ -613,6 +664,7 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         format!("egrep ^foo|bar$ {big_data_s}"),
         format!("fgrep foo$ {big_data_s}"),
         format!("rg ^foo|bar$ {big_data_s}"),
+        format!("sh {mid_ok_sh_s}"),
     ] {
         let out = run_git_guard(dir.path(), &allowed);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -645,10 +697,12 @@ fn git_guard_does_not_scan_grep_data_files_as_executed_scripts_while_refusing_re
         );
     }
 
-    // Negative security checks: real executed >256 KiB scripts and substitutions
-    // still refuse under git.policy_authority.
+    // Negative security checks: real executed >SCRIPT_INSPECT_LIMIT scripts,
+    // a mid-sized script with a forbidden command near its end, and
+    // substitutions still refuse under git.policy_authority.
     for refused in [
         format!("sh {big_sh_s}"),
+        format!("sh {mid_bad_sh_s}"),
         format!("bash {big_sh_s}"),
         format!("python3 {big_py_s}"),
         "./big.sh".to_string(),

@@ -34,6 +34,7 @@ mod path_writers;
 mod runners;
 mod script_env;
 pub(crate) use script_env::joined_texts;
+pub use script_env::SCRIPT_INSPECT_LIMIT;
 
 /// Resolves a `gh pr merge <target>` argument (a PR number, URL, or branch;
 /// empty means the current branch's PR) to its base branch name, when it can

@@ -53,7 +53,7 @@ use super::{
 /// scripts of up to about 900 KB). Non-binary text scripts larger than this
 /// cap have their prefix scanned first and fail closed if no violation is
 /// found in the prefix.
-const SCRIPT_INSPECT_LIMIT: usize = 1024 * 1024;
+pub const SCRIPT_INSPECT_LIMIT: usize = 1024 * 1024;
 
 /// Maximum nested script recursion depth (`a.sh` invoking/sourcing `b.sh`).
 /// Unvisited non-binary scripts beyond this depth fail closed.
