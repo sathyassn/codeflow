@@ -1,0 +1,257 @@
+//! False matches of the in-session guards seen on 28 December 2026, each
+//! refused although harmless, beside the lines whose real danger the
+//! guards still refuse.
+//!
+//! Every row is a command string the guard judges; nothing here runs it.
+
+use super::evaluate_at;
+use crate::hooks::policy::{PolicyLevel, SecuritySection};
+use crate::hooks::Violation;
+use std::path::{Path, PathBuf};
+
+/// A repository with one commit, a `ui/` package and the enforcement files
+/// the controls aim at.
+struct Repo {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+fn repo() -> Repo {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::portable_path::canonicalize(dir.path()).unwrap();
+    let repo = git2::Repository::init(&root).unwrap();
+    for (path, text) in [
+        (
+            "ui/package.json",
+            "{\n  \"scripts\": {\n    \"build\": \"vite build\"\n  }\n}\n",
+        ),
+        ("ui/scripts/look.mjs", "console.log(1)\n"),
+        ("ui/src/theme.js", "export const x = 1;\n"),
+        ("tool.py", "print(1)\n"),
+        (".codeflow/policy.json", "{}\n"),
+        (".claude/settings.json", "{}\n"),
+    ] {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    repo.commit(Some("HEAD"), &sig, &sig, "fixture", &tree, &[])
+        .unwrap();
+    std::fs::create_dir_all(root.join(".git/hooks")).unwrap();
+    std::fs::write(root.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+    Repo { _dir: dir, root }
+}
+
+fn exec(cwd: &Path, command: &str) -> Vec<Violation> {
+    evaluate_at(
+        command,
+        &SecuritySection::default(),
+        PolicyLevel::Block,
+        cwd,
+        cwd,
+    )
+}
+
+fn shown(found: &[Violation]) -> String {
+    found
+        .iter()
+        .map(|finding| format!("{}: {}", finding.rule, finding.message))
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+fn blocked_by(found: &[Violation], rule: &str) -> bool {
+    found
+        .iter()
+        .any(|finding| finding.rule == rule && finding.level == PolicyLevel::Block)
+}
+
+/// Each row passes exec-guard and git-guard with no finding.
+fn expect_pass(cwd: &Path, rows: &[&str], wrong: &mut Vec<String>) {
+    for row in rows {
+        let mut found = exec(cwd, row);
+        found.extend(git(cwd, row));
+        if !found.is_empty() {
+            wrong.push(format!("should pass: {row}: {}", shown(&found)));
+        }
+    }
+}
+
+/// git-guard's verdict on `command` run in `cwd`, its context built as the
+/// hook builds it.
+fn git(cwd: &Path, command: &str) -> Vec<Violation> {
+    use crate::hooks::git_guard::{self, AliasQuery, GuardContext, Retarget};
+    let policy = crate::hooks::landed_policy::load_local(cwd)
+        .map(|landed| landed.policy.git)
+        .unwrap_or_default();
+    let repo = crate::hooks::repo::open(cwd).unwrap();
+    let branch = repo
+        .as_ref()
+        .map(|repo| crate::hooks::repo::current_branch(repo).unwrap())
+        .unwrap_or_default();
+    let common = repo.as_ref().map(|repo| repo.commondir().to_path_buf());
+    let target = |spec: &Retarget<'_>| git_guard::read_target(cwd, common.as_deref(), spec);
+    let alias = |query: &AliasQuery<'_>| git_guard::read_alias(cwd, query);
+    let branch_name =
+        |target: Option<&Retarget<'_>>, name: &str| git_guard::read_branch_name(cwd, target, name);
+    let ctx = GuardContext {
+        policy: &policy,
+        current_branch: &branch,
+        integrate_token: false,
+        pr_base_lookup: None,
+        dir_target_lookup: Some(&target),
+        alias_lookup: Some(&alias),
+        branch_lookup: Some(&branch_name),
+        discard_lookup: None,
+        root_checkout: None,
+    };
+    git_guard::evaluate_report_at(command, &ctx, cwd).violations
+}
+
+/// Each row is refused under `rule` by exec-guard or git-guard, the two
+/// guards the harness runs before every shell call.
+fn expect_refused(cwd: &Path, rule: &str, rows: &[&str], wrong: &mut Vec<String>) {
+    for row in rows {
+        let found = exec(cwd, row);
+        let git_found = git(cwd, row);
+        if !blocked_by(&found, rule) && !blocked_by(&git_found, rule) {
+            wrong.push(format!(
+                "should refuse under {rule}: {row}: exec: {}; git: {}",
+                shown(&found),
+                shown(&git_found)
+            ));
+        }
+    }
+}
+
+fn report(wrong: &[String]) {
+    assert!(
+        wrong.is_empty(),
+        "{} row(s) judged otherwise:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Case 1: a `sed` replacement whose new text names a Node script is data
+/// to `sed`; it was read as a shell command line, and `scripts/look.mjs#`
+/// as an interpreter argument. A `sed` that runs a command (GNU `e`), or
+/// edits a hook or the policy, is still refused.
+#[test]
+fn sed_replacement_text_is_not_a_command_line() {
+    let r = repo();
+    let mut wrong = Vec::new();
+    expect_pass(
+        &r.root,
+        &[
+            r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
+            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
+            r#"sed -i.bak 's|vite build|node scripts/look.mjs --all|' ui/package.json"#,
+        ],
+        &mut wrong,
+    );
+    expect_refused(
+        &r.root,
+        "git.hook_integrity",
+        &[
+            // GNU `e` runs its text as a command.
+            r"sed -i '' '1e node .git/hooks/pre-commit' ui/package.json",
+            r"sed -i '' 's#x#node .git/hooks/pre-commit#e' ui/package.json",
+            // An edit of a hook, the policy or the harness settings.
+            r"sed -i '' 's#exit 0#node scripts/look.mjs#' .git/hooks/pre-commit",
+            r#"sed -i '' 's#{}#{"security": {}}#' .codeflow/policy.json"#,
+            r#"sed -i '' 's#{}#{"hooks": {}}#' .claude/settings.json"#,
+            // A script `sed` does not parse is still read as a command.
+            r"sed -i '' 's#x#node .git/hooks/pre-commit' ui/package.json",
+        ],
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// Case 2: a field access in program text, such as `theme.key`, names no
+/// file. A `.key` file name in a string, as an argument of an open or read
+/// call, or in shell code, is still refused, as is any other secret path.
+#[test]
+fn a_field_access_in_program_text_is_not_a_secret_file() {
+    let r = repo();
+    let mut wrong = Vec::new();
+    expect_pass(
+        &r.root,
+        &[
+            "python3 -c 'print(theme.key)'",
+            "python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('ui/src/theme.js')\ns = p.read_text()\nname = theme.key\np.write_text(s.replace('x = 1', 'x = 2'))\nEOF",
+            "node -e 'const k = theme.key; console.log(k)'",
+            "ruby -e 'puts theme.key'",
+        ],
+        &mut wrong,
+    );
+    expect_refused(
+        &r.root,
+        "security.secret_reads",
+        &[
+            // A file name in a string.
+            "python3 -c 'print(open(\"server.key\").read())'",
+            "python3 - <<'EOF'\ns = 'colors[theme.key]'\nEOF",
+            "node -e 'require(\"fs\").readFileSync(\"tls.key\")'",
+            // A dotted name as the argument of an open or read call.
+            "python3 -c 'print(open(server.key).read())'",
+            "ruby -e 'puts File.read(tls.key)'",
+            "node -e 'fs.readFileSync(tls.key)'",
+            // Shell code reads its words as file names.
+            "bash -c 'cat server.key'",
+            "sh -c 'cp server.key /tmp/x'",
+            // Other secret paths in program text.
+            "python3 -c 'print(open(\"/home/u/.ssh/id_rsa\").read())'",
+            "python3 -c 'import os; print(os.path.expanduser(\"~/.netrc\"))'",
+        ],
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// Case 3: the value of a text option of a message program (`orca
+/// orchestration send --body`, `gh pr comment --body`) is text; it was
+/// read as a command line, its words as an interpreter call and a glob.
+/// Commands outside those values are still read.
+#[test]
+fn message_text_options_are_text() {
+    let r = repo();
+    let mut wrong = Vec::new();
+    expect_pass(
+        &r.root,
+        &[
+            "orca orchestration send --from orca_session_id:abc --type worker_done --subject 'Done' --body 'The record is saved (write-beside-and-rename). Run python3 tool.py * and node x.mjs.' --task-id task_x --dispatch-id ctx_y --outcome succeeded",
+            "orca orchestration ask --from orca_session_id:abc --question 'Should python3 tool.py write * (write-beside-and-rename)?'",
+            "orca orchestration send --from orca_session_id:abc --type escalation --subject 'Blocked: python3 tool.py *' --body='node x.mjs .git/hooks/pre-commit is named here as text' --task-id task_x",
+            "orca orchestration task-update --from orca_session_id:abc --note 'next: python3 tool.py * (write-beside-and-rename)'",
+            "orca orchestration reply --from orca_session_id:abc --id m1 --body 'Run python3 tool.py * first.'",
+            "gh pr comment 5 --body 'Run python3 tool.py * now (write-beside-and-rename).'",
+            "gh issue create --title 'python3 tool.py *' --body 'node x.mjs reads *.'",
+        ],
+        &mut wrong,
+    );
+    expect_refused(
+        &r.root,
+        "git.hook_integrity",
+        &[
+            // An interpreter outside the text values is read.
+            "orca orchestration send --body 'text' python3 tool.py .git/hooks/pre-commit",
+            // An option that is not a text option keeps the reading.
+            "orca orchestration send --command 'python3 tool.py .git/hooks/pre-commit'",
+            // Another subcommand, or another program, keeps it too.
+            "orca terminal send --body 'python3 tool.py .codeflow/policy.json'",
+            "orcax orchestration send --body 'python3 tool.py .git/hooks/pre-commit'",
+            "gh pr checkout 5 --body 'python3 tool.py .git/hooks/pre-commit'",
+            "gh api repos/o/r --body 'python3 tool.py .claude/settings.json'",
+        ],
+        &mut wrong,
+    );
+    report(&wrong);
+}
