@@ -5,7 +5,7 @@
     "family": "flow",
     "binding": "authored",
     "question": "How does a request become a change on main, and what is never done on the way?",
-    "idea": "A request becomes one task or one epic planned once, every task lands through one pull request and one review, a batch runs one full gate, and only the operator merges main.",
+    "idea": "A request becomes one task or one epic planned once, every task lands through one pull request and one review, a batch lands on its members' checks, the full gate runs nightly and before the merge into main, and only the operator merges main.",
     "title": "From a request to main",
     "kicker": "Delivery",
     "caption": "Planning happens once at the breakdown, so no task ever goes back for a planning pull request of its own.",
@@ -33,7 +33,7 @@
       {
         "name": "gate",
         "mark": "merge",
-        "means": "Batch candidate with its one full gate"
+        "means": "Batch candidate on its members' checks"
       },
       {
         "name": "blocked",
@@ -276,7 +276,7 @@
           ]
         },
         {
-          "text": "one full gate",
+          "text": "member checks",
           "x": 584,
           "y": 208,
           "style": "mute",
@@ -554,7 +554,7 @@
           ]
         },
         {
-          "text": "one full gate",
+          "text": "member checks",
           "x": 204,
           "y": 390,
           "style": "mute",
@@ -626,7 +626,7 @@
         [
           "land",
           "a small batch of reviewed heads",
-          "one candidate, one full gate, the integration line moves",
+          "one candidate on its members' checks, the integration line moves",
           "the primary; the other lineage only for a hand-resolved product hunk or a shared hotspot"
         ],
         [
@@ -638,7 +638,7 @@
         [
           "never",
           "a task",
-          "a planning pull request of its own, a review round cap, or a full gate per member of a batch (a standalone pull request is its own candidate)",
+          "a planning pull request of its own, a review round cap, or a full gate per batch",
           ""
         ]
       ]

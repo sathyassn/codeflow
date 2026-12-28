@@ -1974,6 +1974,16 @@ pub fn outcome_word(value: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// TSK-1837: an after-release window may name an event, not a day; the
+    /// rule asks for a window, never for a date.
+    #[test]
+    fn a_deferral_whose_window_is_an_event_stays_valid() {
+        let result = CriterionResult {
+            outcome: "deferred".into(),
+            evidence: "owner: release lead; window: after the first 20 adopter installs; follow-up: TSK-009".into(),
+        };
+        assert!(after_release_problems("AC-1", &result, "TSK-009").is_empty());
+    }
     #[test]
     fn acceptance_syntax_preserves_unicode_whitespace_in_values() {
         let criteria = parse_criteria(

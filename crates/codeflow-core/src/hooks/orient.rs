@@ -284,7 +284,7 @@ fn append_line_drift(
     interval: Option<u32>,
     out: &mut crate::git::TextBlock,
 ) {
-    use crate::workgraph::line_drift::{self, date_seconds, date_string};
+    use crate::workgraph::line_drift::{self, date_string};
     let remote = match remote {
         Ok(remote) => remote,
         Err(error) => {
@@ -318,14 +318,10 @@ fn append_line_drift(
                 date_string(row.oldest_divergent_commit.unwrap_or_default())
             )
         };
-        let age = row
+        let oldest = row
             .oldest_unlanded_task
             .as_deref()
-            .and_then(date_seconds)
-            .map_or_else(
-                || "none".into(),
-                |date| format!("{}d", now.saturating_sub(date).max(0) / 86_400),
-            );
+            .map_or_else(|| "none".into(), crate::git::display_text);
         let flag = if row.sync_due(now, interval.unwrap_or(0)) {
             format!(
                 "; sync overdue: codeflow line sync {} (pending TSK-421)",
@@ -341,19 +337,11 @@ fn append_line_drift(
         };
         let _ = writeln!(
             out,
-            "line: {} ({source}) · {} behind {} · {state} · oldest unlanded task {age}{flag}",
+            "line: {} ({source}) · {} behind {} · {state} · oldest unlanded task {oldest}{flag}",
             crate::git::display_text(&row.line),
             row.behind,
             crate::git::display_text(&row.target)
         );
-        if !row.undated_tasks.is_empty() {
-            let _ = writeln!(
-                out,
-                "line records: {} skipped, missing or invalid created date: {}",
-                crate::git::display_text(&row.line),
-                crate::git::display_text(&row.undated_tasks.join(", "))
-            );
-        }
     }
 }
 

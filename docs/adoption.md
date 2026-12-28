@@ -680,7 +680,7 @@ Each task follows these steps, and each step has a check.
 
 | Topic | Guide |
 |---|---|
-| How work moves from a request to `main`: one PR per task, batches with one full gate, epic close, and what happens when something changes midway | [how work moves to main](delivery.md) |
+| How work moves from a request to `main`: one PR per task, landing in batches, epic close, and what happens when something changes midway | [how work moves to main](delivery.md) |
 | The opt-in repository guide portal, and reading this guide locally | [opt-in documentation portal](capabilities/CAP-015-opt-in-documentation-portal.md) |
 | Second opinions and edit handoffs to the other model family | [delegation](delegation.md) |
 | Interactive review documents for complex results | [interactive review documents](present-guide.md) |

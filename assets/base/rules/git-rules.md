@@ -140,16 +140,16 @@ is refused; a human at their own terminal is warned. See `worktrees.md`.
 
 ## Bodies of work
 
-Use one full gate and one hosted run on the exact candidate under the
-project's adopted gate policy. A standalone PR is its own candidate. Reopen
-whole-unit review after hand-resolving a product hunk. Advance the line to the
-gated tree. Reviewed work that becomes ready later joins the next candidate.
+A candidate lands on each member's targeted tests, quick gate and review;
+the full gate runs nightly and before the merge into `main`, never for
+each candidate, under the project's adopted gate policy. Reopen whole-unit
+review after hand-resolving a product hunk. Advance the line to the
+candidate's tree. Reviewed work that becomes ready later joins the next candidate.
 
 
 **Bodies of work:** a multi-task epic lands on a non-protected
 `integration/<epic>` branch (agents merge there) in batches: every
-reviewed task head ready when the line lands goes on one candidate, gated
-once, one candidate per line at a time (see `worktrees.md`, "Parallel work
+reviewed task head ready when the line lands goes on one candidate, one candidate per line at a time (see `worktrees.md`, "Parallel work
 and integration"). When a candidate is red, a member and its dependents leave
 it only when evidence attributes the failure to it. The finished body
 reaches `main` via one human-reviewed PR that the operator merges. An open

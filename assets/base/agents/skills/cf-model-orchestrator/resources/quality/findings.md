@@ -84,6 +84,6 @@ are unchanged.
 
 A unit gets one review, one repair and one check of the repair. If the check
 still finds a material fault, the work is cut smaller, or it goes out with an
-owner and a date for the repair. A fault in privacy or security, or one that
+owner and a follow-up task for the repair. A fault in privacy or security, or one that
 loses data, still holds the merge. Never accept a fault silently: the choice
 and its reason go in the findings record.

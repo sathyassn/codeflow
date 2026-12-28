@@ -760,7 +760,7 @@ class GateContracts(unittest.TestCase):
                 'defines an `essential` mode, else `codeflow test --mode quick --strict`',
                 verify,
             )
-            self.assertIn('primary runs the full gate once on the exact landing candidate', source)
+            self.assertIn('full gate runs nightly and before the merge into `main`, never for each candidate', source)
         self.assertEqual(read('assets/base/claude/workflows/pipeline.workflow.js'), read('.claude/workflows/pipeline.workflow.js'))
 
     def test_browser_targets_keep_each_unique_proof_once(self):

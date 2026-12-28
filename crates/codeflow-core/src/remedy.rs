@@ -314,6 +314,9 @@ catalog! {
     /// An open task that names no deliverables (sathyassn/codeflow#40).
     TASK_DELIVERABLES = Step::Edit("{path}"),
         "in {path}, list each output and its home under `## Deliverables` as `- <output>: <path>`, or name the path the task changes in its Description; a home not known yet is marked provisional with what decides it";
+    /// A new open record whose `## Estimate` plans by a day of its own (TSK-1837).
+    RECORD_OWN_DATE = Step::Edit("{path}"),
+        "in {path}, give the `## Estimate` as `- Remaining: <agent hours by scenario>` and `- Order: <task ids on the longest path>`, and move a day the user or an outside party set to `- Outside dates: <date>, set by <the user or the outside party>`";
     /// An open record with no filled Outcome section (TSK-435).
     RECORD_OUTCOME = Step::Edit("{path}"),
         "in {path}, add one line under `## Outcome`, between the Description (or Summary) and the Deliverables: after this merges, <who> can <do what>";

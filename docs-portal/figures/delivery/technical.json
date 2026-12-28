@@ -50,7 +50,7 @@
       {
         "claim": "a red batch gate is diagnosed before any member is dropped",
         "source": "docs/delivery.md#technical",
-        "derive": "the Batch gate row",
+        "derive": "the Batch landing row",
         "check": {
           "kind": "contains",
           "text": "A red gate is diagnosed before any member is dropped"

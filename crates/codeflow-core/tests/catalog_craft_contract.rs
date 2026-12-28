@@ -128,9 +128,9 @@ fn ship_and_pr_template_require_whole_branch_summary_and_measured_coverage() {
             "Do not relabel subset coverage as workspace coverage",
             "unavailable or stale evidence is a gap",
             // TSK-184: builders cite targeted and quick runs; the full gate
-            // runs once on the landing candidate and is cited durably.
+            // runs nightly and before the merge into main, cited durably.
             "pastes its targeted tests and its `codeflow test --mode quick` run",
-            "The full gate runs once on the landing candidate",
+            "The full gate runs nightly and before the merge into `main`",
             "Cite a gate run by its run id and revision from its durable home",
         ],
     );

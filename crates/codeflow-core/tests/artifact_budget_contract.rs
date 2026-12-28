@@ -577,7 +577,7 @@ const RIGOUR_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "shortcut rule",
-                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up, with its owner and date",
+                "is allowed only when a code comment at the site names the shortcut and its tracked follow-up task and its owner",
             ),
             (
                 "shortcut never weakens a security control",
@@ -1265,7 +1265,7 @@ const FINISH_LINE_PINS: &[(&str, &[(&str, &str)])] = &[
             ),
             (
                 "missing gate",
-                "is a missing gate, never a pass: name it with its owner and date, and keep the PR draft only when the host requires that check.",
+                "is a missing gate, never a pass: name it with its owner and follow-up task, and keep the PR draft only when the host requires that check.",
             ),
             (
                 "findings in the readiness report",
@@ -1400,6 +1400,160 @@ fn no_shipped_text_says_that_a_push_runs_the_quick_tests() {
         .collect();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     assert!(!push_test_claims("The pre-push hook's\nquick run counts.").is_empty());
+}
+
+/// Phrases that plan work by a day of its own (TSK-1837).
+const OWN_DAY_PHRASES: &[&str] = &[
+    "owner and a date",
+    "owner and date",
+    "a target date says",
+    "milestone scenario:",
+    "within a few days",
+    "fix by a named date",
+    "merge windows",
+    "a milestone date comes",
+];
+
+fn own_day_phrases(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    OWN_DAY_PHRASES
+        .iter()
+        .filter(|phrase| lower.contains(*phrase))
+        .map(|phrase| (*phrase).to_string())
+        .collect()
+}
+
+/// The phrases and the instructions that start, plan, hold or sort work by a
+/// clock time or a weekday: "start this task on Friday", "starts at 09:00",
+/// "at 9 AM", "until Monday". Two forms pass: a time in a report of a past
+/// check ("last probed at 14:05", where "last" and one word stand right
+/// before the time) and a day with who set it ("set by the release owner").
+/// Known limits: a day written another way ("Friday" alone, "tomorrow", "the
+/// 3rd", "noon") is not found.
+fn own_day_claims(text: &str) -> Vec<String> {
+    let lower = normalized(text).to_lowercase();
+    let mut claims = own_day_phrases(text);
+    let by_day = regex::Regex::new(
+        r"\b(?:at|from|until|by|on|every|next|this)\s+(?:(?:[01]?\d|2[0-3]):[0-5]\d\b|(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\b|(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b)",
+    )
+    .expect("pattern");
+    let past_check = regex::Regex::new(r"\blast \w+ $").expect("pattern");
+    for found in by_day.find_iter(&lower) {
+        let before = &lower[lower[..found.start()]
+            .char_indices()
+            .rev()
+            .nth(40)
+            .map_or(0, |(at, _)| at)..found.start()];
+        if !past_check.is_match(before) && !before.contains("set by") {
+            claims.push(found.as_str().to_string());
+        }
+    }
+    claims
+}
+
+/// TSK-1837: no shipped text asks for a day of its own, and the epic and
+/// task templates and the planning skills say that work runs by order.
+#[test]
+fn shipped_text_plans_by_order_not_by_a_day() {
+    let base = repo_root().join("assets/base");
+    let mut texts = BTreeMap::new();
+    shipped_texts(&base, &base, &mut texts);
+    let problems: Vec<String> = texts
+        .iter()
+        .flat_map(|(path, text)| {
+            // Scenario data in the eval fixtures states times as facts; only
+            // instruction texts are read for a planned day.
+            let instructions = [".md", ".tmpl", ".toml", ".yaml", ".yml"]
+                .iter()
+                .any(|end| path.ends_with(end));
+            let claims = if instructions {
+                own_day_claims(text)
+            } else {
+                own_day_phrases(text)
+            };
+            claims
+                .into_iter()
+                .map(move |claim| format!("{path}: `{claim}`"))
+        })
+        .collect();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    assert!(!own_day_claims("an owner and a\ndate").is_empty());
+    for planned in [
+        "Start this task on Friday.",
+        "Begin the allocation at 09:00.",
+        "The review starts at 09:00.",
+        "Begin at 9 AM.",
+        "Merge by 9 pm.",
+        "Hold the merge until Monday.",
+        "The last task starts at 09:00.",
+        "We ship [4.3.0] and fix by a named date.",
+    ] {
+        assert!(!own_day_claims(planned).is_empty(), "{planned}");
+    }
+    for allowed in [
+        "Use a named date for the public release.",
+        "Codex unverified, last probed at 14:05.",
+        "A sitting set by the release owner at 13:00.",
+    ] {
+        assert!(own_day_claims(allowed).is_empty(), "{allowed}");
+    }
+    let description = read_text(&base.join("agents/skills/cf-estimate/SKILL.md"));
+    let description = description.lines().nth(2).unwrap_or_default();
+    assert!(
+        description.starts_with("description:") && !description.contains("deadlines"),
+        "{description}"
+    );
+    let order = [
+        ("order", "Work has an order and needs."),
+        ("ready", "Ready work starts at once"),
+        ("hours", "An estimate is agent hours left."),
+        (
+            "outside",
+            "A day stands only where the user sets it, or an outside party does",
+        ),
+    ];
+    for path in [
+        "pm/epic.md.tmpl",
+        "pm/task.md.tmpl",
+        "agents/skills/cf-plan/SKILL.md",
+        "claude/skills/cf-method/SKILL.md",
+        "agents/skills/cf-estimate/SKILL.md",
+    ] {
+        assert_contains_all(&base.join(path), &order);
+    }
+}
+
+/// TSK-1837: the rule for estimates and the estimate row say agent hours
+/// left, with a day only where somebody outside sets it.
+#[test]
+fn the_estimate_rule_is_agent_hours_left() {
+    let base = repo_root().join("assets/base");
+    assert_contains_all(
+        &base.join("rules/workflow-discipline.md"),
+        &[
+            (
+                "hours left",
+                "An estimate for agent-delivered work is agent hours left",
+            ),
+            (
+                "outside day",
+                "A day stands only where the user sets it, or an outside party does; name who set it",
+            ),
+        ],
+    );
+    for template in [
+        "AGENTS.md.tmpl",
+        "AGENTS.full.md.tmpl",
+        "AGENTS.minimal.md.tmpl",
+    ] {
+        assert_contains_all(
+            &base.join(template),
+            &[(
+                "estimate row",
+                "| give an estimate | Hours left; a day only if the user or outsider sets it, say who;",
+            )],
+        );
+    }
 }
 
 /// The three common rules for tests stand in the rules every tier gets, and
@@ -2441,7 +2595,7 @@ fn issue_handling_keeps_its_steps_and_the_reviewer_checks_them() {
             ("intake record home", "go in the PR Summary or the design note"),
             ("cause and class", "Name the mechanism with file:line and the defect class"),
             ("sibling sweep", "Search for the class wherever the rule reaches (this tree, the shipped copies adopters receive, the docs and records that state the rule) and list every site"),
-            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a date"),
+            ("deferred sites tracked now", "each deferred site gets its own task now, naming the class, with an owner and a follow-up task"),
             ("group by cause", "become one unit with one design before anyone branches"),
             (
                 "design first for rule mechanisms",

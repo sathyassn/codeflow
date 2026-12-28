@@ -24,11 +24,10 @@ pub struct LineDrift {
     pub created: Option<i64>,
     /// UTC seconds of the oldest divergent first-parent commit, not creation.
     pub oldest_divergent_commit: Option<i64>,
-    /// Earliest creation date among nonterminal task records on this line.
+    /// The nonterminal task record on this line with the lowest id. Work runs
+    /// by order, so the line names its oldest open task, never an age in days
+    /// (TSK-1837).
     pub oldest_unlanded_task: Option<String>,
-    /// Nonterminal task records on this line skipped for a missing or
-    /// invalid `created`; one bad record never hides the line's other facts.
-    pub undated_tasks: Vec<String>,
     pub local: bool,
 }
 
@@ -186,7 +185,6 @@ fn read_line(
             created,
             oldest_divergent_commit,
             oldest_unlanded_task: None,
-            undated_tasks: Vec::new(),
             local,
         })
     };
@@ -206,21 +204,12 @@ fn read_line(
                 .map(work_start::logical_target)
                 == Some(line)
     }) {
-        let Some(day) = record
-            .created
-            .as_deref()
-            .and_then(|date| date.get(..10))
-            .filter(|d| date_seconds(d).is_some())
-        else {
-            row.undated_tasks.push(record.id.clone());
-            continue;
-        };
         if row
             .oldest_unlanded_task
             .as_deref()
-            .is_none_or(|old| day < old)
+            .is_none_or(|old| crate::ids::compare_ids(&record.id, old) == std::cmp::Ordering::Less)
         {
-            row.oldest_unlanded_task = Some(day.into());
+            row.oldest_unlanded_task = Some(record.id.clone());
         }
     }
     Ok(row)
@@ -253,29 +242,6 @@ fn creation(repo: &Repository, reference: &str) -> Result<Option<i64>, git2::Err
                     .is_some_and(|m| m.starts_with("branch: Created from "))
         })
         .map(|entry| entry.committer().when().seconds()))
-}
-
-/// Parse a calendar date, rejecting invalid dates rather than inventing an age.
-pub(crate) fn date_seconds(date: &str) -> Option<i64> {
-    let mut fields = date.split('-');
-    let year: i64 = fields.next()?.parse().ok()?;
-    let month: i64 = fields.next()?.parse().ok()?;
-    let day: i64 = fields.next()?.parse().ok()?;
-    if fields.next().is_some()
-        || !(1970..=9999).contains(&year)
-        || !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-    {
-        return None;
-    }
-    let y = year - i64::from(month <= 2);
-    let era = y / 400;
-    let yoe = y - era * 400;
-    let m = month + if month > 2 { -3 } else { 9 };
-    let days =
-        era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * m + 2) / 5 + day - 1 - 719_468;
-    let seconds = days * 86_400;
-    (date_string(seconds) == date).then_some(seconds)
 }
 
 pub(crate) fn date_string(seconds: i64) -> String {
@@ -376,7 +342,6 @@ mod tests {
             created: None,
             oldest_divergent_commit: Some(0),
             oldest_unlanded_task: None,
-            undated_tasks: Vec::new(),
             local: true,
         };
         assert!(!row.sync_due(10 * 86_400, 1));
@@ -387,22 +352,5 @@ mod tests {
         assert!(!row.sync_due(10 * 86_400, 1));
         row.oldest_divergent_commit = None;
         assert!(!row.sync_due(20 * 86_400, 1));
-    }
-
-    #[test]
-    fn dates_validate_leap_days_and_round_trip() {
-        assert_eq!(date_seconds("1970-01-01"), Some(0));
-        assert_eq!(date_seconds("2024-01-01"), Some(1_704_067_200));
-        assert!(date_seconds("2024-02-29").is_some());
-        for invalid in [
-            "2023-02-29",
-            "2024-13-01",
-            "2024-00-00",
-            "2024-04-31",
-            "2024-1-1",
-            "9999999999999-01-01",
-        ] {
-            assert_eq!(date_seconds(invalid), None, "{invalid}");
-        }
     }
 }

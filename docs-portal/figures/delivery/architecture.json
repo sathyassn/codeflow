@@ -38,12 +38,12 @@
     ],
     "facts": [
       {
-        "claim": "the primary runs the full gate once on the exact candidate",
+        "claim": "a batch candidate lands on each member's checks and review",
         "source": "docs/delivery.md#architecture",
         "derive": "the primary bullet",
         "check": {
           "kind": "contains",
-          "text": "runs the full gate once on that exact candidate"
+          "text": "The candidate lands on each member's targeted tests, quick gate and review;"
         },
         "value": true
       },
@@ -640,7 +640,7 @@
         [
           "gate",
           "the primary",
-          "runs the full gate once on the exact candidate; red is diagnosed before any member is dropped"
+          "checks each member's targeted tests, quick gate and review; no full gate runs for a batch; red is diagnosed before any member is dropped"
         ],
         [
           "line moves",
