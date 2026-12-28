@@ -33,6 +33,12 @@ const applicationCsp = `default-src 'none'; script-src 'self' '${manifest.servic
 const reviewPosts = [];
 // Faults of the fixture server while it answers; the check fails on any.
 const fixtureFaults = [];
+// The export modes this check opens, each with the text its page carries.
+const EXPORT_MODES = new Map([
+  ["system", { mode: "system", resolved: "light" }],
+  ["light", { mode: "light", resolved: "light" }],
+  ["dark", { mode: "dark", resolved: "dark" }],
+]);
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -54,7 +60,11 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (url.pathname === "/export") {
-      const html = exportFixture(url.searchParams.get("mode") ?? "system");
+      // The address only chooses one of the modes this check uses; the text
+      // written into the page comes from that list. An unknown mode is a fault.
+      const mode = EXPORT_MODES.get(url.searchParams.get("mode") ?? "system");
+      if (!mode) throw new Error("the export address names a mode this check does not use");
+      const html = exportFixture(mode);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
       response.end(html);
       return;
@@ -125,8 +135,9 @@ const server = createServer(async (request, response) => {
       response.destroy();
       return;
     }
+    // The page gets a fixed sentence; the message stays in fixtureFaults.
     response.writeHead(500, { "Content-Type": "text/plain" });
-    response.end(message);
+    response.end("The fixture server could not answer this request.");
   }
 });
 
@@ -1336,8 +1347,7 @@ function escapeAttribute(value) {
   return value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function exportFixture(mode) {
-  const resolved = mode === "dark" ? "dark" : "light";
+function exportFixture({ mode, resolved }) {
   return `<!doctype html><html data-cf-theme="slate" data-cf-mode="${mode}" data-cf-mode-resolved="${resolved}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; frame-src 'self' blob:; form-action 'none'"><style>${sourceStyles}\n${exportFallback}</style></head><body><main id="cf-present-document"><h1>Static export</h1><iframe sandbox title="Static export sandbox" srcdoc="&lt;p&gt;Static export sandbox content&lt;/p&gt;"></iframe><iframe sandbox title="Static export attack" style="width:1px;height:1px;position:fixed;left:0;top:0;opacity:0" srcdoc="&lt;meta http-equiv='refresh' content='0;url=https://example.invalid/export-escape'&gt;&lt;img src='https://example.invalid/export-pixel.png'&gt;&lt;p&gt;Static export attack stayed local&lt;/p&gt;"></iframe></main></body></html>`;
 }
 
