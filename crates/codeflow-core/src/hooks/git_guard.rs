@@ -9741,8 +9741,17 @@ fn sed_run_commands(args: &[String]) -> Vec<String> {
 /// December 2026: a replacement text naming `node scripts/look.mjs` read as
 /// a command line).
 pub(crate) fn sed_inline_scripts(args: &[String]) -> Option<(Vec<bool>, Vec<String>)> {
+    if args.iter().any(|arg| unresolved_word(arg)) {
+        return None;
+    }
     let mut readings: Vec<Vec<bool>> = Vec::new();
     for spec in SED_GRAMMARS {
+        let parsed = parse_sed_options(args, spec);
+        if !parsed.missing.is_empty()
+            || (std::ptr::eq(spec, &SED_OPTIONS) && !parsed.unread.is_empty())
+        {
+            return None;
+        }
         let texts: Vec<&str> = sed_script_pieces(args, spec)
             .into_iter()
             .filter_map(|piece| match piece {

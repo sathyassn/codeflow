@@ -2584,13 +2584,10 @@ const SYSTEM_KEYCHAIN: &str = "[credential]\n\thelper = osxkeychain\n";
 const GLOBAL_GH_SETUP: &str =
     "[credential \"https://localhost\"]\n\thelper =\n\thelper = !/opt/homebrew/bin/gh auth git-credential\n";
 
-/// 28 December 2026, case 4: an admitted push or fetch whose output goes
-/// through text filters (`2>&1 | grep -v ... | tail -15`) was refused under
-/// the account rule, with the helper configured globally as `gh auth
-/// setup-git` writes it. The bare push passed with the same configuration:
-/// the closed form refused the redirection and the pipe. A filter that can
-/// run a program or write a file, a second command, a file redirection, and
-/// every refused name, remote and address still keep the refusal.
+/// 28 December 2026, case 4 (reverted): bare admitted push and fetch pass
+/// with the helper configured globally as `gh auth setup-git` writes it.
+/// Filtered transport output stays refused under the account rule as on
+/// main, and file reads on piped filters stay refused as before.
 #[test]
 fn admitted_transport_output_through_text_filters_passes() {
     if !isolated_with_global(
@@ -2608,21 +2605,16 @@ fn admitted_transport_output_through_text_filters_passes() {
         &rows(&["git push origin task/agent-work", "git fetch origin"]),
         &mut wrong,
     );
-    expect_pass(
+    expect_account(
         &f.root,
         &rows(&[
+            // Removed: filters
             "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15",
             "git push origin HEAD:refs/heads/fix/agent-other 2>&1 | tail -15",
             "git push -u origin HEAD 2>&1 | grep -v \"Enumerating objects\" | tail -n 15",
             "git push origin task/agent-work | head -5",
             "git fetch origin 2>&1 | tail -3",
             "git fetch -q --prune origin main 2>&1 | wc -l",
-        ]),
-        &mut wrong,
-    );
-    expect_account(
-        &f.root,
-        &rows(&[
             // A stage that runs a program or writes a file.
             "git push origin task/agent-work 2>&1 | sh",
             "git push origin task/agent-work 2>&1 | sed -n 1p",
@@ -2640,6 +2632,15 @@ fn admitted_transport_output_through_text_filters_passes() {
             "git push origin task/agent-work 2>&1 | grep .env -e '^remote:'",
             "git push origin task/agent-work 2>&1 | grep --color .env",
             "git push origin task/agent-work 2>&1 | grep '^remote:' -v",
+            // Filter stages naming .env stay refused under the account rule as on main.
+            "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
+            "git push origin task/agent-work 2>&1 | grep -v '^remote:' .env",
+            "git push origin task/agent-work 2>&1 | grep -f .env '^remote:'",
+            "git push origin task/agent-work 2>&1 | grep -e '^remote:' .env",
+            "git push origin task/agent-work 2>&1 | head -5 .env",
+            "git push origin task/agent-work 2>&1 | wc -l .env",
+            "git push origin task/agent-work 2>&1 | wc --files0-from=.env",
+            "git push origin task/agent-work 2>&1 | tail -15 -- .env",
             // A filter in front of the push.
             "echo x | git push origin task/agent-work",
             // Another remote or address.
@@ -2657,22 +2658,12 @@ fn admitted_transport_output_through_text_filters_passes() {
         ]),
         &mut wrong,
     );
-    // Repair round: a file operand of a filter after the pipe is still
-    // judged as a read; the filter reads that file, not only the output.
+    // Hard secret file operands on filters stay refused under security.secret_reads.
     for row in [
         "git push origin task/agent-work 2>&1 | tail -3 id_rsa",
         "git push origin task/agent-work 2>&1 | grep x ~/.ssh/id_rsa",
         "git push origin task/agent-work 2>&1 | wc -l .netrc",
         "git fetch origin 2>&1 | head -5 ~/.aws/credentials",
-        "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
-        "git push origin task/agent-work 2>&1 | grep -v '^remote:' .env",
-        "git push origin task/agent-work 2>&1 | grep .env -e '^remote:'",
-        "git push origin task/agent-work 2>&1 | grep -f .env '^remote:'",
-        "git push origin task/agent-work 2>&1 | grep -e '^remote:' .env",
-        "git push origin task/agent-work 2>&1 | head -5 .env",
-        "git push origin task/agent-work 2>&1 | wc -l .env",
-        "git push origin task/agent-work 2>&1 | wc --files0-from=.env",
-        "git push origin task/agent-work 2>&1 | tail -15 -- .env",
     ] {
         let found = verdict(&f.root, row);
         if !found

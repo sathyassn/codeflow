@@ -100,7 +100,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.privilege_escalation` | Level | `block` | off \| warn \| allow \| block | Privilege escalation the exec-guard catches (Unix sudo/su/doas/pkexec, Windows gsudo/runas/elevated PowerShell, LD_PRELOAD/PATH injection). | Default block (ADR-0075 D5): the presets deny the plain forms without a prompt, the guard refuses the wrapped ones, and the operator runs privileged commands. `codeflow update` moves a project still at the old warn default to block. |
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
-| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The exit status `$?` (or `${?}`) is a number and reads nothing: bare `echo` or safe `printf` of `$?` / `${?}` with no redirection passes the strict rule standalone (`echo exit=$?`, `printf 'exit=%s\n' $?`) or after a certified read-only check (`ls ui; echo exit=$?`). Any uncertified preceding command, any other variable, a tilde, a redirection or another program keeps the strict rule. The shipped policy file does not list it, so an older binary never meets the key. |
+| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. Plain standalone `echo $?` or `echo "$?"` (with no other operand, no redirection and no preceding command) also passes alongside the existing certified read-only check + `; echo $?` forms. The shipped policy file does not list it, so an older binary never meets the key. |
 | `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
@@ -314,20 +314,6 @@ backslashes are separators and trailing dots and spaces are normalized.
 Search patterns remain text: `rg 'id_rsa' README.md` and
 `grep -n id_rsa docs/x.md` pass. The existing search-option grammar identifies
 pattern text and file values; an unknown option earns no text exemption.
-
-In Python and Node code, a dotted name outside every string and
-comment is a field access, not a file name: `print(theme.key)` passes.
-The same name in a string (`'server.key'`), as the first argument of a call
-that opens, reads, loads or runs something (`open(server.key)`), or in shell
-code (`sh -c 'cat server.key'`) is still judged as a file name. The
-exception goes by position: a name passes only when every place it stands
-in the program is a field access, so `k = theme.key; open("theme.key")`
-is refused for the quoted one. Ruby and every other language keep the
-full check as before. The reader
-tracks quotes (including Python triple-quoted strings) and comments by each
-language's plain syntax; a construct it
-does not model, such as a regular expression literal holding a quote, can
-make it place a word wrongly.
 
 Hard-secret names are protected wherever they occur, including inside the
 workspace. The `**/` rule includes zero directories, so `id_rsa`,
@@ -1696,17 +1682,8 @@ closed forms:
 - `git [-C <path>] push [-u] [-q] origin <src>:refs/heads/<name>`, or the
   short forms that push the current branch to its own name.
 
-Either form's output may go through pure-stdin text filters: an optional
-`2>&1`, then `| grep`, `| egrep`, `| fgrep`, `| head`, `| tail` or `| wc`
-stages that use only modelled stdin-only flags (`grep`/`egrep`/`fgrep`
-flags and `-e`/`--regexp` strictly before the single pattern with nothing
-after it; `head`/`tail` line counts with no file operand; `wc` count flags
-with no file operand), whose words are plain or quoted text, as in
-`git push origin <name> 2>&1 | grep -v x | tail -15`. Any file operand,
-file-reading option (`-f`/`--file`, `--files0-from`), option after a
-pattern, unmodelled option, other program, redirection to a file, second
-command or expansion keeps the finding (and a filter stage naming a file
-operand is also refused under `security.secret_reads`).
+A push or fetch that adds a redirection, pipe or filter stage keeps the
+account finding as before.
 
 The repository must have one remote, `origin`, with one URL that no rewrite
 changes, no push, mirror or submodule setting that widens the call, and no

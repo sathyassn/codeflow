@@ -261,14 +261,12 @@ fn evaluate_rule(
     // runs may change it (TSK-397 Codex review rounds 8 to 10).
     if line_dirs.unknown {
         if let Some(word) = reading.derived.as_ref() {
-            let is_exit_status = word.text.contains("$?") || word.text.contains("${?}");
             let readonly_certified = calls.is_empty()
                 && !runs
                 && !opaque
                 && outward::interpreter_bodies(line).is_empty()
                 && (super::strict_readonly::certifies(spelled)
-                    || super::readonly_probes::certifies_text_guard(spelled)
-                    || (is_exit_status && prints_exit_status_only(spelled)));
+                    || super::readonly_probes::certifies_text_guard(spelled));
             if !readonly_certified {
                 reaches.push(Reach::Enforcement(format!(
                     "the strict text rule cannot verify the run-time argument `{}`: the guard cannot establish the directory the command runs in or what the value resolves to, so what the command does with it is unresolved",
@@ -342,14 +340,6 @@ fn evaluate_rule(
         ));
     }
     reaches
-}
-
-/// Whether the line is certified read-only with a real exit-status `$?` or
-/// `${?}` printed by standalone/final `echo` or safe `printf` without a
-/// redirection, and every spelling of `$?` / `${?}` on the line is a real
-/// expansion (never quoted, escaped, or in a here-document).
-fn prints_exit_status_only(line: &str) -> bool {
-    super::strict_readonly::certifies_exit_status(line)
 }
 
 /// What the quoted strings of a line reach where a shell or interpreter runs,
@@ -1974,48 +1964,6 @@ impl ProtectedNames {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Case 13, repair round: the exit-status exception holds only when the
-    /// line is within the closed-world read-only certifier, has at least one
-    /// real `$?` / `${?}` expansion, and every spelling of `$?` / `${?}` on
-    /// the line is one. Quoted/escaped spellings, here-documents, and
-    /// uncertified preceding commands (`sort -o`, `python3`, `make`, `chmod`,
-    /// `mv`, `sed -i`, `printf -v`, `%b`, function overrides) stay refused.
-    #[test]
-    fn the_exit_status_exception_needs_a_real_status() {
-        for line in [
-            "echo exit=$?",
-            "echo \"exit=$?\"",
-            "echo \"exit=${?}\"",
-            "ls ui; echo exit=$?",
-            "printf 'exit=%s\\n' $?",
-        ] {
-            assert!(prints_exit_status_only(line), "should pass: {line}");
-        }
-        for line in [
-            "echo '$?'",
-            "echo \\$?",
-            "echo \"\\$?\"",
-            "echo '${?}'",
-            "echo '$?' $?",
-            "cat <<EOF\n$?\nEOF",
-            "true",
-            "echo \\$? `pwd`",
-            "echo '$?' ${PWD}",
-            "echo \"\\$?\" $(pwd)",
-            "make; echo exit=$?",
-            "python3 tool.py; echo exit=$?",
-            "sort -o .claude/settings.json Cargo.toml; echo $?",
-            "chmod 777 .claude/settings.json; echo $?",
-            "mv a .claude/settings.json; echo $?",
-            "sed -i 's/a/b/' .claude/settings.json; echo $?",
-            "printf -v X '%s' $?",
-            "git status; printf '%b' '\\x2eclaude' $?",
-            "echo() { python3 evil.py; }; true; echo $?",
-        ] {
-            assert!(!prints_exit_status_only(line), "should refuse: {line}");
-        }
-    }
 
     /// TSK-302 review round 3 (Codex R3-3): the directories `-execdir`
     /// can run in, compared with native `find START EXPR -print`. Every

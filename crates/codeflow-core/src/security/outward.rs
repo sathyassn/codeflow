@@ -423,13 +423,7 @@ struct Parsed {
     /// `Some((closing_delim, strip_tabs))` for a stdin heredoc or `None` for
     /// inline `-c`/`-e` code (TSK-1621 AC-8, AC-16).
     interpreter_code_indices: std::collections::HashMap<usize, Option<(String, bool)>>,
-    /// Indices into `code` that are program text of a language whose code
-    /// names fields with dots (Python, Node, Ruby), with that language.
-    program_text: std::collections::HashMap<usize, &'static str>,
     stdin_interpreter: usize,
-    /// The languages of [`program_family`] among the interpreters counted
-    /// in `stdin_interpreter`, in order.
-    stdin_program: Vec<&'static str>,
     commands: Vec<Unwrapped>,
     /// Literal stdin at the current command position, scoped across recursion.
     literal_input: Option<String>,
@@ -642,34 +636,6 @@ pub(crate) fn interpreter_bodies(command: &str) -> Vec<String> {
     parsed.code
 }
 
-/// [`interpreter_bodies`], each with the language of [`program_family`]
-/// when the body is program text of that language alone, so a dotted name
-/// in it can be read as a field access.
-pub(crate) fn interpreter_bodies_with_language(
-    command: &str,
-) -> Vec<(String, Option<&'static str>)> {
-    let mut parsed = Parsed::default();
-    visit(command, None, 0, &mut parsed);
-    let languages = parsed.program_text;
-    parsed
-        .code
-        .into_iter()
-        .enumerate()
-        .map(|(idx, code)| (code, languages.get(&idx).copied()))
-        .collect()
-}
-
-/// The interpreter families whose program text names a field with a dot
-/// (`theme.key`), which is never a file name: Python and Node. Ruby and
-/// other languages stay as on main.
-fn program_family(name: &str) -> Option<&'static str> {
-    match name {
-        "python" => Some("python"),
-        "node" | "nodejs" => Some("node"),
-        _ => None,
-    }
-}
-
 /// Every interpreter call on the line, read through the launchers,
 /// wrappers and `cd` changes this parser follows, starting in `cwd`.
 #[cfg(test)]
@@ -703,7 +669,7 @@ pub(crate) fn interpreter_calls_with_home(
 }
 
 /// Whether [`literal_words`] keeps `c` inside a word.
-pub(crate) fn path_char(c: char) -> bool {
+fn path_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '.' | '/' | '~' | '+' | '-' | '@' | '=' | ':' | '$')
 }
 
@@ -1174,7 +1140,6 @@ fn visit_literal(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Pars
         }
         let args = assigned.as_slice();
         let before = out.stdin_interpreter;
-        let program_before = out.stdin_program.len();
         for dir in &directories {
             // The shell reads these files even when the executable is not a
             // reader. Keep their cwd alongside the unwrapped command's cwd.
@@ -1216,18 +1181,6 @@ fn visit_literal(command: &str, cwd: Option<&Path>, depth: usize, out: &mut Pars
                     let (delim, _, strip_tabs) = &markers[0];
                     out.interpreter_code_indices
                         .insert(idx, Some((delim.clone(), *strip_tabs)));
-                    // The body is program text of one language only when
-                    // every interpreter reading it is of that language and
-                    // the shell hands it over unexpanded.
-                    let readers = &out.stdin_program[program_before..];
-                    if heredoc_is_quoted(header)
-                        && readers.len() == out.stdin_interpreter - before
-                        && readers.windows(2).all(|pair| pair[0] == pair[1])
-                    {
-                        if let Some(&family) = readers.first() {
-                            out.program_text.insert(idx, family);
-                        }
-                    }
                 }
             }
         }
@@ -2736,6 +2689,9 @@ fn message_text_values(name: &str, rest: &[String]) -> Vec<bool> {
                 if at + 1 >= words.len() {
                     return none();
                 }
+                if !is_text && crate::hooks::git_guard::unresolved_word(words[at + 1]) {
+                    return none();
+                }
                 text[at + 1] = is_text;
                 at += 2;
             } else {
@@ -2743,9 +2699,12 @@ fn message_text_values(name: &str, rest: &[String]) -> Vec<bool> {
             }
             continue;
         }
-        if let Some((option, _)) = word.split_once('=') {
+        if let Some((option, value)) = word.split_once('=') {
             if option.starts_with("--") {
                 if let Some((true, is_text)) = find(option) {
+                    if !is_text && crate::hooks::git_guard::unresolved_word(value) {
+                        return none();
+                    }
                     text[at] = is_text;
                     at += 1;
                     continue;
@@ -2753,7 +2712,10 @@ fn message_text_values(name: &str, rest: &[String]) -> Vec<bool> {
                 return none();
             }
         }
-        if !word.starts_with('-') && seen_positionals < positionals {
+        if !word.starts_with('-')
+            && !crate::hooks::git_guard::unresolved_word(word)
+            && seen_positionals < positionals
+        {
             seen_positionals += 1;
             at += 1;
             continue;
@@ -3550,18 +3512,11 @@ fn record_interpreter(
             }
             found = true;
         }
-        let program = program_family(name);
         for idx in code_from..out.code.len() {
             out.interpreter_code_indices.insert(idx, None);
-            if let Some(family) = program {
-                out.program_text.insert(idx, family);
-            }
         }
         if !found {
             out.stdin_interpreter += 1;
-            if let Some(family) = program {
-                out.stdin_program.push(family);
-            }
         }
         // The code collected above is read conservatively, from any word
         // that may be code; the arguments come from the family's own option

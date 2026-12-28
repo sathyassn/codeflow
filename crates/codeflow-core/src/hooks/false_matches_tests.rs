@@ -173,6 +173,7 @@ fn sed_replacement_text_is_not_a_command_line() {
             r"sed 's/a/b/' -i ui/package.json",
             r"sed 's/a/b/' --in-place ui/package.json",
             r"sed 'w .git/hooks/pre-commit' -e p ui/package.json",
+            r##"sed $OPT -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
         ],
         &mut wrong,
     );
@@ -195,26 +196,20 @@ fn sed_replacement_text_is_not_a_command_line() {
     report(&wrong);
 }
 
-/// Case 2: a field access in program text, such as `theme.key`, names no
-/// file. A `.key` file name in a string, as an argument of an open or read
-/// call, or in shell code, is still refused, as is any other secret path.
+/// Case 2 (reverted): field-access exemption is out for every language;
+/// dotted `.key` names in program text stay refused as on main.
 #[test]
 fn a_field_access_in_program_text_is_not_a_secret_file() {
     let r = repo();
     let mut wrong = Vec::new();
-    expect_pass(
-        &r.root,
-        &[
-            "python3 -c 'print(theme.key)'",
-            "python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('ui/src/theme.js')\ns = p.read_text()\nname = theme.key\np.write_text(s.replace('x = 1', 'x = 2'))\nEOF",
-            "node -e 'const k = theme.key; console.log(k)'",
-        ],
-        &mut wrong,
-    );
     expect_refused(
         &r.root,
         "security.secret_reads",
         &[
+            // Removed: fields
+            "python3 -c 'print(theme.key)'",
+            "python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('ui/src/theme.js')\ns = p.read_text()\nname = theme.key\np.write_text(s.replace('x = 1', 'x = 2'))\nEOF",
+            "node -e 'const k = theme.key; console.log(k)'",
             // A file name in a string.
             "python3 -c 'print(open(\"server.key\").read())'",
             "python3 - <<'EOF'\ns = 'colors[theme.key]'\nEOF",
@@ -239,7 +234,7 @@ fn a_field_access_in_program_text_is_not_a_secret_file() {
             "python3 - <<'EOF'\nk = theme.key\ns = open('theme.key').read()\nEOF",
             // Triple-quoted Python string containing an inner quote before the name.
             r#"python3 -c 's = """a " theme.key " b"""'"#,
-            // Ruby stays as on main: no field-access exemption.
+            // Removed: fields
             "ruby -e 'puts theme.key'",
             "ruby -e 'puts %q(a theme.key b)'",
         ],
@@ -292,6 +287,8 @@ fn message_text_options_are_text() {
             "gh pr comment 5 --unknown --body 'python3 tool.py .git/hooks/pre-commit'",
             // A positional `orca` does not take ends it too.
             "orca orchestration send extra --body 'python3 tool.py .git/hooks/pre-commit'",
+            // An unresolved option variable ends the exception.
+            "gh pr comment $OPT --body 'python3 tool.py .git/hooks/pre-commit'",
         ],
         &mut wrong,
     );
@@ -377,25 +374,25 @@ fn a_test_pattern_below_a_contained_folder_passes() {
 
 #[test]
 fn echo_of_the_exit_status_passes_the_strict_text_rule() {
-    // Case 13: `$?` / `${?}` printed by echo or printf passes when standalone
-    // or preceded only by certified read-only checks. Any uncertified
-    // preceding command (including interpreters and writers), any other
-    // variable, a redirection or unsafe printf flag keeps the strict rule.
+    // Case 13 (narrowed): only plain `echo $?` / `echo "$?"` as the sole
+    // command (plus certified read-only checks followed by `; echo`, as on
+    // main) pass. Any other operand, `printf`, uncertified preceding command,
+    // other variable, or redirection keeps the strict rule.
     let r = repo();
     let mut wrong = Vec::new();
-    for row in [
-        "echo exit=$?",
-        "echo \"exit=$?\"",
-        "echo \"exit=${?}\"",
-        "ls ui; echo exit=$?",
-        "printf 'exit=%s\\n' $?",
-    ] {
+    for row in ["echo $?", "echo \"$?\"", "ls ui; echo exit=$?"] {
         let found = exec_strict(&r.root, row);
         if !found.is_empty() {
             wrong.push(format!("should pass: {row}: {}", shown(&found)));
         }
     }
     for row in [
+        // Removed: operand
+        "echo exit=$?",
+        "echo \"exit=$?\"",
+        "echo \"exit=${?}\"",
+        // Removed: printf
+        "printf 'exit=%s\\n' $?",
         "echo $HOME",
         "echo exit=$? $HOME",
         "echo exit=$? > status.txt",
@@ -416,6 +413,7 @@ fn echo_of_the_exit_status_passes_the_strict_text_rule() {
         "echo() { python3 evil.py; }; true; echo $?",
         // Repair round: a `$?` that is only quoted or escaped text is no
         // exit status; the run-time value must be the status itself.
+        "echo '$?' $?",
         "echo \\$? `pwd`",
         "echo '$?' ${PWD}",
         "echo \"\\$?\" $(pwd)",
@@ -484,6 +482,7 @@ fn opa_test_reads_only_its_folders() {
             "opa test policies/opa --schema=secrets/opa --unknown",
             "opa eval -d secrets/opa 'data'",
             "opa check secrets/opa",
+            "opa test --timeout $T policies/opa",
         ],
         &mut wrong,
     );
