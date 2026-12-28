@@ -478,6 +478,7 @@ pin before writing files.
 | `update --lighter-rules` on an initialized project | Checks `scaffold_version` and moves each rule of form that `.codeflow/policy.json` sets to `block` to `warn`, with one line for each; says so when there is nothing to move; conflicts with `--pin`, `--force`, `--diff` and `--portal-only`. [Adoption](adoption.md) lists the rules |
 | `update --lighter-rules` when the policy file is behind a symbolic link or a key stands twice | Refuses and changes nothing |
 | `update` when `.codeflow/policy.json` is a symbolic link and the update would add keys to it | Stops with an error and leaves the link and its target as they are |
+| `update` with `[ui] parts` in `.codeflow/project.toml` | Installs selected parts of `cf-ui` (`skill`, `terminal`, `web`; empty when absent) into `.codeflow/ui/look/` and `.codeflow/ui/` offline, tracked by checksum without `.codeflow/.baseline/` copies or 3-way merge; refuses unknown part names before writing anything and prunes unmodified files when a part is removed |
 | `update --portal-only` on an initialized project | Checks `scaffold_version` and refreshes only an adopted portal's managed starter files and pins; conflicts with `--pin`, `--force` and `--diff` |
 | `update --portal-only` non-adopter, conflict, or reserved root | Exits 0 with an explicit message when no portal is adopted; exits 2 on portal conflicts; refuses portals inside `.claude`, `.codeflow` or `.git` |
 

@@ -148,7 +148,9 @@ fn path_exists(path: &std::path::Path) -> Result<bool, ScaffoldError> {
 pub use assets::{AssetSource, DirSource};
 pub use hash::sha256_hex;
 pub use init::{init, InitAnswers, InitOptions};
-pub use manifest::{ManifestEntry, Ownership, RegionFormat, ScaffoldManifest, Tier, UiPart};
+pub use manifest::{
+    AssetRoot, ManifestEntry, Ownership, RegionFormat, ScaffoldManifest, Tier, UiPart,
+};
 pub use report::{Action, FileReport, Report};
 pub use shown::Shown;
 pub use state::UiConfig;

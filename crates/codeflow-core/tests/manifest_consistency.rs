@@ -19,7 +19,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use codeflow_core::scaffold::{DirSource, ManifestEntry, Ownership, ScaffoldManifest, Tier};
+use codeflow_core::scaffold::{
+    AssetRoot, DirSource, ManifestEntry, Ownership, ScaffoldManifest, Tier,
+};
 use pulldown_cmark::{Event, Parser, Tag};
 
 /// Repo root, resolved from this crate's manifest dir (`crates/codeflow-core`).
@@ -345,6 +347,7 @@ fn catalog_validation_problems(base: &Path, manifest: &ScaffoldManifest) -> (usi
 
 fn catalog_manifest_entry(src: &str, dest: &str, tiers: Vec<Tier>) -> ManifestEntry {
     ManifestEntry {
+        source: AssetRoot::Base,
         src: src.to_string(),
         dest: dest.to_string(),
         ownership: Ownership::Managed,
@@ -837,7 +840,12 @@ fn every_authored_asset_is_in_the_manifest() {
     // under multiple dests (the cross-harness mirror); the set dedups them.
     let manifest =
         ScaffoldManifest::load(&DirSource::new(&assets_dir)).expect("shipped manifest loads");
-    let srcs: BTreeSet<&str> = manifest.entries.iter().map(|e| e.src.as_str()).collect();
+    let srcs: BTreeSet<&str> = manifest
+        .entries
+        .iter()
+        .filter(|e| e.source == AssetRoot::Base)
+        .map(|e| e.src.as_str())
+        .collect();
 
     let allowlisted = |r: &str| {
         UNSHIPPED_FILES.contains(&r) || UNSHIPPED_PREFIXES.iter().any(|p| r.starts_with(p))
@@ -910,10 +918,9 @@ fn every_manifest_src_resolves_to_a_shipped_asset() {
         .entries
         .iter()
         .filter(|e| {
-            let path = if e.src.starts_with("ui/") {
-                root.join(&e.src)
-            } else {
-                base.join(&e.src)
+            let path = match e.source {
+                AssetRoot::Ui => root.join("ui").join(&e.src),
+                AssetRoot::Base => base.join(&e.src),
             };
             !path.is_file()
         })
@@ -924,10 +931,64 @@ fn every_manifest_src_resolves_to_a_shipped_asset() {
 
     assert!(
         dangling.is_empty(),
-        "these manifest `src`s do not exist under assets/base (renamed or \
+        "these manifest `src`s do not exist under assets/base or ui/ (renamed or \
          typo'd — the artifact would silently never ship):\n  {}",
         dangling.join("\n  ")
     );
+}
+
+#[test]
+fn ui_manifest_entries_match_ui_manifest_json_and_licences() {
+    let root = repo_root();
+    let assets_dir = root.join("assets");
+    let manifest =
+        ScaffoldManifest::load(&DirSource::new(&assets_dir)).expect("shipped manifest loads");
+
+    let ui_manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("ui/MANIFEST.json")).expect("ui/MANIFEST.json reads"),
+    )
+    .expect("ui/MANIFEST.json parses");
+    let mut expected: BTreeSet<String> = ui_manifest["files"]
+        .as_object()
+        .expect("ui/MANIFEST.json files")
+        .keys()
+        .cloned()
+        .collect();
+    expected.insert("MANIFEST.json".to_string());
+
+    let ui_entries: Vec<&ManifestEntry> = manifest
+        .entries
+        .iter()
+        .filter(|e| e.source == AssetRoot::Ui)
+        .collect();
+    let actual: BTreeSet<String> = ui_entries.iter().map(|e| e.src.clone()).collect();
+    assert_eq!(
+        actual, expected,
+        "scaffold-manifest.toml ui entries must match ui/MANIFEST.json exactly"
+    );
+
+    for entry in &ui_entries {
+        assert_eq!(
+            entry.dest,
+            format!(".codeflow/ui/{}", entry.src),
+            "unexpected dest for ui/{}",
+            entry.src
+        );
+        assert_eq!(entry.ownership, Ownership::Managed, "{}", entry.src);
+        assert!(
+            !entry.uses_three_way_merge(),
+            "cf-ui entry {} must disable 3-way merge",
+            entry.src
+        );
+        if entry.src.ends_with(".woff2") {
+            assert!(entry.binary, "font {} must be marked binary", entry.src);
+        }
+        assert!(
+            !entry.ui_parts.is_empty(),
+            "cf-ui entry {} must declare ui_parts",
+            entry.src
+        );
+    }
 }
 
 /// Every portal browser starts with the environment of the other children.

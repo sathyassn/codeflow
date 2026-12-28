@@ -142,12 +142,32 @@ fn is_true(value: &bool) -> bool {
     *value
 }
 
+/// Which embedded source tree an entry's `src` is relative to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssetRoot {
+    /// Shipped scaffold assets under `assets/base/` (the default).
+    #[default]
+    Base,
+    /// The shared design module under `ui/` at the repository root.
+    Ui,
+}
+
+impl AssetRoot {
+    #[allow(clippy::trivially_copy_pass_by_ref)] // serde `skip_serializing_if` passes `&T`
+    fn is_base(&self) -> bool {
+        *self == Self::Base
+    }
+}
+
 /// One asset → consumer-file mapping.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // TOML manifest schema flags
 pub struct ManifestEntry {
-    /// Asset path relative to `assets/base/`, or `ui/...` relative to the
-    /// repository's `ui/` module root.
+    /// Which source tree `src` is relative to (`"base"` or `"ui"`, default `"base"`).
+    #[serde(default, skip_serializing_if = "AssetRoot::is_base")]
+    pub source: AssetRoot,
+    /// Asset path relative to `assets/base/` (or `ui/` when `source = "ui"`).
     pub src: String,
     /// Destination path relative to the consumer project root.
     pub dest: String,
@@ -192,14 +212,13 @@ impl ManifestEntry {
     pub const fn uses_three_way_merge(&self) -> bool {
         self.merge && !self.binary
     }
-    /// Path passed to [`AssetSource::read`]: `ui/...` reads from the `ui/`
-    /// module root; all other entries read from `assets/base/`.
+    /// Path passed to [`AssetSource::read`]: `ui/<src>` when `source = "ui"`,
+    /// else `base/<src>`.
     #[must_use]
     pub fn asset_path(&self) -> String {
-        if self.src.starts_with("ui/") {
-            self.src.clone()
-        } else {
-            format!("base/{}", self.src)
+        match self.source {
+            AssetRoot::Base => format!("base/{}", self.src),
+            AssetRoot::Ui => format!("ui/{}", self.src),
         }
     }
 
@@ -305,9 +324,10 @@ impl ScaffoldManifest {
                     Shown::path(&entry.dest)
                 )));
             }
-            if let Some(licence_src) = required_ui_licence(&entry.src) {
+            if let Some(licence_src) = required_ui_licence(entry) {
                 let covered = self.entries.iter().any(|candidate| {
-                    candidate.src == licence_src
+                    candidate.source == AssetRoot::Ui
+                        && candidate.src == licence_src
                         && entry.tiers.iter().all(|t| candidate.tiers.contains(t))
                         && (candidate.ui_parts.is_empty()
                             || entry
@@ -328,22 +348,28 @@ impl ScaffoldManifest {
     }
 }
 
-/// The licence asset that must always travel with a `cf-ui` font or icon asset.
-fn required_ui_licence(src: &str) -> Option<&'static str> {
-    if let Some(font) = src.strip_prefix("ui/look/fonts/") {
+/// The licence asset (relative to `ui/`) that must always travel with a
+/// `cf-ui` font or icon asset.
+fn required_ui_licence(entry: &ManifestEntry) -> Option<&'static str> {
+    if entry.source != AssetRoot::Ui {
+        return None;
+    }
+    if let Some(font) = entry.src.strip_prefix("look/fonts/") {
         if font.starts_with("geist-mono-") {
-            return Some("ui/look/licences/geist-mono.txt");
+            return Some("look/licences/geist-mono.txt");
         }
         if font.starts_with("geist-") {
-            return Some("ui/look/licences/geist.txt");
+            return Some("look/licences/geist.txt");
         }
         if font.starts_with("source-serif-4-") {
-            return Some("ui/look/licences/source-serif-4.txt");
+            return Some("look/licences/source-serif-4.txt");
         }
     }
-    if src.starts_with("ui/look/icon/") || src == "ui/look/icons.css" || src == "ui/look/icons.json"
+    if entry.src.starts_with("look/icon/")
+        || entry.src == "look/icons.css"
+        || entry.src == "look/icons.json"
     {
-        return Some("ui/look/licences/lucide-icons.txt");
+        return Some("look/licences/lucide-icons.txt");
     }
     None
 }
