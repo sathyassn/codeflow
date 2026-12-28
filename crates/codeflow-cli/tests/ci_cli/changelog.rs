@@ -133,10 +133,15 @@ fn a_good_version_above_old_text_passes_at_block() {
     let out = ci(root);
     let text = output_text(&out);
     assert_eq!(out.status.code(), Some(0), "{text}");
-    assert!(
-        text.contains("clean") && text.contains("changelog"),
-        "{text}"
-    );
+    // The verdict sign comes from the terminal contract; piped output is plain.
+    let passed = codeflow_core::terminal::Sign::Approved
+        .with_word("Passed", codeflow_core::terminal::Style::Plain);
+    let verdict = format!("codeflow ci: {}: ", passed.as_str());
+    let line = text
+        .lines()
+        .find(|line| line.starts_with(&verdict))
+        .unwrap_or_else(|| panic!("no passed verdict: {text}"));
+    assert!(line.contains("changelog"), "{text}");
 }
 
 #[test]

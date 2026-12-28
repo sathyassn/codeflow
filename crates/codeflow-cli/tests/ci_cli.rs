@@ -287,7 +287,13 @@ fn ci_blocks_task_whose_planning_record_is_not_on_target() {
     let err = String::from_utf8_lossy(&output.stderr);
     assert!(err.contains("work.stable_planning_anchor (warn)"), "{err}");
     assert!(err.contains("work.id_registry (block)"), "{err}");
-    assert!(err.contains("FAILED — 1 blocking"), "{err}");
+    // The verdict sign comes from the terminal contract; piped output is plain.
+    let failed = codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::Style::Plain);
+    assert_eq!(output.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains(&format!("codeflow ci: {}: 1 blocking", failed.as_str())),
+        "{err}"
+    );
 
     land_block(dir.path(), "work_planning");
     let output = run();
