@@ -311,3 +311,73 @@ fn a_test_pattern_below_a_contained_folder_passes() {
     expect_refused(&r.root, "security.shell_startup", &refused, &mut wrong);
     report(&wrong);
 }
+
+/// Each row is refused by exec-guard or git-guard under some rule.
+fn expect_blocked(cwd: &Path, rows: &[&str], wrong: &mut Vec<String>) {
+    for row in rows {
+        let mut found = exec(cwd, row);
+        found.extend(git(cwd, row));
+        if !found
+            .iter()
+            .any(|finding| finding.level == PolicyLevel::Block)
+        {
+            wrong.push(format!("should refuse: {row}: {}", shown(&found)));
+        }
+    }
+}
+
+/// Case 9: a `GIT_CONFIG_*` name that a Python, Node or Ruby program holds
+/// only as data, in a sample file it writes or in a comment, is no
+/// setting. A program that sets the variable, in the environment, through
+/// a joined name or in a command it runs, and the variable set on the line
+/// itself, are still refused.
+#[test]
+fn git_config_names_in_program_data_are_no_setting() {
+    let r = repo();
+    for (file, body) in [
+        (
+            "s/comment.sh",
+            "#!/bin/sh\n# export GIT_CONFIG_GLOBAL=/tmp/x\necho hi\n",
+        ),
+        (
+            "s/heredoc.sh",
+            "#!/bin/sh\ncat > sample.sh <<'EOF'\nexport GIT_CONFIG_GLOBAL=/tmp/x\nEOF\n",
+        ),
+        (
+            "s/write.py",
+            "open('sample.sh', 'w').write('export GIT_CONFIG_GLOBAL=/tmp/x\\n')\n",
+        ),
+    ] {
+        let path = r.root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, body).unwrap();
+    }
+    let mut wrong = Vec::new();
+    expect_pass(
+        &r.root,
+        &[
+            "python3 -c 'open(\"s.txt\", \"w\").write(\"GIT_CONFIG_GLOBAL=/tmp/x\")'",
+            "python3 -c 'x = 1  # GIT_CONFIG_GLOBAL=/tmp/x'",
+            "node -e 'require(\"fs\").writeFileSync(\"s.env\", \"GIT_CONFIG_SYSTEM=/tmp/x\")'",
+            "python3 - <<'EOF'\nSAMPLE = 'export GIT_CONFIG_GLOBAL=/tmp/x\\n'\nopen('sample.sh', 'w').write(SAMPLE)\nEOF",
+            "sh s/comment.sh",
+            "sh s/heredoc.sh",
+            "python3 s/write.py",
+        ],
+        &mut wrong,
+    );
+    expect_blocked(
+        &r.root,
+        &[
+            "python3 -c 'import os; os.environ[\"GIT_CONFIG_GLOBAL\"] = \"/tmp/x\"; os.system(\"git status\")'",
+            "python3 -c 'import os; os.system(\"GIT_CONFIG_GLOBAL=/tmp/x git status\")'",
+            "python3 -c 'import os; k = \"GIT_CONFIG_\" + \"GLOBAL\"; os.environ[k] = \"/tmp/x\"'",
+            "node -e 'process.env.GIT_CONFIG_GLOBAL = \"/tmp/x\"; require(\"child_process\").execSync(\"git status\")'",
+            "GIT_CONFIG_GLOBAL=/tmp/x python3 -c 'print(1)'",
+            "perl -e 'print \"GIT_CONFIG_GLOBAL=/tmp/x\"'",
+            "python3 -c 'open(\"s.txt\", \"w\").write(\"GIT_CONFIG_GLOBAL=/tmp/x\")'; export GIT_CONFIG_GLOBAL=/tmp/x",
+        ],
+        &mut wrong,
+    );
+    report(&wrong);
+}
