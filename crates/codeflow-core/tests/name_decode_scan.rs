@@ -507,14 +507,6 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         2,
         "display",
     ),
-    // a git or tool error message shown to a person, never compared
-    (
-        "codeflow-core/src/integrate.rs",
-        "integrate_with_mode",
-        "from_utf8_lossy",
-        1,
-        "display",
-    ),
     // Git merge stdout and stderr are shown only after its exit status refuses the merge.
     (
         "codeflow-core/src/integrate.rs",
@@ -2800,29 +2792,28 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "display",
     ),
-    // Only formats the error reason after gh has failed; status/JSON detection does not use the trimmed diagnostic.
+    // The first stderr line that is not blank, trimmed, words the error after gh failed; the answer itself is returned untrimmed.
     (
         "crates/codeflow-core/src/ceremony/host.rs",
-        "gh",
+        "gh_at_most",
         "lines",
         1,
         "display",
     ),
-    // Only formats the error reason after gh has failed; status/JSON detection does not use the trimmed diagnostic.
     (
         "crates/codeflow-core/src/ceremony/host.rs",
-        "gh",
+        "gh_at_most",
         "trim",
         2,
         "display",
     ),
-    // Removes a displayed gh error prefix after gh failed; command success and JSON use unmodified output.
+    // Skips only the JSON white space set (space, tab, line feed, carriage return) to see whether a failed gh still answered with a JSON object; the answer is returned as read.
     (
         "crates/codeflow-core/src/ceremony/host.rs",
-        "gh",
+        "gh_at_most",
         "trim_start_matches",
         1,
-        "display",
+        "grammar:json",
     ),
     // Malformed hook JSON returns false only after cmd::hook::delegate_turn has received handle_hook Err; both branches return nonzero (1 or 2), never success.
     (
@@ -3624,14 +3615,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "grammar:conventional-commits",
     ),
-    // Commit message content and trailer syntax use the existing conventional-commit whitespace contract; these operations do not normalize a Git ref or filesystem operand.
-    (
-        "crates/codeflow-core/src/hooks/standards.rs",
-        "check_commit_format",
-        "trim_end",
-        1,
-        "grammar:conventional-commits",
-    ),
     // Owns physical text-line framing for this complete message/document reader. Commit message content and trailer syntax use the existing conventional-commit whitespace contract; these operations do not normalize a Git ref or filesystem operand.
     (
         "crates/codeflow-core/src/hooks/standards.rs",
@@ -3839,14 +3822,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         1,
         "grammar:git-porcelain-status",
-    ),
-    // Formats Git error stderr after an unsuccessful command; the checkout or merge result is decided by exit status.
-    (
-        "crates/codeflow-core/src/integrate.rs",
-        "integrate_with_mode",
-        "trim",
-        1,
-        "display",
     ),
     // Formats Git error stderr after an unsuccessful command; the checkout or merge result is decided by exit status.
     (
@@ -4395,14 +4370,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "prose",
     ),
-    // LF/CRLF framing only rejects unresolved conflict markers; accepted file bytes are never normalized or used as names.
-    (
-        "crates/codeflow-core/src/scaffold/update/pending.rs",
-        "PendingResolution::read",
-        "split_terminator",
-        1,
-        "schema-reject-only",
-    ),
     // None means canonical containment is unproven, so temp_place grants no safe temporary-path exemption; raw catastrophic classification stays active.
     (
         "crates/codeflow-core/src/security/dangerous.rs",
@@ -4906,14 +4873,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "lint_capabilities",
         "trim",
         1,
-        "schema-reject-only",
-    ),
-    // Rejects blank verification evidence or standalone explanations; accepted record IDs and evidence strings remain unchanged.
-    (
-        "crates/codeflow-core/src/validate/docs.rs",
-        "lint_task_parent",
-        "trim",
-        2,
         "schema-reject-only",
     ),
     // Git log emits one merge subject per LF record; subjects are metadata with newline already collapsed by Git, and branch extraction uses literal markers.
@@ -5467,14 +5426,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
-    // A read failure returns None, so cherry_landed_in lets the spawned git cherry decide alone, and any failure there gives false (not landed).
-    (
-        "crates/codeflow-core/src/workgraph/readiness.rs",
-        "could_be_patch_equivalent",
-        "obtain-absent:find_commit",
-        2,
-        "unproven",
-    ),
     // FETCH_HEAD metadata supplies only the snapshot timestamp rendered by Backlog::snapshot_line; missing timestamp never changes target tips, readiness or claims.
     (
         "crates/codeflow-core/src/workgraph/readiness.rs",
@@ -5498,14 +5449,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         1,
         "display",
-    ),
-    // Not landed is the strict side: an open claim refuses claim_on, keeps the branch in cleanup, and shows the work Active rather than Ready.
-    (
-        "crates/codeflow-core/src/workgraph/readiness.rs",
-        "landed",
-        "obtain-absent:descendant_of",
-        1,
-        "unproven",
     ),
     // None fails the Some(false) test in landed, so the tip counts as not landed: an open claim that claim_on refuses and cleanup retains.
     (
@@ -6755,14 +6698,6 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "unproven",
     ),
-    // TSK-422: Free text scanned line by line for secrets; it decides only what is withheld.
-    (
-        "crates/codeflow-core/src/coord/text.rs",
-        "secret_shaped",
-        "lines",
-        1,
-        "prose",
-    ),
     // TSK-422: The default target's records name recognised integration lines; an unreadable tip recognises none, so nothing counts as landed.
     (
         "crates/codeflow-core/src/workgraph/readiness.rs",
@@ -7584,6 +7519,30 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         "trim",
         1,
         "prose",
+    ),
+    // A managed file that is not UTF-8 is not plain text, so update takes the binary route, checksum only, and never runs a line merge on it.
+    (
+        "crates/codeflow-core/src/scaffold/update.rs",
+        "is_plain_text",
+        "obtain-absent:from_utf8",
+        1,
+        "schema-reject-only",
+    ),
+    // Only the diff preview of a checksum-only file: current bytes that are not UTF-8 show a binary section instead of a text diff; the update step is chosen by checksums.
+    (
+        "crates/codeflow-core/src/scaffold/update.rs",
+        "update_managed_no_merge",
+        "obtain-absent:from_utf8",
+        1,
+        "display",
+    ),
+    // A run record whose started_at is not a string is counted as a run whose day is not known, which the checks report names; it is never placed in a day.
+    (
+        "crates/codeflow-core/src/ceremony/checks.rs",
+        "RawGateRun::started_secs",
+        "obtain-absent:as_str",
+        1,
+        "unproven",
     ),
 ];
 
@@ -8443,7 +8402,6 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/testing/validation.rs", "parse_target_coverage", "exists", 1, "False gives empty coverage, which collect_coverage_reports marks data_missing for an enforcing target; without coverage rules it is informational only."),
     ("crates/codeflow-core/src/testing/validation.rs", "parse_target_report", "exists", 1, "The report only builds the display FailureReport after a run; the gate verdict uses the exit code."),
     ("crates/codeflow-core/src/validate/docs.rs", "directory_present", "is_dir", 1, "Type check on fs::metadata after proven absence in input_present; a metadata error or a non-directory records cannot_read, a blocking issue."),
-    ("crates/codeflow-core/src/validate/mod.rs", "awaiting_selection_errors", "exists", 1, "False only adds the validation error that the path must exist, so an unreadable path refuses the record and never passes it."),
     ("crates/codeflow-core/src/validate/portal.rs", "collect_dist_artifacts_with_entry_limit", "is_dir", 1, "Type check on symlink_metadata of dist, whose error arm pushes a built artifact root unreadable issue."),
     ("crates/codeflow-core/src/validate/portal.rs", "collect_dist_artifacts_with_entry_limit::visit", "is_dir", 1, "Type check on entry.file_type(), whose error arm pushes a metadata unreadable issue."),
     ("crates/codeflow-core/src/validate/portal.rs", "collect_dist_artifacts_with_entry_limit::visit", "is_file", 1, "Type check on entry.file_type(); other kinds are refused as non-regular, and entry metadata errors push an issue."),

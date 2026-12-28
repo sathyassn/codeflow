@@ -1692,6 +1692,7 @@ fn update_pending_resolution_refuses_invalid_state_without_writes() {
         "separator",
         "separator_crlf",
         "closing",
+        "marker_in_bytes",
         "baseline",
         "manifest",
         "pending",
@@ -1714,6 +1715,13 @@ fn update_pending_resolution_refuses_invalid_state_without_writes() {
                     };
                     std::fs::write(root.join(dest), format!("{marker}\n{}", read(&root, dest)))
                         .unwrap();
+                }
+                // A byte that is not UTF-8 elsewhere in the file must not
+                // hide a marker that is left.
+                "marker_in_bytes" => {
+                    let mut bytes = format!("<<<<<<< ours\n{}", read(&root, dest)).into_bytes();
+                    bytes.extend_from_slice(b"\xff\n");
+                    std::fs::write(root.join(dest), bytes).unwrap();
                 }
                 "baseline" => std::fs::write(
                     root.join(format!(".codeflow/.baseline/{dest}")),

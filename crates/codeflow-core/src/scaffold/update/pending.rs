@@ -124,19 +124,23 @@ impl PendingResolution {
             ));
         };
         // diffy's proposal always uses seven-character markers. Check each
-        // marker independently, including a leftover separator.
-        if let Ok(current_text) = std::str::from_utf8(&current) {
-            if current_text.split_terminator('\n').any(|line| {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-                    .iter()
-                    .any(|marker| line == *marker || line.starts_with(&format!("{marker} ")))
-            }) {
-                return Err(invalid(
-                    dest,
-                    &Shown::fixed("resolve the remaining conflict markers and retry"),
-                ));
-            }
+        // marker independently, including a leftover separator. The lines
+        // are read as bytes: a byte that is not UTF-8 elsewhere in the file
+        // never hides a marker that is left.
+        let marked = current.split(|byte| *byte == b'\n').any(|line| {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            [b"<<<<<<<", b"|||||||", b"=======", b">>>>>>>"]
+                .iter()
+                .any(|marker| {
+                    line.strip_prefix(marker.as_slice())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with(b" "))
+                })
+        });
+        if marked {
+            return Err(invalid(
+                dest,
+                &Shown::fixed("resolve the remaining conflict markers and retry"),
+            ));
         }
         Ok(Some(pending))
     }
