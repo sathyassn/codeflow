@@ -827,6 +827,14 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "format-contract",
     ),
+    // Git's stderr after it failed, in the error that stops the check for ignored entries; the paths themselves are read as bytes with -z.
+    (
+        "codeflow-core/src/git/ignored.rs",
+        "git_out",
+        "from_utf8_lossy",
+        1,
+        "display",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -7217,6 +7225,14 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "schema-reject-only",
     ),
+    // Trims Git's stderr in the error shown after git failed; the check has already stopped.
+    (
+        "crates/codeflow-core/src/git/ignored.rs",
+        "git_out",
+        "trim",
+        1,
+        "display",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
@@ -8128,6 +8144,7 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/coord/store.rs", "read_counters", "ErrorKind::NotFound", 1, "TSK-422: Runs under the lock: NotFound starts the counters at zero, and the log's own highest ids still bound every new number from below; other errors refuse."),
     ("crates/codeflow-core/src/board/export.rs", "gate_runs", "ErrorKind::NotFound", 2, "Reads through contained::Tree, which follows no link: NotFound of the runs folder means no full run was recorded here, and of one run.json a folder whose run has not written its record; every other error is named as an unread run, which leaves the test unknown, never absent."),
     ("crates/codeflow-core/src/board/goal.rs", "check", "ErrorKind::NotFound", 1, "NotFound only words the refusal that there is no goal record; goal check fails either way, and no other error reads as a missing record."),
+    ("crates/codeflow-core/src/git/ignored.rs", "occupied_inside", "is_dir", 1, "Type check on symlink_metadata_optional, which is None only for a proven absent place; a link or anything but a real folder on the way is in the way, and a place that cannot be read is in the way too."),
 ];
 
 #[test]
