@@ -2223,6 +2223,46 @@ mod tests {
         .ok()
     }
 
+    /// End review ends the session only after this answer, so the answer
+    /// comes after the review is stored: a verdict with no note is pending
+    /// feedback by the time the page reads "received".
+    #[tokio::test]
+    async fn a_review_is_stored_before_the_route_answers() {
+        let (_temp, state) = app_state();
+        let revision = state.store.load(state.session_id).unwrap().current_revision;
+        let event_id = Uuid::new_v4();
+        let request: ReviewRequest = serde_json::from_value(serde_json::json!({
+            "event_id": event_id.to_string(),
+            "session_id": state.session_id.to_string(),
+            "revision": revision,
+            "verdict": "approve",
+            "notes": [],
+        }))
+        .unwrap();
+        assert!(state
+            .store
+            .pending_feedback(state.session_id)
+            .unwrap()
+            .is_empty());
+        let response = submit_review(
+            State(state.clone()),
+            application_headers(&state, true),
+            Json(request),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(answer["state"], "received");
+        let pending = state.store.pending_feedback(state.session_id).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].event_id, event_id);
+        assert_eq!(pending[0].verdict, FeedbackVerdict::Approve);
+        assert!(pending[0].notes.is_empty());
+    }
+
     /// AC-2, AC-3, AC-4 at the route: a stored answer gets a receipt, the
     /// same request replays it after a lost response, and each refusal has
     /// its I3 status and code and leaves the ledger unchanged.
