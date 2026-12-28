@@ -2345,6 +2345,18 @@ fn doctor(root: &Path, check: &str) -> String {
     codeflow(root, &["doctor", "--check", check])
 }
 
+/// The plain badge doctor prints for a status, from the terminal contract
+/// (TSK-1844): `warning`, `note` or `failed`.
+fn doctor_badge(status: &str) -> String {
+    use codeflow_core::terminal::{Sign, Style};
+    let token = match status {
+        "warning" => Sign::NeedsYou.with_word("Warning", Style::Plain),
+        "note" => Sign::Waiting.with_word("Note", Style::Plain),
+        _ => Sign::Failed.token(Style::Plain),
+    };
+    token.as_str().to_string()
+}
+
 #[test]
 fn clears_doctor_hooks_path() {
     let dir = scaffolded("--standard");
@@ -2955,7 +2967,7 @@ fn clears_doctor_policy_decision() {
         "cannot read policy",
         || {
             let out = doctor(&root, "adopter-fit");
-            if out.starts_with("FAIL") {
+            if out.starts_with(&doctor_badge("failed")) {
                 out
             } else {
                 String::new()
@@ -3369,7 +3381,7 @@ fn clears_doctor_instructions() {
         "instruction limit",
         || {
             let out = doctor(&root, "instructions");
-            if out.starts_with("warn") {
+            if out.starts_with(&doctor_badge("warning")) {
                 out
             } else {
                 String::new()
@@ -3399,7 +3411,7 @@ fn clears_doctor_reading() {
     write(&root, skill, &original.repeat(copies));
     let before = doctor(&root, "reading");
     assert!(
-        before.starts_with("note") && before.contains("of 500 lines"),
+        before.starts_with(&doctor_badge("note")) && before.contains("of 500 lines"),
         "a guideline is a note with its unit:\n{before}"
     );
     prove(
@@ -3461,7 +3473,10 @@ fn clears_doctor_description() {
     assert_ne!(long, original, "the skill has a description line");
     write(&root, skill, &long);
     let before = doctor(&root, "reading");
-    assert!(before.starts_with("warn"), "a tool limit warns:\n{before}");
+    assert!(
+        before.starts_with(&doctor_badge("warning")),
+        "a tool limit warns:\n{before}"
+    );
     prove(
         "DOCTOR_DESCRIPTION",
         "over the 1024-character API limit",
@@ -3784,7 +3799,7 @@ fn confirms_doctor_hook_wiring_unseen() {
         assert_prints_row(&printed, "DOCTOR_HOOK_WIRING_UNSEEN");
         assert!(
             out.lines()
-                .any(|line| line.starts_with("note") && line.contains("hooks")),
+                .any(|line| line.starts_with(&doctor_badge("note")) && line.contains("hooks")),
             "{label}: a note, never a pass:\n{out}"
         );
         let step = printed_command(&printed, "DOCTOR_HOOK_WIRING_UNSEEN", None);
