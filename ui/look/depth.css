@@ -158,8 +158,8 @@
 }
 .cf-lifts:active { background: var(--cf-tone-card); box-shadow: var(--cf-shadow-seat); transform: none; }
 .cf-ctl:active { background: var(--cf-tone-control-press); box-shadow: var(--cf-shadow-press); }
-.cf-ink:active { box-shadow: inset 0 2px 3px rgb(0 0 0 / .3); transform: translateY(var(--cf-sink)); }
-.cf-row:active { background: var(--cf-press-in); box-shadow: inset 0 1px 3px var(--cf-shade-2); }
+.cf-ink:active { box-shadow: inset 0 var(--cf-shadow-x-3) var(--cf-shadow-x-4) var(--cf-shade-press); transform: translateY(var(--cf-sink)); }
+.cf-row:active { background: var(--cf-press-in); box-shadow: inset 0 var(--cf-shadow-x-1) var(--cf-shadow-x-4) var(--cf-shade-2); }
 /* Being carried: a board card under the pointer floats. */
 .cf-lifts.is-carried { background: var(--cf-tone-float); box-shadow: var(--cf-shadow-float); transform: translateY(-2px); }
 
@@ -197,5 +197,5 @@
     --cf-shadow-seat: none; --cf-shadow-ink: none; --cf-shadow-bar: none; --cf-scrim-side: transparent; --cf-scrim-block: transparent;
   }
   /* Clear in light, whatever the screen shows; a tool that has no print rules of its own is readable too. */
-  [data-cf-theme][data-cf-theme][data-cf-theme] { --cf-text: #14161a; --cf-accent-ink: #4338ca; --cf-positive: #227848; --cf-warning: #955200; --cf-warning-soft: #fdf1d8; --cf-danger: #c02b25; --cf-danger-soft: #fde9e7; --cf-info: #1c5bd0; --cf-info-soft: #e5edfd; }
+  [data-cf-theme][data-cf-theme][data-cf-theme] { --cf-text: var(--cf-print-text); --cf-accent-ink: var(--cf-print-accent-ink); --cf-positive: var(--cf-print-positive); --cf-warning: var(--cf-print-warning); --cf-warning-soft: var(--cf-print-warning-soft); --cf-danger: var(--cf-print-danger); --cf-danger-soft: var(--cf-print-danger-soft); --cf-info: var(--cf-print-info); --cf-info-soft: var(--cf-print-info-soft); }
 }

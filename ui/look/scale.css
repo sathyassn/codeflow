@@ -1,0 +1,52 @@
+/* cf-ui scale tokens. The look's values that are not colours of a theme: type, weight, line height,
+   letter spacing, space, size, small radii, strokes, shadow offsets and tint strengths. Change a value here,
+   not in a sheet. The names count steps from small to large, so that a new look changes values, not names.
+   Colours stay in themes/*.json (themes.css), shadows and tones in depth.css. Breakpoints in @media and
+   @container cannot read a token and stay in the sheets. */
+
+/* The scale that was in parts.css: type sizes, motion, row, pad and gap, and the density settings. */
+[data-cf-theme] {
+  --cf-fs-1: calc(12.5px * var(--cf-tx, 1)); --cf-fs-2: calc(13.5px * var(--cf-tx, 1)); --cf-fs-3: calc(15px * var(--cf-tx, 1)); --cf-fs-4: calc(18px * var(--cf-tx, 1));
+  --cf-fs-5: calc(22px * var(--cf-tx, 1)); --cf-fs-6: calc(26px * var(--cf-tx, 1)); --cf-fs-7: calc(32px * var(--cf-tx, 1)); --cf-fs-8: calc(46px * var(--cf-tx, 1));
+  --cf-dur-1: 140ms; --cf-dur-2: 220ms; --cf-ease: cubic-bezier(.2, .7, .2, 1);
+  --cf-row: 44px; --cf-pad: 18px; --cf-gap: 14px;
+  --cf-chosen-face: var(--cf-tone-up); --cf-chosen-shadow: 0 1px 2px var(--cf-shade-3), 0 2px 5px -1px var(--cf-shade-2);
+}
+[data-cf-theme="dark"] { --cf-chosen-face: color-mix(in oklab, var(--r-canvas), var(--r-text-muted) 30%); }
+:root[data-cf-density="compact"] [data-cf-theme], :root[data-cf-density="compact"] { --cf-row: 34px; --cf-pad: 14px; --cf-gap: 10px; }
+:root[data-cf-density="spacious"] [data-cf-theme], :root[data-cf-density="spacious"] { --cf-row: 54px; --cf-pad: 22px; --cf-gap: 18px; }
+
+/* The values the sheets wrote as literals until now, one token each, today's value. On :root too, so that
+   spacing and sizes hold on a page that sets no theme. */
+:root, [data-cf-theme] {
+  --cf-fw-regular: 400; --cf-fw-medium: 500; --cf-fw-semibold: 600; --cf-fw-bold: 700;
+  --cf-fs-x-1: 10px; --cf-fs-x-2: 13px; --cf-fs-x-3: 13.5px; --cf-fs-x-4: 28px; --cf-fs-x-5: 46px;
+  --cf-fs-x-em-1: .92em;
+  --cf-fs-x-vw-1: 4.4vw;
+  --cf-lh-1: 1; --cf-lh-2: 1.05; --cf-lh-3: 1.08; --cf-lh-4: 1.1; --cf-lh-5: 1.18; --cf-lh-6: 1.2; --cf-lh-7: 1.3; --cf-lh-8: 1.35;
+  --cf-lh-9: 1.4; --cf-lh-10: 1.45; --cf-lh-11: 1.5; --cf-lh-12: 1.6; --cf-lh-13: 1.62; --cf-lh-14: 1.65;
+  --cf-ls-em-1: .012em; --cf-ls-em-2: .02em; --cf-ls-em-3: .03em;
+  --cf-space-1: 1px; --cf-space-2: 1.5px; --cf-space-3: 2px; --cf-space-4: 2.5px; --cf-space-5: 3px; --cf-space-6: 4px; --cf-space-7: 5px; --cf-space-8: 6px;
+  --cf-space-9: 7px; --cf-space-10: 8px; --cf-space-11: 9px; --cf-space-12: 10px; --cf-space-13: 11px; --cf-space-14: 12px; --cf-space-15: 13px; --cf-space-16: 14px;
+  --cf-space-17: 15px; --cf-space-18: 16px; --cf-space-19: 18px; --cf-space-20: 20px; --cf-space-21: 22px; --cf-space-22: 24px; --cf-space-23: 26px; --cf-space-24: 28px;
+  --cf-space-25: 30px; --cf-space-26: 32px; --cf-space-27: 36px; --cf-space-28: 40px; --cf-space-29: 62px; --cf-space-30: 72px; --cf-space-31: 88px;
+  --cf-space-em-1: .1em; --cf-space-em-2: 6.4em;
+  --cf-size-1: 2px; --cf-size-2: 2.5px; --cf-size-3: 3px; --cf-size-4: 4px; --cf-size-5: 5px; --cf-size-6: 6px; --cf-size-7: 8px; --cf-size-8: 9px;
+  --cf-size-9: 10px; --cf-size-10: 11px; --cf-size-11: 12px; --cf-size-12: 13px; --cf-size-13: 14px; --cf-size-14: 15px; --cf-size-15: 16px; --cf-size-16: 18px;
+  --cf-size-17: 20px; --cf-size-18: 22px; --cf-size-19: 24px; --cf-size-20: 26px; --cf-size-21: 28px; --cf-size-22: 30px; --cf-size-23: 32px; --cf-size-24: 34px;
+  --cf-size-25: 36px; --cf-size-26: 38px; --cf-size-27: 40px; --cf-size-28: 42px; --cf-size-29: 44px; --cf-size-30: 46px; --cf-size-31: 48px; --cf-size-32: 52px;
+  --cf-size-33: 56px; --cf-size-34: 64px; --cf-size-35: 74px; --cf-size-36: 76px; --cf-size-37: 80px; --cf-size-38: 88px; --cf-size-39: 96px; --cf-size-40: 116px;
+  --cf-size-41: 118px; --cf-size-42: 120px; --cf-size-43: 132px; --cf-size-44: 134px; --cf-size-45: 136px; --cf-size-46: 150px; --cf-size-47: 164px; --cf-size-48: 190px;
+  --cf-size-49: 200px; --cf-size-50: 210px; --cf-size-51: 220px; --cf-size-52: 230px; --cf-size-53: 404px; --cf-size-54: 440px; --cf-size-55: 860px; --cf-size-56: 1320px;
+  --cf-size-pct-1: 64%; --cf-size-pct-2: 78%; --cf-size-pct-3: 84%; --cf-size-pct-4: 92%;
+  --cf-size-ch-1: 1ch; --cf-size-ch-2: 54ch; --cf-size-ch-3: 62ch; --cf-size-ch-4: 66ch;
+  --cf-size-vh-1: 85vh; --cf-size-vh-2: 86vh;
+  --cf-radius-x-1: 1px; --cf-radius-x-2: 1.5px; --cf-radius-x-3: 2px; --cf-radius-x-4: 3px; --cf-radius-x-5: 4px; --cf-radius-x-6: 5px; --cf-radius-x-7: 6px;
+  --cf-stroke-1: 1.5px; --cf-stroke-2: 1.6px; --cf-stroke-3: 1.75px;
+  --cf-shadow-x-1: 1px; --cf-shadow-x-2: 1.5px; --cf-shadow-x-3: 2px; --cf-shadow-x-4: 3px;
+  --cf-mix-1: 3.5%; --cf-mix-2: 4%; --cf-mix-3: 5%; --cf-mix-4: 7%; --cf-mix-5: 28%; --cf-mix-6: 38%; --cf-mix-7: 48%;
+  /* The top bar in its solid form, and the pressed dark button. */
+  --cf-on-bar: #fff; --cf-on-bar-line: rgb(255 255 255 / .5); --cf-shade-press: rgb(0 0 0 / .3);
+  /* Paper: Clear in light, whatever the screen shows. npm run look takes them from themes/clear.json. */
+  --cf-print-ground: #fff; --cf-print-text: #14161a; --cf-print-accent-ink: #4338ca; --cf-print-positive: #227848; --cf-print-warning: #955200; --cf-print-warning-soft: #fdf1d8; --cf-print-danger: #c02b25; --cf-print-danger-soft: #fde9e7; --cf-print-info: #1c5bd0; --cf-print-info-soft: #e5edfd;
+}

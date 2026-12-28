@@ -107,3 +107,129 @@ test('the sample data and the page name no real path, host or mail address', () 
   assert.doesNotMatch(text, /\/Users\/|\/home\/|\/srv\/|[\w.]+@[\w-]+\.(com|org|net|io)\b|github\.com/);
   for (const m of text.matchAll(/https?:\/\/([^/"\s]+)/g)) assert.equal(m[1], 'example.invalid');
 });
+
+// ---------- design values come from tokens ----------
+// A new look goes in by exchanging the token files: themes/*.json (and themes.css made from them), scale.css and
+// depth.css. These tests check that the sheets read every design value from a token. They never check which value.
+
+/** The text of a sheet without comments, url(...) and var(...); the start of what is checked. */
+const bare = (text) => text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '));
+const closeOf = (s, i) => { let d = 1; while (i < s.length && d) { d += s[i] === '(' ? 1 : s[i] === ')' ? -1 : 0; i++; } return i; };
+const withoutCalls = (value) => {
+  let out = '', i = 0;
+  for (const m of value.matchAll(/\b(?:url|var)\(/g)) {
+    if (m.index < i) continue;
+    out += value.slice(i, m.index) + ' ';
+    i = closeOf(value, m.index + m[0].length);
+  }
+  return out + value.slice(i);
+};
+const KINDS = [
+  [/^font-size$/, 'size of type'], [/^font-weight$/, 'weight'], [/^font$/, 'font'], [/^line-height$/, 'line height'],
+  [/^letter-spacing$/, 'letter spacing'],
+  [/^(padding|margin|gap|row-gap|column-gap|inset|top|right|bottom|left|padding-.*|margin-.*|inset-.*|scroll-.*|text-indent|outline-offset)$/, 'space'],
+  [/^(width|height|min-.*|max-.*|flex-basis|grid-template-.*|grid-auto-.*|block-size|inline-size)$/, 'size'],
+  [/^border-.*radius$/, 'radius'], [/^(box-shadow|text-shadow)$/, 'shadow'],
+  [/^(border|border-(?!.*radius).*|outline|outline-width|stroke-width|text-decoration.*)$/, 'line'],
+  [/^(color|background|background-color|background-image|fill|stroke|caret-color|accent-color|border-color|outline-color)$/, 'colour'],
+];
+const LOCAL = { '--cl': 'size', '--cell': 'space' };
+const kindOf = (prop) => LOCAL[prop] ?? (prop.startsWith('--') ? null : KINDS.find(([rx]) => rx.test(prop))?.[1] ?? null);
+const LITERAL = /#[0-9a-fA-F]{3,8}\b|\brgba?\([^)]*\)|(?<![\w.#-])-?\d*\.?\d+(?:px|rem|em|ch|vw|vh|%)(?![\w-])|(?<![\w.#%-])-?\d*\.?\d+(?![\w.%(-])/g;
+
+/** Every literal design value of a declaration, as words that say where it is. Mirrors what may stay fixed:
+ *  zero, 100 % and 50 %, a hairline of 1 to 3 px in a border, outline or 0 0 0 ring (the tokens have no line width),
+ *  a 1 px hidden box, and the drawing geometry of a mark in a background. */
+const literalsOf = (prop, value) => {
+  const kind = kindOf(prop);
+  if (!kind) return [];
+  const v = withoutCalls(value), found = [];
+  const mixes = [...v.matchAll(/\bcolor-mix\(/g)].map((m) => [m.index, closeOf(v, m.index + m[0].length)]);
+  for (const m of v.matchAll(LITERAL)) {
+    const lit = m[0], inMix = mixes.some(([a, b]) => m.index > a && m.index < b);
+    if (/^#|^rgb/.test(lit)) { found.push(lit); continue; }
+    const unit = lit.match(/[a-z%]+$/)?.[0] ?? '';
+    const num = Number(lit.replace(/[a-z%]+$/, ''));
+    if (unit === '') {
+      const after = /\/\s*$/.test(v.slice(0, m.index));
+      if (kind === 'weight' || kind === 'line height' || (kind === 'font' && (after || /^[1-9]00$/.test(lit)))) found.push(lit);
+      continue;
+    }
+    if (inMix && unit === '%') { found.push(lit); continue; }
+    if (num === 0 || ['100%', '50%', '100vh', '100vw'].includes(lit.replace(/^-/, ''))) continue;
+    if (kind === 'colour') continue;
+    const hair = unit === 'px' && [1, 2, 3].includes(Math.abs(num));
+    if (hair && (kind === 'line' || prop === 'outline-offset')) continue;
+    if (hair && kind === 'shadow' && /(?:^|[ ,])0 0 0 $/.test(v.slice(0, m.index))) continue;
+    if (lit === '1px' && (prop === 'width' || prop === 'height')) continue;
+    found.push(lit);
+  }
+  return found;
+};
+/** Declarations of a sheet with their line. In depth.css only the rules count: sections 1 to 3 are its tokens. */
+const declarations = (path) => {
+  const raw = read(path), text = bare(raw);
+  const from = path === 'look/depth.css' ? raw.indexOf('/* ---------- 4.') : 0;
+  return [...text.matchAll(/(?<=[{;])\s*([-a-zA-Z0-9]+)\s*:\s*([^;{}]*)/g)]
+    .filter((m) => m.index >= from)
+    .map((m) => ({ prop: m[1], value: m[2], line: text.slice(0, m.index).split('\n').length + (m[0].match(/^\s*/)[0].split('\n').length - 1) }));
+};
+
+test('the sheets read every type size, weight, line height, letter spacing, space, size, radius, shadow and colour from a token', () => {
+  const fixed = [];
+  for (const path of ['look/parts.css', 'parts/parts.css', 'look/depth.css']) {
+    for (const { prop, value, line } of declarations(path)) for (const lit of literalsOf(prop, value)) fixed.push(`${path}:${line} ${prop}: ${lit}`);
+  }
+  assert.deepEqual(fixed, [], `${fixed.length} values are written as literals instead of tokens`);
+});
+
+test('the paper colours of depth.css read tokens', () => {
+  const print = read('look/depth.css').match(/\[data-cf-theme\]\[data-cf-theme\]\[data-cf-theme\] \{ --cf-text:[^}]*\}/)?.[0] ?? '';
+  assert.ok(print.length > 0, 'the paper rule for Clear is missing');
+  assert.doesNotMatch(print, /#[0-9a-fA-F]{3,8}\b/);
+});
+
+test('every token that the sheets read from the scale is defined in scale.css', () => {
+  const scale = read('look/scale.css');
+  const defined = new Set([...scale.matchAll(/(--cf-[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const used = new Set();
+  for (const path of ['look/parts.css', 'parts/parts.css', 'look/depth.css']) {
+    for (const m of read(path).matchAll(/var\((--cf-(?:fw|fs-x|lh|ls|space|size|radius-x|stroke|shadow-x|mix|print|on-bar|shade-press)[a-z0-9-]*)\)/g)) used.add(m[1]);
+  }
+  assert.ok(used.size > 100);
+  for (const name of used) assert.ok(defined.has(name), `${name} is read but not defined in scale.css`);
+});
+
+test('cf-ui.css loads the token files before the sheets that read them', () => {
+  const order = [...read('look/cf-ui.css').matchAll(/@import "([^"]+)"/g)].map((m) => m[1]);
+  for (const [a, b] of [['themes.css', 'scale.css'], ['scale.css', 'depth.css'], ['scale.css', 'parts.css']]) {
+    assert.ok(order.indexOf(a) >= 0 && order.indexOf(a) < order.indexOf(b), `${a} before ${b}`);
+  }
+});
+
+const clear = JSON.parse(read('look/themes/clear.json'));
+const same = (a, b) => String(a).toLowerCase().replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3') === String(b).toLowerCase().replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+
+test('the terminal colours are the colours of the Clear theme', () => {
+  const role = { text: 'text', muted: 'text-muted', positive: 'positive', info: 'info', warning: 'warning', danger: 'danger', command: 'accent' };
+  const { colours } = JSON.parse(read('look/terminal.json'));
+  for (const mode of ['light', 'dark']) {
+    for (const [name, value] of Object.entries(colours[mode])) {
+      assert.ok(role[name], `terminal colour ${name} has no Clear role`);
+      assert.ok(same(value, clear[mode][role[name]]), `terminal ${mode}.${name} is not Clear ${mode}.${role[name]}`);
+    }
+  }
+});
+
+test('the paper colours in scale.css are the light colours of the Clear theme', () => {
+  const prints = [...read('look/scale.css').matchAll(/--cf-print-([a-z-]+):\s*([^;]+);/g)].filter((m) => m[1] !== 'ground');
+  assert.ok(prints.length >= 9);
+  for (const [, role, value] of prints) assert.ok(same(value.trim(), clear.light[role]), `paper ${role} is not Clear light ${role}`);
+});
+
+test('radius.json names the same corners as the theme files', () => {
+  const { themes } = JSON.parse(read('look/radius.json'));
+  const keys = readdirSync(new URL('look/themes/', ui)).map((f) => f.replace(/\.json$/, '')).sort();
+  assert.deepEqual(Object.keys(themes).sort(), keys);
+  for (const key of keys) assert.deepEqual(themes[key].values, JSON.parse(read(`look/themes/${key}.json`)).corners, key);
+});

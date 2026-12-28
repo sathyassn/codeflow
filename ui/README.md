@@ -8,7 +8,7 @@ The type check, the build, the tests and a browser check have not run yet.
 
 | Folder | Contents |
 |---|---|
-| `look/` | Tokens, the five themes, density, text size, fonts, icons and the sheet of `cfc-` classes. |
+| `look/` | Tokens (`themes/`, `scale.css`, `depth.css`), the five themes, density, text size, fonts, icons and the sheet of `cfc-` classes. |
 | `board/` | The reader for a board export in the board/v1 format, and for the states of a document of Agent Fleet. |
 | `parts/src/` | The React parts. |
 | `parts/parts.css` | The rules for the parts that `look/parts.css` does not hold. |
@@ -105,6 +105,23 @@ A page that loads `look/cf-ui.js` calls `repairAddressMark()` before the script 
 A page that uses the parts loads `cf-ui/look/cf-ui.css` and `cf-ui/parts/parts.css`.
 `parts/src/index.ts` lists every part and the type of its properties.
 
+## Change the look
+
+The sheets read every type size, weight, line height, letter spacing, space, size, radius, shadow and colour from a token. A new look exchanges these files and leaves the sheets as they are:
+
+| File | Holds |
+|---|---|
+| `look/themes/*.json` | Typefaces, corners and colour roles of each theme. |
+| `look/scale.css` | Type sizes, weights, line heights, letter spacing, space, sizes, small radii, strokes, shadow offsets, tint strengths and the bar colours. |
+| `look/depth.css` | Tones, lines, shades and shadows, made from the theme roles. Its sections 4 to 9 are rules. |
+| `look/icon/*.svg` | The four app icons, which cannot read a token. |
+
+Then run `npm run look`. It makes `look/themes.css`, the corners in `look/radius.json`, the colours in `look/terminal.json` and the paper colours in `look/scale.css` from the theme files (the last two from Clear), and writes both checksum lists. `npm run look -- --check` only reports what is not current.
+
+`npm test` must be green, above all `parts/tests/look.test.mjs` (the made files and the checksums are current) and `parts/tests/sheet.test.mjs` (no sheet writes a design value as a literal, every token read is defined, and the load order holds).
+
+Zero, 100 % and 50 %, hairlines of 1 to 3 px, the drawing of a mark and the breakpoints stay fixed in the sheets. The steps of `look/scale.css` are numbered by value (`--cf-space-1` is the smallest space), so an exchange changes values; it cannot give one place another step.
+
 ## Themes and settings
 
 The look holds five themes: Clear, Mulberry, Almanac, Console and Ember.
@@ -133,12 +150,13 @@ The commands run in `ui/` with Node 26.4.0 and npm 11.17.0.
 | `npm run build` | Writes the JavaScript and the type files to `dist/`. |
 | `npm test` | Runs the tests. The tests of the parts read `dist/`, so the build runs first. |
 | `npm run page` | Writes the page of all parts to `parts/reference/out/`. |
+| `npm run look` | Makes the files that follow from the theme files and writes both checksum lists. |
 
 ## Limits of this version
 
 - No test runs in a browser yet. The tests render each part to markup on the server.
 - `look/MANIFEST.json` names the draft of the look, `8.0.0-draft.3`. The version of the package stands in `MANIFEST.json` and `package.json`.
-- `look/cf-ui.js` and the sheets of the look are copies and are not changed here. Four faults of the look are written down for its owner; `parts/parts.css` and `repairAddressMark` hold a repair for two of them.
+- `look/cf-ui.js` and the sheets of the look are copies of the look. Here they changed only to read their values from tokens (`look/scale.css`); the look itself did not change. Four faults of the look are written down for its owner; `parts/parts.css` and `repairAddressMark` hold a repair for two of them.
 - When a browser refuses the repair of a broken mark in the address, the mark stays, and the script of the look can stop before the filters work. Reloading the page without the mark helps.
 - `setProgramAddress` counts for the whole program. A server that draws pages for more than one address at the same time is not supported.
 - The reader checks a state word against the same document only. It cannot see whether the export itself read Git correctly.

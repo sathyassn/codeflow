@@ -25,7 +25,8 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "build": "tsc -p tsconfig.json",
     "test": "node --test --test-concurrency=2 \"parts/tests/*.test.mjs\"",
-    "page": "vite build --config parts/reference/vite.config.mjs"
+    "page": "vite build --config parts/reference/vite.config.mjs",
+    "look": "node scripts/look.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.10.0"
