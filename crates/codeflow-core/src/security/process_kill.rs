@@ -311,20 +311,23 @@ enum Launch {
 fn call_line(argument: &str) -> Option<String> {
     let items = top_level_items(argument)?;
     let (first, rest) = items.split_first()?;
-    let first = first.trim();
+    let first = first.trim_ascii();
     let mut literals_listed = false;
     let (elements, rest) = if first.starts_with(['[', '(']) {
         (literal_list(first)?, rest)
     } else {
         let mut literals: Vec<String> = items
             .iter()
-            .map_while(|item| string_literal(item.trim()))
+            .map_while(|item| string_literal(item.trim_ascii()))
             .collect();
         let mut count = literals.len();
         // A program and a list of its arguments, as JavaScript's
         // `spawnSync("kill", ["-9", "0"])` and `execFile` write it.
         if count == 1 {
-            if let Some(listed) = items.get(1).and_then(|item| literal_list(item.trim())) {
+            if let Some(listed) = items
+                .get(1)
+                .and_then(|item| literal_list(item.trim_ascii()))
+            {
                 literals.extend(listed);
                 literals_listed = true;
                 count = 2;
@@ -332,14 +335,15 @@ fn call_line(argument: &str) -> Option<String> {
         }
         (literals, &items[count.max(1)..])
     };
-    if elements.is_empty() || !rest.iter().all(|item| literal_keyword(item.trim())) {
+    if elements.is_empty() || !rest.iter().all(|item| literal_keyword(item.trim_ascii())) {
         return None;
     }
     // `shell=True` runs the first element, or the single text, as shell
     // text; a value that is not a literal never reaches here.
     let shell = rest.iter().any(|item| {
-        item.split_once('=')
-            .is_some_and(|(name, value)| name.trim() == "shell" && value.trim() == "True")
+        item.split_once('=').is_some_and(|(name, value)| {
+            name.trim_ascii() == "shell" && value.trim_ascii() == "True"
+        })
     });
     if shell {
         return elements.first().cloned();
@@ -360,7 +364,7 @@ fn literal_list(item: &str) -> Option<Vec<String>> {
         .and_then(|inner| inner.strip_suffix([']', ')']))?;
     top_level_items(inner)?
         .iter()
-        .map(|item| string_literal(item.trim()))
+        .map(|item| string_literal(item.trim_ascii()))
         .collect()
 }
 
@@ -398,7 +402,7 @@ fn top_level_items(text: &str) -> Option<Vec<String>> {
     if quote.is_some() || depth != 0 {
         return None;
     }
-    if !current.trim().is_empty() {
+    if !current.trim_ascii().is_empty() {
         items.push(current);
     }
     Some(items)
@@ -433,8 +437,8 @@ fn literal_keyword(item: &str) -> bool {
     let Some((name, value)) = item.split_once('=') else {
         return false;
     };
-    let name = name.trim();
-    let value = value.trim();
+    let name = name.trim_ascii();
+    let value = value.trim_ascii();
     !name.is_empty()
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && (matches!(value, "True" | "False" | "None" | "true" | "false")
