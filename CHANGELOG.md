@@ -168,6 +168,14 @@ setup script, scripts that read status words, and your own audit date checks.
   a note you emptied.
 
 <!-- codeflow:release-impact patch -->
+- **End review sends a verdict you chose without a note, and ends the session
+  only once the service has it.** If sending fails while the session is still
+  open, the session and your draft stay and the page says so. The question
+  before the end names what is sent, a verdict can be taken back, "Approve with
+  notes" without a note is refused as at Submit review, and after a reload on a
+  newer document you choose the verdict again.
+
+<!-- codeflow:release-impact patch -->
 - **Notes on the review page no longer lose their text when you start another
   note, turn Comment off or remove one.** Undo brings a removed note back with
   the text that was in its editor.

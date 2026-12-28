@@ -181,7 +181,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [saving, setSaving] = useState<readonly { readonly pin: PendingPin; readonly note: PendingFeedback }[]>([]);
   // The number of a review the service has not confirmed, for a second try.
   const [attempt, setAttempt] = useState(draft?.attempt ?? null);
-  const [verdict, setVerdict] = useState<ReviewVerdict | "">(draft?.verdict ?? "");
+  // A verdict belongs to the revision it was chosen on: after a newer one,
+  // or from a draft that names none, it is chosen again.
+  const [verdict, setVerdict] = useState<ReviewVerdict | "">((draft?.revision === config.revision && draft.verdict) || "");
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
@@ -1304,6 +1306,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     | { readonly field: "note"; readonly message: string; readonly note: PendingFeedback };
   const reviewProblem = (): ReviewProblem | null => {
     if (!verdict) return { field: "verdict", message: "Choose a verdict first." };
+    if (verdict === "approve_with_notes" && !notesRef.current.length) return { field: "verdict", message: "Add a note, or choose another verdict." };
     const empty = notesRef.current.find((note) => !note.body.trim());
     if (empty) return { field: "note", message: "Write each draft note before submitting the review.", note: empty };
     const limit = config.review_limits.max_text_utf16;
@@ -1469,21 +1472,24 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
     if (heldByEditor()) return;
     const queued = notesRef.current.length;
+    // A chosen verdict is part of the review as a note is: it is sent, and
+    // the service has it, before the session ends.
+    const unsent = queued || instruction.trim() || verdict;
     // End review checks the review before it asks to end: it never sends a
     // verdict the reviewer did not choose or a review that would be refused.
     // A problem opens the notes at the failing field and keeps the session.
-    if (queued || instruction.trim()) {
+    if (unsent) {
       const problem = reviewProblem();
       if (problem) {
         showReviewProblem(problem);
         return;
       }
     }
-    const question = queued
-      ? `End this review? Your ${queued} draft ${queued === 1 ? "note is" : "notes are"} sent first, then this window closes.`
+    const question = unsent
+      ? `End this review? Your ${queued ? `${queued} draft ${queued === 1 ? "note" : "notes"} and your ` : ""}verdict, ${verdictWords(verdict)}, ${queued ? "are" : "is"} sent first, then this window closes.`
       : "End this review? This window closes and the session ends.";
     if (!window.confirm(question)) return;
-    if ((queued || instruction.trim()) && !await submitReview()) return;
+    if (unsent && !await submitReview()) return;
     hold(true);
     try {
       setStatus("Ending the review…");
@@ -2150,7 +2156,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
               aria-describedby={verdictError ? "cf-verdict-error" : undefined}
               onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictError(null); setInstructionError(null); }}
             >
-              <option value="" disabled>Choose a verdict</option>
+              <option value="">Choose a verdict</option>
               <option value="approve">Approve</option>
               <option value="approve_with_notes">Approve with notes</option>
               <option value="request_changes">Request changes</option>
@@ -2438,7 +2444,8 @@ function visiblePart(rect: DOMRect): DOMRect | null {
 }
 
 interface Draft {
-  readonly revision: number;
+  /** A draft without one counts as older. */
+  readonly revision?: number;
   readonly notes: readonly PendingFeedback[];
   readonly verdict: ReviewVerdict | "";
   readonly instruction: string;
@@ -2493,11 +2500,15 @@ function clearDraft(sessionId: string): void {
 
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
-  if (!draft.notes.length) return `Restored your unsent review${draft.revision === revision ? "" : ` from revision ${draft.revision}`}.`;
+  // A draft that names no revision counts as older.
+  const older = draft.revision !== revision;
+  const from = older && Number.isSafeInteger(draft.revision) ? ` from revision ${draft.revision}` : "";
+  const again = older && draft.verdict ? " The document has changed, so choose the verdict again." : "";
+  if (!draft.notes.length) return `Restored your unsent review${from}.${again}`;
   const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
-  return draft.revision === revision
-    ? `Restored ${count}.`
-    : `Restored ${count} from revision ${draft.revision}. A note on a block that changed may be refused when you submit; edit or remove it then.`;
+  return older
+    ? `Restored ${count}${from}. A note on a block that changed may be refused when you submit; edit or remove it then.${again}`
+    : `Restored ${count}.`;
 }
 
 function noteLimitMessage(limit: number): string {

@@ -27,23 +27,23 @@
     },
     {
       "type": "file",
-      "bom-ref": "service/app-UGOQE3BZ.js.br",
-      "name": "service/app-UGOQE3BZ.js.br",
+      "bom-ref": "service/app-W454T3GC.js.br",
+      "name": "service/app-W454T3GC.js.br",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "395b7ac84c365611435d438834abc0e3ec7e6340fe4822e2c58f537922b6ba75"
+          "content": "39ba442f3c7818c079d28080cf60045388fa8e5e669924e93c1e935e6ee8cef0"
         }
       ]
     },
     {
       "type": "file",
-      "bom-ref": "service/app-UGOQE3BZ.js.gz",
-      "name": "service/app-UGOQE3BZ.js.gz",
+      "bom-ref": "service/app-W454T3GC.js.gz",
+      "name": "service/app-W454T3GC.js.gz",
       "hashes": [
         {
           "alg": "SHA-256",
-          "content": "cd55fd284e838c0d450afe6be487afbce200a2b588f7f749021648c122f42c49"
+          "content": "b4092c7117bba2607fc85f2839bc7f10293202b25c9e9022ae611a32e9c497d6"
         }
       ]
     },
