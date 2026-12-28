@@ -100,7 +100,7 @@ Level keys accept `off`, `warn`, `allow` or `block`: block = violations stop the
 | `security.privilege_escalation` | Level | `block` | off \| warn \| allow \| block | Privilege escalation the exec-guard catches (Unix sudo/su/doas/pkexec, Windows gsudo/runas/elevated PowerShell, LD_PRELOAD/PATH injection). | Default block (ADR-0075 D5): the presets deny the plain forms without a prompt, the guard refuses the wrapped ones, and the operator runs privileged commands. `codeflow update` moves a project still at the old warn default to block. |
 | `security.headless_peer_runs` | Level | `block` | off \| warn \| allow \| block | Headless peer runs the exec-guard catches (claude -p, codex exec, grok -p); peer seats run interactively (cf-delegate). | Default block (ADR-0075 D4): a project that needs a headless run sets security.headless_peer_runs to warn or off. `codeflow update` moves a project still at the old warn default to block. |
 | `security.script_bypass` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | There is no enforcement reader. Hooks warn when this key is present. Update removes a prior shipped value and keeps an edited value. |
-| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The exit status `$?` (or `${?}`) is a number and reads nothing: a line whose only run-time value is `$?`, printed by `echo` or `printf` with no redirection, passes the strict rule (`make; echo exit=$?`); any other variable, a tilde, a redirection or another program keeps it. The shipped policy file does not list it, so an older binary never meets the key. |
+| `security.text_guard` | enum | `absent` | strict \| relaxed | Which text rule the exec-guard applies to shell calls (TSK-397): `strict` adds the strict rule to every call; `relaxed` applies the line's rule by the operator's choice and verifies no sandbox. | Default strict, also when the key is absent. `relaxed` is honoured only from the remote-tracking refs as last fetched (the remote's default branch, the one policy authority since TSK-1077): plain refs under `refs/remotes/<remote>/`, a remote `HEAD` that stays there, and no ref file that is a symbolic link. It is never honoured from a working copy, a local branch or tag, or a repository without a remote; a Claude Code call also needs it in the session project's policy. Those refs are local state that a process able to write `.git` can set; the guard does not authenticate them. The strict rule's refusals block whatever `git.hook_integrity` says. Under `relaxed`, a recognized marked retry (`dangerouslyDisableSandbox`) and every call on native Windows still take the strict rule. `codeflow doctor --check sandbox` shows the rule and the ref it was read from. The exit status `$?` (or `${?}`) is a number and reads nothing: a line whose only run-time value is `$?`, printed by `echo` or `printf` with no redirection, passes the strict rule (`make; echo exit=$?`). The run-time value must be the status itself: a `$?` that is only quoted or escaped text does not count. Any other variable, a tilde, a redirection or another program keeps it. The shipped policy file does not list it, so an older binary never meets the key. |
 | `security.outward_actions` | Level | `block` | off \| warn \| allow \| block | Publishing, releases, tag pushes and account changes in spellings the preset rules cannot match (ADR-0075). | Default block. The account finding on the GitHub CLI credential helper (`gh auth git-credential`) is skipped for a fetch from `origin` or a push of a work branch in the closed forms the enforcement-planes architecture lists under "Agent fetch and push" (TSK-1479). Outside that admission, a fetch or pull that would start any program refuses; the policy reference lists what any agent fetch may do (TSK-1680). |
 | `security.interpreter_scan` | Level | `absent` | off \| warn \| allow \| block | Not supported, has no effect. Accepted only for compatibility with older policy files. | No enforcement code reads this key. Existing guard rules apply independently of its value. |
 | `security.secret_reads` | Level | `block` | off \| warn \| allow \| block | Shell reads of the secret stores the presets deny to the file tools (ADR-0075). | Default block. |
@@ -319,7 +319,10 @@ In Python, Node and Ruby code, a dotted name outside every string and
 comment is a field access, not a file name: `print(theme.key)` passes.
 The same name in a string (`'server.key'`), as the first argument of a call
 that opens, reads, loads or runs something (`open(server.key)`), or in shell
-code (`sh -c 'cat server.key'`) is still judged as a file name. The reader
+code (`sh -c 'cat server.key'`) is still judged as a file name. The
+exception goes by position: a name passes only when every place it stands
+in the program is a field access, so `k = theme.key; open("theme.key")`
+is refused for the quoted one. The reader
 tracks quotes and comments by each language's plain syntax; a construct it
 does not model, such as a regular expression literal holding a quote, can
 make it place a word wrongly.
@@ -373,9 +376,11 @@ secret path passed to a metadata command still refuses.
 
 Recursive readers inspect their roots even without a glob selector. This
 includes recursive search, copy and archive input trees. `opa test` is read
-by its own options: its folder operands are roots, while its subcommand
-word and option values, such as the test-name pattern of `-r`/`--run` and
-the `--timeout` duration, are not; an option the guard does not list keeps
+by its own options: its folder operands and the value of each option that
+reads a file (`-s`/`--schema`, `--capabilities`, `-d`/`--data`) are
+roots, while its subcommand word and other option values, such as the
+test-name pattern of `-r`/`--run` and the `--timeout` duration, are not;
+an option the guard does not list keeps
 every word a possible root. Search selectors
 such as `rg -g`, `--glob`, `--iglob` and `grep --include` select actual names
 under the parsed roots. A negated selector cannot clear an otherwise
@@ -850,11 +855,19 @@ argument are text and are not read that way:
 - the value of a text option of a message program: `--body`, `--subject`,
   `--question` and `--note` of `orca orchestration send`, `ask`, `reply`
   and `task-update`, and `--body`, `-b`, `--title` and `-t` of
-  `gh pr` or `gh issue` `create`, `comment`, `edit` and `review`;
-- the script text of `sed`, when both the GNU and the BSD grammar read the
-  script. The commands the script runs (GNU `e` and the `e` flag of `s`)
-  are read in its place. A script either grammar cannot read is still read
-  whole.
+  `gh pr` or `gh issue` `create`, `comment`, `edit` and `review`. The
+  options are read in order with the number of values each takes, so a
+  word is text only when the option before it is one of these and every
+  word before it parses; an option the guard does not list, a positional
+  the subcommand does not take or `--` ends the exception and the whole
+  line is read as before;
+- the script text of `sed`, when the GNU and the BSD grammar both read the
+  script and class every argument the same way. The commands the script
+  runs (GNU `e` and the `e` flag of `s`) are read in its place. A script
+  either grammar cannot read, and a line the two grammars class
+  differently, are still read whole: `sed -i '' 's/a/b/' file` is a
+  script `''` to GNU `sed` and a backup suffix to BSD `sed`, so write
+  `sed -i '' -e 's/a/b/' file` or `sed -i.bak 's/a/b/' file`.
 
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
@@ -2571,19 +2584,7 @@ A script over 1 MiB is refused with the limit named: keep the script within
 1 MiB shell script is judged in about 2.2 seconds and a 1 MiB Python script
 in about 0.1 seconds, against the guard's 20 second deadline.
 
-Five narrow cases do not trip `git.policy_authority`:
-
-- **The null device for the user's and the machine's settings:** a script
-  that sets `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to exactly
-  `/dev/null` (bare or in one pair of quotes; in Python, Node or Ruby also
-  the string `"/dev/null"` or `os.devnull`) passes when no hook setting of
-  the repository it runs in (`core.hooksPath` or a `hook.*` key) comes from
-  the user's or the machine's Git settings. The guard reads that with
-  `git config --show-scope` each time. Where a hook setting does come from
-  there, the values would switch it off, so they stay refused unless the
-  isolated-test case below holds for every Git call. Any other value, a
-  value built at run time, and any other `GIT_CONFIG*` variable stay
-  refused.
+Four narrow cases do not trip `git.policy_authority`:
 
 - **Landed repository scripts:** a regular, non-symlink script whose exact
   bytes match the blob recorded at that repository-relative path by the session
@@ -2611,16 +2612,15 @@ Five narrow cases do not trip `git.policy_authority`:
   with shell execution disabled. String concatenation (`"GIT_CONFIG_" +
   "GLOBAL"`) and simple variable aliases (`key = "GIT_CONFIG_GLOBAL";
   os.environ[key] = ...`) are resolved and still refused.
-- **Isolated-test `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` overrides:** a
-  genuine test file read completely within the 1 MiB cap (matching a test
-  filename such as
+- **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file read
+  completely within the 1 MiB cap (matching a test filename such as
   `test_*.py`, `*_test.py`, `test_*.sh`, `*_test.sh`, `*.bats`, `*.test.js`,
   `*_spec.rb`, or `*.t` and containing test definitions) that creates and binds
   an isolated temporary repository (`tempfile.TemporaryDirectory`, `mkdtemp`,
   `test_*` pytest `tmp_path`/`tmpdir` fixtures, `mktemp`, or equivalent with no
   untrusted parent directory override or reassignment, paired with an actual
   `git init` or `git clone` targeting that temporary directory) may set
-  `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
+  `GIT_CONFIG_GLOBAL` (alongside `GIT_CONFIG_NOSYSTEM`) only when every
   override value is provably null (`os.devnull`, `/dev/null`, `NUL`, or empty)
   or derived directly from a test-created temporary directory with no `..`
   traversal, and every `git` operation receiving the override targets a proven
@@ -2633,7 +2633,12 @@ On a command line, a `GIT_CONFIG*` name that an inline Python, Node or Ruby
 program holds only as data, in a string it writes to a file or in a
 comment, is no setting: the program text is read as the script reader
 above reads a script. A program that sets the variable in its environment,
-through a joined name, or in a command it runs still counts. A
+through a joined name, or in a command it runs still counts. The program
+text must stand exactly once on the line, inside its own quotes or as
+heredoc lines, and reading the line without it must leave every other
+program unchanged; otherwise the whole line is read as before. Setting
+`GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to `/dev/null` in a script is
+refused as before, outside the isolated-test case above. A
 `GIT_CONFIG_COUNT` list of keys and values is refused as before; an
 allow-list of harmless keys is not in this version.
 
