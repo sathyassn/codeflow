@@ -25,6 +25,8 @@
 .cfc-bar b { font-weight: var(--cf-fw-semibold); white-space: nowrap; } .cfc-bar .cfc-quiet { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 :root[data-cf-bar="solid"] :is(.cfc-page, .cfc-page > .cfc-shell > div) > .cfc-bar { background: var(--cf-bar); color: var(--cf-on-bar); } :root[data-cf-bar="solid"] :is(.cfc-page, .cfc-page > .cfc-shell > div) > .cfc-bar :is(.cfc-quiet, .cfc-ib, .cfc-chip) { color: var(--cf-on-bar); background: none; }
 :root[data-cf-bar="solid"] :is(.cfc-page, .cfc-page > .cfc-shell > div) > .cfc-bar .cfc-ib { box-shadow: inset 0 0 0 1px var(--cf-on-bar-line); }
+/* On the solid bar a link and a focus ring take the bar's own text colour: the accent and focus colours are too close to the bar. */
+:root[data-cf-bar="solid"] :is(.cfc-page, .cfc-page > .cfc-shell > div) > .cfc-bar a { color: var(--cf-on-bar); } :root[data-cf-bar="solid"] :is(.cfc-page, .cfc-page > .cfc-shell > div) > .cfc-bar :focus-visible { outline-color: var(--cf-on-bar); }
 .cfc-main { max-width: var(--cf-size-57); margin: 0 auto; padding: var(--cf-space-26) var(--cf-space-22) var(--cf-space-31); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cf-space-28); min-width: 0; }
 .cfc-main > * { min-width: 0; }
 :root[data-cf-width="narrow"] .cfc-main { max-width: var(--cf-size-56); }
@@ -112,7 +114,7 @@ a.cfc-item { color: inherit; text-decoration: none; } a.cfc-item:hover { backgro
 .cfc-mark[data-state="done"] { border-radius: 50%; background: var(--cf-positive-fill); display: inline-grid; place-items: center; } .cfc-mark[data-state="done"]::before { content: ""; width: var(--cf-size-3); height: var(--cf-size-6); margin-top: calc(-1 * var(--cf-space-2)); border: solid var(--cf-tone-card); border-width: 0 var(--cf-stroke-2) var(--cf-stroke-2) 0; transform: rotate(45deg); }
 .cfc-mark[data-state="to-do"] { border-radius: var(--cf-radius-x-4); border: var(--cf-stroke-1) solid var(--cf-text); } .cfc-mark[data-state="on-hold"] { border-radius: var(--cf-radius-x-4); border: var(--cf-stroke-1) dashed var(--cf-text); }
 .cfc-mark[data-state="planned"] { width: var(--cf-size-10); height: var(--cf-size-10); margin: 0 var(--cf-space-2); border-radius: 50%; border: 2px solid var(--cf-text); }
-.cfc-mark[data-state="needs-you"] { width: var(--cf-size-16); height: var(--cf-size-9); border-radius: var(--cf-radius-x-3); background: repeating-linear-gradient(135deg, var(--cf-warning-fill) 0 2px, var(--cf-warning-soft) 2px 5.5px); box-shadow: inset 0 0 0 1px var(--cf-warning-fill); }
+.cfc-mark[data-state="needs-you"] { width: var(--cf-size-16); height: var(--cf-size-9); border-radius: var(--cf-radius-x-3); background: repeating-linear-gradient(135deg, var(--r-warning) 0 2px, var(--cf-warning-soft) 2px 5.5px); box-shadow: inset 0 0 0 1px var(--r-warning); }
 .cfc-mark[data-state="waiting"] { width: var(--cf-size-11); height: var(--cf-size-2); border-radius: var(--cf-radius-x-1); background: var(--cf-text-muted); } .cfc-mark[data-state="inactive"] { width: var(--cf-size-6); height: var(--cf-size-6); margin: 0 var(--cf-space-6); border-radius: 50%; background: var(--cf-text-muted); }
 .cfc-mark[data-state="overdue"] { width: var(--cf-size-12); height: var(--cf-size-11); background: var(--cf-danger-fill); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 .cfc-mark[data-state="at-risk"] { height: var(--cf-size-12); background: var(--cf-text); clip-path: polygon(50% 0, 100% 100%, 0 100%, 50% 0, 50% 34%, 21% 86%, 79% 86%, 50% 34%); }

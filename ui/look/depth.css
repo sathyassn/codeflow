@@ -127,6 +127,8 @@
   --cf-text-muted: var(--cf-ink-muted); --cf-accent-ink: var(--cf-ink-accent);
   --cf-positive: var(--cf-ink-positive); --cf-warning: var(--cf-ink-warning); --cf-danger: var(--cf-ink-danger); --cf-info: var(--cf-ink-info);
   --cf-press: var(--cf-press-in);
+  /* A row under the pointer: the same veil of the text colour as a linked item of a list. */
+  --cf-hover: color-mix(in srgb, var(--cf-text) var(--cf-mix-2), transparent);
   --cf-border: var(--cf-line);
   --cf-border-strong: var(--cf-line-strong);
   --cf-border-control: var(--cf-line-control);
