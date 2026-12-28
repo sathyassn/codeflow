@@ -55,7 +55,7 @@ pub enum WorkCommand {
     /// the mark away. Writes `first: {by, reason, at}` into the task's record
     /// in the working tree; commit it like any record change. The mark ends
     /// by itself when the task is complete or cancelled. `--by` is the name
-    /// the caller gives; CodeFlow does not check who that is.
+    /// the caller gives; nobody checks who that is.
     First {
         /// Stable task id.
         task_id: String,

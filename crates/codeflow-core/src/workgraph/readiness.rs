@@ -1610,7 +1610,7 @@ fn lift_places(
     // ready task is done: no need of it leads, directly or through others,
     // to a circle, an outside hold, a record error or a task that is not
     // open here.
-    let mut stuck = Stuck::default();
+    let mut cannot_move = Stuck::default();
     let mut steps = 0usize;
     let mut lifts = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -1630,7 +1630,7 @@ fn lift_places(
                 if seen.contains(&y) {
                     continue;
                 }
-                let (cannot, walked) = stuck.of(y, entries, needs, inputs, graph, cyclic);
+                let (cannot, walked) = cannot_move.of(y, entries, needs, inputs, graph, cyclic);
                 steps += walked;
                 if cannot {
                     continue;
@@ -1777,6 +1777,7 @@ fn mark_walk(
 /// such and hides nobody. Gives the winning mark to every ready task it
 /// reaches ([`mark_walk`]) and returns it with what decided it, the ignored
 /// marks and the steps taken.
+#[allow(clippy::too_many_lines)]
 fn choose_and_carry_mark(
     entries: &mut [Entry],
     needs: &[TaskNeeds],

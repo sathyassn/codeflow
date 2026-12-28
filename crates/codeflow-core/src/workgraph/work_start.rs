@@ -4188,6 +4188,9 @@ pub(crate) fn records_from_tree_matching(
 /// A record a reader left out: its path, and why it could not be read.
 pub(crate) type LeftOut = (String, String);
 
+/// The records of one tree, shared by every reader in one call.
+pub(crate) type SharedRecords = std::rc::Rc<BTreeMap<String, Record>>;
+
 /// The records of `tree` that can be read, and every record left out with
 /// its path and reason (TSK-1838): a cut-off or unreadable record, or two
 /// records with one id, which are both left out. Only a list that shows
@@ -4198,7 +4201,7 @@ pub(crate) type LeftOut = (String, String);
 pub(crate) fn kept_tree_records_skipping(
     repo: &Repository,
     tree: &git2::Tree<'_>,
-) -> Result<(std::rc::Rc<BTreeMap<String, Record>>, Vec<LeftOut>), WorkStartError> {
+) -> Result<(SharedRecords, Vec<LeftOut>), WorkStartError> {
     let keep = in_records_once();
     if keep {
         let found = PARSED_RECORDS.with(|parsed| {

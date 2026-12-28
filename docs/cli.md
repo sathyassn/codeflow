@@ -259,7 +259,7 @@ cannot say: exit contracts, and how the gates and the landing path behave.
 | `codeflow work claim <TASK_ID>` | | Fetch, choose the live target tip or the single line holding a completed predecessor the target has not received, then create and push `task/<id>-<slug>` from that base. The pushed branch is an advisory mark others can see. When the push fails, the same command pushes the same branch again once the cause is gone |
 | | `<TASK_ID>` | Stable task id. |
 | | `--on <TSK-NNN@SHA>...` | Reviewed predecessor pin, repeat once per code dependency. |
-| `codeflow work first <TASK_ID>` | | Mark a task to go before everything else in this repository, or take the mark away. Writes `first: {by, reason, at}` into the task's record in the working tree; commit it like any record change. The mark ends by itself when the task is complete or cancelled. `--by` is the name the caller gives; CodeFlow does not check who that is |
+| `codeflow work first <TASK_ID>` | | Mark a task to go before everything else in this repository, or take the mark away. Writes `first: {by, reason, at}` into the task's record in the working tree; commit it like any record change. The mark ends by itself when the task is complete or cancelled. `--by` is the name the caller gives; nobody checks who that is |
 | | `<TASK_ID>` | Stable task id. |
 | | `--by <NAME>` | Who marks the task, as the caller names it; not checked. |
 | | `--reason <TEXT>` | Why the task goes first. |

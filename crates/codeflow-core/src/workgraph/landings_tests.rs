@@ -632,12 +632,13 @@ fn a_record_blob_that_cannot_be_read_is_named_as_before() {
     let on_main = |why: &str| {
         f.assert_same(why);
         let backlog = backlog(f.root()).unwrap();
-        let left_out = backlog
-            .skipped
-            .iter()
-            .find(|record| record.path == "project-management/tasks/TSK-005.md");
+        // Every tip that holds the shared blob names it; `main` among them.
         assert!(
-            left_out.is_some_and(|record| record.reason.contains(why) && record.at == "main"),
+            backlog.skipped.iter().any(|record| {
+                record.path == "project-management/tasks/TSK-005.md"
+                    && record.reason.contains(why)
+                    && record.at == "main"
+            }),
             "{:?}",
             backlog.skipped
         );
