@@ -1,4 +1,4 @@
-# Delegation and Herdr
+# Delegation
 
 <!-- Guide layer. Reader: an operator who wants a second model's opinion or
      work. Sources: docs/capabilities.md (cross-vendor-delegation,
@@ -29,9 +29,9 @@ in its own interactive session under your own login.
 
 ## Architecture
 
-Every peer runs as its own interactive CLI in a Herdr tab, whichever host
-you start in, and every route ends in the same gates. The rule is stated once
-in `cf-model-orchestrator/resources/routing/transport.md`.
+Every peer runs as its own interactive CLI session, whichever host you start
+in, and every route ends in the same gates. The rule is stated once in
+`cf-model-orchestrator/resources/routing/transport.md`.
 
 - **A Codex peer** runs the interactive Codex CLI, on the local Codex
   app-server when it runs. A reply counts as Codex only with its native
@@ -39,16 +39,15 @@ in `cf-model-orchestrator/resources/routing/transport.md`.
 - **A Claude peer** runs the interactive `claude` CLI, and CodeFlow's
   delegate lifecycle proves each turn started, was accepted and ended.
 - **A Grok peer** runs the interactive Grok Build CLI.
-- **Fallbacks:** from Claude Code, the official Codex plugin is an optional
-  fallback for a Codex peer; tmux is the last fallback, only when no Herdr
-  server is reachable.
-- **Herdr** is a terminal host with named tabs. Each peer gets its own tab
-  labelled `cf/<repo>/<work>/<kind>/<nn>`, where the kind is `claude`, `codex`
-  or `grok`. Your agent never types into your pane and never closes a tab it
-  did not create.
-- A Herdr `idle` or `done` status is not turn completion. Completion comes
-  from the seat's confirmed turn and its native session, or from the
-  lifecycle records.
+- **Codex plugin:** from Claude Code, the official Codex plugin is an
+  optional route for a Codex peer.
+- Your agent never types into your pane and never closes a session it did
+  not start. Completion comes from the seat's confirmed turn and its native
+  session, or from the lifecycle records, never from a host's status.
+- **The shipped `cf-herdr` skill** can still host a peer in a Herdr tab
+  labelled `cf/<repo>/<work>/<kind>/<nn>`. This guide no longer recommends
+  it; "Host a peer in Herdr" below describes it while it ships.
+- A Herdr `idle` or `done` status is not turn completion.
 - CodeFlow never launches a harness or delivers a prompt itself. It writes the
   lifecycle records and waits on them, and the host does the rest.
 - A delegate edits only in a worktree on a feature branch. The git hooks bind
@@ -95,12 +94,12 @@ matching skill for the host you are in.
    lifecycle itself with `codeflow doctor --check delegate-roundtrip`.
 3. Log in yourself with `codex login`, and log in to `claude` in its own
    session. CodeFlow never automates login.
-4. Run a Herdr server, which hosts each peer in a tab. The official Codex
-   plugin for Claude Code is optional.
+4. Give the peer its own interactive session under your login. The official
+   Codex plugin for Claude Code is optional.
 5. For an opinion, run `/cf-consult` and name the paths, diff or question and
    the criteria to judge by.
 6. For work, start a worktree on a feature branch first, then run
-   `/cf-delegate` scoped to it. The peer's tab works in that worktree.
+   `/cf-delegate` scoped to it. The peer works in that worktree.
 7. Read your agent's synthesis. It lists where it agrees and disagrees with
    the peer, each point backed by its own evidence.
 
