@@ -336,7 +336,12 @@ mod tests {
                 .unwrap();
             let end = std::fs::File::open(&alive).unwrap();
             drop(both);
-            Self { alive, end }
+            let children = Self { alive, end };
+            // A parallel test's fork() between opening and dropping `both`
+            // holds its O_CLOEXEC write end until exec() runs; wait for it to
+            // close before reporting no child runs.
+            children.wait_for_the_end("before the first child starts");
+            children
         }
 
         /// Whether a child that opened the pipe runs now.

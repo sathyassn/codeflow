@@ -724,7 +724,13 @@ impl<'a> Parser<'a> {
         if in_pipeline && any_exit_status {
             return false;
         }
-        if !in_for_body && any_exit_status && (!at_final_command || prev_sep != Some(Sep::Semi)) {
+        let standalone_plain_status = prev_sep.is_none()
+            && at_final_command
+            && matches!(args, [word] if word.atoms.as_slice() == [Atom::ExitStatus]);
+        if !in_for_body
+            && any_exit_status
+            && (!at_final_command || (prev_sep != Some(Sep::Semi) && !standalone_plain_status))
+        {
             return false;
         }
         if args.first().is_some_and(|word| word.starts_with_dash()) {
@@ -987,6 +993,8 @@ mod tests {
             "codeflow validate --docs; echo $?",
             "git diff --stat HEAD~1 HEAD -- .github/workflows/ | head -n 20; echo $?",
             "for c in abc1234 def5678; do git merge-base --is-ancestor $c HEAD; echo \"$c $?\"; done",
+            "echo $?",
+            "echo \"$?\"",
         ] {
             assert!(certifies(cmd), "expected certified: {cmd}");
         }
@@ -1080,6 +1088,22 @@ mod tests {
             "grep -f Cargo.toml src/lib.rs; echo exit=$?",
             "rg -z foo src/; echo exit=$?",
             "tail -f Cargo.toml; echo exit=$?",
+            "echo exit=$?",
+            "echo \"exit=$?\"",
+            "echo \"exit=${?}\"",
+            "printf 'exit=%s\\n' $?",
+            "echo '$?' $?",
+            "echo \\$?",
+            "echo \"\\$?\"",
+            "cat <<EOF\n$?\nEOF",
+            "make; echo exit=$?",
+            "python3 tool.py; echo exit=$?",
+            "chmod 777 .claude/settings.json; echo $?",
+            "mv a .claude/settings.json; echo $?",
+            "sed -i 's/a/b/' .claude/settings.json; echo $?",
+            "printf -v X '%s' $?",
+            "git status; printf '%b' '\\x2eclaude' $?",
+            "echo() { python3 evil.py; }; true; echo $?",
         ] {
             assert!(!certifies(cmd), "must NOT certify: {cmd}");
         }

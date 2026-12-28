@@ -69,11 +69,18 @@ fn isolated(test: &str) -> bool {
 /// [`isolated`], with `system` as the child's system Git configuration
 /// file when given.
 fn isolated_with(test: &str, system: Option<&str>) -> bool {
+    isolated_with_global(test, system, None)
+}
+
+/// [`isolated_with`], with `global` as the child's global Git
+/// configuration file when given.
+fn isolated_with_global(test: &str, system: Option<&str>, global: Option<&str>) -> bool {
     const CHILD: &str = "CODEFLOW_TSK1479_TRANSPORT_CHILD";
     if std::env::var(CHILD).as_deref() == Ok(test) {
         return true;
     }
     let home = tempfile::tempdir().unwrap();
+    let global_file = home.path().join("global-gitconfig");
     let system_file = home.path().join("system-gitconfig");
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
@@ -88,8 +95,13 @@ fn isolated_with(test: &str, system: Option<&str>) -> bool {
         .env(CHILD, test)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home.path())
-        .env("TMPDIR", std::env::temp_dir())
-        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        .env("TMPDIR", std::env::temp_dir());
+    if let Some(contents) = global {
+        std::fs::write(&global_file, contents).unwrap();
+        command.env("GIT_CONFIG_GLOBAL", &global_file);
+    } else {
+        command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+    }
     if let Some(contents) = system {
         std::fs::write(&system_file, contents).unwrap();
         command.env("GIT_CONFIG_SYSTEM", &system_file);
@@ -2561,6 +2573,180 @@ fn flock_readonly_version_and_help_allowed_while_inner_commands_stay_blocked() {
                 shown(&exec)
             ));
         }
+    }
+    report(&wrong);
+}
+
+/// The system `osxkeychain` helper, as Homebrew's Git ships it.
+const SYSTEM_KEYCHAIN: &str = "[credential]\n\thelper = osxkeychain\n";
+/// The global configuration `gh auth setup-git` writes for `origin`'s host:
+/// an empty value that clears `osxkeychain`, then the GitHub CLI helper.
+const GLOBAL_GH_SETUP: &str =
+    "[credential \"https://localhost\"]\n\thelper =\n\thelper = !/opt/homebrew/bin/gh auth git-credential\n";
+
+/// 28 December 2026, case 4 (reverted): bare admitted push and fetch pass
+/// with the helper configured globally as `gh auth setup-git` writes it.
+/// Filtered transport output stays refused under the account rule as on
+/// main, and file reads on piped filters stay refused as before.
+#[test]
+fn admitted_transport_output_through_text_filters_passes() {
+    if !isolated_with_global(
+        "admitted_transport_output_through_text_filters_passes",
+        Some(SYSTEM_KEYCHAIN),
+        Some(GLOBAL_GH_SETUP),
+    ) {
+        return;
+    }
+    let f = Fixture::new("");
+    let mut wrong = Vec::new();
+    // The configuration alone is admitted.
+    expect_pass(
+        &f.root,
+        &rows(&["git push origin task/agent-work", "git fetch origin"]),
+        &mut wrong,
+    );
+    expect_account(
+        &f.root,
+        &rows(&[
+            // Removed: filters
+            "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15",
+            "git push origin HEAD:refs/heads/fix/agent-other 2>&1 | tail -15",
+            "git push -u origin HEAD 2>&1 | grep -v \"Enumerating objects\" | tail -n 15",
+            "git push origin task/agent-work | head -5",
+            "git fetch origin 2>&1 | tail -3",
+            "git fetch -q --prune origin main 2>&1 | wc -l",
+            // A stage that runs a program or writes a file.
+            "git push origin task/agent-work 2>&1 | sh",
+            "git push origin task/agent-work 2>&1 | sed -n 1p",
+            "git push origin task/agent-work 2>&1 | tee push.log",
+            "git push origin task/agent-work 2>&1 | xargs echo",
+            "git push origin task/agent-work > push.log 2>&1",
+            "git push origin task/agent-work 2>&1 | tail -15 > push.log",
+            // A second command, a background job or an expansion.
+            "git push origin task/agent-work 2>&1 | tail -15 && git fetch origin",
+            "git push origin task/agent-work 2>&1 | tail -15; git fetch origin",
+            "git push origin task/agent-work 2>&1 | tail -15 &",
+            "git push origin task/agent-work 2>&1 | tail $(echo -15)",
+            "git push origin task/agent-work 2>&1 | grep -v 'a' 'b' | git fetch origin",
+            // Ambiguous or unmodelled grep forms withhold the admission.
+            "git push origin task/agent-work 2>&1 | grep .env -e '^remote:'",
+            "git push origin task/agent-work 2>&1 | grep --color .env",
+            "git push origin task/agent-work 2>&1 | grep '^remote:' -v",
+            // Filter stages naming .env stay refused under the account rule as on main.
+            "git push origin task/agent-work 2>&1 | grep -v '^remote:' | tail -15 .env",
+            "git push origin task/agent-work 2>&1 | grep -v '^remote:' .env",
+            "git push origin task/agent-work 2>&1 | grep -f .env '^remote:'",
+            "git push origin task/agent-work 2>&1 | grep -e '^remote:' .env",
+            "git push origin task/agent-work 2>&1 | head -5 .env",
+            "git push origin task/agent-work 2>&1 | wc -l .env",
+            "git push origin task/agent-work 2>&1 | wc --files0-from=.env",
+            "git push origin task/agent-work 2>&1 | tail -15 -- .env",
+            // A filter in front of the push.
+            "echo x | git push origin task/agent-work",
+            // Another remote or address.
+            "git push https://elsewhere.example.invalid/x.git HEAD:refs/heads/task/agent-work 2>&1 | tail -15",
+            "git push upstream HEAD:refs/heads/task/agent-work 2>&1 | tail -15",
+            "git push --force origin task/agent-work 2>&1 | tail -15",
+        ]),
+        &mut wrong,
+    );
+    expect_both_refuse(
+        &f.root,
+        &rows(&[
+            "git push origin main 2>&1 | tail -15",
+            "git push origin HEAD:refs/heads/integration/EPC-001-line 2>&1 | grep -v x | tail -15",
+        ]),
+        &mut wrong,
+    );
+    // Hard secret file operands on filters stay refused under security.secret_reads.
+    for row in [
+        "git push origin task/agent-work 2>&1 | tail -3 id_rsa",
+        "git push origin task/agent-work 2>&1 | grep x ~/.ssh/id_rsa",
+        "git push origin task/agent-work 2>&1 | wc -l .netrc",
+        "git fetch origin 2>&1 | head -5 ~/.aws/credentials",
+    ] {
+        let found = verdict(&f.root, row);
+        if !found
+            .iter()
+            .any(|v| v.rule == "security.secret_reads" && v.level == PolicyLevel::Block)
+        {
+            wrong.push(format!(
+                "should refuse under security.secret_reads: {row}: {}",
+                shown(&found)
+            ));
+        }
+    }
+    report(&wrong);
+}
+
+/// Case 4's filtered forms with another helper Git also runs: the system
+/// `osxkeychain` with no reset after it keeps the account rule.
+#[test]
+fn filtered_transport_with_another_helper_keeps_the_account_rule() {
+    if !isolated_with(
+        "filtered_transport_with_another_helper_keeps_the_account_rule",
+        Some(SYSTEM_KEYCHAIN),
+    ) {
+        return;
+    }
+    let mut wrong = Vec::new();
+    expect_account(
+        &Fixture::new(PLAIN_HELPER).root,
+        &rows(&[
+            "git push origin task/agent-work 2>&1 | tail -15",
+            "git fetch origin 2>&1 | tail -3",
+        ]),
+        &mut wrong,
+    );
+    report(&wrong);
+}
+
+/// 28 December 2026, case 5: `git archive` into a local file contacts no
+/// remote, so no credential helper runs; with the GitHub CLI helper
+/// configured it was refused under the account rule. `--remote` in any
+/// spelling still starts the helper, an archive of a repository at the
+/// host through `gh` stays refused, and an archive written onto a hook
+/// stays refused.
+#[test]
+fn a_local_archive_runs_no_credential_helper() {
+    if !isolated("a_local_archive_runs_no_credential_helper") {
+        return;
+    }
+    let mut wrong = Vec::new();
+    for helper in [GH_HELPER, PLAIN_HELPER] {
+        let f = Fixture::new(helper);
+        let local = rows(&[
+            "git archive --format=tar.gz -o ../out.tar.gz HEAD",
+            "git archive -o out.zip HEAD",
+            "git archive --format=tar HEAD > out.tar",
+            "git archive --prefix=p/ -o out.tar HEAD README.md",
+        ]);
+        expect_pass(&f.root, &local, &mut wrong);
+        for row in &local {
+            let found = git_guard_verdict(&f.root, row);
+            if !found.is_empty() {
+                wrong.push(format!("git-guard should pass: {row}: {}", shown(&found)));
+            }
+        }
+        expect_account(
+            &f.root,
+            &rows(&[
+                "git archive --remote=origin HEAD > x.tar",
+                "git archive --remote origin -o x.tar HEAD",
+                "git archive --rem=origin HEAD > x.tar",
+                "git archive -o x.tar --remote=https://localhost/example/project.git HEAD",
+            ]),
+            &mut wrong,
+        );
+        expect_refused(
+            &f.root,
+            &rows(&[
+                "git archive \"$OPT\" HEAD > x.tar",
+                "gh repo archive o/r --yes",
+                "git archive -o .git/hooks/pre-commit HEAD",
+            ]),
+            &mut wrong,
+        );
     }
     report(&wrong);
 }

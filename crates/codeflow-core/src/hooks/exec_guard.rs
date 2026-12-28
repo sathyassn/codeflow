@@ -724,6 +724,10 @@ fn privilege_violation(level: PolicyLevel, verdict: &Verdict) -> Violation {
 #[path = "agent_transport_tests.rs"]
 mod agent_transport_tests;
 
+#[cfg(all(test, unix))]
+#[path = "false_matches_tests.rs"]
+mod false_matches_tests;
+
 #[cfg(test)]
 mod tests {
     #[test]

@@ -830,6 +830,25 @@ A program outside this list that moves the command it runs to another
 directory, or hands it paths it finds, is outside the text guard's
 promise; the qualified shell parser (TSK-1073, 4.0.0) owns that residual.
 
+An argument of a program outside this list that holds a blank or a shell
+operator is read as a command line the program may run. One kind of
+argument is text and is not read that way:
+
+- the value of a text option of a message program: `--body`, `--subject`,
+  `--question` and `--note` of `orca orchestration send`, `ask`, `reply`
+  and `task-update`, and `--body`, `-b`, `--title` and `-t` of
+  `gh pr create`, `comment`, `edit` and `review` and `gh issue create`,
+  `comment` and `edit`. The
+  options are read in order with the number of values each takes, so a
+  word is text only when the option before it is one of these and every
+  word before it parses; an option the guard does not list, a positional
+  the subcommand does not take or `--` ends the exception and the whole
+  line is read as before.
+
+`sed` script arguments are not exempted: replacement text that holds a
+command-like phrase naming an interpreter remains refused as a known
+false stop.
+
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
 both guards as that command written bare, by the same rule and at the
@@ -1648,6 +1667,9 @@ closed forms:
 - `git [-C <path>] push [-u] [-q] origin <src>:refs/heads/<name>`, or the
   short forms that push the current branch to its own name.
 
+A push or fetch that adds a redirection, pipe or filter stage keeps the
+account finding as before.
+
 The repository must have one remote, `origin`, with one URL that no rewrite
 changes, no push, mirror or submodule setting that widens the call, and no
 `.gitmodules`. The URL must use a transport whose programs the guard
@@ -1675,7 +1697,10 @@ HTTPS URL), every helper the call may start must be the GitHub CLI helper.
 Any read that fails keeps the finding. git-guard still refuses a push to a
 protected branch on its own rule. Other calls that contact a remote, such as
 `git remote update`, `git remote prune`, `git remote show` and
-`git maintenance`, start the helper too and keep the finding. The identity
+`git maintenance`, start the helper too and keep the finding, as does
+`git archive --remote`. A `git archive` without `--remote` (or a prefix of
+it Git accepts) contacts no remote, so the guards read no helper for it;
+its `tar.<format>.command` filters are still read. The identity
 the helper serves is the operator's setup; see
 [Mode A setup (operator)](#mode-a-setup-operator).
 
@@ -2513,13 +2538,24 @@ Configuration or refs supplied as data through variables or xargs, such as
 When an agent command runs a script file through a shell (`sh`, `bash`, `zsh`,
 `dash`, `source`, `.`), a supported non-shell interpreter (`python`, `python3`,
 `perl`, `ruby`, `node`), or a direct executable path, `git-guard` inspects the
-script body (up to 256 KiB and nesting depth 4) and refuses under
+script body (up to 1 MiB and nesting depth 4) and refuses under
 `git.policy_authority` if the script sets or exports `GIT_CONFIG`,
 `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT`,
 `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*` or `GIT_CONFIG_PARAMETERS`, or exceeds
 the inspection size or depth cap. Setting `core.hooksPath` through
 `GIT_CONFIG_*` remains a `git.hook_integrity` finding. `GIT_CONFIG_NOSYSTEM`,
 `unset`, `env -u`, and bare `export VAR` without an assignment are allowed.
+
+The guard judges the program the command starts and the scripts it names.
+It does not judge a file that program loads on its own: a module a Python
+script imports, a file a test runner finds, a library a script sources by a
+path it builds at run time. A setting made there is outside what the guard
+reads.
+
+A script over 1 MiB is refused with the limit named: keep the script within
+1 MiB, or run the Git operation directly. On a debug build under load, a
+1 MiB shell script is judged in about 2.2 seconds and a 1 MiB Python script
+in about 0.1 seconds, against the guard's 20 second deadline.
 
 Four narrow cases do not trip `git.policy_authority`:
 
@@ -2550,7 +2586,7 @@ Four narrow cases do not trip `git.policy_authority`:
   "GLOBAL"`) and simple variable aliases (`key = "GIT_CONFIG_GLOBAL";
   os.environ[key] = ...`) are resolved and still refused.
 - **Isolated-test `GIT_CONFIG_GLOBAL` overrides:** a genuine test file read
-  completely within the 256 KiB cap (matching a test filename such as
+  completely within the 1 MiB cap (matching a test filename such as
   `test_*.py`, `*_test.py`, `test_*.sh`, `*_test.sh`, `*.bats`, `*.test.js`,
   `*_spec.rb`, or `*.t` and containing test definitions) that creates and binds
   an isolated temporary repository (`tempfile.TemporaryDirectory`, `mkdtemp`,
@@ -2565,6 +2601,13 @@ Four narrow cases do not trip `git.policy_authority`:
   paths, unbound `git` calls, overrides targeting a home, system, repository,
   shared `/tmp`, or opaque path, any other `GIT_CONFIG*` variable, and
   non-test scripts borrowing a test-like path remain refused.
+
+On a command line, a `GIT_CONFIG*` name in an inline program is judged as
+before, also where the program only holds it as data. Setting
+`GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to `/dev/null` in a script is
+refused as before, outside the isolated-test case above. A
+`GIT_CONFIG_COUNT` list of keys and values is refused as before; an
+allow-list of harmless keys is not in this version.
 
 Command-local reader environment entries are limited to `GIT_CONFIG_*`,
 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `HOME`, `XDG_CONFIG_HOME` and
@@ -2946,6 +2989,9 @@ guard (`git_guard`, `startup`, `saved_state`, `dangerous`, `privilege`,
   with safe literal flags and `-m "$(cat <<'EOF'\n...\nEOF\n)"` (quoted
   delimiter only; `--no-verify`, unquoted heredocs, redirections, and extra
   commands remain refused).
+- **Plain standalone exit status:** `echo $?` or `echo "$?"` alone on the line
+  (no other operand, no `printf`, no redirection, and no preceding command) also
+  passes the strict text rule.
 
 For `git.hook_integrity` and `git.policy_authority`, prose strings that merely
 mention `GIT_CONFIG*` variable names inside a multi-word data argument (with no

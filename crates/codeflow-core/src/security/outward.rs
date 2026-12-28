@@ -2543,23 +2543,32 @@ fn unmodeled_launch(
         ..Parsed::default()
     };
     let prints = matches!(name, "echo" | "printf");
+    // Arguments that are text, never a command line: a message program's
+    // text option values.
+    let text = message_text_values(name, rest);
+    let is_text = |at: usize| text.get(at).copied().unwrap_or(false);
     let mut operands = false;
     let mut words = rest.iter().enumerate();
     while let Some((at, word)) = words.next() {
+        if is_text(at) {
+            continue;
+        }
         match word.as_str() {
             "--" if !operands => {
                 operands = true;
                 continue;
             }
             "-c" | "-e" if !operands && !prints => {
-                if let Some((_, script)) = words.next() {
-                    visit(script, None, depth + 1, &mut inner);
+                if let Some((next, script)) = words.next() {
+                    if !is_text(next) {
+                        visit(script, None, depth + 1, &mut inner);
+                    }
                 }
                 continue;
             }
             "-m" if !operands => {
-                if let Some((_, message)) = words.next() {
-                    if !prints && holds_a_command_line(message) {
+                if let Some((next, message)) = words.next() {
+                    if !prints && !is_text(next) && holds_a_command_line(message) {
                         visit(message, None, depth + 1, &mut inner);
                     }
                 }
@@ -2624,6 +2633,187 @@ fn unmodeled_launch(
 fn holds_a_command_line(word: &str) -> bool {
     word.contains([' ', '\t', '\n', ';', '&', '|'])
 }
+
+/// Which arguments of `name` are the value of a text option of a message
+/// program: the program posts the value as a message and never runs it.
+/// The options are read in order with the number of values each takes, so
+/// a word is text only when the option before it is a listed text option
+/// and every word before that parses. Any word the table does not list (an
+/// unknown option, an attached short value, a positional the subcommand
+/// does not take, `--`) ends the exception, and every word is read as
+/// before (false match of 28 December 2026: an `orca orchestration send
+/// --body` text read as an interpreter call and a glob; repair round of the
+/// same day).
+fn message_text_values(name: &str, rest: &[String]) -> Vec<bool> {
+    let none = || vec![false; rest.len()];
+    let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let (tables, positionals): (&[MessageOptions], usize) = match (name, words.as_slice()) {
+        ("orca", ["orchestration", "send" | "ask" | "reply" | "task-update", ..]) => {
+            (&[ORCA_OPTIONS], 0)
+        }
+        ("gh", ["pr", "create", ..]) => (&[GH_TEXT_OPTIONS, GH_PR_CREATE_OPTIONS], 0),
+        ("gh", ["issue", "create", ..]) => (&[GH_TEXT_OPTIONS, GH_ISSUE_CREATE_OPTIONS], 0),
+        ("gh", ["pr" | "issue", "comment", ..]) => (&[GH_TEXT_OPTIONS, GH_COMMENT_OPTIONS], 1),
+        ("gh", ["pr", "edit", ..]) => (&[GH_TEXT_OPTIONS, GH_EDIT_OPTIONS, GH_PR_EDIT_OPTIONS], 1),
+        ("gh", ["issue", "edit", ..]) => (&[GH_TEXT_OPTIONS, GH_EDIT_OPTIONS], 1),
+        ("gh", ["pr", "review", ..]) => (&[GH_TEXT_OPTIONS, GH_REVIEW_OPTIONS], 1),
+        _ => return none(),
+    };
+    let find = |option: &str| {
+        tables
+            .iter()
+            .flat_map(|table| table.iter())
+            .find(|(listed, _, _)| *listed == option)
+            .map(|(_, valued, text)| (*valued, *text))
+    };
+    let mut text = none();
+    let mut seen_positionals = 0;
+    let mut at = 2;
+    while at < words.len() {
+        let word = words[at];
+        if let Some((valued, is_text)) = find(word) {
+            if valued {
+                if at + 1 >= words.len() {
+                    return none();
+                }
+                if !is_text && crate::hooks::git_guard::unresolved_word(words[at + 1]) {
+                    return none();
+                }
+                text[at + 1] = is_text;
+                at += 2;
+            } else {
+                at += 1;
+            }
+            continue;
+        }
+        if let Some((option, value)) = word.split_once('=') {
+            if option.starts_with("--") {
+                if let Some((true, is_text)) = find(option) {
+                    if !is_text && crate::hooks::git_guard::unresolved_word(value) {
+                        return none();
+                    }
+                    text[at] = is_text;
+                    at += 1;
+                    continue;
+                }
+                return none();
+            }
+        }
+        if !word.starts_with('-')
+            && !crate::hooks::git_guard::unresolved_word(word)
+            && seen_positionals < positionals
+        {
+            seen_positionals += 1;
+            at += 1;
+            continue;
+        }
+        return none();
+    }
+    text
+}
+
+/// Options of a message program: (option, takes a value, the value is
+/// message text).
+type MessageOptions = &'static [(&'static str, bool, bool)];
+
+const ORCA_OPTIONS: MessageOptions = &[
+    ("--body", true, true),
+    ("--subject", true, true),
+    ("--question", true, true),
+    ("--note", true, true),
+    ("--from", true, false),
+    ("--to", true, false),
+    ("--type", true, false),
+    ("--id", true, false),
+    ("--item", true, false),
+    ("--task-id", true, false),
+    ("--dispatch-id", true, false),
+    ("--outcome", true, false),
+    ("--body-file", true, false),
+    ("--files-modified", true, false),
+    ("--report-path", true, false),
+    ("--json", false, false),
+];
+
+const GH_TEXT_OPTIONS: MessageOptions = &[
+    ("--body", true, true),
+    ("-b", true, true),
+    ("--title", true, true),
+    ("-t", true, true),
+    ("--body-file", true, false),
+    ("-F", true, false),
+    ("--repo", true, false),
+    ("-R", true, false),
+];
+
+const GH_PR_CREATE_OPTIONS: MessageOptions = &[
+    ("--base", true, false),
+    ("-B", true, false),
+    ("--head", true, false),
+    ("-H", true, false),
+    ("--assignee", true, false),
+    ("-a", true, false),
+    ("--label", true, false),
+    ("-l", true, false),
+    ("--milestone", true, false),
+    ("-m", true, false),
+    ("--project", true, false),
+    ("-p", true, false),
+    ("--reviewer", true, false),
+    ("-r", true, false),
+    ("--template", true, false),
+    ("-T", true, false),
+    ("--draft", false, false),
+    ("-d", false, false),
+    ("--dry-run", false, false),
+    ("--no-maintainer-edit", false, false),
+];
+
+const GH_ISSUE_CREATE_OPTIONS: MessageOptions = &[
+    ("--assignee", true, false),
+    ("-a", true, false),
+    ("--label", true, false),
+    ("-l", true, false),
+    ("--milestone", true, false),
+    ("-m", true, false),
+    ("--project", true, false),
+    ("-p", true, false),
+    ("--template", true, false),
+    ("-T", true, false),
+];
+
+const GH_COMMENT_OPTIONS: MessageOptions = &[
+    ("--edit-last", false, false),
+    ("--create-if-none", false, false),
+];
+
+const GH_EDIT_OPTIONS: MessageOptions = &[
+    ("--add-label", true, false),
+    ("--remove-label", true, false),
+    ("--add-assignee", true, false),
+    ("--remove-assignee", true, false),
+    ("--add-project", true, false),
+    ("--remove-project", true, false),
+    ("--milestone", true, false),
+    ("-m", true, false),
+    ("--remove-milestone", false, false),
+];
+
+const GH_PR_EDIT_OPTIONS: MessageOptions = &[
+    ("--add-reviewer", true, false),
+    ("--remove-reviewer", true, false),
+    ("--base", true, false),
+    ("-B", true, false),
+];
+
+const GH_REVIEW_OPTIONS: MessageOptions = &[
+    ("--approve", false, false),
+    ("-a", false, false),
+    ("--comment", false, false),
+    ("-c", false, false),
+    ("--request-changes", false, false),
+    ("-r", false, false),
+];
 
 /// What `fd` (`fdfind`) hands a command with `-x`/`--exec` or
 /// `-X`/`--exec-batch`.
