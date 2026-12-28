@@ -2238,7 +2238,7 @@ fn conservative_read_roots(
     let unknown = effects
         .as_ref()
         .is_some_and(|effects| effects.read.unknown.is_some());
-    let archive = archive_syntax(flags) || unknown || name == "opa";
+    let archive = archive_syntax(flags) || unknown;
     if matches!(name, "cp" | "scp" | "rsync") && !archive {
         return None;
     }

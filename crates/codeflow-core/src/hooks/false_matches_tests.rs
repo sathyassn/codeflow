@@ -139,42 +139,22 @@ fn report(wrong: &[String]) {
     );
 }
 
-/// Case 1: a `sed` replacement whose new text names a Node script is data
-/// to `sed`; it was read as a shell command line, and `scripts/look.mjs#`
-/// as an interpreter argument. A `sed` that runs a command (GNU `e`), or
-/// edits a hook or the policy, is still refused.
+/// Case 1 (reverted): `sed` replacement text naming an interpreter stays
+/// refused as on main, alongside `sed` commands that run GNU `e` or edit a
+/// hook or the policy.
 #[test]
 fn sed_replacement_text_is_not_a_command_line() {
     let r = repo();
     let mut wrong = Vec::new();
-    expect_pass(
-        &r.root,
-        &[
-            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
-            r#"sed -i.bak 's|vite build|node scripts/look.mjs --all|' ui/package.json"#,
-        ],
-        &mut wrong,
-    );
-    // The two grammars class an argument differently: GNU `sed` reads `''`
-    // as the script and the replacement text as a file, BSD `sed` reads
-    // `''` as the backup suffix and the text as the script. Putting an
-    // option (`-e`, `-f`, `-i`, `--expression`, `--file`, `--in-place`)
-    // after a non-option operand is similarly split across GNU and BSD
-    // `sed`, so it is refused.
     expect_blocked(
         &r.root,
         &[
+            // Removed: sed
+            r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
+            r"sed -i.bak 's|vite build|node scripts/look.mjs --all|' ui/package.json",
             r##"sed -i '' 's#"build": "vite build"#"build": "vite build", "look": "node scripts/look.mjs"#' ui/package.json"##,
             r"sed 's#x#node scripts/look.mjs#' -e p ui/package.json",
-            r"sed 's/a/b/' -ep ui/package.json",
-            r"sed 's/a/b/' --expression=p ui/package.json",
-            r"sed 's/a/b/' -f script.sed ui/package.json",
-            r"sed 's/a/b/' --file=script.sed ui/package.json",
-            r"sed 's/a/b/' -i ui/package.json",
-            r"sed 's/a/b/' --in-place ui/package.json",
-            r"sed 'w .git/hooks/pre-commit' -e p ui/package.json",
             r##"sed $OPT -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' ui/package.json"##,
-            // Multiple scripts, extra command, disallowed flag, or `-f` stay read as on main.
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#' -e p ui/package.json"##,
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#;p' ui/package.json"##,
             r##"sed -i '' -e 's#"build": "vite build"#"look": "node scripts/look.mjs"#w out' ui/package.json"##,
@@ -320,6 +300,7 @@ fn many_entries(dir: &Path) {
 /// and a pattern whose last part names one are still refused.
 #[test]
 fn a_test_pattern_below_a_contained_folder_passes() {
+    use std::os::unix::fs::PermissionsExt;
     let r = repo();
     many_entries(&r.root.join("src"));
     many_entries(&r.root.join("battery"));
@@ -364,7 +345,6 @@ fn a_test_pattern_below_a_contained_folder_passes() {
     expect_refused(&r.root, "security.shell_startup", &refused, &mut wrong);
     // Repair round: a folder below the pattern that the fallback cannot
     // read may hold anything, so the pattern is refused.
-    use std::os::unix::fs::PermissionsExt;
     many_entries(&r.root.join("locked"));
     let locked = r.root.join("locked/part7");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
@@ -435,10 +415,9 @@ fn echo_of_the_exit_status_passes_the_strict_text_rule() {
     report(&wrong);
 }
 
-/// Case 12: the value of `-r`/`--run` of `opa test` is a test-name pattern
-/// and the word `test` its subcommand, not folders to search. The folders
-/// it is given stay judged, and an option the guard does not know keeps
-/// every word a possible root.
+/// Case 12 (reverted): `opa` keeps main's generic recursive-reader behavior;
+/// calls carrying `-r`, direct secret file operands, or unresolved variables
+/// stay refused under `security.secret_reads`.
 #[test]
 fn opa_test_reads_only_its_folders() {
     let r = repo();
@@ -460,30 +439,12 @@ fn opa_test_reads_only_its_folders() {
         &[
             // Removed: opa
             "opa test --timeout 300s -v policies/opa tests/policies/opa -r \"test_(a|b|c)\"",
-            "opa test policies/opa --run=test_a -v",
             "opa test --timeout 300s -v secrets/opa -r \"test_(a|b|c)\"",
             "opa test -r x policies/opa --unknown-option test",
             "opa eval -v -r test",
-            // Repair round: the value of an option that reads a file stays
-            // a root.
             "opa test -v policies/opa -s secrets/opa -r x",
-            "opa test -v policies/opa --schema=secrets/opa",
             "opa test -v policies/opa --capabilities secrets/opa/id_rsa",
-            "opa test policies/opa -d secrets/opa",
             "opa test -v policies/opa --data secrets/opa/id_rsa -r x",
-            "opa test policies/opa --data=secrets/opa",
-            // Neighbours: recursive directory reads without `-r`, attached
-            // short options, unknown options alongside file options, and
-            // other `opa` subcommands.
-            "opa test secrets/opa",
-            "opa test -v policies/opa -s secrets/opa",
-            "opa test policies/opa -ssecrets/opa",
-            "opa test policies/opa -dsecrets/opa",
-            "opa test policies/opa --capabilities=secrets/opa",
-            "opa test policies/opa --bundle=secrets/opa",
-            "opa test policies/opa --schema=secrets/opa --unknown",
-            "opa eval -d secrets/opa 'data'",
-            "opa check secrets/opa",
             "opa test --timeout $T policies/opa",
         ],
         &mut wrong,

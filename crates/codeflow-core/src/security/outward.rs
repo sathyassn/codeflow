@@ -2544,15 +2544,8 @@ fn unmodeled_launch(
     };
     let prints = matches!(name, "echo" | "printf");
     // Arguments that are text, never a command line: a message program's
-    // text option values, and a single standalone plain `sed` `s` command.
-    let mut text = message_text_values(name, rest);
-    if matches!(name, "sed" | "gsed") {
-        if let Some(at) = crate::hooks::git_guard::sed_single_substitute_arg(rest) {
-            if patterns.is_none_or(|p| p.get(at) == Some(&false)) {
-                text[at] = true;
-            }
-        }
-    }
+    // text option values.
+    let text = message_text_values(name, rest);
     let is_text = |at: usize| text.get(at).copied().unwrap_or(false);
     let mut operands = false;
     let mut words = rest.iter().enumerate();

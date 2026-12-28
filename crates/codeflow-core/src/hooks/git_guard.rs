@@ -2495,7 +2495,7 @@ fn sed_unknown_dir_use(args: &[String], line: &str) -> UnknownDirUse {
         words.extend(words_of(names.iter()));
     }
     for spec in SED_GRAMMARS {
-        for file in parse_sed_options(args, spec).values_of('f', "--file") {
+        for file in parse_options(args, spec).values_of('f', "--file") {
             if matches!(file, "-" | "/dev/stdin") {
                 let elsewhere = line_without_reads(line, "sed", args, &reads);
                 words.extend(words_of(std::iter::once(&elsewhere)));
@@ -6411,7 +6411,7 @@ fn wrapped_violation(
 
 /// The argument indices of `sed` that a grammar reads as input files.
 fn sed_operand_indices_in(args: &[String], spec: &OptionSpec) -> Vec<usize> {
-    let parsed = parse_sed_options(args, spec);
+    let parsed = parse_options(args, spec);
     let scripted = parsed.has_short(&['e', 'f'])
         || parsed.has_long("--expression")
         || parsed.has_long("--file");
@@ -6670,7 +6670,7 @@ fn sed_text_violation(
     let elsewhere = line_without_reads(line, "sed", args, &quiet);
     let line = elsewhere.as_str();
     for spec in SED_GRAMMARS {
-        for file in parse_sed_options(args, spec).values_of('f', "--file") {
+        for file in parse_options(args, spec).values_of('f', "--file") {
             let why = if matches!(file, "-" | "/dev/stdin") {
                 line_names(line, cwd, payload_cwd).map(|p| {
                     format!("reads its script from its input, and the command line names `{p}`")
@@ -8266,14 +8266,6 @@ fn sed_integrity_violation(
     payload_cwd: &Path,
     line: &str,
 ) -> Option<Violation> {
-    if let Some(option) = sed_ambiguous_option_after_operand(args) {
-        return Some(hook_integrity_violation(
-            level,
-            format!(
-                "`sed` puts option `{option}` after an operand, so GNU `sed` and BSD `sed` disagree on which argument is the script and which is a file; put all options before the script and file operands"
-            ),
-        ));
-    }
     if requests_in_place(args) {
         let words = sed_args_words(line, args);
         if let Some(p) = sed_file_operand_indices(args).into_iter().find_map(|at| {
@@ -9707,68 +9699,6 @@ fn sed_run_commands(args: &[String]) -> Vec<String> {
         }
     }
     out
-}
-
-/// Whether `script` is a single `sed` `s` command (`s<d><pat><d><rep><d><flags>`)
-/// with no address, no newline, no bracket expression in the pattern, no second
-/// command, and only flags from `g`, `p`, `i`, `I` or ASCII digits.
-fn is_single_plain_s_command(script: &str) -> bool {
-    let mut chars = script.chars();
-    let (Some('s'), Some(delim)) = (chars.next(), chars.next()) else {
-        return false;
-    };
-    if script.contains('\n') || delim == '\\' || delim.is_whitespace() {
-        return false;
-    }
-    for part in 0..2 {
-        let mut closed = false;
-        while let Some(c) = chars.next() {
-            if c == '\\' {
-                if chars.next().is_none() {
-                    return false;
-                }
-            } else if part == 0 && c == '[' {
-                return false;
-            } else if c == delim {
-                closed = true;
-                break;
-            }
-        }
-        if !closed {
-            return false;
-        }
-    }
-    chars.all(|c| matches!(c, 'g' | 'p' | 'i' | 'I' | '0'..='9'))
-}
-
-/// The single `sed` argument index holding a standalone plain `s` command
-/// (no second script, no `-f`, no expansion), when GNU and BSD `sed` both
-/// read that exact whole argument as the only script. `None` otherwise.
-pub(crate) fn sed_single_substitute_arg(args: &[String]) -> Option<usize> {
-    if args.iter().any(|arg| unresolved_word(arg)) {
-        return None;
-    }
-    let mut index = None;
-    for spec in SED_GRAMMARS {
-        let parsed = parse_sed_options(args, spec);
-        if !parsed.missing.is_empty() || !parsed.unread.is_empty() {
-            return None;
-        }
-        let pieces = sed_script_pieces(args, spec);
-        let [SedPiece::Text(text)] = pieces.as_slice() else {
-            return None;
-        };
-        if !is_single_plain_s_command(text) {
-            return None;
-        }
-        let at = args
-            .iter()
-            .position(|arg| std::ptr::eq(text.as_ptr(), arg.as_ptr()) && text.len() == arg.len())?;
-        if index.replace(at).is_some_and(|prev| prev != at) {
-            return None;
-        }
-    }
-    index
 }
 
 /// Words as shell text that reads back as the same words. Double quotes
@@ -15776,56 +15706,10 @@ const BSD_SED_OPTIONS: OptionSpec = OptionSpec {
 /// command line is read both ways and what either reading writes counts.
 const SED_GRAMMARS: [&OptionSpec; 2] = [&SED_OPTIONS, &BSD_SED_OPTIONS];
 
-/// Parse `sed` arguments under GNU (`SED_OPTIONS`, which permutes options
-/// after operands) or BSD (`BSD_SED_OPTIONS`, which stops option parsing at
-/// the first non-option operand).
-fn parse_sed_options<'a, S: AsRef<str>>(args: &'a [S], spec: &OptionSpec) -> ParsedOptions<'a> {
-    parse_options_mode(args, spec, std::ptr::eq(spec, &BSD_SED_OPTIONS))
-}
-
-/// Whether `args` puts a `sed` script or in-place option (`-e`, `-f`, `-i`,
-/// `-I`, `--expression`, `--file`, `--in-place`) after a non-option operand
-/// before `--`: GNU `sed` permutes that option ahead of the operand while
-/// BSD `sed` stops option parsing at the first operand and reads the operand
-/// as the script and the option as an input file.
-fn sed_ambiguous_option_after_operand(args: &[String]) -> Option<&str> {
-    let bsd = parse_sed_options(args, &BSD_SED_OPTIONS);
-    if bsd.ended || bsd.operands.len() < 2 {
-        return None;
-    }
-    for &token in &bsd.operands[1..] {
-        if token == "--" {
-            break;
-        }
-        if token == "-" || !token.starts_with('-') {
-            continue;
-        }
-        if token.starts_with("--") {
-            let name = token.split_once('=').map_or(token, |(name, _)| name);
-            if matches!(
-                SED_OPTIONS.resolve_long(name),
-                Some("--expression" | "--file" | "--in-place")
-            ) {
-                return Some(token);
-            }
-        } else {
-            for ch in token[1..].chars() {
-                if matches!(ch, 'e' | 'f' | 'i' | 'I') {
-                    return Some(token);
-                }
-                if ch == 'l' {
-                    break;
-                }
-            }
-        }
-    }
-    None
-}
-
 /// Does this `sed` invocation edit its input in place, in either grammar?
 fn requests_in_place(args: &[String]) -> bool {
-    let gnu = parse_sed_options(args, &SED_OPTIONS);
-    let bsd = parse_sed_options(args, &BSD_SED_OPTIONS);
+    let gnu = parse_options(args, &SED_OPTIONS);
+    let bsd = parse_options(args, &BSD_SED_OPTIONS);
     gnu.has_short(&['i']) || gnu.has_long("--in-place") || bsd.has_short(&['i', 'I'])
 }
 
@@ -15925,7 +15809,7 @@ enum SedPiece<'a> {
 /// as one grammar reads it: every `-e` and `-f` value, else the first
 /// operand.
 fn sed_script_pieces<'a>(args: &'a [String], spec: &OptionSpec) -> Vec<SedPiece<'a>> {
-    let parsed = parse_sed_options(args, spec);
+    let parsed = parse_options(args, spec);
     let mut pieces: Vec<SedPiece<'a>> = parsed
         .values
         .iter()
@@ -16153,8 +16037,8 @@ fn sed_script_writes(args: &[String], cwd: &Path) -> SedRead<Vec<String>> {
         SedRead::Read(names) => names.iter().for_each(|name| add(name)),
         SedRead::Unreadable { file, why } => return SedRead::Unreadable { file, why },
     }
-    let gnu = parse_sed_options(args, &SED_OPTIONS);
-    let bsd = parse_sed_options(args, &BSD_SED_OPTIONS);
+    let gnu = parse_options(args, &SED_OPTIONS);
+    let bsd = parse_options(args, &BSD_SED_OPTIONS);
     let gnu_suffixes = gnu.values_of('i', "--in-place");
     let mut bsd_suffixes = bsd.values_of('i', "");
     bsd_suffixes.extend(bsd.values_of('I', ""));

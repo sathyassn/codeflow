@@ -363,9 +363,7 @@ options and Git metadata arguments retain their own roles; an explicit
 secret path passed to a metadata command still refuses.
 
 Recursive readers inspect their roots even without a glob selector. This
-includes recursive search, copy and archive input trees (and `opa`
-commands, whose operands and option values are inspected recursively as
-roots). Search selectors
+includes recursive search, copy and archive input trees. Search selectors
 such as `rg -g`, `--glob`, `--iglob` and `grep --include` select actual names
 under the parsed roots. A negated selector cannot clear an otherwise
 selected secret. Ignored and hidden entries are inspected too: the guard
@@ -833,8 +831,8 @@ directory, or hands it paths it finds, is outside the text guard's
 promise; the qualified shell parser (TSK-1073, 4.0.0) owns that residual.
 
 An argument of a program outside this list that holds a blank or a shell
-operator is read as a command line the program may run. Two kinds of
-argument are text and are not read that way:
+operator is read as a command line the program may run. One kind of
+argument is text and is not read that way:
 
 - the value of a text option of a message program: `--body`, `--subject`,
   `--question` and `--note` of `orca orchestration send`, `ask`, `reply`
@@ -845,21 +843,11 @@ argument are text and are not read that way:
   word is text only when the option before it is one of these and every
   word before it parses; an option the guard does not list, a positional
   the subcommand does not take or `--` ends the exception and the whole
-  line is read as before;
-- the script text of `sed`, when the whole script is one standalone
-  quoted `s` command (`s<d><pat><d><rep><d><flags>` with no address, no
-  newline, no bracket expression in the pattern, no second script or
-  command, no `-f`, no shell expansion and only flags from `g`, `p`, `i`,
-  `I` or digits) and GNU and BSD `sed` both read that exact whole
-  argument as the only script. Every other `sed` form stays read as
-  before (`sed -i '' 's/a/b/' file` is a script `''` to GNU `sed` and a
-  backup suffix to BSD `sed`, so write `sed -i '' -e 's/a/b/' file` or
-  `sed -i.bak 's/a/b/' file`). Placing a script or in-place option (`-e`,
-  `-f`, `-i`, `-I`, `--expression`, `--file`, `--in-place`) after a
-  non-option operand before `--` is refused under `git.hook_integrity`,
-  because GNU `sed` permutes the option while BSD `sed` stops option
-  parsing at the operand and reads the option as an input file; put all
-  options before the script and file operands.
+  line is read as before.
+
+`sed` script arguments are not exempted: replacement text that holds a
+command-like phrase naming an interpreter remains refused as a known
+false stop.
 
 A command a known program runs from one of its option values, such as a
 pager, a remote shell, a compression program or a filter, is judged by
