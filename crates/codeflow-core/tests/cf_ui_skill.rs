@@ -13,13 +13,12 @@
 //!   both values when any differ.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use codeflow_core::scaffold::state::{InstalledManifest, ProjectState};
 use codeflow_core::scaffold::{
-    sha256_hex, update, AssetSource, DirSource, Tier, UpdateOptions,
+    sha256_hex, update, AssetRoot, DirSource, ScaffoldManifest, Tier, UiPart, UpdateOptions,
 };
 
 const PUBLIC_THEMES: [&str; 5] = ["almanac", "clear", "console", "ember", "mulberry"];
@@ -196,53 +195,61 @@ fn set_ui_toml(root: &Path, ui_toml: Option<&str>) {
     std::fs::write(&path, rewritten).expect("rewrite project.toml");
 }
 
-/// Asset source over the real repository `assets/` and `ui/` trees, optionally
-/// augmenting `base/scaffold-manifest.toml` with the 32 `ui/look/` entries when
-/// TSK-1842's manifest entries have not yet been merged into this branch.
-struct SkillAndLookSource {
-    inner: DirSource,
-    manifest_toml: Vec<u8>,
-}
+#[test]
+fn cf_ui_manifest_has_unique_dests_and_single_look_source() {
+    let root = repo_root();
+    assert!(
+        !root.join("assets/base/ui").exists(),
+        "assets/base/ui must not exist: ui/ (AssetRoot::Ui) is the single source for the look"
+    );
+    let manifest =
+        ScaffoldManifest::load(&DirSource::new(root.join("assets"))).expect("manifest loads");
 
-impl SkillAndLookSource {
-    fn new(root: &Path) -> Self {
-        let inner = DirSource::with_ui(root.join("assets"), root.join("ui"));
-        let mut manifest_text = read_text(&root.join("assets/base/scaffold-manifest.toml"));
-        if !manifest_text.contains("src = \"ui/look/cf-ui.css\"") {
-            manifest_text.push_str("\n# Test fixture look entries matching TSK-1842\n");
-            let look_dir = root.join("ui/look");
-            for file in walk_files(&look_dir) {
-                let rel = file
-                    .strip_prefix(&look_dir)
-                    .expect("under ui/look")
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                let is_binary = rel.ends_with(".woff2");
-                let _ = writeln!(
-                    manifest_text,
-                    "\n[[entry]]\nsrc = \"ui/look/{rel}\"\ndest = \".codeflow/ui/look/{rel}\"\nownership = \"managed\"\ntiers = [\"standard\", \"full\"]\n{}\nui_parts = [\"skill\", \"web\"]",
-                    if is_binary {
-                        "binary = true"
-                    } else {
-                        "merge = false"
-                    }
-                );
-            }
+    let mut seen_ui_dests = BTreeSet::new();
+    let mut look_entries = 0usize;
+    let mut skill_entries = 0usize;
+    for entry in &manifest.entries {
+        if entry.ui_parts.is_empty() {
+            continue;
         }
-        Self {
-            inner,
-            manifest_toml: manifest_text.into_bytes(),
+        assert!(
+            seen_ui_dests.insert(entry.dest.clone()),
+            "duplicate manifest dest for cf-ui entry: {}",
+            entry.dest
+        );
+        if entry.dest.starts_with(".codeflow/ui/look/") {
+            look_entries += 1;
+            assert_eq!(
+                entry.source,
+                AssetRoot::Ui,
+                "look entry {} must read from source = \"ui\"",
+                entry.dest
+            );
+            assert!(
+                entry.ui_parts.contains(&UiPart::Skill) && entry.ui_parts.contains(&UiPart::Web),
+                "shared look entry {} must belong to both skill and web parts",
+                entry.dest
+            );
+        } else if entry.dest.starts_with(".codeflow/ui/cf-ui/")
+            || entry.dest.ends_with("/cf-ui/SKILL.md")
+        {
+            skill_entries += 1;
+            assert_eq!(
+                entry.source,
+                AssetRoot::Base,
+                "skill entry {} must read from assets/base",
+                entry.dest
+            );
+            assert_eq!(
+                entry.ui_parts,
+                vec![UiPart::Skill],
+                "skill entry {} must belong to skill part",
+                entry.dest
+            );
         }
     }
-}
-
-impl AssetSource for SkillAndLookSource {
-    fn read(&self, path: &str) -> std::io::Result<Option<Vec<u8>>> {
-        if path == "base/scaffold-manifest.toml" {
-            return Ok(Some(self.manifest_toml.clone()));
-        }
-        self.inner.read(path)
-    }
+    assert_eq!(look_entries, 32, "expected 32 shared look entries");
+    assert_eq!(skill_entries, 60, "expected 60 skill entries (2 pointers + 58 small edition)");
 }
 
 #[test]
@@ -544,6 +551,7 @@ fn cf_ui_scaffold_install_respects_ui_parts_and_keeps_no_skill_baselines() {
         ".claude/skills/cf-ui",
         ".agents/skills/cf-ui",
         ".codeflow/ui/cf-ui",
+        ".codeflow/ui/look",
     ] {
         assert!(
             !repo_real.join(absent).exists(),
@@ -582,21 +590,139 @@ fn cf_ui_scaffold_install_respects_ui_parts_and_keeps_no_skill_baselines() {
     }
 
     let (skill_files, _) = tree_stats(&repo_real.join(".codeflow/ui/cf-ui"));
+    let (look_files, _) = tree_stats(&repo_real.join(".codeflow/ui/look"));
     assert_eq!(
         skill_files, 58,
         "58 small-edition files under .codeflow/ui/cf-ui"
     );
+    assert_eq!(look_files, 32, "32 shared look files under .codeflow/ui/look");
     assert!(
-        !repo_real.join(".codeflow/.baseline/.codeflow/ui/cf-ui").exists(),
+        !repo_real.join(".codeflow/ui/board").exists()
+            && !repo_real.join(".codeflow/ui/parts").exists(),
+        "web-only module files must not install for [ui] parts = [\"skill\"]"
+    );
+    assert!(
+        !repo_real.join(".codeflow/.baseline/.codeflow/ui").exists(),
         "no baseline copies may be written for merge = false cf-ui files"
     );
     for dir in [
         repo_real.join(".claude/skills/cf-ui"),
         repo_real.join(".agents/skills/cf-ui"),
         repo_real.join(".codeflow/ui/cf-ui"),
+        repo_real.join(".codeflow/ui/look"),
     ] {
         assert_no_symlinks(&dir);
     }
+}
+
+#[test]
+fn cf_ui_removing_skill_while_web_stays_keeps_the_look() {
+    let root = repo_root();
+    let assets = DirSource::new(root.join("assets"));
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo-keep-look");
+    seed_project(&repo, Some("[ui]\nparts = [\"skill\", \"web\"]\n"));
+    let opts = UpdateOptions {
+        force: false,
+        binary_version: "4.4.0".to_string(),
+        diff_out: None,
+    };
+
+    update(&assets, &repo, &opts).expect("install skill + web succeeds");
+    assert_eq!(tree_stats(&repo.join(".codeflow/ui/cf-ui")).0, 58);
+    assert_eq!(tree_stats(&repo.join(".codeflow/ui/look")).0, 32);
+    assert!(repo.join(".claude/skills/cf-ui/SKILL.md").is_file());
+    assert!(repo.join(".agents/skills/cf-ui/SKILL.md").is_file());
+    assert!(repo.join(".codeflow/ui/board/index.ts").is_file());
+
+    // Remove "skill" while "web" stays: skill files leave, shared look and web files remain.
+    set_ui_toml(&repo, Some("[ui]\nparts = [\"web\"]\n"));
+    let report = update(&assets, &repo, &opts).expect("prune skill while keeping web succeeds");
+    assert!(!report.has_conflicts(), "{report}");
+
+    for gone in [
+        ".claude/skills/cf-ui/SKILL.md",
+        ".agents/skills/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui/scripts/look.py",
+    ] {
+        assert!(
+            !repo.join(gone).exists(),
+            "{gone} must be removed when skill part is dropped"
+        );
+    }
+    assert!(
+        !repo.join(".codeflow/ui/cf-ui").exists(),
+        ".codeflow/ui/cf-ui directory must be removed when skill part is dropped"
+    );
+    assert_eq!(
+        tree_stats(&repo.join(".codeflow/ui/look")).0,
+        32,
+        "all 32 look files must stay while web remains"
+    );
+    assert!(repo.join(".codeflow/ui/look/cf-ui.css").is_file());
+    assert!(repo
+        .join(".codeflow/ui/look/fonts/geist-latin-wght-normal.woff2")
+        .is_file());
+    assert!(repo.join(".codeflow/ui/board/index.ts").is_file());
+
+    let installed = InstalledManifest::load_or_default(&repo, "4.4.0").expect("manifest loads");
+    assert!(
+        installed
+            .files
+            .keys()
+            .all(|dest| !dest.starts_with(".codeflow/ui/cf-ui/")
+                && !dest.ends_with("/cf-ui/SKILL.md")),
+        "skill records must be pruned from manifest"
+    );
+    assert!(installed.files.contains_key(".codeflow/ui/look/cf-ui.css"));
+}
+
+#[test]
+fn cf_ui_removing_skill_and_web_removes_the_look() {
+    let root = repo_root();
+    let assets = DirSource::new(root.join("assets"));
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let repo = tmp.path().join("repo-remove-all");
+    seed_project(&repo, Some("[ui]\nparts = [\"skill\", \"web\"]\n"));
+    let opts = UpdateOptions {
+        force: false,
+        binary_version: "4.4.0".to_string(),
+        diff_out: None,
+    };
+
+    update(&assets, &repo, &opts).expect("install skill + web succeeds");
+    assert_eq!(tree_stats(&repo.join(".codeflow/ui/cf-ui")).0, 58);
+    assert_eq!(tree_stats(&repo.join(".codeflow/ui/look")).0, 32);
+
+    // Remove both "skill" and "web": skill, shared look, and web files all leave.
+    set_ui_toml(&repo, None);
+    let report = update(&assets, &repo, &opts).expect("prune skill + web succeeds");
+    assert!(!report.has_conflicts(), "{report}");
+
+    for gone in [
+        ".claude/skills/cf-ui/SKILL.md",
+        ".agents/skills/cf-ui/SKILL.md",
+        ".codeflow/ui/cf-ui",
+        ".codeflow/ui/look",
+        ".codeflow/ui/board",
+        ".codeflow/ui/parts",
+        ".codeflow/ui/MANIFEST.json",
+    ] {
+        assert!(
+            !repo.join(gone).exists(),
+            "{gone} must be removed when both skill and web are dropped"
+        );
+    }
+
+    let installed = InstalledManifest::load_or_default(&repo, "4.4.0").expect("manifest loads");
+    assert!(
+        installed
+            .files
+            .keys()
+            .all(|dest| !dest.starts_with(".codeflow/ui/") && !dest.ends_with("/cf-ui/SKILL.md")),
+        "no cf-ui records may remain after dropping both skill and web"
+    );
 }
 
 #[test]
@@ -605,9 +731,9 @@ fn cf_ui_scaffold_install_and_finish_test() {
     let tmp_full = tempfile::tempdir().expect("tempdir");
     let repo = tmp_full.path().join("repo-full");
     seed_project(&repo, Some("[ui]\nparts = [\"skill\"]\n"));
-    let combined = SkillAndLookSource::new(&root);
+    let real_source = DirSource::new(root.join("assets"));
     update(
-        &combined,
+        &real_source,
         &repo,
         &UpdateOptions {
             force: false,
