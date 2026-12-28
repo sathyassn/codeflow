@@ -1404,6 +1404,13 @@ fn base_variables_with_revision_syntax_are_ignored() {
 fn malformed_main_beside_a_target() -> (Line, String, String) {
     let f = Line::new();
     f.git(&["switch", "-q", "main"]);
+    // The subject style only warns as shipped; the malformed commit must
+    // block, so this project sets it to block.
+    f.write(
+        ".codeflow/policy.json",
+        "{\"schema_version\":1,\"git\":{\"product_paths\":[\"src/**\"],\"test_gate_on_push\":\"off\",\"commit_format\":\"block\"}}\n",
+    );
+    f.commit("chore: block the commit format");
     f.git(&["switch", "-qc", "release-line"]);
     f.write("release.md", "Release work.\n");
     let target = f.commit("docs: add release work");

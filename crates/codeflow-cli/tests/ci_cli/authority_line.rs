@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Output;
 
-use super::{codeflow, git, repo_with_range};
+use super::{codeflow, git, land_block, repo_with_range};
 
 const MODE_A: &str = r#"{
   "branch": "main",
@@ -87,6 +87,8 @@ fn the_line_never_changes_a_failing_verdict() {
     std::fs::write(dir.path().join("more.rs"), "fn more() {}\n").unwrap();
     git(dir.path(), &["add", "."]);
     git(dir.path(), &["commit", "-m", "not a conventional subject"]);
+    // The subject style only warns as shipped; this range blocks on it.
+    land_block(dir.path(), "commit_format");
     let rules = dir.path().join(".git").join("host-rules.json");
 
     let without = ci(dir.path(), None);

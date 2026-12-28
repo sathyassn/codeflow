@@ -246,11 +246,18 @@ fn cancellation_class_uses_the_named_head_and_task() {
     for (branch, body) in [
         (BRANCH, BODY.replace("Task: TSK-001", "Task: TSK-999")),
         ("fix/record-cancellation", BODY.to_string()),
-        (BRANCH, BODY.replace("Task: TSK-001\n", "")),
     ] {
         let out = check(branch, &body);
-        assert!(!out.status.success(), "{}", combined(&out));
+        assert_eq!(out.status.code(), Some(1), "{}", combined(&out));
     }
+    // A missing `Task:` line only warns (lean checks, request class).
+    let out = check(BRANCH, &BODY.replace("Task: TSK-001\n", ""));
+    let text = combined(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("lifecycle invariant work.one_task (warn)"),
+        "{text}"
+    );
 }
 
 fn epic_record() -> String {

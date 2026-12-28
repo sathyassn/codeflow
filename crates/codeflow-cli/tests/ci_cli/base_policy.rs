@@ -315,11 +315,16 @@ fn a_base_without_a_policy_is_judged_by_the_shipped_defaults() {
     commit(root, FOUR_BULLETS);
     write(root, "z.txt", "z\n");
     commit(root, "add z without a type");
+    write(root, "w.txt", "w\n");
+    commit(root, "style: add w");
     let out = ci(root);
     let said = said(&out);
-    // The type still blocks as shipped; the body limits only warn.
+    // A type the release parser reads and the shipped list lacks still
+    // blocks as shipped; the subject style alone and the body limits only warn.
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(said.contains("git.commit_format (block)"), "{said}");
+    assert!(said.contains("commit type \"style\""), "{said}");
+    assert!(said.contains("git.commit_format (warn)"), "{said}");
     assert!(said.contains("git.commit_body (warn)"), "{said}");
     assert!(
         said.contains(

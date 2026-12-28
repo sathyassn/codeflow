@@ -95,9 +95,11 @@ fn fixture() -> tempfile::TempDir {
     )
     .unwrap();
     std::fs::create_dir_all(dir.path().join(".codeflow")).unwrap();
+    // The subject style only warns as shipped; a refused push here needs
+    // a check that blocks, so this project sets it to block.
     std::fs::write(
         dir.path().join(".codeflow/policy.json"),
-        "{\"schema_version\":1}\n",
+        "{\"schema_version\":1,\"git\":{\"commit_format\":\"block\"}}\n",
     )
     .unwrap();
     git(dir.path(), &["add", "."]);
