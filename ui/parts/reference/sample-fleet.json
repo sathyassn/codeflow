@@ -1,0 +1,42 @@
+{
+  "note": "Made-up data in the form agent-fleet-hub/v1. Each state object holds kind, value, name, basis, reasons, reported and source.",
+  "schema": "agent-fleet-hub/v1",
+  "view": "queue",
+  "fleet_id": "fleet-ferry",
+  "evaluated_at": "2026-12-25T17:54:00Z",
+  "entries": [
+    {
+      "id": "q-ferry-1",
+      "place": 1,
+      "title": "Order the new ticket printer",
+      "project": "Ticket office",
+      "priority": "high",
+      "due": { "first": "2026-12-29", "current": "2026-12-29", "moves": [] },
+      "state": { "kind": "entry", "value": "dispatched", "name": "In progress", "basis": "verified", "reasons": [], "reported": null, "source": { "id": "queue", "path": "queue/work-queue.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } }
+    },
+    {
+      "id": "q-ferry-2",
+      "place": 2,
+      "title": "Ask the printer for a second offer",
+      "project": null,
+      "priority": "normal",
+      "due": null,
+      "state": { "kind": "entry", "value": "completed", "name": "Reported", "basis": "reported", "reasons": [], "reported": { "by": "pier-ops", "run": null, "at": "2026-12-24T15:00:00Z" }, "source": { "id": "queue", "path": "queue/work-queue.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } }
+    }
+  ],
+  "requests": [
+    {
+      "id": "or-ferry-1",
+      "state": { "kind": "request", "value": "received", "name": "Received", "basis": "verified", "reasons": [], "reported": null, "source": { "id": "requests", "path": "requests/owner-requests.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } },
+      "answers": [
+        { "state": { "kind": "answer", "value": "saved", "name": "Saved", "basis": "verified", "reasons": [], "reported": null, "source": { "id": "requests", "path": "requests/owner-requests.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } } },
+        { "state": { "kind": "answer", "value": "applied", "name": "Applied", "basis": "verified", "reasons": [], "reported": null, "source": { "id": "requests", "path": "requests/owner-requests.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } } },
+        { "state": { "kind": "answer", "value": "expired", "name": "Expired", "basis": "verified", "reasons": [], "reported": null, "source": { "id": "requests", "path": "requests/owner-requests.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } } },
+        { "state": { "kind": "answer", "value": "reported", "name": "Delivered", "basis": "reported", "reasons": [], "reported": { "by": "quay-dev", "run": "run 12", "at": "2026-12-25T11:20:00Z" }, "source": { "id": "requests", "path": "requests/owner-requests.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } } }
+      ]
+    }
+  ],
+  "capabilities": [
+    { "id": "cap-paper-tickets", "state": { "kind": "capability", "value": "deprecated", "name": "Deprecated", "basis": "reported", "reasons": [], "reported": null, "source": { "id": "register", "path": "register/capabilities.json", "as_of": "2026-12-25T17:54:00Z", "digest": null, "problem": null, "last_good": null } } }
+  ]
+}
