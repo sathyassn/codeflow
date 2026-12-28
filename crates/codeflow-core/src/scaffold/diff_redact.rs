@@ -61,6 +61,15 @@ const TEXT_EXTENSIONS: [&str; 13] = [
     "md", "markdown", "txt", "py", "js", "mjs", "cjs", "ts", "sh", "css", "html", "htm", "rules",
 ];
 
+/// The `--diff` section for a binary managed file: names the path only.
+#[must_use]
+pub fn binary_section(dest: &str) -> Shown {
+    shown!(
+        "=== {}\n(binary file: content withheld)\n\n",
+        Shown::path(dest)
+    )
+}
+
 /// The `--diff` section for `dest`, from the file before and after this
 /// update, judged against `reference`.
 #[must_use]

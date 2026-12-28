@@ -90,9 +90,16 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/assets.rs",
+        "read_bytes",
+        "path",
+        1,
+        "an embedded asset path",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/assets.rs",
         "read_text",
         "path",
-        2,
+        1,
         "an embedded asset path",
     ),
     (
@@ -101,6 +108,13 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "path",
         1,
         "the git hooks folder",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/diff_redact.rs",
+        "binary_section",
+        "path",
+        1,
+        "the destination of a binary managed file",
     ),
     (
         "crates/codeflow-core/src/scaffold/diff_redact.rs",
@@ -118,9 +132,9 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/init.rs",
-        "render_entry",
+        "render_entry_asset",
         "path",
-        3,
+        4,
         "an embedded asset path and the destination it renders to",
     ),
     (
@@ -148,7 +162,7 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "crates/codeflow-core/src/scaffold/manifest.rs",
         "validate",
         "path",
-        4,
+        7,
         "a destination the embedded manifest names",
     ),
     (
@@ -288,7 +302,7 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
         "crates/codeflow-core/src/scaffold/state.rs",
         "load",
         "path",
-        9,
+        11,
         "the project state file",
     ),
     (
@@ -314,10 +328,17 @@ const RUNTIME_TEXT: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",
-        "write_dest",
+        "write_dest_bytes",
         "path",
         1,
         "a manifest destination",
+    ),
+    (
+        "crates/codeflow-core/src/scaffold/update.rs",
+        "update_managed_no_merge",
+        "path",
+        2,
+        "a checksum-only or binary managed file's .new proposal",
     ),
     (
         "crates/codeflow-core/src/scaffold/update.rs",
