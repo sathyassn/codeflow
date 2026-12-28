@@ -85,8 +85,7 @@ pub fn run(args: &ValidateArgs) -> i32 {
         } else {
             let err_style = codeflow_core::terminal::stderr_style();
             let mut summary = codeflow_core::terminal::Line::new();
-            summary
-                .token(&codeflow_core::terminal::Sign::NeedsYou.with_word("Warning", err_style));
+            summary.token(&codeflow_core::terminal::Sign::NeedsYou.with_word("Warning", err_style));
             summary.text(&format!("  validate --docs: {} warning(s)", warnings.len()));
             eprintln_line!(summary);
         }
@@ -204,7 +203,9 @@ fn run_transition_validation(
                     &codeflow_core::terminal::Sign::Approved
                         .with_word("Passed", codeflow_core::terminal::stdout_style()),
                 );
-                line.text(&format!("  validate --since {since}: record transitions clean"));
+                line.text(&format!(
+                    "  validate --since {since}: record transitions clean"
+                ));
                 println_line!(line);
             }
             errors.is_empty()

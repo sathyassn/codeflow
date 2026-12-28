@@ -165,7 +165,10 @@ fn print_target(
     // A target name is checkout text, shown as one line after a
     // fixed label (TSK-388).
     let mut line = Line::new();
-    line.text(&format!("target {}: ", codeflow_core::git::display_text(&r.name)));
+    line.text(&format!(
+        "target {}: ",
+        codeflow_core::git::display_text(&r.name)
+    ));
     line.token(&token);
     line.text(&format!(
         "{suffix} (exit {}, {} ms)",

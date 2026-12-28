@@ -430,7 +430,10 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
             let title = shown(&item.title);
             let mut line = codeflow_core::terminal::Line::new();
             line.text(&format!("  {}  ", item.id));
-            line.token_padded(&codeflow_core::terminal::record_token(&item.status, style), 18);
+            line.token_padded(
+                &codeflow_core::terminal::record_token(&item.status, style),
+                18,
+            );
             line.text(&format!("  {title}{placed}"));
             println_line!(line);
         }

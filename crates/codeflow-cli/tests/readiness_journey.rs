@@ -369,7 +369,10 @@ fn work_next_and_claim_pick_the_ready_task_and_status_agrees() {
         lines[1].starts_with("[ ] To do: TSK-001 Root (EPC-001"),
         "{next}"
     );
-    assert!(next.contains("[ ] To do: TSK-006 Across (EPC-002"), "{next}");
+    assert!(
+        next.contains("[ ] To do: TSK-006 Across (EPC-002"),
+        "{next}"
+    );
     assert!(!next.contains("TSK-005 Taken"), "claimed elsewhere: {next}");
     assert!(next.contains("- Waiting for others: TSK-002"), "{next}");
     assert!(next.contains("- Waiting for others: TSK-007"), "{next}");

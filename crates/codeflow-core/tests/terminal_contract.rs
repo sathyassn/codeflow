@@ -223,13 +223,22 @@ fn plain_deduplicates_matching_sign_word_and_zero_count_has_no_colour() {
     assert_eq!(Sign::Failed.token(Style::Plain).as_str(), "x Failed");
 
     // Capability words stay honest beside their signs.
-    assert_eq!(capability_token("shipped", Style::Plain).as_str(), "done shipped");
+    assert_eq!(
+        capability_token("shipped", Style::Plain).as_str(),
+        "done shipped"
+    );
     assert_eq!(
         capability_token("shipped", Style::Colour).as_str(),
         "\x1b[32m■\x1b[0m shipped"
     );
-    assert_eq!(capability_token("building", Style::Plain).as_str(), "~ building");
-    assert_eq!(capability_token("planned", Style::Plain).as_str(), "o planned");
+    assert_eq!(
+        capability_token("building", Style::Plain).as_str(),
+        "~ building"
+    );
+    assert_eq!(
+        capability_token("planned", Style::Plain).as_str(),
+        "o planned"
+    );
     assert_eq!(
         capability_token("deprecated", Style::Plain).as_str(),
         ". deprecated"

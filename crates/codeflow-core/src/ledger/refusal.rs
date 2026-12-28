@@ -167,10 +167,7 @@ pub fn parse_rfc3339_secs(text: &str) -> Option<u64> {
     }
     let mut rest = &text[19..];
     if let Some(after_dot) = rest.strip_prefix('.') {
-        let frac_len = after_dot
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
+        let frac_len = after_dot.bytes().take_while(u8::is_ascii_digit).count();
         if frac_len == 0 {
             return None;
         }
@@ -233,8 +230,9 @@ pub fn in_window(timestamp: &str, start: &str, end: Option<&str>) -> bool {
             return false;
         }
         return match end {
-            Some(hi_text) => parse_rfc3339_secs(hi_text)
-                .map_or_else(|| timestamp <= hi_text, |hi| at <= hi),
+            Some(hi_text) => {
+                parse_rfc3339_secs(hi_text).map_or_else(|| timestamp <= hi_text, |hi| at <= hi)
+            }
             None => true,
         };
     }

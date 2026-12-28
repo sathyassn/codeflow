@@ -303,7 +303,10 @@ fn no_ui_entry_installs_nothing_of_cf_ui_and_changes_nothing_else() {
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
     assert!(
         report.warnings.is_empty()
-            && report.files.iter().all(|f| f.action != Action::MissingAsset),
+            && report
+                .files
+                .iter()
+                .all(|f| f.action != Action::MissingAsset),
         "deselected ui entries must be skipped cleanly, never missing-asset:\n{report}"
     );
 
@@ -338,7 +341,10 @@ fn parts_skill_only_writes_skill_and_shared_look() {
     let report = run_update(&tree.source(), project.path(), "4.4.0", false);
     assert!(
         report.warnings.is_empty()
-            && report.files.iter().all(|f| f.action != Action::MissingAsset),
+            && report
+                .files
+                .iter()
+                .all(|f| f.action != Action::MissingAsset),
         "deselected ui entries must be skipped cleanly, never missing-asset:\n{report}"
     );
 
@@ -931,8 +937,8 @@ fn font_survives_install_update_local_change_and_conflict_byte_for_byte() {
     // 3-way merge must NEVER touch the binary file; local file stays byte for byte,
     // and `.new` holds the exact new shipped binary bytes.
     tree.write_ui("look/fonts/geist-latin-wght-normal.woff2", &font_v3);
-    let conflict_plan = plan::plan(&tree.source(), project.path(), "4.4.2")
-        .expect("plan handles binary conflict");
+    let conflict_plan =
+        plan::plan(&tree.source(), project.path(), "4.4.2").expect("plan handles binary conflict");
     assert!(
         conflict_plan
             .paths
@@ -1108,7 +1114,11 @@ fn installed_ui_checksums_match_ui_manifest_json_and_licences_travel_with_fonts_
             "manifest sha256 mismatch for {dest}"
         );
         assert!(
-            !project.path().join(".codeflow/.baseline").join(&dest).exists(),
+            !project
+                .path()
+                .join(".codeflow/.baseline")
+                .join(&dest)
+                .exists(),
             "cf-ui file {dest} must not keep a second copy under .codeflow/.baseline/"
         );
     }
@@ -1147,8 +1157,14 @@ fn installed_ui_checksums_match_ui_manifest_json_and_licences_travel_with_fonts_
         .path()
         .join(".codeflow/ui/look/states.json")
         .is_file());
-    assert!(!term_only.path().join(".codeflow/ui/look/cf-ui.css").exists());
-    assert!(!term_only.path().join(".codeflow/ui/parts/parts.css").exists());
+    assert!(!term_only
+        .path()
+        .join(".codeflow/ui/look/cf-ui.css")
+        .exists());
+    assert!(!term_only
+        .path()
+        .join(".codeflow/ui/parts/parts.css")
+        .exists());
 }
 
 // --- 8. Repository set up by 4.3.0 ------------------------------------------
@@ -1202,7 +1218,10 @@ fn update_on_repository_set_up_by_4_3_0() {
         .join(".codeflow/ui/look/licences/geist.txt")
         .is_file());
     assert!(project.path().join(".codeflow/ui/board/index.ts").is_file());
-    assert!(!project.path().join(".codeflow/.baseline/.codeflow/ui").exists());
+    assert!(!project
+        .path()
+        .join(".codeflow/.baseline/.codeflow/ui")
+        .exists());
     // `[ui]` survived `ProjectState::store`.
     let raw_toml = std::fs::read_to_string(ProjectState::path(project.path())).unwrap();
     assert!(raw_toml.contains("[ui]") && raw_toml.contains("terminal") && raw_toml.contains("web"));

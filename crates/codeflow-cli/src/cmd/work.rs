@@ -481,7 +481,10 @@ fn skipped_lines(backlog: &Backlog) -> Vec<String> {
         .collect()
 }
 
-fn entry_line(entry: &Entry, style: codeflow_core::terminal::Style) -> codeflow_core::terminal::Line {
+fn entry_line(
+    entry: &Entry,
+    style: codeflow_core::terminal::Style,
+) -> codeflow_core::terminal::Line {
     use codeflow_core::git::{display_message, display_text};
     let scope = entry.epic_id.as_deref().unwrap_or("standalone");
     // A title is record text and a target a branch name: shown escaped,

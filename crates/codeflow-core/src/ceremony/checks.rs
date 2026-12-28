@@ -115,9 +115,7 @@ impl ChecksWindow {
                 let start_rfc3339 = format!("{since}T00:00:00Z");
                 let end_rfc3339 = until.as_ref().map(|day| format!("{day}T23:59:59Z"));
                 let start_secs = refusal::parse_rfc3339_secs(&start_rfc3339).unwrap_or(0);
-                let end_secs = end_rfc3339
-                    .as_deref()
-                    .and_then(refusal::parse_rfc3339_secs);
+                let end_secs = end_rfc3339.as_deref().and_then(refusal::parse_rfc3339_secs);
                 let heading = match until {
                     Some(end) => format!("from {since} to {end}"),
                     None => format!("from {since}"),
@@ -913,11 +911,8 @@ impl ChecksReport {
                     "stop right"
                 )?;
                 for row in rules {
-                    let where_text: Vec<&str> = row
-                        .where_kinds
-                        .iter()
-                        .map(|kind| kind.as_str())
-                        .collect();
+                    let where_text: Vec<&str> =
+                        row.where_kinds.iter().map(|kind| kind.as_str()).collect();
                     let rule_text = crate::git::display_text(&row.rule);
                     writeln!(
                         f,

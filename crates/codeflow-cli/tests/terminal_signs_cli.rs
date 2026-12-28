@@ -158,8 +158,8 @@ fn sample_repo() -> tempfile::TempDir {
 
 #[cfg(unix)]
 fn run_in_pty(root: &Path, args: &[&str], no_color: Option<&str>) -> String {
-    use std::io::Read as _;
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    use std::io::Read as _;
 
     let pair = native_pty_system()
         .openpty(PtySize {
@@ -216,12 +216,18 @@ fn piped_commands_emit_plain_signs_zero_escapes_and_escape_untrusted_text() {
     assert!(out.contains("x Record error 0"), "{out}");
     assert!(out.contains("capabilities: 1 (done shipped 1)"), "{out}");
     assert!(out.contains("0/4 Done, 0 . Cancelled"), "{out}");
-    assert!(!out.contains("done Done"), "plain form must not repeat Done: {out}");
+    assert!(
+        !out.contains("done Done"),
+        "plain form must not repeat Done: {out}"
+    );
 
     let next = cli(root, &["work", "next"], None);
     let out = String::from_utf8_lossy(&next.stdout);
     assert!(next.status.success(), "{out}");
-    assert!(!out.contains('\x1b'), "piped work next emitted ESC: {out:?}");
+    assert!(
+        !out.contains('\x1b'),
+        "piped work next emitted ESC: {out:?}"
+    );
     assert!(out.contains("[ ] To do: TSK-001"), "{out}");
     assert!(out.contains("+ Merged: TSK-003"), "{out}");
     assert!(
@@ -294,7 +300,10 @@ fn pty_without_no_color_emits_contract_unicode_signs_and_ansi16_while_escaping_u
     );
 
     let next = run_in_pty(root, &["work", "next"], None);
-    assert!(next.contains("\x1b[32m◆\x1b[0m Merged: TSK-003"), "{next:?}");
+    assert!(
+        next.contains("\x1b[32m◆\x1b[0m Merged: TSK-003"),
+        "{next:?}"
+    );
     assert!(next.contains("□ To do: TSK-001"), "{next:?}");
     // AC-4: untrusted `\x1b[31m` in TSK-004's title is escaped as literal `\x1b`.
     assert!(
@@ -368,7 +377,10 @@ fn pty_with_no_color_emits_plain_signs_and_zero_escape_bytes() {
             !out.contains('\x1b'),
             "{name} under NO_COLOR=1 emitted ESC: {out:?}"
         );
-        assert!(out.contains(expected), "{name}: missing {expected:?} in {out:?}");
+        assert!(
+            out.contains(expected),
+            "{name}: missing {expected:?} in {out:?}"
+        );
     }
 }
 
@@ -416,7 +428,9 @@ fn json_and_markdown_outputs_contain_no_signs_or_escapes() {
     assert_eq!(check_json["mode"], "shadow");
 
     // `follow list --md` emits clean Markdown with zero escapes.
-    let paths = codeflow_core::coord::store::Paths::discover(root).unwrap().0;
+    let paths = codeflow_core::coord::store::Paths::discover(root)
+        .unwrap()
+        .0;
     codeflow_core::coord::fixture::open_stream(&paths, "WS-001", "c1").unwrap();
     let md = cli(root, &["follow", "list", "--md"], None);
     assert!(md.status.success());

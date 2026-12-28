@@ -111,9 +111,7 @@ fn extract_look_paths(text: &str) -> BTreeSet<String> {
     let mut rest = text;
     while let Some((_, after)) = rest.split_once(prefix) {
         let end = after
-            .find(|c: char| {
-                !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_'))
-            })
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_')))
             .unwrap_or(after.len());
         let rel = after[..end].trim_end_matches('.');
         if !rel.is_empty() {
@@ -133,8 +131,7 @@ fn bare_ui_look_lines(text: &str) -> Vec<(usize, String)> {
         let mut pos = 0;
         while let Some(found) = line[pos..].find("ui/look") {
             let start = pos + found;
-            let preceded_by_codeflow =
-                start >= 10 && &bytes[start - 10..start] == b".codeflow/";
+            let preceded_by_codeflow = start >= 10 && &bytes[start - 10..start] == b".codeflow/";
             let prev_is_path = start > 0
                 && matches!(
                     bytes[start - 1],
@@ -249,7 +246,10 @@ fn cf_ui_manifest_has_unique_dests_and_single_look_source() {
         }
     }
     assert_eq!(look_entries, 32, "expected 32 shared look entries");
-    assert_eq!(skill_entries, 60, "expected 60 skill entries (2 pointers + 58 small edition)");
+    assert_eq!(
+        skill_entries, 60,
+        "expected 60 skill entries (2 pointers + 58 small edition)"
+    );
 }
 
 #[test]
@@ -388,7 +388,10 @@ fn assert_installed_skill_paths_exist(installed_skill: &Path, installed_look: &P
             }
         }
     }
-    assert_eq!(templates_checked, 29, "expected all 29 templates in SKILL.md");
+    assert_eq!(
+        templates_checked, 29,
+        "expected all 29 templates in SKILL.md"
+    );
     for script in ["new.py", "check.py", "bundle.py", "theme_css.py", "look.py"] {
         assert!(
             installed_skill.join("scripts").join(script).is_file(),
@@ -595,7 +598,10 @@ fn cf_ui_scaffold_install_respects_ui_parts_and_keeps_no_skill_baselines() {
         skill_files, 58,
         "58 small-edition files under .codeflow/ui/cf-ui"
     );
-    assert_eq!(look_files, 32, "32 shared look files under .codeflow/ui/look");
+    assert_eq!(
+        look_files, 32,
+        "32 shared look files under .codeflow/ui/look"
+    );
     assert!(
         !repo_real.join(".codeflow/ui/board").exists()
             && !repo_real.join(".codeflow/ui/parts").exists(),
@@ -747,7 +753,10 @@ fn cf_ui_scaffold_install_and_finish_test() {
     let installed_look = repo.join(".codeflow/ui/look");
     let (skill_files, skill_bytes) = tree_stats(&installed_skill);
     let (look_files, look_bytes) = tree_stats(&installed_look);
-    assert_eq!(skill_files, 58, "58 small-edition files under .codeflow/ui/cf-ui");
+    assert_eq!(
+        skill_files, 58,
+        "58 small-edition files under .codeflow/ui/cf-ui"
+    );
     assert_eq!(look_files, 32, "32 look files under .codeflow/ui/look");
     assert!(
         !repo.join(".codeflow/.baseline/.codeflow/ui").exists(),
@@ -849,7 +858,10 @@ fn cf_ui_full_source_checks_licences_and_public_themes_pass() {
         .into_iter()
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("html"))
         .collect();
-    assert!(!examples.is_empty(), "expected HTML examples in ui/skill/examples/");
+    assert!(
+        !examples.is_empty(),
+        "expected HTML examples in ui/skill/examples/"
+    );
     let check_examples = Command::new("python3")
         .arg("-I")
         .arg(full.join("scripts/check.py"))
@@ -1113,10 +1125,7 @@ fn extract_weight_and_space_tokens(
         } else if sel == ".cfc-item b" {
             for (k, v) in parse_declarations(body) {
                 if k == "font-weight" {
-                    out.insert(
-                        "weight.label".to_string(),
-                        resolve_css_value(&v, base_vars),
-                    );
+                    out.insert("weight.label".to_string(), resolve_css_value(&v, base_vars));
                 }
             }
         } else if sel.contains("data-cf-density=\"compact\"") {
@@ -1210,9 +1219,10 @@ fn compare_look_trees(skill_assets: &Path, ui_look: &Path) -> Vec<LookDiff> {
     let mut diffs = Vec::new();
 
     for theme in PUBLIC_THEMES {
-        let skill_json: serde_json::Value =
-            serde_json::from_str(&read_text(&skill_assets.join(format!("themes/{theme}.json"))))
-                .unwrap_or_else(|e| panic!("skill themes/{theme}.json invalid JSON: {e}"));
+        let skill_json: serde_json::Value = serde_json::from_str(&read_text(
+            &skill_assets.join(format!("themes/{theme}.json")),
+        ))
+        .unwrap_or_else(|e| panic!("skill themes/{theme}.json invalid JSON: {e}"));
         let ui_json: serde_json::Value =
             serde_json::from_str(&read_text(&ui_look.join(format!("themes/{theme}.json"))))
                 .unwrap_or_else(|e| panic!("ui/look themes/{theme}.json invalid JSON: {e}"));
@@ -1283,8 +1293,11 @@ fn cf_ui_comparison_catches_one_changed_value() {
     // 1. Mutate one light theme colour in Clear.
     let clear_path = right.join("themes/clear.json");
     let original_clear = read_text(&clear_path);
-    std::fs::write(&clear_path, original_clear.replacen("#2a6d89", "#000000", 1))
-        .expect("mutate clear.json");
+    std::fs::write(
+        &clear_path,
+        original_clear.replacen("#2a6d89", "#000000", 1),
+    )
+    .expect("mutate clear.json");
     let diffs = compare_look_trees(&left, &right);
     assert_eq!(diffs.len(), 1, "expected exactly one diff: {diffs:?}");
     let rendered = diffs[0].to_string();
@@ -1309,9 +1322,9 @@ fn cf_ui_comparison_catches_one_changed_value() {
         "expected weight diff in {diffs:?}"
     );
     assert!(
-        diffs.iter().any(|d| d.name == "space.--cf-gap"
-            && d.skill_value == "14px"
-            && d.ui_value == "16px"),
+        diffs
+            .iter()
+            .any(|d| d.name == "space.--cf-gap" && d.skill_value == "14px" && d.ui_value == "16px"),
         "expected space diff in {diffs:?}"
     );
     std::fs::write(&parts_path, &original_parts).expect("restore parts.css");

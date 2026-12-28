@@ -172,8 +172,8 @@ fn show(root: &Path) -> i32 {
                 ));
             }
             None => {
-                let value = lookup(&defaults, spec.path)
-                    .map_or_else(|| "absent".to_string(), render_value);
+                let value =
+                    lookup(&defaults, spec.path).map_or_else(|| "absent".to_string(), render_value);
                 line.text(&format!("  {:>7}  {:<30}  {value}", "default", spec.path));
             }
         }

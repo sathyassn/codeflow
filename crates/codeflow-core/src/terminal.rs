@@ -183,7 +183,10 @@ pub fn style_for(is_terminal: bool, no_color: Option<&OsStr>) -> Style {
 /// current environment. Each stream checks its own `IsTerminal`.
 #[must_use]
 pub fn for_stream<T: IsTerminal>(stream: &T) -> Style {
-    style_for(stream.is_terminal(), std::env::var_os("NO_COLOR").as_deref())
+    style_for(
+        stream.is_terminal(),
+        std::env::var_os("NO_COLOR").as_deref(),
+    )
 }
 
 /// Style for standard output.

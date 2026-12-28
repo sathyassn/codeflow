@@ -878,7 +878,8 @@ fn render_derived(out: &mut StyledBlock, backlog: &Backlog, style: Style) {
     }
     for (epic, progress) in crate::ids::sorted_by_id(&backlog.epics) {
         let done_tok = terminal::record_token_for_count("complete", progress.complete, style);
-        let cancelled_tok = terminal::record_token_for_count("cancelled", progress.cancelled, style);
+        let cancelled_tok =
+            terminal::record_token_for_count("cancelled", progress.cancelled, style);
         out.line(|line| {
             line.text(&format!(
                 "  epic {epic}: {}/{} ",
