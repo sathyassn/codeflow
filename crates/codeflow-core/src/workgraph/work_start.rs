@@ -4139,7 +4139,7 @@ pub(crate) fn records_from_tree(
     records_from_tree_matching(repo, tree, |_, _| true)
 }
 
-/// The records of `tree`, read once per [`records_once`] scope or judgment:
+/// The records of `tree`, read once per [`records_once`] scope:
 /// a dependency on another line or at a pin asks for the same tree once per
 /// need, and inside a scope only the first ask walks it. Outside a scope
 /// every ask reads the tree anew.
@@ -4151,7 +4151,9 @@ pub(crate) fn kept_tree_records(
     let one_by_one = super::landings::one_by_one();
     #[cfg(not(test))]
     let one_by_one = false;
-    if one_by_one || !keeps_parsed_records() {
+    // Only a showing call (`records_once`) keeps whole trees: a judgment
+    // alone opens every blob again on each read, as it always did.
+    if one_by_one || !in_records_once() {
         return records_from_tree(repo, tree).map(std::rc::Rc::new);
     }
     let found = PARSED_RECORDS.with(|parsed| {
