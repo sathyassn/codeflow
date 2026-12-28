@@ -9,4 +9,4 @@
 <!-- codeflow:release-impact patch -->
 - **Scripts of up to 1 MiB are read whole, up from 256 KiB.** A larger script is refused with the limit named.
 <!-- codeflow:release-impact patch -->
-- **Three more harmless forms pass.** A `GIT_CONFIG` name that a Python, Node or Ruby one-liner only writes as text or keeps in a comment, `echo exit=$?` after a command, and the test-name pattern of `opa test -r` are no longer refused.
+- **Two more harmless forms pass.** `echo exit=$?` after a command, and the test-name pattern of `opa test -r`, are no longer refused. A file given to an `opa test` option that reads files is still checked.
