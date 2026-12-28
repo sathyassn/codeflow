@@ -181,7 +181,21 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
   const [saving, setSaving] = useState<readonly { readonly pin: PendingPin; readonly note: PendingFeedback }[]>([]);
   // The number of a review the service has not confirmed, for a second try.
   const [attempt, setAttempt] = useState(draft?.attempt ?? null);
-  const [verdict, setVerdict] = useState<ReviewVerdict | "">(draft?.verdict ?? "");
+  // A verdict belongs to the revision it was chosen on: after a newer one,
+  // or from a draft that names none, it is chosen again.
+  const [verdict, setVerdict] = useState<ReviewVerdict | "">((draft?.revision === config.revision && draft.verdict) || "");
+  // A verdict cleared that way is named until another one is chosen.
+  // The mark is stored with the draft, so later reloads still name it.
+  const [verdictCleared, setVerdictCleared] = useState(Boolean(draft?.verdictCleared) || (Boolean(draft?.verdict) && draft?.revision !== config.revision));
+  // Its notice shows at once, also with the notes closed, until a verdict is
+  // chosen or the reviewer dismisses it; the question before the end stays.
+  const [verdictNotice, setVerdictNotice] = useState(() => verdictCleared);
+  // Once a verdict is chosen, no text still asks for it: the restore notice
+  // and the status line lose the sentence about the cleared one.
+  const dropAgain = (): void => {
+    setRestoreNotice((notice) => (notice && withoutAgain(notice)) || null);
+    setStatus((current) => withoutAgain(current) || "Ready for review.");
+  };
   const [instruction, setInstruction] = useState(draft?.instruction ?? "");
   const [status, setStatus] = useState(() => draftNotice(draft, config.revision) ?? "Ready for review.");
   const [busy, setBusy] = useState(false);
@@ -458,8 +472,8 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     const stored = [...notes, ...saving.map(({ note }) => note)];
     const edited = editingId ?? saving.find((save) => save.pin === pendingPin)?.note.client_id ?? null;
     const editor = composerOpen && isUnsaved(composerBody, edited, stored) ? { body: composerBody, editingId: edited, pin } : null;
-    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt });
-  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt]);
+    writeDraft(config.session_id, { revision: config.revision, notes: stored, verdict, instruction, editor, attempt, ...(verdictCleared ? { verdictCleared } : {}) });
+  }, [notes, saving, verdict, instruction, composerOpen, composerBody, editingId, pendingPin, attempt, verdictCleared]);
   useEffect(() => {
     // A restored editor belongs to Comment mode, as it did before the reload.
     if (draft?.editor) armComment(true);
@@ -1304,6 +1318,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     | { readonly field: "note"; readonly message: string; readonly note: PendingFeedback };
   const reviewProblem = (): ReviewProblem | null => {
     if (!verdict) return { field: "verdict", message: "Choose a verdict first." };
+    if (verdict === "approve_with_notes" && !notesRef.current.length) return { field: "verdict", message: "Add a note, or choose another verdict." };
     const empty = notesRef.current.find((note) => !note.body.trim());
     if (empty) return { field: "note", message: "Write each draft note before submitting the review.", note: empty };
     const limit = config.review_limits.max_text_utf16;
@@ -1469,21 +1484,26 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
     if (heldByEditor()) return;
     const queued = notesRef.current.length;
+    // A chosen verdict is part of the review as a note is: it is sent, and
+    // the service has it, before the session ends.
+    const unsent = queued || instruction.trim() || verdict;
     // End review checks the review before it asks to end: it never sends a
     // verdict the reviewer did not choose or a review that would be refused.
     // A problem opens the notes at the failing field and keeps the session.
-    if (queued || instruction.trim()) {
+    if (unsent) {
       const problem = reviewProblem();
       if (problem) {
         showReviewProblem(problem);
         return;
       }
     }
-    const question = queued
-      ? `End this review? Your ${queued} draft ${queued === 1 ? "note is" : "notes are"} sent first, then this window closes.`
-      : "End this review? This window closes and the session ends.";
+    const sent = [queued && `${queued} draft ${queued === 1 ? "note" : "notes"}`, `verdict, ${verdictWords(verdict)},`, instruction.trim() && "summary"]
+      .filter(Boolean).map((item, i) => (i ? `your ${item}` : item));
+    const question = unsent
+      ? `End this review? Your ${sent.length > 1 ? `${sent.slice(0, -1).join(", ")} and ${sent.at(-1)}` : sent[0]} ${sent.length > 1 ? "are" : "is"} sent first, then this window closes.`
+      : `End this review?${verdictCleared ? ` ${VERDICT_CLEARED}` : ""} This window closes and the session ends.`;
     if (!window.confirm(question)) return;
-    if ((queued || instruction.trim()) && !await submitReview()) return;
+    if (unsent && !await submitReview()) return;
     hold(true);
     try {
       setStatus("Ending the review…");
@@ -1583,6 +1603,13 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
     }
   }
 
+  // The cleared verdict is named until a verdict is chosen or it is dismissed.
+  const clearedNotice = (className: string) => (
+    <div class={className} role="status" data-testid="verdict-cleared">
+      <span>{VERDICT_CLEARED}</span>
+      <button type="button" aria-label="Dismiss cleared verdict notice" onClick={() => setVerdictNotice(false)}>Dismiss</button>
+    </div>
+  );
   const dismissSent = <button type="button" aria-label="Dismiss sent confirmation" onClick={() => setSentReview(null)}>Dismiss</button>;
 
   return (
@@ -1981,6 +2008,7 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
       <div class="cf-dock-body" data-testid="notes-body" ref={bodyRef}>
       {restoreNotice ? <div class="cf-restore" role="status" data-testid="restore-notice"><span>{restoreNotice}</span>
         <button type="button" onClick={() => setRestoreNotice(null)}>Dismiss</button></div> : null}
+      {verdictNotice && railVisible && !(sheetLayout() && !sheetExpanded) ? clearedNotice("cf-review-sent in-rail") : null}
       {sentReview && railVisible && !(sheetLayout() && !sheetExpanded) ? (
         <div class="cf-review-sent in-rail" role="status" data-testid="review-sent">
           <span>{sentReview} It is listed under Earlier feedback below.</span>
@@ -2148,9 +2176,9 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
               value={verdict}
               aria-invalid={verdictError ? "true" : undefined}
               aria-describedby={verdictError ? "cf-verdict-error" : undefined}
-              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictError(null); setInstructionError(null); }}
+              onChange={(e) => { setVerdict(e.currentTarget.value as ReviewVerdict); setVerdictCleared(false); setVerdictNotice(false); dropAgain(); setVerdictError(null); setInstructionError(null); }}
             >
-              <option value="" disabled>Choose a verdict</option>
+              <option value="">Choose a verdict</option>
               <option value="approve">Approve</option>
               <option value="approve_with_notes">Approve with notes</option>
               <option value="request_changes">Request changes</option>
@@ -2195,6 +2223,10 @@ export function Chrome({ config, documentRoot }: ChromeProps) {
           {dismissSent}
         </div>
       ) : null}
+
+      {/* With the notes closed it floats below the top bar, away from a
+          message at the foot of the window; open, the panel holds it. */}
+      {verdictNotice && !(railVisible && !(sheetLayout() && !sheetExpanded)) ? clearedNotice("cf-review-sent") : null}
 
       {toast ? (
         <div class="cf-toast on" role="status" data-testid="toast">
@@ -2438,7 +2470,8 @@ function visiblePart(rect: DOMRect): DOMRect | null {
 }
 
 interface Draft {
-  readonly revision: number;
+  /** A draft without one counts as older. */
+  readonly revision?: number;
   readonly notes: readonly PendingFeedback[];
   readonly verdict: ReviewVerdict | "";
   readonly instruction: string;
@@ -2446,11 +2479,13 @@ interface Draft {
   readonly editor?: { readonly body: string; readonly editingId: string | null; readonly pin: PendingPin | null } | null;
   /** The number of a review that was sent and not confirmed, and the revision and words it stands for. */
   readonly attempt?: { readonly fingerprint: string; readonly eventId: string } | null;
+  /** A verdict for an earlier revision was cleared and none chosen since; never the old verdict. */
+  readonly verdictCleared?: boolean;
 }
 
 /** Whether there is anything a reload must bring back. */
-function hasDraft({ notes, verdict, instruction, editor }: Draft): boolean {
-  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor);
+function hasDraft({ notes, verdict, instruction, editor, verdictCleared }: Draft): boolean {
+  return notes.length > 0 || verdict !== "" || instruction.trim() !== "" || Boolean(editor) || Boolean(verdictCleared);
 }
 
 /** Whether an editor's text is in no note: a new note with words, or an edit that differs from the saved note, emptied too. */
@@ -2491,13 +2526,30 @@ function clearDraft(sessionId: string): void {
   }
 }
 
+// True whether or not the service holds a review sent for the earlier revision.
+const VERDICT_CLEARED = "Your verdict for the earlier version does not count for this one.";
+const VERDICT_AGAIN = ` ${VERDICT_CLEARED} Choose it again.`;
+
+/** A text without the sentence about a cleared verdict; empty when it was only that. */
+function withoutAgain(text: string): string {
+  return text === VERDICT_AGAIN.trim() ? "" : text.replace(VERDICT_AGAIN, "");
+}
+
 function draftNotice(draft: Draft | null, revision: number): string | null {
   if (!draft) return null;
-  if (!draft.notes.length) return `Restored your unsent review${draft.revision === revision ? "" : ` from revision ${draft.revision}`}.`;
-  const count = `${draft.notes.length} unsent ${draft.notes.length === 1 ? "note" : "notes"}`;
-  return draft.revision === revision
-    ? `Restored ${count}.`
-    : `Restored ${count} from revision ${draft.revision}. A note on a block that changed may be refused when you submit; edit or remove it then.`;
+  // A draft that names no revision counts as older.
+  const older = draft.revision !== revision;
+  const from = older && Number.isSafeInteger(draft.revision) ? ` of revision ${draft.revision}` : "";
+  const again = (older && draft.verdict) || draft.verdictCleared ? VERDICT_AGAIN : "";
+  // A draft may have been sent with its receipt lost: the words say "your
+  // draft", never that it was not sent.
+  const restored = draft.notes.length || draft.instruction.trim() || draft.editor || (draft.verdict && !older);
+  if (!restored) return again.trim() || null;
+  if (!draft.notes.length) return `Restored your draft${from}.${again}`;
+  const count = `${draft.notes.length} ${draft.notes.length === 1 ? "note" : "notes"} from your draft`;
+  return older
+    ? `Restored ${count}${from}. A note on a block that changed may be refused when you submit; edit or remove it then.${again}`
+    : `Restored ${count}.${again}`;
 }
 
 function noteLimitMessage(limit: number): string {

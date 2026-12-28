@@ -31,26 +31,47 @@ const exportFallback = await readFile(join(webRoot, "src/export-fallback.css"), 
 const projectUtilityCss = ":root[data-cf-theme]{--cf-reading-measure:68ch;}";
 const applicationCsp = `default-src 'none'; script-src 'self' '${manifest.service.inline["present.prepaint"].csp_sha256}'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; font-src data:; img-src data: blob:; media-src data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 const reviewPosts = [];
-const server = createServer(async (request, response) => {
+// Faults of the fixture server while it answers; the check fails on any.
+const fixtureFaults = [];
+// The export modes this check opens, each with the text its page carries.
+const EXPORT_MODES = new Map([
+  ["system", { mode: "system", resolved: "light" }],
+  ["light", { mode: "light", resolved: "light" }],
+  ["dark", { mode: "dark", resolved: "dark" }],
+]);
+// Answers still being made; the check waits for them before it reads the faults.
+const runningAnswers = new Set();
+const answerRequest = async (request, response) => {
   try {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Each body is made before its headers are written, so a fault while
+    // making it is answered once, by the catch below.
     if (url.pathname === "/app") {
-      response.writeHead(200, {
-        "Content-Type": "text/html; charset=utf-8",
-        "Cache-Control": "no-store",
-        "Content-Security-Policy": applicationCsp,
-      });
       const fixture = url.searchParams.get("case");
       // The submit race needs room for four short notes and a body limit a
       // crop does not fit in, so fitting re-encodes it.
       const limits = fixture === "race" ? { max_notes: 4, max_text_utf16: 200, max_selector_utf16: 64, max_payload_bytes: 1500 }
         : fixture === "unsent" ? { max_text_utf16: 200 } : {};
-      response.end(fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits));
+      const html = fixtureHtml(["prose", "selection", "iframe"].includes(fixture), fixture === "selection", fixture === "iframe", limits);
+      response.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": applicationCsp,
+      });
+      response.end(html);
       return;
     }
     if (url.pathname === "/export") {
+      // The address only chooses one of the modes this check uses; the text
+      // written into the page comes from that list. An unknown mode is a fault.
+      // None means system; more than one is a fault, as an unknown one is.
+      const given = url.searchParams.getAll("mode");
+      if (given.length > 1) throw new Error("the export address names more than one mode");
+      const mode = EXPORT_MODES.get(given[0] ?? "system");
+      if (!mode) throw new Error("the export address names a mode this check does not use");
+      const html = exportFixture(mode);
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-      response.end(exportFixture(url.searchParams.get("mode") ?? "system"));
+      response.end(html);
       return;
     }
     if (url.pathname === "/sandbox/1/fixture") {
@@ -74,6 +95,7 @@ const server = createServer(async (request, response) => {
     }
     const asset = assets.get(url.pathname);
     if (asset) {
+      const body = await readFile(join(assetsRoot, asset.stored_path));
       response.writeHead(200, {
         "Content-Type": asset.media_type,
         "Content-Encoding": "br",
@@ -82,14 +104,15 @@ const server = createServer(async (request, response) => {
         Vary: "Accept-Encoding",
         "X-Content-Type-Options": "nosniff",
       });
-      response.end(await readFile(join(assetsRoot, asset.stored_path)));
+      response.end(body);
       return;
     }
     if (url.pathname === "/app/api/threads/list" && request.method === "POST") {
       const fixture = new URL(request.headers.referer ?? "/app", "http://127.0.0.1").searchParams.get("case");
       const feedback = JSON.parse(fixtureConfig(["prose","selection","iframe"].includes(fixture))).feedback;
+      const json = JSON.stringify({feedback,answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0});
       response.writeHead(200, {"Content-Type":"application/json"});
-      response.end(JSON.stringify({feedback,answers:[],replies:[],reopens:[],tombstones:[],acknowledged:[],omitted_older:0}));
+      response.end(json);
       return;
     }
     if (url.pathname === "/app/api/events/poll" && request.method === "POST") {
@@ -108,9 +131,24 @@ const server = createServer(async (request, response) => {
     response.writeHead(404, { "Content-Type": "text/plain" });
     response.end("not found");
   } catch (error) {
+    // A page that went away while it sent its request is no fault.
+    if (request.destroyed && error?.code === "ECONNRESET") return;
+    // Every other fault fails the check at its end, with its message.
+    const message = error instanceof Error ? error.message : String(error);
+    fixtureFaults.push(`${request.method} ${request.url}: ${message}`);
+    if (response.headersSent) {
+      response.destroy();
+      return;
+    }
+    // The page gets a fixed sentence; the message stays in fixtureFaults.
     response.writeHead(500, { "Content-Type": "text/plain" });
-    response.end(error instanceof Error ? error.message : "fixture error");
+    response.end("The fixture server could not answer this request.");
   }
+};
+const server = createServer((request, response) => {
+  const answer = answerRequest(request, response);
+  runningAnswers.add(answer);
+  void answer.finally(() => runningAnswers.delete(answer));
 });
 
 await new Promise((resolve, reject) => {
@@ -186,7 +224,6 @@ try {
     } finally { await closeOwned(name, other); }
   }
   await checkStaticExportModes(browser, origin);
-  process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
 } catch (error) {
   checkOutcome.failed = true;
   checkOutcome.error = error;
@@ -198,7 +235,15 @@ await cleanUpAfter(checkOutcome, async () => {
   await closeOwned("chromium", browser);
   await rm(browserHome, { recursive: true, force: true });
   await new Promise((resolve) => server.close(resolve));
+  // close() can end while an answer is still being made, so the faults are
+  // read once every running answer has settled. This ends: an asset read is
+  // a finite file read, the reviews body loop ends or throws once its
+  // connection is gone, which the closed browser and server ensure, and
+  // every other answer has no wait at all.
+  await Promise.allSettled([...runningAnswers]);
+  if (fixtureFaults.length) throw new Error(`The fixture server failed to answer: ${fixtureFaults.join("; ")}`);
 });
+process.stdout.write("cf-present browser checks passed: lazy paths, interactive and no-script modes, selection, figure blocks, zero CSP violations, axe, and 320 px reflow\n");
 
 async function checkSavedAppearance(browser, origin, engine) {
   for (const [key, saved, skin, face] of [
@@ -1316,8 +1361,7 @@ function escapeAttribute(value) {
   return value.replaceAll("&", "&amp;").replaceAll("\"", "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-function exportFixture(mode) {
-  const resolved = mode === "dark" ? "dark" : "light";
+function exportFixture({ mode, resolved }) {
   return `<!doctype html><html data-cf-theme="slate" data-cf-mode="${mode}" data-cf-mode-resolved="${resolved}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; frame-src 'self' blob:; form-action 'none'"><style>${sourceStyles}\n${exportFallback}</style></head><body><main id="cf-present-document"><h1>Static export</h1><iframe sandbox title="Static export sandbox" srcdoc="&lt;p&gt;Static export sandbox content&lt;/p&gt;"></iframe><iframe sandbox title="Static export attack" style="width:1px;height:1px;position:fixed;left:0;top:0;opacity:0" srcdoc="&lt;meta http-equiv='refresh' content='0;url=https://example.invalid/export-escape'&gt;&lt;img src='https://example.invalid/export-pixel.png'&gt;&lt;p&gt;Static export attack stayed local&lt;/p&gt;"></iframe></main></body></html>`;
 }
 
