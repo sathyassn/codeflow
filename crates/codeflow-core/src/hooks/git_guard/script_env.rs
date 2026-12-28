@@ -49,10 +49,11 @@ use super::{
     strip_reserved_words, word_readings,
 };
 
-/// Maximum script file size inspected (256 KiB). Non-binary text scripts larger
-/// than this cap have their prefix scanned first and fail closed if no
-/// violation is found in the prefix.
-const SCRIPT_INSPECT_LIMIT: usize = 256 * 1024;
+/// Maximum script file size inspected (1 MiB, raised from 256 KiB for test
+/// scripts of up to about 900 KB). Non-binary text scripts larger than this
+/// cap have their prefix scanned first and fail closed if no violation is
+/// found in the prefix.
+const SCRIPT_INSPECT_LIMIT: usize = 1024 * 1024;
 
 /// Maximum nested script recursion depth (`a.sh` invoking/sourcing `b.sh`).
 /// Unvisited non-binary scripts beyond this depth fail closed.
@@ -937,7 +938,9 @@ fn inspect_script_path(
             // trust (`blob == None`) nor the isolated-test exception may apply.
             let excused = !oversized
                 && (trust.is_landed(path, blob)
-                    || analysis::is_isolated_non_shell_test(path, lang, &tokens, &overrides));
+                    || analysis::is_isolated_non_shell_test(path, lang, &tokens, &overrides)
+                    || (analysis::is_null_device_non_shell_overrides(&overrides)
+                        && !hook_settings_outside_repository(exec_dir)));
             if !excused {
                 found_violation = true;
                 push_unique(violations, script_git_config_violation(shown, &first.var));
@@ -1023,7 +1026,9 @@ fn inspect_script_path(
             // prefix alone.
             let excused = !oversized
                 && (trust.is_landed(path, blob)
-                    || analysis::is_isolated_shell_test(path, &body, &config_overrides));
+                    || analysis::is_isolated_shell_test(path, &body, &config_overrides)
+                    || (analysis::is_null_device_shell_overrides(&body, &config_overrides)
+                        && !hook_settings_outside_repository(exec_dir)));
             if !excused {
                 found_violation = true;
                 push_unique(violations, script_git_config_violation(shown, var));
@@ -1172,6 +1177,32 @@ impl LandedTree {
     }
 }
 
+/// Whether a hook setting of the repository at `dir` (`core.hooksPath` or a
+/// `hook.*` key) comes from outside that repository: the user's or the
+/// machine's Git settings, or the command's own, read with their scope as
+/// Git reports it. `GIT_CONFIG_GLOBAL=/dev/null` or
+/// `GIT_CONFIG_SYSTEM=/dev/null` would switch such a setting off, so the
+/// null-device exception does not apply. A read that fails counts as yes.
+fn hook_settings_outside_repository(dir: &Path) -> bool {
+    let Ok(config) = crate::security::git_config::read(dir, &[], &Default::default()) else {
+        return true;
+    };
+    let Ok(keys) = config.keys() else {
+        return true;
+    };
+    keys.iter()
+        .filter(|key| {
+            let key = key.to_ascii_lowercase();
+            key == "core.hookspath" || key.starts_with("hook.")
+        })
+        .any(|key| {
+            config
+                .get_all(key)
+                .iter()
+                .any(|(scope, _, _)| !matches!(*scope, "local" | "worktree"))
+        })
+}
+
 fn push_unique(violations: &mut Vec<Violation>, violation: Violation) {
     if !violations
         .iter()
@@ -1198,7 +1229,10 @@ fn script_size_violation(shown: &str) -> Violation {
             "cannot verify script exceeding size limit: executed script `{shown}` exceeds {} KiB inspection cap",
             SCRIPT_INSPECT_LIMIT / 1024
         ),
-        "keep executed scripts within the 256 KiB inspection limit or run the Git operation directly",
+        &format!(
+            "keep executed scripts within the {} KiB inspection limit or run the Git operation directly",
+            SCRIPT_INSPECT_LIMIT / 1024
+        ),
     )
 }
 
@@ -2223,6 +2257,242 @@ mod tests {
         dir
     }
 
+    /// Runs `test` again in a child of this test binary whose user Git
+    /// settings are `global` and machine settings `system` (`None`: none);
+    /// returns `true` in that child, which then runs the test body.
+    fn in_git_settings_child(test: &str, global: Option<&str>, system: Option<&str>) -> bool {
+        const CHILD: &str = "CODEFLOW_SCRIPT_ENV_SETTINGS_CHILD";
+        if std::env::var(CHILD).as_deref() == Ok(test) {
+            return true;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                &format!("hooks::git_guard::script_env::tests::{test}"),
+                "--nocapture",
+                "--test-threads",
+                "1",
+            ])
+            .env(CHILD, test)
+            .env_remove("GIT_CONFIG_PARAMETERS")
+            .env_remove("GIT_CONFIG_COUNT");
+        match global {
+            Some(text) => {
+                let file = home.path().join("global-gitconfig");
+                std::fs::write(&file, text).unwrap();
+                command.env("GIT_CONFIG_GLOBAL", file);
+            }
+            None => {
+                command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+            }
+        }
+        match system {
+            Some(text) => {
+                let file = home.path().join("system-gitconfig");
+                std::fs::write(&file, text).unwrap();
+                command
+                    .env("GIT_CONFIG_SYSTEM", file)
+                    .env_remove("GIT_CONFIG_NOSYSTEM");
+            }
+            None => {
+                command.env("GIT_CONFIG_NOSYSTEM", "1");
+            }
+        }
+        let output = command.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
+    /// [`in_git_settings_child`] with the user's settings naming
+    /// `core.hooksPath`, as a machine whose hooks a guard installs there.
+    /// The null-device exception never applies, so these tests judge the
+    /// rules behind it.
+    fn with_user_hooks_path(test: &str) -> bool {
+        in_git_settings_child(test, Some("[core]\n\thooksPath = /opt/guard-hooks\n"), None)
+    }
+
+    /// Scripts that set `GIT_CONFIG_GLOBAL` or `GIT_CONFIG_SYSTEM` to the null
+    /// device, as test scripts do for git in throw-away folders.
+    const NULL_SHELL: &str = "#!/bin/sh\nexport GIT_CONFIG_GLOBAL=/dev/null\nexport GIT_CONFIG_SYSTEM=/dev/null\nexport GIT_CONFIG_NOSYSTEM=1\ngit init -q \"$1\"\ngit -C \"$1\" status\n";
+    const NULL_QUOTED: &str =
+        "#!/bin/bash\nGIT_CONFIG_GLOBAL=\"/dev/null\" GIT_CONFIG_SYSTEM='/dev/null' git status\n";
+    const NULL_PYTHON: &str = "import os, subprocess\nos.environ[\"GIT_CONFIG_GLOBAL\"] = os.devnull\nos.environ[\"GIT_CONFIG_SYSTEM\"] = \"/dev/null\"\nsubprocess.run([\"git\", \"status\"], check=True)\n";
+
+    fn null_device_rows(dir: &std::path::Path) -> Vec<&'static str> {
+        write_script(dir, "scripts/git-fixture.sh", NULL_SHELL);
+        write_script(dir, "scripts/quoted.sh", NULL_QUOTED);
+        write_script(dir, "helpers/gitenv.py", NULL_PYTHON);
+        vec![
+            "sh scripts/git-fixture.sh fixture",
+            "bash scripts/quoted.sh",
+            "python3 helpers/gitenv.py",
+        ]
+    }
+
+    /// 28 December 2026, case 8: with no hook setting from the user's or the
+    /// machine's Git settings, a script that sets `GIT_CONFIG_GLOBAL` or
+    /// `GIT_CONFIG_SYSTEM` to the null device passes, a hook path in the
+    /// repository's own settings included. Any other value or variable is
+    /// still refused.
+    #[test]
+    fn null_device_settings_pass_without_outside_hook_settings() {
+        if !in_git_settings_child(
+            "null_device_settings_pass_without_outside_hook_settings",
+            None,
+            None,
+        ) {
+            return;
+        }
+        let policy = GitPolicy::default();
+        let dir = tempfile::tempdir().unwrap();
+        let repo = git2::Repository::init(dir.path()).unwrap();
+        repo.config()
+            .unwrap()
+            .set_str("core.hooksPath", ".githooks")
+            .unwrap();
+        let mut wrong = Vec::new();
+        for cmd in null_device_rows(dir.path()) {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            if !report.violations.is_empty() {
+                wrong.push(format!("should pass: {cmd}: {:?}", report.violations));
+            }
+        }
+        for (file, body) in [
+            ("bad/temp.sh", "#!/bin/sh\nGIT_CONFIG_GLOBAL=/tmp/evil.cfg git status\n"),
+            ("bad/home.sh", "#!/bin/sh\nGIT_CONFIG_GLOBAL=\"$HOME/.gitconfig\" git status\n"),
+            ("bad/near.sh", "#!/bin/sh\nGIT_CONFIG_GLOBAL=/dev/null2 git status\n"),
+            ("bad/empty.sh", "#!/bin/sh\nGIT_CONFIG_GLOBAL= git status\n"),
+            ("bad/var.sh", "#!/bin/sh\nNULL=/dev/null\nGIT_CONFIG_GLOBAL=$NULL git status\n"),
+            ("bad/sub.sh", "#!/bin/sh\nGIT_CONFIG_GLOBAL=$(echo /dev/null) git status\n"),
+            ("bad/other.sh", "#!/bin/sh\nGIT_CONFIG=/dev/null git status\n"),
+            (
+                "bad/mixed.sh",
+                "#!/bin/sh\nexport GIT_CONFIG_SYSTEM=/dev/null\nGIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!sh' git x\n",
+            ),
+            (
+                "bad/path.py",
+                "import os, subprocess\nos.environ[\"GIT_CONFIG_GLOBAL\"] = os.path.join(\"/tmp\", \"cfg\")\nsubprocess.run([\"git\", \"status\"])\n",
+            ),
+            (
+                "bad/empty.py",
+                "import os, subprocess\nos.environ[\"GIT_CONFIG_GLOBAL\"] = \"\"\nsubprocess.run([\"git\", \"status\"])\n",
+            ),
+        ] {
+            write_script(dir.path(), file, body);
+            let cmd = if file.ends_with(".py") {
+                format!("python3 {file}")
+            } else {
+                format!("sh {file}")
+            };
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            if !policy_authority_blocks(&report.violations) {
+                wrong.push(format!("should refuse: {cmd}: {:?}", report.violations));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Case 8: a hook setting from the user's settings keeps the null-device
+    /// scripts refused, since the values would switch it off.
+    #[test]
+    fn null_device_settings_refused_with_a_user_hook_path() {
+        if !with_user_hooks_path("null_device_settings_refused_with_a_user_hook_path") {
+            return;
+        }
+        let policy = GitPolicy::default();
+        let dir = tempfile::tempdir().unwrap();
+        git2::Repository::init(dir.path()).unwrap();
+        for cmd in null_device_rows(dir.path()) {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "{cmd}: {:?}",
+                report.violations
+            );
+        }
+    }
+
+    /// Case 8: a hook command from the machine's settings keeps them refused
+    /// too.
+    #[test]
+    fn null_device_settings_refused_with_a_machine_hook() {
+        if !in_git_settings_child(
+            "null_device_settings_refused_with_a_machine_hook",
+            None,
+            Some("[hook \"guard\"]\n\tcommand = /opt/guard/check\n\tevent = pre-commit\n"),
+        ) {
+            return;
+        }
+        let policy = GitPolicy::default();
+        let dir = tempfile::tempdir().unwrap();
+        git2::Repository::init(dir.path()).unwrap();
+        for cmd in null_device_rows(dir.path()) {
+            let report = evaluate_report_at(cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                policy_authority_blocks(&report.violations),
+                "{cmd}: {:?}",
+                report.violations
+            );
+        }
+    }
+
+    /// 28 December 2026, case 11: a script of up to 1 MiB is read whole. The
+    /// time of the largest is measured on this (debug) build and must stay
+    /// well inside the guard's 20 second deadline; one byte over the limit is
+    /// refused, naming the limit.
+    #[test]
+    fn scripts_up_to_one_mebibyte_are_read_within_the_deadline() {
+        let policy = GitPolicy::default();
+        let dir = tempfile::tempdir().unwrap();
+        let shell_line = "if [ -n \"$x\" ]; then git -C \"$tmp\" status --short; fi # padding\n";
+        let python_line = "subprocess.run([\"git\", \"status\"], cwd=tmp, check=True)  # padding\n";
+        for (name, head, line, runner) in [
+            ("big/run.sh", "#!/bin/sh\ntmp=fixture\n", shell_line, "sh"),
+            (
+                "big/run.py",
+                "import subprocess\ntmp = 'fixture'\n",
+                python_line,
+                "python3",
+            ),
+        ] {
+            let mut body = head.to_string();
+            while body.len() + line.len() <= SCRIPT_INSPECT_LIMIT {
+                body.push_str(line);
+            }
+            write_script(dir.path(), name, &body);
+            let cmd = format!("{runner} {name}");
+            let started = std::time::Instant::now();
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            let elapsed = started.elapsed();
+            eprintln!("{cmd}: {} bytes judged in {elapsed:?}", body.len());
+            assert!(
+                report.violations.is_empty(),
+                "{cmd}: {:?}",
+                report.violations
+            );
+            assert!(elapsed.as_secs() < 10, "{cmd} took {elapsed:?}");
+            body.push_str(&"#".repeat(SCRIPT_INSPECT_LIMIT + 1 - body.len()));
+            body.push('\n');
+            write_script(dir.path(), name, &body);
+            let report = evaluate_report_at(&cmd, &ctx(&policy, "task/work"), dir.path());
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.message.contains("exceeds 1024 KiB inspection cap")),
+                "{cmd}: {:?}",
+                report.violations
+            );
+        }
+    }
+
     fn policy_authority_blocks(violations: &[crate::hooks::Violation]) -> bool {
         violations
             .iter()
@@ -2260,6 +2530,9 @@ mod tests {
 
     #[test]
     fn edited_untracked_and_unbound_scripts_stay_blocked() {
+        if !with_user_hooks_path("edited_untracked_and_unbound_scripts_stay_blocked") {
+            return;
+        }
         let repo = landed_repo(&[
             ("tools/agent_auth.py", DENYLIST_TOOL),
             ("tools/fixture_tool.py", FIXTURE_RUNNER),
@@ -2370,6 +2643,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_link_to_a_landed_script_is_judged_after_its_target() {
+        if !with_user_hooks_path("a_link_to_a_landed_script_is_judged_after_its_target") {
+            return;
+        }
         let repo = landed_repo(&[
             ("tests/fixture.sh", SHELL_FIXTURE),
             (
@@ -2410,6 +2686,9 @@ mod tests {
 
     #[test]
     fn landed_trust_needs_an_authority_and_keeps_other_findings() {
+        if !with_user_hooks_path("landed_trust_needs_an_authority_and_keeps_other_findings") {
+            return;
+        }
         let policy = GitPolicy::default();
 
         // A repository with no remote has no authority to trust.
@@ -2470,6 +2749,11 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)]
     fn isolated_test_git_config_global_allowed_and_adversarial_cases_refused() {
+        if !with_user_hooks_path(
+            "isolated_test_git_config_global_allowed_and_adversarial_cases_refused",
+        ) {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let policy = GitPolicy::default();
 
@@ -2613,7 +2897,7 @@ def test_bad(tmp_path):\n\
                 "tests/test_bad_other_var.py",
                 "import os, subprocess\n\
 def test_bad(tmp_path):\n\
-    env = {**os.environ, \"GIT_CONFIG_SYSTEM\": os.devnull}\n\
+    env = {**os.environ, \"GIT_CONFIG\": os.devnull}\n\
     subprocess.run([\"git\", \"init\", str(tmp_path / \"r\")], env=env, check=True)\n",
             ),
         ];
@@ -2989,6 +3273,9 @@ test_oversized() {\n\
     #[test]
     #[allow(clippy::too_many_lines)]
     fn isolated_test_requires_proven_temp_path_and_bound_operation() {
+        if !with_user_hooks_path("isolated_test_requires_proven_temp_path_and_bound_operation") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let policy = GitPolicy::default();
 
@@ -3316,6 +3603,11 @@ spawnSync('GIT_CONFIG_GLOBAL=/tmp/evil git status', { shell: true });\n",
     #[test]
     #[allow(clippy::too_many_lines)]
     fn isolated_test_requires_effective_git_dir_work_tree_and_setup_target() {
+        if !with_user_hooks_path(
+            "isolated_test_requires_effective_git_dir_work_tree_and_setup_target",
+        ) {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let policy = GitPolicy::default();
 
