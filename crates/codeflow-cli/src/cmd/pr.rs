@@ -46,16 +46,29 @@ enum PrCommand {
 type Check = Result<String, String>;
 
 pub fn run(args: &PrArgs, cwd: &Path) -> i32 {
+    use codeflow_core::terminal::{stdout_style, Line, Sign};
     let PrCommand::Preflight { strict, base, spec } = &args.command;
+    let style = stdout_style();
     let mode = if *strict { "STRICT" } else { "SHADOW" };
     println!("codeflow pr preflight [{mode}]");
     let mut findings = 0;
     let mut report = |name: &str, result: Check| match result {
-        Ok(detail) => println!("PASS {name} | {detail}"),
+        Ok(detail) => {
+            let mut line = Line::new();
+            line.token(&Sign::Approved.with_word("Passed", style));
+            line.text(&format!(" {name} | {detail}"));
+            println_line!(line);
+        }
         Err(detail) => {
             findings += 1;
-            let status = if *strict { "FAIL" } else { "SHADOW warning" };
-            println!("{status} {name} | {detail}");
+            let mut line = Line::new();
+            if *strict {
+                line.token(&Sign::Failed.token(style));
+            } else {
+                line.token(&Sign::NeedsYou.with_word("Shadow warning", style));
+            }
+            line.text(&format!(" {name} | {detail}"));
+            println_line!(line);
         }
     };
 

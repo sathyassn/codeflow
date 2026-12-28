@@ -414,12 +414,13 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
         ));
         return skipped_exit(&backlog);
     }
+    let style = codeflow_core::terminal::stdout_style();
     println!("{}", backlog.snapshot_line());
     for line in skipped_lines(&backlog) {
         println!("{line}");
     }
-    for line in mark_lines(&backlog) {
-        println!("{line}");
+    for line in mark_lines(&backlog, style) {
+        println_line!(line);
     }
     let listed = [
         State::Ready,
@@ -436,15 +437,17 @@ fn next(epic: Option<&str>, as_json: bool) -> i32 {
     }
     for state in listed {
         for entry in backlog.in_state(state) {
-            println!("{}", entry_line(entry));
+            println_line!(entry_line(entry, style));
         }
     }
     let active = backlog.in_state(State::Active).count();
     if active > 0 {
-        println!(
-            "{}: {active} (a visible branch carries the id); `codeflow status` lists them",
-            State::Active.label()
-        );
+        let mut line = codeflow_core::terminal::Line::new();
+        line.token(&State::Active.token(style));
+        line.text(&format!(
+            ": {active} (a visible branch carries the id); `codeflow status` lists them"
+        ));
+        println_line!(line);
     }
     skipped_exit(&backlog)
 }
@@ -478,14 +481,13 @@ fn skipped_lines(backlog: &Backlog) -> Vec<String> {
         .collect()
 }
 
-fn entry_line(entry: &Entry) -> String {
+fn entry_line(entry: &Entry, style: codeflow_core::terminal::Style) -> codeflow_core::terminal::Line {
     use codeflow_core::git::{display_message, display_text};
     let scope = entry.epic_id.as_deref().unwrap_or("standalone");
     // A title is record text and a target a branch name: shown escaped,
     // with a further line of either indented (TSK-388).
-    let mut line = format!(
-        "{}: {} {} ({scope} -> {})",
-        entry.state.label(),
+    let mut rest = format!(
+        ": {} {} ({scope} -> {})",
         entry.task_id,
         display_message(&entry.title),
         display_text(&entry.target)
@@ -496,7 +498,7 @@ fn entry_line(entry: &Entry) -> String {
         (own, Some(lifted)) => {
             let own = own.map_or_else(|| "no place".to_string(), |own| format!("place {own}"));
             let _ = write!(
-                line,
+                rest,
                 "; {own}, lent place {} by {} ({})",
                 lifted.place,
                 lifted.task_id,
@@ -504,7 +506,7 @@ fn entry_line(entry: &Entry) -> String {
             );
         }
         (Some(place), None) => {
-            let _ = write!(line, "; place {place}");
+            let _ = write!(rest, "; place {place}");
         }
         (None, None) => {}
     }
@@ -514,11 +516,11 @@ fn entry_line(entry: &Entry) -> String {
         } else {
             "open tasks wait"
         };
-        let _ = write!(line, "; {waiting} {noun}");
+        let _ = write!(rest, "; {waiting} {noun}");
     }
     if let Some(carried) = &entry.order.first {
         let _ = write!(
-            line,
+            rest,
             "\n         first: {}, by {} (named by the caller): {}",
             carried.task_id,
             display_message(&carried.mark.by),
@@ -526,54 +528,67 @@ fn entry_line(entry: &Entry) -> String {
         );
     }
     if !entry.reason.is_empty() {
-        line.push_str("\n         ");
-        line.push_str(&display_message(&entry.reason));
+        rest.push_str("\n         ");
+        rest.push_str(&display_message(&entry.reason));
     }
     if !entry.branches.is_empty() {
-        line.push_str("\n         branch: ");
+        rest.push_str("\n         branch: ");
         // The backlog holds claim branches in display form already.
-        line.push_str(&entry.branches.join(", "));
+        rest.push_str(&entry.branches.join(", "));
     }
     if !entry.landed_branches.is_empty() {
-        line.push_str("\n         merged branch: ");
-        line.push_str(&entry.landed_branches.join(", "));
-        line.push_str("\n         next: ");
-        line.push_str(&readiness::landed_status_command(&entry.task_id));
+        rest.push_str("\n         merged branch: ");
+        rest.push_str(&entry.landed_branches.join(", "));
+        rest.push_str("\n         next: ");
+        rest.push_str(&readiness::landed_status_command(&entry.task_id));
     }
     for branch in &entry.informational_branches {
-        line.push_str("\n         ");
-        line.push_str(&codeflow_core::git::display_output(branch));
+        rest.push_str("\n         ");
+        rest.push_str(&codeflow_core::git::display_output(branch));
     }
+    let mut line = codeflow_core::terminal::Line::new();
+    line.token(&entry.state.token(style));
+    line.text(&rest);
     line
 }
 
 /// The lines naming the `first` mark that counts, what it cannot lift, and
 /// every mark that does not count with why.
-fn mark_lines(backlog: &Backlog) -> Vec<String> {
+fn mark_lines(
+    backlog: &Backlog,
+    style: codeflow_core::terminal::Style,
+) -> Vec<codeflow_core::terminal::Line> {
     use codeflow_core::git::display_message;
     let mut lines = Vec::new();
     if let Some(first) = &backlog.first {
-        let mut line = format!(
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text(&format!(
             "First: {}, by {} (named by the caller), at {}: {}",
             first.task_id,
             display_message(&first.mark.by),
             first.mark.at,
             display_message(&first.mark.reason)
-        );
+        ));
         if first.state != State::Ready {
-            let _ = write!(line, " ({} is {})", first.task_id, first.state.label());
+            line.text(&format!(" ({} is ", first.task_id));
+            line.token(&first.state.token(style));
+            line.text(")");
         }
         lines.push(line);
-        lines.push(format!(
+        let mut decided = codeflow_core::terminal::Line::new();
+        decided.text(&format!(
             "       chosen because: {}",
             display_message(&first.decided)
         ));
+        lines.push(decided);
         for wait in &first.outside {
-            lines.push(format!(
+            let mut wait_line = codeflow_core::terminal::Line::new();
+            wait_line.text(&format!(
                 "       waits outside the records: {}: {}",
                 wait.task_id,
                 display_message(&wait.reason)
             ));
+            lines.push(wait_line);
         }
     }
     for ignored in &backlog.ignored_marks {
@@ -585,11 +600,13 @@ fn mark_lines(backlog: &Backlog) -> Vec<String> {
                 display_message(&mark.reason)
             )
         });
-        lines.push(format!(
+        let mut ignored_line = codeflow_core::terminal::Line::new();
+        ignored_line.text(&format!(
             "Ignored mark: {}{by}; ignored because {}",
             ignored.task_id,
             display_message(&ignored.why)
         ));
+        lines.push(ignored_line);
     }
     lines
 }

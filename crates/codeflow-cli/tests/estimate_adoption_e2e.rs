@@ -223,7 +223,7 @@ fn fresh_standard_install_teaches_derived_outcomes_within_reading_guidelines() {
     let reading = project.run(&["doctor", "--check", "reading"]);
     let reading = String::from_utf8_lossy(&reading.stdout).into_owned();
     assert!(
-        reading.starts_with("ok    reading: within guidelines"),
+        reading.starts_with("ok Passed  reading: within guidelines"),
         "{reading}"
     );
     let outcomes = project.run(&["estimate", "outcomes"]);

@@ -2093,7 +2093,7 @@ fn a_fresh_standard_project_loads_the_kernel_reaches_a_trigger_and_reports_sizes
     let clean = output_text(&fresh_report);
     assert_eq!(fresh_report.status.code(), Some(0), "{clean}");
     assert!(
-        clean.starts_with("ok    reading: within guidelines:"),
+        clean.starts_with("ok Passed  reading: within guidelines:"),
         "{clean}"
     );
     assert!(!clean.contains("installed read edges differ"), "{clean}");
@@ -2105,7 +2105,7 @@ fn a_fresh_standard_project_loads_the_kernel_reaches_a_trigger_and_reports_sizes
     let report = output_text(&out);
     assert_eq!(out.status.code(), Some(0), "{report}");
     assert!(
-        report.contains("note  reading: above guideline: cf-herdr "),
+        report.contains("- Note  reading: above guideline: cf-herdr "),
         "{report}"
     );
     assert!(report.contains("of 500 lines ("), "{report}");
@@ -2184,7 +2184,7 @@ fn a_fresh_standard_project_carries_the_uncertainty_guidance_on_its_trigger() {
     let text = output_text(&report);
     assert_eq!(report.status.code(), Some(0), "{text}");
     assert!(
-        text.starts_with("ok    reading: within guidelines:"),
+        text.starts_with("ok Passed  reading: within guidelines:"),
         "{text}"
     );
 

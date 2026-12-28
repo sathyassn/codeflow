@@ -256,7 +256,7 @@ fn the_report_counts_changes_reviews_and_refusals_over_a_window() {
     assert_counts(&text);
     assert!(
         text.contains(
-            "Review rounds per pull request: 1.50 over the 2 pull requests with host review data; unknown for the other 5"
+            "Review rounds per pull request: 1.50 over the 2 pull requests with host review data; ? Unknown for the other 5"
         ),
         "{text}"
     );
@@ -280,7 +280,7 @@ fn a_failing_host_prints_unknown_and_keeps_the_local_counts() {
     assert_counts(&text);
     assert!(
         text.contains(
-            "Review rounds per pull request: unknown (the host call failed: `gh` failed: HTTP 502: Bad Gateway)"
+            "Review rounds per pull request: ? Unknown (the host call failed: `gh` failed: HTTP 502: Bad Gateway)"
         ),
         "{text}"
     );
@@ -289,7 +289,7 @@ fn a_failing_host_prints_unknown_and_keeps_the_local_counts() {
     assert_counts(&text);
     assert!(
         text.contains(
-            "Review rounds per pull request: unknown (the host call failed: `gh` did not start"
+            "Review rounds per pull request: ? Unknown (the host call failed: `gh` did not start"
         ),
         "{text}"
     );
@@ -306,7 +306,7 @@ fn a_failing_host_prints_unknown_and_keeps_the_local_counts() {
     ));
     assert!(
         text.contains(
-            "Review rounds per pull request: unknown (the host holds no submitted review for these 7 pull requests)"
+            "Review rounds per pull request: ? Unknown (the host holds no submitted review for these 7 pull requests)"
         ),
         "{text}"
     );
@@ -321,7 +321,7 @@ fn refusals_before_recording_began_are_unknown() {
     let text = stdout(&report(fixture.root(), Some(gh.path()), &["--prs", "1..7"]));
     assert!(
         text.contains(
-            "Refusals hit by this clone's hooks and guards: unknown (this clone has recorded none;"
+            "Refusals hit by this clone's hooks and guards: ? Unknown (this clone has recorded none;"
         ),
         "{text}"
     );
@@ -329,7 +329,7 @@ fn refusals_before_recording_began_are_unknown() {
     let text = stdout(&report(fixture.root(), Some(gh.path()), &["--prs", "1..7"]));
     assert!(
         text.contains(
-            "unknown (this clone began recording at 2026-09-12T00:00:00Z, after this window)"
+            "? Unknown (this clone began recording at 2026-09-12T00:00:00Z, after this window)"
         ),
         "{text}"
     );
@@ -337,7 +337,7 @@ fn refusals_before_recording_began_are_unknown() {
     let text = stdout(&report(fixture.root(), Some(gh.path()), &["--prs", "1..7"]));
     assert!(
         text.contains(&format!(
-            "1 since recording began at {}, inside the window; earlier refusals are unknown (git-guard 1)",
+            "1 since recording began at {}, inside the window; earlier refusals are ? Unknown (git-guard 1)",
             at(25)
         )),
         "{text}"

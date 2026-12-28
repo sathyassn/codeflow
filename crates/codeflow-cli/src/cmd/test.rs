@@ -135,32 +135,43 @@ fn setup_conflict(args: &TestArgs) -> Option<&'static str> {
     }
 }
 
-fn print_target(r: &codeflow_core::testing::gate::GateTargetResult) {
+fn print_target(
+    r: &codeflow_core::testing::gate::GateTargetResult,
+    style: codeflow_core::terminal::Style,
+) {
+    use codeflow_core::terminal::{Line, Sign};
     let left = r
         .supervision
         .as_ref()
         .map_or(&[][..], |info| info.cleanup_not_complete.as_slice());
-    let verdict = if r.passed() && !left.is_empty() {
-        "ok, clean-up not complete".to_string()
+    let (token, suffix) = if r.passed() && !left.is_empty() {
+        (
+            Sign::NeedsYou.with_word("Passed", style),
+            ", clean-up not complete".to_string(),
+        )
     } else if r.passed() {
-        "ok".to_string()
+        (Sign::Approved.with_word("Passed", style), String::new())
     } else {
-        r.supervision
+        let detail = r
+            .supervision
             .as_ref()
             .filter(|info| info.status == r.status)
-            .map_or_else(
-                || r.status.label().to_string(),
-                codeflow_core::testing::runner::deadline::Supervision::detail,
-            )
+            .map(codeflow_core::testing::runner::deadline::Supervision::detail)
+            .filter(|detail| detail != r.status.label())
+            .map(|detail| format!(": {detail}"))
+            .unwrap_or_default();
+        (r.status.token(style), detail)
     };
     // A target name is checkout text, shown as one line after a
     // fixed label (TSK-388).
-    println!(
-        "target {}: {verdict} (exit {}, {} ms)",
-        codeflow_core::git::display_text(&r.name),
-        r.exit_code,
-        r.duration_ms
-    );
+    let mut line = Line::new();
+    line.text(&format!("target {}: ", codeflow_core::git::display_text(&r.name)));
+    line.token(&token);
+    line.text(&format!(
+        "{suffix} (exit {}, {} ms)",
+        r.exit_code, r.duration_ms
+    ));
+    println_line!(line);
     for detail in left {
         println!(
             "  clean-up not complete: {}",
@@ -249,23 +260,29 @@ pub fn run(args: &TestArgs) -> i32 {
             complete,
             ..
         }) => {
+            use codeflow_core::terminal::{stdout_style, Line, Sign};
+            let style = stdout_style();
             for result in &results {
-                print_target(result);
+                print_target(result, style);
             }
             print_coverage_report(&coverage);
             let verdict = if !passed {
-                "FAILED"
+                Sign::Failed.token(style)
             } else if results.is_empty() || !skipped.is_empty() {
-                "not complete"
+                Sign::NeedsYou.with_word("Not complete", style)
             } else {
-                "passed"
+                Sign::Approved.with_word("Passed", style)
             };
-            println!(
-                "test gate: {verdict} (executed {}; skipped {}{})",
+            let mut summary = Line::new();
+            summary.text("test gate: ");
+            summary.token(&verdict);
+            summary.text(&format!(
+                " (executed {}; skipped {}{})",
                 results.len(),
                 skipped.len(),
                 evidence_suffix(results.len(), skipped.len(), complete)
-            );
+            ));
+            println_line!(summary);
             if passed && args.strict && (results.is_empty() || evidence_skipped > 0) {
                 2
             } else {
@@ -338,10 +355,16 @@ fn nothing_ran(args: &TestArgs, reason: &str) -> i32 {
     // `--strict` exits non-zero so a scripted/unattended caller cannot
     // mistake "ran nothing" for "passed".
     eprintln!("==============================================================");
-    eprintln!(
-        "WARNING: codeflow test had nothing to run — {reason}.",
-        reason = crate::cmd::shown(&reason)
+    let mut warn_line = codeflow_core::terminal::Line::new();
+    warn_line.token(
+        &codeflow_core::terminal::Sign::NeedsYou
+            .with_word("Warning", codeflow_core::terminal::stderr_style()),
     );
+    warn_line.text(&format!(
+        ": codeflow test had nothing to run: {}.",
+        crate::cmd::shown(&reason)
+    ));
+    eprintln_line!(warn_line);
     eprintln!("test gate: executed 0; skipped 0; not complete");
     eprintln!("         No tests were executed. This is NOT a green test run.");
     if let Some(config) = &args.config {
@@ -452,19 +475,25 @@ fn print_failure(r: &codeflow_core::testing::gate::GateTargetResult) {
 /// Print the parsed failure summary (counts + failing test IDs + `file:line`)
 /// for a failed target, above its raw stdout/stderr.
 fn print_failure_report(report: &FailureReport) {
+    use codeflow_core::terminal::{stderr_style, Line, Sign};
+    let fail_tok = Sign::Failed.token(stderr_style());
     eprintln!(
         "  {} passed, {} failed, {} skipped ({} total)",
         report.passed, report.failed, report.skipped, report.total
     );
     for f in &report.failures {
+        let mut line = Line::new();
+        line.text("  ");
+        line.token(&fail_tok);
         match &f.location {
-            Some(loc) => eprintln!(
-                "  FAILED {} ({})",
+            Some(loc) => line.text(&format!(
+                " {} ({})",
                 codeflow_core::git::display_text(&f.id),
                 crate::cmd::shown(loc)
-            ),
-            None => eprintln!("  FAILED {}", codeflow_core::git::display_text(&f.id)),
-        }
+            )),
+            None => line.text(&format!(" {}", codeflow_core::git::display_text(&f.id))),
+        };
+        eprintln_line!(line);
         if let Some(msg) = &f.message {
             eprintln!("         {}", crate::cmd::shown(msg));
         }

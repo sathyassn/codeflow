@@ -90,7 +90,7 @@ fn doctor_and_status_name_a_ref_git_calls_broken_and_never_call_it_damage() {
 
     let healthy = cli(root, &["doctor", "--check", "repo-integrity"]);
     assert!(!healthy.contains("unreadable"), "{healthy}");
-    assert!(!healthy.contains("warn  repo-integrity"), "{healthy}");
+    assert!(!healthy.contains("! Warning  repo-integrity"), "{healthy}");
 
     if !refuse(&loose) {
         return;
@@ -128,7 +128,7 @@ fn doctor_and_status_name_a_ref_git_calls_broken_and_never_call_it_damage() {
         assert!(!report.contains("pack-refs"), "{surface}: {report}");
         assert!(!report.contains("corrupt"), "{surface}: {report}");
     }
-    assert!(doctor.contains("warn  repo-integrity"), "{doctor}");
+    assert!(doctor.contains("! Warning  repo-integrity"), "{doctor}");
 
     // Restored, nothing is named again.
     let healed = cli(root, &["doctor", "--check", "repo-integrity"]);
@@ -156,7 +156,7 @@ fn a_refused_tracked_file_is_named_and_asks_nothing() {
     );
     assert!(doctor.contains("the file names can stay"), "{doctor}");
     assert!(!doctor.contains("unreadable ref:"), "{doctor}");
-    assert!(!doctor.contains("warn  repo-integrity"), "{doctor}");
+    assert!(!doctor.contains("! Warning  repo-integrity"), "{doctor}");
     // `status` runs often, so it does not open every tracked file.
     assert!(!status.contains("unreadable"), "{status}");
 }

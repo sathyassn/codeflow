@@ -269,7 +269,7 @@ fn feedback_status_moves_only_by_the_transition_table() {
         ),
         "placed",
     );
-    assert!(placed.contains("FB-001  received -> placed"), "{placed}");
+    assert!(placed.contains("FB-001  o Received -> [ ] placed"), "{placed}");
     ok(
         &codeflow(
             &root,

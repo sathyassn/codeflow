@@ -365,27 +365,27 @@ A pin left out keeps the edge unmet.
   reasons from the refs as last fetched. A task whose branch has landed with
   work beyond its own record while the record is open is `landed`, never
   `ready` (TSK-1038).
-- Each state has one key for programs and one label for people, both in
-  `crates/codeflow-core/src/state_words.json`. Text output of `work next`,
-  `status`, `orient` and `estimate outcomes` prints the label; `--json`, record
-  files and command arguments keep the key. The labels were settled on
-  2026-12-23:
+- Each state has one key for programs and one cf-ui sign and label for people,
+  backed by `ui/look/states.json` and `ui/look/terminal.json` (embedded under
+  `crates/codeflow-core/src/look/` and pinned by a contract test). Text output
+  of `work next`, `status`, `orient`, and `estimate outcomes` prints the sign
+  and label (coloured on a colour terminal when `NO_COLOR` is unset or empty,
+  and in plain ASCII with zero escape bytes otherwise); `--json`, Markdown,
+  record files, and command arguments keep the key:
 
   | Key | Label |
   |---|---|
-  | `ready` | Ready |
+  | `ready` | To do |
   | `active`, in a record `in_progress` | In progress |
-  | `waiting` | Waiting |
-  | `blocked` | Blocked |
-  | `landed` | Merged, not closed |
+  | `waiting` | Waiting for others |
+  | `blocked` | On hold |
+  | `landed` | Merged |
   | `complete` | Done |
   | `cancelled` | Cancelled |
   | `invalid` | Record error |
 
-  The file also holds the labels for boards and agent sessions, which no
-  command prints yet. `status` counts what the records say on its `work (as
-  recorded)` line and the derived states on its `tasks` line, so one word can
-  show two numbers there.
+  `status` counts what the records say on its `work (as recorded)` line and the
+  derived states on its `tasks` line, so one word can show two numbers there.
 - `work claim` fetches, refuses a task a visible branch already carries, and
   pushes `task/TSK-NNN-<slug>` as an advisory claim.
 - Claim selects the live target tip and records its base in Git

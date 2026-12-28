@@ -257,17 +257,28 @@ impl fmt::Display for Report {
 }
 
 impl Report {
-    /// The text as a block for a terminal: each `writeln!` is one line
-    /// under the block rule, so a quoted value cannot start a line of its
-    /// own (TSK-388).
+    /// The text as a block for a terminal in plain form (zero escape bytes):
+    /// each line passes the block rule (TSK-388).
     #[must_use]
     pub fn block(&self) -> crate::git::TextBlock {
-        let mut block = crate::git::TextBlock::new();
-        let _ = self.write_block(&mut block);
+        self.styled_block(crate::terminal::Style::Plain)
+            .to_text_block()
+    }
+
+    /// The report styled with cf-ui signs, state words, and colours for
+    /// `style`.
+    #[must_use]
+    pub fn styled_block(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
+        let mut block = crate::terminal::StyledBlock::new();
+        let _ = self.write_styled_block(&mut block, style);
         block
     }
 
-    fn write_block(&self, f: &mut crate::git::TextBlock) -> fmt::Result {
+    fn write_styled_block(
+        &self,
+        f: &mut crate::terminal::StyledBlock,
+        style: crate::terminal::Style,
+    ) -> fmt::Result {
         match &self.window {
             Window::Numbers { first, last } => {
                 writeln!(f, "Ceremony report: pull requests {first} to {last}")?;
@@ -292,7 +303,7 @@ impl Report {
                 "  no merged pull request in this clone's refs is in the window"
             )?;
             writeln!(f)?;
-            return self.fmt_measures(f);
+            return self.fmt_measures(f, style);
         };
         writeln!(
             f,
@@ -335,62 +346,80 @@ impl Report {
             writeln!(f, "  Record status pull requests: {}", numbers.join(", "))?;
         }
         writeln!(f)?;
-        self.fmt_measures(f)
+        self.fmt_measures(f, style)
     }
 }
 
 impl Report {
-    fn fmt_measures(&self, f: &mut crate::git::TextBlock) -> fmt::Result {
-        write!(f, "Review rounds per pull request: ")?;
-        match &self.reviews {
-            Reviews::NotAsked => writeln!(f, "unknown (no pull request to ask about)")?,
-            Reviews::Unknown(why) => writeln!(f, "unknown ({why})")?,
-            Reviews::Known(rounds) => {
-                let total: u64 = rounds.values().sum();
-                let known = rounds.len();
-                #[allow(clippy::cast_precision_loss)]
-                let mean = total as f64 / known as f64;
-                let missing = self.prs.len().saturating_sub(known);
-                write!(
-                    f,
-                    "{mean:.2} over the {known} pull requests with host review data"
-                )?;
-                if missing > 0 {
-                    write!(f, "; unknown for the other {missing}")?;
+    fn fmt_measures(
+        &self,
+        f: &mut crate::terminal::StyledBlock,
+        style: crate::terminal::Style,
+    ) -> fmt::Result {
+        let unknown_tok = crate::terminal::Sign::Unknown.token(style);
+        f.line(|line| {
+            line.text("Review rounds per pull request: ");
+            match &self.reviews {
+                Reviews::NotAsked => {
+                    line.token(&unknown_tok);
+                    line.text(" (no pull request to ask about)");
                 }
-                writeln!(f)?;
+                Reviews::Unknown(why) => {
+                    line.token(&unknown_tok);
+                    line.text(&format!(" ({why})"));
+                }
+                Reviews::Known(rounds) => {
+                    let total: u64 = rounds.values().sum();
+                    let known = rounds.len();
+                    #[allow(clippy::cast_precision_loss)]
+                    let mean = total as f64 / known as f64;
+                    let missing = self.prs.len().saturating_sub(known);
+                    line.text(&format!(
+                        "{mean:.2} over the {known} pull requests with host review data"
+                    ));
+                    if missing > 0 {
+                        line.text("; ");
+                        line.token(&unknown_tok);
+                        line.text(&format!(" for the other {missing}"));
+                    }
+                }
             }
-        }
-        write!(f, "Refusals hit by this clone's hooks and guards: ")?;
-        match &self.refusals {
-            Refusals::Unknown(why) => writeln!(f, "unknown ({why})"),
-            Refusals::Counted {
-                by_plane,
-                partial_since,
-            } => {
-                let total: usize = by_plane.values().sum();
-                write!(f, "{total}")?;
-                if let Some(since) = partial_since {
-                    write!(
-                        f,
-                        " since recording began at {since}, inside the window; earlier refusals are unknown"
-                    )?;
+        });
+        f.line(|line| {
+            line.text("Refusals hit by this clone's hooks and guards: ");
+            match &self.refusals {
+                Refusals::Unknown(why) => {
+                    line.token(&unknown_tok);
+                    line.text(&format!(" ({why})"));
                 }
-                if !by_plane.is_empty() {
-                    let planes: Vec<String> = by_plane
-                        .iter()
-                        .map(|(plane, count)| format!("{plane} {count}"))
-                        .collect();
-                    write!(f, " ({})", planes.join(", "))?;
+                Refusals::Counted {
+                    by_plane,
+                    partial_since,
+                } => {
+                    let total: usize = by_plane.values().sum();
+                    line.text(&format!("{total}"));
+                    if let Some(since) = partial_since {
+                        line.text(&format!(
+                            " since recording began at {since}, inside the window; earlier refusals are "
+                        ));
+                        line.token(&unknown_tok);
+                    }
+                    if !by_plane.is_empty() {
+                        let planes: Vec<String> = by_plane
+                            .iter()
+                            .map(|(plane, count)| format!("{plane} {count}"))
+                            .collect();
+                        line.text(&format!(" ({})", planes.join(", ")));
+                    }
                 }
-                writeln!(f)
             }
-        }
+        });
+        Ok(())
     }
 }
 
 fn table_row(
-    f: &mut crate::git::TextBlock,
+    f: &mut crate::terminal::StyledBlock,
     kind: &str,
     prs: usize,
     changes: Option<usize>,

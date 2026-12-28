@@ -338,14 +338,14 @@ fn sequential_start_lines_precede_each_target_and_stdout_is_unchanged() {
     let lines: Vec<&str> = stdout.lines().collect();
     assert_eq!(lines.len(), 3, "stdout: {stdout}");
     assert!(
-        lines[0].starts_with("target first: ok (exit 0, "),
+        lines[0].starts_with("target first: ok Passed (exit 0, "),
         "{stdout}"
     );
     assert!(
-        lines[1].starts_with("target second: ok (exit 0, "),
+        lines[1].starts_with("target second: ok Passed (exit 0, "),
         "{stdout}"
     );
-    assert_eq!(lines[2], "test gate: passed (executed 2; skipped 0)");
+    assert_eq!(lines[2], "test gate: ok Passed (executed 2; skipped 0)");
     assert!(
         !stdout.contains("[codeflow test]"),
         "start lines stay off stdout"
@@ -2091,7 +2091,7 @@ fn a_tracked_path_that_is_not_utf8_does_not_stop_the_gate() {
     let home = tempfile::tempdir().unwrap();
     let output = run(dir.path(), home.path(), &["test"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("test gate: passed"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("test gate: ok Passed"));
 }
 
 /// A target that runs until a `release` file appears, on every platform.
@@ -2132,7 +2132,7 @@ fn a_gate_takes_a_slot_through_the_identity_check_beside_a_contender() {
     assert!(holder.wait().unwrap().success(), "the holder's gate passes");
     let next = run(repo.path(), home.path(), &["test", "--mode", "essential"]);
     assert!(next.status.success(), "{}", stderr(&next));
-    assert!(String::from_utf8_lossy(&next.stdout).contains("test gate: passed"));
+    assert!(String::from_utf8_lossy(&next.stdout).contains("test gate: ok Passed"));
 }
 
 #[cfg(unix)]
@@ -2442,7 +2442,7 @@ fn reserve_refuses_when_the_holder_record_cannot_be_written() {
     );
     // A warning, as for every other unwritable gate folder.
     assert!(
-        report.contains("warn  permissions:") && report.contains("locks: Permission denied"),
+        report.contains("! Warning  permissions:") && report.contains("locks: Permission denied"),
         "{report}"
     );
 }

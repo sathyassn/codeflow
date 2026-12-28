@@ -405,7 +405,19 @@ impl StepGuard {
                             compared_range()
                         ));
                         emit_progress(&violation.render("ci"));
-                        emit_progress("codeflow ci: FAILED — 1 blocking, 0 warning(s)");
+                        let mut failed_line = codeflow_core::terminal::Line::new();
+                        failed_line.text("codeflow ci: ");
+                        failed_line.token(
+                            &codeflow_core::terminal::Sign::Failed
+                                .token(codeflow_core::terminal::stderr_style()),
+                        );
+                        failed_line.text(": 1 blocking, 0 warning(s)");
+                        {
+                            use std::io::Write as _;
+                            let mut err = std::io::stderr().lock();
+                            let _ = term_writeln_line!(err, failed_line);
+                            let _ = err.flush();
+                        }
                         if let Some(out) = out_path.as_deref() {
                             write_blocking_rules(
                                 out,
@@ -2832,30 +2844,64 @@ fn report(tagged: &[TaggedViolation], ran: &[&str], skipped: &[&str]) -> i32 {
 
     if violations.is_empty() {
         if skipped.is_empty() {
-            println!("codeflow ci: clean — {} check(s) passed", ran.join(", "));
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text("codeflow ci: ");
+            line.token(
+                &codeflow_core::terminal::Sign::Approved
+                    .with_word("Passed", codeflow_core::terminal::stdout_style()),
+            );
+            line.text(&format!(": {} check(s) passed", ran.join(", ")));
+            println_line!(line);
         } else {
             let ran_desc = if ran.is_empty() {
                 "none".to_string()
             } else {
                 ran.join(", ")
             };
-            eprintln!(
-                "codeflow ci: no violations in the checks that ran ({ran_desc}) — skipped: {}",
-                skipped.join(", ")
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text("codeflow ci: ");
+            line.token(
+                &codeflow_core::terminal::Sign::NeedsYou
+                    .with_word("Warning", codeflow_core::terminal::stderr_style()),
             );
+            line.text(&format!(
+                ": no violations in the checks that ran ({ran_desc}); skipped: {}",
+                skipped.join(", ")
+            ));
+            eprintln_line!(line);
         }
     } else if blocking {
-        eprintln!("codeflow ci: FAILED — {blocks} blocking, {warnings} warning(s)");
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::Failed.token(codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(": {blocks} blocking, {warnings} warning(s)"));
+        eprintln_line!(line);
     } else if skipped.is_empty() {
-        eprintln!(
-            "codeflow ci: {warnings} warning(s) only; proceeding (checks run: {})",
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::NeedsYou
+                .with_word("Warning", codeflow_core::terminal::stderr_style()),
+        );
+        line.text(&format!(
+            ": {warnings} warning(s) only; proceeding (checks run: {})",
             ran.join(", ")
-        );
+        ));
+        eprintln_line!(line);
     } else {
-        eprintln!(
-            "codeflow ci: {warnings} warning(s); skipped: {}",
-            skipped.join(", ")
+        let mut line = codeflow_core::terminal::Line::new();
+        line.text("codeflow ci: ");
+        line.token(
+            &codeflow_core::terminal::Sign::NeedsYou
+                .with_word("Warning", codeflow_core::terminal::stderr_style()),
         );
+        line.text(&format!(
+            ": {warnings} warning(s); skipped: {}",
+            skipped.join(", ")
+        ));
+        eprintln_line!(line);
     }
 
     if blocking {

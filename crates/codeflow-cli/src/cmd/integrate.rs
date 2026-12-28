@@ -34,7 +34,7 @@ pub fn run(args: &IntegrateArgs) -> i32 {
     };
     match integrate_with_mode(&root, &args.branch, &args.into, mode) {
         Ok(outcome) => {
-            println_block!(outcome.block());
+            println_styled!(outcome.styled_block(codeflow_core::terminal::stdout_style()));
             0
         }
         Err(e) => {

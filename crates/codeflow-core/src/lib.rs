@@ -88,6 +88,7 @@ pub mod settings;
 pub mod state_words;
 pub mod status;
 mod strict_json;
+pub mod terminal;
 pub mod testing;
 pub mod validate;
 pub mod workgraph;

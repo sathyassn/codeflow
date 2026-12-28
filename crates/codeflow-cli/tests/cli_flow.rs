@@ -163,7 +163,7 @@ fn test_command_configured_stack_runs_and_gates() {
     assert_eq!(pass.status.code(), Some(0), "stderr: {}", stderr(&pass));
     let out = stdout(&pass);
     assert!(out.contains("gate: ok"), "per-target line: {out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(
         !stderr(&pass).contains("WARNING"),
         "configured stack must not warn"
@@ -328,7 +328,7 @@ fn validate_docs_groups_presentation_warnings_and_counts_them() {
         ] {
             assert!(findings.iter().any(|line| line.contains(message)), "{err}");
         }
-        let summary = format!("validate --docs: {} warning(s)", findings.len());
+        let summary = format!("! Warning  validate --docs: {} warning(s)", findings.len());
         assert_eq!(err.lines().last(), Some(summary.as_str()), "{err}");
     }
     let plain = codeflow(dir.path(), &["validate", epic]);
@@ -576,7 +576,7 @@ fn integrate_lands_branch_and_prints_report() {
     assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
     let out = stdout(&output);
     assert!(out.contains("integrated 'feat/x' into 'main'"), "{out}");
-    assert!(out.contains("test gate: passed"), "{out}");
+    assert!(out.contains("test gate: ok Passed"), "{out}");
     assert!(dir.path().join("feature.txt").exists(), "merge landed");
 }
 

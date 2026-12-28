@@ -173,9 +173,19 @@ impl ProtectStatus {
             Self::DryRun => "dry-run",
         }
     }
+
+    /// The cf-ui terminal token (sign beside word) for this outcome.
+    #[must_use]
+    pub fn token(self, style: crate::terminal::Style) -> crate::terminal::Token {
+        match self {
+            Self::Applied => crate::terminal::contract_state_token("applied", style),
+            Self::Degraded => crate::terminal::Sign::NeedsYou.with_word("Degraded", style),
+            Self::DryRun => crate::terminal::Sign::Planned.with_word("Dry run", style),
+        }
+    }
 }
 
-/// Report from a protect run — everything the user needs to see, in order.
+/// Report from a protect run: everything the user needs to see, in order.
 #[derive(Debug, Clone)]
 pub struct ProtectReport {
     pub status: ProtectStatus,
@@ -188,12 +198,20 @@ pub struct ProtectReport {
 }
 
 impl ProtectReport {
-    /// Render the report for terminal output.
+    /// Render the report in plain form (zero escape bytes).
     #[must_use]
     pub fn render(&self) -> crate::git::TextBlock {
+        self.render_styled(crate::terminal::Style::Plain)
+            .to_text_block()
+    }
+
+    /// Render the report for terminal output with cf-ui signs, state words,
+    /// and colours for `style`.
+    #[must_use]
+    pub fn render_styled(&self, style: crate::terminal::Style) -> crate::terminal::StyledBlock {
         // Lines quote remote rule names and API messages: each `writeln!`
         // is one line under the block rule (TSK-388).
-        let mut out = crate::git::TextBlock::new();
+        let mut out = crate::terminal::StyledBlock::new();
         for line in &self.lines {
             let _ = writeln!(out, "{line}");
         }
@@ -215,7 +233,10 @@ impl ProtectReport {
             }
         }
         let _ = writeln!(out);
-        let _ = writeln!(out, "status: {}", self.status.as_str());
+        out.line(|line| {
+            line.text("status: ");
+            line.token(&self.status.token(style));
+        });
         out
     }
 }
@@ -2114,7 +2135,7 @@ printf '{}'
             "require a pull request before merging",
             "block force pushes",
             "block branch deletion",
-            "status: dry-run",
+            "status: o Dry run",
         ] {
             assert!(text.contains(expected), "{expected}: {text:?}");
         }
@@ -2173,7 +2194,7 @@ printf '{}'
             .iter()
             .any(|c| c.contains("[ ] codeflow protect release/*: block force pushes")));
         let text = report.render();
-        assert!(text.contains("status: degraded"), "got:\n{text:?}");
+        assert!(text.contains("status: ! Degraded"), "got:\n{text:?}");
     }
 
     #[cfg(unix)]
@@ -2204,7 +2225,7 @@ printf '{}'
             text.contains("created ruleset 'codeflow protect release/*'"),
             "got:\n{text:?}"
         );
-        assert!(text.contains("status: applied"));
+        assert!(text.contains("status: done Applied"));
     }
 
     #[cfg(unix)]

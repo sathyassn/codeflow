@@ -53,6 +53,46 @@ macro_rules! println_block {
         ::std::println!("{}", ::codeflow_core::git::TextBlock::as_str(&$block))
     };
 }
+// Styled terminal output (TSK-1844): untrusted text passed `display_print`
+// inside `StyledBlock`/`Line`, and only fixed contract signs carry ANSI
+// escapes when `Style::Colour` is active.
+macro_rules! print_styled {
+    ($block:expr) => {
+        ::std::print!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+#[allow(unused_macros)]
+macro_rules! println_styled {
+    ($block:expr) => {
+        ::std::println!(
+            "{}",
+            ::codeflow_core::terminal::StyledBlock::as_str(&$block)
+        )
+    };
+}
+macro_rules! println_line {
+    ($line:expr) => {
+        ::std::println!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! eprintln_line {
+    ($line:expr) => {
+        ::std::eprintln!("{}", ::codeflow_core::terminal::Line::as_str(&$line))
+    };
+}
+#[allow(unused_macros)]
+macro_rules! term_writeln_line {
+    ($out:expr, $line:expr) => {{
+        #[allow(unused_imports)]
+        use ::std::io::Write as _;
+        $out.write_all(::codeflow_core::terminal::Line::as_str(&$line).as_bytes())
+            .and_then(|()| $out.write_all(b"\n"))
+    }};
+}
 // One write to a terminal writer under the sink rule.
 macro_rules! term_write {
     ($out:expr, $($arg:tt)*) => {{
@@ -451,10 +491,10 @@ fn print_workspace_hint(root: &std::path::Path) {
     }
 }
 
-/// Prints an init or update report: its block is built from the report's
-/// `Shown` lines.
+/// Prints an init or update report: its styled block is built strictly from
+/// the report's `Shown` fields with cf-ui signs for stdout's terminal style.
 fn say_report(report: &scaffold::Report) {
-    print_block!(report.block());
+    print_styled!(report.styled_block(codeflow_core::terminal::stdout_style()));
 }
 
 /// `init --workspace` switches the root checkout before anything is
@@ -660,7 +700,7 @@ fn run() -> anyhow::Result<()> {
             if !yes {
                 decide_pr_template(&cwd, &mut report)?;
             }
-            print_block!(report.block());
+            say_report(&report);
             cmd::present::provision_state_root_or_warn();
             report_workspace(&cwd, workspace_step)?;
         }

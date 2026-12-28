@@ -170,12 +170,17 @@ pub fn run(args: &FeedbackArgs) -> i32 {
             };
             match feedback::set_status(&root, id, &change) {
                 Ok(outcome) => {
-                    println!(
-                        "{id}  {} -> {}  {}",
-                        outcome.from,
-                        outcome.to,
+                    let style = codeflow_core::terminal::stdout_style();
+                    let mut line = codeflow_core::terminal::Line::new();
+                    line.text(&format!("{id}  "));
+                    line.token(&codeflow_core::terminal::record_token(&outcome.from, style));
+                    line.text(" -> ");
+                    line.token(&codeflow_core::terminal::record_token(&outcome.to, style));
+                    line.text(&format!(
+                        "  {}",
                         codeflow_core::git::display_path(&outcome.path)
-                    );
+                    ));
+                    println_line!(line);
                     0
                 }
                 Err(error) => {
@@ -412,6 +417,7 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
         println!("feedback: no item matches");
         return 0;
     }
+    let style = codeflow_core::terminal::stdout_style();
     for (topic, members) in groups {
         // A topic is checkout text: a fixed label starts the line.
         println!("topic: {}", codeflow_core::git::display_line(&topic));
@@ -422,7 +428,11 @@ fn list(root: &Path, open: bool, topic: Option<&str>, json: bool, write: bool) -
                 format!("  in {}", item.placed_in.join(", "))
             };
             let title = shown(&item.title);
-            println!("  {}  {:<10}  {title}{placed}", item.id, item.status);
+            let mut line = codeflow_core::terminal::Line::new();
+            line.text(&format!("  {}  ", item.id));
+            line.token_padded(&codeflow_core::terminal::record_token(&item.status, style), 18);
+            line.text(&format!("  {title}{placed}"));
+            println_line!(line);
         }
     }
     0

@@ -67,7 +67,9 @@ fn the_line_follows_a_clean_verdict_and_keeps_its_exit_code() {
         stdout(&without)
     );
     let out = stdout(&with);
-    let verdict = out.find("codeflow ci: clean").expect("the content verdict");
+    let verdict = out
+        .find("codeflow ci: ok Passed")
+        .expect("the content verdict");
     let line = out.find(LINE).unwrap_or_else(|| panic!("{out}"));
     assert!(
         verdict < line,
