@@ -2934,7 +2934,7 @@ function chooseDraft(stored: StoredDraft<Draft> | null, local: Draft | null): { 
         const saved = pictures.get(note.client_id);
         return saved?.excerpt?.image && !note.excerpt?.image && saved.body === note.body ? saved : note;
       }),
-      forms: local.forms ?? kept.forms,
+      ...((local.forms ?? kept.forms) ? { forms: local.forms ?? kept.forms } : {}),
     },
     readOnly: false,
     staleCopy: false,
