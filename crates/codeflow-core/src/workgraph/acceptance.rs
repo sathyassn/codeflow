@@ -1708,6 +1708,7 @@ fn stacked(
                         parent,
                         cursor,
                         task.kind == RecordKind::Task,
+                        true,
                     )
                     .map(LaterChange::short),
                 };
@@ -2369,7 +2370,21 @@ pub(super) fn later_change(
     reviewed: Oid,
     head: Oid,
 ) -> Option<String> {
-    later_change_judged(repo, path, completed, reviewed, head, false).map(LaterChange::short)
+    later_change_judged(repo, path, completed, reviewed, head, false, true).map(LaterChange::short)
+}
+
+/// [`later_change`] without the allowance for other planning records: a
+/// reviewed pin covers only commits that change its own record's status
+/// and Closeout (SPC-013 R-42, TSK-250). The allowance of TSK-1859 AC-11
+/// belongs to the completion binding, never to a pin a successor stacks on.
+pub(super) fn later_change_in_pin_span(
+    repo: &Repository,
+    path: &str,
+    completed: &str,
+    reviewed: Oid,
+    head: Oid,
+) -> Option<String> {
+    later_change_judged(repo, path, completed, reviewed, head, false, false).map(LaterChange::short)
 }
 
 /// Whether a changed path is a planning record under `project-management/`
@@ -2425,6 +2440,7 @@ fn later_change_finding(
         reviewed,
         at,
         task.kind == RecordKind::Task,
+        true,
     )
     .map(|later| match later {
         LaterChange::Paths { count, first } => format!(
@@ -2444,6 +2460,7 @@ fn later_change_judged(
     reviewed: Oid,
     head: Oid,
     allow_other_closeouts: bool,
+    allow_other_records: bool,
 ) -> Option<LaterChange> {
     let tree = |oid: Oid| repo.find_commit(oid).and_then(|commit| commit.tree()).ok();
     let (Some(before), Some(after)) = (tree(reviewed), tree(head)) else {
@@ -2456,7 +2473,9 @@ fn later_change_judged(
     // reviewed work (TSK-1859); this record is judged below.
     let other: Vec<String> = crate::git::diff_paths(&diff)
         .iter()
-        .filter(|changed| changed.bytes() != path.as_bytes() && !is_other_record(changed))
+        .filter(|changed| {
+            changed.bytes() != path.as_bytes() && !(allow_other_records && is_other_record(changed))
+        })
         .filter(|changed| {
             !allow_other_closeouts
                 || !changed

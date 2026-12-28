@@ -2454,7 +2454,8 @@ pub(crate) fn review_covers_pin(
             .map_err(|error| error.to_string())?
             .len()
             != 1
-            || super::acceptance::later_change(repo, path, &content, parent, revision).is_some()
+            || super::acceptance::later_change_in_pin_span(repo, path, &content, parent, revision)
+                .is_some()
         {
             return Ok(false);
         }
