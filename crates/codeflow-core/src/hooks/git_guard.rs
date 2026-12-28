@@ -9720,15 +9720,18 @@ fn sed_run_commands(args: &[String]) -> Vec<String> {
     out
 }
 
-/// The `sed` arguments that hold script text in either grammar, with the
+/// The `sed` arguments that hold script text in both grammars, with the
 /// shell commands that text runs ([`sed_run_commands`]). Script text is
 /// data to `sed` apart from those commands, so a reader that looks for
 /// command lines in an argument reads the commands instead of the text.
-/// `None` when either grammar cannot read the script, so the caller keeps
-/// reading every argument as before (false match of 28 December 2026: a
-/// replacement text naming `node scripts/look.mjs` read as a command line).
+/// `None` when either grammar cannot read the script, or when the two
+/// grammars do not class every argument the same way (`sed -i '' s/a/b/ f`
+/// is a script `''` to GNU `sed` and a backup suffix to BSD `sed`), so the
+/// caller keeps reading every argument as before (false match of 28
+/// December 2026: a replacement text naming `node scripts/look.mjs` read as
+/// a command line).
 pub(crate) fn sed_inline_scripts(args: &[String]) -> Option<(Vec<bool>, Vec<String>)> {
-    let mut script = vec![false; args.len()];
+    let mut readings: Vec<Vec<bool>> = Vec::new();
     for spec in SED_GRAMMARS {
         let texts: Vec<&str> = sed_script_pieces(args, spec)
             .into_iter()
@@ -9745,13 +9748,21 @@ pub(crate) fn sed_inline_scripts(args: &[String]) -> Option<(Vec<bool>, Vec<Stri
         }
         // A text is the whole argument or the value attached to an option
         // in it (`-eTEXT`, `--expression=TEXT`).
-        for (flag, arg) in script.iter_mut().zip(args) {
-            let start = arg.as_ptr() as usize;
-            *flag |= texts.iter().any(|text| {
-                let at = text.as_ptr() as usize;
-                at >= start && at + text.len() == start + arg.len()
-            });
-        }
+        readings.push(
+            args.iter()
+                .map(|arg| {
+                    let start = arg.as_ptr() as usize;
+                    texts.iter().any(|text| {
+                        let at = text.as_ptr() as usize;
+                        at >= start && at + text.len() == start + arg.len()
+                    })
+                })
+                .collect(),
+        );
+    }
+    let script = readings.pop()?;
+    if readings.iter().any(|other| *other != script) {
+        return None;
     }
     Some((script, sed_run_commands(args)))
 }
