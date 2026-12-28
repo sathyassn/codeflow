@@ -3220,6 +3220,7 @@ fn work_next_lists_ready_tasks_by_waiting_open_tasks_in_text_and_json() {
 /// in the record; `work next` orders the marked task's ready need first and
 /// names the place, the mark and the waiting count in text and JSON.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn work_first_marks_a_task_and_work_next_orders_by_mark_then_place() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

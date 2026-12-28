@@ -1171,9 +1171,8 @@ fn contributing_subgraph(
     let mut queue = std::collections::VecDeque::new();
 
     for &r in ready_with_waiters {
-        if !local_id.contains_key(&r) {
-            let id = rev_adj.len();
-            local_id.insert(r, id);
+        if let std::collections::hash_map::Entry::Vacant(slot) = local_id.entry(r) {
+            slot.insert(rev_adj.len());
             rev_adj.push(Vec::new());
             self_loop.push(self_loops.contains(&r));
             queue.push_back(r);
@@ -1389,8 +1388,8 @@ fn circles_reached(
     let mut self_loop: Vec<bool> = Vec::new();
     let mut queue = std::collections::VecDeque::new();
     for &start in starts {
-        if !local_id.contains_key(&start) {
-            local_id.insert(start, globals.len());
+        if let std::collections::hash_map::Entry::Vacant(slot) = local_id.entry(start) {
+            slot.insert(globals.len());
             globals.push(start);
             adj.push(Vec::new());
             self_loop.push(false);
@@ -1555,7 +1554,7 @@ fn choose_mark(
     let key = |(u, mark): &(usize, FirstMark)| (mark.at.clone(), task_number(&entries[*u].task_id));
     let Some(winner) = candidates
         .iter()
-        .max_by_key(|candidate| key(*candidate))
+        .max_by_key(|candidate| key(candidate))
         .cloned()
     else {
         ignored.sort_by_key(|mark| task_number(&mark.task_id));
@@ -1899,6 +1898,60 @@ pub fn backlog(repo_root: &Path) -> Result<Backlog, String> {
     compute_backlog(repo_root, false)
 }
 
+/// What `work next` reads per open task beyond its state, and the order it
+/// gives once every task is read.
+#[derive(Default)]
+struct NextOrder {
+    needs: Vec<TaskNeeds>,
+    inputs: Vec<OrderInput>,
+}
+
+impl NextOrder {
+    /// Read one open task's needs, outside waits, mark and feature place;
+    /// `states` holds its state before and after a claim makes it active.
+    fn read(
+        &mut self,
+        repo: &Repository,
+        records: &BTreeMap<String, Record>,
+        record: &Record,
+        reference: &str,
+        states: (State, State),
+    ) -> Order {
+        let (needs, outside) =
+            needs_for_open_task(repo, records, record, reference, states.0, states.1);
+        self.needs.push(needs);
+        self.inputs.push(OrderInput {
+            outside,
+            mark: record.first.clone(),
+        });
+        Order {
+            place: record
+                .epic_id
+                .as_deref()
+                .and_then(|epic| records.get(epic))
+                .filter(|epic| epic.kind == RecordKind::Epic)
+                .and_then(|epic| epic.place),
+            ..Order::default()
+        }
+    }
+
+    /// Count the waiting work, lift places and carry the mark.
+    fn apply(self, out: &mut Backlog) {
+        let graph = NeedGraph::new(&out.entries, &self.needs);
+        let (_, reached) = waiting_counts(&mut out.entries, &graph);
+        let (first, ignored, _) = apply_order(
+            &mut out.entries,
+            &self.needs,
+            &self.inputs,
+            &graph,
+            &reached,
+        );
+        out.first = first;
+        out.ignored_marks = ignored;
+    }
+}
+
+#[allow(clippy::too_many_lines)]
 fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlog, String> {
     let _judgment = history::judgment();
     let repo = Repository::discover(repo_root).map_err(|error| error.to_string())?;
@@ -1941,8 +1994,7 @@ fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlo
     let mut landings = Landings::new(&repo, repo_root);
     landings.prepare_all(tip_claims(&tips, &planned, &scans));
     // Then each tip's tasks are judged one by one.
-    let mut needs_by_entry: Vec<TaskNeeds> = Vec::new();
-    let mut order_inputs: Vec<OrderInput> = Vec::new();
+    let mut next = with_waiting_counts.then(NextOrder::default);
     for ((_, reference, tip, records), (remotes, here)) in tips.iter().zip(planned) {
         let carried = &scans[&remotes];
         let land_line = LandLine::new();
@@ -1984,22 +2036,9 @@ fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlo
             } else {
                 raw_state
             };
-            let mut order = Order::default();
-            if with_waiting_counts {
-                let (needs, outside) =
-                    needs_for_open_task(&repo, records, record, reference, raw_state, state);
-                needs_by_entry.push(needs);
-                order_inputs.push(OrderInput {
-                    outside,
-                    mark: record.first.clone(),
-                });
-                order.place = record
-                    .epic_id
-                    .as_deref()
-                    .and_then(|epic| records.get(epic))
-                    .filter(|epic| epic.kind == RecordKind::Epic)
-                    .and_then(|epic| epic.place);
-            }
+            let order = next.as_mut().map_or_else(Order::default, |next| {
+                next.read(&repo, records, record, reference, (raw_state, state))
+            });
             out.entries.push(Entry {
                 task_id: record.id.clone(),
                 title: record.title.clone(),
@@ -2020,18 +2059,8 @@ fn compute_backlog(repo_root: &Path, with_waiting_counts: bool) -> Result<Backlo
             });
         }
     }
-    if with_waiting_counts {
-        let graph = NeedGraph::new(&out.entries, &needs_by_entry);
-        let (_, reached) = waiting_counts(&mut out.entries, &graph);
-        let (first, ignored, _) = apply_order(
-            &mut out.entries,
-            &needs_by_entry,
-            &order_inputs,
-            &graph,
-            &reached,
-        );
-        out.first = first;
-        out.ignored_marks = ignored;
+    if let Some(next) = next {
+        next.apply(&mut out);
     }
     sort_backlog(&mut out);
     out.landed.dedup();
@@ -6024,6 +6053,7 @@ mod tests {
     /// stay within a deterministic step budget and produce exact waiting counts
     /// and Ready ordering.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn waiting_count_stays_fast_with_one_thousand_invented_tasks() {
         fn push(
             entries: &mut Vec<Entry>,
