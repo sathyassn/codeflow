@@ -353,11 +353,7 @@ impl Report {
 }
 
 impl Report {
-    fn fmt_measures(
-        &self,
-        f: &mut crate::terminal::StyledBlock,
-        style: crate::terminal::Style,
-    ) {
+    fn fmt_measures(&self, f: &mut crate::terminal::StyledBlock, style: crate::terminal::Style) {
         let unknown_tok = crate::terminal::Sign::Unknown.token(style);
         f.line(|line| {
             line.text("Review rounds per pull request: ");
