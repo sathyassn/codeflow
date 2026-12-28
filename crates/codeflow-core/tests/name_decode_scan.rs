@@ -867,6 +867,22 @@ const EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "format-contract",
     ),
+    // The terminal orient digest compares the output of codeflow git-hook capabilities with the ASCII marker hooks 3; a mismatch only prints the install hint.
+    (
+        "codeflow-core/src/hooks/orient.rs",
+        "generate_for_terminal",
+        "from_utf8_lossy",
+        1,
+        "ascii-marker",
+    ),
+    // git update-ref stderr, shown in the refusal after its exit status failed; the landing has stopped and the checkout is restored first.
+    (
+        "codeflow-core/src/integrate.rs",
+        "land",
+        "from_utf8_lossy",
+        1,
+        "display",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -7415,6 +7431,160 @@ const WHITESPACE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "grammar:markdown-table",
     ),
+    // The update plan's own lines() method gives the lines it prints; no text is split here.
+    (
+        "crates/codeflow-cli/src/main.rs",
+        "plan_update",
+        "lines",
+        1,
+        "display",
+    ),
+    // A private key header is searched for within each line; a line not split at a lone carriage return or U+2028 is only longer, and the pattern searches anywhere in it, so the split hides no header.
+    (
+        "crates/codeflow-core/src/coord/text.rs",
+        "holds_private_key_header",
+        "lines",
+        2,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/coord/text.rs",
+        "judged_lines",
+        "lines",
+        1,
+        "prose",
+    ),
+    // The capability counts in the terminal orient digest; a registry that cannot be read leaves the line out, and no gate reads it.
+    (
+        "crates/codeflow-core/src/hooks/orient.rs",
+        "capabilities_line_styled",
+        "obtain-absent:read_to_string",
+        1,
+        "display",
+    ),
+    // The Claude settings only choose installed or missing words in the terminal orient digest; the guards read their own settings.
+    (
+        "crates/codeflow-core/src/hooks/orient.rs",
+        "gates_line_styled",
+        "obtain-absent:read_to_string",
+        1,
+        "display",
+    ),
+    // Compares the output of codeflow git-hook capabilities with the fixed marker hooks 3; a mismatch only prints the install hint.
+    (
+        "crates/codeflow-core/src/hooks/orient.rs",
+        "generate_for_terminal",
+        "trim",
+        1,
+        "ascii-marker",
+    ),
+    // A directory whose identity cannot be read matches no listed checkout by alias, so the walk goes on to its .git marker, which names it a checkout other than the session's and edit-guard judges the edit; a failed read never makes a path the session's own.
+    (
+        "crates/codeflow-core/src/hooks/other_checkout.rs",
+        "identity",
+        "obtain-absent:metadata",
+        1,
+        "unproven",
+    ),
+    // A line of only white space opens the body here as it does in check_subject_separator, which runs on the same message, so both checks agree on where the body starts; a token is compared byte for byte, and an empty description is refused.
+    (
+        "crates/codeflow-core/src/hooks/standards.rs",
+        "check_breaking_footer",
+        "trim",
+        3,
+        "grammar:conventional-commits",
+    ),
+    // Drops only the line breaks before the subject, as Git drops leading blank lines.
+    (
+        "crates/codeflow-core/src/hooks/standards.rs",
+        "check_breaking_footer",
+        "trim_start_matches",
+        1,
+        "grammar:conventional-commits",
+    ),
+    // Only adds a refusal: a ! before the colon is found even with white space after it.
+    (
+        "crates/codeflow-core/src/hooks/standards.rs",
+        "check_breaking_subject",
+        "trim_end",
+        1,
+        "schema-reject-only",
+    ),
+    // Only adds a refusal: a trailing period is found even with white space after it.
+    (
+        "crates/codeflow-core/src/hooks/standards.rs",
+        "check_subject_shape",
+        "trim_end",
+        1,
+        "schema-reject-only",
+    ),
+    // Trims git update-ref stderr in the refusal shown after the landing stopped.
+    (
+        "crates/codeflow-core/src/integrate.rs",
+        "land",
+        "trim",
+        1,
+        "display",
+    ),
+    // A standalone reason of only white space reads as none: a presentation warning without an epic, and with an epic it is nothing that could conflict with epic_id.
+    (
+        "crates/codeflow-core/src/validate/mod.rs",
+        "standalone_reason_problem",
+        "trim",
+        1,
+        "prose",
+    ),
+    // The own-date rule reads Markdown a person wrote and only warns, never refuses a record (TSK-1837); white space only bounds the words and lines it reads.
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "created_since_rule",
+        "trim",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "names_who_set_it",
+        "split_whitespace",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "outside_comments",
+        "trim",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "planned_day",
+        "lines",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "planned_day",
+        "trim",
+        1,
+        "prose",
+    ),
+    (
+        "crates/codeflow-core/src/validate/own_date.rs",
+        "planned_day",
+        "trim_end",
+        1,
+        "prose",
+    ),
+    // A comment draft that is only white space is stored as no draft; a draft with words is stored as written.
+    (
+        "crates/codeflow-present/src/draft.rs",
+        "has_words",
+        "trim",
+        1,
+        "prose",
+    ),
 ];
 
 const FRAMING_OWNERS: &[(&str, &str, &str)] = &[
@@ -8338,6 +8508,8 @@ const ABSENCE_EXCEPTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("crates/codeflow-core/src/workgraph/work_release.rs", "still_as_saved", "is_file", 1, "False only names the copy as saved again after the check; every copy stays in the folder of moved files either way, so a failed read loses nothing."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "linked_record_entries", "ErrorKind::NotFound", 1, "The epic folder is a real folder (DirEntry::file_type, which follows no link), so NotFound of its nested record or tasks folder means there is none to name as a link; every other error is returned."),
     ("crates/codeflow-core/src/workgraph/layout.rs", "linked_record_entries", "is_dir", 1, "Type check on DirEntry::file_type, which follows no link and whose error is returned; a link is named as a linked entry, and only a real epic folder is walked into."),
+    ("crates/codeflow-core/src/hooks/orient.rs", "gates_line_styled", "exists", 3, "Chooses installed or missing words in the terminal orient digest; a hook it cannot stat reads as missing, which only prompts a check, and the gates read their own hooks."),
+    ("crates/codeflow-core/src/validate/mod.rs", "awaiting_selection_findings", "exists", 1, "Only the condition for a refusal: a path that cannot be read, or a dangling link, is refused as a path that does not exist, so nothing unread passes."),
 ];
 
 #[test]
