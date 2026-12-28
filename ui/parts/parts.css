@@ -37,7 +37,7 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 .cfc-st:has(> small) { flex-wrap: wrap; row-gap: 0; white-space: normal; }
 /* ---------- an entry of the queue, and a command to copy ---------- */
 .cfc-entry { flex-wrap: wrap; row-gap: var(--cf-space-8); }
-.cfc-entry > .cfc-grow { flex: 1 1 200px; min-width: 0; }
+.cfc-entry > .cfc-grow { flex: 1 1 var(--cf-size-49); min-width: 0; }
 .cfc-command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cf-space-10) var(--cf-space-14); }
 .cfc-command > .cfc-term { flex: 1 1 240px; min-width: 0; padding: var(--cf-space-10) var(--cf-space-14); border-radius: var(--cf-radius-incard); background: var(--cf-tone-in); }
 .cfc-command > [role="status"]:empty { display: none; }
@@ -57,7 +57,7 @@ button.cfc-task:hover { box-shadow: var(--cf-shadow-up); transform: translateY(v
 .cfc-delivery-m > .cfc-list > .cfc-item { min-height: 0; padding-inline: 0; }
 .cfc-delivery-m > p { margin: 0; }
 .cfc-project { flex-wrap: wrap; gap: var(--cf-space-10) var(--cf-gap); }
-.cfc-project > .cfc-grow { flex: 1 1 220px; min-width: 0; }
+.cfc-project > .cfc-grow { flex: 1 1 var(--cf-size-51); min-width: 0; }
 .cfc-project > .cfc-stackbar { flex: 1 1 160px; min-width: var(--cf-size-42); }
 
 /* ---------- menu of a filter, opened by Base UI ---------- */
