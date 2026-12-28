@@ -783,7 +783,6 @@ pub struct TaskInput {
     pub depends_on: Vec<String>,
     pub record: RecordStatus,
     pub record_word: String,
-    pub priority: String,
     pub blocker: Option<String>,
     pub source: String,
     /// `(full ref, short branch name, head)`.
@@ -1213,7 +1212,6 @@ pub fn gather(repo_root: &Path, home: Option<&Path>, at: Option<&str>) -> Result
             depends_on: task.depends_on.clone(),
             record,
             record_word: word.to_string(),
-            priority: task.priority.trim().to_string(),
             blocker: crate::workgraph::record_text::parse_blocker(&body).map(|b| b.reason),
             source: format!("record:{rel}@{head_sha}{suffix}"),
             head,
@@ -1376,16 +1374,14 @@ fn task_view(input: &TaskInput, facts: &TaskFacts, offline: bool) -> TaskView {
         // TSK-1792 adds `assignees`; until it is on main this version
         // cannot read people.
         people: not_supported(),
-        priority: if input.priority.is_empty() {
-            missing(
-                ReasonKey::NoRecordPriority,
-                "no priority in the record",
-                Some(source),
-                Some(Visibility::Repository),
-            )
-        } else {
-            known(input.priority.clone(), source, Visibility::Repository)
-        },
+        // Records carry no priority since TSK-1838; the order of work comes
+        // from need, so the board names the fact as missing.
+        priority: missing(
+            ReasonKey::NoRecordPriority,
+            "no priority in the record",
+            Some(source),
+            Some(Visibility::Repository),
+        ),
         facts: TaskFactsView {
             branch_head: match &input.head {
                 Ok(Some((name, _, oid))) => known(
@@ -1652,20 +1648,13 @@ fn assemble(
                     Visibility::Repository,
                 ),
                 people: not_supported(),
-                priority: if epic.priority.trim().is_empty() {
-                    missing(
-                        ReasonKey::NoRecordPriority,
-                        "no priority in the record",
-                        Some(&source),
-                        Some(Visibility::Repository),
-                    )
-                } else {
-                    known(
-                        epic.priority.trim().to_string(),
-                        &source,
-                        Visibility::Repository,
-                    )
-                },
+                // Records carry no priority since TSK-1838.
+                priority: missing(
+                    ReasonKey::NoRecordPriority,
+                    "no priority in the record",
+                    Some(&source),
+                    Some(Visibility::Repository),
+                ),
                 target_date: not_supported(),
                 tasks: ids,
                 state: epic_state,

@@ -1185,7 +1185,6 @@ mod tests {
             depends_on: Vec::new(),
             record: RecordStatus::Todo,
             record_word: "todo".to_string(),
-            priority: String::new(),
             blocker: None,
             source: format!("record:project-management/tasks/{id}.md@x"),
             head: Ok(head.map(|(branch, oid)| {
